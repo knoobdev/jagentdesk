@@ -3175,6 +3175,19 @@ export const zhCN: TranslationResources = {
       crashed: "{{count}} 个已崩溃",
     },
   },
+  hostStats: {
+    title: "机器状态",
+    cpu: "CPU {{percent}}",
+    memory: "内存 {{used}} / {{total}} GB",
+    disk: "磁盘 {{used}} / {{total}} GB · {{volume}}",
+    network: "网络 ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU：测量中…",
+      memory: "内存：无数据",
+      disk: "磁盘：无数据",
+      network: "网络：测量中…",
+    },
+  },
   notificationFeed: {
     title: "通知",
     unread: "{{count}} 条未读通知",

@@ -3266,6 +3266,19 @@ export const es: TranslationResources = {
       crashed: "{{count}} bloqueada",
     },
   },
+  hostStats: {
+    title: "Estado de la máquina",
+    cpu: "CPU {{percent}}",
+    memory: "Memoria {{used}} / {{total}} GB",
+    disk: "Disco {{used}} / {{total}} GB · {{volume}}",
+    network: "Red ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU: midiendo…",
+      memory: "Memoria: sin datos",
+      disk: "Disco: sin datos",
+      network: "Red: midiendo…",
+    },
+  },
   notificationFeed: {
     title: "Notificaciones",
     unread: "{{count}} notificaciones sin leer",

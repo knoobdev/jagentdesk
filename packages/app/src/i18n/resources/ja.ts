@@ -3253,6 +3253,19 @@ export const ja: TranslationResources = {
       crashed: "クラッシュ {{count}}",
     },
   },
+  hostStats: {
+    title: "マシンの状態",
+    cpu: "CPU {{percent}}",
+    memory: "メモリ {{used}} / {{total}} GB",
+    disk: "ディスク {{used}} / {{total}} GB · {{volume}}",
+    network: "ネットワーク ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU: 計測中…",
+      memory: "メモリ: 取得できません",
+      disk: "ディスク: 取得できません",
+      network: "ネットワーク: 計測中…",
+    },
+  },
   notificationFeed: {
     title: "通知",
     unread: "未読の通知 {{count}} 件",
