@@ -1,0 +1,434 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import {
+  PanResponder,
+  Pressable,
+  Text,
+  View,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from "react-native";
+import { useTranslation } from "react-i18next";
+import Svg, { Circle, Defs, Path, Pattern, Rect } from "react-native-svg";
+import { Minus, Plus } from "lucide-react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { mutedIconColorMapping } from "@/components/ui/icon-color";
+import type { Theme } from "@/styles/theme";
+import { hexColorWithAlpha } from "@/utils/color";
+import { MoreCard, ProcessCard } from "./card";
+import {
+  fitViewport,
+  layoutActivityTree,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  zoomAround,
+  type ActivityProcess,
+  type ProcessStatus,
+  type Viewport,
+} from "./layout";
+import { useWheelZoom } from "./use-wheel-zoom";
+
+const ThemedPlus = withUnistyles(Plus, mutedIconColorMapping);
+const ThemedMinus = withUnistyles(Minus, mutedIconColorMapping);
+
+/** Spec 04 §27c: connector colour by the child's state. */
+function statusStroke(theme: Theme, status: ProcessStatus): { stroke: string } {
+  switch (status) {
+    case "running":
+      return { stroke: theme.colors.accent };
+    case "done":
+      return { stroke: hexColorWithAlpha(theme.colors.statusSuccess, 0.5) };
+    case "failed":
+      return { stroke: theme.colors.statusDanger };
+    default:
+      return { stroke: theme.colors.foregroundMuted };
+  }
+}
+
+const STATUSES: ProcessStatus[] = ["running", "done", "waiting", "failed"];
+const CONNECTOR_PATHS = {
+  running: withUnistyles(Path, (theme: Theme) => statusStroke(theme, "running")),
+  done: withUnistyles(Path, (theme: Theme) => statusStroke(theme, "done")),
+  waiting: withUnistyles(Path, (theme: Theme) => statusStroke(theme, "waiting")),
+  failed: withUnistyles(Path, (theme: Theme) => statusStroke(theme, "failed")),
+};
+function portColors(theme: Theme, status: ProcessStatus) {
+  return { ...statusStroke(theme, status), fill: theme.colors.surface0 };
+}
+const PORTS = {
+  running: withUnistyles(Circle, (theme: Theme) => portColors(theme, "running")),
+  done: withUnistyles(Circle, (theme: Theme) => portColors(theme, "done")),
+  waiting: withUnistyles(Circle, (theme: Theme) => portColors(theme, "waiting")),
+  failed: withUnistyles(Circle, (theme: Theme) => portColors(theme, "failed")),
+};
+const GridDot = withUnistyles(Circle, (theme: Theme) => ({
+  fill: hexColorWithAlpha(theme.colors.foregroundMuted, theme.colorScheme === "dark" ? 0.22 : 0.18),
+}));
+
+const PORT_RADIUS = 3;
+/** The toolbar along the top and the legend along the bottom keep the tree clear of them. */
+const TOOLBAR_SPACE = 20;
+const LEGEND_SPACE = 28;
+const DRAG_THRESHOLD = 4;
+const BUTTON_ZOOM = 1.2;
+
+interface Gesture {
+  start: Viewport;
+  /** Two-finger pinch: the distance it started at. */
+  pinch: { distance: number } | null;
+}
+
+/**
+ * The process tree as cards on a pannable, zoomable canvas (spec 04 §27c "Activity"): drag to
+ * move, wheel or pinch to zoom between 50 and 200 %, "Fit" to frame the whole tree, a legend
+ * along the bottom.
+ */
+export function ActivityCanvas({
+  processes,
+  progress,
+  now,
+  selectedPid,
+  onSelect,
+}: {
+  processes: readonly ActivityProcess[];
+  progress: number | null;
+  now: number;
+  selectedPid: number | null;
+  onSelect: (pid: number) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+  const layout = useMemo(
+    () => layoutActivityTree(processes, { expanded, rootProgress: progress !== null }),
+    [expanded, processes, progress],
+  );
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const [view, setView] = useState<Viewport>({ scale: 1, x: 0, y: 0 });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  // Until the viewer moves the canvas, it keeps the whole tree framed as the tree grows.
+  const followFit = useRef(true);
+  const gesture = useRef<Gesture | null>(null);
+  const canvasRef = useRef<View>(null);
+  const centreRef = useRef({ x: 0, y: 0 });
+  centreRef.current = { x: (size?.width ?? 0) / 2, y: (size?.height ?? 0) / 2 };
+
+  const fit = useCallback(() => {
+    if (!size) return;
+    followFit.current = true;
+    setView(framedView(layout, size));
+  }, [layout, size]);
+
+  useEffect(() => {
+    if (followFit.current && size) setView(framedView(layout, size));
+  }, [layout, size]);
+
+  const zoomBy = useCallback(
+    (factor: number, focus?: { x: number; y: number }) => {
+      followFit.current = false;
+      const current = viewRef.current;
+      const center = focus ?? { x: (size?.width ?? 0) / 2, y: (size?.height ?? 0) / 2 };
+      setView(zoomAround(current, factor, center));
+    },
+    [size],
+  );
+  useWheelZoom({ target: canvasRef, onZoom: zoomBy });
+
+  const responder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponderCapture: (event, state) =>
+          event.nativeEvent.touches.length >= 2 ||
+          Math.abs(state.dx) + Math.abs(state.dy) > DRAG_THRESHOLD,
+        onPanResponderGrant: (event) => {
+          followFit.current = false;
+          gesture.current = { start: viewRef.current, pinch: pinchOf(event) };
+        },
+        onPanResponderMove: (event, state) => {
+          const active = gesture.current;
+          if (!active) return;
+          const pinch = pinchOf(event);
+          if (pinch && active.pinch) {
+            const factor = pinch.distance / active.pinch.distance;
+            setView(zoomAround(active.start, factor, centreRef.current));
+            return;
+          }
+          if (pinch && !active.pinch) {
+            gesture.current = { start: viewRef.current, pinch };
+            return;
+          }
+          setView({ ...active.start, x: active.start.x + state.dx, y: active.start.y + state.dy });
+        },
+        onPanResponderRelease: () => {
+          gesture.current = null;
+        },
+        onPanResponderTerminate: () => {
+          gesture.current = null;
+        },
+      }),
+    [],
+  );
+
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    if (width > 0 && height > 0) setSize({ width, height });
+  }, []);
+  const expand = useCallback(
+    (pid: number) => setExpanded((previous) => new Set([...previous, pid])),
+    [],
+  );
+  const zoomIn = useCallback(() => zoomBy(BUTTON_ZOOM), [zoomBy]);
+  const zoomOut = useCallback(() => zoomBy(1 / BUTTON_ZOOM), [zoomBy]);
+
+  const contentStyle = useMemo(
+    () => ({
+      width: layout.width,
+      height: layout.height,
+      transform: [{ translateX: view.x }, { translateY: view.y }, { scale: view.scale }],
+    }),
+    [layout.height, layout.width, view],
+  );
+
+  return (
+    <View
+      ref={canvasRef}
+      style={styles.canvas}
+      onLayout={onLayout}
+      accessibilityLabel={t("message.backgroundWork.activity.canvasLabel")}
+      testID="activity-canvas"
+      {...responder.panHandlers}
+    >
+      <View style={[styles.content, contentStyle]} testID="activity-canvas-content">
+        <Svg width={layout.width} height={layout.height} style={styles.svg}>
+          <Defs>
+            <Pattern id="activity-grid" width={20} height={20} patternUnits="userSpaceOnUse">
+              <GridDot cx={1} cy={1} r={1} />
+            </Pattern>
+          </Defs>
+          <Rect
+            x={0}
+            y={0}
+            width={layout.width}
+            height={layout.height}
+            fill="url(#activity-grid)"
+          />
+          {layout.connectors.map((line) => {
+            const Line = CONNECTOR_PATHS[line.status];
+            return <Line key={line.key} d={line.path} strokeWidth={1.5} fill="none" />;
+          })}
+          {layout.connectors.map((line) => {
+            const Port = PORTS[line.status];
+            return [
+              <Port
+                key={`${line.key}-from`}
+                cx={line.from.x}
+                cy={line.from.y}
+                r={PORT_RADIUS}
+                strokeWidth={1.5}
+              />,
+              <Port
+                key={`${line.key}-to`}
+                cx={line.to.x}
+                cy={line.to.y}
+                r={PORT_RADIUS}
+                strokeWidth={1.5}
+              />,
+            ];
+          })}
+        </Svg>
+        {layout.cards.map((card) =>
+          card.kind === "process" ? (
+            <ProcessCard
+              key={card.key}
+              card={card}
+              now={now}
+              progress={card.isRoot ? progress : null}
+              selected={card.process.pid === selectedPid}
+              onSelect={onSelect}
+            />
+          ) : (
+            <MoreCard key={card.key} card={card} onExpand={expand} />
+          ),
+        )}
+      </View>
+      <View style={styles.toolbar} pointerEvents="box-none">
+        <CanvasButton
+          label={t("message.backgroundWork.activity.zoomOut")}
+          onPress={zoomOut}
+          disabled={view.scale <= MIN_ZOOM + 0.001}
+        >
+          <ThemedMinus size={14} />
+        </CanvasButton>
+        <Text style={styles.zoomText} testID="activity-zoom">
+          {Math.round(view.scale * 100)}%
+        </Text>
+        <CanvasButton
+          label={t("message.backgroundWork.activity.zoomIn")}
+          onPress={zoomIn}
+          disabled={view.scale >= MAX_ZOOM - 0.001}
+        >
+          <ThemedPlus size={14} />
+        </CanvasButton>
+        <Pressable
+          onPress={fit}
+          accessibilityRole="button"
+          style={fitButtonStyle}
+          testID="activity-fit"
+        >
+          <Text style={styles.fitText}>{t("message.backgroundWork.activity.fit")}</Text>
+        </Pressable>
+      </View>
+      <Legend />
+    </View>
+  );
+}
+
+function CanvasButton({
+  label,
+  onPress,
+  disabled,
+  children,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled: boolean;
+  children: ReactElement;
+}): ReactElement {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={disabled ? disabledIconButtonStyle : iconButtonStyle}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function iconButtonStyle({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) {
+  return [styles.iconButton, (hovered || pressed) && styles.buttonActive];
+}
+function disabledIconButtonStyle() {
+  return [styles.iconButton, styles.buttonDisabled];
+}
+function fitButtonStyle({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) {
+  return [styles.fitButton, (hovered || pressed) && styles.buttonActive];
+}
+
+/** Running · Done · Waiting · Failed with their line colours (spec 04 §27c "Chú giải"). */
+function Legend(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.legend} pointerEvents="none" testID="activity-legend">
+      {STATUSES.map((status) => (
+        <View key={status} style={styles.legendItem}>
+          <View style={styles.legendSwatch(status)} />
+          <Text style={styles.legendText}>
+            {t(`message.backgroundWork.activity.status.${status}`)}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function framedView(
+  content: { width: number; height: number },
+  size: { width: number; height: number },
+): Viewport {
+  const framed = fitViewport(content, {
+    width: size.width,
+    height: Math.max(1, size.height - TOOLBAR_SPACE - LEGEND_SPACE),
+  });
+  return { ...framed, y: framed.y + TOOLBAR_SPACE };
+}
+
+/**
+ * Two fingers: their distance, in page coordinates. Touch locations are relative to whatever
+ * card each finger is on, so the zoom centres on the canvas rather than between the fingers.
+ */
+function pinchOf(event: GestureResponderEvent): { distance: number } | null {
+  const touches = event.nativeEvent.touches;
+  if (touches.length < 2) return null;
+  const [a, b] = touches;
+  return { distance: Math.max(1, Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY)) };
+}
+
+const styles = StyleSheet.create((theme) => ({
+  canvas: {
+    flex: 1,
+    minHeight: 0,
+    overflow: "hidden",
+    position: "relative",
+    borderRadius: theme.borderRadius.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface0,
+  },
+  content: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    transformOrigin: "0 0",
+  },
+  svg: { position: "absolute", left: 0, top: 0 },
+  toolbar: {
+    position: "absolute",
+    top: theme.spacing[2],
+    right: theme.spacing[2],
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    padding: 2,
+    borderRadius: theme.borderRadius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+  },
+  iconButton: {
+    width: 26,
+    height: 26,
+    borderRadius: theme.borderRadius.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  buttonActive: { backgroundColor: theme.colors.surface2 },
+  buttonDisabled: { opacity: 0.4 },
+  zoomText: {
+    minWidth: 38,
+    textAlign: "center",
+    fontSize: theme.fontSize.xs,
+    color: theme.colors.foregroundMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  fitButton: {
+    height: 26,
+    paddingHorizontal: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  fitText: {
+    fontSize: theme.fontSize.xs,
+    fontWeight: theme.fontWeight.medium,
+    color: theme.colors.foreground,
+  },
+  legend: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: theme.spacing[2],
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: theme.spacing[4],
+  },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+  legendSwatch: (status: ProcessStatus) => ({
+    width: 14,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: statusStroke(theme, status).stroke,
+  }),
+  legendText: { fontSize: theme.fontSize.xs, color: theme.colors.foregroundMuted },
+}));
