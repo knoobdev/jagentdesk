@@ -277,6 +277,31 @@ function requestedTurnFailure(prompt: AgentPromptInput): string | null {
   return null;
 }
 
+interface BackgroundWakeRequest {
+  /** How long the background task runs before it fails and wakes the agent. */
+  wakeDelayMs: number;
+  /** How long the agent's autonomous reply to the failure takes. */
+  replyMs: number;
+}
+
+/**
+ * A requested background wake, or null. The turn starts a background task and ends; the task then
+ * fails and the agent answers in an autonomous turn, the way Claude reacts to a background task
+ * notification.
+ */
+function parseBackgroundWake(prompt: AgentPromptInput): BackgroundWakeRequest | null {
+  const match =
+    /emit\s+(?:a\s+)?synthetic\s+background\s+wake(?:\s+after\s+(\d+)\s*ms)?(?:\s+reply\s+after\s+(\d+)\s*ms)?/i.exec(
+      promptToText(prompt),
+    );
+  if (!match) return null;
+  const limit = 10 * 60 * 1000;
+  return {
+    wakeDelayMs: Math.min(Number(match[1] ?? 3_000), limit),
+    replyMs: Math.min(Number(match[2] ?? 6_000), limit),
+  };
+}
+
 function parseSteeringReplayShape(prompt: AgentPromptInput): SteeringReplayShape | null {
   const match = /replay a (claude|codex)-shaped foreground shell tool call/i.exec(
     promptToText(prompt),
@@ -935,10 +960,13 @@ export class MockLoadTestAgentSession implements AgentSession {
     const structuredBranchName = parseStructuredBranchNamePrompt(prompt);
     const settledAssistantImageMarkdown = parseSettledAssistantImageMarkdown(prompt);
     const steeringReplayShape = parseSteeringReplayShape(prompt);
+    const backgroundWake = parseBackgroundWake(prompt);
     const scheduleTurn = () => {
       const failure = requestedTurnFailure(prompt);
       if (failure) {
         this.scheduleFailedTurn(turn, failure);
+      } else if (backgroundWake) {
+        this.scheduleBackgroundWakeTurn(turn, backgroundWake);
       } else if (steeringReplayShape) {
         this.scheduleSteeringReplayTurn(turn, steeringReplayShape);
       } else if (this.streamingAssistantResponse !== null) {
@@ -1296,6 +1324,63 @@ export class MockLoadTestAgentSession implements AgentSession {
       turn.timer.unref?.();
     }, 0);
     turn.timer.unref?.();
+  }
+
+  private scheduleBackgroundWakeTurn(turn: ActiveTurn, request: BackgroundWakeRequest): void {
+    const workId = `${turn.turnId}:background-task`;
+    turn.timer = setTimeout(() => {
+      if (this.activeTurn !== turn) return;
+      this.clearTurnTimer(turn);
+      this.emitTurnStarted(turn);
+      this.emit({
+        type: "background_work",
+        provider: this.provider,
+        items: [
+          {
+            id: workId,
+            kind: "shell",
+            description: "Synthetic background task",
+            command: "sleep 30",
+          },
+        ],
+      });
+      const text = "Started a background task. I will report back when it ends.";
+      this.emitTimeline(turn.turnId, {
+        type: "assistant_message",
+        text,
+        messageId: turn.assistantMessageId,
+      });
+      this.finishTurnWithText(turn, text);
+      const wake = setTimeout(
+        () => this.emitBackgroundWakeTurn(workId, request.replyMs),
+        request.wakeDelayMs,
+      );
+      wake.unref?.();
+    }, 0);
+    turn.timer.unref?.();
+  }
+
+  /** The background task fails and the agent answers it in a turn nobody sent. */
+  private emitBackgroundWakeTurn(workId: string, replyMs: number): void {
+    this.emit({
+      type: "background_work_ended",
+      provider: this.provider,
+      end: { id: workId, status: "failed", exitCode: 1 },
+    });
+    this.emit({ type: "background_work", provider: this.provider, items: [] });
+    if (this.activeTurn) return;
+    const turnId = randomUUID();
+    this.emit({ type: "turn_started", provider: this.provider, turnId });
+    // The reply takes a while, like a model reading the task's output.
+    const reply = setTimeout(() => {
+      this.emitTimeline(turnId, {
+        type: "assistant_message",
+        text: "The background task failed with exit code 1.",
+        messageId: randomUUID(),
+      });
+      this.emit({ type: "turn_completed", provider: this.provider, turnId });
+    }, replyMs);
+    reply.unref?.();
   }
 
   private scheduleStressTurn(turn: ActiveTurn, stress: AgentStreamStressRequest): void {
