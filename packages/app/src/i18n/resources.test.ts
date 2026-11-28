@@ -52,6 +52,8 @@ const OPTIONAL_ENGLISH_FALLBACK_PREFIXES = [
   "builtinPlugins.",
   "bots.",
   "memory.",
+  // SigNoz cockpit (resources/signoz-cockpit.ts) ships English in every locale for now.
+  "signozCockpit.",
 ];
 function isOptionalEnglishFallbackKey(key: string): boolean {
   return OPTIONAL_ENGLISH_FALLBACK_PREFIXES.some((prefix) => key.startsWith(prefix));
