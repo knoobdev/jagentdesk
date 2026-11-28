@@ -68,6 +68,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   "custom-providers": ["customProviders"],
   jira: ["jira"],
   argocd: ["argocd"],
+  signoz: ["signoz"],
   devices: ["devices", "sideload", "sideloadHostBrowse"],
   workbench: ["workbench"],
   "forge-hub": [

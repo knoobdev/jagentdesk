@@ -19,6 +19,7 @@ const PLUGINS = {
   clusters: { rpc: ["cluster/"], tools: ["kubectl_", "cluster_"] },
   databases: { rpc: ["database/"], tools: ["sql_", "database_"] },
   argocd: { rpc: ["argocd."], tools: ["argocd_"] },
+  signoz: { rpc: ["signoz."], tools: ["signoz_"] },
   "ssh-servers": { rpc: ["ssh."], tools: ["ssh_"] },
   "remote-tasks": { rpc: ["remote_exec."], tools: ["remote_"] },
   "custom-providers": { rpc: ["providers.custom."], tools: ["provider_"] },

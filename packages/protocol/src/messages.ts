@@ -266,6 +266,11 @@ import {
   ArgoCdPushSchemas,
 } from "./argocd/rpc-schemas.js";
 import {
+  SignozRequestSchemas,
+  SignozResponseSchemas,
+  SignozPushSchemas,
+} from "./signoz/rpc-schemas.js";
+import {
   SideloadRequestSchemas,
   SideloadResponseSchemas,
   SideloadPushSchemas,
@@ -4849,6 +4854,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...SpecModeRequestSchemas,
   ...DatabaseRequestSchemas,
   ...ArgoCdRequestSchemas,
+  ...SignozRequestSchemas,
   ...BotsRequestSchemas,
   ...JiraRequestSchemas,
   ...SshRequestSchemas,
@@ -5635,6 +5641,10 @@ export const ServerInfoStatusPayloadSchema = z
         specMode: z.boolean().optional(),
         // Argo CD (spec 30 / ADR-0034). The client gates the Argo CD surface on it.
         argocd: z.boolean().optional(),
+        // SigNoz built-in (spec 43 / ADR-0069); follows the plugin switch. The app gates the
+        // SigNoz settings and cockpit on it.
+        // COMPAT(signoz): added in v0.12.4, remove gate after 2027-06-01.
+        signoz: z.boolean().optional(),
         // Sideload (spec 26 / ADR-0032): the Sims "Sideload" tab and sideload.* / android.* RPCs.
         sideload: z.boolean().optional(),
         // Sideload "Browse host…" (26.9 / ADR-0032 §9): sideload.host.browse. The app shows the
@@ -9864,6 +9874,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ...DatabaseResponseSchemas,
   ...ArgoCdResponseSchemas,
   ...ArgoCdPushSchemas,
+  ...SignozResponseSchemas,
+  ...SignozPushSchemas,
   ...BotsResponseSchemas,
   ...BotsPushSchemas,
   ...JiraResponseSchemas,

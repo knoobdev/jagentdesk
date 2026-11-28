@@ -1,0 +1,13 @@
+{
+  "kind": "builtin",
+  "id": "signoz",
+  "name": "SigNoz",
+  "description": "Query SigNoz traces, logs, metrics, dashboards, alerts and exceptions.",
+  "defaultEnabled": false,
+  "requires": [],
+  "builtinOrder": 9.5,
+  "builtinEntrypoints": {
+    "server": "server/index.ts",
+    "client": "client/index.tsx"
+  }
+}
