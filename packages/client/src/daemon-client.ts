@@ -213,6 +213,7 @@ import type {
   NotificationFeedListPayload,
   NotificationFeedMarkReadPayload,
 } from "@jagentdesk/protocol/notification-feed";
+import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
 
 import { messageTooLargeError } from "./daemon-client-transport-utils.js";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@jagentdesk/protocol/websocket-message-limit";
@@ -2577,6 +2578,10 @@ export class DaemonClient {
     { cwd: string; path: string; onUpdate: (version: FileVersion) => void }
   >();
 
+  /** Local `host.stats` listeners; they share one daemon subscription (ADR-0066). */
+  private hostStatsListeners = new Set<(sample: HostStatsSample) => void>();
+  private hostStatsSubscriptionId: string | null = null;
+
   private logSubscriptions = new Map<
     string,
     {
@@ -3007,6 +3012,8 @@ export class DaemonClient {
     this.rejectPongWaiters(new Error("Daemon client closed"));
     this.terminalStreams.clearSlots();
     this.fileSubscriptions.clear();
+    this.hostStatsListeners.clear();
+    this.hostStatsSubscriptionId = null;
     this.logSubscriptions.clear();
     this.lastServerInfoMessage = null;
     this.owned.disconnected();
@@ -9094,6 +9101,61 @@ export class DaemonClient {
     });
   }
 
+  /**
+   * Follows the host machine's CPU, memory, disk and network (ADR-0066). The daemon samples only
+   * while some client is subscribed, so call the returned stop as soon as the stats leave the
+   * screen. Every listener on this client shares one daemon subscription.
+   */
+  subscribeHostStats(listener: (sample: HostStatsSample) => void): () => void {
+    if (this.lastServerInfoMessage?.features?.hostStats !== true)
+      throw new Error("Update the host to see its machine stats");
+    this.hostStatsListeners.add(listener);
+    if (this.hostStatsSubscriptionId === null) {
+      this.hostStatsSubscriptionId = this.createRequestId();
+      this.sendHostStatsSubscribe(this.hostStatsSubscriptionId);
+    }
+    let subscribed = true;
+    return () => {
+      if (!subscribed) return;
+      subscribed = false;
+      this.hostStatsListeners.delete(listener);
+      const subscriptionId = this.hostStatsSubscriptionId;
+      if (this.hostStatsListeners.size > 0 || subscriptionId === null) return;
+      this.hostStatsSubscriptionId = null;
+      void this.sendNamespacedCorrelatedSessionRequest<"host.stats.unsubscribe.response">({
+        message: { type: "host.stats.unsubscribe.request", subscriptionId },
+      }).catch(() => undefined);
+    };
+  }
+
+  private sendHostStatsSubscribe(subscriptionId: string): void {
+    void this.sendNamespacedCorrelatedSessionRequest<"host.stats.subscribe.response">({
+      message: { type: "host.stats.subscribe.request", subscriptionId },
+    })
+      .then((payload) => {
+        if (payload.sample && payload.subscriptionId === this.hostStatsSubscriptionId)
+          this.deliverHostStats(payload.sample);
+        return;
+      })
+      .catch(() => undefined);
+  }
+
+  private resubscribeHostStats(): void {
+    // The daemon replaces a subscription it still holds under the same id.
+    if (this.hostStatsSubscriptionId !== null)
+      this.sendHostStatsSubscribe(this.hostStatsSubscriptionId);
+  }
+
+  private deliverHostStats(sample: HostStatsSample): void {
+    for (const listener of this.hostStatsListeners) {
+      try {
+        listener(sample);
+      } catch {
+        // A listener's failure must not stop the others.
+      }
+    }
+  }
+
   private requireNotificationFeed(): void {
     if (this.lastServerInfoMessage?.features?.notificationFeed !== true)
       throw new Error("Update the host to see its notification list");
@@ -13564,6 +13626,7 @@ export class DaemonClient {
           this.resubscribeCheckoutDiffSubscriptions();
           this.resubscribeTerminalDirectorySubscriptions();
           this.resubscribeFileSubscriptions();
+          this.resubscribeHostStats();
           this.resubscribeLogSubscriptions();
           this.flushPendingSendQueue();
           this.resolveConnect();
@@ -13579,6 +13642,13 @@ export class DaemonClient {
       this.fileSubscriptions
         .get(consumerMessage.payload.subscriptionId)
         ?.onUpdate(consumerMessage.payload.version);
+    }
+
+    if (
+      consumerMessage.type === "host.stats" &&
+      consumerMessage.payload.subscriptionId === this.hostStatsSubscriptionId
+    ) {
+      this.deliverHostStats(consumerMessage.payload.sample);
     }
 
     this.handleClusterPushMessage(msg);
