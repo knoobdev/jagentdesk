@@ -15,6 +15,7 @@ log.initialize({
 });
 
 import { inheritLoginShellEnvAsync } from "./login-shell-env.js";
+import { resolvePathOverride } from "./startup-paths.js";
 
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -207,13 +208,24 @@ let bootstrapIsComplete = false;
 
 app.setName(APP_NAME);
 
+/** A path override the user asked for is unusable: log and quit before any window or profile. */
+function exitOnBadPathOverride(message: string): never {
+  log.error(`[startup] ${message}; quitting instead of using the default profile`);
+  console.error(`[startup] ${message}; quitting instead of using the default profile`);
+  process.exit(1);
+}
+
 // The desktop app must never discover or attach to a daemon owned by another
 // installation (notably JAgentDesk). Keep the managed daemon's config, PID lock,
 // Tailscale state, and status file in an app-owned home. The renderer settings
 // continue to live in Electron's userData directory; this home is only for the
 // daemon runtime and is intentionally isolated from legacy installs.
-if (!process.env.JAGENTDESK_HOME) {
-  process.env.JAGENTDESK_HOME = path.join(app.getPath("appData"), "JAgentDesk", "daemon");
+{
+  // A relative home would mean something else to the daemon child; make it absolute here.
+  const home = resolvePathOverride("JAGENTDESK_HOME", process.env.JAGENTDESK_HOME);
+  if (home.kind === "invalid") exitOnBadPathOverride(home.message);
+  process.env.JAGENTDESK_HOME =
+    home.kind === "ok" ? home.dir : path.join(app.getPath("appData"), "JAgentDesk", "daemon");
 }
 // Keep the managed JAgentDesk daemon off JAgentDesk's legacy default port. This is
 // also the port exposed by the embedded tsnet bridge, so every desktop status
@@ -440,10 +452,21 @@ function installBrowserWindowOpenHandler(input: {
 // In dev mode, detect git worktrees and isolate each instance so multiple
 // Electron windows can run side-by-side (separate userData = separate lock).
 let devWorktreeName: string | null = null;
-const forcedUserDataDir = process.env.JAGENTDESK_ELECTRON_USER_DATA_DIR?.trim();
-if (forcedUserDataDir) {
-  app.setPath("userData", forcedUserDataDir);
-  log.info("[dev-user-data] forced userData dir:", forcedUserDataDir);
+const forcedUserData = resolvePathOverride(
+  "JAGENTDESK_ELECTRON_USER_DATA_DIR",
+  process.env.JAGENTDESK_ELECTRON_USER_DATA_DIR,
+);
+if (forcedUserData.kind === "invalid") exitOnBadPathOverride(forcedUserData.message);
+if (forcedUserData.kind === "ok") {
+  try {
+    app.setPath("userData", forcedUserData.dir);
+  } catch (error) {
+    // Never continue on the default profile when an isolated one was asked for.
+    exitOnBadPathOverride(
+      `JAGENTDESK_ELECTRON_USER_DATA_DIR ${forcedUserData.dir}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  log.info("[dev-user-data] forced userData dir:", forcedUserData.dir);
 } else if (!app.isPackaged) {
   try {
     const topLevel = execFileSync("git", ["rev-parse", "--show-toplevel"], {
