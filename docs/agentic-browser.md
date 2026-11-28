@@ -58,11 +58,19 @@ agent launch, with or without browser tools, also gets shims (spec 04 §27b item
 
 ## Pane layout
 
-The browser pane shows the agent's steps in a 248 px column left of the page. Below 760 px of pane
-width the column folds into a toolbar toggle that opens it over the page, and the Stealth and logins
-pills drop their text (`pane/cockpit.tsx`). The inspector opens at 525 px, where the column left the
-page about 270 px. Drag the inspector wider, or use "Open in main pane", to see the page beside its
-steps.
+The browser pane shows the agent's steps in a 248 px column left of the page. The leftmost toolbar
+button (`PanelLeft`, "Hide browser steps" / "Show browser steps") opens and closes it at every pane
+width; closed, the page takes the full width.
+
+- 760 px and wider: the column sits beside the page and the choice is stored per client
+  (`steps-column-store.ts`), shared by every browser tab.
+- Narrower: the column starts closed, the toggle opens it over the page for that pane only, and the
+  Stealth and logins pills drop their text. The inspector opens at 525 px, where an inline column
+  left the page about 270 px. Opening it there does not change the stored choice, so a narrow
+  inspector does not reopen the column in every wide pane.
+
+The page surface follows the page area through the pane's ResizeObserver when the column comes or
+goes; the webview stays the same and does not reload.
 
 A tab moves between panes without reloading because its webview never changes parent; the pane
 only positions the webview's surface ([browser-capture-harness.md](browser-capture-harness.md#mechanism)).
