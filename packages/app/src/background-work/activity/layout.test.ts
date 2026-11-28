@@ -75,10 +75,33 @@ describe("layoutActivityTree", () => {
     const collapsed = layoutActivityTree([proc(1, null), ...children]);
     const more = collapsed.cards.find((card) => card.kind === "more");
     expect(more).toMatchObject({ kind: "more", parentPid: 1, hidden: 3 });
+    // The fold comes first, left of the children it stands for.
+    const firstChild = collapsed.cards.find((card) => card.y > CANVAS_PADDING);
+    expect(firstChild?.kind).toBe("more");
     expect(collapsed.cards.filter((card) => card.kind === "process")).toHaveLength(7);
     const expanded = layoutActivityTree([proc(1, null), ...children], { expanded: new Set([1]) });
     expect(expanded.cards.some((card) => card.kind === "more")).toBe(false);
     expect(expanded.cards).toHaveLength(10);
+  });
+
+  test("the oldest exited children fold first; running ones stay", () => {
+    const ended = (pid: number, at: string) =>
+      proc(pid, 1, { state: "exited", exitCode: 0, endedAt: at });
+    const children = [
+      ended(10, "2026-11-29T12:00:01.000Z"),
+      ended(11, "2026-11-29T12:00:02.000Z"),
+      ended(12, "2026-11-29T12:00:03.000Z"),
+      ended(13, "2026-11-29T12:00:04.000Z"),
+      ended(14, "2026-11-29T12:00:05.000Z"),
+      ended(15, "2026-11-29T12:00:06.000Z"),
+      proc(16, 1),
+      proc(17, 1),
+    ];
+    const { cards } = layoutActivityTree([proc(1, null), ...children]);
+    const shown = cards
+      .filter((card) => card.kind === "process" && !card.isRoot)
+      .map((card) => (card.kind === "process" ? card.process.pid : 0));
+    expect(shown).toEqual([12, 13, 14, 15, 16, 17]);
   });
 
   test("no two cards overlap in a wide, deep tree", () => {

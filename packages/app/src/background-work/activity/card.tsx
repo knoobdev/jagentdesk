@@ -6,7 +6,7 @@ import { Check, Cog, Pause, SquareTerminal, X } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import type { Theme } from "@/styles/theme";
-import { hexColorWithAlpha } from "@/utils/color";
+import { tint } from "./tint";
 import type { MoreCardLayout, ProcessCardLayout, ProcessStatus } from "./layout";
 import { PROCESS_ICON_SVGS } from "./process-icon-svgs";
 import { processIconKind, statusChipLabel, usageLine } from "./present";
@@ -149,7 +149,7 @@ const styles = StyleSheet.create((theme) => {
   const cardSurface = dark ? theme.colors.surface2 : theme.colors.surface1;
   const cardBorder: Record<ProcessStatus, string> = {
     running: theme.colors.accent,
-    failed: hexColorWithAlpha(theme.colors.statusDanger, 0.6),
+    failed: tint(theme.colors.statusDanger, 0.6),
     done: theme.colors.border,
     waiting: theme.colors.border,
   };
@@ -170,10 +170,7 @@ const styles = StyleSheet.create((theme) => {
       // Spec 04 §27c: a running card glows with the accent at 8 %, radius 24.
       ...(status === "running"
         ? {
-            shadowColor: hexColorWithAlpha(theme.colors.accent, 0.08),
-            shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: 1,
-            shadowRadius: 24,
+            boxShadow: `0px 0px 24px ${tint(theme.colors.accent, 0.08)}`,
           }
         : {}),
     }),
@@ -213,9 +210,7 @@ const styles = StyleSheet.create((theme) => {
       paddingHorizontal: theme.spacing[2],
       borderRadius: theme.borderRadius.md,
       backgroundColor:
-        status === "waiting"
-          ? theme.colors.surface3
-          : hexColorWithAlpha(statusColor[status], dark ? 0.2 : 0.12),
+        status === "waiting" ? theme.colors.surface3 : tint(statusColor[status], dark ? 0.2 : 0.12),
     }),
     chipText: (status: ProcessStatus) => ({
       fontSize: theme.fontSize.xs,

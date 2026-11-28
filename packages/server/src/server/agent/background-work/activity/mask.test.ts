@@ -39,6 +39,12 @@ describe("shortCommand", () => {
     expect(short).not.toContain("abc");
   });
 
+  test("writes the home folder as ~", () => {
+    expect(shortCommand("/Users/me/.nvm/bin/node /Users/me/p/test.js", "/Users/me")).toBe(
+      "~/.nvm/bin/node ~/p/test.js",
+    );
+  });
+
   test("collapses whitespace and newlines", () => {
     expect(shortCommand("sh  -c\n'echo hi'")).toBe("sh -c 'echo hi'");
   });

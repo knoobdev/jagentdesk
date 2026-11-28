@@ -162,6 +162,21 @@ describe("ActivityTreeTracker", () => {
     expect(nodes.find((node) => node.pid === 1)?.waiting).toBeUndefined();
   });
 
+  test("a process idle for its whole life reads as waiting on first sight", () => {
+    const tree = new ActivityTreeTracker(1);
+    tree.update({
+      now: start,
+      samples: [sample(1, 0, "sh -c run", 5, 60), sample(2, 1, "sleep 900", 0, 45)],
+    });
+    const nodes = tree.snapshot(start);
+    expect(nodes.find((node) => node.pid === 2)?.waiting).toBe(true);
+    // The parent used 5 ms in 60 s and its only child waits, so it waits too.
+    expect(nodes.find((node) => node.pid === 1)?.waiting).toBe(true);
+    const fresh = new ActivityTreeTracker(5);
+    fresh.update({ now: start, samples: [sample(5, 0, "sleep 900", 0, 10)] });
+    expect(fresh.snapshot(start)[0].waiting).toBeUndefined();
+  });
+
   test("the root leaving the table ends the tree", () => {
     const tree = new ActivityTreeTracker(7);
     tree.update({ now: start, samples: [sample(7, 1, "sleep 1", 0, 0)] });

@@ -32,7 +32,27 @@ export interface ActivityOutputSource {
   path: () => Promise<string | null>;
 }
 
+/**
+ * The last tree of tasks that ended while someone watched, so opening one later still shows
+ * what ran. Daemon-wide, bounded, in memory only.
+ */
+const FINISHED_TREES_MAX = 100;
+type ActivityProcesses = AgentBackgroundWorkActivityPayload["tree"]["processes"];
+const finishedTrees = new Map<string, ActivityProcesses>();
+
+function rememberFinishedTree(key: string, processes: ActivityProcesses): void {
+  finishedTrees.delete(key);
+  finishedTrees.set(key, processes);
+  while (finishedTrees.size > FINISHED_TREES_MAX) {
+    const oldest = finishedTrees.keys().next().value;
+    if (oldest === undefined) break;
+    finishedTrees.delete(oldest);
+  }
+}
+
 export interface FollowBackgroundWorkActivityOptions {
+  /** Identifies the task across subscriptions, for its finished tree. */
+  cacheKey?: string;
   /** The task's state now; null once it is gone from the store. */
   task: () => ActivityTaskState | null;
   /** The agent's provider processes now. */
@@ -177,7 +197,14 @@ class ActivityFollower {
   }
 
   private treePayload(running: boolean, now: number): AgentBackgroundWorkActivityPayload["tree"] {
-    if (this.tree) return { status: "available", processes: this.tree.snapshot(now) };
+    const { cacheKey } = this.options;
+    if (this.tree) {
+      const processes = this.tree.snapshot(now);
+      if (!running && this.tree.finished && cacheKey) rememberFinishedTree(cacheKey, processes);
+      return { status: "available", processes };
+    }
+    const remembered = !running && cacheKey ? finishedTrees.get(cacheKey) : undefined;
+    if (remembered) return { status: "available", processes: remembered };
     if (this.unsupported) return { status: "unavailable", reason: "unsupported", processes: [] };
     if (running && this.searches < SEARCHES_BEFORE_UNAVAILABLE) {
       return { status: "searching", processes: [] };

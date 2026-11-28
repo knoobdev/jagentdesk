@@ -99,13 +99,18 @@ export function layoutActivityTree(
     const known = childItems.get(node);
     if (known) return known;
     const all = node.children;
-    const items: Item[] =
-      all.length <= MAX_VISIBLE_CHILDREN || expanded.has(node.process.pid)
-        ? all.map((child) => ({ node: child }))
-        : [
-            ...all.slice(0, MAX_VISIBLE_CHILDREN).map((child) => ({ node: child })),
-            { more: { parentPid: node.process.pid, hidden: all.length - MAX_VISIBLE_CHILDREN } },
-          ];
+    let items: Item[];
+    if (all.length <= MAX_VISIBLE_CHILDREN || expanded.has(node.process.pid)) {
+      items = all.map((child) => ({ node: child }));
+    } else {
+      // The oldest exited children fold first, so what runs now stays in view; the fold sits
+      // first, where those children were.
+      const keep = new Set(foldOrder(all).slice(0, MAX_VISIBLE_CHILDREN));
+      items = [
+        { more: { parentPid: node.process.pid, hidden: all.length - MAX_VISIBLE_CHILDREN } },
+        ...all.filter((child) => keep.has(child)).map((child) => ({ node: child })),
+      ];
+    }
     childItems.set(node, items);
     return items;
   };
@@ -188,6 +193,15 @@ export function layoutActivityTree(
     width: totalWidth + CANVAS_PADDING * 2,
     height: maxBottom + CANVAS_PADDING * 2,
   };
+}
+
+/** Children in the order they stay visible: running ones, then the most recently ended. */
+function foldOrder(children: readonly TreeNode[]): TreeNode[] {
+  const running = children.filter((child) => child.process.state === "running");
+  const ended = children
+    .filter((child) => child.process.state !== "running")
+    .toSorted((a, b) => (b.process.endedAt ?? "").localeCompare(a.process.endedAt ?? ""));
+  return [...running, ...ended];
 }
 
 function connector(

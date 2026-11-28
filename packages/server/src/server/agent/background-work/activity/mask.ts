@@ -4,6 +4,8 @@
  * showing a token does.
  */
 
+import { homedir } from "node:os";
+
 export const MASK = "••••";
 /** ADR-0068 §1: the most of a command line sent per process. */
 export const COMMAND_MAX_CHARS = 200;
@@ -57,8 +59,12 @@ export function maskSecrets(command: string): string {
   return masked;
 }
 
-/** Masks, collapses whitespace and cuts to {@link COMMAND_MAX_CHARS} with "…". */
-export function shortCommand(command: string): string {
-  const flat = maskSecrets(command).replace(/\s+/g, " ").trim();
+/**
+ * Masks, writes the home folder as `~`, collapses whitespace and cuts to
+ * {@link COMMAND_MAX_CHARS} with "…".
+ */
+export function shortCommand(command: string, home: string = homedir()): string {
+  let flat = maskSecrets(command).replace(/\s+/g, " ").trim();
+  if (home.length > 1) flat = flat.split(home).join("~");
   return flat.length > COMMAND_MAX_CHARS ? `${flat.slice(0, COMMAND_MAX_CHARS - 1)}…` : flat;
 }

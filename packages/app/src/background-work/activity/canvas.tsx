@@ -13,7 +13,7 @@ import { Minus, Plus } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import type { Theme } from "@/styles/theme";
-import { hexColorWithAlpha } from "@/utils/color";
+import { tint } from "./tint";
 import { MoreCard, ProcessCard } from "./card";
 import {
   fitViewport,
@@ -21,6 +21,7 @@ import {
   MAX_ZOOM,
   MIN_ZOOM,
   zoomAround,
+  type ActivityLayout,
   type ActivityProcess,
   type ProcessStatus,
   type Viewport,
@@ -31,42 +32,102 @@ const ThemedPlus = withUnistyles(Plus, mutedIconColorMapping);
 const ThemedMinus = withUnistyles(Minus, mutedIconColorMapping);
 
 /** Spec 04 §27c: connector colour by the child's state. */
-function statusStroke(theme: Theme, status: ProcessStatus): { stroke: string } {
+function statusStroke(
+  theme: Theme,
+  status: ProcessStatus,
+): { stroke: string; strokeOpacity: number } {
   switch (status) {
     case "running":
-      return { stroke: theme.colors.accent };
+      return { stroke: theme.colors.accent, strokeOpacity: 1 };
     case "done":
-      return { stroke: hexColorWithAlpha(theme.colors.statusSuccess, 0.5) };
+      // "Done" lines are the success colour, faded: they are history.
+      return { stroke: theme.colors.statusSuccess, strokeOpacity: 0.5 };
     case "failed":
-      return { stroke: theme.colors.statusDanger };
+      return { stroke: theme.colors.statusDanger, strokeOpacity: 1 };
     default:
-      return { stroke: theme.colors.foregroundMuted };
+      return { stroke: theme.colors.foregroundMuted, strokeOpacity: 1 };
   }
 }
 
 const STATUSES: ProcessStatus[] = ["running", "done", "waiting", "failed"];
-const CONNECTOR_PATHS = {
-  running: withUnistyles(Path, (theme: Theme) => statusStroke(theme, "running")),
-  done: withUnistyles(Path, (theme: Theme) => statusStroke(theme, "done")),
-  waiting: withUnistyles(Path, (theme: Theme) => statusStroke(theme, "waiting")),
-  failed: withUnistyles(Path, (theme: Theme) => statusStroke(theme, "failed")),
-};
-function portColors(theme: Theme, status: ProcessStatus) {
-  return { ...statusStroke(theme, status), fill: theme.colors.surface0 };
+
+interface ConnectorColors {
+  lines: Record<ProcessStatus, { stroke: string; strokeOpacity: number }>;
+  portFill: string;
+  grid: string;
+  gridOpacity: number;
 }
-const PORTS = {
-  running: withUnistyles(Circle, (theme: Theme) => portColors(theme, "running")),
-  done: withUnistyles(Circle, (theme: Theme) => portColors(theme, "done")),
-  waiting: withUnistyles(Circle, (theme: Theme) => portColors(theme, "waiting")),
-  failed: withUnistyles(Circle, (theme: Theme) => portColors(theme, "failed")),
-};
-const GridDot = withUnistyles(Circle, (theme: Theme) => ({
-  fill: hexColorWithAlpha(theme.colors.foregroundMuted, theme.colorScheme === "dark" ? 0.22 : 0.18),
+
+/**
+ * The dot grid, connectors and ports in one SVG. It is themed as a whole: `withUnistyles`
+ * wraps a component in a `display: contents` div on web, which is not valid inside `<svg>`.
+ */
+function ConnectorLayer({
+  width,
+  height,
+  connectors,
+  colors,
+}: {
+  width: number;
+  height: number;
+  connectors: ActivityLayout["connectors"];
+  colors?: ConnectorColors;
+}): ReactElement | null {
+  if (!colors) return null;
+  return (
+    <Svg width={width} height={height}>
+      <Defs>
+        <Pattern id="activity-grid" width={20} height={20} patternUnits="userSpaceOnUse">
+          <Circle cx={1} cy={1} r={1} fill={colors.grid} fillOpacity={colors.gridOpacity} />
+        </Pattern>
+      </Defs>
+      <Rect x={0} y={0} width={width} height={height} fill="url(#activity-grid)" />
+      {connectors.map((line) => (
+        <Path
+          key={line.key}
+          d={line.path}
+          {...colors.lines[line.status]}
+          strokeWidth={1.5}
+          fill="none"
+        />
+      ))}
+      {connectors.flatMap((line) =>
+        [
+          { key: `${line.key}-from`, point: line.from },
+          { key: `${line.key}-to`, point: line.to },
+        ].map(({ key, point }) => (
+          <Circle
+            key={key}
+            cx={point.x}
+            cy={point.y}
+            r={PORT_RADIUS}
+            {...colors.lines[line.status]}
+            fill={colors.portFill}
+            strokeWidth={1.5}
+          />
+        )),
+      )}
+    </Svg>
+  );
+}
+
+const ThemedConnectorLayer = withUnistyles(ConnectorLayer, (theme: Theme) => ({
+  colors: {
+    lines: {
+      running: statusStroke(theme, "running"),
+      done: statusStroke(theme, "done"),
+      waiting: statusStroke(theme, "waiting"),
+      failed: statusStroke(theme, "failed"),
+    },
+    portFill: theme.colors.surface0,
+    grid: theme.colors.foregroundMuted,
+    gridOpacity: theme.colorScheme === "dark" ? 0.22 : 0.18,
+  },
 }));
 
 const PORT_RADIUS = 3;
 /** The toolbar along the top and the legend along the bottom keep the tree clear of them. */
-const TOOLBAR_SPACE = 20;
+const TOOLBAR_SPACE = 40;
 const LEGEND_SPACE = 28;
 const DRAG_THRESHOLD = 4;
 const BUTTON_ZOOM = 1.2;
@@ -198,43 +259,13 @@ export function ActivityCanvas({
       {...responder.panHandlers}
     >
       <View style={[styles.content, contentStyle]} testID="activity-canvas-content">
-        <Svg width={layout.width} height={layout.height} style={styles.svg}>
-          <Defs>
-            <Pattern id="activity-grid" width={20} height={20} patternUnits="userSpaceOnUse">
-              <GridDot cx={1} cy={1} r={1} />
-            </Pattern>
-          </Defs>
-          <Rect
-            x={0}
-            y={0}
+        <View style={styles.svg} pointerEvents="none">
+          <ThemedConnectorLayer
             width={layout.width}
             height={layout.height}
-            fill="url(#activity-grid)"
+            connectors={layout.connectors}
           />
-          {layout.connectors.map((line) => {
-            const Line = CONNECTOR_PATHS[line.status];
-            return <Line key={line.key} d={line.path} strokeWidth={1.5} fill="none" />;
-          })}
-          {layout.connectors.map((line) => {
-            const Port = PORTS[line.status];
-            return [
-              <Port
-                key={`${line.key}-from`}
-                cx={line.from.x}
-                cy={line.from.y}
-                r={PORT_RADIUS}
-                strokeWidth={1.5}
-              />,
-              <Port
-                key={`${line.key}-to`}
-                cx={line.to.x}
-                cy={line.to.y}
-                r={PORT_RADIUS}
-                strokeWidth={1.5}
-              />,
-            ];
-          })}
-        </Svg>
+        </View>
         {layout.cards.map((card) =>
           card.kind === "process" ? (
             <ProcessCard
@@ -428,7 +459,10 @@ const styles = StyleSheet.create((theme) => ({
     width: 14,
     height: 2,
     borderRadius: 1,
-    backgroundColor: statusStroke(theme, status).stroke,
+    backgroundColor:
+      status === "done"
+        ? tint(theme.colors.statusSuccess, 0.5)
+        : statusStroke(theme, status).stroke,
   }),
   legendText: { fontSize: theme.fontSize.xs, color: theme.colors.foregroundMuted },
 }));

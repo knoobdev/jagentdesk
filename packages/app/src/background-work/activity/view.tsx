@@ -33,6 +33,13 @@ const SIDE_LIST_WIDTH = 200;
 /** The canvas's height when the page lays it out (phone sheet, narrow tab). */
 const STACKED_CANVAS_HEIGHT = 360;
 const MIN_CANVAS_HEIGHT = 240;
+/** The progress line (18) and the gap under it (8). */
+const PROGRESS_ROW_SPACE = 26;
+const MIN_FIXED_BODY = 160;
+
+function hasProgressLine(activity: JAgentDeskAgentBackgroundWorkActivity): boolean {
+  return activity.progress !== undefined || activity.milestones.length > 0;
+}
 
 /**
  * The "Activity" tab (ADR-0068, spec 04 §27c): progress on top, the live process tree as a
@@ -62,6 +69,8 @@ export function BackgroundWorkActivityView({
     setWidth(event.nativeEvent.layout.width);
   }, []);
   const activity = state.status === "live" ? state.activity : null;
+  // In the popover the box keeps the output's height: the progress line comes out of it.
+  const progressSpace = activity && hasProgressLine(activity) ? PROGRESS_ROW_SPACE : 0;
   const side = width >= SIDE_LIST_MIN_WIDTH;
 
   return (
@@ -77,7 +86,9 @@ export function BackgroundWorkActivityView({
       <View
         style={[
           side ? styles.bodySide : styles.bodyStacked,
-          height !== undefined ? { height } : null,
+          height !== undefined
+            ? { height: Math.max(MIN_FIXED_BODY, height - progressSpace), minHeight: 0 }
+            : null,
         ]}
       >
         <TreeArea state={state} stacked={!side && height === undefined} />
@@ -280,7 +291,7 @@ const styles = StyleSheet.create((theme) => ({
   section: { gap: theme.spacing[2] },
   sectionFill: { flex: 1, minHeight: 0, gap: theme.spacing[2] },
   header: { flexDirection: "row", alignItems: "center", minHeight: 28 },
-  progressRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[3] },
+  progressRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[3], height: 18 },
   progressTrack: {
     flex: 1,
     height: 6,
@@ -295,7 +306,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontVariant: ["tabular-nums"],
   },
-  latest: { fontSize: 13, color: theme.colors.foregroundMuted },
+  latest: { fontSize: 13, lineHeight: 18, color: theme.colors.foregroundMuted },
   bodySide: { flex: 1, minHeight: MIN_CANVAS_HEIGHT, flexDirection: "row", gap: theme.spacing[3] },
   bodyStacked: { flex: 1, minHeight: MIN_CANVAS_HEIGHT, gap: theme.spacing[3] },
   tree: { flex: 1, minWidth: 0, minHeight: 0, position: "relative" },

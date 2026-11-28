@@ -127,7 +127,7 @@ export class ActivityTreeTracker {
       memoryBytes: sample.memoryBytes,
       cpuTimeMs: sample.cpuTimeMs,
       sampledAtMs: now,
-      idleSinceMs: idle ? (known?.idleSinceMs ?? now) : null,
+      idleSinceMs: idle ? idleSince(known, sample, now) : null,
       order: known?.order ?? this.nextOrder++,
     });
   }
@@ -178,6 +178,17 @@ export class ActivityTreeTracker {
       this.processes.delete(process.pid);
     }
   }
+}
+
+/**
+ * First sight of an idle process: one that has used almost no CPU in its whole life (a `sleep`,
+ * a watcher) has been idle since it started, not since the viewer arrived.
+ */
+function idleSince(known: TrackedProcess | undefined, sample: ProcessSample, now: number): number {
+  if (known) return known.idleSinceMs ?? now;
+  const lifeMs = sample.elapsedSeconds * 1000;
+  const lifetimeIdle = lifeMs > 0 && sample.cpuTimeMs / lifeMs < IDLE_CPU_PERCENT / 100;
+  return lifetimeIdle ? now - lifeMs : now;
 }
 
 function toPayload(

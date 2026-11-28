@@ -9427,6 +9427,7 @@ export class Session {
       const owner = target.agent ?? target.record;
       const current = () => this.agentManager.getAgentBackgroundWorkDetail(agentId, itemId);
       const stop = await followBackgroundWorkActivity({
+        cacheKey: JSON.stringify([agentId, itemId]),
         task: () => {
           const now = current();
           return now ? { status: now.status, exitCode: now.exitCode, providerPid: now.pid } : null;
