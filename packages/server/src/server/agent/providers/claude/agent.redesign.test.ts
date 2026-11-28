@@ -1657,6 +1657,81 @@ test("a new turn clears an interrupt flag no result will consume", async () => {
   await session.close();
 });
 
+test("an autonomous turn whose own reply is aborted ends instead of running for good", async () => {
+  const session = await createSession();
+  const internal: SessionStateInternals = asInternals(session);
+  const queryMock = createPendingQueryMock();
+  const events: AgentStreamEvent[] = [];
+  session.subscribe((event) => events.push(event));
+
+  // Claude wakes up for a finished background task. Nobody interrupted it, so an aborted result
+  // (a request timeout reads "The operation was aborted") is this turn's own failure.
+  await internal.routeSdkMessageFromPump(claudeTurnInit(), queryMock);
+  expect(internal.autonomousTurn).not.toBeNull();
+  await internal.routeSdkMessageFromPump(
+    { ...abortedResult(), errors: ["The operation was aborted due to timeout"] },
+    queryMock,
+  );
+
+  expect(internal.autonomousTurn).toBeNull();
+  expect(internal.turnState).toBe("idle");
+  expect(events.filter((event) => event.type === "turn_failed")).toHaveLength(1);
+
+  await session.close();
+});
+
+test("a sent message whose reply is aborted without an interrupt fails its turn", async () => {
+  sdkQueryFactory.mockImplementation(() => createPendingQueryMock());
+  const session = await createSession();
+  const internal: InterruptInternals = asInternals(session);
+  const queryMock = createPendingQueryMock();
+  const events: AgentStreamEvent[] = [];
+  session.subscribe((event) => events.push(event));
+
+  await session.startTurn("long task");
+  await internal.routeSdkMessageFromPump(claudeTurnInit(), queryMock);
+  await internal.routeSdkMessageFromPump(
+    { ...abortedResult(), errors: ["Request was aborted."] },
+    queryMock,
+  );
+
+  expect(internal.activeForegroundTurnId).toBeNull();
+  expect(events.filter((event) => event.type === "turn_failed")).toHaveLength(1);
+
+  await session.close();
+});
+
+test("aborted results stay dropped after an interrupt until Claude starts its next turn", async () => {
+  const queryMock = createInterruptibleQueryMock();
+  sdkQueryFactory.mockImplementation(() => queryMock);
+  const session = await createSession();
+  const internal: InterruptInternals = asInternals(session);
+  const events: AgentStreamEvent[] = [];
+  session.subscribe((event) => events.push(event));
+
+  await session.startTurn("long task");
+  const promptUuid = await readFirstPromptUuid();
+  await internal.routeSdkMessageFromPump(commandLifecycle(promptUuid ?? "", "started"), queryMock);
+  await internal.routeSdkMessageFromPump(claudeTurnInit(), queryMock);
+  await session.interrupt();
+  await vi.waitFor(() => expect(queryMock.interrupt).toHaveBeenCalledTimes(1));
+
+  // The replacement is sent before the interrupted request reports; both leftovers are dropped.
+  const { turnId } = await session.startTurn("replacement");
+  const leftover = { ...abortedResult(), errors: ["Request was aborted."] };
+  await internal.routeSdkMessageFromPump(leftover, queryMock);
+  await internal.routeSdkMessageFromPump(leftover, queryMock);
+  expect(internal.activeForegroundTurnId).toBe(turnId);
+  expect(events.filter((event) => event.type === "turn_failed")).toHaveLength(0);
+
+  await internal.routeSdkMessageFromPump(claudeTurnInit(), queryMock);
+  await internal.routeSdkMessageFromPump(successResult(), queryMock);
+  expect(internal.activeForegroundTurnId).toBeNull();
+  expect(events.filter((event) => event.type === "turn_failed")).toHaveLength(0);
+
+  await session.close();
+});
+
 test("tracks run lifecycle transitions for success, error, and interrupt", async () => {
   const session = await createSession();
   let streamCase: "success" | "error" | "interrupt" = "success";
