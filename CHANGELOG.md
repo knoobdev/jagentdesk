@@ -1,9 +1,33 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.3`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.4`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.4 — 2026-11-29
+
+SigNoz plugin (agent tools by role, browser sign-in or API key, full cockpit), "Thinking…" row that stayed on fixed,
+Worktrees page (built-in plugin), machine stats under Usage, background task Activity tree, remote-workspace browser tabs
+through their host, collapsible Agentic browser steps column. Full notes: [docs/releases/v0.12.4.md](docs/releases/v0.12.4.md).
+
+### Changes
+
+- SigNoz built-in plugin (ADR-0069, default off): `signoz_*` agent tools (read for Viewer; writes for Editor/Admin behind
+  permission cards), Sign in with browser or API key, cockpit for Services, Traces, Logs, Metrics, Dashboards, Alerts,
+  Exceptions.
+- Worktrees built-in plugin (ADR-0067, default on): worktrees page with attribution, size, status, remove/clean up; an
+  agent's worktrees.
+- Machine stats row (CPU/RAM/Disk/Net) under Usage, sampled only while watched (ADR-0066).
+- Background task Activity tab: process tree cards and progress milestones (ADR-0068).
+- Browser tabs of a remote workspace load through that host's daemon over relay or direct (Paseo #10944, ADR-0065).
+- Agentic browser steps column can be closed and is remembered.
+
+### Fixes
+
+- "Thinking…" row and timer no longer stick after a chain of autonomous turns (timeline sync kept its catch-up duty; the
+  held footer ends with its turn); a Claude turn whose own reply is aborted ends instead of running.
+- Desktop dev overrides for userData/home are resolved to absolute paths.
 
 ## v0.12.3 — 2026-11-28
 
