@@ -3009,6 +3009,8 @@ export class VoiceAssistantWebSocketServer {
         argocd: true,
         // Jira (spec 29 / ADR-0034): the built-in plugin owns the service; its state masks this.
         jira: true,
+        // SigNoz (spec 43 / ADR-0069): the built-in plugin state masks this (default off).
+        signoz: true,
         // Advertise the plugin management surface only when a PluginService is
         // wired; without it the plugin.* RPCs return empty/disabled results.
         ...(this.pluginRuntime

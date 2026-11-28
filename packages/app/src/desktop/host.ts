@@ -291,9 +291,23 @@ export interface DesktopArgoCdBridge {
   }) => Promise<DesktopArgoCdSsoResult>;
 }
 
+export type DesktopSignozSignInResult =
+  | { ok: true; accessToken: string; refreshToken: string }
+  | {
+      ok: false;
+      errorCode: "cancelled" | "timeout" | "load_failed" | "invalid_input" | "busy";
+      message: string;
+    };
+
+/** SigNoz "Sign in with browser" (spec 43.1): Electron only. */
+export interface DesktopSignozBridge {
+  browserSignIn: (input: { url: string; timeoutMs?: number }) => Promise<DesktopSignozSignInResult>;
+}
+
 export interface DesktopHostBridge {
   platform?: string;
   argocd?: DesktopArgoCdBridge;
+  signoz?: DesktopSignozBridge;
   browserHostLabel?: string;
   browserHostInstanceId?: string;
   invoke?: DesktopInvokeBridge["invoke"];

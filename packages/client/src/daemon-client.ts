@@ -2137,6 +2137,22 @@ export type ArgoCdResponsePayload<T extends ArgoCdRequestType> = CorrelatedRespo
   ArgoCdResponseTypeOf<T>
 >;
 
+// SigNoz (spec 43 / ADR-0069): one typed entry point for every `signoz.*.request`, like Argo CD.
+export type SignozRequestType = Extract<SessionInboundMessage["type"], `signoz.${string}.request`>;
+
+export type SignozRequestParams<T extends SignozRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type SignozResponseTypeOf<T extends SignozRequestType> = T extends `${infer Prefix}.request`
+  ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+  : never;
+
+export type SignozResponsePayload<T extends SignozRequestType> = CorrelatedResponsePayload<
+  SignozResponseTypeOf<T>
+>;
+
 /**
  * The request could not complete because the daemon connection was lost, not
  * established, or timed out. Callers may retry once the connection recovers.
@@ -10815,6 +10831,26 @@ export class DaemonClient {
     return this.sendNamespacedCorrelatedSessionRequest<
       ArgoCdResponseTypeOf<T>,
       ArgoCdResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
+  // ── SigNoz (spec 43 / ADR-0069) ──
+  // Gated on `server_info.features.signoz`. Tokens and API keys never come back; failures arrive
+  // as `{ error, errorCode }` on the response payload. A turned-off plugin rejects with
+  // `plugin_disabled`.
+  async signoz<T extends SignozRequestType>(
+    type: T,
+    params: SignozRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<SignozResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.signoz !== true)
+      throw new Error("Update the host or turn on SigNoz to use SigNoz");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      SignozResponseTypeOf<T>,
+      SignozResponsePayload<T>
     >({
       message: { ...params, type },
       timeout: options?.timeout,
