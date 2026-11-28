@@ -18,6 +18,7 @@ do not rename them.
 | `custom-providers` | Custom API providers                          | on      |               |
 | `jira`             | Jira                                          | on      |               |
 | `argocd`           | Argo CD                                       | on      | `clusters`    |
+| `signoz`           | SigNoz ([guide](signoz.md))                   | off     |               |
 | `devices`          | Devices & simulators ([guide](simulators.md)) | on      |               |
 | `workbench`        | Workbench                                     | on      | `devices`     |
 | `forge-hub`        | Forge Hub ([forges](forge-providers.md))      | on      |               |
@@ -32,7 +33,7 @@ do not rename them.
 
 The same Built-in list also holds `bots` ([Bots](bots.md)), `worktree-include`, the bundled
 provider plugins and the `*-usage-source` plugins. Those keep the SDK runtime described in
-[Plugins](plugins.md#bundled-plugins); this doc covers the 19 features above. The manifest in
+[Plugins](plugins.md#bundled-plugins); this doc covers the 20 features above. The manifest in
 `plugins/<id>/jagentdesk-plugin.json` is the source of truth for names, defaults and dependencies.
 
 ## Turning a built-in off
