@@ -102,7 +102,9 @@ export async function saveConnectedLoginForContents(
   if (!domain) {
     return null;
   }
-  const ses = getProfileSession();
+  // The tab's own session: a tab of a workspace on another host keeps its logins in that
+  // host's partition (ADR-0065 §3).
+  const ses = contents.session;
   const cookies = await ses.cookies.get({ domain });
   if (cookies.length === 0) {
     return null;

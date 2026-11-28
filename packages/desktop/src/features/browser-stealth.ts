@@ -520,14 +520,26 @@ const WEBRTC_DISABLE_SOURCE =
   "(() => { try { const N = () => { throw new DOMException('WebRTC disabled', 'NotAllowedError'); };" +
   " window.RTCPeerConnection = N; window.webkitRTCPeerConnection = N; } catch (e) {} })();";
 
+let isProxiedSession: (session: object) => boolean = () => false;
+
+/**
+ * Sessions whose traffic all goes through a local proxy (host partitions, ADR-0065) keep WebRTC
+ * on proxied UDP only, whatever the profile says: the guest must not reach the network beside
+ * the proxy.
+ */
+export function setProxiedSessionCheck(check: (session: object) => boolean): void {
+  isProxiedSession = check;
+}
+
 // WebRTC can leak the real public IP via STUN/UDP even behind an HTTP proxy.
 // `force-proxy` restricts ICE to proxy-reachable candidates; `disable` also
 // neutralises RTCPeerConnection in the page so no candidate is gathered.
 function applyWebRtcPolicy(contents: WebContents, profile: BrowserFingerprintProfile | null): void {
   try {
-    contents.setWebRTCIPHandlingPolicy(
-      profile && profile.webrtcPolicy !== "default" ? "disable_non_proxied_udp" : "default",
-    );
+    const proxiedOnly =
+      isProxiedSession(contents.session) ||
+      (profile !== null && profile.webrtcPolicy !== "default");
+    contents.setWebRTCIPHandlingPolicy(proxiedOnly ? "disable_non_proxied_udp" : "default");
   } catch (error) {
     logWarn("webrtc-policy failed", contents, error);
   }
