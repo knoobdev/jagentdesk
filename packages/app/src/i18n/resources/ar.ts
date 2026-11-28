@@ -690,6 +690,21 @@ export const ar: TranslationResources = {
         invalidUrl: "متصفح غير صالح URL",
         unsupportedProtocol: "متصفح محظور غير مدعوم URL:{{protocol}}",
       },
+      routing: {
+        tooltipHost: "التصفح عبر {{hostName}}. انقر للتصفح محلياً.",
+        tooltipLocal: "التصفح محلياً. انقر للتصفح عبر {{hostName}}.",
+        switchToLocal: "تبديل توجيه المتصفح من {{hostName}} إلى محلي",
+        switchToHost: "تبديل توجيه المتصفح من محلي إلى {{hostName}}",
+      },
+      proxy: {
+        connecting: "جارٍ الاتصال بـ {{hostName}}...",
+        reconnecting: "جارٍ إعادة الاتصال بـ {{hostName}}...",
+        offlineTitle: "{{hostName}} غير متصل",
+        offlineDescription: "انتظر إعادة اتصال المضيف أو تصفح محلياً.",
+        errorTitle: "تعذر الاتصال بوكيل المتصفح",
+        browseLocally: "التصفح محلياً",
+        loadsLocally: "تُحمَّل هذه الصفحة من هذا الكمبيوتر، وليس من {{hostName}}",
+      },
     },
     terminal: {
       fileUploaded: "تم رفع الملف",

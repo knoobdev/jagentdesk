@@ -12,6 +12,7 @@ import type { PanelDescriptor, PanelRegistration } from "@/panels/panel-registry
 import { queryClient } from "@/data/query-client";
 import { buildTerminalsQueryKey } from "@/screens/workspace/terminals/state";
 import { usePanelStore } from "@/stores/panel-store";
+import { openUrlInWorkspaceBrowserTab } from "@/desktop/browser/open-in-workspace-tab";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory, useWorkspaceFields } from "@/stores/session-store-hooks";
 
@@ -94,6 +95,12 @@ function TerminalPanel() {
       checkout: { serverId, cwd: workspaceDirectory, isGit: isGitCheckout },
     });
   }, [isGitCheckout, openFileExplorerForCheckout, serverId, workspaceDirectory]);
+  // A loopback link in a terminal of a workspace on another host opens in an in-app tab that
+  // loads from that host (ADR-0065).
+  const handleOpenBrowserUrl = useCallback(
+    (url: string) => openUrlInWorkspaceBrowserTab({ serverId, workspaceId, url }),
+    [serverId, workspaceId],
+  );
   invariant(target.kind === "terminal", "TerminalPanel requires terminal target");
 
   if (!workspaceDirectory) {
@@ -113,6 +120,7 @@ function TerminalPanel() {
       isPaneFocused={isPaneFocused}
       onOpenFileExplorer={handleOpenFileExplorer}
       onOpenWorkspaceFile={openFileInWorkspace}
+      onOpenBrowserUrl={handleOpenBrowserUrl}
     />
   );
 }

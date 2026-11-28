@@ -669,6 +669,21 @@ export const en = {
         invalidUrl: "Invalid browser URL",
         unsupportedProtocol: "Blocked unsupported browser URL: {{protocol}}",
       },
+      routing: {
+        tooltipHost: "Browsing through {{hostName}}. Click to browse locally.",
+        tooltipLocal: "Browsing locally. Click to browse through {{hostName}}.",
+        switchToLocal: "Switch browser routing from {{hostName}} to Local",
+        switchToHost: "Switch browser routing from Local to {{hostName}}",
+      },
+      proxy: {
+        connecting: "Connecting to {{hostName}}...",
+        reconnecting: "Reconnecting to {{hostName}}...",
+        offlineTitle: "{{hostName}} is offline",
+        offlineDescription: "Wait for the host to reconnect or browse locally.",
+        errorTitle: "Could not connect browser proxy",
+        browseLocally: "Browse locally",
+        loadsLocally: "This page loads from this computer, not from {{hostName}}",
+      },
     },
     terminal: {
       fileUploaded: "File uploaded",

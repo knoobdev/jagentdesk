@@ -5,6 +5,7 @@ import {
   createBrowserRecord,
   normalizeBrowserUrl,
   removeBrowserFromIndex,
+  resolveBrowserRoutingMode,
   sanitizeBrowsersForPersist,
 } from "./state";
 
@@ -144,5 +145,25 @@ describe("sanitizeBrowsersForPersist", () => {
 
     expect(persisted.browsersById.b1?.isLoading).toBe(false);
     expect(persisted.browsersById.b1?.lastError).toBe(null);
+  });
+});
+
+describe("resolveBrowserRoutingMode", () => {
+  it("defaults to host for remote workspaces and local for local workspaces", () => {
+    const legacy = createBrowserRecord({
+      browserId: "b1",
+      initialUrl: "http://localhost:3000",
+      now: 0,
+    });
+    expect(legacy.routingMode).toBeUndefined();
+    expect(resolveBrowserRoutingMode(legacy, true)).toBe("host");
+    expect(resolveBrowserRoutingMode(legacy, false)).toBe("local");
+
+    const updated = applyBrowserPatch({ browsersById: { b1: legacy } }, "b1", {
+      routingMode: "local",
+    });
+    expect(updated.browsersById.b1?.routingMode).toBe("local");
+    expect(resolveBrowserRoutingMode(updated.browsersById.b1, true)).toBe("local");
+    expect(sanitizeBrowsersForPersist(updated).browsersById.b1?.routingMode).toBe("local");
   });
 });

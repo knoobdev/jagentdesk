@@ -435,12 +435,14 @@ export function prepareBrowserWebview(
     browserId: string;
     workspaceId: string;
     initialUrl?: string | null;
+    partition?: string;
     profileHost?: BrowserWebviewProfileHost;
   },
 ): void {
   const browser = getBrowserBridge(input.profileHost);
+  const targetPartition = input.partition ?? browser.profilePartition;
   webview.setAttribute(BROWSER_ID_ATTRIBUTE, input.browserId);
-  webview.setAttribute("partition", browser.profilePartition);
+  webview.setAttribute("partition", targetPartition);
   webview.setAttribute("allowpopups", "true");
   webview.setAttribute("spellcheck", "false");
   webview.setAttribute("autosize", "on");
@@ -463,10 +465,15 @@ export function prepareBrowserWebview(
   notifyBrowserWebviewsChanged();
 }
 
+export function getResidentBrowserWebviewPartition(webview: HTMLElement): string | null {
+  return trimNonEmpty(webview.getAttribute("partition"));
+}
+
 export function ensureResidentBrowserWebview(input: {
   browserId: string;
   workspaceId: string;
   url: string;
+  partition?: string;
   profileHost?: BrowserWebviewProfileHost;
 }): HTMLElement | null {
   const browserId = trimNonEmpty(input.browserId);
@@ -478,18 +485,29 @@ export function ensureResidentBrowserWebview(input: {
     return null;
   }
 
+  const browser = getBrowserBridge(input.profileHost);
+  const desiredPartition = input.partition ?? browser.profilePartition;
+
+  // A guest cannot change partition once attached: a tab that must load from another host (or
+  // back from it) gets a new webview (ADR-0065).
   const resident = residentWebviewsByBrowserId.get(browserId) ?? null;
   if (resident?.isConnected) {
-    releaseResidentBrowserWebview(browserId, resident);
-    return resident;
+    if (getResidentBrowserWebviewPartition(resident) === desiredPartition) {
+      releaseResidentBrowserWebview(browserId, resident);
+      return resident;
+    }
+    removeBrowserWebviewElement({ browserId, webContentsId: null });
   }
 
   const existing = findBrowserWebview(browserId, ownerDocument);
   if (existing) {
-    if (existing.closest(`#${RESIDENT_BROWSER_HOST_ID}`)) {
-      releaseResidentBrowserWebview(browserId, existing);
+    if (getResidentBrowserWebviewPartition(existing) === desiredPartition) {
+      if (existing.closest(`#${RESIDENT_BROWSER_HOST_ID}`)) {
+        releaseResidentBrowserWebview(browserId, existing);
+      }
+      return existing;
     }
-    return existing;
+    removeBrowserWebviewElement({ browserId, webContentsId: null });
   }
 
   const webview = ownerDocument.createElement("webview") as BrowserWebviewElement;
@@ -497,7 +515,8 @@ export function ensureResidentBrowserWebview(input: {
     browserId,
     workspaceId: input.workspaceId,
     initialUrl: input.url,
-    profileHost: input.profileHost,
+    partition: desiredPartition,
+    profileHost: browser,
   });
   releaseResidentBrowserWebview(browserId, webview);
   return webview;

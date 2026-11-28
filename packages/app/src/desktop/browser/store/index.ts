@@ -7,6 +7,7 @@ import {
   type BrowserIndexState,
   type BrowserRecord,
   type BrowserRecordPatch,
+  type BrowserRoutingMode,
   type BrowserTabOpener,
   createBrowserRecord,
   normalizeBrowserUrl,
@@ -15,13 +16,19 @@ import {
   trimNonEmpty,
 } from "./state";
 
-export type { BrowserRecord, BrowserTabOpener } from "./state";
+export { resolveBrowserRoutingMode } from "./state";
+export type { BrowserRecord, BrowserRoutingMode, BrowserTabOpener } from "./state";
 
 interface BrowserStoreState extends BrowserIndexState {
-  createBrowser: (input?: { initialUrl?: string; openedBy?: BrowserTabOpener }) => string;
+  createBrowser: (input?: {
+    initialUrl?: string;
+    openedBy?: BrowserTabOpener;
+    routingMode?: BrowserRoutingMode;
+  }) => string;
   /** Keeps a record for a live webview whose record was lost, so a tab can show it again. */
   ensureBrowser: (input: { browserId: string; url: string; title: string }) => void;
   updateBrowser: (browserId: string, patch: BrowserRecordPatch) => void;
+  setBrowserRoutingMode: (browserId: string, routingMode: BrowserRoutingMode) => void;
   removeBrowser: (browserId: string) => void;
 }
 
@@ -47,6 +54,7 @@ export const useBrowserStore = create<BrowserStoreState>()(
           initialUrl: input?.initialUrl,
           now: Date.now(),
           ...(input?.openedBy ? { openedBy: input.openedBy } : {}),
+          ...(input?.routingMode ? { routingMode: input.routingMode } : {}),
         });
 
         set((state) => ({
@@ -79,6 +87,9 @@ export const useBrowserStore = create<BrowserStoreState>()(
       updateBrowser: (browserId, patch) => {
         set((state) => applyBrowserPatch(state, browserId, patch));
       },
+      setBrowserRoutingMode: (browserId, routingMode) => {
+        set((state) => applyBrowserPatch(state, browserId, { routingMode }));
+      },
       removeBrowser: (browserId) => {
         set((state) => removeBrowserFromIndex(state, browserId));
       },
@@ -102,6 +113,7 @@ export function getBrowserRecord(browserId: string): BrowserRecord | null {
 export function createWorkspaceBrowser(input?: {
   initialUrl?: string;
   openedBy?: BrowserTabOpener;
+  routingMode?: BrowserRoutingMode;
 }): {
   browserId: string;
   url: string;
