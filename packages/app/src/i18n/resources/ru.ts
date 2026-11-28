@@ -3,6 +3,7 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { signozStrings } from "./signoz";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -10,6 +11,7 @@ export const ru: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.ru,
+  signoz: signozStrings.ru,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {

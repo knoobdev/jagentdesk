@@ -83,6 +83,11 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
     ssoLoopback: (input: { authUrl: string; state: string; timeoutMs: number }) =>
       ipcRenderer.invoke("jagentdesk:argocd:sso-loopback", input),
   },
+  // SigNoz "Sign in with browser" (spec 43.1): a throwaway-partition window on the login page.
+  signoz: {
+    browserSignIn: (input: { url: string; timeoutMs?: number }) =>
+      ipcRenderer.invoke("jagentdesk:signoz:browser-sign-in", input),
+  },
   dialog: {
     ask: (message: string, options?: Record<string, unknown>) =>
       ipcRenderer.invoke("jagentdesk:dialog:ask", message, options),

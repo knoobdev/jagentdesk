@@ -9,6 +9,7 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "custom-providers",
   "jira",
   "argocd",
+  "signoz",
   "devices",
   "workbench",
   "forge-hub",
@@ -104,6 +105,13 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     description: "Monitor and deploy Kubernetes applications.",
     defaultEnabled: true,
     requires: ["clusters"],
+  },
+  {
+    id: "signoz",
+    name: "SigNoz",
+    description: "Query SigNoz traces, logs, metrics, dashboards, alerts and exceptions.",
+    defaultEnabled: false,
+    requires: [],
   },
   {
     id: "devices",
