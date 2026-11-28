@@ -1195,6 +1195,12 @@ export const vi = {
       },
     },
     sheet: { openAsTab: "Mở thành thẻ" },
+    browser: {
+      controls: {
+        showSteps: "Hiện các bước trình duyệt",
+        hideSteps: "Ẩn các bước trình duyệt",
+      },
+    },
     tabs: {
       actions: {
         newTab: "New tab",
