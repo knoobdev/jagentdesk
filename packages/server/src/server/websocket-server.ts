@@ -51,6 +51,7 @@ import {
   type SessionOutboundMessage,
   type WorkspaceSetupSnapshot,
   type WSHelloMessage,
+  type WSTunnelHelloMessage,
   type WSInboundMessage,
   WSInboundMessageSchema,
   type ServerCapabilityState,
@@ -58,6 +59,7 @@ import {
   type WSOutboundMessage,
   wrapSessionMessage,
 } from "./messages.js";
+import { NetworkTunnelService } from "./network-tunnel/index.js";
 import { asUint8Array, decodeBinaryFrame } from "@jagentdesk/protocol/binary-frames/index";
 import { type TerminalActivity } from "@jagentdesk/protocol/terminal-activity";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@jagentdesk/protocol/websocket-message-limit";
@@ -673,6 +675,9 @@ function sshServiceOrInMemory(service: SshService | null | undefined): SshServic
 
 export class VoiceAssistantWebSocketServer {
   private readonly hostLinks = new Map<WebSocketLike, DaemonLinkEndpoint>();
+  // ADR-0065: browser tabs of a workspace on this host reach its loopback through this tunnel.
+  private readonly networkTunnel = new NetworkTunnelService();
+  private readonly handedOffTunnelSockets = new WeakSet<WebSocketLike>();
   private readonly connectedHosts: ConnectedHosts;
   private readonly sasPairing: SasPairing | null;
   private hostDial?: HostDial;
@@ -1466,6 +1471,7 @@ export class VoiceAssistantWebSocketServer {
    * handshakes. Returns how many sockets were closed.
    */
   public closeConnectionsForDevice(deviceId: string): number {
+    this.networkTunnel.revokePrincipal(deviceId);
     const targets = new Set<WebSocketLike>();
     for (const [ws, identity] of this.socketIdentities) {
       if (identity.deviceId === deviceId) {
@@ -1670,6 +1676,7 @@ export class VoiceAssistantWebSocketServer {
 
   public async close(): Promise<void> {
     this.prepareForShutdown();
+    this.networkTunnel.close();
     this.sasPairing?.cancel("daemon_stopped");
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
@@ -2302,6 +2309,11 @@ export class VoiceAssistantWebSocketServer {
       },
       publishScriptStatusUpdate: (message) => this.publishScriptStatusUpdate(message),
       downloadTokenStore: this.downloadTokenStore,
+      createNetworkTunnelTicket: (permissions) =>
+        this.networkTunnel.createTicket({
+          principalId: options.sourceId ?? "local",
+          permissions,
+        }),
       pushNotifications: this.pushNotifications,
       notificationFeed: this.notificationFeed,
       jagentdeskHome: this.jagentdeskHome,
@@ -2387,6 +2399,77 @@ export class VoiceAssistantWebSocketServer {
       getWebSocketRuntimeMetrics: () => this.lastRuntimeMetricsSnapshot,
       pluginRuntime: this.pluginRuntime ?? undefined,
     });
+  }
+
+  /**
+   * ADR-0065: a socket that opens with `tunnel_hello` carries a single-use ticket minted by an
+   * authenticated session with `workspace.write`; the ticket is its authentication. From here on
+   * the socket belongs to the tunnel session and this server ignores its frames.
+   */
+  private handleTunnelHello(params: {
+    ws: WebSocketLike;
+    message: WSTunnelHelloMessage;
+    pending: PendingConnection;
+  }): void {
+    const { ws, message, pending } = params;
+    this.clearPendingConnection(ws);
+    this.socketIdentities.delete(ws);
+    this.applicationSocketLease.release(ws);
+
+    const redeemed = this.networkTunnel.redeemTicket(message.ticket);
+    if (!redeemed) {
+      pending.connectionLogger.warn("Rejected tunnel_hello with invalid or expired ticket");
+      this.rejectTunnelHello(
+        ws,
+        "invalid_ticket",
+        "Tunnel ticket is invalid, expired, or already used",
+      );
+      return;
+    }
+
+    if (!redeemed.permissions.includes("workspace.write")) {
+      pending.connectionLogger.warn(
+        { principalId: redeemed.principalId },
+        "Rejected tunnel_hello lacking workspace.write permission",
+      );
+      this.rejectTunnelHello(
+        ws,
+        "unauthorized",
+        "Principal is not authorized to open network tunnels",
+      );
+      return;
+    }
+
+    // Mark handed off synchronously before attaching TunnelSession so subsequent
+    // binary frames (including pipelined frames on EncryptedRelaySocket) bypass
+    // WebSocketServer and ChunkedTransport completely.
+    this.handedOffTunnelSockets.add(ws);
+    this.chunkedSockets.delete(ws);
+    this.networkTunnel.attachTunnelSocket(ws, {
+      principalId: redeemed.principalId,
+      logger: pending.connectionLogger,
+    });
+  }
+
+  private rejectTunnelHello(ws: WebSocketLike, code: string, message: string): void {
+    const closeSocket = () => {
+      try {
+        ws.close(WS_CLOSE_DAEMON_AUTH_FAILED, message);
+      } catch {
+        // ignore close errors
+      }
+    };
+    try {
+      const payload = JSON.stringify({ type: "tunnel_error", code, message });
+      const sendResult = ws.send(payload);
+      if (sendResult && typeof sendResult.then === "function") {
+        void sendResult.catch(() => undefined).finally(closeSocket);
+        return;
+      }
+    } catch {
+      // fall through to close
+    }
+    closeSocket();
   }
 
   private clearPendingConnection(ws: WebSocketLike): PendingConnection | null {
@@ -2744,6 +2827,8 @@ export class VoiceAssistantWebSocketServer {
         entityMetadata: true,
         agentProfiles: true,
         agentConfigApply: true,
+        // COMPAT(networkTunnel): added in v0.12.4, remove gate after 2027-05-26.
+        networkTunnel: true,
         creationLifecycle: true,
         workspaceSetupObservation: true,
         providerInstallation: true,
@@ -3013,6 +3098,7 @@ export class VoiceAssistantWebSocketServer {
 
   private bindSocketHandlers(ws: WebSocketLike): void {
     ws.on("message", (...args: unknown[]) => {
+      if (this.handedOffTunnelSockets.has(ws)) return;
       const data = args[0] as Buffer | ArrayBuffer | Buffer[] | string;
       try {
         this.chunkedSocket(ws).receive(typeof data === "string" ? data : bufferFromWsData(data));
@@ -3023,6 +3109,7 @@ export class VoiceAssistantWebSocketServer {
     });
 
     ws.on("close", async (...args: unknown[]) => {
+      if (this.handedOffTunnelSockets.has(ws)) return;
       this.chunkedSockets.get(ws)?.close();
       const code = args[0];
       const reason = args[1];
@@ -3033,6 +3120,7 @@ export class VoiceAssistantWebSocketServer {
     });
 
     ws.on("error", async (...args: unknown[]) => {
+      if (this.handedOffTunnelSockets.has(ws)) return;
       const error = args[0];
       const err = error instanceof Error ? error : new Error(String(error));
       const active = this.sessions.get(ws);
@@ -3382,6 +3470,11 @@ export class VoiceAssistantWebSocketServer {
       return;
     }
 
+    if (message.type === "tunnel_hello" && !pendingConnection.guestGrant) {
+      this.handleTunnelHello({ ws, message, pending: pendingConnection });
+      return;
+    }
+
     if (message.type === "session" && message.message.type === "pairing.device.register.request") {
       this.handlePairingRegisterPreHello({
         ws,
@@ -3713,9 +3806,12 @@ export class VoiceAssistantWebSocketServer {
         return;
       }
 
-      if (message.type === "hello") {
+      if (isHandshakeMessage(message)) {
         this.incrementRuntimeCounter("unexpectedHelloOnActiveConnection");
-        activeConnection.connectionLogger.warn("Received hello on active connection");
+        activeConnection.connectionLogger.warn(
+          { messageType: message.type },
+          "Received unexpected handshake on active connection",
+        );
         try {
           ws.close(WS_CLOSE_INVALID_HELLO, "Unexpected hello");
         } catch {
@@ -4834,4 +4930,8 @@ function extractRequestInfoFromUnknownWsInbound(
   }
 
   return null;
+}
+
+function isHandshakeMessage(message: WSInboundMessage): boolean {
+  return message.type === "hello" || message.type === "tunnel_hello";
 }

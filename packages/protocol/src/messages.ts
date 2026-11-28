@@ -4202,6 +4202,11 @@ export const ProjectIconGetRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const NetworkTunnelCreateTicketRequestSchema = z.object({
+  type: z.literal("network.tunnel.create_ticket.request"),
+  requestId: z.string(),
+});
+
 export const FileDownloadTokenRequestSchema = z.object({
   type: z.literal("file_download_token_request"),
   cwd: z.string(),
@@ -4817,6 +4822,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   HostsRouteOpenRequestSchema,
   HostsRouteFrameRequestSchema,
   HostsRouteCloseRequestSchema,
+  NetworkTunnelCreateTicketRequestSchema,
 
   SessionEventsSetSubscriptionRequestSchema,
   SubscriptionReleaseRequestSchema,
@@ -5525,6 +5531,8 @@ export const ServerInfoStatusPayloadSchema = z
         providerOptionControls: z.boolean().optional(),
         agentProfiles: z.boolean().optional(),
         agentConfigApply: z.boolean().optional(),
+        // COMPAT(networkTunnel): added in v0.12.4, remove gate after 2027-05-26.
+        networkTunnel: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         workspaceSetupObservation: z.boolean().optional(),
@@ -8628,6 +8636,15 @@ export const ProjectIconGetResponseSchema = z.object({
   }),
 });
 
+export const NetworkTunnelCreateTicketResponseSchema = z.object({
+  type: z.literal("network.tunnel.create_ticket.response"),
+  payload: z.object({
+    requestId: z.string(),
+    ticket: z.string().min(1),
+    expiresAtMs: z.number().int(),
+  }),
+});
+
 export const FileDownloadTokenResponseSchema = z.object({
   type: z.literal("file_download_token_response"),
   payload: z.object({
@@ -9700,6 +9717,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HostsRouteOpenResponseSchema,
   HostsRouteFrameSchema,
   HostsRouteClosedSchema,
+  NetworkTunnelCreateTicketResponseSchema,
 
   SessionEventsSetSubscriptionResponseSchema,
   SubscriptionReleaseResponseSchema,
@@ -11183,6 +11201,16 @@ export type FileDownloadTokenRequest = z.infer<typeof FileDownloadTokenRequestSc
 
 export type FileDownloadTokenResponse = z.infer<typeof FileDownloadTokenResponseSchema>;
 
+export type NetworkTunnelCreateTicketRequest = z.infer<
+  typeof NetworkTunnelCreateTicketRequestSchema
+>;
+
+export type NetworkTunnelCreateTicketResponse = z.infer<
+  typeof NetworkTunnelCreateTicketResponseSchema
+>;
+
+export type NetworkTunnelCreateTicketPayload = NetworkTunnelCreateTicketResponse["payload"];
+
 export type FileUploadRequest = z.infer<typeof FileUploadRequestSchema>;
 
 export type FileUploadResponse = z.infer<typeof FileUploadResponseSchema>;
@@ -11337,10 +11365,34 @@ export const WSSessionOutboundSchema = z.object({
   message: SessionOutboundMessageSchema,
 });
 
+export const WSTunnelHelloMessageSchema = z.object({
+  type: z.literal("tunnel_hello"),
+  ticket: z.string().min(1),
+});
+
+export const WSTunnelReadyMessageSchema = z.object({
+  type: z.literal("tunnel_ready"),
+  maxFramePayloadBytes: z.number().int().positive(),
+  initialStreamWindowBytes: z.number().int().positive(),
+  initialConnectionWindowBytes: z.number().int().positive(),
+});
+
+export const WSTunnelErrorMessageSchema = z.object({
+  type: z.literal("tunnel_error"),
+  code: z.string().min(1),
+  message: z.string(),
+});
+
+export const WSTunnelHandshakeResponseSchema = z.discriminatedUnion("type", [
+  WSTunnelReadyMessageSchema,
+  WSTunnelErrorMessageSchema,
+]);
+
 // Complete WebSocket message schemas
 export const WSInboundMessageSchema = z.discriminatedUnion("type", [
   WSPingMessageSchema,
   WSHelloMessageSchema,
+  WSTunnelHelloMessageSchema,
   WSRecordingStateMessageSchema,
   WSSessionInboundSchema,
 ]);
@@ -11356,6 +11408,14 @@ export type WSInboundMessage = z.infer<typeof WSInboundMessageSchema>;
 export type WSOutboundMessage = z.infer<typeof WSOutboundMessageSchema>;
 
 export type WSHelloMessage = z.infer<typeof WSHelloMessageSchema>;
+
+export type WSTunnelHelloMessage = z.infer<typeof WSTunnelHelloMessageSchema>;
+
+export type WSTunnelReadyMessage = z.infer<typeof WSTunnelReadyMessageSchema>;
+
+export type WSTunnelErrorMessage = z.infer<typeof WSTunnelErrorMessageSchema>;
+
+export type WSTunnelHandshakeResponse = z.infer<typeof WSTunnelHandshakeResponseSchema>;
 
 export type WSChallengeMessage = z.infer<typeof WSChallengeMessageSchema>;
 

@@ -615,6 +615,12 @@ export interface SessionOptions {
 
   downloadTokenStore: DownloadTokenStore;
 
+  /** Mints a single-use ticket for the network tunnel socket (ADR-0065); absent in tests. */
+  createNetworkTunnelTicket?: (permissions: readonly DaemonPermission[]) => {
+    ticket: string;
+    expiresAtMs: number;
+  };
+
   pushNotifications: PushNotifications;
 
   /** The host's notification list (ADR-0063); absent in tests that do not need it. */
@@ -1120,6 +1126,7 @@ export class Session {
   private unsubscribeBeforeWorkspacePublish: (() => void) | null = null;
 
   private readonly pluginRuntime: SessionOptions["pluginRuntime"];
+  private readonly createNetworkTunnelTicket: SessionOptions["createNetworkTunnelTicket"];
 
   // What worktree setup and teardown commands run through: the plugins' hooks, or none.
   private get commandLifecycle(): NonNullable<SessionOptions["pluginRuntime"]> | null {
@@ -1251,6 +1258,7 @@ export class Session {
       publishScriptStatusUpdate,
       logger,
       downloadTokenStore,
+      createNetworkTunnelTicket,
       pushNotifications,
       jagentdeskHome,
       worktreesRoot,
@@ -1322,6 +1330,7 @@ export class Session {
     this.pushNotifications = pushNotifications;
     this.notificationFeed = options.notificationFeed ?? null;
     this.jagentdeskHome = jagentdeskHome;
+    this.createNetworkTunnelTicket = createNetworkTunnelTicket;
     this.messageReceipts = options.messageReceipts;
     this.creationService = resolveWorkspaceCreationService(options);
     this.worktreesRoot = worktreesRoot;
@@ -4238,6 +4247,21 @@ export class Session {
           payload: { requestId: msg.requestId },
         });
         return;
+      case "network.tunnel.create_ticket.request": {
+        if (!this.createNetworkTunnelTicket) {
+          throw new Error("Network tunnel is not available on this session");
+        }
+        const issued = this.createNetworkTunnelTicket(this.getPermissions());
+        this.emit({
+          type: "network.tunnel.create_ticket.response",
+          payload: {
+            requestId: msg.requestId,
+            ticket: issued.ticket,
+            expiresAtMs: issued.expiresAtMs,
+          },
+        });
+        return;
+      }
     }
   }
 

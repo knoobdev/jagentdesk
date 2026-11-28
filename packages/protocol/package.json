@@ -20,6 +20,10 @@
     "./plugin-registry": {
       "types": "./dist/plugin-registry.d.ts",
       "default": "./dist/plugin-registry.js"
+    },
+    "./network-tunnel": {
+      "types": "./dist/network-tunnel/index.d.ts",
+      "default": "./dist/network-tunnel/index.js"
     }
   },
   "publishConfig": {
