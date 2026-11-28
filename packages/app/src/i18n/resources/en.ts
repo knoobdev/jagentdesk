@@ -2,11 +2,13 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
 import { pluginSettings } from "./plugin-settings";
 
 export const en = {
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.en,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {

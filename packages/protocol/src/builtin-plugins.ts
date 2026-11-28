@@ -85,6 +85,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   "spec-mode": ["specMode"],
   autorun: ["autorun", "autorunApproval"],
   insights: ["insights"],
+  worktrees: ["worktreeManagement"],
   "session-share": ["sessionSharing"],
   "browser-tools": ["browserTools"],
 } as const satisfies Record<BuiltinPluginId, readonly string[]>;

@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 import type { WorkspaceGitService } from "./workspace-git-service.js";
 import { getRealpathAwareRelativePath } from "../utils/path.js";
-import type { PersistedWorkspaceRecord } from "./workspace-registry.js";
+import type { PersistedWorkspaceRecord, WorkspaceCreator } from "./workspace-registry.js";
 import type { WorkspaceProvisioningService } from "./session/workspace-provisioning/workspace-provisioning-service.js";
 import {
   createWorktreeCore,
@@ -37,6 +37,8 @@ export interface CreateJAgentDeskWorktreeInput extends CreateWorktreeCoreInput {
   metadata?: Record<string, import("@jagentdesk/protocol/agent-types").JsonValue>;
   background?: boolean;
   callerWorkspaceId?: string;
+  /** Recorded on the workspace for the worktrees page's "Created by" (ADR-0067). */
+  createdBy?: WorkspaceCreator;
 }
 
 export interface CreateJAgentDeskWorktreeResult {
@@ -116,6 +118,7 @@ export async function createJAgentDeskWorktree(
       expectsInitialAgent: Boolean(input.firstAgentContext),
       background: input.background,
       callerWorkspaceId: input.callerWorkspaceId,
+      ...(input.createdBy ? { createdBy: input.createdBy } : {}),
     });
 
     deps.github.invalidate({ cwd: createdWorktree.worktree.worktreePath });

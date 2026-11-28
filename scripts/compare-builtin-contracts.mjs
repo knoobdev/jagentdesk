@@ -35,6 +35,7 @@ const PLUGINS = {
   "spec-mode": { rpc: ["agent.spec_mode."], tools: [] },
   autorun: { rpc: ["autorun."], tools: [] },
   insights: { rpc: ["usage.history."], tools: [] },
+  worktrees: { rpc: ["worktrees."], tools: [] },
   "session-share": { rpc: ["session.share."], tools: [] },
   "browser-tools": { rpc: ["browser."], tools: ["browser_"] },
   "activity-graph": { rpc: ["agent.activity_graph."], tools: [] },

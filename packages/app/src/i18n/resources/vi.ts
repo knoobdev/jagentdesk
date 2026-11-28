@@ -1,5 +1,6 @@
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
 import { builtinPluginStrings } from "./builtin-plugins";
 // Vietnamese (Tiếng Việt). Partial translation of the app shell; any missing key
 // falls back to English (i18next fallbackLng: "en"). Extend incrementally.
@@ -24,6 +25,7 @@ export const vi = {
   },
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.vi,
   subagents: {
     title: "Các tác tử con",
     pillLabelOne: "1 tác tử con",

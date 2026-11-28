@@ -424,6 +424,7 @@ export class DaemonBotRuntime implements BotRuntime {
       worktreeSlug: `bot-${bot.slug}-${item.id.slice(0, 8)}`,
       action: "branch-off",
       runSetup: true,
+      createdBy: { kind: "bot", botId: bot.id },
     });
     if (!result.created) throw new Error("Bot workers require a newly created worktree");
     const cwd = result.workspace.cwd;

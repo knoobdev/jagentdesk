@@ -274,3 +274,7 @@ export {
   selectProfilePatch,
   upsertProfilePatch,
 } from "@/screens/settings/browser-fingerprint-config";
+
+// worktrees
+export { buildHostWorkspaceRoute } from "@/utils/host-routes";
+export { openDesktopTarget, useDesktopOpenTargets } from "@/workspace/desktop-open-targets";

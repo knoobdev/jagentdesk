@@ -37,6 +37,7 @@ const ROUTE_PLUGINS: Readonly<Record<string, BuiltinPluginId>> = {
   proxy: "workbench",
   forge: "forge-hub",
   insights: "insights",
+  worktrees: "worktrees",
 };
 export function builtinPluginForRoute(pathname: string): BuiltinPluginId | null {
   const hostLeaf = /^\/h\/[^/]+\/([^/?]+)/.exec(pathname)?.[1];

@@ -17,6 +17,7 @@ const RPC_PREFIXES: readonly [BuiltinPluginId, readonly string[]][] = [
   ["spec-mode", ["agent.spec_mode."]],
   ["autorun", ["autorun."]],
   ["insights", ["usage.history."]],
+  ["worktrees", ["worktrees."]],
   ["session-share", ["session.share."]],
   ["browser-tools", ["browser."]],
 ];

@@ -14,6 +14,7 @@ import {
   type PersistedProjectRecord,
   type PersistedWorkspaceRecord,
   type ProjectRegistry,
+  type WorkspaceCreator,
   type WorkspaceRegistry,
 } from "../../workspace-registry.js";
 import { type WorkspaceGitService } from "../../workspace-git-service.js";
@@ -73,6 +74,8 @@ export interface CreateWorktreeWorkspaceInput {
   background?: boolean;
 
   callerWorkspaceId?: string;
+
+  createdBy?: WorkspaceCreator;
 }
 
 export interface WorkspaceProvisioningService {
@@ -346,6 +349,7 @@ export function createWorkspaceProvisioningService(deps: {
       title: input.title,
       metadata: input.metadata,
       ...(input.untrustedSource ? { untrustedSource: input.untrustedSource } : {}),
+      ...(input.createdBy ? { createdBy: input.createdBy } : {}),
       createdAt: timestamp,
       updatedAt: timestamp,
       ...(await resolveCreationMetadata(input)),

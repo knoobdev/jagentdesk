@@ -97,6 +97,7 @@ import {
   NotificationFeedResponseSchemas,
 } from "./notification-feed.js";
 import { HostStatsRequestSchemas, HostStatsResponseSchemas } from "./host-stats.js";
+import { WorktreesRequestSchemas, WorktreesResponseSchemas } from "./worktrees.js";
 import {
   UsageHistoryGetRequestSchema,
   UsageHistoryGetResponseSchema,
@@ -4778,6 +4779,8 @@ export const SessionEventSubscriptionSchema = z.enum([
   "plugin.notification",
   // Only sent to clients that saw `server_info.features.notificationFeed` (ADR-0063).
   "notifications.feed.changed",
+  // Only sent to clients that saw `server_info.features.worktreeManagement` (ADR-0067).
+  "worktrees.changed",
   "status.server_info",
   "status.daemon_config_changed",
   "status.plugin_catalog_changed",
@@ -4918,6 +4921,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...MemoryRequestSchemas,
   ...NotificationFeedRequestSchemas,
   ...HostStatsRequestSchemas,
+  ...WorktreesRequestSchemas,
   UsageHistoryGetRequestSchema,
   UsageHistoryResetRequestSchema,
   HostCapabilitiesRefreshRequestSchema,
@@ -5421,6 +5425,8 @@ export const ServerInfoStatusPayloadSchema = z
         notificationFeed: z.boolean().optional(),
         // COMPAT(hostStats): added in v0.12.4, remove gate after 2027-06-01.
         hostStats: z.boolean().optional(),
+        // COMPAT(worktreeManagement): added in v0.12.4, remove gate after 2027-06-01.
+        worktreeManagement: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.9.59, remove after 2027-05-24.
         resumeOnStartupSetting: z.boolean().optional(),
         speechSettings: z.boolean().optional(),
@@ -9767,6 +9773,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ...MemoryResponseSchemas,
   ...NotificationFeedResponseSchemas,
   ...HostStatsResponseSchemas,
+  ...WorktreesResponseSchemas,
   UsageHistoryGetResponseSchema,
   UsageHistoryResetResponseSchema,
   HostCapabilitiesRefreshResponseSchema,

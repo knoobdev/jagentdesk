@@ -215,6 +215,13 @@ import type {
   NotificationFeedMarkReadPayload,
 } from "@jagentdesk/protocol/notification-feed";
 import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
+import type {
+  WorktreesCleanupIdlePayload,
+  WorktreesListPayload,
+  WorktreesPrunePayload,
+  WorktreesRemovePayload,
+  WorktreesSizeRefreshPayload,
+} from "@jagentdesk/protocol/worktrees";
 
 import { messageTooLargeError } from "./daemon-client-transport-utils.js";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@jagentdesk/protocol/websocket-message-limit";
@@ -9176,6 +9183,85 @@ export class DaemonClient {
         // A listener's failure must not stop the others.
       }
     }
+  // ── Worktrees built-in (ADR-0067). Off → requests reject with `plugin_disabled`.
+
+  /** Worktrees of the host's projects; `agentId` keeps what that agent and its children created. */
+  async listWorktrees(options?: {
+    projectId?: string;
+    agentId?: string;
+    requestId?: string;
+  }): Promise<WorktreesListPayload> {
+    this.requireWorktreeManagement();
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.list.response">({
+      requestId: options?.requestId,
+      message: {
+        type: "worktrees.list.request",
+        ...(options?.projectId ? { projectId: options.projectId } : {}),
+        ...(options?.agentId ? { agentId: options.agentId } : {}),
+      },
+    });
+  }
+
+  /** Measures sizes again in the background; new sizes arrive as `worktrees.changed`. */
+  async refreshWorktreeSizes(options?: {
+    paths?: string[];
+    requestId?: string;
+  }): Promise<WorktreesSizeRefreshPayload> {
+    this.requireWorktreeManagement();
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.size.refresh.response">({
+      requestId: options?.requestId,
+      message: {
+        type: "worktrees.size.refresh.request",
+        ...(options?.paths ? { paths: options.paths } : {}),
+      },
+    });
+  }
+
+  async removeWorktree(input: {
+    path: string;
+    force?: boolean;
+    deleteBranch?: boolean;
+    requestId?: string;
+  }): Promise<WorktreesRemovePayload> {
+    this.requireWorktreeManagement();
+    const { requestId, ...request } = input;
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.remove.response">({
+      requestId,
+      message: { type: "worktrees.remove.request", ...request },
+      // Archiving the workspace runs its teardown commands first.
+      timeout: 180_000,
+    });
+  }
+
+  async cleanupIdleWorktrees(options?: {
+    projectId?: string;
+    requestId?: string;
+  }): Promise<WorktreesCleanupIdlePayload> {
+    this.requireWorktreeManagement();
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.cleanup_idle.response">({
+      requestId: options?.requestId,
+      message: {
+        type: "worktrees.cleanup_idle.request",
+        ...(options?.projectId ? { projectId: options.projectId } : {}),
+      },
+      timeout: 600_000,
+    });
+  }
+
+  async pruneWorktrees(input: {
+    repoRoot: string;
+    requestId?: string;
+  }): Promise<WorktreesPrunePayload> {
+    this.requireWorktreeManagement();
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.prune.response">({
+      requestId: input.requestId,
+      message: { type: "worktrees.prune.request", repoRoot: input.repoRoot },
+    });
+  }
+
+  private requireWorktreeManagement(): void {
+    if (this.lastServerInfoMessage?.features?.worktreeManagement !== true)
+      throw new Error("Update the host or turn on Worktrees to manage its worktrees");
   }
 
   private requireNotificationFeed(): void {

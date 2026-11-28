@@ -121,6 +121,61 @@ export interface BuiltinDaemonDeps {
   sessionShare: SessionShareDeps;
   /** Projects (spec 02) and the project an agent works in; absent in daemons built for tests. */
   projects?: BuiltinProjectAccess;
+  /** Workspace records and git access for the Worktrees built-in (ADR-0067); absent in tests. */
+  worktrees?: BuiltinWorktreeAccess;
+}
+/** A workspace record as the Worktrees built-in reads it, archived ones included. */
+export interface BuiltinWorktreeWorkspace {
+  workspaceId: string;
+  projectId: string;
+  cwd: string;
+  worktreeRoot: string | null;
+  kind: "local_checkout" | "worktree" | "directory";
+  branch: string | null;
+  isJAgentDeskOwnedWorktree: boolean;
+  mainRepoRoot: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+  createdBy?: {
+    kind: "agent" | "bot" | "schedule";
+    agentId?: string;
+    botId?: string;
+    scheduleId?: string;
+  };
+}
+export interface BuiltinWorktreeProject {
+  projectId: string;
+  name: string;
+  rootPath: string;
+  kind: "git" | "non_git";
+  archivedAt: string | null;
+}
+export interface BuiltinGitResult {
+  stdout: string;
+  stderr: string;
+  /** Null when git could not run (missing directory, timeout). */
+  exitCode: number | null;
+}
+/** Core facts and actions the Worktrees built-in needs; core keeps the archive and git rules. */
+export interface BuiltinWorktreeAccess {
+  listProjects(): Promise<BuiltinWorktreeProject[]>;
+  listWorkspaces(): Promise<BuiltinWorktreeWorkspace[]>;
+  /**
+   * Archives a workspace the way the app's Archive does: its agents and terminals, and the
+   * JAgentDesk worktree directory it is the last reference to.
+   */
+  archiveWorkspace(workspaceId: string): Promise<{ archivedAgentIds: string[] }>;
+  /** Agents on screen in a visible client right now. */
+  focusedAgentIds(): string[];
+  botName(botId: string): string | null;
+  scheduleName(scheduleId: string): Promise<string | null>;
+  /** Under the JAgentDesk worktrees root, or carrying its ownership marker. */
+  isJAgentDeskOwnedPath(path: string): Promise<boolean>;
+  /** Runs git through the daemon's git scheduler; never throws for a non-zero exit. */
+  runGit(args: string[], cwd: string, options?: { timeoutMs?: number }): Promise<BuiltinGitResult>;
+  /** Drops cached `git worktree list` results after a remove or prune. */
+  invalidateWorktrees(): void;
 }
 export interface BuiltinProject {
   projectId: string;

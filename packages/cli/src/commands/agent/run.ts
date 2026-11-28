@@ -564,7 +564,15 @@ async function resolveRunWorkspace(
   // TODO: thread the run `prompt` as firstAgentContext so workspace-level
   // title/branch generation picks up the task description (U8/U6 deferred).
   const source = buildRunWorkspaceSource(options, cwd);
-  const result = await client.createWorkspace({ source });
+  // An agent's run records it as the workspace's caller, so a worktree it creates names it as
+  // "Created by" (ADR-0067). Hosts before background workspaces do not accept a caller.
+  const recordsCaller =
+    callerAgentId !== undefined &&
+    client.getLastServerInfoMessage()?.features?.backgroundWorkspaces === true;
+  const result = await client.createWorkspace({
+    source,
+    ...(recordsCaller ? { callerAgentId } : {}),
+  });
 
   if (!result.workspace) {
     throw {
