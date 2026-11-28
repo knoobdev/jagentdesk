@@ -228,7 +228,7 @@ test("daemon services resolve per home; eager sessions, tool slots and bot trigg
     ],
   });
   expect(registry.lookup(home)(handle)).toBeUndefined();
-  const stop = await registry.start(
+  const scope = await registry.start(
     state,
     createBuiltinCoreServices(home, pino({ level: "silent" }), config, registries()),
   );
@@ -264,7 +264,7 @@ test("daemon services resolve per home; eager sessions, tool slots and bot trigg
     await state.set("jira", false);
     expect(registry.botTriggerSources(state, home)).toEqual([]);
   } finally {
-    await stop();
+    await scope.stop();
     expect(registry.lookup(home)(handle)).toBeUndefined();
     await rm(home, { recursive: true, force: true });
   }
