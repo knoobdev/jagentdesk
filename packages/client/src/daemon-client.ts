@@ -9183,6 +9183,8 @@ export class DaemonClient {
         // A listener's failure must not stop the others.
       }
     }
+  }
+
   // ── Worktrees built-in (ADR-0067). Off → requests reject with `plugin_disabled`.
 
   /** Worktrees of the host's projects; `agentId` keeps what that agent and its children created. */
