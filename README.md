@@ -63,6 +63,10 @@ cockpit that works like SigNoz), the "Thinking…" row that stayed on after an a
 machine stats under Usage, an Activity tree for background tasks, and remote-workspace browser tabs that reach that host's
 dev servers. Details: **[docs/releases/v0.12.4.md](docs/releases/v0.12.4.md)**.
 
+![SigNoz cockpit: Logs with filters, frequency chart and severity bars](docs/images/signoz-logs.png)
+
+![SigNoz cockpit: a trace with its flame graph, waterfall and span details](docs/images/signoz-trace.png)
+
 ## ✨ New in v0.12.3
 
 A bell with a notification list shared by every device, background task output you can follow (output files, the script,
