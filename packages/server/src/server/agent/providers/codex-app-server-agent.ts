@@ -5687,6 +5687,11 @@ export class CodexAppServerAgentSession implements AgentSession {
     return this.background.stopItem(id);
   }
 
+  providerProcessIds(): readonly number[] {
+    const pid = this.client?.processId;
+    return pid ? [pid] : [];
+  }
+
   // Remember which turn started a command, so an interrupt ends that turn's commands and
   // no other turn's. Only the root thread's: a subagent's commands live on its own thread.
   // A command that starts after its turn's interrupt was accepted is ended as soon as it

@@ -2480,6 +2480,22 @@ export const AgentBackgroundWorkOutputUnsubscribeRequestMessageSchema = z.object
   requestId: z.string(),
 });
 
+// ADR-0068: follow one item's process tree and progress milestones. Like output, the daemon
+// reads only that agent's own item, and only while the subscription is open.
+export const AgentBackgroundWorkActivitySubscribeRequestMessageSchema = z.object({
+  type: z.literal("agent.background_work.activity.subscribe.request"),
+  agentId: z.string(),
+  itemId: z.string(),
+  subscriptionId: z.string(),
+  requestId: z.string(),
+});
+
+export const AgentBackgroundWorkActivityUnsubscribeRequestMessageSchema = z.object({
+  type: z.literal("agent.background_work.activity.unsubscribe.request"),
+  subscriptionId: z.string(),
+  requestId: z.string(),
+});
+
 export const ProviderSubagentTimelineRequestMessageSchema = z.object({
   type: z.literal("agent.provider_subagents.timeline.get.request"),
   parentAgentId: z.string(),
@@ -4968,6 +4984,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentBackgroundWorkDetailRequestMessageSchema,
   AgentBackgroundWorkOutputSubscribeRequestMessageSchema,
   AgentBackgroundWorkOutputUnsubscribeRequestMessageSchema,
+  AgentBackgroundWorkActivitySubscribeRequestMessageSchema,
+  AgentBackgroundWorkActivityUnsubscribeRequestMessageSchema,
   ProviderSubagentTimelineRequestMessageSchema,
   SetAgentTimelineSubscriptionRequestMessageSchema,
   AgentForkContextRequestMessageSchema,
@@ -5499,6 +5517,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(backgroundWorkSources): added in v0.12.3, remove gate after 2027-05-28.
         // Detail `sources` and output.subscribe `sourceId` (ADR-0064).
         backgroundWorkSources: z.boolean().optional(),
+        // COMPAT(backgroundWorkActivity): added in v0.12.4, remove gate after 2027-05-29.
+        // agent.background_work.activity.* (ADR-0068).
+        backgroundWorkActivity: z.boolean().optional(),
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain wire field.
         projectedSubagentTimeline: z.boolean().optional(),
         wholeTurnTimeline: z.boolean().optional(),
@@ -6646,6 +6667,114 @@ export const AgentBackgroundWorkOutputMessageSchema = z.object({
     reset: z.boolean().optional(),
     // The source stopped being readable; no more pushes follow.
     error: z.string().optional(),
+  }),
+});
+
+// ADR-0068: one process of a background item's tree. `command` is masked and at most 200
+// characters; nothing about processes outside the item's tree is ever sent.
+export const AgentBackgroundWorkActivityProcessSchema = z.object({
+  pid: z.number().int(),
+  // Null for the tree's root.
+  parentPid: z.number().int().nullable(),
+  // The tool it runs ("npm", "vitest"), else the program's base name.
+  name: z.string(),
+  // The program's base name ("node", "sh").
+  executable: z.string(),
+  command: z.string(),
+  // Open string: "running" or "exited". Clients treat unknown values as exited.
+  state: z.string(),
+  // Running but without CPU for 30 s, it and everything under it.
+  waiting: z.boolean().optional(),
+  exitCode: z.number().int().nullable(),
+  cpuPercent: z.number().nullable(),
+  memoryBytes: z.number().nullable(),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+});
+
+export type AgentBackgroundWorkActivityProcessPayload = z.infer<
+  typeof AgentBackgroundWorkActivityProcessSchema
+>;
+
+// ADR-0068 §2: one milestone read from the output or the running commands. Open `kind`:
+// "phase" (install/build/test/lint), "tests" (a test summary), "error" (the first error line),
+// "end" (the task ended). Clients skip kinds they do not know.
+export const AgentBackgroundWorkActivityMilestoneSchema = z.object({
+  at: z.string(),
+  kind: z.string(),
+  phase: z.string().optional(),
+  passed: z.number().int().optional(),
+  failed: z.number().int().optional(),
+  skipped: z.number().int().optional(),
+  total: z.number().int().optional(),
+  // "packages" when a summary counts packages (go test); tests otherwise.
+  unit: z.string().optional(),
+  // The error line, masked and at most 200 characters.
+  text: z.string().optional(),
+  status: z.string().optional(),
+  exitCode: z.number().int().nullable().optional(),
+});
+
+export type AgentBackgroundWorkActivityMilestonePayload = z.infer<
+  typeof AgentBackgroundWorkActivityMilestoneSchema
+>;
+
+// ADR-0068 §2: shown as a bar only when the output says N/M or a percentage.
+export const AgentBackgroundWorkActivityProgressSchema = z.object({
+  current: z.number().int().optional(),
+  total: z.number().int().optional(),
+  percent: z.number().optional(),
+  // "tests", "steps", "files", "items"…
+  unit: z.string().optional(),
+});
+
+export type AgentBackgroundWorkActivityProgressPayload = z.infer<
+  typeof AgentBackgroundWorkActivityProgressSchema
+>;
+
+export const AgentBackgroundWorkActivitySchema = z.object({
+  tree: z.object({
+    // Open string: "available", "searching" (the root is not found yet), "unavailable".
+    status: z.string(),
+    // Why it is unavailable: "not-found", "unsupported".
+    reason: z.string().optional(),
+    processes: z.array(AgentBackgroundWorkActivityProcessSchema),
+  }),
+  milestones: z.array(AgentBackgroundWorkActivityMilestoneSchema),
+  progress: AgentBackgroundWorkActivityProgressSchema.optional(),
+});
+
+export type AgentBackgroundWorkActivityPayload = z.infer<typeof AgentBackgroundWorkActivitySchema>;
+
+export const AgentBackgroundWorkActivitySubscribeResponseMessageSchema = z.object({
+  type: z.literal("agent.background_work.activity.subscribe.response"),
+  payload: z.object({
+    requestId: z.string(),
+    subscriptionId: z.string(),
+    agentId: z.string(),
+    itemId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentBackgroundWorkActivityUnsubscribeResponseMessageSchema = z.object({
+  type: z.literal("agent.background_work.activity.unsubscribe.response"),
+  payload: z.object({
+    requestId: z.string(),
+    subscriptionId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
+// Push for an activity subscription, sent when the snapshot changes (at most every 2 s for
+// the tree). Each push is a whole snapshot.
+export const AgentBackgroundWorkActivityMessageSchema = z.object({
+  type: z.literal("agent.background_work.activity"),
+  payload: z.object({
+    subscriptionId: z.string(),
+    agentId: z.string(),
+    itemId: z.string(),
+    activity: AgentBackgroundWorkActivitySchema,
   }),
 });
 
@@ -9837,6 +9966,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentBackgroundWorkOutputSubscribeResponseMessageSchema,
   AgentBackgroundWorkOutputUnsubscribeResponseMessageSchema,
   AgentBackgroundWorkOutputMessageSchema,
+  AgentBackgroundWorkActivitySubscribeResponseMessageSchema,
+  AgentBackgroundWorkActivityUnsubscribeResponseMessageSchema,
+  AgentBackgroundWorkActivityMessageSchema,
   SetAgentTimelineSubscriptionResponseMessageSchema,
   AgentAttentionRequiredMessageSchema,
   AgentForkContextResponseMessageSchema,

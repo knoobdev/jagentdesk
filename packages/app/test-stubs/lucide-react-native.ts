@@ -193,6 +193,7 @@ export const CircleHelp = StubIcon;
 export const CirclePause = StubIcon;
 export const CircleQuestionMark = StubIcon;
 export const Code2 = StubIcon;
+export const Cog = StubIcon;
 export const Coins = StubIcon;
 export const Columns2 = StubIcon;
 export const Component = StubIcon;

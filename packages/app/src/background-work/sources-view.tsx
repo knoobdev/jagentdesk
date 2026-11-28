@@ -47,13 +47,19 @@ export function OutputSourceTabs({
         <SourceTab
           key={tab.id}
           id={tab.id}
-          label={tab.kind === "provider" ? t("message.backgroundWork.detail.output") : tab.label}
+          label={tabLabel(t, tab)}
           selected={tab.id === selected}
           onSelect={onSelect}
         />
       ))}
     </ScrollView>
   );
+}
+
+function tabLabel(t: ReturnType<typeof useTranslation>["t"], tab: OutputTab): string {
+  if (tab.kind === "provider") return t("message.backgroundWork.detail.output");
+  if (tab.kind === "activity") return t("message.backgroundWork.activity.tab");
+  return tab.label;
 }
 
 function SourceTab({

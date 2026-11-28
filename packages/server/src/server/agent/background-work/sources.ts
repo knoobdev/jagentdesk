@@ -12,6 +12,7 @@ import {
 } from "./extra-sources.js";
 import type { AgentBackgroundWorkDetail, BackgroundWorkOutputSource } from "./index.js";
 import { isInsideOutputRoots } from "./output-stream.js";
+import type { ActivityOutputSource } from "./activity/follow-activity.js";
 
 export interface BackgroundWorkSourceContext {
   detail: AgentBackgroundWorkDetail;
@@ -138,4 +139,44 @@ export function resolveBackgroundWorkOutputSource(input: {
   const redirect = plan.redirects.find((candidate) => candidate.id === sourceId);
   if (!redirect) throw new UnknownBackgroundWorkSourceError();
   return redirectOutputSource(redirect, input.isRunning);
+}
+
+/**
+ * ADR-0068: the outputs the activity view reads for milestones and uses to find the task's
+ * root process — the provider's own output and every redirect file, all re-derived from the
+ * item itself.
+ */
+export function resolveBackgroundWorkActivityOutputs(input: {
+  detail: AgentBackgroundWorkDetail;
+  agentCwd: string | null;
+  isRunning: () => boolean;
+}): ActivityOutputSource[] {
+  const { detail } = input;
+  const outputs: ActivityOutputSource[] = [];
+  const provider = detail.output;
+  if (provider) {
+    outputs.push({
+      id: PROVIDER_SOURCE_ID,
+      source: provider,
+      path: async () => {
+        if (provider.type !== "file") return null;
+        const file = await provider.locate();
+        return file && (await isInsideOutputRoots(file)) ? file.path : null;
+      },
+    });
+  }
+  const plan = planExtraSources({
+    command: detail.item.command,
+    workCwd: detail.cwd,
+    agentCwd: input.agentCwd,
+  });
+  for (const redirect of plan.redirects) {
+    outputs.push({
+      id: redirect.id,
+      source: redirectOutputSource(redirect, input.isRunning),
+      // A file that may not be read (symlink out, secret) is not looked for either.
+      path: async () => ((await describeRedirect(redirect))?.exists ? redirect.path : null),
+    });
+  }
+  return outputs;
 }

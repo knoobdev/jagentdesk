@@ -9,6 +9,8 @@ import type {
  */
 
 export const PROVIDER_TAB_ID = "provider";
+/** ADR-0068: the process tree and milestones, beside the output tabs. */
+export const ACTIVITY_TAB_ID = "activity";
 
 export interface LastRead {
   at: string;
@@ -18,6 +20,7 @@ export interface LastRead {
 
 export type OutputTab =
   | { id: typeof PROVIDER_TAB_ID; kind: "provider"; available: boolean }
+  | { id: typeof ACTIVITY_TAB_ID; kind: "activity" }
   | {
       id: string;
       kind: "redirect";
@@ -47,6 +50,7 @@ export interface BackgroundWorkSources {
 
 export function backgroundWorkSources(
   detail: Pick<JAgentDeskAgentBackgroundWorkDetail, "outputAvailable" | "sources">,
+  options: { activity?: boolean } = {},
 ): BackgroundWorkSources {
   const sources = detail.sources ?? [];
   const provider = sources.find((source) => source.kind === "provider");
@@ -67,13 +71,18 @@ export function backgroundWorkSources(
       lastRead: source.lastRead ?? null,
     });
   }
+  const outputTabs = tabs.slice();
+  if (options.activity) tabs.push({ id: ACTIVITY_TAB_ID, kind: "activity" });
   const withData = [provider, ...redirects].filter(
     (source): source is JAgentDeskAgentBackgroundWorkSource =>
       source !== undefined && (source.size ?? 0) > 0 && tabs.some((tab) => tab.id === source.id),
   );
   const newest = newestSource(withData);
   // An old daemon reports no sizes: its single provider tab is the default.
-  const defaultTabId = newest?.id ?? tabs.find((tab) => tab.available)?.id ?? tabs[0].id;
+  const defaultTabId =
+    newest?.id ??
+    outputTabs.find((tab) => tab.kind !== "activity" && tab.available)?.id ??
+    outputTabs[0].id;
   return {
     tabs,
     defaultTabId,

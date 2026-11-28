@@ -2115,6 +2115,14 @@ export type AgentBackgroundWorkDetail = NonNullable<
   CorrelatedResponsePayload<"agent.background_work.get_detail.response">["detail"]
 >;
 export type AgentBackgroundWorkSource = NonNullable<AgentBackgroundWorkDetail["sources"]>[number];
+export type AgentBackgroundWorkActivity = Extract<
+  SessionOutboundMessage,
+  { type: "agent.background_work.activity" }
+>["payload"]["activity"];
+export type AgentBackgroundWorkActivityProcess =
+  AgentBackgroundWorkActivity["tree"]["processes"][number];
+export type AgentBackgroundWorkActivityMilestone =
+  AgentBackgroundWorkActivity["milestones"][number];
 export type AgentBackgroundWorkOutputPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.background_work.output" }
@@ -5146,6 +5154,57 @@ export class DaemonClient {
       void this.sendNamespacedCorrelatedSessionRequest<"agent.background_work.output.unsubscribe.response">(
         {
           message: { type: "agent.background_work.output.unsubscribe.request", subscriptionId },
+        },
+      ).catch(() => undefined);
+    };
+  }
+
+  /**
+   * ADR-0068: follows one background item's process tree and milestones. Every push is a whole
+   * snapshot. The subscription does not survive a reconnect; subscribe again.
+   */
+  async subscribeAgentBackgroundWorkActivity(input: {
+    agentId: string;
+    itemId: string;
+    onActivity: (activity: AgentBackgroundWorkActivity) => void;
+    timeout?: number;
+  }): Promise<() => void> {
+    // COMPAT(backgroundWorkActivity): added in v0.12.4, remove gate after 2027-05-29.
+    if (this.lastServerInfoMessage?.features?.backgroundWorkActivity !== true) {
+      throw new Error("Update the host to see a background task's activity.");
+    }
+    const subscriptionId = this.createRequestId();
+    const release = this.on("agent.background_work.activity", (message) => {
+      if (message.payload.subscriptionId === subscriptionId)
+        input.onActivity(message.payload.activity);
+    });
+    try {
+      const payload =
+        await this.sendNamespacedCorrelatedSessionRequest<"agent.background_work.activity.subscribe.response">(
+          {
+            timeout: input.timeout,
+            message: {
+              type: "agent.background_work.activity.subscribe.request",
+              agentId: input.agentId,
+              itemId: input.itemId,
+              subscriptionId,
+            },
+          },
+        );
+      if (payload.error) throw new Error(payload.error);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+      if (this.connectionState.status !== "connected") return;
+      void this.sendNamespacedCorrelatedSessionRequest<"agent.background_work.activity.unsubscribe.response">(
+        {
+          message: { type: "agent.background_work.activity.unsubscribe.request", subscriptionId },
         },
       ).catch(() => undefined);
     };
