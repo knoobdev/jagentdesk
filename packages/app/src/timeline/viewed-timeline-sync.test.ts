@@ -966,3 +966,59 @@ test("live gap recovery still pages forward until current", async () => {
   nextPage.respond({ hasNewer: false, seq: 60 });
   world.sync.dispose();
 });
+
+function nextMembershipWithin(world: TimelineWorld, ms: number) {
+  return Promise.race([
+    world.nextMembership(),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+  ]);
+}
+
+async function openCurrentChat(world: TimelineWorld): Promise<void> {
+  world.freshnessEnabled = true;
+  world.cursors.set("agent-a", { epoch: "epoch-agent-a", endSeq: 4 });
+  world.sync.setConnected(true);
+  world.sync.replaceVisibleAgentIds("tab-a", ["agent-a"]);
+  const initial = await world.nextMembership();
+  initial.succeed({ timelines: { "agent-a": "current" } });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+}
+
+test("a resume check whose pass a tab change supersedes is asked again", async () => {
+  const world = new TimelineWorld();
+  await openCurrentChat(world);
+
+  // The window comes back during a turn: the chat owes a check, and the running footer holds.
+  world.sync.setActive(false);
+  world.sync.setActive(true);
+  const resume = await world.nextMembership();
+  expect(resume.cursors).toEqual({ "agent-a": { epoch: "epoch-agent-a", seq: 4 } });
+
+  // A second tab opens and its chat leaves again after the grace while that answer is in flight.
+  world.sync.replaceVisibleAgentIds("tab-b", ["agent-b"]);
+  world.sync.replaceVisibleAgentIds("tab-b", []);
+  world.runUnsubscribeGrace();
+  resume.fail("socket stalled");
+
+  const again = await nextMembershipWithin(world, 200);
+  expect(again?.cursors).toEqual({ "agent-a": { epoch: "epoch-agent-a", seq: 4 } });
+  again?.succeed({ timelines: { "agent-a": "current" } });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+});
+
+test("a chat shown again while its removal is unanswered still gets its check", async () => {
+  const world = new TimelineWorld();
+  await openCurrentChat(world);
+
+  world.sync.setActive(false);
+  world.runUnsubscribeGrace();
+  const removal = await world.nextMembership();
+  expect(removal.agentIds).toEqual([]);
+  world.sync.setActive(true);
+  removal.fail("socket stalled");
+
+  const shown = await nextMembershipWithin(world, 200);
+  expect(shown?.agentIds).toEqual(["agent-a"]);
+  shown?.succeed({ timelines: { "agent-a": "current" } });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+});
