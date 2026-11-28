@@ -177,6 +177,45 @@ describe("ActivityTreeTracker", () => {
     expect(fresh.snapshot(start)[0].waiting).toBeUndefined();
   });
 
+  test("a runner between two test files is not waiting", () => {
+    const tree = new ActivityTreeTracker(1);
+    // The runner and its reporter have been idle for a minute; a test file just ended.
+    tree.update({
+      now: start,
+      samples: [
+        sample(1, 0, "node run-tests.js", 0, 60),
+        sample(2, 1, "sleep 900", 0, 60),
+        sample(3, 1, "node test/a.test.js", 900, 1),
+      ],
+    });
+    tree.update({
+      now: start + 2000,
+      samples: [sample(1, 0, "node run-tests.js", 0, 62), sample(2, 1, "sleep 900", 0, 62)],
+    });
+    const nodes = tree.snapshot(start + 2000);
+    expect(nodes.find((node) => node.pid === 1)?.waiting).toBeUndefined();
+    expect(nodes.find((node) => node.pid === 2)?.waiting).toBe(true);
+  });
+
+  test("an exiting process's (node) placeholder keeps the real command", () => {
+    const tree = new ActivityTreeTracker(1);
+    tree.update({
+      now: start,
+      samples: [sample(1, 0, "sh -c x", 0, 5), sample(2, 1, "node test/b.test.js", 50, 1)],
+    });
+    tree.update({
+      now: start + 2000,
+      samples: [sample(1, 0, "sh -c x", 0, 7), sample(2, 1, "(node)", 60, 3)],
+    });
+    const fresh = new ActivityTreeTracker(3);
+    fresh.update({ now: start, samples: [sample(3, 0, "(node)", 0, 0)] });
+    expect(tree.snapshot(start + 2000)[1]).toMatchObject({
+      name: "b.test",
+      command: "node test/b.test.js",
+    });
+    expect(fresh.snapshot(start)[0]).toMatchObject({ name: "node", command: "node" });
+  });
+
   test("the root leaving the table ends the tree", () => {
     const tree = new ActivityTreeTracker(7);
     tree.update({ now: start, samples: [sample(7, 1, "sleep 1", 0, 0)] });

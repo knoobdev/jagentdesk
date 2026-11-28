@@ -113,13 +113,20 @@ export class ActivityTreeTracker {
         ? Math.max(0, ((sample.cpuTimeMs - known.cpuTimeMs) / (now - known.sampledAtMs)) * 100)
         : sample.cpuPercent;
     const idle = cpuPercent < IDLE_CPU_PERCENT;
-    const { name, executable } = describeProcess(sample.args);
+    // `ps` shows `(node)` for a process whose argv is gone (exiting, or between fork and
+    // exec); the last real command line stays.
+    const placeholder = /^\((.+)\)$/.exec(sample.args.trim());
+    const identity =
+      placeholder && known
+        ? { name: known.name, executable: known.executable, command: known.command }
+        : {
+            ...describeProcess(placeholder ? placeholder[1] : sample.args),
+            command: shortCommand(placeholder ? placeholder[1] : sample.args),
+          };
     this.processes.set(sample.pid, {
       pid: sample.pid,
       parentPid: sample.pid === this.rootPid ? null : sample.ppid,
-      name,
-      executable,
-      command: shortCommand(sample.args),
+      ...identity,
       startedAtMs: known?.startedAtMs ?? startedAtMs,
       endedAtMs: null,
       exitCode: null,
@@ -139,31 +146,37 @@ export class ActivityTreeTracker {
     process.idleSinceMs = null;
   }
 
-  /** Running processes idle for 30 s whose running descendants are all idle too. */
+  /**
+   * Running processes where nothing has happened for 30 s: no CPU in the process or anything
+   * under it, and no child started or ended. A test runner between two test files is not
+   * waiting; a `sleep` is.
+   */
   private idleSubtrees(now: number): Set<number> {
     const children = new Map<number, TrackedProcess[]>();
     for (const process of this.processes.values()) {
-      if (process.parentPid === null || process.endedAtMs !== null) continue;
+      if (process.parentPid === null) continue;
       const list = children.get(process.parentPid) ?? [];
       list.push(process);
       children.set(process.parentPid, list);
     }
-    const memo = new Map<number, boolean>();
-    const isIdle = (process: TrackedProcess, depth: number): boolean => {
+    const memo = new Map<number, number>();
+    const lastActive = (process: TrackedProcess, depth: number): number => {
       const cached = memo.get(process.pid);
       if (cached !== undefined) return cached;
-      const selfIdle =
-        process.idleSinceMs !== null && now - process.idleSinceMs >= WAITING_AFTER_MS;
-      const result =
-        selfIdle &&
-        depth < 64 &&
-        (children.get(process.pid) ?? []).every((child) => isIdle(child, depth + 1));
-      memo.set(process.pid, result);
-      return result;
+      let latest = process.endedAtMs ?? process.idleSinceMs ?? now;
+      latest = Math.max(latest, process.startedAtMs);
+      if (depth < 64) {
+        for (const child of children.get(process.pid) ?? []) {
+          latest = Math.max(latest, lastActive(child, depth + 1));
+        }
+      }
+      memo.set(process.pid, latest);
+      return latest;
     };
     const idle = new Set<number>();
     for (const process of this.processes.values()) {
-      if (process.endedAtMs === null && isIdle(process, 0)) idle.add(process.pid);
+      if (process.endedAtMs !== null) continue;
+      if (now - lastActive(process, 0) >= WAITING_AFTER_MS) idle.add(process.pid);
     }
     return idle;
   }

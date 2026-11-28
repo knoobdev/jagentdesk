@@ -351,15 +351,18 @@ function fitButtonStyle({ hovered, pressed }: { hovered?: boolean; pressed: bool
 function Legend(): ReactElement {
   const { t } = useTranslation();
   return (
-    <View style={styles.legend} pointerEvents="none" testID="activity-legend">
-      {STATUSES.map((status) => (
-        <View key={status} style={styles.legendItem}>
-          <View style={styles.legendSwatch(status)} />
-          <Text style={styles.legendText}>
-            {t(`message.backgroundWork.activity.status.${status}`)}
-          </Text>
-        </View>
-      ))}
+    <View style={styles.legend} pointerEvents="none">
+      {/* A backdrop of the canvas colour keeps it legible over cards panned beneath it. */}
+      <View style={styles.legendPill} testID="activity-legend">
+        {STATUSES.map((status) => (
+          <View key={status} style={styles.legendItem}>
+            <View style={styles.legendSwatch(status)} />
+            <Text style={styles.legendText}>
+              {t(`message.backgroundWork.activity.status.${status}`)}
+            </Text>
+          </View>
+        ))}
+      </View>
     </View>
   );
 }
@@ -450,9 +453,16 @@ const styles = StyleSheet.create((theme) => ({
     left: 0,
     right: 0,
     bottom: theme.spacing[2],
+    alignItems: "center",
+  },
+  legendPill: {
     flexDirection: "row",
-    justifyContent: "center",
+    alignItems: "center",
     gap: theme.spacing[4],
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[1],
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.surface0,
   },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
   legendSwatch: (status: ProcessStatus) => ({

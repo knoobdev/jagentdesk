@@ -86,9 +86,10 @@ export function BackgroundWorkActivityView({
       <View
         style={[
           side ? styles.bodySide : styles.bodyStacked,
-          height !== undefined
-            ? { height: Math.max(MIN_FIXED_BODY, height - progressSpace), minHeight: 0 }
-            : null,
+          // A fixed box must not also flex: `flex: 1` sets a zero basis that wins over the height.
+          height === undefined
+            ? styles.bodyFill
+            : { height: Math.max(MIN_FIXED_BODY, height - progressSpace) },
         ]}
       >
         <TreeArea state={state} stacked={!side && height === undefined} />
@@ -307,8 +308,9 @@ const styles = StyleSheet.create((theme) => ({
     fontVariant: ["tabular-nums"],
   },
   latest: { fontSize: 13, lineHeight: 18, color: theme.colors.foregroundMuted },
-  bodySide: { flex: 1, minHeight: MIN_CANVAS_HEIGHT, flexDirection: "row", gap: theme.spacing[3] },
-  bodyStacked: { flex: 1, minHeight: MIN_CANVAS_HEIGHT, gap: theme.spacing[3] },
+  bodySide: { flexDirection: "row", gap: theme.spacing[3] },
+  bodyStacked: { gap: theme.spacing[3] },
+  bodyFill: { flex: 1, minHeight: MIN_CANVAS_HEIGHT },
   tree: { flex: 1, minWidth: 0, minHeight: 0, position: "relative" },
   treeStacked: { height: STACKED_CANVAS_HEIGHT, position: "relative" },
   empty: {
