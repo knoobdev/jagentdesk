@@ -91,6 +91,8 @@ import {
   type PushNotificationSender,
 } from "./push/index.js";
 import { NotificationFeed, type NotificationFeedChange } from "./notification-feed/feed.js";
+import { HostStatsSampler } from "./host-stats/sampler.js";
+import { createPlatformHostStatsSource } from "./host-stats/readers.js";
 import { type ScriptHealthState } from "./script-health-monitor.js";
 import { type ServiceProxySubsystem } from "./service-proxy.js";
 import { type WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
@@ -771,6 +773,7 @@ export class VoiceAssistantWebSocketServer {
 
   /** The host's notification list (ADR-0063), fed by attention, bots and plugins. */
   private readonly notificationFeed: NotificationFeed;
+  private readonly hostStats: HostStatsSampler;
 
   // Per agent, the unread finish (by its attention timestamp) that a notification was delivered for.
   private readonly notifiedUnreadFinishAt = new Map<string, number>();
@@ -1081,6 +1084,10 @@ export class VoiceAssistantWebSocketServer {
       filePath: join(jagentdeskHome, "notification-feed.json"),
     });
     this.notificationFeed.onChange((change) => this.broadcastNotificationFeedChange(change));
+    this.hostStats = new HostStatsSampler({
+      source: createPlatformHostStatsSource({ diskPath: jagentdeskHome }),
+      logger: this.logger.child({ module: "host-stats" }),
+    });
 
     this.agentManager.setAgentAttentionCallback((params) => {
       void this.broadcastAgentAttention(params).catch((err) => {
@@ -2316,6 +2323,7 @@ export class VoiceAssistantWebSocketServer {
         }),
       pushNotifications: this.pushNotifications,
       notificationFeed: this.notificationFeed,
+      hostStats: this.hostStats,
       jagentdeskHome: this.jagentdeskHome,
       worktreesRoot: this.worktreesRoot,
       agentManager: this.agentManager,
@@ -3027,6 +3035,8 @@ export class VoiceAssistantWebSocketServer {
         checkoutDiffAll: true,
         // COMPAT(notificationFeed): added in v0.12.3, remove gate after 2027-06-01.
         notificationFeed: true,
+        // COMPAT(hostStats): added in v0.12.4, remove gate after 2027-06-01.
+        hostStats: true,
         workspaceRequestReceipts: true,
         backgroundWorkspaces: true,
       },

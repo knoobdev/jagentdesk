@@ -65,6 +65,8 @@ import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store"
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { usePairDeviceModalStore } from "@/stores/pair-device-modal-store";
 import { useUsageSummary, UsageSidebarItem } from "@/usage/sidebar-item";
+import { HostStatsSidebarRow } from "@/host-stats/sidebar-row";
+import { useHostStatsAvailable } from "@/host-stats/use-host-stats";
 import { BrowserTabsHostButton } from "@/desktop/browser/live-tabs/host-button";
 import { NotificationsHostButton } from "@/notification-feed/host-button";
 import type { Theme } from "@/styles/theme";
@@ -221,6 +223,7 @@ function ConnectionFooter({ serverId, onNavigate }: { serverId: string; onNaviga
   const host = hosts.find((entry) => entry.serverId === serverId);
   const snapshot = useHostRuntimeSnapshot(serverId);
   const sources = useUsageSummary();
+  const hostStats = useHostStatsAvailable(serverId);
   const pair = usePairDeviceModalStore((state) => state.open);
   const handlePair = useCallback(() => {
     onNavigate();
@@ -240,9 +243,15 @@ function ConnectionFooter({ serverId, onNavigate }: { serverId: string; onNaviga
   const transportLabel = t(hostTransportLabelKey(snapshot?.activeConnection?.type ?? "directTcp"));
   return (
     <View style={styles.footer} testID="gumloop-sidebar-footer">
-      {sources.length > 0 ? (
-        <View style={styles.usage} testID="gumloop-sidebar-usage">
-          <UsageSidebarItem sources={sources} onNavigate={onNavigate} />
+      {sources.length > 0 || hostStats ? (
+        <View style={styles.usage}>
+          {sources.length > 0 ? (
+            <View testID="gumloop-sidebar-usage">
+              <UsageSidebarItem sources={sources} onNavigate={onNavigate} />
+            </View>
+          ) : null}
+          {/* Machine stats sit right under the Usage summary (spec 38 §4.2, ADR-0066). */}
+          {hostStats ? <HostStatsSidebarRow serverId={serverId} /> : null}
         </View>
       ) : null}
       <Pressable

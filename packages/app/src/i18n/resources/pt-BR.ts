@@ -3264,6 +3264,19 @@ export const ptBR: TranslationResources = {
       crashed: "{{count}} travou",
     },
   },
+  hostStats: {
+    title: "Estado da máquina",
+    cpu: "CPU {{percent}}",
+    memory: "Memória {{used}} / {{total}} GB",
+    disk: "Disco {{used}} / {{total}} GB · {{volume}}",
+    network: "Rede ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU: medindo…",
+      memory: "Memória: indisponível",
+      disk: "Disco: indisponível",
+      network: "Rede: medindo…",
+    },
+  },
   notificationFeed: {
     title: "Notificações",
     unread: "{{count}} notificações não lidas",

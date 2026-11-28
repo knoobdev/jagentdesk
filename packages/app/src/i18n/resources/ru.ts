@@ -3329,6 +3329,19 @@ export const ru: TranslationResources = {
       crashed: "сбой: {{count}}",
     },
   },
+  hostStats: {
+    title: "Состояние машины",
+    cpu: "ЦП {{percent}}",
+    memory: "Память {{used}} / {{total}} ГБ",
+    disk: "Диск {{used}} / {{total}} ГБ · {{volume}}",
+    network: "Сеть ↓ {{rx}}/с ↑ {{tx}}/с",
+    pending: {
+      cpu: "ЦП: измерение…",
+      memory: "Память: нет данных",
+      disk: "Диск: нет данных",
+      network: "Сеть: измерение…",
+    },
+  },
   notificationFeed: {
     title: "Уведомления",
     unread: "Непрочитанных уведомлений: {{count}}",

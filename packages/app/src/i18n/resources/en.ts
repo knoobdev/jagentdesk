@@ -3279,6 +3279,19 @@ export const en = {
       crashed: "{{count}} crashed",
     },
   },
+  hostStats: {
+    title: "Machine stats",
+    cpu: "CPU {{percent}}",
+    memory: "Memory {{used}} / {{total}} GB",
+    disk: "Disk {{used}} / {{total}} GB · {{volume}}",
+    network: "Network ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU: measuring…",
+      memory: "Memory: not reported",
+      disk: "Disk: not reported",
+      network: "Network: measuring…",
+    },
+  },
   notificationFeed: {
     title: "Notifications",
     unread: "{{count}} unread notifications",

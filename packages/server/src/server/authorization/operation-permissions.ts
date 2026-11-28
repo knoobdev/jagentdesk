@@ -620,6 +620,9 @@ const INBOUND_PERMISSION = {
   // needs daemon.manage — same level as the other daemon mutation skills.mutate.
   "usage.history.reset.request": "daemon.manage",
   "host.capabilities.refresh.request": "daemon.read",
+  // ADR-0066: the host machine's CPU, memory, disk and network are a host read.
+  "host.stats.subscribe.request": "daemon.read",
+  "host.stats.unsubscribe.request": "daemon.read",
   "host.tools.plan.request": "daemon.read",
   "host.tools.install.request": "daemon.manage",
   // Jira (spec 29.5): reads workspace.read; writes and adding/removing connections workspace.write.
@@ -1433,6 +1436,9 @@ const OUTBOUND_PERMISSION = {
   "usage.history.get.response": "daemon.read",
   "usage.history.reset.response": "daemon.manage",
   "host.capabilities.refresh.response": "daemon.read",
+  "host.stats.subscribe.response": "daemon.read",
+  "host.stats.unsubscribe.response": "daemon.read",
+  "host.stats": "daemon.read",
   "host.tools.plan.response": "daemon.read",
   "host.tools.install.response": "daemon.manage",
   "host.tools.install.progress": "daemon.manage",

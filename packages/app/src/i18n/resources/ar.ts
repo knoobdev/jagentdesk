@@ -3268,6 +3268,19 @@ export const ar: TranslationResources = {
       crashed: "{{count}} تعطّل",
     },
   },
+  hostStats: {
+    title: "حالة الجهاز",
+    cpu: "المعالج {{percent}}",
+    memory: "الذاكرة {{used}} / {{total}} غيغابايت",
+    disk: "القرص {{used}} / {{total}} غيغابايت · {{volume}}",
+    network: "الشبكة ↓ {{rx}}/ث ↑ {{tx}}/ث",
+    pending: {
+      cpu: "المعالج: جارٍ القياس…",
+      memory: "الذاكرة: غير متوفرة",
+      disk: "القرص: غير متوفر",
+      network: "الشبكة: جارٍ القياس…",
+    },
+  },
   notificationFeed: {
     title: "الإشعارات",
     unread: "{{count}} إشعارات غير مقروءة",

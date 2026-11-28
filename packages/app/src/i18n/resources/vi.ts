@@ -664,6 +664,19 @@ export const vi = {
       crashed: "{{count}} đã sập",
     },
   },
+  hostStats: {
+    title: "Thông số máy",
+    cpu: "CPU {{percent}}",
+    memory: "Bộ nhớ {{used}} / {{total}} GB",
+    disk: "Ổ đĩa {{used}} / {{total}} GB · {{volume}}",
+    network: "Mạng ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU: đang đo…",
+      memory: "Bộ nhớ: không có số liệu",
+      disk: "Ổ đĩa: không có số liệu",
+      network: "Mạng: đang đo…",
+    },
+  },
   notificationFeed: {
     title: "Thông báo",
     unread: "{{count}} thông báo chưa đọc",

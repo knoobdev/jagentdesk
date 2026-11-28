@@ -3328,6 +3328,19 @@ export const fr: TranslationResources = {
       crashed: "{{count}} planté",
     },
   },
+  hostStats: {
+    title: "État de la machine",
+    cpu: "CPU {{percent}}",
+    memory: "Mémoire {{used}} / {{total}} Go",
+    disk: "Disque {{used}} / {{total}} Go · {{volume}}",
+    network: "Réseau ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU : mesure en cours…",
+      memory: "Mémoire : non disponible",
+      disk: "Disque : non disponible",
+      network: "Réseau : mesure en cours…",
+    },
+  },
   notificationFeed: {
     title: "Notifications",
     unread: "{{count}} notifications non lues",

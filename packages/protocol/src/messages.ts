@@ -96,6 +96,7 @@ import {
   NotificationFeedRequestSchemas,
   NotificationFeedResponseSchemas,
 } from "./notification-feed.js";
+import { HostStatsRequestSchemas, HostStatsResponseSchemas } from "./host-stats.js";
 import {
   UsageHistoryGetRequestSchema,
   UsageHistoryGetResponseSchema,
@@ -4916,6 +4917,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...NativeSkillsRequestSchemas,
   ...MemoryRequestSchemas,
   ...NotificationFeedRequestSchemas,
+  ...HostStatsRequestSchemas,
   UsageHistoryGetRequestSchema,
   UsageHistoryResetRequestSchema,
   HostCapabilitiesRefreshRequestSchema,
@@ -5417,6 +5419,8 @@ export const ServerInfoStatusPayloadSchema = z
         pushNotificationPreferences: z.boolean().optional(),
         // COMPAT(notificationFeed): added in v0.12.3, remove gate after 2027-06-01.
         notificationFeed: z.boolean().optional(),
+        // COMPAT(hostStats): added in v0.12.4, remove gate after 2027-06-01.
+        hostStats: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.9.59, remove after 2027-05-24.
         resumeOnStartupSetting: z.boolean().optional(),
         speechSettings: z.boolean().optional(),
@@ -9762,6 +9766,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ...NativeSkillsResponseSchemas,
   ...MemoryResponseSchemas,
   ...NotificationFeedResponseSchemas,
+  ...HostStatsResponseSchemas,
   UsageHistoryGetResponseSchema,
   UsageHistoryResetResponseSchema,
   HostCapabilitiesRefreshResponseSchema,
