@@ -2,11 +2,17 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
+import { signozStrings } from "./signoz";
+import { signozCockpitStrings } from "./signoz-cockpit";
 import { pluginSettings } from "./plugin-settings";
 
 export const en = {
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.en,
+  signoz: signozStrings.en,
+  signozCockpit: signozCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -434,6 +440,68 @@ export const en = {
       shell: "Shell",
       monitor: "Monitor",
       other: "Other work",
+      activity: {
+        tab: "Activity",
+        canvasLabel: "Process tree",
+        loading: "Loading activity…",
+        searching: "Looking for the task's processes…",
+        unavailable: "Process details aren't available for this task",
+        updateHost: "Update the host to see this task's activity",
+        error: "Could not read the activity",
+        progressCount: "{{current}} / {{total}} {{unit}}",
+        progressPercent: "{{percent}}%",
+        units: {
+          tests: "tests",
+          steps: "steps",
+          files: "files",
+          items: "items",
+          packages: "packages",
+          modules: "modules",
+        },
+        status: {
+          running: "Running",
+          done: "Done",
+          waiting: "Waiting",
+          failed: "Failed",
+          failedExit: "Failed · exit {{code}}",
+        },
+        usage: "{{cpu}} · {{memory}} · {{duration}}",
+        cpu: "{{value}}% CPU",
+        ranFor: "ran {{duration}}",
+        more: "+{{count}} more",
+        fit: "Fit",
+        zoomIn: "Zoom in",
+        zoomOut: "Zoom out",
+        milestones: "Milestones",
+        noMilestones: "No milestones yet",
+        phase: {
+          install: "Installing dependencies",
+          build: "Building",
+          test: "Running tests",
+          lint: "Linting",
+        },
+        testsSummary: "Tests: {{summary}}",
+        packagesSummary: "Packages: {{summary}}",
+        count: {
+          passed: "{{count}} passed",
+          failed: "{{count}} failed",
+          skipped: "{{count}} skipped",
+          total: "{{count}} total",
+        },
+        firstError: "First error: {{text}}",
+        buildSucceeded: "Build succeeded",
+        buildFailed: "Build failed",
+        installed: "Installed {{count}} packages",
+        upToDate: "Dependencies up to date",
+        end: {
+          finished: "Finished",
+          failed: "Failed",
+          failedExit: "Failed · exit {{code}}",
+          stopped: "Stopped",
+        },
+        pid: "PID {{pid}}",
+        close: "Close",
+      },
       detail: {
         back: "Back to background work",
         open: "Show details: {{label}}",
@@ -668,6 +736,21 @@ export const en = {
         failedToLoad: "Failed to load page",
         invalidUrl: "Invalid browser URL",
         unsupportedProtocol: "Blocked unsupported browser URL: {{protocol}}",
+      },
+      routing: {
+        tooltipHost: "Browsing through {{hostName}}. Click to browse locally.",
+        tooltipLocal: "Browsing locally. Click to browse through {{hostName}}.",
+        switchToLocal: "Switch browser routing from {{hostName}} to Local",
+        switchToHost: "Switch browser routing from Local to {{hostName}}",
+      },
+      proxy: {
+        connecting: "Connecting to {{hostName}}...",
+        reconnecting: "Reconnecting to {{hostName}}...",
+        offlineTitle: "{{hostName}} is offline",
+        offlineDescription: "Wait for the host to reconnect or browse locally.",
+        errorTitle: "Could not connect browser proxy",
+        browseLocally: "Browse locally",
+        loadsLocally: "This page loads from this computer, not from {{hostName}}",
       },
     },
     terminal: {
@@ -3262,6 +3345,19 @@ export const en = {
       tooltip: "Browser tabs this agent opened",
       notResponding: "{{count}} not responding",
       crashed: "{{count}} crashed",
+    },
+  },
+  hostStats: {
+    title: "Machine stats",
+    cpu: "CPU {{percent}}",
+    memory: "Memory {{used}} / {{total}} GB",
+    disk: "Disk {{used}} / {{total}} GB · {{volume}}",
+    network: "Network ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU: measuring…",
+      memory: "Memory: not reported",
+      disk: "Disk: not reported",
+      network: "Network: measuring…",
     },
   },
   notificationFeed: {

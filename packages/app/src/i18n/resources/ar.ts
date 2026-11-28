@@ -2,12 +2,18 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
+import { signozStrings } from "./signoz";
+import { signozCockpitStrings } from "./signoz-cockpit";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
 export const ar: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.ar,
+  signoz: signozStrings.ar,
+  signozCockpit: signozCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -455,6 +461,68 @@ export const ar: TranslationResources = {
       shell: "الصدفة",
       monitor: "المراقبة",
       other: "عمل آخر",
+      activity: {
+        tab: "النشاط",
+        canvasLabel: "شجرة العمليات",
+        loading: "جارٍ تحميل النشاط…",
+        searching: "جارٍ البحث عن عمليات المهمة…",
+        unavailable: "تفاصيل العمليات غير متاحة لهذه المهمة",
+        updateHost: "حدّث المضيف لرؤية نشاط هذه المهمة",
+        error: "تعذرت قراءة النشاط",
+        progressCount: "{{current}} / {{total}} {{unit}}",
+        progressPercent: "{{percent}}%",
+        units: {
+          tests: "اختبارات",
+          steps: "خطوات",
+          files: "ملفات",
+          items: "عناصر",
+          packages: "حزم",
+          modules: "وحدات",
+        },
+        status: {
+          running: "قيد التشغيل",
+          done: "تم",
+          waiting: "في الانتظار",
+          failed: "فشل",
+          failedExit: "فشل · رمز الخروج {{code}}",
+        },
+        usage: "{{cpu}} · {{memory}} · {{duration}}",
+        cpu: "المعالج {{value}}%",
+        ranFor: "استغرق {{duration}}",
+        more: "+{{count}} أخرى",
+        fit: "ملاءمة",
+        zoomIn: "تكبير",
+        zoomOut: "تصغير",
+        milestones: "المراحل",
+        noMilestones: "لا توجد مراحل بعد",
+        phase: {
+          install: "جارٍ تثبيت الاعتماديات",
+          build: "جارٍ البناء",
+          test: "جارٍ تشغيل الاختبارات",
+          lint: "جارٍ فحص الشيفرة",
+        },
+        testsSummary: "الاختبارات: {{summary}}",
+        packagesSummary: "الحزم: {{summary}}",
+        count: {
+          passed: "{{count}} ناجح",
+          failed: "{{count}} فاشل",
+          skipped: "{{count}} متخطى",
+          total: "{{count}} إجمالًا",
+        },
+        firstError: "أول خطأ: {{text}}",
+        buildSucceeded: "نجح البناء",
+        buildFailed: "فشل البناء",
+        installed: "تم تثبيت {{count}} حزمة",
+        upToDate: "الاعتماديات محدّثة",
+        end: {
+          finished: "انتهى",
+          failed: "فشل",
+          failedExit: "فشل · رمز الخروج {{code}}",
+          stopped: "متوقف",
+        },
+        pid: "PID {{pid}}",
+        close: "إغلاق",
+      },
       detail: {
         back: "العودة إلى العمل في الخلفية",
         open: "عرض التفاصيل: {{label}}",
@@ -689,6 +757,21 @@ export const ar: TranslationResources = {
         failedToLoad: "فشل تحميل الصفحة",
         invalidUrl: "متصفح غير صالح URL",
         unsupportedProtocol: "متصفح محظور غير مدعوم URL:{{protocol}}",
+      },
+      routing: {
+        tooltipHost: "التصفح عبر {{hostName}}. انقر للتصفح محلياً.",
+        tooltipLocal: "التصفح محلياً. انقر للتصفح عبر {{hostName}}.",
+        switchToLocal: "تبديل توجيه المتصفح من {{hostName}} إلى محلي",
+        switchToHost: "تبديل توجيه المتصفح من محلي إلى {{hostName}}",
+      },
+      proxy: {
+        connecting: "جارٍ الاتصال بـ {{hostName}}...",
+        reconnecting: "جارٍ إعادة الاتصال بـ {{hostName}}...",
+        offlineTitle: "{{hostName}} غير متصل",
+        offlineDescription: "انتظر إعادة اتصال المضيف أو تصفح محلياً.",
+        errorTitle: "تعذر الاتصال بوكيل المتصفح",
+        browseLocally: "التصفح محلياً",
+        loadsLocally: "تُحمَّل هذه الصفحة من هذا الكمبيوتر، وليس من {{hostName}}",
       },
     },
     terminal: {
@@ -3251,6 +3334,19 @@ export const ar: TranslationResources = {
       tooltip: "علامات تبويب المتصفح التي فتحها هذا الوكيل",
       notResponding: "{{count}} لا يستجيب",
       crashed: "{{count}} تعطّل",
+    },
+  },
+  hostStats: {
+    title: "حالة الجهاز",
+    cpu: "المعالج {{percent}}",
+    memory: "الذاكرة {{used}} / {{total}} غيغابايت",
+    disk: "القرص {{used}} / {{total}} غيغابايت · {{volume}}",
+    network: "الشبكة ↓ {{rx}}/ث ↑ {{tx}}/ث",
+    pending: {
+      cpu: "المعالج: جارٍ القياس…",
+      memory: "الذاكرة: غير متوفرة",
+      disk: "القرص: غير متوفر",
+      network: "الشبكة: جارٍ القياس…",
     },
   },
   notificationFeed: {

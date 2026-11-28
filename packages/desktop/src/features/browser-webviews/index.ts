@@ -1,8 +1,10 @@
 import { webContents as allWebContents, type WebContents } from "electron";
 import { JAGENTDESK_BROWSER_PROFILE_PARTITION } from "../browser-profile.js";
+import { isHostBrowserProxyPartition } from "../browser-proxy/partition.js";
 import {
   BROWSER_DIALOG_EVENT,
   BROWSER_NEW_TAB_REQUEST_EVENT,
+  buildBrowserPopupWebPreferences,
   decideBrowserWindowOpenRequest,
   isAllowedBrowserWebviewUrl,
   PendingBrowserWindowOpenRequests,
@@ -17,6 +19,7 @@ export {
   BROWSER_LIVE_TABS_EVENT,
   BROWSER_DIALOG_EVENT,
   BROWSER_NEW_TAB_REQUEST_EVENT,
+  buildBrowserPopupWebPreferences,
   decideBrowserWindowOpenRequest,
   PendingBrowserWindowOpenRequests,
 };
@@ -85,16 +88,29 @@ interface AttachedBrowserRegistration {
 interface RegisterAttachedBrowserInput extends AttachedBrowserRegistration {
   sender: BrowserWebContentsIdentity;
   profileSession: object;
+  /** A host partition whose identity and proxy are in place (ADR-0065). */
+  isAllowedSession?: (session: object) => boolean;
   findWebContents(webContentsId: number): RegisteredBrowserWebContents | null;
 }
 
+/**
+ * Only agentic-browser webviews may attach: the shared profile, or a host partition that main
+ * has already equipped with the identity and the host's proxy (ADR-0065 §1).
+ */
 export function isJAgentDeskBrowserWebviewAttach(input: {
   src?: string;
   partition?: string;
+  isAllowedHostPartition?: (partition: string) => boolean;
 }): boolean {
+  if (!isAllowedBrowserWebviewUrl(input.src)) {
+    return false;
+  }
+  if (input.partition === JAGENTDESK_BROWSER_PROFILE_PARTITION) {
+    return true;
+  }
   return (
-    isAllowedBrowserWebviewUrl(input.src) &&
-    input.partition === JAGENTDESK_BROWSER_PROFILE_PARTITION
+    isHostBrowserProxyPartition(input.partition) &&
+    (input.isAllowedHostPartition?.(input.partition) ?? false)
   );
 }
 
@@ -193,12 +209,10 @@ export function listLiveJAgentDeskBrowserTabs(hostWebContentsId: number): LiveBr
 
 export function registerAttachedJAgentDeskBrowser(input: RegisterAttachedBrowserInput): boolean {
   const guest = input.findWebContents(input.webContentsId);
-  if (
-    !guest ||
-    guest.isDestroyed() ||
-    guest.hostWebContents !== input.sender ||
-    guest.session !== input.profileSession
-  ) {
+  const sessionAllowed =
+    guest !== null &&
+    (guest.session === input.profileSession || (input.isAllowedSession?.(guest.session) ?? false));
+  if (!guest || guest.isDestroyed() || guest.hostWebContents !== input.sender || !sessionAllowed) {
     return false;
   }
 

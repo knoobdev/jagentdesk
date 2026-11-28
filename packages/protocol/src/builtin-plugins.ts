@@ -68,6 +68,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   "custom-providers": ["customProviders"],
   jira: ["jira"],
   argocd: ["argocd"],
+  signoz: ["signoz"],
   devices: ["devices", "sideload", "sideloadHostBrowse"],
   workbench: ["workbench"],
   "forge-hub": [
@@ -85,6 +86,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   "spec-mode": ["specMode"],
   autorun: ["autorun", "autorunApproval"],
   insights: ["insights"],
+  worktrees: ["worktreeManagement"],
   "session-share": ["sessionSharing"],
   "browser-tools": ["browserTools"],
 } as const satisfies Record<BuiltinPluginId, readonly string[]>;

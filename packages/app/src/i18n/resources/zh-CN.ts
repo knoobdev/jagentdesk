@@ -2,12 +2,18 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
+import { signozStrings } from "./signoz";
+import { signozCockpitStrings } from "./signoz-cockpit";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
 export const zhCN: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.zhCN,
+  signoz: signozStrings.zhCN,
+  signozCockpit: signozCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -440,6 +446,68 @@ export const zhCN: TranslationResources = {
       shell: "Shell",
       monitor: "监控",
       other: "其他任务",
+      activity: {
+        tab: "活动",
+        canvasLabel: "进程树",
+        loading: "正在加载活动…",
+        searching: "正在查找任务的进程…",
+        unavailable: "此任务没有可用的进程详情",
+        updateHost: "请更新主机以查看此任务的活动",
+        error: "无法读取活动",
+        progressCount: "{{current}} / {{total}} {{unit}}",
+        progressPercent: "{{percent}}%",
+        units: {
+          tests: "个测试",
+          steps: "步",
+          files: "个文件",
+          items: "项",
+          packages: "个包",
+          modules: "个模块",
+        },
+        status: {
+          running: "运行中",
+          done: "完成",
+          waiting: "等待中",
+          failed: "失败",
+          failedExit: "失败 · 退出码 {{code}}",
+        },
+        usage: "{{cpu}} · {{memory}} · {{duration}}",
+        cpu: "CPU {{value}}%",
+        ranFor: "运行了 {{duration}}",
+        more: "另外 {{count}} 个",
+        fit: "适应",
+        zoomIn: "放大",
+        zoomOut: "缩小",
+        milestones: "里程碑",
+        noMilestones: "暂无里程碑",
+        phase: {
+          install: "正在安装依赖",
+          build: "正在构建",
+          test: "正在运行测试",
+          lint: "正在检查代码",
+        },
+        testsSummary: "测试：{{summary}}",
+        packagesSummary: "包：{{summary}}",
+        count: {
+          passed: "{{count}} 通过",
+          failed: "{{count}} 失败",
+          skipped: "{{count}} 跳过",
+          total: "共 {{count}}",
+        },
+        firstError: "第一个错误：{{text}}",
+        buildSucceeded: "构建成功",
+        buildFailed: "构建失败",
+        installed: "已安装 {{count}} 个包",
+        upToDate: "依赖已是最新",
+        end: {
+          finished: "已完成",
+          failed: "失败",
+          failedExit: "失败 · 退出码 {{code}}",
+          stopped: "已停止",
+        },
+        pid: "PID {{pid}}",
+        close: "关闭",
+      },
       detail: {
         back: "返回后台任务列表",
         open: "查看详情：{{label}}",
@@ -672,6 +740,21 @@ export const zhCN: TranslationResources = {
         failedToLoad: "页面加载失败",
         invalidUrl: "浏览器 URL 无效",
         unsupportedProtocol: "已阻止不支持的浏览器 URL：{{protocol}}",
+      },
+      routing: {
+        tooltipHost: "正在通过 {{hostName}} 浏览。点击切换为本地浏览。",
+        tooltipLocal: "正在本地浏览。点击切换为通过 {{hostName}} 浏览。",
+        switchToLocal: "将浏览器路由从 {{hostName}} 切换为本地",
+        switchToHost: "将浏览器路由从本地切换为 {{hostName}}",
+      },
+      proxy: {
+        connecting: "正在连接到 {{hostName}}...",
+        reconnecting: "正在重新连接到 {{hostName}}...",
+        offlineTitle: "{{hostName}} 已离线",
+        offlineDescription: "请等待主机重新连接，或改为本地浏览。",
+        errorTitle: "无法连接浏览器代理",
+        browseLocally: "本地浏览",
+        loadsLocally: "此页面从这台电脑加载，而不是从 {{hostName}} 加载",
       },
     },
     terminal: {
@@ -3173,6 +3256,19 @@ export const zhCN: TranslationResources = {
       tooltip: "此智能体打开的浏览器标签页",
       notResponding: "{{count}} 个无响应",
       crashed: "{{count}} 个已崩溃",
+    },
+  },
+  hostStats: {
+    title: "机器状态",
+    cpu: "CPU {{percent}}",
+    memory: "内存 {{used}} / {{total}} GB",
+    disk: "磁盘 {{used}} / {{total}} GB · {{volume}}",
+    network: "网络 ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU：测量中…",
+      memory: "内存：无数据",
+      disk: "磁盘：无数据",
+      network: "网络：测量中…",
     },
   },
   notificationFeed: {

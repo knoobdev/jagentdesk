@@ -6,6 +6,7 @@ import type { WorkspaceDescriptorPayload } from "@jagentdesk/protocol/messages";
 import {
   normalizeWorkspaceDescriptor,
   selectAgentSentMessages,
+  selectAgentTimelineTurnPresentation,
   selectAgentTurnPresentation,
   selectAgentTimelineState,
   useSessionStore,
@@ -202,6 +203,85 @@ describe("agent timeline state", () => {
       activeTurn: null,
     });
     expect(store.getSession("test-server")?.agentTurnLiveness.has("agent-1")).toBe(false);
+  });
+});
+
+describe("a chat's held running footer", () => {
+  const agentId = "agent-1";
+  const heldStart = new Date("2026-11-29T19:06:58.000Z");
+  const timeline = () =>
+    selectAgentTimelineTurnPresentation(
+      useSessionStore.getState().getSession("test-server"),
+      agentId,
+    );
+
+  afterEach(() => {
+    useSessionStore.getState().clearSession("test-server");
+  });
+
+  it("ends with the turn it was held for once the agent opens a later turn", () => {
+    initializeTestSession();
+    const store = useSessionStore.getState();
+    // The chat's catch-up became owed during autonomous turn -30 and has not settled.
+    store.setAgentTimelineUnsettledTurn("test-server", agentId, {
+      turnId: "autonomous-turn-30",
+      startedAt: heldStart,
+    });
+    expect(timeline()).toMatchObject({ isActive: true, startedAt: heldStart });
+
+    // Claude wakes for the next background task: turn -31 opens and ends.
+    const laterStart = new Date("2026-11-29T19:14:50.000Z");
+    store.applyAgentTurnLiveness("test-server", agentId, {
+      type: "snapshot",
+      activeTurn: { turnId: "autonomous-turn-31", startedAt: laterStart },
+    });
+    expect(timeline()).toMatchObject({ isActive: true, startedAt: laterStart });
+    store.applyAgentTurnLiveness("test-server", agentId, { type: "snapshot", activeTurn: null });
+
+    // The agent is idle: no running row, and never one timed from turn -30.
+    expect(timeline()).toMatchObject({ isActive: false, startedAt: null });
+  });
+
+  it("ends when the chat's live stream delivers the held turn's end", () => {
+    initializeTestSession();
+    const store = useSessionStore.getState();
+    store.applyAgentTurnLiveness("test-server", agentId, {
+      type: "snapshot",
+      activeTurn: { turnId: "autonomous-turn-30", startedAt: heldStart },
+    });
+    // The window came back during the turn; its catch-up answer is slow.
+    store.setAgentTimelineUnsettledTurn("test-server", agentId, {
+      turnId: "autonomous-turn-30",
+      startedAt: heldStart,
+    });
+    store.applyAgentTurnLiveness("test-server", agentId, {
+      type: "stream_close",
+      turnId: "autonomous-turn-30",
+    });
+    store.applyAgentTurnLiveness("test-server", agentId, { type: "snapshot", activeTurn: null });
+
+    expect(timeline()).toMatchObject({ isActive: false, startedAt: null });
+  });
+
+  it("stays while the turn it was held for is the one running", () => {
+    initializeTestSession();
+    const store = useSessionStore.getState();
+    store.applyAgentTurnLiveness("test-server", agentId, {
+      type: "snapshot",
+      activeTurn: { turnId: "autonomous-turn-30", startedAt: heldStart },
+    });
+    store.setAgentTimelineUnsettledTurn("test-server", agentId, {
+      turnId: "autonomous-turn-30",
+      startedAt: heldStart,
+    });
+    store.applyAgentTurnLiveness("test-server", agentId, {
+      type: "stream_open",
+      turn: { turnId: "autonomous-turn-30", startedAt: new Date("2026-11-29T19:07:00.000Z") },
+    });
+    store.applyAgentTurnLiveness("test-server", agentId, { type: "snapshot", activeTurn: null });
+
+    // Ended, but the chat has not caught up yet: the hold keeps the running footer (Paseo #9170).
+    expect(timeline()).toMatchObject({ isActive: true, startedAt: heldStart });
   });
 });
 

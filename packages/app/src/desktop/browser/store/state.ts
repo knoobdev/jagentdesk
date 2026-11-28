@@ -7,6 +7,13 @@ export interface BrowserTabOpener {
   agentId: string;
 }
 
+/**
+ * Where a tab of a workspace on another host loads from (ADR-0065): `host` routes its loopback
+ * through that host's daemon, `local` uses this computer's network. Local workspaces are always
+ * `local`.
+ */
+export type BrowserRoutingMode = "host" | "local";
+
 export interface BrowserRecord {
   browserId: string;
   url: string;
@@ -16,6 +23,7 @@ export interface BrowserRecord {
   canGoForward: boolean;
   faviconUrl: string | null;
   lastError: string | null;
+  routingMode?: BrowserRoutingMode;
   createdAt: number;
   openedBy?: BrowserTabOpener;
 }
@@ -53,11 +61,22 @@ export function normalizeBrowserUrl(value: string | null | undefined): string {
   return `https://${trimmed}`;
 }
 
+export function resolveBrowserRoutingMode(
+  record: Pick<BrowserRecord, "routingMode"> | null | undefined,
+  isRemoteHost: boolean,
+): BrowserRoutingMode {
+  if (!isRemoteHost) {
+    return "local";
+  }
+  return record?.routingMode === "local" ? "local" : "host";
+}
+
 export function createBrowserRecord(input: {
   browserId: string;
   initialUrl: string | null | undefined;
   now: number;
   openedBy?: BrowserTabOpener;
+  routingMode?: BrowserRoutingMode;
 }): BrowserRecord {
   return {
     browserId: input.browserId,
@@ -68,6 +87,7 @@ export function createBrowserRecord(input: {
     canGoForward: false,
     faviconUrl: null,
     lastError: null,
+    ...(input.routingMode ? { routingMode: input.routingMode } : {}),
     createdAt: input.now,
     ...(input.openedBy ? { openedBy: input.openedBy } : {}),
   };
@@ -100,7 +120,8 @@ export function applyBrowserPatch<S extends BrowserIndexState>(
     nextRecord.canGoBack === existing.canGoBack &&
     nextRecord.canGoForward === existing.canGoForward &&
     nextRecord.faviconUrl === existing.faviconUrl &&
-    nextRecord.lastError === existing.lastError
+    nextRecord.lastError === existing.lastError &&
+    nextRecord.routingMode === existing.routingMode
   ) {
     return state;
   }

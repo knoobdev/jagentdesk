@@ -71,12 +71,13 @@ async function agent() {
   );
 }
 
-test("36.6 #1: a new host exposes the 20 static and 16 bundled built-ins independently of Installed", async () => {
+test("36.6 #1: a new host exposes the static and bundled built-ins independently of Installed", async () => {
   const state = await client.getBuiltinPluginState();
   expect(state.canManage).toBe(true);
   expect(state.plugins.map(({ id }) => id)).toEqual(BUILTIN_PLUGIN_IDS);
-  expect(state.plugins.filter(({ enabled }) => enabled)).toHaveLength(30);
+  expect(state.plugins.filter(({ enabled }) => enabled)).toHaveLength(31);
   expect(state.plugins.filter(({ enabled }) => !enabled).map(({ id }) => id)).toEqual([
+    "signoz",
     "autorun",
     "session-share",
     "browser-tools",
@@ -85,7 +86,7 @@ test("36.6 #1: a new host exposes the 20 static and 16 bundled built-ins indepen
     "goose-provider",
   ]);
   await client.patchDaemonConfig({ pluginsEnabled: false });
-  expect((await client.listBuiltinPlugins()).filter(({ enabled }) => enabled)).toHaveLength(30);
+  expect((await client.listBuiltinPlugins()).filter(({ enabled }) => enabled)).toHaveLength(31);
 });
 
 test("36.6 #2: Docker RPCs and new agent catalogs change live; old agents retain their tools", async () => {

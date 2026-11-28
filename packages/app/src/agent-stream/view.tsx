@@ -124,6 +124,7 @@ import {
 } from "./bottom-anchor-controller";
 import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
 import { AssistantSelectionCopySurface } from "@/assistant-selection-copy/surface";
+import { openUrlInWorkspaceBrowserTab } from "@/desktop/browser/open-in-workspace-tab";
 import { AssistantFileLinkResolverProvider, createInlinePathOpener } from "@/assistant-file-links";
 import { useOpenOutsideWorkspaceFolder } from "@/workspace/open-in-file-manager/outside-folder";
 import {
@@ -531,6 +532,18 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       },
     );
 
+    // A loopback link in a chat of a workspace on another host opens in an in-app tab that loads
+    // from that host (ADR-0065).
+    const handleOpenBrowserUrl = useStableEvent((url: string) => {
+      if (isActive) {
+        openUrlInWorkspaceBrowserTab({
+          serverId: resolvedServerId,
+          workspaceId: context.workspaceId,
+          url,
+        });
+      }
+    });
+
     const handleToolCallOpenFile = useStableEvent((filePath: string) => {
       handleInlinePathPress({ raw: filePath, path: filePath }, "main");
     });
@@ -859,6 +872,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             serverId={resolvedServerId}
             workspaceRoot={workspaceRoot}
             onOpenWorkspaceFile={handleInlinePathPress}
+            onOpenBrowserUrl={handleOpenBrowserUrl}
             toast={toast}
           >
             <AssistantMessage
@@ -879,6 +893,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         client,
         context.botId,
         handleInlinePathPress,
+        handleOpenBrowserUrl,
         resolvedServerId,
         toast,
         workspaceRoot,

@@ -184,6 +184,46 @@ agent's folder or a system temp folder and never matches a secret pattern (`.env
 inode), so a symlink out, a FIFO or a device gets no source. This works for every provider that
 reports the command, Codex included.
 
+### Activity: process tree and milestones
+
+The detail's "Activity" tab (gated on `features.backgroundWorkActivity`, ADR-0068) subscribes with
+`agent.background_work.activity.subscribe`. Code: `agent/background-work/activity/`.
+
+- **Root process.** The pid the provider reports for the item wins. No provider reports one today
+  (Codex's `processId` is not an OS pid), so the root is the topmost process that holds the item's
+  output or redirect file open and descends from the agent's own provider process. Each session
+  reports that process through `providerProcessIds()` (Claude, Codex, ACP; the test fake reports the
+  daemon). A session without it gets "Process details aren't available". Writers are found with
+  `lsof -a -p <pids>` on macOS and `/proc/<pid>/fd` on Linux, and only among the provider's
+  descendants. Windows has no tree.
+- **Sampling** runs every 2 s and only while a viewer is subscribed. Each sample reads one
+  `ps -A -o pid=,ppid=` table, then names, command lines and usage for the tree's own pids only.
+  CPU comes from cputime deltas, because Linux `%cpu` is a lifetime average.
+- **Shells exec.** `sh -c "npm test > t.log"` shows as `npm → …` with no `sh` card: bash and dash
+  exec into a single simple command, and so does npm's own `sh -c`.
+- **Exited and Waiting.** A process that leaves the table stays in the tree as exited. The root
+  takes the task's exit code. A running process reads as Waiting after 30 s with no CPU, start or
+  exit anywhere under it. `ps` shows `(node)` for an exiting process, so the last real command line
+  stays on its card.
+- **Finished trees.** When a task ends while someone watches, the daemon keeps its last tree in
+  memory (100 tasks). A later viewer sees the tree without any sampling. A task nobody watched has
+  milestones but no tree.
+- **Command lines** are masked (`--token x`, `KEY=x`, URL credentials, auth headers, known token
+  shapes), the home folder shows as `~`, and each is cut to 200 characters.
+- **Milestones** come from the provider output and redirect files, parsed without a model:
+  - progress: `N/M` next to a unit word, `[N/M]`, `Step N of M`, a leading `NN%`, pytest's `[ NN%]`;
+  - test summaries: jest, vitest, pytest, cargo, go, mocha, node --test;
+  - webpack, vite and npm result lines;
+  - the first error line;
+  - a phase (install, build, test, lint) for each running command that matches one.
+
+  The daemon sends structured milestones (`kind` and counts); the app writes the words, so they
+  are translated.
+
+On web, Unistyles hands stylesheets CSS variables, so the canvas tints colours with `color-mix()`
+there (`activity/tint.ts`). `withUnistyles` wraps a component in a `display: contents` div, which
+is invalid inside `<svg>`, so the connector SVG is themed as one layer.
+
 ## Archive
 
 Archive is a **soft delete**: the agent record stays on disk with `archivedAt` set, the runtime is closed, and the agent disappears from active lists. Archive is **global** — it lives on the server and propagates to every connected client.

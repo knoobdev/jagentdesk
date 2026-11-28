@@ -19,7 +19,10 @@ import {
   type DaemonPermission,
 } from "./authorization/index.js";
 import { withSkillInvocation } from "./agent/agent-prompt.js";
-import type { AgentActiveTurnBehavior } from "@jagentdesk/protocol/messages";
+import type {
+  AgentActiveTurnBehavior,
+  AgentBackgroundWorkActivityPayload,
+} from "@jagentdesk/protocol/messages";
 import type { AgentMessageBehavior } from "./agent/agent-messages/index.js";
 import { WorkspaceSetupObservation } from "./workspace-setup-observation.js";
 import {
@@ -72,8 +75,10 @@ import {
 import {
   describeBackgroundWorkSources,
   isOutputSourceAvailable,
+  resolveBackgroundWorkActivityOutputs,
   resolveBackgroundWorkOutputSource,
 } from "./agent/background-work/sources.js";
+import { followBackgroundWorkActivity } from "./agent/background-work/activity/follow-activity.js";
 import equal from "fast-deep-equal";
 import { v4 as uuidv4 } from "uuid";
 import { lstat, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
@@ -219,6 +224,7 @@ import {
   type PersistedWorkspaceRecord,
   type ProjectMutation,
   type ProjectRegistry,
+  type WorkspaceCreator,
   type WorkspaceMutation,
   type WorkspaceRegistry,
 } from "./workspace-registry.js";
@@ -256,6 +262,7 @@ import { type HubExecutionAgents } from "./hub/daemon-executions.js";
 import { DownloadTokenStore } from "./file-download/token-store.js";
 import type { PushNotifications } from "./push/index.js";
 import type { NotificationFeed } from "./notification-feed/feed.js";
+import type { HostStatsSampler } from "./host-stats/sampler.js";
 import {
   archivePersistedWorkspaceRecord,
   archiveWorkspaceContents,
@@ -382,6 +389,8 @@ type ProviderSubagentManagerEvent = Extract<
 const LEGACY_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
 /** Each stream follows one file or provider API; a viewer needs one or two at a time. */
 const MAX_BACKGROUND_WORK_OUTPUTS_PER_SESSION = 8;
+/** ADR-0068: each one samples a process tree every 2 s, so a session keeps few open. */
+const MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION = 4;
 
 const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -615,10 +624,19 @@ export interface SessionOptions {
 
   downloadTokenStore: DownloadTokenStore;
 
+  /** Mints a single-use ticket for the network tunnel socket (ADR-0065); absent in tests. */
+  createNetworkTunnelTicket?: (permissions: readonly DaemonPermission[]) => {
+    ticket: string;
+    expiresAtMs: number;
+  };
+
   pushNotifications: PushNotifications;
 
   /** The host's notification list (ADR-0063); absent in tests that do not need it. */
   notificationFeed?: NotificationFeed;
+
+  /** The daemon's host machine sampler (ADR-0066); absent in tests that do not need it. */
+  hostStats?: HostStatsSampler;
 
   jagentdeskHome: string;
 
@@ -852,6 +870,13 @@ function parseClientCapabilities(
     }
   }
   return new Set(result);
+}
+
+/** A worktree an agent asked for records that agent as its creator (ADR-0067). */
+function worktreeCreatorIntent(callerAgentId: string | undefined): {
+  createdBy?: WorkspaceCreator;
+} {
+  return callerAgentId ? { createdBy: { kind: "agent", agentId: callerAgentId } } : {};
 }
 
 export function isSessionRpcAllowed(scopes: readonly string[], rpcName: string): boolean {
@@ -1110,6 +1135,9 @@ export class Session {
 
   private readonly pushNotifications: PushNotifications;
   private readonly notificationFeed: NotificationFeed | null;
+  private readonly hostStats: HostStatsSampler | null;
+  /** This client's `host.stats` subscriptions, by subscription id, each with its stop. */
+  private readonly hostStatsSubscriptions = new Map<string, () => void>();
   private registeredPushToken: string | null = null;
 
   private unsubscribeAgentEvents: (() => void) | null = null;
@@ -1120,6 +1148,7 @@ export class Session {
   private unsubscribeBeforeWorkspacePublish: (() => void) | null = null;
 
   private readonly pluginRuntime: SessionOptions["pluginRuntime"];
+  private readonly createNetworkTunnelTicket: SessionOptions["createNetworkTunnelTicket"];
 
   // What worktree setup and teardown commands run through: the plugins' hooks, or none.
   private get commandLifecycle(): NonNullable<SessionOptions["pluginRuntime"]> | null {
@@ -1133,6 +1162,7 @@ export class Session {
   private isCleanedUp = false;
   /** ADR-0062 output streams this client opened, by subscription id. */
   private readonly backgroundWorkOutputs = new Map<string, { stop: StopFollowing | null }>();
+  private readonly backgroundWorkActivities = new Map<string, { stop: StopFollowing | null }>();
 
   private viewedTimelineAgentIds = new Set<string>();
 
@@ -1251,6 +1281,7 @@ export class Session {
       publishScriptStatusUpdate,
       logger,
       downloadTokenStore,
+      createNetworkTunnelTicket,
       pushNotifications,
       jagentdeskHome,
       worktreesRoot,
@@ -1321,7 +1352,9 @@ export class Session {
     this.onWorkspaceRecovered = onWorkspaceRecovered ?? null;
     this.pushNotifications = pushNotifications;
     this.notificationFeed = options.notificationFeed ?? null;
+    this.hostStats = options.hostStats ?? null;
     this.jagentdeskHome = jagentdeskHome;
+    this.createNetworkTunnelTicket = createNetworkTunnelTicket;
     this.messageReceipts = options.messageReceipts;
     this.creationService = resolveWorkspaceCreationService(options);
     this.worktreesRoot = worktreesRoot;
@@ -3071,6 +3104,7 @@ export class Session {
       () => this.dispatchTerminalMessage(msg, source),
       () => this.dispatchChatScheduleLoopMessage(msg),
       () => this.dispatchNotificationFeedMessage(msg),
+      () => this.dispatchHostStatsMessage(msg),
       () => {
         // Opening a bot item on any client reads its notification rows (ADR-0063).
         if (msg.type === "bots.items.show.request") {
@@ -3540,6 +3574,10 @@ export class Session {
         return this.handleAgentBackgroundWorkOutputSubscribeRequest(msg);
       case "agent.background_work.output.unsubscribe.request":
         return this.handleAgentBackgroundWorkOutputUnsubscribeRequest(msg);
+      case "agent.background_work.activity.subscribe.request":
+        return this.handleAgentBackgroundWorkActivitySubscribeRequest(msg);
+      case "agent.background_work.activity.unsubscribe.request":
+        return this.handleAgentBackgroundWorkActivityUnsubscribeRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "agent.timeline.set_subscription.request":
@@ -4220,6 +4258,48 @@ export class Session {
     return undefined;
   }
 
+  private dispatchHostStatsMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    if (msg.type === "host.stats.subscribe.request") return this.subscribeHostStats(msg);
+    if (msg.type === "host.stats.unsubscribe.request") {
+      this.stopHostStats(msg.subscriptionId);
+      this.emit({
+        type: "host.stats.unsubscribe.response",
+        payload: { requestId: msg.requestId, subscriptionId: msg.subscriptionId },
+      });
+      return Promise.resolve();
+    }
+    return undefined;
+  }
+
+  // ADR-0066: the shared sampler reads the host only while some session holds a subscription.
+  private async subscribeHostStats(
+    msg: Extract<SessionInboundMessage, { type: "host.stats.subscribe.request" }>,
+  ): Promise<void> {
+    const sampler = this.hostStats;
+    if (!sampler) throw new Error("Host stats are not available on this host");
+    const { subscriptionId } = msg;
+    this.stopHostStats(subscriptionId);
+    // An unsubscribe (or the session closing) can land while the first reading is in flight.
+    let cancelled = false;
+    this.hostStatsSubscriptions.set(subscriptionId, () => {
+      cancelled = true;
+    });
+    const subscription = await sampler.subscribe((sample) =>
+      this.emit({ type: "host.stats", payload: { subscriptionId, sample } }),
+    );
+    if (cancelled || this.isCleanedUp) subscription.unsubscribe();
+    else this.hostStatsSubscriptions.set(subscriptionId, subscription.unsubscribe);
+    this.emit({
+      type: "host.stats.subscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId, sample: subscription.sample },
+    });
+  }
+
+  private stopHostStats(subscriptionId: string): void {
+    this.hostStatsSubscriptions.get(subscriptionId)?.();
+    this.hostStatsSubscriptions.delete(subscriptionId);
+  }
+
   private async dispatchMiscMessage(msg: SessionInboundMessage): Promise<void> {
     switch (msg.type) {
       case "list_commands_request":
@@ -4238,6 +4318,21 @@ export class Session {
           payload: { requestId: msg.requestId },
         });
         return;
+      case "network.tunnel.create_ticket.request": {
+        if (!this.createNetworkTunnelTicket) {
+          throw new Error("Network tunnel is not available on this session");
+        }
+        const issued = this.createNetworkTunnelTicket(this.getPermissions());
+        this.emit({
+          type: "network.tunnel.create_ticket.response",
+          payload: {
+            requestId: msg.requestId,
+            ticket: issued.ticket,
+            expiresAtMs: issued.expiresAtMs,
+          },
+        });
+        return;
+      }
     }
   }
 
@@ -5551,6 +5646,7 @@ export class Session {
         target: worktree,
         firstAgentContext,
         ...(await this.workspaceBackgroundIntent(msg.background, msg.callerAgentId)),
+        ...worktreeCreatorIntent(msg.callerAgentId),
       });
       createdWorktreeForCleanup = createdWorktree;
       const resolvedIntent = await this.resolveSessionCreateAgentIntent({
@@ -7998,6 +8094,7 @@ export class Session {
         title: request.title,
         metadata: request.metadata,
         ...(await this.workspaceBackgroundIntent(request.background, request.callerAgentId)),
+        ...worktreeCreatorIntent(request.callerAgentId),
       },
       source.baseBranch
         ? { resolveDefaultBranch: async () => source.baseBranch as string }
@@ -9377,6 +9474,104 @@ export class Session {
     });
   }
 
+  private async handleAgentBackgroundWorkActivitySubscribeRequest(
+    msg: Extract<
+      SessionInboundMessage,
+      { type: "agent.background_work.activity.subscribe.request" }
+    >,
+  ): Promise<void> {
+    const { agentId, itemId, subscriptionId } = msg;
+    const respond = (error: string | null) =>
+      this.emit({
+        type: "agent.background_work.activity.subscribe.response",
+        payload: { requestId: msg.requestId, subscriptionId, agentId, itemId, error },
+      });
+    this.stopBackgroundWorkActivity(subscriptionId);
+    if (this.backgroundWorkActivities.size >= MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION) {
+      respond("Too many open background task activity views");
+      return;
+    }
+    const entry: { stop: StopFollowing | null } = { stop: null };
+    this.backgroundWorkActivities.set(subscriptionId, entry);
+    // The first snapshot is taken while opening; it goes out after the response.
+    let pending: AgentBackgroundWorkActivityPayload[] | null = [];
+    const push = (activity: AgentBackgroundWorkActivityPayload) =>
+      this.emit({
+        type: "agent.background_work.activity",
+        payload: { subscriptionId, agentId, itemId, activity },
+      });
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      // ADR-0068 / ADR-0062 §3: only this agent's own item.
+      const detail = this.agentManager.getAgentBackgroundWorkDetail(agentId, itemId);
+      if (!detail) throw new Error("Background work not found");
+      if (isDaemonBackgroundWorkItem(detail.item)) {
+        throw new Error("Process details aren't available for this task");
+      }
+      const owner = target.agent ?? target.record;
+      const current = () => this.agentManager.getAgentBackgroundWorkDetail(agentId, itemId);
+      const stop = await followBackgroundWorkActivity({
+        cacheKey: JSON.stringify([agentId, itemId]),
+        task: () => {
+          const now = current();
+          return now ? { status: now.status, exitCode: now.exitCode, providerPid: now.pid } : null;
+        },
+        providerProcessIds: () => this.agentManager.getAgentProviderProcessIds(agentId),
+        outputs: resolveBackgroundWorkActivityOutputs({
+          detail,
+          agentCwd: owner?.cwd ?? null,
+          isRunning: () => current()?.status === "running",
+        }),
+        onUpdate: (activity) => {
+          if (pending) pending.push(activity);
+          else push(activity);
+        },
+        // Never logs command lines or output; only that a sample failed.
+        onSampleError: (error) =>
+          this.sessionLogger.debug(
+            { agentId, itemId, code: (error as NodeJS.ErrnoException)?.code },
+            "background_work.activity.sample_failed",
+          ),
+      });
+      if (this.backgroundWorkActivities.get(subscriptionId) !== entry || this.isCleanedUp) {
+        stop();
+        respond("Activity subscription was closed");
+        return;
+      }
+      entry.stop = stop;
+    } catch (error) {
+      if (this.backgroundWorkActivities.get(subscriptionId) === entry)
+        this.backgroundWorkActivities.delete(subscriptionId);
+      respond(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    respond(null);
+    const ready = pending;
+    pending = null;
+    for (const activity of ready) push(activity);
+  }
+
+  private async handleAgentBackgroundWorkActivityUnsubscribeRequest(
+    msg: Extract<
+      SessionInboundMessage,
+      { type: "agent.background_work.activity.unsubscribe.request" }
+    >,
+  ): Promise<void> {
+    this.stopBackgroundWorkActivity(msg.subscriptionId);
+    this.emit({
+      type: "agent.background_work.activity.unsubscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId: msg.subscriptionId, error: null },
+    });
+  }
+
+  private stopBackgroundWorkActivity(subscriptionId: string): void {
+    const entry = this.backgroundWorkActivities.get(subscriptionId);
+    if (!entry) return;
+    this.backgroundWorkActivities.delete(subscriptionId);
+    entry.stop?.();
+  }
+
   private stopBackgroundWorkOutput(subscriptionId: string): void {
     const entry = this.backgroundWorkOutputs.get(subscriptionId);
     if (!entry) return;
@@ -10185,7 +10380,8 @@ export class Session {
       return (
         event !== "agent.background_work.update" &&
         event !== "plugin.notification" &&
-        event !== "notifications.feed.changed"
+        event !== "notifications.feed.changed" &&
+        event !== "worktrees.changed"
       );
     return [...this.eventSubscriptions.values()].some(
       ({ owner, events }) =>
@@ -10307,6 +10503,10 @@ export class Session {
     this.isCleanedUp = true;
     for (const subscriptionId of this.backgroundWorkOutputs.keys())
       this.stopBackgroundWorkOutput(subscriptionId);
+    for (const subscriptionId of this.hostStatsSubscriptions.keys())
+      this.stopHostStats(subscriptionId);
+    for (const subscriptionId of this.backgroundWorkActivities.keys())
+      this.stopBackgroundWorkActivity(subscriptionId);
     await this.delivery.close();
 
     if (this.unsubscribeAgentEvents) {

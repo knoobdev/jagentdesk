@@ -75,6 +75,7 @@ export class CreateAgentLifecycleDispatch {
     firstAgentContext: FirstAgentContext;
     background?: boolean;
     callerWorkspaceId?: string;
+    createdBy?: CreateJAgentDeskWorktreeInput["createdBy"];
   }): Promise<CreateJAgentDeskWorktreeWorkflowResult | null> {
     const target = input.target;
     if (!target) return null;
@@ -99,6 +100,7 @@ export class CreateAgentLifecycleDispatch {
         ...placement,
         background: input.background,
         callerWorkspaceId: input.callerWorkspaceId,
+        ...(input.createdBy ? { createdBy: input.createdBy } : {}),
         firstAgentContext: input.firstAgentContext,
         jagentdeskHome: this.dependencies.jagentdeskHome,
         worktreesRoot: this.dependencies.worktreesRoot,

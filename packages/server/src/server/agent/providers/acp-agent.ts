@@ -2991,6 +2991,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     };
   }
 
+  /** ADR-0068: the ACP agent process; terminals it runs for the agent are under it. */
+  providerProcessIds(): readonly number[] {
+    const pid = this.child?.pid;
+    return pid ? [pid] : [];
+  }
+
   async interrupt(): Promise<void> {
     if (!this.connection || !this.sessionId) {
       return;

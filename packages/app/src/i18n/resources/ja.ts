@@ -2,12 +2,18 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
+import { signozStrings } from "./signoz";
+import { signozCockpitStrings } from "./signoz-cockpit";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
 export const ja: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.ja,
+  signoz: signozStrings.ja,
+  signozCockpit: signozCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -449,6 +455,68 @@ export const ja: TranslationResources = {
       shell: "シェル",
       monitor: "監視",
       other: "その他の作業",
+      activity: {
+        tab: "アクティビティ",
+        canvasLabel: "プロセスツリー",
+        loading: "アクティビティを読み込み中…",
+        searching: "タスクのプロセスを探しています…",
+        unavailable: "このタスクのプロセス情報はありません",
+        updateHost: "このタスクのアクティビティを見るにはホストを更新してください",
+        error: "アクティビティを読み取れませんでした",
+        progressCount: "{{current}} / {{total}} {{unit}}",
+        progressPercent: "{{percent}}%",
+        units: {
+          tests: "テスト",
+          steps: "ステップ",
+          files: "ファイル",
+          items: "項目",
+          packages: "パッケージ",
+          modules: "モジュール",
+        },
+        status: {
+          running: "実行中",
+          done: "完了",
+          waiting: "待機中",
+          failed: "失敗",
+          failedExit: "失敗 · 終了コード {{code}}",
+        },
+        usage: "{{cpu}} · {{memory}} · {{duration}}",
+        cpu: "CPU {{value}}%",
+        ranFor: "実行時間 {{duration}}",
+        more: "ほか {{count}} 件",
+        fit: "全体表示",
+        zoomIn: "拡大",
+        zoomOut: "縮小",
+        milestones: "マイルストーン",
+        noMilestones: "まだマイルストーンはありません",
+        phase: {
+          install: "依存関係をインストール中",
+          build: "ビルド中",
+          test: "テスト実行中",
+          lint: "リント中",
+        },
+        testsSummary: "テスト: {{summary}}",
+        packagesSummary: "パッケージ: {{summary}}",
+        count: {
+          passed: "成功 {{count}}",
+          failed: "失敗 {{count}}",
+          skipped: "スキップ {{count}}",
+          total: "合計 {{count}}",
+        },
+        firstError: "最初のエラー: {{text}}",
+        buildSucceeded: "ビルド成功",
+        buildFailed: "ビルド失敗",
+        installed: "{{count}} 個のパッケージをインストール",
+        upToDate: "依存関係は最新です",
+        end: {
+          finished: "完了",
+          failed: "失敗",
+          failedExit: "失敗 · 終了コード {{code}}",
+          stopped: "停止",
+        },
+        pid: "PID {{pid}}",
+        close: "閉じる",
+      },
       detail: {
         back: "バックグラウンド作業に戻る",
         open: "詳細を表示: {{label}}",
@@ -685,6 +753,22 @@ export const ja: TranslationResources = {
         failedToLoad: "ページの読み込みに失敗しました",
         invalidUrl: "無効なブラウザURL",
         unsupportedProtocol: "サポートされていないブラウザURLをブロック: {{protocol}}",
+      },
+      routing: {
+        tooltipHost: "{{hostName}} 経由で閲覧中。クリックしてローカルで閲覧。",
+        tooltipLocal: "ローカルで閲覧中。クリックして {{hostName}} 経由で閲覧。",
+        switchToLocal: "ブラウザルーティングを {{hostName}} からローカルに切り替え",
+        switchToHost: "ブラウザルーティングをローカルから {{hostName}} に切り替え",
+      },
+      proxy: {
+        connecting: "{{hostName}} に接続中...",
+        reconnecting: "{{hostName}} に再接続中...",
+        offlineTitle: "{{hostName}} はオフラインです",
+        offlineDescription: "ホストの再接続を待つか、ローカルで閲覧してください。",
+        errorTitle: "ブラウザプロキシに接続できませんでした",
+        browseLocally: "ローカルで閲覧",
+        loadsLocally:
+          "このページは {{hostName}} ではなく、このコンピューターから読み込まれています",
       },
     },
     terminal: {
@@ -3251,6 +3335,19 @@ export const ja: TranslationResources = {
       tooltip: "このエージェントが開いたブラウザタブ",
       notResponding: "応答なし {{count}}",
       crashed: "クラッシュ {{count}}",
+    },
+  },
+  hostStats: {
+    title: "マシンの状態",
+    cpu: "CPU {{percent}}",
+    memory: "メモリ {{used}} / {{total}} GB",
+    disk: "ディスク {{used}} / {{total}} GB · {{volume}}",
+    network: "ネットワーク ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU: 計測中…",
+      memory: "メモリ: 取得できません",
+      disk: "ディスク: 取得できません",
+      network: "ネットワーク: 計測中…",
     },
   },
   notificationFeed: {

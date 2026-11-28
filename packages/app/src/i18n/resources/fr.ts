@@ -2,12 +2,18 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
+import { signozStrings } from "./signoz";
+import { signozCockpitStrings } from "./signoz-cockpit";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
 export const fr: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.fr,
+  signoz: signozStrings.fr,
+  signozCockpit: signozCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -447,6 +453,68 @@ export const fr: TranslationResources = {
       shell: "Shell",
       monitor: "Surveillance",
       other: "Autre travail",
+      activity: {
+        tab: "Activité",
+        canvasLabel: "Arbre des processus",
+        loading: "Chargement de l’activité…",
+        searching: "Recherche des processus de la tâche…",
+        unavailable: "Les détails des processus ne sont pas disponibles pour cette tâche",
+        updateHost: "Mettez à jour l’hôte pour voir l’activité de cette tâche",
+        error: "Impossible de lire l’activité",
+        progressCount: "{{current}} / {{total}} {{unit}}",
+        progressPercent: "{{percent}} %",
+        units: {
+          tests: "tests",
+          steps: "étapes",
+          files: "fichiers",
+          items: "éléments",
+          packages: "paquets",
+          modules: "modules",
+        },
+        status: {
+          running: "En cours",
+          done: "Terminé",
+          waiting: "En attente",
+          failed: "Échec",
+          failedExit: "Échec · code {{code}}",
+        },
+        usage: "{{cpu}} · {{memory}} · {{duration}}",
+        cpu: "{{value}} % CPU",
+        ranFor: "a duré {{duration}}",
+        more: "+{{count}} de plus",
+        fit: "Ajuster",
+        zoomIn: "Zoom avant",
+        zoomOut: "Zoom arrière",
+        milestones: "Étapes clés",
+        noMilestones: "Aucune étape pour l’instant",
+        phase: {
+          install: "Installation des dépendances",
+          build: "Compilation",
+          test: "Exécution des tests",
+          lint: "Analyse du code",
+        },
+        testsSummary: "Tests : {{summary}}",
+        packagesSummary: "Paquets : {{summary}}",
+        count: {
+          passed: "{{count}} réussis",
+          failed: "{{count}} échoués",
+          skipped: "{{count}} ignorés",
+          total: "{{count}} au total",
+        },
+        firstError: "Première erreur : {{text}}",
+        buildSucceeded: "Compilation réussie",
+        buildFailed: "Échec de la compilation",
+        installed: "{{count}} paquets installés",
+        upToDate: "Dépendances à jour",
+        end: {
+          finished: "Terminé",
+          failed: "Échec",
+          failedExit: "Échec · code {{code}}",
+          stopped: "Arrêté",
+        },
+        pid: "PID {{pid}}",
+        close: "Fermer",
+      },
       detail: {
         back: "Retour au travail en arrière-plan",
         open: "Voir les détails : {{label}}",
@@ -684,6 +752,21 @@ export const fr: TranslationResources = {
         failedToLoad: "Impossible de charger la page",
         invalidUrl: "URL du navigateur invalide",
         unsupportedProtocol: "URL bloqu\u00E9e, protocole non pris en charge\u00A0: {{protocol}}",
+      },
+      routing: {
+        tooltipHost: "Navigation via {{hostName}}. Cliquez pour naviguer en local.",
+        tooltipLocal: "Navigation locale. Cliquez pour naviguer via {{hostName}}.",
+        switchToLocal: "Basculer le routage du navigateur de {{hostName}} vers Local",
+        switchToHost: "Basculer le routage du navigateur de Local vers {{hostName}}",
+      },
+      proxy: {
+        connecting: "Connexion à {{hostName}}...",
+        reconnecting: "Reconnexion à {{hostName}}...",
+        offlineTitle: "{{hostName}} est hors ligne",
+        offlineDescription: "Attendez la reconnexion de l’hôte ou naviguez en local.",
+        errorTitle: "Impossible de connecter le proxy du navigateur",
+        browseLocally: "Naviguer en local",
+        loadsLocally: "Cette page se charge depuis cet ordinateur, pas depuis {{hostName}}",
       },
     },
     terminal: {
@@ -3311,6 +3394,19 @@ export const fr: TranslationResources = {
       tooltip: "Onglets du navigateur ouverts par cet agent",
       notResponding: "{{count}} ne répond pas",
       crashed: "{{count}} planté",
+    },
+  },
+  hostStats: {
+    title: "État de la machine",
+    cpu: "CPU {{percent}}",
+    memory: "Mémoire {{used}} / {{total}} Go",
+    disk: "Disque {{used}} / {{total}} Go · {{volume}}",
+    network: "Réseau ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU : mesure en cours…",
+      memory: "Mémoire : non disponible",
+      disk: "Disque : non disponible",
+      network: "Réseau : mesure en cours…",
     },
   },
   notificationFeed: {

@@ -8,6 +8,11 @@ import {
   removeResidentBrowserWebview,
   resizeResidentBrowserWebview,
 } from "@/desktop/browser/resident-webviews";
+import {
+  installBrowserProxyRendererBridge,
+  prepareHostBrowserPartition as prepareHostBrowserPartitionDefault,
+  readHostBrowserRouting as readHostBrowserRoutingDefault,
+} from "@/desktop/browser/proxy";
 import { createWorkspaceBrowser, getBrowserRecord, useBrowserStore } from "@/desktop/browser/store";
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
@@ -44,6 +49,8 @@ export interface BrowserAutomationHandlerOptions {
   serverId?: string;
   getHost?: () => DesktopHostBridge | null;
   ensureResidentBrowserWebview?: typeof ensureResidentBrowserWebviewDefault;
+  readHostBrowserRouting?: typeof readHostBrowserRoutingDefault;
+  prepareHostBrowserPartition?: typeof prepareHostBrowserPartitionDefault;
   registrationWaitTimeoutMs?: number;
   registrationPollIntervalMs?: number;
   /** Runs before a tab opens, e.g. to push the latest fingerprint profile to main. */
@@ -53,6 +60,7 @@ export interface BrowserAutomationHandlerOptions {
 export function mountBrowserAutomationHandler(
   options: BrowserAutomationHandlerOptions,
 ): () => void {
+  installBrowserProxyRendererBridge();
   const getHost = options.getHost ?? getDesktopHost;
   const activity = useBrowserActivityStore.getState();
   const unsubscribe = options.client.on("browser.automation.execute.request", (request) => {
@@ -92,6 +100,9 @@ export function mountBrowserAutomationHandler(
       ensureResidentBrowserWebview:
         options.ensureResidentBrowserWebview ?? ensureResidentBrowserWebviewDefault,
       ...(options.beforeOpenTab ? { beforeOpenTab: options.beforeOpenTab } : {}),
+      readHostBrowserRouting: options.readHostBrowserRouting ?? readHostBrowserRoutingDefault,
+      prepareHostBrowserPartition:
+        options.prepareHostBrowserPartition ?? prepareHostBrowserPartitionDefault,
       ...(options.registrationWaitTimeoutMs !== undefined
         ? { registrationWaitTimeoutMs: options.registrationWaitTimeoutMs }
         : {}),
@@ -133,6 +144,8 @@ async function handleBrowserAutomationRequest(params: {
   request: BrowserAutomationExecuteRequest;
   serverId?: string;
   ensureResidentBrowserWebview: typeof ensureResidentBrowserWebviewDefault;
+  readHostBrowserRouting: typeof readHostBrowserRoutingDefault;
+  prepareHostBrowserPartition: typeof prepareHostBrowserPartitionDefault;
   registrationWaitTimeoutMs?: number;
   registrationPollIntervalMs?: number;
   beforeOpenTab?: () => Promise<void>;
@@ -143,6 +156,8 @@ async function handleBrowserAutomationRequest(params: {
     request,
     serverId,
     ensureResidentBrowserWebview,
+    readHostBrowserRouting,
+    prepareHostBrowserPartition,
     registrationWaitTimeoutMs,
     registrationPollIntervalMs,
   } = params;
@@ -160,6 +175,8 @@ async function handleBrowserAutomationRequest(params: {
           serverId,
           browserHost,
           ensureResidentBrowserWebview,
+          readHostBrowserRouting,
+          prepareHostBrowserPartition,
           ...(registrationWaitTimeoutMs !== undefined ? { registrationWaitTimeoutMs } : {}),
           ...(registrationPollIntervalMs !== undefined ? { registrationPollIntervalMs } : {}),
         }),
@@ -351,6 +368,8 @@ async function openBrowserTabForRequest(params: {
   serverId?: string;
   browserHost: DesktopHostBridge["browser"] | undefined;
   ensureResidentBrowserWebview: typeof ensureResidentBrowserWebviewDefault;
+  readHostBrowserRouting: typeof readHostBrowserRoutingDefault;
+  prepareHostBrowserPartition: typeof prepareHostBrowserPartitionDefault;
   registrationWaitTimeoutMs?: number;
   registrationPollIntervalMs?: number;
 }): Promise<BrowserAutomationResponsePayload> {
@@ -359,6 +378,8 @@ async function openBrowserTabForRequest(params: {
     serverId,
     browserHost,
     ensureResidentBrowserWebview,
+    readHostBrowserRouting,
+    prepareHostBrowserPartition,
     registrationWaitTimeoutMs,
     registrationPollIntervalMs,
   } = params;
@@ -375,10 +396,30 @@ async function openBrowserTabForRequest(params: {
     });
   }
 
+  const hostRouting = readHostBrowserRouting(serverId);
+  let targetPartition: string | undefined;
+  let routingMode: "host" | "local" | undefined;
+  if (hostRouting.kind === "remote") {
+    const prepared = await prepareHostBrowserPartition(serverId);
+    if (prepared.ok) {
+      targetPartition = prepared.partition;
+      routingMode = "host";
+    } else if (!isLoadsLocallyReason(prepared.reason)) {
+      return browserAutomationFailure({
+        requestId: request.requestId,
+        code: "browser_unsupported",
+        message: prepared.message,
+      });
+    }
+    // ADR-0065 §4: a host without the tunnel opens the tab on this computer's network; the
+    // tab says so.
+  }
+
   const url = command.args.url ?? "https://example.com";
   const { browserId, url: normalizedUrl } = createWorkspaceBrowser({
     initialUrl: url,
     ...(request.agentId ? { openedBy: { serverId, workspaceId, agentId: request.agentId } } : {}),
+    ...(routingMode ? { routingMode } : {}),
   });
   const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   if (!workspaceKey) {
@@ -399,7 +440,12 @@ async function openBrowserTabForRequest(params: {
   }
 
   if (browserHost?.executeAutomationCommand) {
-    ensureResidentBrowserWebview({ browserId, workspaceId, url: normalizedUrl });
+    ensureResidentBrowserWebview({
+      browserId,
+      workspaceId,
+      url: normalizedUrl,
+      ...(targetPartition ? { partition: targetPartition } : {}),
+    });
     const registered = await waitForBrowserRegistration({
       request,
       browserId,
@@ -532,4 +578,12 @@ function browserAutomationFailure(params: {
       retryable: params.retryable ?? false,
     },
   };
+}
+
+function isLoadsLocallyReason(reason: string): boolean {
+  return (
+    reason === "daemon_update_required" ||
+    reason === "routed_unsupported" ||
+    reason === "transport_unsupported"
+  );
 }

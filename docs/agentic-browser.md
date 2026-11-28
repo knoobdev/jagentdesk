@@ -58,11 +58,19 @@ agent launch, with or without browser tools, also gets shims (spec 04 §27b item
 
 ## Pane layout
 
-The browser pane shows the agent's steps in a 248 px column left of the page. Below 760 px of pane
-width the column folds into a toolbar toggle that opens it over the page, and the Stealth and logins
-pills drop their text (`pane/cockpit.tsx`). The inspector opens at 525 px, where the column left the
-page about 270 px. Drag the inspector wider, or use "Open in main pane", to see the page beside its
-steps.
+The browser pane shows the agent's steps in a 248 px column left of the page. The leftmost toolbar
+button (`PanelLeft`, "Hide browser steps" / "Show browser steps") opens and closes it at every pane
+width; closed, the page takes the full width.
+
+- 760 px and wider: the column sits beside the page and the choice is stored per client
+  (`steps-column-store.ts`), shared by every browser tab.
+- Narrower: the column starts closed, the toggle opens it over the page for that pane only, and the
+  Stealth and logins pills drop their text. The inspector opens at 525 px, where an inline column
+  left the page about 270 px. Opening it there does not change the stored choice, so a narrow
+  inspector does not reopen the column in every wide pane.
+
+The page surface follows the page area through the pane's ResizeObserver when the column comes or
+goes; the webview stays the same and does not reload.
 
 A tab moves between panes without reloading because its webview never changes parent; the pane
 only positions the webview's surface ([browser-capture-harness.md](browser-capture-harness.md#mechanism)).
@@ -111,6 +119,35 @@ cleared now. At startup, per-tab directories without cookie rows, Local Storage 
 databases are deleted (`packages/desktop/src/features/browser-profile-cleanup.ts`); ones with data
 stay and get one log line. The shared `jagentdesk-browser` partition and every other partition never
 match.
+
+## Tabs of a workspace on another host (ADR-0065)
+
+A tab of a workspace whose host is not local uses that host's partition,
+`persist:jagentdesk-browser-host-<sha256(serverId)[:16]>`, so logins stay per host. "Clear browser data"
+clears the shared partition and every host partition, including ones only left on disk.
+
+- **Same identity.** Main installs the agentic-browser hooks (session identity, navigation Client
+  Hints, permission policy, profile extensions) on a host partition before any webview may attach to
+  it (`prepareHostBrowserSession` in `packages/desktop/src/main.ts`). Profile, stealth and IP-location
+  changes reach every partition. A proxied partition keeps WebRTC on proxied UDP whatever the profile
+  says.
+- **Routing.** Loopback destinations (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) go to the
+  host's daemon; everything else goes to the active profile's proxy, or direct. A PAC script cannot
+  do this: Chromium applies its implicit loopback bypass to PAC results, with or without
+  `<-loopback>`. So the partition sends everything to a local SOCKS5 listener and the listener
+  splits per destination (`packages/desktop/src/features/browser-proxy/internal/proxy-manager.ts`,
+  `upstream-connect.ts`). The listener authenticates to the profile proxy itself, so the app's
+  `login` handler never sees those requests. It is half-open: a client half-close must not cut the
+  reply.
+- **Tunnel.** The renderer mints a single-use ticket over the host's session (`workspace.write`);
+  main opens a second WebSocket that starts with `tunnel_hello`. A relay or paired socket first gets
+  the device-pairing `challenge`, which the tunnel skips. The daemon dials only its own loopback.
+- **Hosts without the tunnel** (older daemon, routed connection, tailnet connection) open the tab on
+  this computer's network with the strip "This page loads from this computer, not from {{host}}".
+  Tailnet is listed because the desktop's tsnet proxy address does not take a per-host target.
+- **Testing on one machine.** Add the second daemon as `[::ffff:127.0.0.1]:<port>`: the app treats
+  it as remote while it stays bound to loopback. Prove a page came through the tunnel by the owner
+  process of the server-side connection (`lsof`), since both hosts share 127.0.0.1.
 
 ## Identity
 

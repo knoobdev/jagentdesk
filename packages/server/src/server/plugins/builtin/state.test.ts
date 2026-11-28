@@ -32,7 +32,7 @@ async function setup(overrides: Record<string, unknown> = {}) {
 }
 
 describe("static built-in plugin registry", () => {
-  it("keeps the 19 feature defaults and adds bundled plugins independently of installed plugins", async () => {
+  it("keeps the 20 feature defaults and adds bundled plugins independently of installed plugins", async () => {
     const { state } = await setup({ pluginsEnabled: false });
     expect(new Set(state.list().map(({ id }) => id))).toEqual(new Set(BUILTIN_PLUGIN_IDS));
     expect(
@@ -42,7 +42,7 @@ describe("static built-in plugin registry", () => {
           ({ id, enabled }) =>
             (STATIC_BUILTIN_PLUGIN_IDS as readonly string[]).includes(id) && enabled,
         ),
-    ).toHaveLength(16);
+    ).toHaveLength(17);
     expect(state.isEnabled("worktree-include")).toBe(true);
     expect(
       state
@@ -52,7 +52,7 @@ describe("static built-in plugin registry", () => {
             (STATIC_BUILTIN_PLUGIN_IDS as readonly string[]).includes(id) && !enabled,
         )
         .map(({ id }) => id),
-    ).toEqual(["autorun", "session-share", "browser-tools"]);
+    ).toEqual(["signoz", "autorun", "session-share", "browser-tools"]);
     const loader = new BuiltinPluginLoader(undefined, []);
     expect(new Set(loader.ids)).toEqual(new Set(BUILTIN_PLUGIN_IDS));
   });

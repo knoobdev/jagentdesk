@@ -119,6 +119,7 @@ export { settingsStyles } from "@/styles/settings";
 export { DiffViewer } from "@/components/diff-viewer";
 export { parseUnifiedDiff } from "@/utils/tool-call-parsers";
 export type { DesktopArgoCdBridge } from "@/desktop/host";
+export type { DesktopSignozBridge, DesktopSignozSignInResult } from "@/desktop/host";
 export { FormTextInput, Field } from "@/components/ui/form-field";
 export { useToast } from "@/contexts/toast-context";
 export { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
@@ -274,3 +275,11 @@ export {
   selectProfilePatch,
   upsertProfilePatch,
 } from "@/screens/settings/browser-fingerprint-config";
+
+// worktrees
+export { buildHostWorkspaceRoute } from "@/utils/host-routes";
+export { openDesktopTarget, useDesktopOpenTargets } from "@/workspace/desktop-open-targets";
+
+// signoz cockpit: "Ask agent about this" drafts a composer message without sending it.
+export { draftAgentMessage } from "@/utils/draft-agent-message";
+export { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";

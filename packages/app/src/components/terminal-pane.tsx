@@ -105,6 +105,8 @@ import {
   type OpenFileDisposition,
   type WorkspaceFileOpenRequest,
 } from "@/workspace/file-open";
+import { shouldRouteWorkspaceUrlToProxiedBrowser } from "@/desktop/browser/proxy/route-url";
+import { openExternalUrl } from "@/utils/open-external-url";
 
 interface TerminalPaneProps {
   serverId: string;
@@ -121,6 +123,8 @@ interface TerminalPaneProps {
    * Absent for ordinary terminals, which keep the standard keyboard.
    */
   extraKeys?: readonly TerminalPaneExtraKey[];
+  /** Opens a loopback link of a workspace on another host in an in-app tab (ADR-0065). */
+  onOpenBrowserUrl?: (url: string) => void;
 }
 
 export interface TerminalPaneExtraKey {
@@ -324,6 +328,7 @@ export function TerminalPane({
   onOpenWorkspaceFile,
   appearance,
   extraKeys,
+  onOpenBrowserUrl,
 }: TerminalPaneProps) {
   const { t } = useTranslation();
   const retainedPanelActive = useRetainedPanelActive();
@@ -1237,6 +1242,17 @@ export function TerminalPane({
     terminalStreamKey,
   });
 
+  const handleOpenExternalUrl = useCallback(
+    async (url: string) => {
+      if (onOpenBrowserUrl && shouldRouteWorkspaceUrlToProxiedBrowser({ serverId, url })) {
+        onOpenBrowserUrl(url);
+        return;
+      }
+      await openExternalUrl(url);
+    },
+    [onOpenBrowserUrl, serverId],
+  );
+
   if (!client || !isConnected) {
     return (
       <View style={styles.centerState}>
@@ -1277,6 +1293,7 @@ export function TerminalPane({
             onSelectionChange={handleSelectionChange}
             onResolveLocalFileLink={handleResolveLocalFileLink}
             onOpenLocalFileLink={handleOpenLocalFileLink}
+            onOpenExternalUrl={handleOpenExternalUrl}
             onPendingModifiersConsumed={handlePendingModifiersConsumed}
             pendingModifiers={modifiers}
             focusRequestToken={focusRequestToken}

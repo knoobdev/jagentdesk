@@ -9,6 +9,7 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "custom-providers",
   "jira",
   "argocd",
+  "signoz",
   "devices",
   "workbench",
   "forge-hub",
@@ -17,6 +18,7 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "autorun",
   "memory",
   "insights",
+  "worktrees",
   "session-share",
   "browser-tools",
 ] as const;
@@ -105,6 +107,13 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     requires: ["clusters"],
   },
   {
+    id: "signoz",
+    name: "SigNoz",
+    description: "Query SigNoz traces, logs, metrics, dashboards, alerts and exceptions.",
+    defaultEnabled: false,
+    requires: [],
+  },
+  {
     id: "devices",
     name: "Devices & simulators",
     description: "Control devices and simulators, and sideload apps.",
@@ -164,6 +173,13 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     id: "insights",
     name: "Insights",
     description: "View usage history and costs.",
+    defaultEnabled: true,
+    requires: [],
+  },
+  {
+    id: "worktrees",
+    name: "Worktrees",
+    description: "See the worktrees agents created, which are in use, and how much disk they take.",
     defaultEnabled: true,
     requires: [],
   },

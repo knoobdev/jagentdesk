@@ -38,6 +38,9 @@ import {
   type AgentBackgroundWorkDetail,
   type AgentBackgroundWorkOutputPayload,
   type AgentBackgroundWorkSource,
+  type AgentBackgroundWorkActivity,
+  type AgentBackgroundWorkActivityMilestone,
+  type AgentBackgroundWorkActivityProcess,
   type AgentBackgroundWorkItem,
   type FetchAgentsEntry,
   type FetchAgentsOptions,
@@ -353,6 +356,9 @@ export type JAgentDeskAgentBackgroundWorkItem = AgentBackgroundWorkItem;
 export type JAgentDeskAgentBackgroundWorkDetail = AgentBackgroundWorkDetail;
 export type JAgentDeskAgentBackgroundWorkOutput = AgentBackgroundWorkOutputPayload;
 export type JAgentDeskAgentBackgroundWorkSource = AgentBackgroundWorkSource;
+export type JAgentDeskAgentBackgroundWorkActivity = AgentBackgroundWorkActivity;
+export type JAgentDeskAgentBackgroundWorkActivityProcess = AgentBackgroundWorkActivityProcess;
+export type JAgentDeskAgentBackgroundWorkActivityMilestone = AgentBackgroundWorkActivityMilestone;
 
 export interface JAgentDeskAgentBackgroundWorkHandle {
   /** Stop one item and wait for provider confirmation. */

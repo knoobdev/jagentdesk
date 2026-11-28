@@ -1,5 +1,8 @@
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
+import { signozStrings } from "./signoz";
+import { signozCockpitStrings } from "./signoz-cockpit";
 import { builtinPluginStrings } from "./builtin-plugins";
 // Vietnamese (Tiếng Việt). Partial translation of the app shell; any missing key
 // falls back to English (i18next fallbackLng: "en"). Extend incrementally.
@@ -24,6 +27,9 @@ export const vi = {
   },
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.vi,
+  signoz: signozStrings.vi,
+  signozCockpit: signozCockpitStrings,
   subagents: {
     title: "Các tác tử con",
     pillLabelOne: "1 tác tử con",
@@ -664,6 +670,19 @@ export const vi = {
       crashed: "{{count}} đã sập",
     },
   },
+  hostStats: {
+    title: "Thông số máy",
+    cpu: "CPU {{percent}}",
+    memory: "Bộ nhớ {{used}} / {{total}} GB",
+    disk: "Ổ đĩa {{used}} / {{total}} GB · {{volume}}",
+    network: "Mạng ↓ {{rx}}/s ↑ {{tx}}/s",
+    pending: {
+      cpu: "CPU: đang đo…",
+      memory: "Bộ nhớ: không có số liệu",
+      disk: "Ổ đĩa: không có số liệu",
+      network: "Mạng: đang đo…",
+    },
+  },
   notificationFeed: {
     title: "Thông báo",
     unread: "{{count}} thông báo chưa đọc",
@@ -1081,6 +1100,68 @@ export const vi = {
   message: {
     turnFooter: { workedFor: "Worked for {{duration}}" },
     backgroundWork: {
+      activity: {
+        tab: "Hoạt động",
+        canvasLabel: "Cây tiến trình",
+        loading: "Đang tải hoạt động…",
+        searching: "Đang tìm các tiến trình của tác vụ…",
+        unavailable: "Không có thông tin tiến trình cho tác vụ này",
+        updateHost: "Hãy cập nhật máy chủ để xem hoạt động của tác vụ này",
+        error: "Không đọc được hoạt động",
+        progressCount: "{{current}} / {{total}} {{unit}}",
+        progressPercent: "{{percent}}%",
+        units: {
+          tests: "test",
+          steps: "bước",
+          files: "tệp",
+          items: "mục",
+          packages: "gói",
+          modules: "mô-đun",
+        },
+        status: {
+          running: "Đang chạy",
+          done: "Xong",
+          waiting: "Đang chờ",
+          failed: "Lỗi",
+          failedExit: "Lỗi · mã {{code}}",
+        },
+        usage: "{{cpu}} · {{memory}} · {{duration}}",
+        cpu: "{{value}}% CPU",
+        ranFor: "chạy {{duration}}",
+        more: "+{{count}} nữa",
+        fit: "Vừa khung",
+        zoomIn: "Phóng to",
+        zoomOut: "Thu nhỏ",
+        milestones: "Mốc",
+        noMilestones: "Chưa có mốc nào",
+        phase: {
+          install: "Đang cài phụ thuộc",
+          build: "Đang build",
+          test: "Đang chạy test",
+          lint: "Đang lint",
+        },
+        testsSummary: "Test: {{summary}}",
+        packagesSummary: "Gói: {{summary}}",
+        count: {
+          passed: "{{count}} đạt",
+          failed: "{{count}} lỗi",
+          skipped: "{{count}} bỏ qua",
+          total: "{{count}} tổng",
+        },
+        firstError: "Lỗi đầu tiên: {{text}}",
+        buildSucceeded: "Build thành công",
+        buildFailed: "Build thất bại",
+        installed: "Đã cài {{count}} gói",
+        upToDate: "Phụ thuộc đã mới nhất",
+        end: {
+          finished: "Hoàn tất",
+          failed: "Thất bại",
+          failedExit: "Thất bại · mã {{code}}",
+          stopped: "Đã dừng",
+        },
+        pid: "PID {{pid}}",
+        close: "Đóng",
+      },
       detail: {
         back: "Quay lại danh sách việc nền",
         open: "Xem chi tiết: {{label}}",
@@ -1180,6 +1261,12 @@ export const vi = {
       },
     },
     sheet: { openAsTab: "Mở thành thẻ" },
+    browser: {
+      controls: {
+        showSteps: "Hiện các bước trình duyệt",
+        hideSteps: "Ẩn các bước trình duyệt",
+      },
+    },
     tabs: {
       actions: {
         newTab: "New tab",

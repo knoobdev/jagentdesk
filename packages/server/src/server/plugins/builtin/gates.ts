@@ -10,6 +10,7 @@ const RPC_PREFIXES: readonly [BuiltinPluginId, readonly string[]][] = [
   ["custom-providers", ["providers.custom."]],
   ["jira", ["jira."]],
   ["argocd", ["argocd."]],
+  ["signoz", ["signoz."]],
   ["devices", ["simulator/", "simulator.", "sideload.", "android.install"]],
   ["workbench", ["proxy/", "proxy."]],
   ["forge-hub", ["forge."]],
@@ -17,6 +18,7 @@ const RPC_PREFIXES: readonly [BuiltinPluginId, readonly string[]][] = [
   ["spec-mode", ["agent.spec_mode."]],
   ["autorun", ["autorun."]],
   ["insights", ["usage.history."]],
+  ["worktrees", ["worktrees."]],
   ["session-share", ["session.share."]],
   ["browser-tools", ["browser."]],
 ];
@@ -37,6 +39,7 @@ const TOOL_PREFIXES: readonly [BuiltinPluginId, readonly string[]][] = [
   ["remote-tasks", ["remote_"]],
   ["jira", ["jira_"]],
   ["argocd", ["argocd_"]],
+  ["signoz", ["signoz_"]],
   ["workbench", ["proxy_", "sim_install_batch"]],
   ["devices", ["sim_", "sideload_", "android_install"]],
   ["forge-hub", ["forge_"]],

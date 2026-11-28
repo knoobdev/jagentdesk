@@ -1,6 +1,6 @@
 {
   "name": "@jagentdesk/protocol",
-  "version": "0.12.3",
+  "version": "0.12.4",
   "description": "JAgentDesk shared protocol schemas and wire types",
   "files": [
     "dist",
@@ -20,6 +20,10 @@
     "./plugin-registry": {
       "types": "./dist/plugin-registry.d.ts",
       "default": "./dist/plugin-registry.js"
+    },
+    "./network-tunnel": {
+      "types": "./dist/network-tunnel/index.d.ts",
+      "default": "./dist/network-tunnel/index.js"
     }
   },
   "publishConfig": {

@@ -15,6 +15,7 @@ log.initialize({
 });
 
 import { inheritLoginShellEnvAsync } from "./login-shell-env.js";
+import { resolvePathOverride } from "./startup-paths.js";
 
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -57,6 +58,7 @@ import { reloadWhenRendererExits } from "./window/renderer-recovery.js";
 import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { registerDialogHandlers } from "./features/dialogs.js";
 import { registerArgoCdSsoHandlers } from "./features/argocd-sso.js";
+import { registerSignozSignInHandlers } from "./features/signoz-sign-in.js";
 import { registerNotificationHandlers } from "./features/notifications.js";
 import { registerOpenerHandlers } from "./features/opener.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
@@ -64,6 +66,7 @@ import { setupApplicationMenu } from "./features/menu.js";
 import {
   BROWSER_DIALOG_EVENT,
   BROWSER_NEW_TAB_REQUEST_EVENT,
+  buildBrowserPopupWebPreferences,
   decideBrowserWindowOpenRequest,
   getJAgentDeskBrowserIdForWebContents,
   getJAgentDeskBrowserWebContentsForHostWindow,
@@ -93,9 +96,15 @@ import {
   JAGENTDESK_BROWSER_PROFILE_PARTITION,
   getJAgentDeskBrowserProfileSession,
   getJAgentDeskBrowserProfileSessions,
+  listDiskHostBrowserProxyPartitions,
   listJAgentDeskBrowserProfileGuests,
+  readHostBrowserProxyPartitions,
   readLegacyJAgentDeskBrowserIds,
 } from "./features/browser-profile.js";
+import {
+  applyProxiedWebContentsPolicy,
+  createElectronBrowserProxyController,
+} from "./features/browser-proxy/index.js";
 import { parseOpenProjectPathFromArgv } from "./open-project-routing.js";
 import { PendingOpenProjectStore } from "./pending-open-project-store.js";
 import { getDesktopSettingsStore } from "./settings/desktop-settings-electron.js";
@@ -131,6 +140,7 @@ import {
   isIdentityProtected,
   reapplyStealthToGuests,
   setActiveFingerprintProfile,
+  setProxiedSessionCheck,
   setStealthEnabled,
 } from "./features/browser-stealth.js";
 import {
@@ -198,13 +208,24 @@ let bootstrapIsComplete = false;
 
 app.setName(APP_NAME);
 
+/** A path override the user asked for is unusable: log and quit before any window or profile. */
+function exitOnBadPathOverride(message: string): never {
+  log.error(`[startup] ${message}; quitting instead of using the default profile`);
+  console.error(`[startup] ${message}; quitting instead of using the default profile`);
+  process.exit(1);
+}
+
 // The desktop app must never discover or attach to a daemon owned by another
 // installation (notably JAgentDesk). Keep the managed daemon's config, PID lock,
 // Tailscale state, and status file in an app-owned home. The renderer settings
 // continue to live in Electron's userData directory; this home is only for the
 // daemon runtime and is intentionally isolated from legacy installs.
-if (!process.env.JAGENTDESK_HOME) {
-  process.env.JAGENTDESK_HOME = path.join(app.getPath("appData"), "JAgentDesk", "daemon");
+{
+  // A relative home would mean something else to the daemon child; make it absolute here.
+  const home = resolvePathOverride("JAGENTDESK_HOME", process.env.JAGENTDESK_HOME);
+  if (home.kind === "invalid") exitOnBadPathOverride(home.message);
+  process.env.JAGENTDESK_HOME =
+    home.kind === "ok" ? home.dir : path.join(app.getPath("appData"), "JAgentDesk", "daemon");
 }
 // Keep the managed JAgentDesk daemon off JAgentDesk's legacy default port. This is
 // also the port exposed by the embedded tsnet bridge, so every desktop status
@@ -285,6 +306,47 @@ function readActiveBrowserInput(
 const browserKeyboard = new BrowserKeyboard(getJAgentDeskBrowserWebviewRegistry());
 browserKeyboard.registerIpc();
 
+// ADR-0065: tabs of a workspace on another host use that host's partition. Each one carries the
+// same identity hooks as the shared profile; its loopback goes through the host's daemon and every
+// other destination through the active profile's proxy (or direct).
+const agenticHostSessions = new Set<Electron.Session>();
+const browserProxy = createElectronBrowserProxyController({
+  prepareSession: prepareHostBrowserSession,
+  getUpstreamProxy: () => getActiveFingerprintProfile()?.proxy ?? null,
+});
+setProxiedSessionCheck((candidate) => browserProxy.manager.isProxiedSession(candidate));
+
+/** UA, Accept-Language, Client Hints and the permission policy of the agentic browser. */
+function installAgenticBrowserSessionHooks(browserSession: Electron.Session): void {
+  applySessionIdentity(browserSession);
+  installNavigationClientHints(browserSession);
+  installGuestPermissionPolicy(browserSession);
+}
+
+async function prepareHostBrowserSession(hostSession: Electron.Session): Promise<void> {
+  if (agenticHostSessions.has(hostSession)) {
+    applySessionIdentity(hostSession);
+    return;
+  }
+  installAgenticBrowserSessionHooks(hostSession);
+  agenticHostSessions.add(hostSession);
+  await loadProfileExtensions(hostSession, getActiveFingerprintProfile());
+}
+
+/** The shared profile plus every host partition prepared so far. */
+function listAgenticBrowserSessions(): Electron.Session[] {
+  return [session.fromPartition(JAGENTDESK_BROWSER_PROFILE_PARTITION), ...agenticHostSessions];
+}
+
+async function reapplyStealthToAllGuests(): Promise<void> {
+  const allContents = webContents.getAllWebContents();
+  await Promise.all(
+    listAgenticBrowserSessions().map((browserSession) =>
+      reapplyStealthToGuests(browserSession, allContents),
+    ),
+  );
+}
+
 function showBrowserWebviewContextMenu(
   win: BrowserWindow,
   contents: Electron.WebContents,
@@ -321,22 +383,14 @@ function showBrowserWebviewContextMenu(
 
 function getBrowserPopupWindowOptions(
   mainWindow: BrowserWindow,
+  openerSession: Electron.Session,
 ): Electron.BrowserWindowConstructorOptions {
   return {
     parent: mainWindow,
     show: true,
     autoHideMenuBar: true,
-    webPreferences: {
-      partition: JAGENTDESK_BROWSER_PROFILE_PARTITION,
-      nodeIntegration: false,
-      nodeIntegrationInSubFrames: false,
-      nodeIntegrationInWorker: false,
-      contextIsolation: true,
-      sandbox: true,
-      webSecurity: true,
-      webviewTag: false,
-      allowRunningInsecureContent: false,
-    },
+    // A popup stays in its opener's partition: same identity, same host routing (ADR-0065).
+    webPreferences: buildBrowserPopupWebPreferences(openerSession),
   };
 }
 
@@ -362,7 +416,7 @@ function installBrowserWindowOpenHandler(input: {
     if (decision.kind === "popup") {
       return {
         action: "allow",
-        overrideBrowserWindowOptions: getBrowserPopupWindowOptions(mainWindow),
+        overrideBrowserWindowOptions: getBrowserPopupWindowOptions(mainWindow, contents.session),
       };
     }
 
@@ -380,8 +434,9 @@ function installBrowserWindowOpenHandler(input: {
 
   contents.on("did-create-window", (popupWindow) => {
     const popupContents = popupWindow.webContents;
+    applyProxiedWebContentsPolicy(popupContents, browserProxy.manager);
     registerBrowserWebviewNavigationGuards(popupContents);
-    // Popups share the agentic-browser session, so they get the same identity.
+    // Popups share the opener's agentic-browser session, so they get the same identity.
     void applyStealthToWebContents(popupContents);
     popupContents.on("context-menu", (_event, params) => {
       showBrowserWebviewContextMenu(popupWindow, popupContents, params);
@@ -397,10 +452,21 @@ function installBrowserWindowOpenHandler(input: {
 // In dev mode, detect git worktrees and isolate each instance so multiple
 // Electron windows can run side-by-side (separate userData = separate lock).
 let devWorktreeName: string | null = null;
-const forcedUserDataDir = process.env.JAGENTDESK_ELECTRON_USER_DATA_DIR?.trim();
-if (forcedUserDataDir) {
-  app.setPath("userData", forcedUserDataDir);
-  log.info("[dev-user-data] forced userData dir:", forcedUserDataDir);
+const forcedUserData = resolvePathOverride(
+  "JAGENTDESK_ELECTRON_USER_DATA_DIR",
+  process.env.JAGENTDESK_ELECTRON_USER_DATA_DIR,
+);
+if (forcedUserData.kind === "invalid") exitOnBadPathOverride(forcedUserData.message);
+if (forcedUserData.kind === "ok") {
+  try {
+    app.setPath("userData", forcedUserData.dir);
+  } catch (error) {
+    // Never continue on the default profile when an isolated one was asked for.
+    exitOnBadPathOverride(
+      `JAGENTDESK_ELECTRON_USER_DATA_DIR ${forcedUserData.dir}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  log.info("[dev-user-data] forced userData dir:", forcedUserData.dir);
 } else if (!app.isPackaged) {
   try {
     const topLevel = execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -558,6 +624,7 @@ ipcMain.handle("jagentdesk:browser:register-attached", (event, rawInput: unknown
     ...input,
     sender: event.sender,
     profileSession: getJAgentDeskBrowserProfileSession(session),
+    isAllowedSession: (candidate) => browserProxy.manager.isProxiedSession(candidate),
     findWebContents: (webContentsId) => webContents.fromId(webContentsId) ?? null,
   });
   if (!registered) {
@@ -716,7 +783,7 @@ async function locateProfile(
     new Promise<undefined>((resolve) => setTimeout(resolve, IP_GEO_WAIT_MS)),
   ]);
   if (geo === undefined) {
-    void lookup.then((late) => applyLateIpGeo(browserSession, profile, late));
+    void lookup.then((late) => applyLateIpGeo(profile, late));
     return profile;
   }
   if (!geo) return profile;
@@ -726,14 +793,15 @@ async function locateProfile(
 
 /** A lookup that finished after the profile was applied with its own values. */
 async function applyLateIpGeo(
-  browserSession: Electron.Session,
   profile: BrowserFingerprintProfile,
   late: IpGeo | null,
 ): Promise<void> {
   if (!late || getActiveFingerprintProfile()?.id !== profile.id) return;
   setActiveFingerprintProfile(applyIpGeo(profile, late));
-  applySessionIdentity(browserSession);
-  await reapplyStealthToGuests(browserSession, webContents.getAllWebContents());
+  for (const agenticSession of listAgenticBrowserSessions()) {
+    applySessionIdentity(agenticSession);
+  }
+  await reapplyStealthToAllGuests();
   log.info("[browser-geo] profile located", { profileId: profile.id, ...late });
 }
 
@@ -787,28 +855,38 @@ ipcMain.handle("jagentdesk:browser:list-live-tabs", (event) =>
   listLiveJAgentDeskBrowserTabs(event.sender.id),
 );
 
-ipcMain.handle("jagentdesk:browser:clear-profile", async (_event, rawLegacyBrowserIds: unknown) => {
-  await perTabBrowserProfileCleanup;
-  const userDataPath = app.getPath("userData");
-  const profileSessions = getJAgentDeskBrowserProfileSessions(
-    session,
-    readLegacyJAgentDeskBrowserIds(rawLegacyBrowserIds).filter((browserId) =>
-      perTabBrowserProfileDirectoryExists(userDataPath, browserId),
-    ),
-  );
-  const profileSession = profileSessions[0];
-  await clearJAgentDeskBrowserProfile({
-    profileSessions,
-    listGuests: () =>
-      listJAgentDeskBrowserProfileGuests({
-        profileSession,
-        webContents: webContents.getAllWebContents(),
-      }),
-    logReloadError: (webContentsId, error) => {
-      log.warn("[browser-profile] failed to reload guest", { webContentsId, error });
-    },
-  });
-});
+// "Clear browser data" clears the shared profile and every host partition (ADR-0065 §3): the
+// ones prepared this run, the ones of the hosts the app knows, and the ones left on disk.
+ipcMain.handle(
+  "jagentdesk:browser:clear-profile",
+  async (_event, rawLegacyBrowserIds: unknown, rawHostServerIds?: unknown) => {
+    await perTabBrowserProfileCleanup;
+    const userDataPath = app.getPath("userData");
+    const hostPartitions = [
+      ...browserProxy.manager.listKnownPartitions(),
+      ...readHostBrowserProxyPartitions(rawHostServerIds),
+      ...listDiskHostBrowserProxyPartitions(userDataPath),
+    ];
+    const profileSessions = getJAgentDeskBrowserProfileSessions(
+      session,
+      readLegacyJAgentDeskBrowserIds(rawLegacyBrowserIds).filter((browserId) =>
+        perTabBrowserProfileDirectoryExists(userDataPath, browserId),
+      ),
+      hostPartitions,
+    );
+    await clearJAgentDeskBrowserProfile({
+      profileSessions,
+      listGuests: () =>
+        listJAgentDeskBrowserProfileGuests({
+          profileSessions,
+          webContents: webContents.getAllWebContents(),
+        }),
+      logReloadError: (webContentsId, error) => {
+        log.warn("[browser-profile] failed to reload guest", { webContentsId, error });
+      },
+    });
+  },
+);
 
 ipcMain.handle(
   "jagentdesk:browser:capture-element",
@@ -885,10 +963,7 @@ ipcMain.handle("jagentdesk:browser:set-stealth", async (_event, enabled: unknown
   const on = enabled === true;
   setStealthEnabled(on);
   log.info("[browser-stealth] toggled", { enabled: on });
-  await reapplyStealthToGuests(
-    session.fromPartition(JAGENTDESK_BROWSER_PROFILE_PARTITION),
-    webContents.getAllWebContents(),
-  );
+  await reapplyStealthToAllGuests();
   return on;
 });
 
@@ -903,8 +978,11 @@ ipcMain.handle(
       setActiveFingerprintProfile(null);
       const browserSession = session.fromPartition(JAGENTDESK_BROWSER_PROFILE_PARTITION);
       await applyProfileProxyToSession(browserSession, null);
-      applySessionIdentity(browserSession);
-      await reapplyStealthToGuests(browserSession, webContents.getAllWebContents());
+      await closeHostSessionConnections();
+      for (const agenticSession of listAgenticBrowserSessions()) {
+        applySessionIdentity(agenticSession);
+      }
+      await reapplyStealthToAllGuests();
       log.info("[browser-stealth] active profile cleared");
       return { ok: true };
     }
@@ -920,20 +998,30 @@ ipcMain.handle(
     await applyProfileProxyToSession(browserSession, parsed.data);
     const profile = await locateProfile(browserSession, parsed.data);
     setActiveFingerprintProfile(profile);
+    // Host partitions read the profile's proxy per connection; drop the pooled ones so the next
+    // request already leaves through the new proxy (ADR-0065 §2).
+    await closeHostSessionConnections();
     // Session UA + Accept-Language first (covers every request), then each open guest's
     // engine overrides and init scripts, so the change also reaches tabs already open.
-    applySessionIdentity(browserSession);
-    await reapplyStealthToGuests(browserSession, webContents.getAllWebContents());
-    const extensions = await loadProfileExtensions(browserSession, profile);
+    const agenticSessions = listAgenticBrowserSessions();
+    for (const agenticSession of agenticSessions) {
+      applySessionIdentity(agenticSession);
+    }
+    await reapplyStealthToAllGuests();
+    let extensions: string[] = [];
+    for (const agenticSession of agenticSessions) {
+      const loaded = await loadProfileExtensions(agenticSession, profile);
+      if (agenticSession === browserSession) extensions = loaded;
+    }
     // Content scripts only inject on a navigation AFTER the extension is loaded, so
     // an already-open guest won't get them until it reloads. Reload the open browser
-    // guests on this partition so a just-loaded extension takes effect immediately.
+    // guests on these partitions so a just-loaded extension takes effect immediately.
     if (extensions.length > 0) {
       for (const contents of webContents.getAllWebContents()) {
         if (
           !contents.isDestroyed() &&
           contents.getType() === "webview" &&
-          contents.session === browserSession
+          agenticSessions.includes(contents.session)
         ) {
           try {
             contents.reload();
@@ -953,6 +1041,16 @@ ipcMain.handle(
     return { ok: true, extensions };
   },
 );
+
+async function closeHostSessionConnections(): Promise<void> {
+  await Promise.all(
+    [...agenticHostSessions].map((hostSession) =>
+      hostSession.closeAllConnections().catch((error: unknown) => {
+        log.warn("[browser-proxy] closeAllConnections failed", { error: String(error) });
+      }),
+    ),
+  );
+}
 
 // Authenticated proxies: answer the proxy's auth challenge with the active
 // profile's credentials. Only fires for proxy (not server) auth.
@@ -1173,7 +1271,14 @@ async function createWindow(
   setupDefaultContextMenu(mainWindow);
   setupDragDropPrevention(mainWindow);
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
-    if (!isJAgentDeskBrowserWebviewAttach(params)) {
+    if (
+      !isJAgentDeskBrowserWebviewAttach({
+        src: params.src,
+        partition: params.partition,
+        isAllowedHostPartition: (partition) =>
+          browserProxy.manager.isAllowedHostPartition(partition),
+      })
+    ) {
       event.preventDefault();
       return;
     }
@@ -1195,6 +1300,7 @@ async function createWindow(
     holdInitialGuestLoad(params);
   });
   mainWindow.webContents.on("did-attach-webview", (_event, contents) => {
+    applyProxiedWebContentsPolicy(contents, browserProxy.manager);
     prepareJAgentDeskBrowserWebContents(contents);
     trackJAgentDeskBrowserLiveTab(contents);
     // alert/confirm/prompt wait for the agent or the tab's dialog bar, not a native box.
@@ -1207,6 +1313,11 @@ async function createWindow(
       initialUrl,
       identity: applyStealthToWebContents(contents, { firstLoadHeld: initialUrl !== null }),
       identityProtected: isIdentityProtected,
+      reapplyIdentity: () =>
+        applyStealthToWebContents(contents, {
+          firstLoadHeld: true,
+          afterHeldLoadInterrupted: true,
+        }),
       setNotResponding: (notResponding) =>
         setJAgentDeskBrowserNotResponding(contents.id, notResponding),
     });
@@ -1407,11 +1518,8 @@ async function bootstrap(): Promise<void> {
   startPerTabBrowserProfileCleanup();
   // A plain Chrome UA for the agentic browser until a fingerprint profile arrives, and the
   // Client Hints Electron leaves off navigation requests.
-  const agenticBrowserSession = session.fromPartition(JAGENTDESK_BROWSER_PROFILE_PARTITION);
-  applySessionIdentity(agenticBrowserSession);
-  installNavigationClientHints(agenticBrowserSession);
+  installAgenticBrowserSessionHooks(session.fromPartition(JAGENTDESK_BROWSER_PROFILE_PARTITION));
   setJAgentDeskBrowserFaviconIdentity(currentIdentityRequestHeaders);
-  installGuestPermissionPolicy(agenticBrowserSession);
 
   if (await refuseRosettaBuild()) {
     return;
@@ -1463,10 +1571,12 @@ async function bootstrap(): Promise<void> {
   registerWindowManager();
   registerDialogHandlers();
   registerArgoCdSsoHandlers();
+  registerSignozSignInHandlers();
   registerNotificationHandlers();
   registerOpenerHandlers();
   registerEditorTargetHandlers();
   registerBrowserAutomationIpc();
+  browserProxy.registerIpc();
 
   // In-app "Open in new window": opens a window that lands on the given project
   // via the same open-project flow as a CLI launch (no move, no ownership).
@@ -1532,7 +1642,12 @@ function showDaemonShutdownDialog(): void {
 
 const quitLifecycle = createQuitLifecycle({
   app,
-  closeTransportSessions: closeAllTransportSessions,
+  closeTransportSessions: () => {
+    closeAllTransportSessions();
+    void browserProxy.dispose().catch((error: unknown) => {
+      log.warn("[browser-proxy] failed to dispose browser proxies on quit", error);
+    });
+  },
   stopDesktopManagedDaemonIfNeeded: () =>
     stopDesktopManagedDaemonOnQuitIfNeeded({
       settingsStore: getDesktopSettingsStore(),

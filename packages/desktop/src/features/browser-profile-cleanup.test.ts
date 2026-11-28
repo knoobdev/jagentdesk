@@ -71,6 +71,10 @@ describe("isPerTabBrowserProfileDirectoryName", () => {
     expect(isPerTabBrowserProfileDirectoryName("jagentdesk-figma-picker")).toBe(false);
     expect(isPerTabBrowserProfileDirectoryName("jagentdesk-browser-settings")).toBe(false);
     expect(isPerTabBrowserProfileDirectoryName(`other-browser-${TAB_IDS[0]}`)).toBe(false);
+    // Host partitions (ADR-0065) hold that host's logins and are never pruned.
+    expect(isPerTabBrowserProfileDirectoryName("jagentdesk-browser-host-0123456789abcdef")).toBe(
+      false,
+    );
   });
 });
 

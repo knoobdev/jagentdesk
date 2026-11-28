@@ -68,7 +68,7 @@ Anyone who builds software:
 3. **The daemon as infrastructure.** Server/client architecture enables deployment anywhere.
 4. **Open source outlasts funding.** Open source communities are resilient. Contributors become advocates.
 
-## Current state (v0.12.3)
+## Current state (v0.12.4)
 
 - Desktop (Electron), mobile (iOS/Android, Expo 57 / React Native 0.86), web, CLI
 - Built-in providers: Claude Code (Agent SDK), Codex (app-server), GitHub Copilot (ACP), OpenCode, Pi, OMP. More ship as bundled provider plugins, plus a one-click ACP catalog and custom ACP or API providers ([providers.md](providers.md), [custom-providers.md](custom-providers.md))
@@ -82,7 +82,9 @@ Anyone who builds software:
 - In-app browser tabs, including ones agents run in the background, are always visible: a count next to the notifications bell and a pill above the agent's composer, with Show and Close; a tab that dies or hangs never takes the app down ([agentic-browser.md](agentic-browser.md))
 - Background work: trackers above the composer (background tasks, subagents, tasks, plugin pills) are compact pills in one row; a background task opens into a detail view with live output for Claude and OpenCode ([agent-lifecycle.md](agent-lifecycle.md))
 - Notifications are set per device (Settings → This device → Notifications), per event and per plugin; the bell opens a notification list the daemon keeps, with read state shared by every device
-- Usage shows per-account quotas from usage-source plugins; Insights shows usage history and costs
+- Usage shows per-account quotas from usage-source plugins; Insights shows usage history and costs; a machine stats row (CPU, memory, disk, network) sits under Usage
+- SigNoz built-in plugin (off by default): agents query traces, logs, metrics, dashboards and alerts with tools matched to the SigNoz role; sign in with the browser or an API key; a cockpit modelled on SigNoz's own pages ([builtin-plugins.md](builtin-plugins.md), [signoz.md](signoz.md))
+- Worktrees built-in plugin (on by default): every worktree with who made it, size and status, remove and clean up; an agent shows its worktrees
 - Idle agent runtimes are released after an hour and resume on demand; agent-to-agent messages queue by default ([agent-lifecycle.md](agent-lifecycle.md))
 - Terminals survive daemon restarts and replay their history on reattach ([terminal-worker.md](terminal-worker.md))
 - Voice mode: dictate prompts or talk through problems hands-free

@@ -899,6 +899,12 @@ export interface AgentSession {
   /** Stop one currently owned background item and wait for provider confirmation. */
   stopBackgroundWork?(id: string): Promise<void>;
 
+  /**
+   * ADR-0068: OS pids of the provider processes this session runs (its CLI or app server).
+   * A background task's process tree is only looked for under them.
+   */
+  providerProcessIds?(): readonly number[];
+
   /** True only when releasing this runtime loses no background work or pending replies.
    * An optional additional veto: missing methods use daemon baseline eligibility;
    * implemented checks that reject or return false keep the runtime resident. */

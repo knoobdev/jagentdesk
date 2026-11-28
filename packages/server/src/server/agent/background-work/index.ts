@@ -12,6 +12,8 @@ export interface AgentBackgroundWorkInput {
   cwd?: string;
   /** Where the work's output can be read (ADR-0062). Daemon-only; never sent to clients. */
   output?: BackgroundWorkOutputSource;
+  /** ADR-0068: the OS pid of the work's process, when the provider knows it. Daemon-only. */
+  pid?: number;
 }
 
 /** One page of output read through a provider API. */
@@ -71,11 +73,14 @@ export interface AgentBackgroundWorkDetail {
   exitCode: number | null;
   cwd: string | null;
   output: BackgroundWorkOutputSource | null;
+  /** ADR-0068: the provider-reported pid, or null. */
+  pid: number | null;
 }
 
 interface ItemExtras {
   cwd?: string;
   output?: BackgroundWorkOutputSource;
+  pid?: number;
 }
 
 interface EndedWork {
@@ -210,6 +215,7 @@ export class AgentBackgroundWorkStore {
         exitCode: null,
         cwd: extras?.cwd ?? null,
         output: extras?.output ?? null,
+        pid: extras?.pid ?? null,
       };
     }
     const daemon = this.daemonItems.get(agentId)?.get(itemId);
@@ -221,6 +227,7 @@ export class AgentBackgroundWorkStore {
         exitCode: null,
         cwd: null,
         output: null,
+        pid: null,
       };
     }
     const ended = this.ended.get(agentId)?.find((work) => work.item.id === itemId);
@@ -233,6 +240,7 @@ export class AgentBackgroundWorkStore {
       exitCode: ended.exitCode,
       cwd: ended.extras.cwd ?? null,
       output: ended.extras.output ?? null,
+      pid: ended.extras.pid ?? null,
     };
   }
 
@@ -365,8 +373,10 @@ function mergeExtras(known: ItemExtras | undefined, input: AgentBackgroundWorkIn
   const merged: ItemExtras = {};
   const cwd = input.cwd ?? known?.cwd;
   const output = input.output ?? known?.output;
+  const pid = input.pid ?? known?.pid;
   if (cwd) merged.cwd = cwd;
   if (output) merged.output = output;
+  if (pid !== undefined) merged.pid = pid;
   return merged;
 }
 

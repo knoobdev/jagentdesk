@@ -63,6 +63,7 @@ import {
 } from "@/utils/workspace-agent-activity";
 import {
   applyTurnLivenessTransition,
+  readTurnLiveness,
   resolveTimelineTurnPresentation,
   resolveTurnPresentation,
   TURN_LIVENESS_IDLE,
@@ -518,14 +519,19 @@ export function selectAgentUnsettledTurn(
   return session?.agentTimelineUnsettledTurn.get(agentId);
 }
 
+function isSameUnsettledTurn(held: UnsettledTurn, turn: UnsettledTurn): boolean {
+  // COMPAT(agentTurnIdentity): added in v0.2.6, remove after 2027-01-31 once daemon floor >= v0.2.6.
+  // Hosts without turn ids report null for every turn, so only the start time tells two turns apart.
+  if (held.turnId !== null && turn.turnId !== null) return held.turnId === turn.turnId;
+  return held.turnId === turn.turnId && held.startedAt?.getTime() === turn.startedAt?.getTime();
+}
+
 function withUnsettledTurn(
   current: Map<string, UnsettledTurn>,
   agentId: string,
   turn: UnsettledTurn,
 ): Map<string, UnsettledTurn> {
   const held = current.get(agentId);
-  // COMPAT(agentTurnIdentity): added in v0.2.6, remove after 2027-01-31 once daemon floor >= v0.2.6.
-  // Hosts without turn ids report null for every turn, so only the start time tells two turns apart.
   if (held?.turnId === turn.turnId && held?.startedAt?.getTime() === turn.startedAt?.getTime()) {
     return current;
   }
@@ -542,6 +548,34 @@ function withoutUnsettledTurn(
   const next = new Map(current);
   next.delete(agentId);
   return next;
+}
+
+/**
+ * The hold waits for a chat to catch up past its turn's end. It goes when that is no longer in
+ * doubt: the chat's live stream delivered the held turn's own end, in order after its rows; or the
+ * agent opened a different turn, so the held one is over (keeping it would show the old turn
+ * running again, timed from the old start, once the newer one ends).
+ */
+function releaseSettledUnsettledTurn(
+  current: Map<string, UnsettledTurn>,
+  agentId: string,
+  liveness: TurnLiveness,
+  transitions: readonly TurnLivenessTransition[],
+): Map<string, UnsettledTurn> {
+  const held = current.get(agentId);
+  if (!held) return current;
+  // COMPAT(agentTurnIdentity): added in v0.2.6, remove after 2027-01-31 once daemon floor >= v0.2.6.
+  // Without turn ids a live end cannot be matched to the held turn, so only a newer turn releases it.
+  const endedLive = transitions.some(
+    (transition) =>
+      transition.type === "stream_close" &&
+      held.turnId !== null &&
+      transition.turnId === held.turnId,
+  );
+  const newerTurn =
+    liveness.phase === "open" &&
+    !isSameUnsettledTurn(held, { turnId: liveness.turnId, startedAt: liveness.startedAt });
+  return endedLive || newerTurn ? withoutUnsettledTurn(current, agentId) : current;
 }
 
 // The messages that bring a chat current settle its turn in this same commit.
@@ -1448,12 +1482,23 @@ export const useSessionStore = create<SessionStore>()(
             agentId,
             transition,
           );
-          if (agentTurnLiveness === session.agentTurnLiveness) return prev;
+          const agentTimelineUnsettledTurn = releaseSettledUnsettledTurn(
+            session.agentTimelineUnsettledTurn,
+            agentId,
+            readTurnLiveness(agentTurnLiveness, agentId),
+            Array.isArray(transition) ? transition : [transition],
+          );
+          if (
+            agentTurnLiveness === session.agentTurnLiveness &&
+            agentTimelineUnsettledTurn === session.agentTimelineUnsettledTurn
+          ) {
+            return prev;
+          }
           return {
             ...prev,
             sessions: {
               ...prev.sessions,
-              [serverId]: { ...session, agentTurnLiveness },
+              [serverId]: { ...session, agentTurnLiveness, agentTimelineUnsettledTurn },
             },
           };
         });

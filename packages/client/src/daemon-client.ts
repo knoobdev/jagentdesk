@@ -23,6 +23,7 @@ import {
   type CreateAgentRequestMessage,
   type CreateJAgentDeskWorktreeRequest,
   type FileDownloadTokenResponse,
+  type NetworkTunnelCreateTicketPayload,
   type FileUploadResponse,
   type FileExplorerResponse,
   type FileVersion,
@@ -213,6 +214,14 @@ import type {
   NotificationFeedListPayload,
   NotificationFeedMarkReadPayload,
 } from "@jagentdesk/protocol/notification-feed";
+import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
+import type {
+  WorktreesCleanupIdlePayload,
+  WorktreesListPayload,
+  WorktreesPrunePayload,
+  WorktreesRemovePayload,
+  WorktreesSizeRefreshPayload,
+} from "@jagentdesk/protocol/worktrees";
 
 import { messageTooLargeError } from "./daemon-client-transport-utils.js";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@jagentdesk/protocol/websocket-message-limit";
@@ -2106,6 +2115,14 @@ export type AgentBackgroundWorkDetail = NonNullable<
   CorrelatedResponsePayload<"agent.background_work.get_detail.response">["detail"]
 >;
 export type AgentBackgroundWorkSource = NonNullable<AgentBackgroundWorkDetail["sources"]>[number];
+export type AgentBackgroundWorkActivity = Extract<
+  SessionOutboundMessage,
+  { type: "agent.background_work.activity" }
+>["payload"]["activity"];
+export type AgentBackgroundWorkActivityProcess =
+  AgentBackgroundWorkActivity["tree"]["processes"][number];
+export type AgentBackgroundWorkActivityMilestone =
+  AgentBackgroundWorkActivity["milestones"][number];
 export type AgentBackgroundWorkOutputPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.background_work.output" }
@@ -2126,6 +2143,22 @@ type ArgoCdResponseTypeOf<T extends ArgoCdRequestType> = T extends `${infer Pref
 
 export type ArgoCdResponsePayload<T extends ArgoCdRequestType> = CorrelatedResponsePayload<
   ArgoCdResponseTypeOf<T>
+>;
+
+// SigNoz (spec 43 / ADR-0069): one typed entry point for every `signoz.*.request`, like Argo CD.
+export type SignozRequestType = Extract<SessionInboundMessage["type"], `signoz.${string}.request`>;
+
+export type SignozRequestParams<T extends SignozRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type SignozResponseTypeOf<T extends SignozRequestType> = T extends `${infer Prefix}.request`
+  ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+  : never;
+
+export type SignozResponsePayload<T extends SignozRequestType> = CorrelatedResponsePayload<
+  SignozResponseTypeOf<T>
 >;
 
 /**
@@ -2577,6 +2610,10 @@ export class DaemonClient {
     { cwd: string; path: string; onUpdate: (version: FileVersion) => void }
   >();
 
+  /** Local `host.stats` listeners; they share one daemon subscription (ADR-0066). */
+  private hostStatsListeners = new Set<(sample: HostStatsSample) => void>();
+  private hostStatsSubscriptionId: string | null = null;
+
   private logSubscriptions = new Map<
     string,
     {
@@ -3007,6 +3044,8 @@ export class DaemonClient {
     this.rejectPongWaiters(new Error("Daemon client closed"));
     this.terminalStreams.clearSlots();
     this.fileSubscriptions.clear();
+    this.hostStatsListeners.clear();
+    this.hostStatsSubscriptionId = null;
     this.logSubscriptions.clear();
     this.lastServerInfoMessage = null;
     this.owned.disconnected();
@@ -5131,6 +5170,57 @@ export class DaemonClient {
       void this.sendNamespacedCorrelatedSessionRequest<"agent.background_work.output.unsubscribe.response">(
         {
           message: { type: "agent.background_work.output.unsubscribe.request", subscriptionId },
+        },
+      ).catch(() => undefined);
+    };
+  }
+
+  /**
+   * ADR-0068: follows one background item's process tree and milestones. Every push is a whole
+   * snapshot. The subscription does not survive a reconnect; subscribe again.
+   */
+  async subscribeAgentBackgroundWorkActivity(input: {
+    agentId: string;
+    itemId: string;
+    onActivity: (activity: AgentBackgroundWorkActivity) => void;
+    timeout?: number;
+  }): Promise<() => void> {
+    // COMPAT(backgroundWorkActivity): added in v0.12.4, remove gate after 2027-05-29.
+    if (this.lastServerInfoMessage?.features?.backgroundWorkActivity !== true) {
+      throw new Error("Update the host to see a background task's activity.");
+    }
+    const subscriptionId = this.createRequestId();
+    const release = this.on("agent.background_work.activity", (message) => {
+      if (message.payload.subscriptionId === subscriptionId)
+        input.onActivity(message.payload.activity);
+    });
+    try {
+      const payload =
+        await this.sendNamespacedCorrelatedSessionRequest<"agent.background_work.activity.subscribe.response">(
+          {
+            timeout: input.timeout,
+            message: {
+              type: "agent.background_work.activity.subscribe.request",
+              agentId: input.agentId,
+              itemId: input.itemId,
+              subscriptionId,
+            },
+          },
+        );
+      if (payload.error) throw new Error(payload.error);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+      if (this.connectionState.status !== "connected") return;
+      void this.sendNamespacedCorrelatedSessionRequest<"agent.background_work.activity.unsubscribe.response">(
+        {
+          message: { type: "agent.background_work.activity.unsubscribe.request", subscriptionId },
         },
       ).catch(() => undefined);
     };
@@ -7699,6 +7789,27 @@ export class DaemonClient {
     });
   }
 
+  /**
+   * Requests a short-lived single-use ticket for opening a dedicated binary
+   * network tunnel WebSocket against this daemon (ADR-0065).
+   * Gated on `server_info.features.networkTunnel`.
+   */
+  async createNetworkTunnelTicket(requestId?: string): Promise<NetworkTunnelCreateTicketPayload> {
+    if (!this.isConnected) {
+      throw this.unavailableError();
+    }
+    // COMPAT(networkTunnel): added in v0.12.4, remove gate after 2027-05-26.
+    if (this.getLastServerInfoMessage()?.features?.networkTunnel !== true) {
+      throw Object.assign(new Error("Update the daemon to use the network tunnel"), {
+        code: "unsupported_capability",
+      });
+    }
+    return this.sendNamespacedCorrelatedSessionRequest<"network.tunnel.create_ticket.response">({
+      requestId,
+      message: { type: "network.tunnel.create_ticket.request" },
+    });
+  }
+
   async requestProjectIcon(
     cwd: string,
     requestId?: string,
@@ -9092,6 +9203,142 @@ export class DaemonClient {
       requestId: options?.requestId,
       message: { type: "notifications.feed.mark_read.request", ...selection },
     });
+  }
+
+  /**
+   * Follows the host machine's CPU, memory, disk and network (ADR-0066). The daemon samples only
+   * while some client is subscribed, so call the returned stop as soon as the stats leave the
+   * screen. Every listener on this client shares one daemon subscription.
+   */
+  subscribeHostStats(listener: (sample: HostStatsSample) => void): () => void {
+    if (this.lastServerInfoMessage?.features?.hostStats !== true)
+      throw new Error("Update the host to see its machine stats");
+    this.hostStatsListeners.add(listener);
+    if (this.hostStatsSubscriptionId === null) {
+      this.hostStatsSubscriptionId = this.createRequestId();
+      this.sendHostStatsSubscribe(this.hostStatsSubscriptionId);
+    }
+    let subscribed = true;
+    return () => {
+      if (!subscribed) return;
+      subscribed = false;
+      this.hostStatsListeners.delete(listener);
+      const subscriptionId = this.hostStatsSubscriptionId;
+      if (this.hostStatsListeners.size > 0 || subscriptionId === null) return;
+      this.hostStatsSubscriptionId = null;
+      void this.sendNamespacedCorrelatedSessionRequest<"host.stats.unsubscribe.response">({
+        message: { type: "host.stats.unsubscribe.request", subscriptionId },
+      }).catch(() => undefined);
+    };
+  }
+
+  private sendHostStatsSubscribe(subscriptionId: string): void {
+    void this.sendNamespacedCorrelatedSessionRequest<"host.stats.subscribe.response">({
+      message: { type: "host.stats.subscribe.request", subscriptionId },
+    })
+      .then((payload) => {
+        if (payload.sample && payload.subscriptionId === this.hostStatsSubscriptionId)
+          this.deliverHostStats(payload.sample);
+        return;
+      })
+      .catch(() => undefined);
+  }
+
+  private resubscribeHostStats(): void {
+    // The daemon replaces a subscription it still holds under the same id.
+    if (this.hostStatsSubscriptionId !== null)
+      this.sendHostStatsSubscribe(this.hostStatsSubscriptionId);
+  }
+
+  private deliverHostStats(sample: HostStatsSample): void {
+    for (const listener of this.hostStatsListeners) {
+      try {
+        listener(sample);
+      } catch {
+        // A listener's failure must not stop the others.
+      }
+    }
+  }
+
+  // ── Worktrees built-in (ADR-0067). Off → requests reject with `plugin_disabled`.
+
+  /** Worktrees of the host's projects; `agentId` keeps what that agent and its children created. */
+  async listWorktrees(options?: {
+    projectId?: string;
+    agentId?: string;
+    requestId?: string;
+  }): Promise<WorktreesListPayload> {
+    this.requireWorktreeManagement();
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.list.response">({
+      requestId: options?.requestId,
+      message: {
+        type: "worktrees.list.request",
+        ...(options?.projectId ? { projectId: options.projectId } : {}),
+        ...(options?.agentId ? { agentId: options.agentId } : {}),
+      },
+    });
+  }
+
+  /** Measures sizes again in the background; new sizes arrive as `worktrees.changed`. */
+  async refreshWorktreeSizes(options?: {
+    paths?: string[];
+    requestId?: string;
+  }): Promise<WorktreesSizeRefreshPayload> {
+    this.requireWorktreeManagement();
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.size.refresh.response">({
+      requestId: options?.requestId,
+      message: {
+        type: "worktrees.size.refresh.request",
+        ...(options?.paths ? { paths: options.paths } : {}),
+      },
+    });
+  }
+
+  async removeWorktree(input: {
+    path: string;
+    force?: boolean;
+    deleteBranch?: boolean;
+    requestId?: string;
+  }): Promise<WorktreesRemovePayload> {
+    this.requireWorktreeManagement();
+    const { requestId, ...request } = input;
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.remove.response">({
+      requestId,
+      message: { type: "worktrees.remove.request", ...request },
+      // Archiving the workspace runs its teardown commands first.
+      timeout: 180_000,
+    });
+  }
+
+  async cleanupIdleWorktrees(options?: {
+    projectId?: string;
+    requestId?: string;
+  }): Promise<WorktreesCleanupIdlePayload> {
+    this.requireWorktreeManagement();
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.cleanup_idle.response">({
+      requestId: options?.requestId,
+      message: {
+        type: "worktrees.cleanup_idle.request",
+        ...(options?.projectId ? { projectId: options.projectId } : {}),
+      },
+      timeout: 600_000,
+    });
+  }
+
+  async pruneWorktrees(input: {
+    repoRoot: string;
+    requestId?: string;
+  }): Promise<WorktreesPrunePayload> {
+    this.requireWorktreeManagement();
+    return this.sendNamespacedCorrelatedSessionRequest<"worktrees.prune.response">({
+      requestId: input.requestId,
+      message: { type: "worktrees.prune.request", repoRoot: input.repoRoot },
+    });
+  }
+
+  private requireWorktreeManagement(): void {
+    if (this.lastServerInfoMessage?.features?.worktreeManagement !== true)
+      throw new Error("Update the host or turn on Worktrees to manage its worktrees");
   }
 
   private requireNotificationFeed(): void {
@@ -10643,6 +10890,26 @@ export class DaemonClient {
     return this.sendNamespacedCorrelatedSessionRequest<
       ArgoCdResponseTypeOf<T>,
       ArgoCdResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
+  // ── SigNoz (spec 43 / ADR-0069) ──
+  // Gated on `server_info.features.signoz`. Tokens and API keys never come back; failures arrive
+  // as `{ error, errorCode }` on the response payload. A turned-off plugin rejects with
+  // `plugin_disabled`.
+  async signoz<T extends SignozRequestType>(
+    type: T,
+    params: SignozRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<SignozResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.signoz !== true)
+      throw new Error("Update the host or turn on SigNoz to use SigNoz");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      SignozResponseTypeOf<T>,
+      SignozResponsePayload<T>
     >({
       message: { ...params, type },
       timeout: options?.timeout,
@@ -13564,6 +13831,7 @@ export class DaemonClient {
           this.resubscribeCheckoutDiffSubscriptions();
           this.resubscribeTerminalDirectorySubscriptions();
           this.resubscribeFileSubscriptions();
+          this.resubscribeHostStats();
           this.resubscribeLogSubscriptions();
           this.flushPendingSendQueue();
           this.resolveConnect();
@@ -13579,6 +13847,13 @@ export class DaemonClient {
       this.fileSubscriptions
         .get(consumerMessage.payload.subscriptionId)
         ?.onUpdate(consumerMessage.payload.version);
+    }
+
+    if (
+      consumerMessage.type === "host.stats" &&
+      consumerMessage.payload.subscriptionId === this.hostStatsSubscriptionId
+    ) {
+      this.deliverHostStats(consumerMessage.payload.sample);
     }
 
     this.handleClusterPushMessage(msg);

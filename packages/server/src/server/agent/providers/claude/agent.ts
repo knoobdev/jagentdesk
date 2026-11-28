@@ -2790,6 +2790,11 @@ class ClaudeAgentSession implements AgentSession {
   private queryStarting = false;
 
   private pendingInterruptAbort = false;
+  /**
+   * An interrupt was sent and Claude has not started a turn since. Only then can an aborted result
+   * be the interrupted request's leftover; once a turn starts, its own aborted result ends it.
+   */
+  private interruptAwaitingNextTurn = false;
 
   /**
    * Whether Claude's main session is inside one of its own turns: set by system/init and by a
@@ -3113,6 +3118,11 @@ class ClaudeAgentSession implements AgentSession {
     return () => {
       this.subscribers.delete(callback);
     };
+  }
+
+  providerProcessIds(): readonly number[] {
+    const pid = this.childProcess?.pid;
+    return pid ? [pid] : [];
   }
 
   async stopBackgroundWork(id: string): Promise<void> {
@@ -4928,7 +4938,15 @@ class ClaudeAgentSession implements AgentSession {
         return true;
       }
     }
-    if (message.type === "result" && message.subtype !== "success" && this.isAbortError(message)) {
+    // A second aborted result before Claude starts another turn is the same interrupt's leftover.
+    // Without an interrupt it is the turn's own failure (a request timeout reads "aborted" too):
+    // swallowing it left an autonomous turn, and its "Thinking…" row, open for good.
+    if (
+      message.type === "result" &&
+      message.subtype !== "success" &&
+      this.interruptAwaitingNextTurn &&
+      this.isAbortError(message)
+    ) {
       this.logger.debug("Suppressing abort result by content");
       return true;
     }
@@ -4969,6 +4987,7 @@ class ClaudeAgentSession implements AgentSession {
       // A new turn has begun, so the interrupted one is over. An interrupt that landed after its
       // turn had already ended gets no result, and the leftover flag would swallow this turn's.
       this.pendingInterruptAbort = false;
+      this.interruptAwaitingNextTurn = false;
       return;
     }
     if (readClaudeCommandLifecycle(message)?.state === "started") {
@@ -5200,6 +5219,7 @@ class ClaudeAgentSession implements AgentSession {
     }
     if (claudeStartedTurn) {
       this.pendingInterruptAbort = true;
+      this.interruptAwaitingNextTurn = true;
       await this.withdrawUnstartedMessages(queryToInterrupt);
     } else {
       // Claude can dequeue a message for its next turn before announcing it started; withdrawing
@@ -5207,6 +5227,7 @@ class ClaudeAgentSession implements AgentSession {
       // this withdrawal was in flight belongs to the next turn.
       if (await this.withdrawUnstartedMessages(queryToInterrupt)) return;
       this.pendingInterruptAbort = true;
+      this.interruptAwaitingNextTurn = true;
     }
     try {
       await this.awaitWithTimeout(

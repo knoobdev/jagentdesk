@@ -520,14 +520,26 @@ const WEBRTC_DISABLE_SOURCE =
   "(() => { try { const N = () => { throw new DOMException('WebRTC disabled', 'NotAllowedError'); };" +
   " window.RTCPeerConnection = N; window.webkitRTCPeerConnection = N; } catch (e) {} })();";
 
+let isProxiedSession: (session: object) => boolean = () => false;
+
+/**
+ * Sessions whose traffic all goes through a local proxy (host partitions, ADR-0065) keep WebRTC
+ * on proxied UDP only, whatever the profile says: the guest must not reach the network beside
+ * the proxy.
+ */
+export function setProxiedSessionCheck(check: (session: object) => boolean): void {
+  isProxiedSession = check;
+}
+
 // WebRTC can leak the real public IP via STUN/UDP even behind an HTTP proxy.
 // `force-proxy` restricts ICE to proxy-reachable candidates; `disable` also
 // neutralises RTCPeerConnection in the page so no candidate is gathered.
 function applyWebRtcPolicy(contents: WebContents, profile: BrowserFingerprintProfile | null): void {
   try {
-    contents.setWebRTCIPHandlingPolicy(
-      profile && profile.webrtcPolicy !== "default" ? "disable_non_proxied_udp" : "default",
-    );
+    const proxiedOnly =
+      isProxiedSession(contents.session) ||
+      (profile !== null && profile.webrtcPolicy !== "default");
+    contents.setWebRTCIPHandlingPolicy(proxiedOnly ? "disable_non_proxied_udp" : "default");
   } catch (error) {
     logWarn("webrtc-policy failed", contents, error);
   }
@@ -585,6 +597,11 @@ interface GuestLifecycle {
   childTargetListener: boolean;
   /** main.ts holds this guest's first URL until the identity is applied. */
   firstLoadHeld: boolean;
+  /**
+   * The renderer exited while the held first URL was loading (browser-guest-initial-load.ts):
+   * the guest shows the renderer-start blank page or the held URL, and needs a renderer again.
+   */
+  heldLoadInterrupted: boolean;
 }
 
 const guestStates = new WeakMap<WebContents, GuestIdentityState>();
@@ -612,6 +629,7 @@ function watchGuest(contents: WebContents): GuestLifecycle {
     applying: 0,
     childTargetListener: false,
     firstLoadHeld: false,
+    heldLoadInterrupted: false,
   };
   guestLifecycles.set(contents, lifecycle);
   watchGuestTeardown(contents);
@@ -633,11 +651,18 @@ function watchGuest(contents: WebContents): GuestLifecycle {
  * request leaving the tab; browser-guest-initial-load.ts drops that history entry once
  * the held URL loads.
  */
-function startRendererForHeldGuest(contents: WebContents, attempt = 1): void {
+function startRendererForHeldGuest(
+  contents: WebContents,
+  attempt = 1,
+  afterHeldLoadInterrupted = false,
+): void {
   runWhenGuestSettled(contents, () => {
     const url = contents.getURL();
-    const crashedBeforeLoad = contents.isCrashed() && (url === "" || url === "about:blank");
-    const heldNeverNavigated = guestLifecycles.get(contents)?.firstLoadHeld === true && url === "";
+    const lifecycle = guestLifecycles.get(contents);
+    // After an interrupted held load the guest may still show the held URL it never loaded.
+    const crashedBeforeLoad =
+      contents.isCrashed() && (url === "" || url === "about:blank" || afterHeldLoadInterrupted);
+    const heldNeverNavigated = lifecycle?.firstLoadHeld === true && url === "";
     if (!crashedBeforeLoad && !heldNeverNavigated) {
       return;
     }
@@ -650,7 +675,7 @@ function startRendererForHeldGuest(contents: WebContents, attempt = 1): void {
         return;
       }
       setTimeout(
-        () => startRendererForHeldGuest(contents, attempt + 1),
+        () => startRendererForHeldGuest(contents, attempt + 1, afterHeldLoadInterrupted),
         RENDERER_START_RETRY_MS * attempt,
       ).unref?.();
     });
@@ -679,10 +704,12 @@ export function isIdentityProtected(): boolean {
  * place. Idempotent per identity: concurrent callers share one application, and a later
  * profile change replaces the previous overrides and init scripts. Never rejects.
  * `firstLoadHeld`: the caller holds the guest's first URL until this resolves.
+ * `afterHeldLoadInterrupted`: the renderer exited while the held first URL was loading; start a
+ * renderer again and re-apply the identity even though it is unchanged (spec 04 §27d.3).
  */
 export function applyStealthToWebContents(
   contents: WebContents,
-  options: { firstLoadHeld?: boolean } = {},
+  options: { firstLoadHeld?: boolean; afterHeldLoadInterrupted?: boolean } = {},
 ): Promise<IdentityOutcome> {
   if (isGuestGone(contents)) {
     return Promise.resolve("closed");
@@ -691,15 +718,18 @@ export function applyStealthToWebContents(
   if (options.firstLoadHeld) {
     lifecycle.firstLoadHeld = true;
   }
+  if (options.afterHeldLoadInterrupted) {
+    lifecycle.heldLoadInterrupted = true;
+  }
   if (!identityResolved) {
     return waitForIdentity().then(() => {
       identityResolved = true;
-      return applyStealthToWebContents(contents);
+      return applyStealthToWebContents(contents, options);
     });
   }
   const key = identityKey();
   const previous = guestStates.get(contents);
-  if (previous?.key === key) {
+  if (previous?.key === key && !options.afterHeldLoadInterrupted) {
     return previous.ready;
   }
   const state: GuestIdentityState = {
@@ -714,6 +744,11 @@ export function applyStealthToWebContents(
     .catch((error: unknown) => {
       logWarn("injection failed", contents, error);
       return "failed" as const;
+    })
+    .finally(() => {
+      if (options.afterHeldLoadInterrupted) {
+        lifecycle.heldLoadInterrupted = false;
+      }
     });
   guestStates.set(contents, state);
   return state.ready;
@@ -761,7 +796,7 @@ async function applyGuestIdentity(
   }
   const rendererExitsAtStart = lifecycle.rendererExits;
   if (contents.isCrashed() || lifecycle.firstLoadHeld) {
-    startRendererForHeldGuest(contents);
+    startRendererForHeldGuest(contents, 1, lifecycle.heldLoadInterrupted);
   }
   const profile = effectiveProfile();
   const legacy = !profile && stealthEnabled;

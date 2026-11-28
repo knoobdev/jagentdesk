@@ -2,12 +2,18 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { worktreesStrings } from "./worktrees";
+import { signozStrings } from "./signoz";
+import { signozCockpitStrings } from "./signoz-cockpit";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
 export const ru: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  worktrees: worktreesStrings.ru,
+  signoz: signozStrings.ru,
+  signozCockpit: signozCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -462,6 +468,68 @@ export const ru: TranslationResources = {
       shell: "Оболочка",
       monitor: "Монитор",
       other: "Другая задача",
+      activity: {
+        tab: "Активность",
+        canvasLabel: "Дерево процессов",
+        loading: "Загрузка активности…",
+        searching: "Поиск процессов задачи…",
+        unavailable: "Сведения о процессах для этой задачи недоступны",
+        updateHost: "Обновите хост, чтобы видеть активность этой задачи",
+        error: "Не удалось прочитать активность",
+        progressCount: "{{current}} / {{total}} {{unit}}",
+        progressPercent: "{{percent}}%",
+        units: {
+          tests: "тестов",
+          steps: "шагов",
+          files: "файлов",
+          items: "элементов",
+          packages: "пакетов",
+          modules: "модулей",
+        },
+        status: {
+          running: "Выполняется",
+          done: "Готово",
+          waiting: "Ожидает",
+          failed: "Ошибка",
+          failedExit: "Ошибка · код {{code}}",
+        },
+        usage: "{{cpu}} · {{memory}} · {{duration}}",
+        cpu: "ЦП {{value}}%",
+        ranFor: "шёл {{duration}}",
+        more: "ещё {{count}}",
+        fit: "Вписать",
+        zoomIn: "Увеличить",
+        zoomOut: "Уменьшить",
+        milestones: "Этапы",
+        noMilestones: "Этапов пока нет",
+        phase: {
+          install: "Установка зависимостей",
+          build: "Сборка",
+          test: "Запуск тестов",
+          lint: "Проверка кода",
+        },
+        testsSummary: "Тесты: {{summary}}",
+        packagesSummary: "Пакеты: {{summary}}",
+        count: {
+          passed: "успешно: {{count}}",
+          failed: "с ошибкой: {{count}}",
+          skipped: "пропущено: {{count}}",
+          total: "всего: {{count}}",
+        },
+        firstError: "Первая ошибка: {{text}}",
+        buildSucceeded: "Сборка успешна",
+        buildFailed: "Сборка не удалась",
+        installed: "Установлено пакетов: {{count}}",
+        upToDate: "Зависимости актуальны",
+        end: {
+          finished: "Завершено",
+          failed: "Ошибка",
+          failedExit: "Ошибка · код {{code}}",
+          stopped: "Остановлено",
+        },
+        pid: "PID {{pid}}",
+        close: "Закрыть",
+      },
       detail: {
         back: "Назад к фоновой работе",
         open: "Подробнее: {{label}}",
@@ -702,6 +770,21 @@ export const ru: TranslationResources = {
         failedToLoad: "Не удалось загрузить страницу",
         invalidUrl: "Неверный браузер URL",
         unsupportedProtocol: "Заблокирован неподдерживаемый браузер URL:{{protocol}}",
+      },
+      routing: {
+        tooltipHost: "Просмотр через {{hostName}}. Нажмите, чтобы перейти в локальный режим.",
+        tooltipLocal: "Локальный просмотр. Нажмите, чтобы просматривать через {{hostName}}.",
+        switchToLocal: "Переключить маршрутизацию браузера с {{hostName}} на локальную",
+        switchToHost: "Переключить маршрутизацию браузера с локальной на {{hostName}}",
+      },
+      proxy: {
+        connecting: "Подключение к {{hostName}}...",
+        reconnecting: "Повторное подключение к {{hostName}}...",
+        offlineTitle: "{{hostName}} не в сети",
+        offlineDescription: "Дождитесь повторного подключения хоста или просматривайте локально.",
+        errorTitle: "Не удалось подключить прокси браузера",
+        browseLocally: "Просматривать локально",
+        loadsLocally: "Эта страница загружается с этого компьютера, а не с {{hostName}}",
       },
     },
     terminal: {
@@ -3312,6 +3395,19 @@ export const ru: TranslationResources = {
       tooltip: "Вкладки браузера, открытые этим агентом",
       notResponding: "не отвечает: {{count}}",
       crashed: "сбой: {{count}}",
+    },
+  },
+  hostStats: {
+    title: "Состояние машины",
+    cpu: "ЦП {{percent}}",
+    memory: "Память {{used}} / {{total}} ГБ",
+    disk: "Диск {{used}} / {{total}} ГБ · {{volume}}",
+    network: "Сеть ↓ {{rx}}/с ↑ {{tx}}/с",
+    pending: {
+      cpu: "ЦП: измерение…",
+      memory: "Память: нет данных",
+      disk: "Диск: нет данных",
+      network: "Сеть: измерение…",
     },
   },
   notificationFeed: {

@@ -2130,6 +2130,10 @@ function createToolCatalog(
             ...worktreeTarget,
             ...(title ? { title } : {}),
             ...workspaceBackgroundIntent(background),
+            // The calling agent asked for this worktree (ADR-0067 "Created by").
+            ...(callerAgentId
+              ? { createdBy: { kind: "agent" as const, agentId: callerAgentId } }
+              : {}),
           },
         );
         if (!result.ok) {

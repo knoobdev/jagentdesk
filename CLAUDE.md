@@ -51,15 +51,16 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/custom-providers.md](docs/custom-providers.md)                   | Custom provider config: Z.AI, Alibaba/Qwen, ACP agents, profiles, custom binaries                                                      |
 | [docs/forge-providers.md](docs/forge-providers.md)                     | Adding a git forge: registry/manifest, drop-in checklist, self-host/GHES, the two facts tiers                                          |
 | [docs/plugins.md](docs/plugins.md)                                     | Local plugin manifest, directory source config, RPCs, native surfaces, and attachment sources                                          |
-| [docs/builtin-plugins.md](docs/builtin-plugins.md)                     | Built-in plugins: the 18 features in `plugins/<id>/`, switches and defaults, host APIs, generated files, boundary lint, contract check |
+| [docs/builtin-plugins.md](docs/builtin-plugins.md)                     | Built-in plugins: the 20 features in `plugins/<id>/`, switches and defaults, host APIs, generated files, boundary lint, contract check |
 | [docs/skills.md](docs/skills.md)                                       | Native skills hub — sources, install scopes, composer use, training                                                                    |
 | [docs/memory.md](docs/memory.md)                                       | Memory built-in — project/global SQLite FTS5 store, auto-inject threshold and caps, tools, "Used N memories"                           |
 | [docs/kubernetes.md](docs/kubernetes.md)                               | Clusters built-in — resource browser, actions, Helm, per-cluster agent chat                                                            |
+| [docs/signoz.md](docs/signoz.md)                                       | SigNoz built-in — connections, browser sign-in and token refresh, roles, `signoz_*` tools, the cockpit RPC contract, SigNoz endpoints  |
 | [docs/databases.md](docs/databases.md)                                 | Databases built-in — engines, schema browser, data grid, SQL console, agent chat, secret storage                                       |
 | [docs/ssh.md](docs/ssh.md)                                             | SSH servers built-in — daemon-owned sessions, keychain, forwarding, snippets, agent tools, RPCs                                        |
 | [docs/remote-tasks.md](docs/remote-tasks.md)                           | Remote tasks built-in — `remote_run` jobs on another machine, sources, tools                                                           |
 | [docs/host-tools.md](docs/host-tools.md)                               | Per-host capabilities and the host tool installer                                                                                      |
-| [docs/agentic-browser.md](docs/agentic-browser.md)                     | Agentic browser built-in — identity profiles, dialogs, broker vs plugin code                                                           |
+| [docs/agentic-browser.md](docs/agentic-browser.md)                     | Agentic browser built-in — identity profiles, dialogs, broker vs plugin code, tabs of remote hosts                                     |
 | [docs/simulators.md](docs/simulators.md)                               | Devices & simulators built-in — iOS simulator fleet, Android, physical devices, input backends (idb/Maestro), frame sizing             |
 | [docs/docker.md](docs/docker.md)                                       | Running the daemon and bundled web UI in Docker, volumes, agent images, security                                                       |
 | [docs/relay.md](docs/relay.md)                                         | Encrypted relay alongside Tailscale, configuration, identity storage, and local verification                                           |
@@ -82,7 +83,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md)         | Isolated in-process daemon test harness                                                                                                |
 | [docs/browser-capture-harness.md](docs/browser-capture-harness.md)     | Real-Electron browser screenshot harness and compositor-surface gotcha                                                                 |
 | [docs/android.md](docs/android.md)                                     | App variants, local/cloud builds, EAS workflows, version codes, F-Droid source builds and store metadata                               |
-| [docs/releases/v0.12.3.md](docs/releases/v0.12.3.md)                   | Release notes for v0.12.3; older versions sit next to it in `docs/releases/`                                                           |
+| [docs/releases/v0.12.4.md](docs/releases/v0.12.4.md)                   | Release notes for v0.12.4; older versions sit next to it in `docs/releases/`                                                           |
 | [SECURITY.md](SECURITY.md)                                             | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                                          |
 | [public-docs/security.md](public-docs/security.md)                     | Public security guide — architecture, connection methods, relay encryption, best practices                                             |
 

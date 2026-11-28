@@ -18,6 +18,7 @@ do not rename them.
 | `custom-providers` | Custom API providers                          | on      |               |
 | `jira`             | Jira                                          | on      |               |
 | `argocd`           | Argo CD                                       | on      | `clusters`    |
+| `signoz`           | SigNoz ([guide](signoz.md))                   | off     |               |
 | `devices`          | Devices & simulators ([guide](simulators.md)) | on      |               |
 | `workbench`        | Workbench                                     | on      | `devices`     |
 | `forge-hub`        | Forge Hub ([forges](forge-providers.md))      | on      |               |
@@ -26,12 +27,13 @@ do not rename them.
 | `spec-mode`        | Spec mode                                     | on      | `skills`      |
 | `autorun`          | Autonomous run                                | off     |               |
 | `insights`         | Insights                                      | on      |               |
+| `worktrees`        | Worktrees ([ADR-0067 rules](#worktrees))      | on      |               |
 | `session-share`    | Session sharing                               | off     |               |
 | `browser-tools`    | Agentic browser ([guide](agentic-browser.md)) | off     |               |
 
 The same Built-in list also holds `bots` ([Bots](bots.md)), `worktree-include`, the bundled
 provider plugins and the `*-usage-source` plugins. Those keep the SDK runtime described in
-[Plugins](plugins.md#bundled-plugins); this doc covers the 18 features above. The manifest in
+[Plugins](plugins.md#bundled-plugins); this doc covers the 20 features above. The manifest in
 `plugins/<id>/jagentdesk-plugin.json` is the source of truth for names, defaults and dependencies.
 
 ## Turning a built-in off
@@ -77,6 +79,18 @@ While a built-in is off:
 
 `server_info.features` flags derive from the same state (`BUILTIN_PLUGIN_FEATURES` in
 `packages/protocol/src/builtin-plugins.ts`), so older apps also hide disabled features.
+
+## Worktrees
+
+The Worktrees built-in reads core data through `BuiltinDaemonDeps.worktrees`
+(`packages/server/src/server/plugins/builtin/worktree-access.ts`): workspace records, the app's
+Archive, focused agents, bot and schedule names, and git through the daemon's git scheduler. Turning
+it off hides the page and the inspector tab; agents still create worktrees, and the creator is
+still recorded on the workspace (`createdBy`), so the list is complete when it is turned back on.
+
+Removal archives the worktree's workspaces first, so teardown commands run while the folder exists.
+Core's archive then runs a repository-wide `git worktree prune`, which also drops the admin entry of
+any other Missing worktree in that repository; the page shows the change on its next read.
 
 ## Layout and generated files
 

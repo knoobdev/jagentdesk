@@ -56,6 +56,13 @@ Jira, Argo CD, forges and devices, Bots, and connected hosts.
 
 ---
 
+## ✨ New in v0.12.4
+
+A SigNoz plugin (agents query traces, logs, metrics and alerts by your role; sign in with the browser or an API key; a
+cockpit that works like SigNoz), the "Thinking…" row that stayed on after an agent finished is fixed, a Worktrees page,
+machine stats under Usage, an Activity tree for background tasks, and remote-workspace browser tabs that reach that host's
+dev servers. Details: **[docs/releases/v0.12.4.md](docs/releases/v0.12.4.md)**.
+
 ## ✨ New in v0.12.3
 
 A bell with a notification list shared by every device, background task output you can follow (output files, the script,
@@ -355,7 +362,7 @@ GitHub release. To cut one:
 ```bash
 # set "version" in the root package.json, then sync every workspace:
 npm run version:sync-internal
-git tag v0.12.3
+git tag v0.12.4
 git push origin main --tags
 ```
 

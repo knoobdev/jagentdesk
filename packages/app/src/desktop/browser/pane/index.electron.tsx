@@ -8,16 +8,24 @@ import {
   type ReactNode,
   createElement,
 } from "react";
-import { Pressable, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import {
+  Pressable,
+  Text,
+  TextInput,
+  View,
+  type PressableStateCallbackType,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import {
   ArrowLeft,
   ArrowRight,
   Camera,
   ChevronDown,
-  ListChecks,
   Maximize,
   Monitor,
   MousePointer2,
+  PanelLeft,
   RotateCw,
   Smartphone,
   Tablet,
@@ -28,7 +36,9 @@ import {
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import * as Clipboard from "expo-clipboard";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/contexts/toast-context";
 import {
@@ -45,6 +55,11 @@ import {
 import type { AttachmentMetadata, BrowserElementAttachment } from "@/attachments/types";
 import { persistAttachmentFromDataUrl } from "@/attachments/service";
 import { WORKSPACE_SECONDARY_HEADER_HEIGHT } from "@/constants/layout";
+import { defaultHostAppearance, resolveHostIcon } from "@/hosts/appearance";
+import { HostIconGlyph } from "@/hosts/host-icon-glyph";
+import { useHosts } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
+import { STATUS_INDICATOR_FILLED_DOT_SIZE } from "@/utils/status-indicator-geometry";
 import {
   getDesktopHost,
   isElectronRuntime,
@@ -62,6 +77,7 @@ import {
 } from "@/desktop/browser/pane/cockpit";
 import {
   applyInactiveBrowserWebviewViewport,
+  getResidentBrowserWebviewPartition,
   prepareBrowserWebview,
   presentBrowserWebview,
   rememberBrowserWebviewSize,
@@ -72,6 +88,7 @@ import {
 } from "../resident-webviews";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { OverlayPlaneLayer } from "@/components/overlay-plane-layer";
+import { useHostBrowserProxy, type BrowserProxyPaneState } from "../proxy";
 
 type ElectronWebview = HTMLElement & {
   canGoBack?: () => boolean;
@@ -521,9 +538,166 @@ const ThemedSmartphone = withUnistyles(Smartphone);
 const ThemedTablet = withUnistyles(Tablet);
 const ThemedMonitor = withUnistyles(Monitor);
 const ThemedChevronDown = withUnistyles(ChevronDown);
+const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const deviceMutedIconMapping = (theme: { colors: { foregroundMuted: string } }) => ({
   color: theme.colors.foregroundMuted,
 });
+
+function BrowserRoutingButton({
+  serverId,
+  state,
+  style,
+  onToggle,
+}: {
+  serverId: string;
+  state: BrowserProxyPaneState;
+  style: (state: { hovered?: boolean; pressed?: boolean }) => StyleProp<ViewStyle>;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  const hosts = useHosts();
+  const host = useMemo(
+    () => hosts.find((entry) => entry.serverId === serverId) ?? null,
+    [hosts, serverId],
+  );
+  const detectedMachineKind = useSessionStore(
+    (store) => store.sessions[serverId]?.serverInfo?.machineKind ?? null,
+  );
+  const hostIcon = useMemo(
+    () =>
+      resolveHostIcon({
+        appearance: host?.appearance ?? defaultHostAppearance(),
+        detectedMachineKind,
+      }),
+    [detectedMachineKind, host?.appearance],
+  );
+  const hostColor = host?.appearance.color ?? "none";
+
+  const isHostRouted = state.effectiveRoutingMode === "host";
+  const tooltipText = isHostRouted
+    ? t("workspace.browser.routing.tooltipHost", { hostName: state.hostLabel })
+    : t("workspace.browser.routing.tooltipLocal", { hostName: state.hostLabel });
+  const accessibilityLabel = isHostRouted
+    ? t("workspace.browser.routing.switchToLocal", { hostName: state.hostLabel })
+    : t("workspace.browser.routing.switchToHost", { hostName: state.hostLabel });
+  const accessibilityState = useMemo(() => ({ selected: isHostRouted }), [isHostRouted]);
+
+  let dotStyle: StyleProp<ViewStyle> = styles.routingDotPending;
+  if (state.kind === "ready" && state.proxyStatus === "ready") {
+    dotStyle = styles.routingDotReady;
+  } else if (
+    state.kind === "proxy_error" ||
+    (state.kind === "ready" && state.proxyStatus === "error")
+  ) {
+    dotStyle = styles.routingDotError;
+  }
+
+  return (
+    <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
+      <TooltipTrigger asChild>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={accessibilityLabel}
+          accessibilityState={accessibilityState}
+          onPress={onToggle}
+          style={style}
+          testID="browser-routing-pill"
+        >
+          {({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) =>
+            isHostRouted ? (
+              <View style={styles.routingIconFrame}>
+                <HostIconGlyph icon={hostIcon} color={hostColor} size={16} />
+                <View
+                  style={[
+                    styles.routingDotHalo,
+                    hovered || pressed ? styles.routingDotHaloHovered : styles.routingDotHaloRest,
+                  ]}
+                >
+                  <View style={[styles.routingDot, dotStyle]} />
+                </View>
+              </View>
+            ) : (
+              <ThemedMonitor size={16} uniProps={deviceMutedIconMapping} />
+            )
+          }
+        </Pressable>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="center" offset={8}>
+        <Text style={styles.toolbarTooltipText}>{tooltipText}</Text>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function BrowserProxyStatusPanel({
+  state,
+  onBrowseLocally,
+}: {
+  state: Exclude<BrowserProxyPaneState, { kind: "ready" }>;
+  onBrowseLocally: () => void;
+}) {
+  const { t } = useTranslation();
+
+  if (state.kind === "connecting") {
+    const label = state.isReconnecting
+      ? t("workspace.browser.proxy.reconnecting", { hostName: state.hostLabel })
+      : t("workspace.browser.proxy.connecting", { hostName: state.hostLabel });
+    return (
+      <View style={styles.proxyStatusContainer} testID="browser-proxy-status">
+        <View style={styles.proxyConnectingCard}>
+          <View style={styles.proxyConnectingRow}>
+            <ThemedLoadingSpinner size={16} uniProps={deviceMutedIconMapping} />
+            <Text style={styles.proxyConnectingText}>{label}</Text>
+          </View>
+          <Button variant="outline" onPress={onBrowseLocally} testID="browser-proxy-browse-locally">
+            {t("workspace.browser.proxy.browseLocally")}
+          </Button>
+        </View>
+      </View>
+    );
+  }
+
+  if (state.kind === "host_offline") {
+    return (
+      <View style={styles.proxyStatusContainer} testID="browser-proxy-status">
+        <View style={styles.proxyAlertFrame}>
+          <Alert
+            variant="warning"
+            title={t("workspace.browser.proxy.offlineTitle", { hostName: state.hostLabel })}
+            description={t("workspace.browser.proxy.offlineDescription")}
+          >
+            <Button
+              variant="outline"
+              onPress={onBrowseLocally}
+              testID="browser-proxy-browse-locally"
+            >
+              {t("workspace.browser.proxy.browseLocally")}
+            </Button>
+          </Alert>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.proxyStatusContainer} testID="browser-proxy-status">
+      <View style={styles.proxyAlertFrame}>
+        <Alert
+          variant="error"
+          title={t("workspace.browser.proxy.errorTitle")}
+          description={state.message}
+        >
+          <Button variant="secondary" onPress={state.retry} testID="browser-proxy-retry">
+            {t("common.actions.retry")}
+          </Button>
+          <Button variant="outline" onPress={onBrowseLocally} testID="browser-proxy-browse-locally">
+            {t("workspace.browser.proxy.browseLocally")}
+          </Button>
+        </Alert>
+      </View>
+    </View>
+  );
+}
 
 function resolveThemedDeviceIcon(icon: LucideIcon): typeof ThemedMaximize {
   if (icon === Smartphone) return ThemedSmartphone;
@@ -607,14 +781,43 @@ function DeviceSizeMenu({
   );
 }
 
-const ThemedListChecks = withUnistyles(ListChecks);
+const ThemedPanelLeft = withUnistyles(PanelLeft);
+
+function acquirePartitionedWebview(input: {
+  browserId: string;
+  workspaceId: string;
+  partition: string;
+  initialUrl: string;
+}): ElectronWebview {
+  const existingResident = takeResidentBrowserWebview(input.browserId) as ElectronWebview | null;
+  if (
+    existingResident &&
+    getResidentBrowserWebviewPartition(existingResident) === input.partition
+  ) {
+    return existingResident;
+  }
+  if (existingResident) {
+    removeResidentBrowserWebview(input.browserId);
+  }
+  const webview = document.createElement("webview") as ElectronWebview;
+  prepareBrowserWebview(webview, {
+    browserId: input.browserId,
+    workspaceId: input.workspaceId,
+    initialUrl: input.initialUrl,
+    partition: input.partition,
+  });
+  return webview;
+}
 
 function rememberResolvedBrowserWebviewSize(browserId: string, webview: HTMLElement): void {
   const bounds = webview.getBoundingClientRect();
   rememberBrowserWebviewSize({ browserId, width: bounds.width, height: bounds.height });
 }
 
-/** Narrow pane: opens the folded steps panel over the page. */
+/**
+ * Opens and closes the "Agentic browser" steps column at every pane width (spec 38 §4.5). The page
+ * surface re-places itself through the clip's ResizeObserver; the webview is never reloaded.
+ */
 function BrowserStepsToggle({
   steps,
   style,
@@ -623,28 +826,27 @@ function BrowserStepsToggle({
   style: (state: { hovered?: boolean; pressed?: boolean }) => StyleProp<ViewStyle>;
 }) {
   const { t } = useTranslation();
-  if (!steps.compact) return null;
   return (
     <ToolbarButton
       label={
-        steps.overlayOpen
+        steps.open
           ? t("workspace.browser.controls.hideSteps")
           : t("workspace.browser.controls.showSteps")
       }
-      active={steps.overlayOpen}
-      onPress={steps.toggleOverlay}
+      active={steps.open}
+      onPress={steps.toggle}
       style={style}
     >
-      <ThemedListChecks
+      <ThemedPanelLeft
         size={16}
-        uniProps={steps.overlayOpen ? stepsToggleActiveMapping : iconForegroundMutedMapping}
+        uniProps={steps.open ? iconForegroundMapping : iconForegroundMutedMapping}
       />
     </ToolbarButton>
   );
 }
 
-const stepsToggleActiveMapping = (theme: { colors: { accent: string } }) => ({
-  color: theme.colors.accent,
+const iconForegroundMapping = (theme: { colors: { foreground: string } }) => ({
+  color: theme.colors.foreground,
 });
 
 // eslint-disable-next-line complexity
@@ -669,6 +871,9 @@ export function BrowserPane({
   const updateBrowser = useBrowserStore((state) => state.updateBrowser);
   const isAgentDriving = useAgentDriving(browserId);
   const steps = useBrowserStepsLayout();
+  const setBrowserRoutingMode = useBrowserStore((state) => state.setBrowserRoutingMode);
+  const proxyState = useHostBrowserProxy({ serverId, routingMode: browser?.routingMode });
+  const activePartition = proxyState.kind === "ready" ? proxyState.partition : null;
   const isPresented = useRetainedPanelActive();
   const isPresentedRef = useRef(isPresented);
   isPresentedRef.current = isPresented;
@@ -808,26 +1013,32 @@ export function BrowserPane({
 
     const host = webviewHostRef.current;
     const clip = webviewClipRef.current;
+
+    if (!activePartition) {
+      host?.replaceChildren();
+      removeResidentBrowserWebview(browserId);
+      webviewRef.current = null;
+      return;
+    }
+
     if (!host || !clip) {
       return;
     }
 
     host.replaceChildren();
 
+    const currentUrl = browserRef.current?.url ?? initialUrlRef.current;
     const initialUnsafeNavigationMessage = getUnsafeNavigationMessage(
-      initialUrlRef.current,
+      currentUrl,
       browserErrorLabelsRef.current,
     );
-    const residentWebview = takeResidentBrowserWebview(browserId) as ElectronWebview | null;
-    const webview = residentWebview ?? (document.createElement("webview") as ElectronWebview);
+    const webview = acquirePartitionedWebview({
+      browserId,
+      workspaceId,
+      partition: activePartition,
+      initialUrl: initialUnsafeNavigationMessage ? "about:blank" : currentUrl,
+    });
     webviewRef.current = webview;
-    if (!residentWebview) {
-      prepareBrowserWebview(webview, {
-        browserId,
-        workspaceId,
-        initialUrl: initialUnsafeNavigationMessage ? "about:blank" : initialUrlRef.current,
-      });
-    }
     // The webview never moves into the pane: its resident surface is placed over `host`.
     releaseResidentBrowserWebview(browserId, webview);
     if (isPresentedRef.current) {
@@ -1011,7 +1222,7 @@ export function BrowserPane({
       domReadyRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [browserId, onFocusPane]);
+  }, [activePartition, browserId, onFocusPane, workspaceId]);
 
   // Present or park as the pane shows or hides (inactive tab, closed inspector, other workspace).
   useEffect(() => {
@@ -1671,14 +1882,6 @@ export function BrowserPane({
     ],
     [selectorMode],
   );
-  const stepsToggleButtonStyle = useCallback(
-    ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
-      styles.iconButton,
-      steps.overlayOpen && styles.selectorActiveButton,
-      (hovered || pressed) && styles.iconButtonHovered,
-    ],
-    [steps.overlayOpen],
-  );
   const screenshotIconButtonStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
       styles.iconButton,
@@ -1720,6 +1923,18 @@ export function BrowserPane({
     [isResponsiveDevice],
   );
 
+  const handleToggleRoutingMode = useCallback(() => {
+    if (!proxyState.isRemoteHost) {
+      return;
+    }
+    const nextMode = proxyState.effectiveRoutingMode === "host" ? "local" : "host";
+    setBrowserRoutingMode(browserId, nextMode);
+  }, [browserId, proxyState.effectiveRoutingMode, proxyState.isRemoteHost, setBrowserRoutingMode]);
+
+  const handleBrowseLocally = useCallback(() => {
+    setBrowserRoutingMode(browserId, "local");
+  }, [browserId, setBrowserRoutingMode]);
+
   const setWebviewHostNode = useCallback((node: HTMLDivElement | null) => {
     webviewHostRef.current = node;
   }, []);
@@ -1746,7 +1961,7 @@ export function BrowserPane({
         <View style={styles.rightCol}>
           <View style={styles.chromeRow}>
             <View style={styles.chromeLeft}>
-              <BrowserStepsToggle steps={steps} style={stepsToggleButtonStyle} />
+              <BrowserStepsToggle steps={steps} style={baseIconButtonStyle} />
               <ToolbarButton
                 label={t("workspace.browser.controls.back")}
                 disabled={!browser?.canGoBack}
@@ -1775,6 +1990,15 @@ export function BrowserPane({
                 <RotateCw size={16} color={theme.colors.foregroundMuted} />
               </ToolbarButton>
             </View>
+            {proxyState.isRemoteHost &&
+            (proxyState.kind !== "ready" || proxyState.hostRoutingAvailable) ? (
+              <BrowserRoutingButton
+                serverId={serverId}
+                state={proxyState}
+                style={baseIconButtonStyle}
+                onToggle={handleToggleRoutingMode}
+              />
+            ) : null}
             <View style={styles.urlBarWrap}>
               <TextInput
                 accessibilityLabel={t("workspace.browser.controls.browserUrl")}
@@ -1849,16 +2073,29 @@ export function BrowserPane({
               </Text>
             </View>
           ) : null}
+          {proxyState.kind === "ready" &&
+          proxyState.isRemoteHost &&
+          proxyState.effectiveRoutingMode === "local" ? (
+            <View style={styles.errorRow} testID="browser-loads-locally">
+              <Text numberOfLines={1} style={styles.loadsLocallyText}>
+                {t("workspace.browser.proxy.loadsLocally", { hostName: proxyState.hostLabel })}
+              </Text>
+            </View>
+          ) : null}
           <View
             ref={setWebviewClipNode}
             style={webviewWrapStyle}
             testID={`browser-webview-clip-${browserId}`}
           >
-            {createElement("div", {
-              ref: setWebviewHostNode,
-              style: webviewHostStyle,
-            })}
-            {isPresented ? (
+            {proxyState.kind === "ready" ? (
+              createElement("div", {
+                ref: setWebviewHostNode,
+                style: webviewHostStyle,
+              })
+            ) : (
+              <BrowserProxyStatusPanel state={proxyState} onBrowseLocally={handleBrowseLocally} />
+            )}
+            {isPresented && proxyState.kind === "ready" ? (
               <OverlayPlaneLayer style={styles.pageOverlay}>
                 {isAgentDriving ? (
                   <View style={styles.drivingBadge} pointerEvents="none">
@@ -2099,6 +2336,10 @@ const styles = StyleSheet.create((theme) => ({
   metaError: {
     fontSize: theme.fontSize.xs,
   },
+  loadsLocallyText: {
+    fontSize: theme.fontSize.xs,
+    color: theme.colors.foregroundMuted,
+  },
   webviewWrap: {
     flex: 1,
     minHeight: 0,
@@ -2197,5 +2438,66 @@ const styles = StyleSheet.create((theme) => ({
   },
   unavailableSubtitle: {
     fontSize: 12,
+  },
+  routingIconFrame: {
+    position: "relative",
+    width: 18,
+    height: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  routingDotHalo: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: STATUS_INDICATOR_FILLED_DOT_SIZE + 3,
+    height: STATUS_INDICATOR_FILLED_DOT_SIZE + 3,
+    borderRadius: theme.borderRadius.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  routingDotHaloRest: {
+    backgroundColor: theme.colors.surface0,
+  },
+  routingDotHaloHovered: {
+    backgroundColor: theme.colors.surface2,
+  },
+  routingDot: {
+    width: STATUS_INDICATOR_FILLED_DOT_SIZE,
+    height: STATUS_INDICATOR_FILLED_DOT_SIZE,
+    borderRadius: theme.borderRadius.full,
+  },
+  routingDotReady: {
+    backgroundColor: theme.colors.palette.green[500],
+  },
+  routingDotPending: {
+    backgroundColor: theme.colors.palette.amber[500],
+  },
+  routingDotError: {
+    backgroundColor: theme.colors.palette.red[500],
+  },
+  proxyStatusContainer: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: theme.spacing[6],
+    backgroundColor: theme.colors.surface0,
+  },
+  proxyConnectingCard: {
+    alignItems: "center",
+    gap: theme.spacing[3],
+  },
+  proxyConnectingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  proxyConnectingText: {
+    fontSize: theme.fontSize.base,
+    color: theme.colors.foregroundMuted,
+  },
+  proxyAlertFrame: {
+    width: "100%",
+    maxWidth: 420,
   },
 }));

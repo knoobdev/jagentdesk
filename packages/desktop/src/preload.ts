@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { BrowserKeyboardPolicy } from "./features/browser-keyboard/index.js";
+import type {
+  BrowserProxyStatusSnapshot,
+  BrowserProxyTarget,
+} from "./features/browser-proxy/index.js";
 
 // This preload runs in Electron's sandbox and is tsc-compiled (not bundled), so it MUST
 // NOT emit any runtime module load other than "electron" — a require() of a local or
@@ -79,6 +83,11 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
     ssoLoopback: (input: { authUrl: string; state: string; timeoutMs: number }) =>
       ipcRenderer.invoke("jagentdesk:argocd:sso-loopback", input),
   },
+  // SigNoz "Sign in with browser" (spec 43.1): a throwaway-partition window on the login page.
+  signoz: {
+    browserSignIn: (input: { url: string; timeoutMs?: number }) =>
+      ipcRenderer.invoke("jagentdesk:signoz:browser-sign-in", input),
+  },
   dialog: {
     ask: (message: string, options?: Record<string, unknown>) =>
       ipcRenderer.invoke("jagentdesk:dialog:ask", message, options),
@@ -131,8 +140,28 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
       ipcRenderer.invoke("jagentdesk:browser:resolve-favicon", browserId, url),
     openDevTools: (browserId: string) =>
       ipcRenderer.invoke("jagentdesk:browser:open-devtools", browserId),
-    clearProfile: (legacyBrowserIds: string[]) =>
-      ipcRenderer.invoke("jagentdesk:browser:clear-profile", legacyBrowserIds),
+    clearProfile: (legacyBrowserIds: string[], hostServerIds?: string[]) =>
+      ipcRenderer.invoke("jagentdesk:browser:clear-profile", legacyBrowserIds, hostServerIds),
+    ensureHostProxy: (input: {
+      serverId: string;
+      target: BrowserProxyTarget;
+      forceReconnect?: boolean;
+    }) =>
+      ipcRenderer.invoke(
+        "jagentdesk:browser-proxy:ensure-host",
+        input,
+      ) as Promise<BrowserProxyStatusSnapshot>,
+    updateHostProxyTarget: (input: { serverId: string; target: BrowserProxyTarget }) =>
+      ipcRenderer.invoke("jagentdesk:browser-proxy:update-target", input),
+    getHostProxyStatus: (serverId: string) =>
+      ipcRenderer.invoke(
+        "jagentdesk:browser-proxy:get-status",
+        serverId,
+      ) as Promise<BrowserProxyStatusSnapshot | null>,
+    releaseHostProxy: (serverId: string) =>
+      ipcRenderer.invoke("jagentdesk:browser-proxy:release-host", serverId),
+    deliverProxyTicket: (input: { requestId: string; ticket?: string; error?: string }) =>
+      ipcRenderer.invoke("jagentdesk:browser-proxy:deliver-ticket", input),
     executeAutomationCommand: (request: Record<string, unknown>) =>
       ipcRenderer.invoke("jagentdesk:browser:execute-automation-command", request),
     captureElement: (
