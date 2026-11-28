@@ -345,6 +345,42 @@ describe("MockLoadTestAgentClient", () => {
     });
   });
 
+  test("a background wake chain answers each task in its own turn and ends with no work", async () => {
+    vi.useFakeTimers();
+    const client = new MockLoadTestAgentClient();
+    const session = await client.createSession({
+      provider: "mock",
+      cwd: process.cwd(),
+      model: "ten-second-stream",
+    });
+    const events: AgentStreamEvent[] = [];
+    const unsubscribe = session.subscribe((event) => events.push(event));
+
+    const { turnId } = await session.startTurn(
+      "Emit synthetic background wake after 1000ms reply after 500ms chain 3 tasks 2",
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(3 * 1500);
+    unsubscribe();
+
+    const turns = events.flatMap((event) =>
+      event.type === "turn_started" || event.type === "turn_completed"
+        ? [`${event.type}:${event.turnId === turnId ? "sent" : "wake"}`]
+        : [],
+    );
+    expect(turns).toEqual([
+      "turn_started:sent",
+      "turn_completed:sent",
+      ...Array.from({ length: 3 }, () => ["turn_started:wake", "turn_completed:wake"]).flat(),
+    ]);
+    const workLists = events.flatMap((event) =>
+      event.type === "background_work" ? [event.items?.length ?? 0] : [],
+    );
+    expect(workLists[0]).toBe(2);
+    expect(workLists.at(-1)).toBe(0);
+    expect(workLists.slice(1, -1).every((count) => count > 0)).toBe(true);
+  });
+
   test("emits turn_started before the submitted user message", async () => {
     vi.useFakeTimers();
     const client = new MockLoadTestAgentClient();
