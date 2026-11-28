@@ -940,18 +940,28 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       await Promise.all(requested.map((agentId) => cacheLoads.get(agentId)));
       if (isReconcileSuperseded(generation)) return;
     }
+    const tookFreshnessCheck = freshnessCheckOwed;
     membershipNeedsRetry = false;
     freshnessCheckOwed = false;
     const cursors = canCheck ? collectFreshnessCursors(requested) : undefined;
     const checked = Object.keys(cursors ?? {});
     askDaemonAboutFreshness(checked);
     notifyListeners();
+    // A pass that a newer membership change supersedes drops its answer. It took over the owed
+    // freshness checks, so it hands them back: otherwise the next pass finds the membership
+    // settled, the chats wait on a check nobody answers, and a held running footer never clears.
+    const handBackFreshnessCheck = () => {
+      if (tookFreshnessCheck || checked.length > 0) freshnessCheckOwed = true;
+    };
     let timelines: Record<string, TimelineFreshness> | undefined;
     try {
       const answer = await ports.setSubscription(requested, cursors);
       timelines = answer?.timelines;
     } catch (error) {
-      if (isReconcileSuperseded(generation)) return;
+      if (isReconcileSuperseded(generation)) {
+        handBackFreshnessCheck();
+        return;
+      }
       for (const agentId of checked) endFreshnessCheck(agentId);
       membershipNeedsRetry = true;
       setVisibilityCatchUpError(requested, error);
@@ -976,6 +986,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     if (disposed || !connected || deliveryMode !== "selective") return;
     acknowledged = requested;
     if (generation !== membershipGeneration) {
+      handBackFreshnessCheck();
       await reconcileLatestMembership();
       return;
     }
@@ -1055,6 +1066,9 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         visibilityCatchUpErrors.delete(agentId);
         manualRetries.delete(agentId);
         if (canStartFreshnessCheck()) startFreshnessCheck(agentId);
+        // A chat shown again owes a pass even when the daemon still counts it as subscribed (its
+        // removal failed or was superseded); a pass skipped as "settled" never answers its check.
+        freshnessCheckOwed = true;
         ensureCacheLoaded(agentId);
       }
     }

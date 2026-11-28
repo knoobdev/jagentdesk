@@ -31,6 +31,7 @@ import type {
   ToolCallDetail,
   ToolCallTimelineItem,
 } from "../agent-sdk-types.js";
+import type { AgentBackgroundWorkInput } from "../background-work/index.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
 import { getAgentProviderDefinition } from "@jagentdesk/protocol/provider-manifest";
 
@@ -278,27 +279,36 @@ function requestedTurnFailure(prompt: AgentPromptInput): string | null {
 }
 
 interface BackgroundWakeRequest {
-  /** How long the background task runs before it fails and wakes the agent. */
+  /** How long each background task runs before it ends and wakes the agent. */
   wakeDelayMs: number;
-  /** How long the agent's autonomous reply to the failure takes. */
+  /** How long the agent's autonomous reply to each wake takes. */
   replyMs: number;
+  /** How many wakes, each an autonomous turn, follow the turn that started the work. */
+  chain: number;
+  /** How many background tasks the turn starts; each wake ends one, the first one failed. */
+  tasks: number;
 }
 
 /**
- * A requested background wake, or null. The turn starts a background task and ends; the task then
- * fails and the agent answers in an autonomous turn, the way Claude reacts to a background task
- * notification.
+ * A requested background wake, or null. The turn starts background tasks and ends; each task then
+ * ends and the agent answers in an autonomous turn, the way Claude reacts to background task
+ * notifications. A chain keeps one task running between wakes until the last wake.
  */
 function parseBackgroundWake(prompt: AgentPromptInput): BackgroundWakeRequest | null {
+  const text = promptToText(prompt);
   const match =
     /emit\s+(?:a\s+)?synthetic\s+background\s+wake(?:\s+after\s+(\d+)\s*ms)?(?:\s+reply\s+after\s+(\d+)\s*ms)?/i.exec(
-      promptToText(prompt),
+      text,
     );
   if (!match) return null;
   const limit = 10 * 60 * 1000;
+  const chain = /\bchain\s+(\d+)\b/i.exec(text)?.[1];
+  const tasks = /\btasks\s+(\d+)\b/i.exec(text)?.[1];
   return {
     wakeDelayMs: Math.min(Number(match[1] ?? 3_000), limit),
     replyMs: Math.min(Number(match[2] ?? 6_000), limit),
+    chain: Math.min(Math.max(Number(chain ?? 1), 1), 50),
+    tasks: Math.min(Math.max(Number(tasks ?? 1), 1), 10),
   };
 }
 
@@ -1327,47 +1337,67 @@ export class MockLoadTestAgentSession implements AgentSession {
   }
 
   private scheduleBackgroundWakeTurn(turn: ActiveTurn, request: BackgroundWakeRequest): void {
-    const workId = `${turn.turnId}:background-task`;
     turn.timer = setTimeout(() => {
       if (this.activeTurn !== turn) return;
       this.clearTurnTimer(turn);
       this.emitTurnStarted(turn);
-      this.emit({
-        type: "background_work",
-        provider: this.provider,
-        items: [
-          {
-            id: workId,
-            kind: "shell",
-            description: "Synthetic background task",
-            command: "sleep 30",
-          },
-        ],
-      });
-      const text = "Started a background task. I will report back when it ends.";
+      const items = Array.from({ length: request.tasks }, (_, index) =>
+        this.backgroundWakeTask(`${turn.turnId}:background-task-${index + 1}`),
+      );
+      this.emit({ type: "background_work", provider: this.provider, items });
+      const text = "Started background work. I will report back when it ends.";
       this.emitTimeline(turn.turnId, {
         type: "assistant_message",
         text,
         messageId: turn.assistantMessageId,
       });
       this.finishTurnWithText(turn, text);
-      const wake = setTimeout(
-        () => this.emitBackgroundWakeTurn(workId, request.replyMs),
-        request.wakeDelayMs,
-      );
-      wake.unref?.();
+      this.scheduleBackgroundWake(request, items, 1);
     }, 0);
     turn.timer.unref?.();
   }
 
-  /** The background task fails and the agent answers it in a turn nobody sent. */
-  private emitBackgroundWakeTurn(workId: string, replyMs: number): void {
-    this.emit({
-      type: "background_work_ended",
-      provider: this.provider,
-      end: { id: workId, status: "failed", exitCode: 1 },
-    });
-    this.emit({ type: "background_work", provider: this.provider, items: [] });
+  private backgroundWakeTask(id: string): AgentBackgroundWorkInput {
+    return { id, kind: "shell", description: "Synthetic background task", command: "sleep 30" };
+  }
+
+  private scheduleBackgroundWake(
+    request: BackgroundWakeRequest,
+    items: AgentBackgroundWorkInput[],
+    wake: number,
+  ): void {
+    const timer = setTimeout(
+      () => this.emitBackgroundWakeTurn(request, items, wake),
+      request.wakeDelayMs,
+    );
+    timer.unref?.();
+  }
+
+  /** One background task ends and the agent answers it in a turn nobody sent. */
+  private emitBackgroundWakeTurn(
+    request: BackgroundWakeRequest,
+    items: AgentBackgroundWorkInput[],
+    wake: number,
+  ): void {
+    const [ended, ...rest] = items;
+    const last = wake >= request.chain;
+    // The chain keeps work running between wakes; the last wake leaves none.
+    const running =
+      !last && rest.length === 0
+        ? [this.backgroundWakeTask(`${randomUUID()}:background-task`)]
+        : rest;
+    if (ended) {
+      this.emit({
+        type: "background_work_ended",
+        provider: this.provider,
+        end: {
+          id: ended.id,
+          status: wake === 1 ? "failed" : "finished",
+          exitCode: wake === 1 ? 1 : 0,
+        },
+      });
+    }
+    this.emit({ type: "background_work", provider: this.provider, items: last ? [] : running });
     if (this.activeTurn) return;
     const turnId = randomUUID();
     this.emit({ type: "turn_started", provider: this.provider, turnId });
@@ -1375,11 +1405,12 @@ export class MockLoadTestAgentSession implements AgentSession {
     const reply = setTimeout(() => {
       this.emitTimeline(turnId, {
         type: "assistant_message",
-        text: "The background task failed with exit code 1.",
+        text: `Wake ${wake}: ${wake === 1 ? "the background task failed with exit code 1" : "a background task finished"}.`,
         messageId: randomUUID(),
       });
       this.emit({ type: "turn_completed", provider: this.provider, turnId });
-    }, replyMs);
+      if (!last) this.scheduleBackgroundWake(request, running, wake + 1);
+    }, request.replyMs);
     reply.unref?.();
   }
 
