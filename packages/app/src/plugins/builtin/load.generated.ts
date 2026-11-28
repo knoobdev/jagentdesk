@@ -15,8 +15,9 @@ import { register as register12 } from "../../../../../plugins/spec-mode/client/
 import { register as register13 } from "../../../../../plugins/autorun/client/index";
 import { register as register14 } from "../../../../../plugins/memory/client/index";
 import { register as register15 } from "../../../../../plugins/insights/client/index";
-import { register as register16 } from "../../../../../plugins/session-share/client/index";
-import { register as register17 } from "../../../../../plugins/browser-tools/client/index";
+import { register as register16 } from "../../../../../plugins/worktrees/client/index";
+import { register as register17 } from "../../../../../plugins/session-share/client/index";
+import { register as register18 } from "../../../../../plugins/browser-tools/client/index";
 import type { BuiltinClientRegistry } from "./host";
 export function loadBuiltins(registry: BuiltinClientRegistry) {
   register0(registry.forPlugin("docker"));
@@ -35,6 +36,7 @@ export function loadBuiltins(registry: BuiltinClientRegistry) {
   register13(registry.forPlugin("autorun"));
   register14(registry.forPlugin("memory"));
   register15(registry.forPlugin("insights"));
-  register16(registry.forPlugin("session-share"));
-  register17(registry.forPlugin("browser-tools"));
+  register16(registry.forPlugin("worktrees"));
+  register17(registry.forPlugin("session-share"));
+  register18(registry.forPlugin("browser-tools"));
 }

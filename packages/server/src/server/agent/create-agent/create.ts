@@ -1,6 +1,7 @@
 import { type Logger } from "pino";
 import { type TerminalManager } from "../../../terminal/terminal-manager.js";
 import { type CreateJAgentDeskWorktreeInput } from "../../jagentdesk-worktree-service.js";
+import { type WorkspaceCreator } from "../../workspace-registry.js";
 import { expandUserPath, resolvePathFromBase } from "../../path-utils.js";
 import { toWorktreeRequestError } from "../../worktree-errors.js";
 import {
@@ -417,6 +418,8 @@ async function resolveMcpCreateAgent(
       worktree: input.worktree,
       initialPrompt: input.initialPrompt ?? "",
       workspaceIntent,
+      // The calling agent asked for this worktree (ADR-0067 "Created by").
+      createdBy: parentAgent ? { kind: "agent", agentId: parentAgent.id } : undefined,
     });
   if (createdWorktree) input.onWorktreeCreated?.(createdWorktree);
 
@@ -660,6 +663,7 @@ async function resolveMcpCwd(params: {
   initialPrompt: string;
   workspaceIntent: McpWorkspaceIntent;
   worktree: CreateAgentFromMcpInput["worktree"];
+  createdBy?: WorkspaceCreator;
 }): Promise<{
   resolvedCwd: string;
   setupContinuation?: AgentWorktreeSetupContinuation;
@@ -690,6 +694,7 @@ async function resolveMcpCwd(params: {
     input: {
       cwd: params.cwd,
       ...params.workspaceIntent,
+      ...(params.createdBy ? { createdBy: params.createdBy } : {}),
       worktreeSlug: worktree.worktreeName,
       branchName: worktree.branchName,
       refName: worktree.refName,

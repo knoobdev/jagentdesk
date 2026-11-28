@@ -1,0 +1,13 @@
+{
+  "kind": "builtin",
+  "id": "worktrees",
+  "name": "Worktrees",
+  "description": "See the worktrees agents created, which are in use, and how much disk they take.",
+  "defaultEnabled": true,
+  "requires": [],
+  "builtinOrder": 17.5,
+  "builtinEntrypoints": {
+    "server": "server/index.ts",
+    "client": "client/index.tsx"
+  }
+}

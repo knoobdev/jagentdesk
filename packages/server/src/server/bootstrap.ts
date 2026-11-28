@@ -231,6 +231,7 @@ import { DatabaseRegistry } from "./database/database-registry.js";
 import { ScheduleService } from "./schedule/service.js";
 import { sendPromptToAgent } from "./agent/agent-prompt.js";
 import { createBuiltinProjectAccess } from "./plugins/builtin/project-access.js";
+import { createBuiltinWorktreeAccess } from "./plugins/builtin/worktree-access.js";
 import { TunnelManager } from "./tunnels/tunnel-manager.js";
 import { DaemonConfigStore, type MutableDaemonConfig } from "./daemon-config-store.js";
 import { PluginService } from "./plugins/index.js";
@@ -1745,10 +1746,14 @@ export async function createJAgentDeskDaemon(
   const createScheduleJAgentDeskWorktreeExternal = async (input: {
     cwd: string;
     firstAgentContext: FirstAgentContext;
+    scheduleId?: string;
   }) => {
     const result = await createJAgentDeskWorktreeForTools({
       cwd: input.cwd,
       firstAgentContext: input.firstAgentContext,
+      ...(input.scheduleId
+        ? { createdBy: { kind: "schedule" as const, scheduleId: input.scheduleId } }
+        : {}),
     });
     await emitWorkspaceUpdatesExternal([result.workspace.workspaceId]);
     return result;
@@ -1885,6 +1890,37 @@ export async function createJAgentDeskDaemon(
         (await agentStorage.get(agentId))?.workspaceId,
       cwdOf: async (agentId) =>
         agentManager.getAgent(agentId)?.cwd ?? (await agentStorage.get(agentId))?.cwd,
+    }),
+    worktrees: createBuiltinWorktreeAccess({
+      projectRegistry,
+      workspaceRegistry,
+      archiveWorkspace: async (workspaceId, requestId) => {
+        const result = await archiveWorkspaceByIdExternal(workspaceId, requestId);
+        return { archivedAgentIds: result.archivedAgentIds };
+      },
+      focusedAgentIds: () =>
+        (wsServer?.listTrustedSessions() ?? []).flatMap((session) => {
+          const activity = session.getClientActivity();
+          return activity?.appVisible && activity.focusedAgentId ? [activity.focusedAgentId] : [];
+        }),
+      // Bot storage loads after the built-ins start; names resolve on request.
+      botName: (botId) => {
+        try {
+          return botStorage.bot(botId).name;
+        } catch {
+          return null;
+        }
+      },
+      scheduleName: async (scheduleId) => {
+        try {
+          return (await scheduleService.inspect(scheduleId)).name ?? null;
+        } catch {
+          return null;
+        }
+      },
+      jagentdeskHome: config.jagentdeskHome,
+      worktreesRoot: config.worktreesRoot,
+      invalidateWorktrees: () => workspaceGitService.invalidateWorktrees(),
     }),
   });
   pluginRuntime.builtinDaemon = builtinDaemon;

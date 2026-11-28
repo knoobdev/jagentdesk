@@ -46,7 +46,20 @@ const UntrustedWorkspaceSourceSchema = z.object({
   headRepository: z.string(),
 });
 
+// Who asked for a JAgentDesk worktree (ADR-0067 "Created by"). Absent on directory and
+// checkout workspaces, on worktrees the user created from the app, and on records written
+// before v0.12.4; the worktrees page then falls back to the workspace's first agent.
+const WorkspaceCreatorSchema = z.object({
+  kind: z.enum(["agent", "bot", "schedule"]),
+  agentId: z.string().optional(),
+  botId: z.string().optional(),
+  scheduleId: z.string().optional(),
+});
+
+export type WorkspaceCreator = z.infer<typeof WorkspaceCreatorSchema>;
+
 const PersistedWorkspaceRecordSchema = z.object({
+  createdBy: WorkspaceCreatorSchema.optional(),
   untrustedSource: UntrustedWorkspaceSourceSchema.optional(),
   parentWorkspaceId: z.string().optional(),
   workspaceId: z.string(),
@@ -794,6 +807,7 @@ export function resolveProjectDisplayName(record: PersistedProjectRecord): strin
 }
 
 export function createPersistedWorkspaceRecord(input: {
+  createdBy?: WorkspaceCreator;
   parentWorkspaceId?: string;
   workspaceId: string;
   projectId: string;

@@ -304,6 +304,8 @@ type ScheduleAgentManager = Pick<
 interface ScheduleWorkspaceCreateInput {
   cwd: string;
   firstAgentContext: FirstAgentContext;
+  /** Recorded as the worktree's creator (ADR-0067). */
+  scheduleId?: string;
 }
 
 export interface ScheduleServiceOptions {
@@ -1241,7 +1243,7 @@ export class ScheduleService {
     let workspace: PersistedWorkspaceRecord | null = null;
     let agentId: string | null = null;
     try {
-      workspace = await this.createScheduleRunWorkspace(config, schedule.prompt);
+      workspace = await this.createScheduleRunWorkspace(config, schedule.prompt, schedule.id);
       await this.recordRunWorkspace({
         scheduleId: schedule.id,
         runId,
@@ -1326,6 +1328,7 @@ export class ScheduleService {
   private async createScheduleRunWorkspace(
     config: Extract<ScheduleTarget, { type: "new-agent" }>["config"],
     prompt: string,
+    scheduleId: string,
   ): Promise<PersistedWorkspaceRecord> {
     const firstAgentContext = { prompt };
     switch (config.isolation ?? "local") {
@@ -1333,7 +1336,11 @@ export class ScheduleService {
         return this.createDirectoryWorkspace({ cwd: config.cwd, firstAgentContext });
       case "worktree":
         return (
-          await this.createJAgentDeskWorktreeWorkspace({ cwd: config.cwd, firstAgentContext })
+          await this.createJAgentDeskWorktreeWorkspace({
+            cwd: config.cwd,
+            firstAgentContext,
+            scheduleId,
+          })
         ).workspace;
     }
   }

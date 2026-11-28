@@ -219,6 +219,7 @@ import {
   type PersistedWorkspaceRecord,
   type ProjectMutation,
   type ProjectRegistry,
+  type WorkspaceCreator,
   type WorkspaceMutation,
   type WorkspaceRegistry,
 } from "./workspace-registry.js";
@@ -852,6 +853,13 @@ function parseClientCapabilities(
     }
   }
   return new Set(result);
+}
+
+/** A worktree an agent asked for records that agent as its creator (ADR-0067). */
+function worktreeCreatorIntent(callerAgentId: string | undefined): {
+  createdBy?: WorkspaceCreator;
+} {
+  return callerAgentId ? { createdBy: { kind: "agent", agentId: callerAgentId } } : {};
 }
 
 export function isSessionRpcAllowed(scopes: readonly string[], rpcName: string): boolean {
@@ -5551,6 +5559,7 @@ export class Session {
         target: worktree,
         firstAgentContext,
         ...(await this.workspaceBackgroundIntent(msg.background, msg.callerAgentId)),
+        ...worktreeCreatorIntent(msg.callerAgentId),
       });
       createdWorktreeForCleanup = createdWorktree;
       const resolvedIntent = await this.resolveSessionCreateAgentIntent({
@@ -7998,6 +8007,7 @@ export class Session {
         title: request.title,
         metadata: request.metadata,
         ...(await this.workspaceBackgroundIntent(request.background, request.callerAgentId)),
+        ...worktreeCreatorIntent(request.callerAgentId),
       },
       source.baseBranch
         ? { resolveDefaultBranch: async () => source.baseBranch as string }
@@ -10185,7 +10195,8 @@ export class Session {
       return (
         event !== "agent.background_work.update" &&
         event !== "plugin.notification" &&
-        event !== "notifications.feed.changed"
+        event !== "notifications.feed.changed" &&
+        event !== "worktrees.changed"
       );
     return [...this.eventSubscriptions.values()].some(
       ({ owner, events }) =>

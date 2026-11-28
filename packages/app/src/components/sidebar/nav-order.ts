@@ -9,6 +9,8 @@ const APP_NAV_ORDER: readonly string[] = [
   "skills",
   "memory",
   "marketplace",
+  // First in Tools (spec 38 §4.2).
+  "worktrees",
   "docker",
   "simulators",
   "workbench",
