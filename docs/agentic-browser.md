@@ -112,6 +112,35 @@ databases are deleted (`packages/desktop/src/features/browser-profile-cleanup.ts
 stay and get one log line. The shared `jagentdesk-browser` partition and every other partition never
 match.
 
+## Tabs of a workspace on another host (ADR-0065)
+
+A tab of a workspace whose host is not local uses that host's partition,
+`persist:jagentdesk-browser-host-<sha256(serverId)[:16]>`, so logins stay per host. "Clear browser data"
+clears the shared partition and every host partition, including ones only left on disk.
+
+- **Same identity.** Main installs the agentic-browser hooks (session identity, navigation Client
+  Hints, permission policy, profile extensions) on a host partition before any webview may attach to
+  it (`prepareHostBrowserSession` in `packages/desktop/src/main.ts`). Profile, stealth and IP-location
+  changes reach every partition. A proxied partition keeps WebRTC on proxied UDP whatever the profile
+  says.
+- **Routing.** Loopback destinations (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) go to the
+  host's daemon; everything else goes to the active profile's proxy, or direct. A PAC script cannot
+  do this: Chromium applies its implicit loopback bypass to PAC results, with or without
+  `<-loopback>`. So the partition sends everything to a local SOCKS5 listener and the listener
+  splits per destination (`packages/desktop/src/features/browser-proxy/internal/proxy-manager.ts`,
+  `upstream-connect.ts`). The listener authenticates to the profile proxy itself, so the app's
+  `login` handler never sees those requests. It is half-open: a client half-close must not cut the
+  reply.
+- **Tunnel.** The renderer mints a single-use ticket over the host's session (`workspace.write`);
+  main opens a second WebSocket that starts with `tunnel_hello`. A relay or paired socket first gets
+  the device-pairing `challenge`, which the tunnel skips. The daemon dials only its own loopback.
+- **Hosts without the tunnel** (older daemon, routed connection, tailnet connection) open the tab on
+  this computer's network with the strip "This page loads from this computer, not from {{host}}".
+  Tailnet is listed because the desktop's tsnet proxy address does not take a per-host target.
+- **Testing on one machine.** Add the second daemon as `[::ffff:127.0.0.1]:<port>`: the app treats
+  it as remote while it stays bound to loopback. Prove a page came through the tunnel by the owner
+  process of the server-side connection (`lsof`), since both hosts share 127.0.0.1.
+
 ## Identity
 
 A tab presents either the active fingerprint profile or, when none is chosen, a plain Chrome
