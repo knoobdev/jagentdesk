@@ -5,6 +5,7 @@ import {
   isCleanupCandidate,
   knownStatuses,
   matchesFilter,
+  middleEllipsis,
   shortenPath,
   sortWorktrees,
   totalBytes,
@@ -42,6 +43,13 @@ describe("worktrees model", () => {
     expect(formatBytes(1536)).toBe("1.5 KB");
     expect(formatBytes(312 * 1024 * 1024)).toBe("312 MB");
     expect(formatBytes(8.44 * 1024 ** 3)).toBe("8.4 GB");
+  });
+
+  it("keeps both ends of a long path", () => {
+    expect(middleEllipsis("/private/tmp/a/home/worktrees/0766po0n/wt-running", 24)).toBe(
+      "/private/tmp…/wt-running",
+    );
+    expect(middleEllipsis("short", 24)).toBe("short");
   });
 
   it("shortens home paths to ~", () => {

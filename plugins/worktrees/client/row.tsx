@@ -1,5 +1,5 @@
-import { memo, useCallback, useMemo } from "react";
-import { Pressable, Text, View } from "react-native";
+import { memo, useCallback, useMemo, useState } from "react";
+import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import {
@@ -30,15 +30,22 @@ import {
   type Href,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import { STATUS_TONES, formatBytes, knownStatuses, shortenPath, type ChipTone } from "./model";
+import {
+  STATUS_TONES,
+  formatBytes,
+  knownStatuses,
+  middleEllipsis,
+  shortenPath,
+  type ChipTone,
+} from "./model";
 
 /** Desktop column widths; the worktree column takes the rest. */
 export const WORKTREE_COLUMNS = {
-  branch: 180,
-  createdBy: 170,
-  status: 240,
-  size: 110,
-  lastUsed: 110,
+  branch: 140,
+  createdBy: 150,
+  status: 210,
+  size: 130,
+  lastUsed: 90,
   actions: 32,
 } as const;
 
@@ -84,6 +91,27 @@ function CreatedBy({ serverId, entry }: { serverId: string; entry: WorktreeEntry
         {label}
       </Text>
     </Pressable>
+  );
+}
+
+/** Average width of a 13 px character; the cut leaves a little slack for wide glyphs. */
+const META_CHAR_WIDTH = 7;
+
+/**
+ * One muted line cut in the middle to the width it gets, keeping the end of a path (spec 03 §18
+ * "cắt giữa"). Web ignores `ellipsizeMode="middle"`, so the cut is computed from the layout width.
+ */
+function MiddlePath({ text }: { text: string }) {
+  const [width, setWidth] = useState(0);
+  const onLayout = useCallback(
+    (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width),
+    [],
+  );
+  const max = width > 0 ? Math.max(12, Math.floor(width / META_CHAR_WIDTH)) : text.length;
+  return (
+    <Text style={styles.meta} numberOfLines={1} onLayout={onLayout}>
+      {middleEllipsis(text, max)}
+    </Text>
   );
 }
 
@@ -220,9 +248,7 @@ export const WorktreeRow = memo(function WorktreeRow({
               <SizeCell entry={entry} />
             </View>
           </View>
-          <Text style={styles.meta} numberOfLines={1} ellipsizeMode="middle">
-            {`${branch} · ${path}`}
-          </Text>
+          <MiddlePath text={`${branch} · ${path}`} />
           <View style={styles.compactChips}>{chips}</View>
           <View style={styles.compactMetaLine}>
             <CreatedBy serverId={serverId} entry={entry} />
@@ -243,9 +269,7 @@ export const WorktreeRow = memo(function WorktreeRow({
           <Text style={styles.name} numberOfLines={1}>
             {entry.name}
           </Text>
-          <Text style={styles.meta} numberOfLines={1} ellipsizeMode="middle">
-            {path}
-          </Text>
+          <MiddlePath text={path} />
         </View>
       </View>
       <Text style={[styles.meta, styles.branchColumn]} numberOfLines={1} ellipsizeMode="middle">
@@ -318,7 +342,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     gap: 4,
   },
   sizeColumn: { width: WORKTREE_COLUMNS.size, alignItems: "flex-start" },
-  sizeColumnInner: { gap: 1 },
+  sizeColumnInner: { gap: 1, width: "100%" },
   lastUsedColumn: { width: WORKTREE_COLUMNS.lastUsed },
   menuButton: {
     width: WORKTREE_COLUMNS.actions,

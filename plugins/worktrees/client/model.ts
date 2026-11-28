@@ -106,3 +106,11 @@ export function applyWorktreeSizes(
   });
   return changed ? next : null;
 }
+
+/** Keeps the start and the end of a long string: `~/.jagentdesk/wor…/abc/feature`. */
+export function middleEllipsis(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max - 1) / 2);
+  const tail = Math.floor((max - 1) / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+}

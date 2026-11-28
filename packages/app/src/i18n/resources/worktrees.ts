@@ -36,7 +36,7 @@ const en = {
     schedule: "Schedule",
   },
   detached: "Detached HEAD",
-  dependencies: "{{size}} dependencies and build output",
+  dependencies: "{{size}} deps & build",
   partial: "At least {{size}}",
   never: "Never",
   empty: "No worktrees in this host's projects.",

@@ -337,7 +337,7 @@ describe("worktree sizes", () => {
   it("lists before sizing finishes, then publishes sizes and caches them (A3.18.2)", async () => {
     const first = byName((await fixture.service.list()).worktrees);
     expect(first.idle!.size).toMatchObject({ bytes: null, pending: true });
-    expect(first.missing!.size.bytes).toBeNull();
+    expect(first.missing!.size).toMatchObject({ bytes: null, pending: false });
     await waitFor(() => publishedSizePaths().includes(path.join(fixture.worktreesRoot, "idle")));
     await waitFor(() => publishedSizePaths().length >= 4);
     const second = byName((await fixture.service.list()).worktrees);

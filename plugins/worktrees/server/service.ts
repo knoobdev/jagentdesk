@@ -141,7 +141,7 @@ export class WorktreeService {
       false,
     );
     // Entries are built per call, so the latest sizes can be written into them.
-    for (const entry of worktrees) entry.size = this.sizeOf(entry.path);
+    for (const entry of worktrees) entry.size = this.sizeOfEntry(entry);
     return {
       requestId: "",
       worktrees,
@@ -332,6 +332,13 @@ export class WorktreeService {
     };
   }
 
+  /** A Missing worktree has nothing to measure. */
+  private sizeOfEntry(entry: WorktreeEntry): WorktreeSize {
+    if (entry.statuses.includes("missing"))
+      return { bytes: null, dependencyBytes: null, computedAtMs: null, pending: false };
+    return this.sizeOf(entry.path);
+  }
+
   private sizeOf(path: string): WorktreeSize {
     const cached = this.sizes.get(path);
     const fresh = cached && this.now() - cached.computedAtMs < SIZE_CACHE_TTL_MS;
@@ -375,7 +382,9 @@ export class WorktreeService {
           });
           this.sizes.set(path, { ...size, computedAtMs: this.now() });
         } catch (error) {
-          this.deps.logger.warn({ err: error, path }, "worktrees: measuring size failed");
+          // A worktree removed while it waited in the queue has nothing left to measure.
+          if (existsSync(path))
+            this.deps.logger.warn({ err: error, path }, "worktrees: measuring size failed");
         } finally {
           this.queued.delete(path);
         }
@@ -473,10 +482,13 @@ export class WorktreeService {
         this.deps.logger.warn({ err: error, repoRoot: repo.repoRoot }, "worktrees: list failed");
         continue;
       }
-      for (const worktree of worktrees) {
-        if (worktree.main) continue;
-        entries.push(await this.describe(repo, worktree, workspaces, agents, focused));
-      }
+      // Each worktree's git reads are independent; the daemon's git scheduler bounds the fan-out.
+      const described = await Promise.all(
+        worktrees
+          .filter((worktree) => !worktree.main)
+          .map((worktree) => this.describe(repo, worktree, workspaces, agents, focused)),
+      );
+      entries.push(...described);
     }
     return entries.sort((left, right) => left.path.localeCompare(right.path));
   }
