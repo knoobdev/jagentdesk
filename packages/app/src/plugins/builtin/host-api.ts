@@ -279,3 +279,6 @@ export {
 // worktrees
 export { buildHostWorkspaceRoute } from "@/utils/host-routes";
 export { openDesktopTarget, useDesktopOpenTargets } from "@/workspace/desktop-open-targets";
+
+// signoz cockpit: "Ask agent about this" drafts a composer message without sending it.
+export { draftAgentMessage } from "@/utils/draft-agent-message";
