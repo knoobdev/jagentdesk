@@ -8,6 +8,7 @@ import {
   type BrowserStep,
 } from "@/desktop/browser/automation/activity-store";
 import { useBrowserStealthStore } from "@/desktop/browser/stealth-store";
+import { useBrowserStepsColumnStore } from "@/desktop/browser/steps-column-store";
 import type { Theme } from "@/styles/theme";
 
 const ThemedShield = withUnistyles(Shield);
@@ -67,8 +68,9 @@ function StepRow({ step, isLast }: { step: BrowserStep; isLast: boolean }) {
 }
 
 /**
- * Below this pane width the steps column folds into a toolbar toggle, so the page keeps the
- * width (the inspector opens at 525 px; a 248 px column left the page about 270 px).
+ * Below this pane width the steps column starts closed and opens over the page instead of beside
+ * it, so the page keeps the width (the inspector opens at 525 px; a 248 px column left the page
+ * about 270 px).
  */
 export const BROWSER_STEPS_INLINE_MIN_WIDTH = 760;
 
@@ -76,28 +78,40 @@ export interface BrowserStepsLayout {
   onLayout: (event: LayoutChangeEvent) => void;
   /** The steps column sits left of the page. */
   inline: boolean;
-  /** The pane is narrow: the toolbar shows the steps toggle and compact pills. */
+  /** The pane is narrow: compact pills, and an open column covers the page. */
   compact: boolean;
-  /** The folded steps panel is open over the page. */
+  /** The steps panel is open over the page (narrow pane). */
   overlayOpen: boolean;
-  toggleOverlay: () => void;
+  /** The steps column is showing, inline or over the page. */
+  open: boolean;
+  toggle: () => void;
 }
 
+/**
+ * One toggle at every pane width (spec 38 §4.5). A wide pane follows the per-client choice in
+ * `steps-column-store`; a narrow pane starts closed and its toggle only opens the panel over the
+ * page for that pane, so opening it there does not reopen the column in every wide pane.
+ */
 export function useBrowserStepsLayout(): BrowserStepsLayout {
   const [paneWidth, setPaneWidth] = useState(0);
-  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [narrowOpen, setNarrowOpen] = useState(false);
+  const columnOpen = useBrowserStepsColumnStore((state) => state.open);
+  const setColumnOpen = useBrowserStepsColumnStore((state) => state.setOpen);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     setPaneWidth(Math.round(event.nativeEvent.layout.width));
   }, []);
-  const toggleOverlay = useCallback(() => setOverlayOpen((open) => !open), []);
-  const inline = paneWidth >= BROWSER_STEPS_INLINE_MIN_WIDTH;
-  return {
-    onLayout,
-    inline,
-    compact: paneWidth > 0 && !inline,
-    overlayOpen: !inline && overlayOpen,
-    toggleOverlay,
-  };
+  const wide = paneWidth >= BROWSER_STEPS_INLINE_MIN_WIDTH;
+  const compact = paneWidth > 0 && !wide;
+  const toggle = useCallback(() => {
+    if (wide) {
+      setColumnOpen(!columnOpen);
+    } else {
+      setNarrowOpen((open) => !open);
+    }
+  }, [columnOpen, setColumnOpen, wide]);
+  const inline = wide && columnOpen;
+  const overlayOpen = compact && narrowOpen;
+  return { onLayout, inline, compact, overlayOpen, open: inline || overlayOpen, toggle };
 }
 
 /** Left cockpit panel: the live step timeline of the agent's browser actions. */
@@ -108,7 +122,7 @@ export function BrowserTaskPanel({
 }: {
   browserId: string;
   title: string;
-  /** Folded over the page in a narrow pane instead of a column beside it. */
+  /** Over the page in a narrow pane instead of a column beside it. */
   overlay?: boolean;
 }) {
   const steps = useSteps(browserId);

@@ -14,10 +14,10 @@ import {
   ArrowRight,
   Camera,
   ChevronDown,
-  ListChecks,
   Maximize,
   Monitor,
   MousePointer2,
+  PanelLeft,
   RotateCw,
   Smartphone,
   Tablet,
@@ -607,14 +607,17 @@ function DeviceSizeMenu({
   );
 }
 
-const ThemedListChecks = withUnistyles(ListChecks);
+const ThemedPanelLeft = withUnistyles(PanelLeft);
 
 function rememberResolvedBrowserWebviewSize(browserId: string, webview: HTMLElement): void {
   const bounds = webview.getBoundingClientRect();
   rememberBrowserWebviewSize({ browserId, width: bounds.width, height: bounds.height });
 }
 
-/** Narrow pane: opens the folded steps panel over the page. */
+/**
+ * Opens and closes the "Agentic browser" steps column at every pane width (spec 38 §4.5). The page
+ * surface re-places itself through the clip's ResizeObserver; the webview is never reloaded.
+ */
 function BrowserStepsToggle({
   steps,
   style,
@@ -623,28 +626,27 @@ function BrowserStepsToggle({
   style: (state: { hovered?: boolean; pressed?: boolean }) => StyleProp<ViewStyle>;
 }) {
   const { t } = useTranslation();
-  if (!steps.compact) return null;
   return (
     <ToolbarButton
       label={
-        steps.overlayOpen
+        steps.open
           ? t("workspace.browser.controls.hideSteps")
           : t("workspace.browser.controls.showSteps")
       }
-      active={steps.overlayOpen}
-      onPress={steps.toggleOverlay}
+      active={steps.open}
+      onPress={steps.toggle}
       style={style}
     >
-      <ThemedListChecks
+      <ThemedPanelLeft
         size={16}
-        uniProps={steps.overlayOpen ? stepsToggleActiveMapping : iconForegroundMutedMapping}
+        uniProps={steps.open ? iconForegroundMapping : iconForegroundMutedMapping}
       />
     </ToolbarButton>
   );
 }
 
-const stepsToggleActiveMapping = (theme: { colors: { accent: string } }) => ({
-  color: theme.colors.accent,
+const iconForegroundMapping = (theme: { colors: { foreground: string } }) => ({
+  color: theme.colors.foreground,
 });
 
 // eslint-disable-next-line complexity
@@ -1671,14 +1673,6 @@ export function BrowserPane({
     ],
     [selectorMode],
   );
-  const stepsToggleButtonStyle = useCallback(
-    ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
-      styles.iconButton,
-      steps.overlayOpen && styles.selectorActiveButton,
-      (hovered || pressed) && styles.iconButtonHovered,
-    ],
-    [steps.overlayOpen],
-  );
   const screenshotIconButtonStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
       styles.iconButton,
@@ -1746,7 +1740,7 @@ export function BrowserPane({
         <View style={styles.rightCol}>
           <View style={styles.chromeRow}>
             <View style={styles.chromeLeft}>
-              <BrowserStepsToggle steps={steps} style={stepsToggleButtonStyle} />
+              <BrowserStepsToggle steps={steps} style={baseIconButtonStyle} />
               <ToolbarButton
                 label={t("workspace.browser.controls.back")}
                 disabled={!browser?.canGoBack}
