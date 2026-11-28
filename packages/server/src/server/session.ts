@@ -256,6 +256,7 @@ import { type HubExecutionAgents } from "./hub/daemon-executions.js";
 import { DownloadTokenStore } from "./file-download/token-store.js";
 import type { PushNotifications } from "./push/index.js";
 import type { NotificationFeed } from "./notification-feed/feed.js";
+import type { HostStatsSampler } from "./host-stats/sampler.js";
 import {
   archivePersistedWorkspaceRecord,
   archiveWorkspaceContents,
@@ -619,6 +620,9 @@ export interface SessionOptions {
 
   /** The host's notification list (ADR-0063); absent in tests that do not need it. */
   notificationFeed?: NotificationFeed;
+
+  /** The daemon's host machine sampler (ADR-0066); absent in tests that do not need it. */
+  hostStats?: HostStatsSampler;
 
   jagentdeskHome: string;
 
@@ -1110,6 +1114,9 @@ export class Session {
 
   private readonly pushNotifications: PushNotifications;
   private readonly notificationFeed: NotificationFeed | null;
+  private readonly hostStats: HostStatsSampler | null;
+  /** This client's `host.stats` subscriptions, by subscription id, each with its stop. */
+  private readonly hostStatsSubscriptions = new Map<string, () => void>();
   private registeredPushToken: string | null = null;
 
   private unsubscribeAgentEvents: (() => void) | null = null;
@@ -1321,6 +1328,7 @@ export class Session {
     this.onWorkspaceRecovered = onWorkspaceRecovered ?? null;
     this.pushNotifications = pushNotifications;
     this.notificationFeed = options.notificationFeed ?? null;
+    this.hostStats = options.hostStats ?? null;
     this.jagentdeskHome = jagentdeskHome;
     this.messageReceipts = options.messageReceipts;
     this.creationService = resolveWorkspaceCreationService(options);
@@ -3071,6 +3079,7 @@ export class Session {
       () => this.dispatchTerminalMessage(msg, source),
       () => this.dispatchChatScheduleLoopMessage(msg),
       () => this.dispatchNotificationFeedMessage(msg),
+      () => this.dispatchHostStatsMessage(msg),
       () => {
         // Opening a bot item on any client reads its notification rows (ADR-0063).
         if (msg.type === "bots.items.show.request") {
@@ -4218,6 +4227,48 @@ export class Session {
       return Promise.resolve();
     }
     return undefined;
+  }
+
+  private dispatchHostStatsMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    if (msg.type === "host.stats.subscribe.request") return this.subscribeHostStats(msg);
+    if (msg.type === "host.stats.unsubscribe.request") {
+      this.stopHostStats(msg.subscriptionId);
+      this.emit({
+        type: "host.stats.unsubscribe.response",
+        payload: { requestId: msg.requestId, subscriptionId: msg.subscriptionId },
+      });
+      return Promise.resolve();
+    }
+    return undefined;
+  }
+
+  // ADR-0066: the shared sampler reads the host only while some session holds a subscription.
+  private async subscribeHostStats(
+    msg: Extract<SessionInboundMessage, { type: "host.stats.subscribe.request" }>,
+  ): Promise<void> {
+    const sampler = this.hostStats;
+    if (!sampler) throw new Error("Host stats are not available on this host");
+    const { subscriptionId } = msg;
+    this.stopHostStats(subscriptionId);
+    // An unsubscribe (or the session closing) can land while the first reading is in flight.
+    let cancelled = false;
+    this.hostStatsSubscriptions.set(subscriptionId, () => {
+      cancelled = true;
+    });
+    const subscription = await sampler.subscribe((sample) =>
+      this.emit({ type: "host.stats", payload: { subscriptionId, sample } }),
+    );
+    if (cancelled || this.isCleanedUp) subscription.unsubscribe();
+    else this.hostStatsSubscriptions.set(subscriptionId, subscription.unsubscribe);
+    this.emit({
+      type: "host.stats.subscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId, sample: subscription.sample },
+    });
+  }
+
+  private stopHostStats(subscriptionId: string): void {
+    this.hostStatsSubscriptions.get(subscriptionId)?.();
+    this.hostStatsSubscriptions.delete(subscriptionId);
   }
 
   private async dispatchMiscMessage(msg: SessionInboundMessage): Promise<void> {
@@ -10307,6 +10358,8 @@ export class Session {
     this.isCleanedUp = true;
     for (const subscriptionId of this.backgroundWorkOutputs.keys())
       this.stopBackgroundWorkOutput(subscriptionId);
+    for (const subscriptionId of this.hostStatsSubscriptions.keys())
+      this.stopHostStats(subscriptionId);
     await this.delivery.close();
 
     if (this.unsubscribeAgentEvents) {
