@@ -3115,6 +3115,11 @@ class ClaudeAgentSession implements AgentSession {
     };
   }
 
+  providerProcessIds(): readonly number[] {
+    const pid = this.childProcess?.pid;
+    return pid ? [pid] : [];
+  }
+
   async stopBackgroundWork(id: string): Promise<void> {
     const query = this.query;
     if (!query || !this.runtimeSafety.canStop(id))

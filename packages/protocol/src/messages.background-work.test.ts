@@ -250,4 +250,83 @@ describe("background work sources protocol", () => {
       }).features,
     ).toMatchObject({ backgroundWorkSources: true });
   });
+
+  test("ADR-0068: activity subscribe, push and feature flag", () => {
+    expect(
+      SessionInboundMessageSchema.parse({
+        type: "agent.background_work.activity.subscribe.request",
+        agentId: "a",
+        itemId: "i",
+        subscriptionId: "s",
+        requestId: "r",
+      }),
+    ).toMatchObject({ subscriptionId: "s" });
+    expect(
+      SessionInboundMessageSchema.parse({
+        type: "agent.background_work.activity.unsubscribe.request",
+        subscriptionId: "s",
+        requestId: "r",
+      }),
+    ).toMatchObject({ subscriptionId: "s" });
+    const activity = {
+      tree: {
+        status: "available",
+        processes: [
+          {
+            pid: 10,
+            parentPid: null,
+            name: "npm",
+            executable: "node",
+            command: "node npm-cli.js test --token ••••",
+            state: "running",
+            exitCode: null,
+            cpuPercent: 12.5,
+            memoryBytes: 52_428_800,
+            startedAt: "2026-11-29T12:00:00.000Z",
+            endedAt: null,
+          },
+          {
+            pid: 11,
+            parentPid: 10,
+            name: "sleep",
+            executable: "sleep",
+            command: "sleep 900",
+            state: "running",
+            waiting: true,
+            exitCode: null,
+            cpuPercent: 0,
+            memoryBytes: 1024,
+            startedAt: "2026-11-29T12:00:01.000Z",
+            endedAt: null,
+          },
+        ],
+      },
+      milestones: [
+        { at: "2026-11-29T12:00:00.000Z", kind: "phase", phase: "test" },
+        { at: "2026-11-29T12:00:09.000Z", kind: "tests", passed: 45, failed: 2 },
+        // A kind a newer daemon adds still parses; clients skip it.
+        { at: "2026-11-29T12:00:09.000Z", kind: "future-kind", text: "x" },
+      ],
+      progress: { current: 45, total: 47, unit: "tests" },
+    };
+    expect(
+      SessionOutboundMessageSchema.parse({
+        type: "agent.background_work.activity",
+        payload: { subscriptionId: "s", agentId: "a", itemId: "i", activity },
+      }),
+    ).toMatchObject({ payload: { activity } });
+    expect(
+      SessionOutboundMessageSchema.parse({
+        type: "agent.background_work.activity.subscribe.response",
+        payload: { requestId: "r", subscriptionId: "s", agentId: "a", itemId: "i", error: null },
+      }),
+    ).toMatchObject({ payload: { error: null } });
+    expect(
+      ServerInfoStatusPayloadSchema.parse({
+        status: "server_info",
+        serverId: "server-1",
+        features: { backgroundWorkActivity: true },
+      }).features,
+    ).toMatchObject({ backgroundWorkActivity: true });
+  });
 });

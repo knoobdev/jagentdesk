@@ -956,6 +956,15 @@ class FakeAgentSession implements AgentSession {
     );
   }
 
+  /**
+   * The fake runs inside the daemon, so its background shells are the daemon's own children:
+   * the daemon is this provider's process. Like Codex and Claude it reports no pid per item, so
+   * the activity tree is found through the files the command writes (ADR-0068 §1).
+   */
+  providerProcessIds(): readonly number[] {
+    return [process.pid];
+  }
+
   async interrupt(): Promise<void> {
     this.onInterrupt?.();
     this.interruptSignal.resolve();

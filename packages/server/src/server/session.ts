@@ -19,7 +19,10 @@ import {
   type DaemonPermission,
 } from "./authorization/index.js";
 import { withSkillInvocation } from "./agent/agent-prompt.js";
-import type { AgentActiveTurnBehavior } from "@jagentdesk/protocol/messages";
+import type {
+  AgentActiveTurnBehavior,
+  AgentBackgroundWorkActivityPayload,
+} from "@jagentdesk/protocol/messages";
 import type { AgentMessageBehavior } from "./agent/agent-messages/index.js";
 import { WorkspaceSetupObservation } from "./workspace-setup-observation.js";
 import {
@@ -72,8 +75,10 @@ import {
 import {
   describeBackgroundWorkSources,
   isOutputSourceAvailable,
+  resolveBackgroundWorkActivityOutputs,
   resolveBackgroundWorkOutputSource,
 } from "./agent/background-work/sources.js";
+import { followBackgroundWorkActivity } from "./agent/background-work/activity/follow-activity.js";
 import equal from "fast-deep-equal";
 import { v4 as uuidv4 } from "uuid";
 import { lstat, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
@@ -382,6 +387,8 @@ type ProviderSubagentManagerEvent = Extract<
 const LEGACY_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
 /** Each stream follows one file or provider API; a viewer needs one or two at a time. */
 const MAX_BACKGROUND_WORK_OUTPUTS_PER_SESSION = 8;
+/** ADR-0068: each one samples a process tree every 2 s, so a session keeps few open. */
+const MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION = 4;
 
 const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -1133,6 +1140,7 @@ export class Session {
   private isCleanedUp = false;
   /** ADR-0062 output streams this client opened, by subscription id. */
   private readonly backgroundWorkOutputs = new Map<string, { stop: StopFollowing | null }>();
+  private readonly backgroundWorkActivities = new Map<string, { stop: StopFollowing | null }>();
 
   private viewedTimelineAgentIds = new Set<string>();
 
@@ -3540,6 +3548,10 @@ export class Session {
         return this.handleAgentBackgroundWorkOutputSubscribeRequest(msg);
       case "agent.background_work.output.unsubscribe.request":
         return this.handleAgentBackgroundWorkOutputUnsubscribeRequest(msg);
+      case "agent.background_work.activity.subscribe.request":
+        return this.handleAgentBackgroundWorkActivitySubscribeRequest(msg);
+      case "agent.background_work.activity.unsubscribe.request":
+        return this.handleAgentBackgroundWorkActivityUnsubscribeRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "agent.timeline.set_subscription.request":
@@ -9377,6 +9389,103 @@ export class Session {
     });
   }
 
+  private async handleAgentBackgroundWorkActivitySubscribeRequest(
+    msg: Extract<
+      SessionInboundMessage,
+      { type: "agent.background_work.activity.subscribe.request" }
+    >,
+  ): Promise<void> {
+    const { agentId, itemId, subscriptionId } = msg;
+    const respond = (error: string | null) =>
+      this.emit({
+        type: "agent.background_work.activity.subscribe.response",
+        payload: { requestId: msg.requestId, subscriptionId, agentId, itemId, error },
+      });
+    this.stopBackgroundWorkActivity(subscriptionId);
+    if (this.backgroundWorkActivities.size >= MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION) {
+      respond("Too many open background task activity views");
+      return;
+    }
+    const entry: { stop: StopFollowing | null } = { stop: null };
+    this.backgroundWorkActivities.set(subscriptionId, entry);
+    // The first snapshot is taken while opening; it goes out after the response.
+    let pending: AgentBackgroundWorkActivityPayload[] | null = [];
+    const push = (activity: AgentBackgroundWorkActivityPayload) =>
+      this.emit({
+        type: "agent.background_work.activity",
+        payload: { subscriptionId, agentId, itemId, activity },
+      });
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      // ADR-0068 / ADR-0062 §3: only this agent's own item.
+      const detail = this.agentManager.getAgentBackgroundWorkDetail(agentId, itemId);
+      if (!detail) throw new Error("Background work not found");
+      if (isDaemonBackgroundWorkItem(detail.item)) {
+        throw new Error("Process details aren't available for this task");
+      }
+      const owner = target.agent ?? target.record;
+      const current = () => this.agentManager.getAgentBackgroundWorkDetail(agentId, itemId);
+      const stop = await followBackgroundWorkActivity({
+        task: () => {
+          const now = current();
+          return now ? { status: now.status, exitCode: now.exitCode, providerPid: now.pid } : null;
+        },
+        providerProcessIds: () => this.agentManager.getAgentProviderProcessIds(agentId),
+        outputs: resolveBackgroundWorkActivityOutputs({
+          detail,
+          agentCwd: owner?.cwd ?? null,
+          isRunning: () => current()?.status === "running",
+        }),
+        onUpdate: (activity) => {
+          if (pending) pending.push(activity);
+          else push(activity);
+        },
+        // Never logs command lines or output; only that a sample failed.
+        onSampleError: (error) =>
+          this.sessionLogger.debug(
+            { agentId, itemId, code: (error as NodeJS.ErrnoException)?.code },
+            "background_work.activity.sample_failed",
+          ),
+      });
+      if (this.backgroundWorkActivities.get(subscriptionId) !== entry || this.isCleanedUp) {
+        stop();
+        respond("Activity subscription was closed");
+        return;
+      }
+      entry.stop = stop;
+    } catch (error) {
+      if (this.backgroundWorkActivities.get(subscriptionId) === entry)
+        this.backgroundWorkActivities.delete(subscriptionId);
+      respond(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    respond(null);
+    const ready = pending;
+    pending = null;
+    for (const activity of ready) push(activity);
+  }
+
+  private async handleAgentBackgroundWorkActivityUnsubscribeRequest(
+    msg: Extract<
+      SessionInboundMessage,
+      { type: "agent.background_work.activity.unsubscribe.request" }
+    >,
+  ): Promise<void> {
+    this.stopBackgroundWorkActivity(msg.subscriptionId);
+    this.emit({
+      type: "agent.background_work.activity.unsubscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId: msg.subscriptionId, error: null },
+    });
+  }
+
+  private stopBackgroundWorkActivity(subscriptionId: string): void {
+    const entry = this.backgroundWorkActivities.get(subscriptionId);
+    if (!entry) return;
+    this.backgroundWorkActivities.delete(subscriptionId);
+    entry.stop?.();
+  }
+
   private stopBackgroundWorkOutput(subscriptionId: string): void {
     const entry = this.backgroundWorkOutputs.get(subscriptionId);
     if (!entry) return;
@@ -10307,6 +10416,8 @@ export class Session {
     this.isCleanedUp = true;
     for (const subscriptionId of this.backgroundWorkOutputs.keys())
       this.stopBackgroundWorkOutput(subscriptionId);
+    for (const subscriptionId of this.backgroundWorkActivities.keys())
+      this.stopBackgroundWorkActivity(subscriptionId);
     await this.delivery.close();
 
     if (this.unsubscribeAgentEvents) {

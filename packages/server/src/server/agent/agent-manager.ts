@@ -2196,6 +2196,13 @@ export class AgentManager {
     return this.backgroundWork.detail(agentId, itemId);
   }
 
+  /** ADR-0068: the agent's provider processes; empty when its session reports none. */
+  getAgentProviderProcessIds(agentId: string): readonly number[] {
+    const agent = this.agents.get(agentId);
+    if (!agent || agent.internal) return [];
+    return agent.session?.providerProcessIds?.() ?? [];
+  }
+
   getAgentBackgroundWorkSummary(agentId: string) {
     return this.backgroundWork.summary(agentId);
   }
