@@ -363,6 +363,39 @@ describe("applyStealthToWebContents", () => {
     await expect(outcome).resolves.toBe("closed");
   });
 
+  // Spec 04 §27d.3 / A4.27e.4: the identity was applied, then the renderer exited while the held
+  // first URL loaded. The guest's last load is that URL (not the blank page) and it is crashed;
+  // the re-apply must start a renderer and apply again although the identity did not change.
+  it("restarts the renderer and re-applies after the held first load was interrupted", async () => {
+    const guest = new FakeGuestContents();
+    await expect(applyTo(guest, { firstLoadHeld: true })).resolves.toBe("applied");
+    const firstPass = guest.debugger.commands.length;
+    await guest.loadURL("http://localhost:5173/");
+    guest.exitRenderer();
+    // CDP commands now wait for a renderer that nothing starts.
+    guest.debugger.held.add("Network.enable");
+
+    // Same identity: an ordinary call shares the finished application and starts nothing.
+    await expect(applyTo(guest)).resolves.toBe("applied");
+    await nextMacrotask();
+    expect(guest.loads).toEqual(["http://localhost:5173/"]);
+    expect(guest.debugger.commands).toHaveLength(firstPass);
+
+    const outcome = applyStealthToWebContents(guest as unknown as Electron.WebContents, {
+      firstLoadHeld: true,
+      afterHeldLoadInterrupted: true,
+    });
+    await expect(outcome).resolves.toBe("applied");
+    // A renderer was started for the crashed guest (blank page, no request leaves the tab).
+    expect(guest.loads.slice(0, 2)).toEqual(["http://localhost:5173/", "about:blank"]);
+    expect(guest.isCrashed()).toBe(false);
+    expect(guest.debugger.commands.length).toBeGreaterThan(firstPass);
+    expect(guest.debugger.commands.slice(firstPass)).toContain("Network.setUserAgentOverride");
+    expect(guest.debugger.commands.slice(firstPass)).toContain(
+      "Page.removeScriptToEvaluateOnNewDocument",
+    );
+  });
+
   it("reports the identity unavailable when the renderer keeps exiting", async () => {
     const guest = new FakeGuestContents();
     guest.debugger.failing.set("Network.enable", "Target crashed");

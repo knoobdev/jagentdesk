@@ -1289,6 +1289,11 @@ async function createWindow(
       initialUrl,
       identity: applyStealthToWebContents(contents, { firstLoadHeld: initialUrl !== null }),
       identityProtected: isIdentityProtected,
+      reapplyIdentity: () =>
+        applyStealthToWebContents(contents, {
+          firstLoadHeld: true,
+          afterHeldLoadInterrupted: true,
+        }),
       setNotResponding: (notResponding) =>
         setJAgentDeskBrowserNotResponding(contents.id, notResponding),
     });
