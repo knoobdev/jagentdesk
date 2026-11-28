@@ -282,3 +282,4 @@ export { openDesktopTarget, useDesktopOpenTargets } from "@/workspace/desktop-op
 
 // signoz cockpit: "Ask agent about this" drafts a composer message without sending it.
 export { draftAgentMessage } from "@/utils/draft-agent-message";
+export { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";

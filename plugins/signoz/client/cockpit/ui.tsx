@@ -1,8 +1,16 @@
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Pressable, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ExternalLink, MessageSquarePlus, Search } from "lucide-react-native";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
+  ExternalLink,
+  MessageSquarePlus,
+  Search,
+} from "lucide-react-native";
 import {
   Button,
   DropdownMenu,
@@ -18,6 +26,7 @@ import {
   useSessionStore,
   type Href,
   type Theme,
+  CODE_SURFACE_DATASET,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
 import { buildAskDraft, type AskSubject, type SeverityTone } from "./model";
 import type { SignozRequestError } from "./data";
@@ -104,36 +113,115 @@ export function DetailHeader({
   );
 }
 
+/** A bordered table surface: SigNoz's tables sit in one framed block. */
+export function TableFrame({ children, testID }: { children: ReactNode; testID?: string }) {
+  return (
+    <View style={styles.tableFrame} testID={testID}>
+      {children}
+    </View>
+  );
+}
+
+/** Table footer line: "3 services", "1 of 1 exception". */
+export function TableFooter({ text }: { text: string }) {
+  return <Text style={styles.tableFooter}>{text}</Text>;
+}
+
 /** Table column header row (desktop only; phones use two-line rows). */
 export function ColumnHeader({ children }: { children: ReactNode }) {
   return <View style={styles.columnHeader}>{children}</View>;
 }
 
+export type SortDir = "asc" | "desc";
+export interface SortState {
+  key: string;
+  dir: SortDir;
+}
+
+/** Sorts rows by the getter of the active column; numbers numerically, text by locale. */
+export function sortRows<T>(
+  rows: readonly T[],
+  sort: SortState | null,
+  getters: Record<string, (row: T) => number | string>,
+): T[] {
+  if (!sort || !getters[sort.key]) return [...rows];
+  const get = getters[sort.key];
+  const sign = sort.dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const left = get(a);
+    const right = get(b);
+    if (typeof left === "number" && typeof right === "number") return (left - right) * sign;
+    return String(left).localeCompare(String(right)) * sign;
+  });
+}
+
+/** Clicking a column cycles descending → ascending → off, like SigNoz's table headers. */
+export function useSort(initial: SortState | null): [SortState | null, (key: string) => void] {
+  const [sort, setSort] = useState<SortState | null>(initial);
+  const toggle = useCallback((key: string) => {
+    setSort((current) => {
+      if (!current || current.key !== key) return { key, dir: "desc" };
+      if (current.dir === "desc") return { key, dir: "asc" };
+      return null;
+    });
+  }, []);
+  return [sort, toggle];
+}
+
+/** A table header cell; with `sortKey` it is a button that sorts by that column. */
 export function HeaderCell({
   label,
   flex,
   width,
   align,
+  sortKey,
+  sort,
+  onSort,
 }: {
   label: string;
   flex?: number;
   width?: number;
   align?: "left" | "right";
+  sortKey?: string;
+  sort?: SortState | null;
+  onSort?: (key: string) => void;
 }) {
-  return (
-    <Text
-      style={[
-        styles.headerCell,
-        flex ? { flex } : null,
-        width ? { width } : null,
-        align === "right" ? styles.right : null,
-      ]}
-      numberOfLines={1}
-    >
+  const press = useCallback(() => {
+    if (sortKey && onSort) onSort(sortKey);
+  }, [onSort, sortKey]);
+  const boxStyle = [flex ? { flex } : null, width ? { width } : null];
+  const text = (
+    <Text style={[styles.headerCell, align === "right" ? styles.right : null]} numberOfLines={2}>
       {label}
     </Text>
   );
+  if (!sortKey || !onSort) return <View style={[styles.headerBox, ...boxStyle]}>{text}</View>;
+  const active = sort?.key === sortKey ? sort.dir : null;
+  return (
+    <Pressable
+      onPress={press}
+      style={[
+        styles.headerBox,
+        styles.headerSortable,
+        align === "right" ? styles.headerRight : null,
+        ...boxStyle,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      testID={`signoz-sort-${sortKey}`}
+    >
+      {text}
+      {active === "asc" ? (
+        <ThemedSortUp size={12} uniProps={active ? foregroundIcon : mutedIcon} />
+      ) : null}
+      {active === "desc" ? <ThemedSortDown size={12} uniProps={foregroundIcon} /> : null}
+      {active === null ? <ThemedSortBoth size={12} uniProps={mutedIcon} /> : null}
+    </Pressable>
+  );
 }
+const ThemedSortUp = withUnistyles(ArrowUp);
+const ThemedSortDown = withUnistyles(ArrowDown);
+const ThemedSortBoth = withUnistyles(ArrowUpDown);
 
 /** A 44 px table row with a 1 px divider (two-line rows grow to 56 px). */
 export function TableRow({
@@ -205,6 +293,7 @@ export function Cell({
         danger ? styles.dangerText : null,
       ]}
       numberOfLines={1}
+      dataSet={mono ? CODE_SURFACE_DATASET : undefined}
     >
       {children}
     </Text>
@@ -279,6 +368,7 @@ export function SearchField({
         onSubmitEditing={onSubmit}
         placeholder={placeholder}
         style={[styles.searchInput, mono ? styles.mono : null]}
+        dataSet={mono ? CODE_SURFACE_DATASET : undefined}
         autoCapitalize="none"
         autoCorrect={false}
         returnKeyType="search"
@@ -553,7 +643,7 @@ export function KeyValueList({
   return (
     <View testID={testID}>
       {entries.map(([key, value]) => (
-        <View key={key} style={styles.kvRow}>
+        <View key={key} style={styles.kvRow} dataSet={CODE_SURFACE_DATASET}>
           <Text style={styles.kvKey} numberOfLines={2} selectable>
             {key}
           </Text>
@@ -618,18 +708,44 @@ const styles = StyleSheet.create((theme: Theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[3],
-    paddingHorizontal: theme.spacing[2],
-    paddingBottom: theme.spacing[2],
+    minHeight: 44,
+    paddingHorizontal: theme.spacing[3],
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
+    backgroundColor: theme.colors.surface2,
   },
-  headerCell: { fontSize: 14, color: theme.colors.foregroundMuted },
+  headerBox: { justifyContent: "center" },
+  tableFrame: {
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: 12,
+    overflow: "hidden",
+    backgroundColor: theme.colors.surface1,
+  },
+  tableFooter: {
+    fontSize: 12,
+    fontFamily: theme.fontFamily.mono,
+    color: theme.colors.foregroundMuted,
+    paddingVertical: theme.spacing[2],
+  },
+  headerSortable: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-start",
+    gap: 6,
+  },
+  headerRight: { justifyContent: "flex-end" },
+  headerCell: {
+    fontSize: 13,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+  },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[3],
     minHeight: 44,
-    paddingHorizontal: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
   },
@@ -662,7 +778,8 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderWidth: 1,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface1,
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
     minWidth: 220,
   },
   searchCompact: { height: 40, minWidth: 0 },

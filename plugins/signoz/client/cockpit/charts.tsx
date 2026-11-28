@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
-import { Text, View, type LayoutChangeEvent } from "react-native";
+import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -7,6 +7,8 @@ import type { SignozSeries } from "@jagentdesk/protocol/signoz/rpc-schemas";
 import type { Theme } from "../../../../packages/app/src/plugins/builtin/host-api";
 import {
   formatAxisTime,
+  formatAxisValue,
+  formatDateTime,
   formatUnitValue,
   keyed,
   niceMax,
@@ -21,31 +23,48 @@ import {
 export interface ChartColors {
   series: string[];
   danger: string;
+  warning: string;
+  info: string;
+  muted: string;
   grid: string;
   axisText: string;
   surface: string;
+  crosshair: string;
 }
 
 function chartColors(theme: Theme): { colors: ChartColors } {
   const t = theme.colors.terminal;
   return {
     colors: {
-      series: [t.blue, t.magenta, t.cyan, t.green, t.yellow, t.brightBlue, t.brightMagenta, t.red],
+      series: [t.blue, t.magenta, t.green, t.cyan, t.yellow, t.brightBlue, t.brightMagenta, t.red],
       danger: theme.colors.statusDanger,
+      warning: theme.colors.statusWarning,
+      info: t.blue,
+      muted: theme.colors.foregroundExtraMuted,
       grid: theme.colors.border,
       axisText: theme.colors.foregroundMuted,
       surface: theme.colors.surface1,
+      crosshair: theme.colors.foregroundMuted,
     },
   };
+}
+
+/** A series colour: a categorical slot, or a meaning (severity, status). */
+export type SeriesTone = number | "danger" | "warning" | "info" | "muted";
+
+export function toneColor(colors: ChartColors, tone: SeriesTone): string {
+  if (typeof tone === "number") return colors.series[tone % colors.series.length];
+  return colors[tone];
 }
 
 export function seriesColor(colors: ChartColors, index: number): string {
   return colors.series[index % colors.series.length];
 }
 
-const AXIS_LEFT = 56;
-const AXIS_BOTTOM = 20;
-const TOP_PAD = 8;
+const AXIS_LEFT = 64;
+const AXIS_BOTTOM = 22;
+const TOP_PAD = 10;
+const RIGHT_PAD = 8;
 
 function useWidth(): [number, (event: LayoutChangeEvent) => void] {
   const [width, setWidth] = useState(0);
@@ -67,16 +86,88 @@ function NoData() {
 
 // ── time series ─────────────────────────────────────────────────────────
 
+export type TimeSeriesVariant = "line" | "bar" | "stacked";
+
 interface TimeSeriesProps {
   series: readonly SignozSeries[];
   unit: string;
   height?: number;
-  variant?: "line" | "bar";
-  /** Pin series to colours (e.g. errors red). */
-  colorFor?: (series: SignozSeries, index: number) => "danger" | number;
+  variant?: TimeSeriesVariant;
+  /** Pin series to colours (severity, errors); defaults to categorical slots. */
+  colorFor?: (series: SignozSeries, index: number) => SeriesTone;
+  /** "inline": SigNoz-style chips under the chart; "stats": rows with avg/max/last; "none". */
+  legend?: "inline" | "stats" | "none";
+  /** The query window, so a sparse series still spans the whole axis. */
+  domain?: { start_ms: number; end_ms: number };
   testID?: string;
-  /** Hide the legend (sparkline-like use). */
-  legend?: boolean;
+}
+
+interface Geometry {
+  width: number;
+  height: number;
+  plotW: number;
+  plotH: number;
+  minT: number;
+  maxT: number;
+  top: number;
+  times: number[];
+}
+
+function seriesLabel(entry: SignozSeries): string {
+  return entry.label || entry.aggregation.toString();
+}
+
+/** Every timestamp across the series, sorted — the bars' and the crosshair's x positions. */
+function unionTimes(series: readonly SignozSeries[]): number[] {
+  const set = new Set<number>();
+  for (const entry of series) for (const point of entry.points) set.add(point.t_ms);
+  return [...set].sort((a, b) => a - b);
+}
+
+function stackedMax(series: readonly SignozSeries[], times: number[]): number {
+  let max = 0;
+  for (const time of times) {
+    let total = 0;
+    for (const entry of series)
+      total += Math.max(0, entry.points.find((p) => p.t_ms === time)?.v ?? 0);
+    max = Math.max(max, total);
+  }
+  return max;
+}
+
+function useGeometry(
+  series: readonly SignozSeries[],
+  width: number,
+  height: number,
+  variant: TimeSeriesVariant,
+  domain?: { start_ms: number; end_ms: number },
+): Geometry | null {
+  return useMemo(() => {
+    const bounds = seriesBounds(series);
+    if (!bounds || width <= AXIS_LEFT + 20) return null;
+    const times = unionTimes(series);
+    const minT = domain ? Math.min(domain.start_ms, bounds.minT) : bounds.minT;
+    const maxT = domain ? Math.max(domain.end_ms, bounds.maxT) : bounds.maxT;
+    const peak = variant === "stacked" ? stackedMax(series, times) : bounds.maxV;
+    return {
+      width,
+      height,
+      plotW: width - AXIS_LEFT - RIGHT_PAD,
+      plotH: height - AXIS_BOTTOM - TOP_PAD,
+      minT,
+      maxT: maxT === minT ? minT + 60_000 : maxT,
+      top: niceMax(peak),
+      times,
+    };
+  }, [domain, height, series, variant, width]);
+}
+
+function xOf(geo: Geometry, t: number): number {
+  return AXIS_LEFT + ((t - geo.minT) / (geo.maxT - geo.minT)) * geo.plotW;
+}
+
+function yOf(geo: Geometry, v: number): number {
+  return TOP_PAD + geo.plotH - (Math.max(0, v) / geo.top) * geo.plotH;
 }
 
 function tickAnchor(index: number, count: number): "start" | "end" | "middle" {
@@ -85,153 +176,216 @@ function tickAnchor(index: number, count: number): "start" | "end" | "middle" {
 }
 
 function TimeSeriesSvg({
-  width,
-  height,
+  geo,
   series,
   unit,
   variant,
   colorFor,
+  hoverT,
   colors,
-}: Omit<TimeSeriesProps, "testID" | "legend"> & {
-  width: number;
-  height: number;
+}: {
+  geo: Geometry;
+  series: readonly SignozSeries[];
+  unit: string;
+  variant: TimeSeriesVariant;
+  colorFor?: TimeSeriesProps["colorFor"];
+  hoverT: number | null;
   colors?: ChartColors;
 }): ReactElement | null {
-  const bounds = useMemo(() => seriesBounds(series), [series]);
-  if (!colors || !bounds || width <= AXIS_LEFT + 10) return null;
-  const plotW = width - AXIS_LEFT - 4;
-  const plotH = height - AXIS_BOTTOM - TOP_PAD;
-  const top = niceMax(bounds.maxV);
-  const spanT = Math.max(1, bounds.maxT - bounds.minT);
-  const x = (t: number) => AXIS_LEFT + ((t - bounds.minT) / spanT) * plotW;
-  const y = (v: number) => TOP_PAD + plotH - (Math.max(0, v) / top) * plotH;
-  const ticksY = [0, top / 2, top];
-  const ticksX = [0, 1 / 3, 2 / 3, 1].map((fraction) => bounds.minT + fraction * spanT);
-  const pickColor = (entry: SignozSeries, index: number) => {
-    const slot = colorFor ? colorFor(entry, index) : index;
-    return slot === "danger" ? colors.danger : seriesColor(colors, slot);
-  };
-  const pointCount = Math.max(1, ...series.map((entry) => entry.points.length));
-  const barW = Math.max(1, Math.min(14, (plotW / pointCount) * 0.7));
+  if (!colors) return null;
+  const ticksY = [0, 0.25, 0.5, 0.75, 1].map((fraction) => fraction * geo.top);
+  const spanT = geo.maxT - geo.minT;
+  const ticksX = [0, 0.25, 0.5, 0.75, 1].map((fraction) => geo.minT + fraction * spanT);
+  const pick = (entry: SignozSeries, index: number) =>
+    toneColor(colors, colorFor ? colorFor(entry, index) : index);
+  const slotW = geo.times.length > 1 ? geo.plotW / geo.times.length : geo.plotW / 4;
+  const barW = Math.max(1, Math.min(18, slotW * 0.7));
+  const keyedSeries = keyed(series, seriesLabel);
+  const bottom = TOP_PAD + geo.plotH;
   return (
-    <Svg width={width} height={height}>
+    <Svg width={geo.width} height={geo.height}>
       {ticksY.map((tick) => (
         <G key={`y-${tick}`}>
           <Line
             x1={AXIS_LEFT}
-            x2={width - 4}
-            y1={y(tick)}
-            y2={y(tick)}
+            x2={geo.width - RIGHT_PAD}
+            y1={yOf(geo, tick)}
+            y2={yOf(geo, tick)}
             stroke={colors.grid}
             strokeWidth={1}
           />
           <SvgText
-            x={AXIS_LEFT - 6}
-            y={y(tick) + 4}
+            x={AXIS_LEFT - 8}
+            y={yOf(geo, tick) + 4}
             fontSize={11}
             fill={colors.axisText}
             textAnchor="end"
           >
-            {formatUnitValue(tick, unit)}
+            {formatAxisValue(tick, unit)}
           </SvgText>
         </G>
       ))}
       {ticksX.map((tick, index) => (
-        <SvgText
-          key={`x-${tick}`}
-          x={x(tick)}
-          y={height - 4}
-          fontSize={11}
-          fill={colors.axisText}
-          textAnchor={tickAnchor(index, ticksX.length)}
-        >
-          {formatAxisTime(tick, spanT)}
-        </SvgText>
+        <G key={`x-${tick}`}>
+          <Line
+            x1={xOf(geo, tick)}
+            x2={xOf(geo, tick)}
+            y1={TOP_PAD}
+            y2={bottom}
+            stroke={colors.grid}
+            strokeWidth={1}
+          />
+          <SvgText
+            x={xOf(geo, tick)}
+            y={geo.height - 5}
+            fontSize={11}
+            fill={colors.axisText}
+            textAnchor={tickAnchor(index, ticksX.length)}
+          >
+            {formatAxisTime(tick, spanT)}
+          </SvgText>
+        </G>
       ))}
+      {variant === "stacked"
+        ? geo.times.map((time) => {
+            let base = 0;
+            return (
+              <G key={`stack-${time}`}>
+                {keyedSeries.map(({ item: entry, key, index }) => {
+                  const value = Math.max(0, entry.points.find((p) => p.t_ms === time)?.v ?? 0);
+                  if (value === 0) return null;
+                  const y0 = yOf(geo, base);
+                  base += value;
+                  const y1 = yOf(geo, base);
+                  return (
+                    <Rect
+                      key={key}
+                      x={xOf(geo, time) - barW / 2}
+                      y={y1}
+                      width={barW}
+                      height={Math.max(0.5, y0 - y1)}
+                      fill={pick(entry, index)}
+                    />
+                  );
+                })}
+              </G>
+            );
+          })
+        : null}
       {variant === "bar"
-        ? keyed(series, (entry) => entry.label).map(({ item: entry, key, index }) =>
+        ? keyedSeries.map(({ item: entry, key, index }) =>
             entry.points.map((point) =>
               point.v === null ? null : (
                 <Rect
                   key={`${key}-${point.t_ms}`}
-                  x={
-                    x(point.t_ms) -
-                    barW / 2 +
-                    (index - (series.length - 1) / 2) * (barW / series.length)
-                  }
-                  y={y(point.v)}
+                  x={xOf(geo, point.t_ms) - barW / 2 + index * (barW / series.length)}
+                  y={yOf(geo, point.v)}
                   width={Math.max(1, barW / Math.max(1, series.length))}
-                  height={Math.max(0, TOP_PAD + plotH - y(point.v))}
-                  fill={pickColor(entry, index)}
+                  height={Math.max(0, bottom - yOf(geo, point.v))}
+                  fill={pick(entry, index)}
                 />
               ),
             ),
           )
-        : keyed(series, (entry) => entry.label).map(({ item: entry, key, index }) => {
-            const points = entry.points
-              .filter((point) => point.v !== null && Number.isFinite(point.v))
-              .map((point) => `${x(point.t_ms).toFixed(1)},${y(point.v ?? 0).toFixed(1)}`);
+        : null}
+      {variant === "line"
+        ? keyedSeries.map(({ item: entry, key, index }) => {
+            const points = entry.points.filter(
+              (point) => point.v !== null && Number.isFinite(point.v),
+            );
             if (points.length === 0) return null;
             if (points.length === 1) {
-              const [px, py] = points[0].split(",").map(Number);
-              return <Circle key={key} cx={px} cy={py} r={2.5} fill={pickColor(entry, index)} />;
+              return (
+                <Circle
+                  key={key}
+                  cx={xOf(geo, points[0].t_ms)}
+                  cy={yOf(geo, points[0].v ?? 0)}
+                  r={3}
+                  fill={pick(entry, index)}
+                />
+              );
             }
             return (
               <Polyline
                 key={key}
-                points={points.join(" ")}
+                points={points
+                  .map(
+                    (point) =>
+                      `${xOf(geo, point.t_ms).toFixed(1)},${yOf(geo, point.v ?? 0).toFixed(1)}`,
+                  )
+                  .join(" ")}
                 fill="none"
-                stroke={pickColor(entry, index)}
+                stroke={pick(entry, index)}
                 strokeWidth={1.75}
                 strokeLinejoin="round"
               />
             );
-          })}
+          })
+        : null}
+      {hoverT !== null ? (
+        <Line
+          x1={xOf(geo, hoverT)}
+          x2={xOf(geo, hoverT)}
+          y1={TOP_PAD}
+          y2={bottom}
+          stroke={colors.crosshair}
+          strokeWidth={1}
+          strokeDasharray="3,3"
+        />
+      ) : null}
     </Svg>
   );
 }
 
 const ThemedTimeSeriesSvg = withUnistyles(TimeSeriesSvg, chartColors);
 
-function LegendDot({
-  index,
-  danger,
-  colors,
-}: {
-  index: number;
-  danger: boolean;
-  colors?: ChartColors;
-}) {
+function LegendDot({ tone, colors }: { tone: SeriesTone; colors?: ChartColors }) {
   if (!colors) return null;
   return (
     <Svg width={10} height={10}>
-      <Circle cx={5} cy={5} r={4} fill={danger ? colors.danger : seriesColor(colors, index)} />
+      <Rect x={1} y={1} width={8} height={8} rx={2} fill={toneColor(colors, tone)} />
     </Svg>
   );
 }
-const ThemedLegendDot = withUnistyles(LegendDot, chartColors);
+export const ThemedLegendDot = withUnistyles(LegendDot, chartColors);
 
-/** Legend under a chart: each series with its average, maximum and last value. */
+/** Legend: SigNoz-style chips, or rows with each series' average, maximum and last value. */
 export function SeriesLegend({
   series,
   unit,
   colorFor,
+  mode,
 }: {
   series: readonly SignozSeries[];
   unit: string;
   colorFor?: TimeSeriesProps["colorFor"];
+  mode: "inline" | "stats";
 }) {
   const { t } = useTranslation();
+  const entries = keyed(series.slice(0, 20), seriesLabel);
+  if (mode === "inline") {
+    return (
+      <View style={styles.legendInline}>
+        {entries.map(({ item: entry, key, index }) => (
+          <View key={key} style={styles.legendChip}>
+            <ThemedLegendDot tone={colorFor ? colorFor(entry, index) : index} />
+            <Text style={styles.legendChipText} numberOfLines={1}>
+              {seriesLabel(entry)}
+            </Text>
+          </View>
+        ))}
+      </View>
+    );
+  }
   return (
     <View style={styles.legend}>
-      {keyed(series.slice(0, 12), (entry) => entry.label).map(({ item: entry, key, index }) => {
+      {entries.map(({ item: entry, key, index }) => {
         const stats = seriesStats(entry);
-        const slot = colorFor ? colorFor(entry, index) : index;
         return (
           <View key={key} style={styles.legendRow}>
-            <ThemedLegendDot index={slot === "danger" ? 0 : slot} danger={slot === "danger"} />
+            <ThemedLegendDot tone={colorFor ? colorFor(entry, index) : index} />
             <Text style={styles.legendLabel} numberOfLines={1}>
-              {entry.label || entry.aggregation.toString()}
+              {seriesLabel(entry)}
             </Text>
             <Text style={styles.legendValue}>
               {t("signozCockpit.chart.legend", {
@@ -247,30 +401,114 @@ export function SeriesLegend({
   );
 }
 
+function nearestTime(geo: Geometry, x: number): number | null {
+  if (geo.times.length === 0) return null;
+  const t = geo.minT + ((x - AXIS_LEFT) / geo.plotW) * (geo.maxT - geo.minT);
+  let best = geo.times[0];
+  for (const time of geo.times) if (Math.abs(time - t) < Math.abs(best - t)) best = time;
+  return best;
+}
+
+/** Pointer x inside the overlay: `locationX` (touch/press) or `offsetX` (web pointer move). */
+function eventX(event: { nativeEvent: unknown }): number | null {
+  const native = event.nativeEvent as { locationX?: number; offsetX?: number };
+  return native.locationX ?? native.offsetX ?? null;
+}
+
+function Tooltip({
+  geo,
+  hoverT,
+  series,
+  unit,
+  colorFor,
+}: {
+  geo: Geometry;
+  hoverT: number;
+  series: readonly SignozSeries[];
+  unit: string;
+  colorFor?: TimeSeriesProps["colorFor"];
+}) {
+  const rows = keyed(series, seriesLabel)
+    .map(({ item: entry, key, index }) => ({
+      key,
+      label: seriesLabel(entry),
+      tone: colorFor ? colorFor(entry, index) : index,
+      value: entry.points.find((point) => point.t_ms === hoverT)?.v ?? null,
+    }))
+    .filter((row) => row.value !== null)
+    .sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
+    .slice(0, 10);
+  const x = xOf(geo, hoverT);
+  const onLeft = x > geo.width / 2;
+  const position = onLeft ? { right: geo.width - x + 10 } : { left: x + 10 };
+  return (
+    <View style={[styles.tooltip, position]} pointerEvents="none" testID="signoz-chart-tooltip">
+      <Text style={styles.tooltipTime}>{formatDateTime(hoverT)}</Text>
+      {rows.map((row) => (
+        <View key={row.key} style={styles.tooltipRow}>
+          <ThemedLegendDot tone={row.tone} />
+          <Text style={styles.tooltipLabel} numberOfLines={1}>
+            {row.label}
+          </Text>
+          <Text style={styles.tooltipValue}>{formatUnitValue(row.value, unit)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * A time-series chart with gridlines, axes, a legend and a crosshair tooltip that follows the
+ * pointer on web and the finger on touch.
+ */
 export function TimeSeriesChart({
   series,
   unit,
-  height = 180,
+  height = 200,
   variant = "line",
   colorFor,
+  legend = "inline",
+  domain,
   testID,
-  legend = true,
 }: TimeSeriesProps) {
   const [width, onLayout] = useWidth();
+  const [hoverT, setHoverT] = useState<number | null>(null);
   const empty = series.every((entry) => entry.points.every((point) => point.v === null));
+  const geo = useGeometry(series, width, height, variant, domain);
   const boxStyle = useMemo(() => ({ height }), [height]);
+  const track = useCallback(
+    (event: { nativeEvent: unknown }) => {
+      const x = eventX(event);
+      if (geo && x !== null) setHoverT(nearestTime(geo, x));
+    },
+    [geo],
+  );
+  const clear = useCallback(() => setHoverT(null), []);
   let plot: ReactElement | null = null;
   if (empty) plot = <NoData />;
-  else if (width > 0) {
+  else if (geo) {
     plot = (
-      <ThemedTimeSeriesSvg
-        width={width}
-        height={height}
-        series={series}
-        unit={unit}
-        variant={variant}
-        colorFor={colorFor}
-      />
+      <>
+        <ThemedTimeSeriesSvg
+          geo={geo}
+          series={series}
+          unit={unit}
+          variant={variant}
+          colorFor={colorFor}
+          hoverT={hoverT}
+        />
+        <Pressable
+          style={styles.overlay}
+          onPressIn={track}
+          onPressOut={clear}
+          onHoverOut={clear}
+          onPointerMove={track}
+          accessibilityLabel={series.map(seriesLabel).join(", ")}
+        />
+        {hoverT !== null ? (
+          <Tooltip geo={geo} hoverT={hoverT} series={series} unit={unit} colorFor={colorFor} />
+        ) : null}
+      </>
     );
   }
   return (
@@ -278,7 +516,9 @@ export function TimeSeriesChart({
       <View style={boxStyle} onLayout={onLayout}>
         {plot}
       </View>
-      {legend && !empty ? <SeriesLegend series={series} unit={unit} colorFor={colorFor} /> : null}
+      {legend !== "none" && !empty ? (
+        <SeriesLegend series={series} unit={unit} colorFor={colorFor} mode={legend} />
+      ) : null}
     </View>
   );
 }
@@ -401,7 +641,7 @@ export function PieChart({
       <View style={styles.pieLegend}>
         {keyed(entries.slice(0, 10), (entry) => entry.label).map(({ item: entry, key, index }) => (
           <View key={key} style={styles.legendRow}>
-            <ThemedLegendDot index={index} danger={false} />
+            <ThemedLegendDot tone={index} />
             <Text style={styles.legendLabel} numberOfLines={1}>
               {entry.label || "–"}
             </Text>
@@ -486,6 +726,40 @@ export function BarList({
 
 const styles = StyleSheet.create((theme: Theme) => ({
   legend: { marginTop: theme.spacing[2], gap: 2 },
+  legendInline: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: theme.spacing[3],
+    marginTop: theme.spacing[2],
+  },
+  legendChip: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: 260 },
+  legendChipText: {
+    fontSize: 12,
+    color: theme.colors.foregroundMuted,
+    fontFamily: theme.fontFamily.mono,
+  },
+  overlay: { position: "absolute", left: AXIS_LEFT, top: 0, right: RIGHT_PAD, bottom: AXIS_BOTTOM },
+  tooltip: {
+    position: "absolute",
+    top: TOP_PAD,
+    minWidth: 180,
+    maxWidth: 320,
+    padding: theme.spacing[2],
+    gap: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+    ...theme.shadow.md,
+  },
+  tooltipTime: {
+    fontSize: 12,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+  },
+  tooltipRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  tooltipLabel: { flex: 1, fontSize: 12, color: theme.colors.foregroundMuted },
+  tooltipValue: { fontSize: 12, color: theme.colors.foreground, fontVariant: ["tabular-nums"] },
   legendRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2], minHeight: 20 },
   legendLabel: { flexShrink: 1, fontSize: 12, color: theme.colors.foreground },
   legendValue: {

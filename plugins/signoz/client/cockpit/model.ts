@@ -19,15 +19,35 @@ export const SIGNOZ_SECTIONS = [
 ] as const;
 export type SignozSection = (typeof SIGNOZ_SECTIONS)[number];
 
-export const RANGE_PRESETS = ["15m", "1h", "6h", "24h", "7d"] as const;
+/** SigNoz's relative time presets (its time picker's list). */
+export const RANGE_PRESETS = [
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "3h",
+  "6h",
+  "12h",
+  "24h",
+  "2d",
+  "7d",
+  "30d",
+] as const;
 export type RangePreset = (typeof RANGE_PRESETS)[number];
 
+const MINUTE = 60_000;
 const PRESET_MS: Record<RangePreset, number> = {
-  "15m": 15 * 60_000,
-  "1h": 60 * 60_000,
-  "6h": 6 * 60 * 60_000,
-  "24h": 24 * 60 * 60_000,
-  "7d": 7 * 24 * 60 * 60_000,
+  "5m": 5 * MINUTE,
+  "15m": 15 * MINUTE,
+  "30m": 30 * MINUTE,
+  "1h": 60 * MINUTE,
+  "3h": 3 * 60 * MINUTE,
+  "6h": 6 * 60 * MINUTE,
+  "12h": 12 * 60 * MINUTE,
+  "24h": 24 * 60 * MINUTE,
+  "2d": 2 * 24 * 60 * MINUTE,
+  "7d": 7 * 24 * 60 * MINUTE,
+  "30d": 30 * 24 * 60 * MINUTE,
 };
 
 /** A custom range keeps fixed ends; a preset follows "now". */
@@ -56,17 +76,11 @@ export function stepForRange(range: ResolvedRange): number {
   return Math.max(60, Math.ceil(seconds / 60 / 60) * 60);
 }
 
-/** Refresh cadence per preset: short windows refresh faster. */
-export function refreshIntervalMs(range: TimeRange): number {
-  if (range.kind === "custom") return 0;
-  if (range.preset === "15m" || range.preset === "1h") return 30_000;
-  return 60_000;
-}
-
 // ── number formatting ───────────────────────────────────────────────────
 
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "–";
+  if (ms === 0) return "0 ms";
   if (ms < 1) return `${(ms * 1000).toFixed(0)} µs`;
   if (ms < 10) return `${ms.toFixed(2)} ms`;
   if (ms < 1000) return `${ms.toFixed(1)} ms`;
@@ -96,15 +110,17 @@ export function formatCompact(value: number | null | undefined): string {
   if (abs >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
   if (abs >= 1e4) return `${(value / 1e3).toFixed(1)}K`;
   if (Number.isInteger(value)) return String(value);
-  if (abs >= 100) return value.toFixed(1);
-  if (abs >= 1) return value.toFixed(2);
-  return value.toPrecision(3);
+  // Trailing zeros dropped: "62.5", not "62.50".
+  if (abs >= 100) return String(Number(value.toFixed(1)));
+  if (abs >= 1) return String(Number(value.toFixed(2)));
+  return String(Number(value.toPrecision(3)));
 }
 
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
 
 const DURATION_UNIT_MS: Record<string, number> = { ns: 1e-6, µs: 1e-3, us: 1e-3, ms: 1, s: 1000 };
-const PLAIN_UNITS = new Set(["", "none", "short"]);
+// "1" and "{thing}" are OpenTelemetry's dimensionless units.
+const PLAIN_UNITS = new Set(["", "none", "short", "1"]);
 const RATE_SUFFIX: Record<string, string> = {
   reqps: "req/s",
   rps: "req/s",
@@ -128,7 +144,7 @@ function formatBytes(value: number): string {
  */
 export function formatUnitValue(value: number | null | undefined, unit: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "–";
-  if (PLAIN_UNITS.has(unit)) return formatCompact(value);
+  if (PLAIN_UNITS.has(unit) || /^\{.*\}$/.test(unit)) return formatCompact(value);
   const durationScale = DURATION_UNIT_MS[unit];
   if (durationScale !== undefined) return formatDuration(value * durationScale);
   if (unit === "percent") return formatPercent(value);
@@ -139,12 +155,49 @@ export function formatUnitValue(value: number | null | undefined, unit: string):
   return `${formatCompact(value)} ${unit}`;
 }
 
+/** Epoch digits in ns, µs or ms (by length) as milliseconds. */
+export function epochDigitsToMs(digits: string): number {
+  // Cut the digits instead of dividing: ns values are past 2^53 and divide inexactly.
+  if (digits.length >= 18) return Number(digits.slice(0, -6));
+  if (digits.length >= 15) return Number(digits.slice(0, -3));
+  return Number(digits);
+}
+
+/** Y-axis tick: like `formatUnitValue` without the per-second suffix, so it fits the gutter. */
+export function formatAxisValue(value: number, unit: string): string {
+  if (value === 0) return "0";
+  if (RATE_SUFFIX[unit]) return formatCompact(value);
+  return formatUnitValue(value, unit);
+}
+
 export function formatClock(ms: number | null | undefined, withSeconds = true): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "–";
   const date = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
   const time = `${pad(date.getHours())}:${pad(date.getMinutes())}${withSeconds ? `:${pad(date.getSeconds())}` : ""}`;
   return time;
+}
+
+/** `YYYY-MM-DD HH:mm:ss.SSS`, the log explorer's timestamp column. */
+export function formatPreciseTime(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "–";
+  const date = new Date(ms);
+  const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}
+
+/** The viewer's UTC offset as SigNoz shows it: "UTC + 7:00". */
+export function utcOffsetLabel(now: number): string {
+  const minutes = -new Date(now).getTimezoneOffset();
+  const sign = minutes >= 0 ? "+" : "-";
+  const abs = Math.abs(minutes);
+  return `UTC ${sign} ${Math.floor(abs / 60)}:${String(abs % 60).padStart(2, "0")}`;
+}
+
+/** Fixed two-decimal number, as SigNoz's services and operations tables print. */
+export function fixed2(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "–";
+  return value.toFixed(2);
 }
 
 export function formatDateTime(ms: number | null | undefined): string {
@@ -334,6 +387,43 @@ export function layoutWaterfall(
   return rows;
 }
 
+/** Spans in each span's subtree, itself included — the waterfall's count badge. */
+export function subtreeSizes(spans: readonly SignozSpan[]): Map<string, number> {
+  const parentOf = new Map(spans.map((span) => [span.spanId, span.parentSpanId]));
+  const sizes = new Map<string, number>();
+  for (const span of spans) {
+    let id: string | null | undefined = span.spanId;
+    const seen = new Set<string>();
+    while (id && !seen.has(id) && parentOf.has(id)) {
+      seen.add(id);
+      sizes.set(id, (sizes.get(id) ?? 0) + 1);
+      id = parentOf.get(id);
+    }
+  }
+  return sizes;
+}
+
+export interface FlameBar {
+  span: SignozSpan;
+  offset: number;
+  width: number;
+}
+
+/** Flame graph rows: one row per depth, each span placed by its start and duration. */
+export function flameRows(
+  spans: readonly SignozSpan[],
+  trace: { start_ms: number; duration_ms: number },
+): FlameBar[][] {
+  const total = Math.max(trace.duration_ms, 0.001);
+  const rows: FlameBar[][] = [];
+  for (const span of spans) {
+    const offset = clamp01((span.start_ms - trace.start_ms) / total);
+    const width = Math.max(0.004, Math.min(1 - offset, span.duration_ms / total));
+    (rows[span.depth] ??= []).push({ span, offset, width });
+  }
+  return rows.filter(Boolean);
+}
+
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
@@ -387,6 +477,82 @@ export function mergeTailBatch(
 /** SigNoz filter expression for one trace's logs. */
 export function traceLogsFilter(traceId: string): string {
   return `trace_id = '${traceId.replace(/'/g, "")}'`;
+}
+
+// ── query filters ───────────────────────────────────────────────────────
+
+/** Facet selection per field: the values left unticked (all ticked = no filter). */
+export type FacetExclusions = Readonly<Record<string, readonly string[]>>;
+
+export function quoteValue(value: string): string {
+  return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+}
+
+/**
+ * The query bar's expression AND every facet's exclusions. An exclusion keeps rows without the
+ * field (SigNoz's NOT IN also matches missing fields, which is what unticking means here).
+ */
+export function combineFilter(
+  expression: string,
+  exclusions: FacetExclusions,
+  skipField?: string,
+): string {
+  const parts: string[] = [];
+  const trimmed = expression.trim();
+  if (trimmed) parts.push(trimmed.includes(" OR ") ? `(${trimmed})` : trimmed);
+  for (const [field, values] of Object.entries(exclusions)) {
+    if (field === skipField || values.length === 0) continue;
+    parts.push(`${field} NOT IN [${values.map(quoteValue).join(", ")}]`);
+  }
+  return parts.join(" AND ");
+}
+
+/** Appends `field op 'value'` to a query, as the detail drawer's filter in/out buttons do. */
+export function appendCondition(
+  expression: string,
+  field: string,
+  op: "=" | "!=",
+  value: string,
+): string {
+  const condition = `${field} ${op} ${quoteValue(value)}`;
+  const trimmed = expression.trim();
+  return trimmed ? `${trimmed} AND ${condition}` : condition;
+}
+
+export type QueryCompletion =
+  | { kind: "key"; prefix: string; start: number }
+  | { kind: "value"; key: string; prefix: string; start: number }
+  | null;
+
+/**
+ * What the query bar should suggest at the end of `text`: a field key while the last word is a
+ * bare identifier, a value after `key =` / `key !=` / `key IN [`, nothing inside other syntax.
+ */
+export function completionAt(text: string): QueryCompletion {
+  // An unquoted value has no spaces; a quoted one runs to the end of the text.
+  const value =
+    /([A-Za-z_][\w.]*)\s*(=|!=|IN \[|IN\[|LIKE|CONTAINS)\s*(?:'([^']*)|([^\s'\]]*))$/i.exec(text);
+  if (value) {
+    const prefix = value[3] ?? value[4] ?? "";
+    return { kind: "value", key: value[1], prefix, start: text.length - prefix.length };
+  }
+  const key = /(^|[\s(])([A-Za-z_][\w.]*)$/.exec(text);
+  if (key && !/^(AND|OR|NOT|IN|LIKE|EXISTS|CONTAINS)$/i.test(key[2])) {
+    return { kind: "key", prefix: key[2], start: text.length - key[2].length };
+  }
+  return null;
+}
+
+/** Applies a picked suggestion at the completion point. */
+export function applyCompletion(
+  text: string,
+  completion: NonNullable<QueryCompletion>,
+  picked: string,
+): string {
+  const head = text.slice(0, completion.start);
+  if (completion.kind === "key") return `${head}${picked} `;
+  const quoted = head.endsWith("'") ? head : `${head}'`;
+  return `${quoted}${picked.replace(/'/g, "\\'")}' `;
 }
 
 // ── "Ask agent about this" drafts ───────────────────────────────────────

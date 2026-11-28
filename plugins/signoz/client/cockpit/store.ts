@@ -15,7 +15,8 @@ export interface CockpitView {
   connectionId: string | null;
   section: SignozSection;
   range: TimeRange;
-  autoRefresh: boolean;
+  /** Auto refresh interval; 0 is off. */
+  refreshMs: number;
   /** Presets resolve against this minute; a refresh moves it. */
   anchor_ms: number;
   service: string | null;
@@ -31,7 +32,7 @@ const DEFAULT_VIEW: Omit<CockpitView, "anchor_ms"> = {
   connectionId: null,
   section: "services",
   range: { kind: "preset", preset: "1h" },
-  autoRefresh: true,
+  refreshMs: 0,
   service: null,
   traceId: null,
   dashboardId: null,
@@ -91,7 +92,8 @@ export interface CockpitActions {
   openSection: (section: SignozSection) => void;
   setConnection: (connectionId: string) => void;
   setPreset: (preset: RangePreset) => void;
-  setAutoRefresh: (on: boolean) => void;
+  setCustomRange: (start_ms: number, end_ms: number) => void;
+  setRefreshMs: (ms: number) => void;
   refresh: () => void;
   openService: (service: string | null) => void;
   openTrace: (traceId: string | null) => void;
@@ -115,8 +117,13 @@ export function useCockpitActions(serverId: string): CockpitActions {
       patchView(serverId, { range: { kind: "preset", preset }, anchor_ms: Date.now() }),
     [serverId],
   );
-  const setAutoRefresh = useCallback(
-    (autoRefresh: boolean) => patchView(serverId, { autoRefresh }),
+  const setCustomRange = useCallback(
+    (start_ms: number, end_ms: number) =>
+      patchView(serverId, { range: { kind: "custom", start_ms, end_ms }, anchor_ms: Date.now() }),
+    [serverId],
+  );
+  const setRefreshMs = useCallback(
+    (refreshMs: number) => patchView(serverId, { refreshMs }),
     [serverId],
   );
   const refresh = useCallback(() => patchView(serverId, { anchor_ms: Date.now() }), [serverId]);
@@ -152,7 +159,8 @@ export function useCockpitActions(serverId: string): CockpitActions {
       openSection,
       setConnection,
       setPreset,
-      setAutoRefresh,
+      setCustomRange,
+      setRefreshMs,
       refresh,
       openService,
       openTrace,
@@ -165,7 +173,8 @@ export function useCockpitActions(serverId: string): CockpitActions {
       openSection,
       setConnection,
       setPreset,
-      setAutoRefresh,
+      setCustomRange,
+      setRefreshMs,
       refresh,
       openService,
       openTrace,

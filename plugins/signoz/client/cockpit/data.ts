@@ -11,7 +11,7 @@ import {
   useHostRuntimeIsConnected,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
 import { useSignozConnections } from "../use-connections";
-import { refreshIntervalMs, resolveRange, type ResolvedRange } from "./model";
+import { resolveRange, type ResolvedRange } from "./model";
 import { useCockpitActions, useCockpitView } from "./store";
 
 /** A failed `signoz.*` request: the daemon's message and error code (`sign_in_again`, …). */
@@ -121,12 +121,13 @@ export function useRange(serverId: string): ResolvedRange {
 
 /** Moves the window forward on the preset's cadence while auto refresh is on. */
 export function useAutoRefresh(serverId: string, active: boolean): void {
-  const { range, autoRefresh } = useCockpitView(serverId);
+  const { range, refreshMs } = useCockpitView(serverId);
   const { refresh } = useCockpitActions(serverId);
-  const interval = refreshIntervalMs(range);
+  // A custom window is fixed; refreshing it would only repeat the same query.
+  const interval = range.kind === "custom" ? 0 : refreshMs;
   useEffect(() => {
-    if (!active || !autoRefresh || interval <= 0) return undefined;
+    if (!active || interval <= 0) return undefined;
     const timer = setInterval(refresh, interval);
     return () => clearInterval(timer);
-  }, [active, autoRefresh, interval, refresh]);
+  }, [active, interval, refresh]);
 }

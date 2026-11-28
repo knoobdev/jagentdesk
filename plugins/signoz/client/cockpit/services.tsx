@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type {
@@ -8,10 +8,18 @@ import type {
   SignozTraceRow,
 } from "@jagentdesk/protocol/signoz/rpc-schemas";
 import type { Theme } from "../../../../packages/app/src/plugins/builtin/host-api";
-import { Sparkline, TimeSeriesChart } from "./charts";
+import { TimeSeriesChart } from "./charts";
 import type { CockpitContext } from "./context";
 import { useSignoz } from "./data";
-import { formatClock, formatCompact, formatDuration, formatPercent, formatRate } from "./model";
+import {
+  fixed2,
+  formatCompact,
+  formatDuration,
+  formatPercent,
+  formatPreciseTime,
+  formatRate,
+  quoteValue,
+} from "./model";
 import { useCockpitActions } from "./store";
 import {
   Card,
@@ -19,19 +27,25 @@ import {
   ColumnHeader,
   DetailHeader,
   EmptyText,
-  EntityActions,
   ErrorState,
   HeaderCell,
   LoadingState,
   SearchField,
+  TableFooter,
+  TableFrame,
   TableRow,
+  sortRows,
+  useEntityActionsNode,
+  useSort,
 } from "./ui";
 
-const COLUMN = { p99: 104, avg: 104, error: 96, ops: 96, calls: 96, trend: 96 } as const;
-
-/** Services (spec 43.3): RED per service for the window, then a service's own page. */
+/** Services (spec 43.3), like SigNoz's Services page and its per-service page. */
 export function ServicesSection({ ctx, service }: { ctx: CockpitContext; service: string | null }) {
-  return service ? <ServiceDetail ctx={ctx} service={service} /> : <ServicesList ctx={ctx} />;
+  return (
+    <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
+      {service ? <ServiceDetail ctx={ctx} service={service} /> : <ServicesList ctx={ctx} />}
+    </ScrollView>
+  );
 }
 
 function useServices(ctx: CockpitContext) {
@@ -42,44 +56,23 @@ function useServices(ctx: CockpitContext) {
   });
 }
 
-/** Entry-point span counts per service and step, for the trend column. */
-function useServiceTrends(ctx: CockpitContext): Map<string, (number | null)[]> {
-  const load = useSignoz(ctx.serverId, "signoz.query.aggregate.request", {
-    connectionId: ctx.connectionId,
-    start_ms: ctx.range.start_ms,
-    end_ms: ctx.range.end_ms,
-    signal: "traces",
-    aggregations: ["count()"],
-    groupBy: ["service.name"],
-    filter: "isEntryPoint = true",
-    requestType: "time_series",
-    step_s: ctx.step_s,
-  });
-  return useMemo(() => {
-    const map = new Map<string, (number | null)[]>();
-    for (const series of load.data?.result?.series ?? []) {
-      const name = series.labels["service.name"] ?? series.label;
-      map.set(
-        name,
-        series.points.map((point) => point.v),
-      );
-    }
-    return map;
-  }, [load.data]);
-}
-
 function ServicesList({ ctx }: { ctx: CockpitContext }) {
   const { t } = useTranslation();
   const { openService } = useCockpitActions(ctx.serverId);
   const [search, setSearch] = useState("");
+  const [sort, toggleSort] = useSort(null);
   const load = useServices(ctx);
-  const trends = useServiceTrends(ctx);
   const rows = useMemo(() => {
     const needle = search.trim().toLowerCase();
     const all = load.data?.services ?? [];
-    return needle ? all.filter((row) => row.name.toLowerCase().includes(needle)) : all;
-  }, [load.data, search]);
-
+    const filtered = needle ? all.filter((row) => row.name.toLowerCase().includes(needle)) : all;
+    return sortRows(filtered, sort, {
+      name: (row) => row.name,
+      p99: (row) => row.p99_ms,
+      errorRate: (row) => row.errorRate,
+      ops: (row) => row.callRate,
+    });
+  }, [load.data, search, sort]);
   return (
     <View style={styles.section} testID="signoz-services">
       <SearchField
@@ -100,52 +93,46 @@ function ServicesList({ ctx }: { ctx: CockpitContext }) {
         />
       ) : null}
       {rows.length > 0 ? (
-        <View>
+        <TableFrame testID="signoz-services-table">
           {ctx.compact ? null : (
             <ColumnHeader>
-              <HeaderCell label={t("signozCockpit.services.columns.service")} flex={1} />
               <HeaderCell
-                label={t("signozCockpit.services.columns.p99")}
-                width={COLUMN.p99}
-                align="right"
+                label={t("signozCockpit.services.columns.application")}
+                flex={2}
+                sortKey="name"
+                sort={sort}
+                onSort={toggleSort}
               />
               <HeaderCell
-                label={t("signozCockpit.services.columns.avg")}
-                width={COLUMN.avg}
-                align="right"
+                label={t("signozCockpit.services.columns.p99Ms")}
+                flex={1.4}
+                sortKey="p99"
+                sort={sort}
+                onSort={toggleSort}
               />
               <HeaderCell
-                label={t("signozCockpit.services.columns.errorRate")}
-                width={COLUMN.error}
-                align="right"
+                label={t("signozCockpit.services.columns.errorRatePct")}
+                flex={1.4}
+                sortKey="errorRate"
+                sort={sort}
+                onSort={toggleSort}
               />
               <HeaderCell
-                label={t("signozCockpit.services.columns.opsPerSec")}
-                width={COLUMN.ops}
-                align="right"
-              />
-              <HeaderCell
-                label={t("signozCockpit.services.columns.calls")}
-                width={COLUMN.calls}
-                align="right"
-              />
-              <HeaderCell
-                label={t("signozCockpit.services.columns.trend")}
-                width={COLUMN.trend}
-                align="right"
+                label={t("signozCockpit.services.columns.opsPerSecond")}
+                flex={1.4}
+                sortKey="ops"
+                sort={sort}
+                onSort={toggleSort}
               />
             </ColumnHeader>
           )}
           {rows.map((row) => (
-            <ServiceRow
-              key={row.name}
-              row={row}
-              compact={ctx.compact}
-              trend={trends.get(row.name) ?? null}
-              onOpen={openService}
-            />
+            <ServiceRow key={row.name} row={row} compact={ctx.compact} onOpen={openService} />
           ))}
-        </View>
+        </TableFrame>
+      ) : null}
+      {rows.length > 0 ? (
+        <TableFooter text={t("signozCockpit.services.footer", { count: rows.length })} />
       ) : null}
     </View>
   );
@@ -154,17 +141,14 @@ function ServicesList({ ctx }: { ctx: CockpitContext }) {
 function ServiceRow({
   row,
   compact,
-  trend,
   onOpen,
 }: {
   row: SignozServiceRow;
   compact: boolean;
-  trend: (number | null)[] | null;
   onOpen: (service: string) => void;
 }) {
   const { t } = useTranslation();
   const open = useCallback(() => onOpen(row.name), [onOpen, row.name]);
-  const hasErrors = row.errorRate > 0;
   if (compact) {
     return (
       <TableRow
@@ -174,14 +158,14 @@ function ServiceRow({
         accessibilityLabel={row.name}
       >
         <View style={styles.twoLine}>
-          <Text style={styles.name} numberOfLines={1}>
+          <Text style={styles.link} numberOfLines={1}>
             {row.name}
           </Text>
-          <Text style={[styles.secondLine, hasErrors ? styles.danger : null]} numberOfLines={1}>
+          <Text style={styles.secondLine} numberOfLines={1}>
             {t("signozCockpit.services.compactLine", {
-              p99: formatDuration(row.p99_ms),
-              errorRate: formatPercent(row.errorRate),
-              ops: formatRate(row.callRate),
+              p99: fixed2(row.p99_ms),
+              errorRate: fixed2(row.errorRate),
+              ops: fixed2(row.callRate),
             })}
           </Text>
         </View>
@@ -190,34 +174,46 @@ function ServiceRow({
   }
   return (
     <TableRow onPress={open} testID={`signoz-service-${row.name}`} accessibilityLabel={row.name}>
-      <Cell flex={1}>{row.name}</Cell>
-      <Cell width={COLUMN.p99} align="right">
-        {formatDuration(row.p99_ms)}
-      </Cell>
-      <Cell width={COLUMN.avg} align="right" muted>
-        {formatDuration(row.avg_ms)}
-      </Cell>
-      <Cell width={COLUMN.error} align="right" danger={hasErrors}>
-        {formatPercent(row.errorRate)}
-      </Cell>
-      <Cell width={COLUMN.ops} align="right">
-        {formatRate(row.callRate)}
-      </Cell>
-      <Cell width={COLUMN.calls} align="right" muted>
-        {formatCompact(row.calls)}
-      </Cell>
-      <View style={styles.trend}>
-        {trend ? (
-          <Sparkline values={trend} width={COLUMN.trend - 8} height={24} danger={false} />
-        ) : null}
-      </View>
+      <Text style={[styles.link, styles.flex2]} numberOfLines={1}>
+        {row.name}
+      </Text>
+      <Cell flex={1.4}>{fixed2(row.p99_ms)}</Cell>
+      <Cell flex={1.4}>{fixed2(row.errorRate)}</Cell>
+      <Cell flex={1.4}>{fixed2(row.callRate)}</Cell>
     </TableRow>
+  );
+}
+
+type ServiceTab = "overview" | "db" | "external";
+
+function TabLink({
+  id,
+  label,
+  active,
+  onPick,
+}: {
+  id: ServiceTab;
+  label: string;
+  active: boolean;
+  onPick: (id: ServiceTab) => void;
+}) {
+  const pick = useCallback(() => onPick(id), [id, onPick]);
+  return (
+    <Pressable
+      onPress={pick}
+      style={[styles.tabLink, active ? styles.tabLinkActive : null]}
+      accessibilityRole="tab"
+      testID={`signoz-service-tab-${id}`}
+    >
+      <Text style={[styles.tabLinkText, active ? styles.tabLinkTextActive : null]}>{label}</Text>
+    </Pressable>
   );
 }
 
 function ServiceDetail({ ctx, service }: { ctx: CockpitContext; service: string }) {
   const { t } = useTranslation();
   const { openService } = useCockpitActions(ctx.serverId);
+  const [tab, setTab] = useState<ServiceTab>("overview");
   const back = useCallback(() => openService(null), [openService]);
   const services = useServices(ctx);
   const row = services.data?.services.find((entry) => entry.name === service) ?? null;
@@ -234,19 +230,14 @@ function ServiceDetail({ ctx, service }: { ctx: CockpitContext; service: string 
     () => ({ kind: "service" as const, name: service, webUrl: webUrl ?? "", summary }),
     [service, summary, webUrl],
   );
-  const actions = useMemo(
-    () => (
-      <EntityActions
-        serverId={ctx.serverId}
-        webUrl={webUrl}
-        subject={subject}
-        connectionName={ctx.connection.name}
-        rangeLabel={ctx.rangeLabel}
-        compact={ctx.compact}
-      />
-    ),
-    [ctx.compact, ctx.connection.name, ctx.rangeLabel, ctx.serverId, subject, webUrl],
-  );
+  const actions = useEntityActionsNode({
+    serverId: ctx.serverId,
+    webUrl,
+    subject,
+    connectionName: ctx.connection.name,
+    rangeLabel: ctx.rangeLabel,
+    compact: ctx.compact,
+  });
   return (
     <View style={styles.section} testID="signoz-service-detail">
       <DetailHeader
@@ -256,32 +247,55 @@ function ServiceDetail({ ctx, service }: { ctx: CockpitContext; service: string 
         subtitle={summary || null}
         actions={actions}
       />
-      {row && !ctx.compact ? <ServiceStats row={row} /> : null}
-      <ServiceCharts ctx={ctx} service={service} />
-      <ServiceOperations ctx={ctx} service={service} />
-      <ServiceRecentErrors ctx={ctx} service={service} />
+      <View style={styles.tabLinks} accessibilityRole="tablist">
+        <TabLink
+          id="overview"
+          label={t("signozCockpit.services.tabOverview")}
+          active={tab === "overview"}
+          onPick={setTab}
+        />
+        <TabLink
+          id="db"
+          label={t("signozCockpit.services.tabDb")}
+          active={tab === "db"}
+          onPick={setTab}
+        />
+        <TabLink
+          id="external"
+          label={t("signozCockpit.services.tabExternal")}
+          active={tab === "external"}
+          onPick={setTab}
+        />
+      </View>
+      {tab === "overview" ? (
+        <>
+          <ServiceCharts ctx={ctx} service={service} />
+          <ServiceOperations ctx={ctx} service={service} />
+          <ServiceRecentErrors ctx={ctx} service={service} />
+        </>
+      ) : null}
+      {tab === "db" ? (
+        <CallMetrics
+          ctx={ctx}
+          filter={`service.name = ${quoteValue(service)} AND db.system EXISTS`}
+          groupBy="db.system"
+          emptyKey="signozCockpit.services.noDbCalls"
+        />
+      ) : null}
+      {tab === "external" ? (
+        <CallMetrics
+          ctx={ctx}
+          filter={`service.name = ${quoteValue(service)} AND kind_string = 'Client' AND db.system NOT EXISTS`}
+          groupBy="name"
+          emptyKey="signozCockpit.services.noExternalCalls"
+        />
+      ) : null}
     </View>
   );
 }
 
-function ServiceStats({ row }: { row: SignozServiceRow }) {
-  const { t } = useTranslation();
-  return (
-    <View style={styles.statRow} testID="signoz-service-stats">
-      <Stat label={t("signozCockpit.services.columns.p99")} value={formatDuration(row.p99_ms)} />
-      <Stat label={t("signozCockpit.services.columns.avg")} value={formatDuration(row.avg_ms)} />
-      <Stat
-        label={t("signozCockpit.services.columns.errorRate")}
-        value={formatPercent(row.errorRate)}
-        danger={row.errorRate > 0}
-      />
-      <Stat
-        label={t("signozCockpit.services.columns.opsPerSec")}
-        value={formatRate(row.callRate)}
-      />
-      <Stat label={t("signozCockpit.services.columns.calls")} value={formatCompact(row.calls)} />
-    </View>
-  );
+function dangerTone() {
+  return "danger" as const;
 }
 
 function ServiceCharts({ ctx, service }: { ctx: CockpitContext; service: string }) {
@@ -293,10 +307,9 @@ function ServiceCharts({ ctx, service }: { ctx: CockpitContext; service: string 
     service,
     step_s: ctx.step_s,
   });
-  const cardStyle = ctx.compact ? styles.chartCardCompact : styles.chartCard;
-  if (overview.error) {
+  const cardStyle = ctx.compact ? styles.chartCompact : styles.chart;
+  if (overview.error)
     return <ErrorState serverId={ctx.serverId} error={overview.error} onRetry={overview.reload} />;
-  }
   return (
     <View style={styles.chartGrid}>
       <Card
@@ -307,7 +320,7 @@ function ServiceCharts({ ctx, service }: { ctx: CockpitContext; service: string 
         {overview.loading ? (
           <LoadingState />
         ) : (
-          <TimeSeriesChart series={overview.data?.latency ?? []} unit="ms" />
+          <TimeSeriesChart series={overview.data?.latency ?? []} unit="ms" domain={ctx.range} />
         )}
       </Card>
       <Card
@@ -318,7 +331,7 @@ function ServiceCharts({ ctx, service }: { ctx: CockpitContext; service: string 
         {overview.loading ? (
           <LoadingState />
         ) : (
-          <TimeSeriesChart series={overview.data?.throughput ?? []} unit="ops" />
+          <TimeSeriesChart series={overview.data?.throughput ?? []} unit="ops" domain={ctx.range} />
         )}
       </Card>
       <Card
@@ -332,7 +345,8 @@ function ServiceCharts({ ctx, service }: { ctx: CockpitContext; service: string 
           <TimeSeriesChart
             series={overview.data?.errorRate ?? []}
             unit="percent"
-            colorFor={dangerColor}
+            colorFor={dangerTone}
+            domain={ctx.range}
           />
         )}
       </Card>
@@ -342,13 +356,25 @@ function ServiceCharts({ ctx, service }: { ctx: CockpitContext; service: string 
 
 function ServiceOperations({ ctx, service }: { ctx: CockpitContext; service: string }) {
   const { t } = useTranslation();
+  const [sort, toggleSort] = useSort(null);
   const operations = useSignoz(ctx.serverId, "signoz.service.operations.request", {
     connectionId: ctx.connectionId,
     start_ms: ctx.range.start_ms,
     end_ms: ctx.range.end_ms,
     service,
   });
-  const rows = operations.data?.operations ?? [];
+  const rows = useMemo(
+    () =>
+      sortRows(operations.data?.operations ?? [], sort, {
+        name: (row) => row.name,
+        p50: (row) => row.p50_ms,
+        p95: (row) => row.p95_ms,
+        p99: (row) => row.p99_ms,
+        calls: (row) => row.calls,
+        errorRate: (row) => (row.calls > 0 ? row.errors / row.calls : 0),
+      }),
+    [operations.data, sort],
+  );
   return (
     <Card title={t("signozCockpit.services.operations")} testID="signoz-service-operations">
       {operations.error ? <ErrorState serverId={ctx.serverId} error={operations.error} /> : null}
@@ -356,23 +382,59 @@ function ServiceOperations({ ctx, service }: { ctx: CockpitContext; service: str
       {operations.data && rows.length === 0 ? (
         <EmptyText text={t("signozCockpit.services.noOperations")} />
       ) : null}
-      {rows.length > 0 && !ctx.compact ? (
-        <ColumnHeader>
-          <HeaderCell label={t("signozCockpit.services.columns.operation")} flex={1} />
-          <HeaderCell label="P50" width={88} align="right" />
-          <HeaderCell label="P95" width={88} align="right" />
-          <HeaderCell label="P99" width={88} align="right" />
-          <HeaderCell label={t("signozCockpit.services.columns.calls")} width={80} align="right" />
-          <HeaderCell
-            label={t("signozCockpit.services.columns.errorRate")}
-            width={88}
-            align="right"
-          />
-        </ColumnHeader>
+      {rows.length > 0 ? (
+        <TableFrame>
+          {ctx.compact ? null : (
+            <ColumnHeader>
+              <HeaderCell
+                label={t("signozCockpit.services.columns.name")}
+                flex={2}
+                sortKey="name"
+                sort={sort}
+                onSort={toggleSort}
+              />
+              <HeaderCell
+                label={t("signozCockpit.services.columns.p50Ms")}
+                flex={1}
+                sortKey="p50"
+                sort={sort}
+                onSort={toggleSort}
+              />
+              <HeaderCell
+                label={t("signozCockpit.services.columns.p95Ms")}
+                flex={1}
+                sortKey="p95"
+                sort={sort}
+                onSort={toggleSort}
+              />
+              <HeaderCell
+                label={t("signozCockpit.services.columns.p99OpMs")}
+                flex={1}
+                sortKey="p99"
+                sort={sort}
+                onSort={toggleSort}
+              />
+              <HeaderCell
+                label={t("signozCockpit.services.columns.numberOfCalls")}
+                flex={1}
+                sortKey="calls"
+                sort={sort}
+                onSort={toggleSort}
+              />
+              <HeaderCell
+                label={t("signozCockpit.services.columns.errorRate")}
+                flex={1}
+                sortKey="errorRate"
+                sort={sort}
+                onSort={toggleSort}
+              />
+            </ColumnHeader>
+          )}
+          {rows.map((operation) => (
+            <OperationRow key={operation.name} operation={operation} compact={ctx.compact} />
+          ))}
+        </TableFrame>
       ) : null}
-      {rows.map((operation) => (
-        <OperationRow key={operation.name} operation={operation} compact={ctx.compact} />
-      ))}
     </Card>
   );
 }
@@ -383,11 +445,11 @@ function OperationRow({ operation, compact }: { operation: SignozOperationRow; c
     return (
       <TableRow twoLine>
         <View style={styles.twoLine}>
-          <Text style={styles.name} numberOfLines={1}>
+          <Text style={styles.link} numberOfLines={1}>
             {operation.name}
           </Text>
           <Text style={[styles.secondLine, rate > 0 ? styles.danger : null]} numberOfLines={1}>
-            {`P99 ${formatDuration(operation.p99_ms)} · ${formatCompact(operation.calls)} · ${formatPercent(rate)}`}
+            {`P99 ${fixed2(operation.p99_ms)} ms · ${formatCompact(operation.calls)} · ${fixed2(rate)} %`}
           </Text>
         </View>
       </TableRow>
@@ -395,21 +457,15 @@ function OperationRow({ operation, compact }: { operation: SignozOperationRow; c
   }
   return (
     <TableRow testID={`signoz-operation-${operation.name}`}>
-      <Cell flex={1}>{operation.name}</Cell>
-      <Cell width={88} align="right" muted>
-        {formatDuration(operation.p50_ms)}
-      </Cell>
-      <Cell width={88} align="right" muted>
-        {formatDuration(operation.p95_ms)}
-      </Cell>
-      <Cell width={88} align="right">
-        {formatDuration(operation.p99_ms)}
-      </Cell>
-      <Cell width={80} align="right">
-        {formatCompact(operation.calls)}
-      </Cell>
-      <Cell width={88} align="right" danger={rate > 0}>
-        {formatPercent(rate)}
+      <Text style={[styles.link, styles.flex2]} numberOfLines={1}>
+        {operation.name}
+      </Text>
+      <Cell flex={1}>{fixed2(operation.p50_ms)}</Cell>
+      <Cell flex={1}>{fixed2(operation.p95_ms)}</Cell>
+      <Cell flex={1}>{fixed2(operation.p99_ms)}</Cell>
+      <Cell flex={1}>{String(operation.calls)}</Cell>
+      <Cell flex={1} danger={rate > 0}>
+        {`${fixed2(rate)} %`}
       </Cell>
     </TableRow>
   );
@@ -433,15 +489,15 @@ function ServiceRecentErrors({ ctx, service }: { ctx: CockpitContext; service: s
       {errors.data && errors.data.traces.length === 0 ? (
         <EmptyText text={t("signozCockpit.services.noRecentErrors")} />
       ) : null}
-      {(errors.data?.traces ?? []).map((trace) => (
-        <ErrorTraceRow key={trace.traceId} trace={trace} onOpen={openTrace} />
-      ))}
+      {(errors.data?.traces.length ?? 0) > 0 ? (
+        <TableFrame>
+          {(errors.data?.traces ?? []).map((trace) => (
+            <ErrorTraceRow key={trace.traceId} trace={trace} onOpen={openTrace} />
+          ))}
+        </TableFrame>
+      ) : null}
     </Card>
   );
-}
-
-function dangerColor() {
-  return "danger" as const;
 }
 
 function ErrorTraceRow({
@@ -458,58 +514,99 @@ function ErrorTraceRow({
       testID={`signoz-error-trace-${trace.traceId}`}
       accessibilityLabel={trace.rootName}
     >
-      <Cell width={76} muted>
-        {formatClock(trace.timestamp_ms)}
+      <Cell width={190} mono muted>
+        {formatPreciseTime(trace.timestamp_ms)}
       </Cell>
       <Cell flex={1}>{trace.rootName}</Cell>
-      <Cell width={88} align="right">
+      <Cell width={96} align="right">
         {formatDuration(trace.duration_ms)}
       </Cell>
-      <Cell width={96} mono muted>
-        {trace.traceId.slice(0, 10)}
+      <Cell width={110} mono muted>
+        {trace.traceId.slice(0, 12)}
       </Cell>
     </TableRow>
   );
 }
 
-function Stat({ label, value, danger }: { label: string; value: string; danger?: boolean }) {
+/** "DB Call Metrics" / "External Metrics": call rate and duration of matching client spans. */
+function CallMetrics({
+  ctx,
+  filter,
+  groupBy,
+  emptyKey,
+}: {
+  ctx: CockpitContext;
+  filter: string;
+  groupBy: string;
+  emptyKey: string;
+}) {
+  const { t } = useTranslation();
+  const base = {
+    connectionId: ctx.connectionId,
+    start_ms: ctx.range.start_ms,
+    end_ms: ctx.range.end_ms,
+    signal: "traces",
+    filter,
+    groupBy: [groupBy],
+    requestType: "time_series",
+    step_s: ctx.step_s,
+  };
+  const rate = useSignoz(ctx.serverId, "signoz.query.aggregate.request", {
+    ...base,
+    aggregations: ["rate()"],
+  });
+  const duration = useSignoz(ctx.serverId, "signoz.query.aggregate.request", {
+    ...base,
+    aggregations: ["avg(duration_nano)"],
+  });
+  const cardStyle = ctx.compact ? styles.chartCompact : styles.chartHalf;
+  const empty = rate.data?.result && rate.data.result.series.length === 0;
+  if (empty) return <EmptyText text={t(emptyKey)} />;
   return (
-    <View style={styles.stat}>
-      <Text style={styles.statLabel}>{label}</Text>
-      <Text style={[styles.statValue, danger ? styles.danger : null]} selectable>
-        {value}
-      </Text>
+    <View style={styles.chartGrid}>
+      <Card title={t("signozCockpit.services.callsRate")} style={cardStyle}>
+        {rate.error ? <ErrorState serverId={ctx.serverId} error={rate.error} /> : null}
+        {rate.loading ? <LoadingState /> : null}
+        {rate.data?.result ? (
+          <TimeSeriesChart series={rate.data.result.series} unit="ops" domain={ctx.range} />
+        ) : null}
+      </Card>
+      <Card title={t("signozCockpit.services.callsDuration")} style={cardStyle}>
+        {duration.error ? <ErrorState serverId={ctx.serverId} error={duration.error} /> : null}
+        {duration.loading ? <LoadingState /> : null}
+        {duration.data?.result ? (
+          <TimeSeriesChart series={duration.data.result.series} unit="ns" domain={ctx.range} />
+        ) : null}
+      </Card>
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  section: { gap: theme.spacing[4] },
+  flex: { flex: 1 },
+  flex2: { flex: 2 },
+  content: { paddingBottom: theme.spacing[8] },
+  section: { gap: theme.spacing[3] },
   twoLine: { flex: 1, gap: 2 },
-  name: { fontSize: 14, fontWeight: theme.fontWeight.medium, color: theme.colors.foreground },
+  link: { fontSize: 14, fontWeight: theme.fontWeight.medium, color: theme.colors.accent },
   secondLine: { fontSize: 12, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] },
   danger: { color: theme.colors.statusDanger },
-  trend: { width: COLUMN.trend, alignItems: "flex-end" },
-  chartGrid: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[4] },
-  chartCard: { flexGrow: 1, flexBasis: 360, minWidth: 320 },
-  chartCardCompact: { width: "100%" },
-  statRow: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[3] },
-  stat: {
-    flexGrow: 1,
-    flexBasis: 140,
-    paddingVertical: theme.spacing[3],
-    paddingHorizontal: theme.spacing[4],
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-    gap: 2,
+  tabLinks: {
+    flexDirection: "row",
+    gap: theme.spacing[6],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
   },
-  statLabel: { fontSize: 12, color: theme.colors.foregroundMuted },
-  statValue: {
-    fontSize: 20,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foreground,
-    fontVariant: ["tabular-nums"],
+  tabLink: {
+    paddingVertical: theme.spacing[2],
+    borderBottomWidth: 2,
+    borderBottomColor: "transparent",
   },
+  tabLinkActive: { borderBottomColor: theme.colors.accent },
+  tabLinkText: { fontSize: 14, color: theme.colors.foreground },
+  tabLinkTextActive: { color: theme.colors.accent, fontWeight: theme.fontWeight.medium },
+  chartGrid: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[3] },
+  chart: { flexGrow: 1, flexBasis: 300, minWidth: 280 },
+  chartHalf: { flexGrow: 1, flexBasis: 420, minWidth: 320 },
+  chartCompact: { width: "100%" },
 }));

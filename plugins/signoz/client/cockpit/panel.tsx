@@ -13,7 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react-native";
 import { GumloopRow, type Theme } from "../../../../packages/app/src/plugins/builtin/host-api";
-import { ConnectionPicker, TimeRangePicker } from "./controls";
+import { ConnectionPicker } from "./controls";
 import { useActiveConnection, useSignoz } from "./data";
 import { SIGNOZ_SECTIONS, type SignozSection } from "./model";
 import { useCockpitActions, useCockpitView } from "./store";
@@ -95,10 +95,6 @@ export function SignozCockpitPanel({ serverId }: { serverId: string }) {
             count={section === "alerts" ? firing : null}
           />
         ))}
-      </View>
-      <View style={styles.block}>
-        <Text style={styles.heading}>{t("signozCockpit.range.label")}</Text>
-        <TimeRangePicker serverId={serverId} fullWidth />
       </View>
     </ScrollView>
   );

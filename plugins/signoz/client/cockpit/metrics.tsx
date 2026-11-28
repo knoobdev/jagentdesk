@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { SignozMetric } from "@jagentdesk/protocol/signoz/rpc-schemas";
@@ -55,42 +55,44 @@ export function MetricsSection({ ctx }: { ctx: CockpitContext }) {
   });
   const metrics = list.data?.metrics ?? [];
   return (
-    <View style={ctx.compact ? styles.stack : styles.split} testID="signoz-metrics">
-      <View style={ctx.compact ? styles.listCompact : styles.list}>
-        <SearchField
-          value={search}
-          onChangeText={setSearch}
-          placeholder={t("signozCockpit.metrics.search")}
-          compact={ctx.compact}
-          testID="signoz-metrics-search"
-        />
-        {list.error ? (
-          <ErrorState serverId={ctx.serverId} error={list.error} onRetry={list.reload} />
-        ) : null}
-        {list.loading ? <LoadingState /> : null}
-        {list.data && metrics.length === 0 ? (
-          <EmptyText text={t("signozCockpit.metrics.empty")} />
-        ) : null}
-        <View style={ctx.compact ? styles.metricScrollCompact : null}>
-          {metrics.map((entry) => (
-            <MetricRow
-              key={entry.name}
-              metric={entry}
-              selected={entry.name === metric?.name}
-              onPick={setMetric}
-            />
-          ))}
+    <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <View style={ctx.compact ? styles.stack : styles.split} testID="signoz-metrics">
+        <View style={ctx.compact ? styles.listCompact : styles.list}>
+          <SearchField
+            value={search}
+            onChangeText={setSearch}
+            placeholder={t("signozCockpit.metrics.search")}
+            compact={ctx.compact}
+            testID="signoz-metrics-search"
+          />
+          {list.error ? (
+            <ErrorState serverId={ctx.serverId} error={list.error} onRetry={list.reload} />
+          ) : null}
+          {list.loading ? <LoadingState /> : null}
+          {list.data && metrics.length === 0 ? (
+            <EmptyText text={t("signozCockpit.metrics.empty")} />
+          ) : null}
+          <View style={ctx.compact ? styles.metricScrollCompact : null}>
+            {metrics.map((entry) => (
+              <MetricRow
+                key={entry.name}
+                metric={entry}
+                selected={entry.name === metric?.name}
+                onPick={setMetric}
+              />
+            ))}
+          </View>
+        </View>
+        <View style={styles.chartColumn}>
+          {metric ? (
+            // Keyed by name: a new metric starts from the daemon's default aggregations.
+            <MetricChart key={metric.name} ctx={ctx} metric={metric} />
+          ) : (
+            <EmptyText text={t("signozCockpit.metrics.pick")} testID="signoz-metrics-pick" />
+          )}
         </View>
       </View>
-      <View style={styles.chartColumn}>
-        {metric ? (
-          // Keyed by name: a new metric starts from the daemon's default aggregations.
-          <MetricChart key={metric.name} ctx={ctx} metric={metric} />
-        ) : (
-          <EmptyText text={t("signozCockpit.metrics.pick")} testID="signoz-metrics-pick" />
-        )}
-      </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -239,6 +241,8 @@ function MetricRow({
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
+  scroll: { flex: 1 },
+  scrollContent: { paddingBottom: theme.spacing[8] },
   split: { flexDirection: "row", alignItems: "flex-start", gap: theme.spacing[4] },
   stack: { gap: theme.spacing[4] },
   list: { width: 320, gap: theme.spacing[2] },

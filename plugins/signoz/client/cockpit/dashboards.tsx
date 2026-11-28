@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
-import { ScrollView, Text, TextInput, View, type LayoutChangeEvent } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { ExternalLink } from "lucide-react-native";
+import { Calendar, ExternalLink, LayoutDashboard, Lock } from "lucide-react-native";
 import type {
   SignozDashboard,
   SignozDashboardSummary,
@@ -19,11 +19,20 @@ import {
 import { BarList, PieChart, TimeSeriesChart } from "./charts";
 import type { CockpitContext } from "./context";
 import { useSignoz } from "./data";
-import { formatDateTime, formatUnitValue, histogramBuckets, keyed, scalarEntries } from "./model";
+import {
+  epochDigitsToMs,
+  formatDateTime,
+  formatUnitValue,
+  histogramBuckets,
+  keyed,
+  scalarEntries,
+} from "./model";
 import { useCockpitActions } from "./store";
 import {
   Cell,
   ColumnHeader,
+  TableFooter,
+  TableFrame,
   DetailHeader,
   EmptyText,
   useEntityActionsNode,
@@ -35,8 +44,8 @@ import {
   TableRow,
 } from "./ui";
 
-/** SigNoz grid rows are 30 px; the panel header takes 36 of them. */
-const ROW_UNIT = 30;
+/** One grid row unit, as in SigNoz's dashboard grid (react-grid-layout rowHeight 45). */
+const ROW_UNIT = 45;
 const GRID_GAP = 12;
 const PANEL_HEAD = 36;
 
@@ -47,7 +56,11 @@ export function DashboardsSection({
   ctx: CockpitContext;
   dashboardId: string | null;
 }) {
-  return dashboardId ? <DashboardView ctx={ctx} id={dashboardId} /> : <DashboardList ctx={ctx} />;
+  return (
+    <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
+      {dashboardId ? <DashboardView ctx={ctx} id={dashboardId} /> : <DashboardList ctx={ctx} />}
+    </ScrollView>
+  );
 }
 
 function DashboardList({ ctx }: { ctx: CockpitContext }) {
@@ -71,11 +84,15 @@ function DashboardList({ ctx }: { ctx: CockpitContext }) {
   }, [load.data, search]);
   return (
     <View style={styles.section} testID="signoz-dashboards">
+      <View style={styles.titleRow}>
+        <Text style={styles.title}>{t("signozCockpit.dashboards.allDashboards")}</Text>
+        <Text style={styles.count}>{load.data?.total ?? rows.length}</Text>
+      </View>
       <SearchField
         value={search}
         onChangeText={setSearch}
         placeholder={t("signozCockpit.dashboards.search")}
-        compact={ctx.compact}
+        compact
         testID="signoz-dashboards-search"
       />
       {load.error ? (
@@ -86,64 +103,70 @@ function DashboardList({ ctx }: { ctx: CockpitContext }) {
         <EmptyText text={t("signozCockpit.dashboards.empty")} />
       ) : null}
       {rows.length > 0 ? (
-        <View>
-          {ctx.compact ? null : (
-            <ColumnHeader>
-              <HeaderCell label={t("signozCockpit.dashboards.columns.title")} flex={1} />
-              <HeaderCell label={t("signozCockpit.dashboards.columns.tags")} width={220} />
-              <HeaderCell label={t("signozCockpit.dashboards.columns.updated")} width={170} />
-            </ColumnHeader>
-          )}
+        <TableFrame>
+          <View style={styles.resultsBar}>
+            <Text style={styles.resultsText}>{t("signozCockpit.dashboards.results")}</Text>
+          </View>
           {rows.map((row) => (
-            <DashboardRow key={row.id} row={row} compact={ctx.compact} onOpen={openDashboard} />
+            <DashboardRow key={row.id} row={row} onOpen={openDashboard} />
           ))}
-        </View>
+        </TableFrame>
+      ) : null}
+      {rows.length > 0 ? (
+        <TableFooter
+          text={t("signozCockpit.dashboards.footer", {
+            shown: rows.length,
+            count: load.data?.total ?? rows.length,
+          })}
+        />
       ) : null}
     </View>
   );
 }
 
+/** One dashboard card: icon and title, last update and who made it, tags on the right. */
 function DashboardRow({
   row,
-  compact,
   onOpen,
 }: {
   row: SignozDashboardSummary;
-  compact: boolean;
   onOpen: (id: string) => void;
 }) {
   const open = useCallback(() => onOpen(row.id), [onOpen, row.id]);
-  if (compact) {
-    return (
-      <TableRow
-        onPress={open}
-        twoLine
-        testID={`signoz-dashboard-${row.id}`}
-        accessibilityLabel={row.title}
-      >
-        <View style={styles.twoLine}>
-          <Text style={styles.name} numberOfLines={1}>
-            {row.title}
-          </Text>
-          <Text style={styles.secondLine} numberOfLines={1}>
-            {[row.tags.join(", "), formatDateTime(row.updatedAt_ms)].filter(Boolean).join(" · ")}
-          </Text>
-        </View>
-      </TableRow>
-    );
-  }
   return (
-    <TableRow onPress={open} testID={`signoz-dashboard-${row.id}`} accessibilityLabel={row.title}>
-      <Cell flex={1}>{row.title}</Cell>
-      <Cell width={220} muted>
-        {row.tags.join(", ")}
-      </Cell>
-      <Cell width={170} muted>
-        {formatDateTime(row.updatedAt_ms)}
-      </Cell>
-    </TableRow>
+    <Pressable
+      onPress={open}
+      style={styles.card}
+      accessibilityRole="button"
+      accessibilityLabel={row.title}
+      testID={`signoz-dashboard-${row.id}`}
+    >
+      <View style={styles.cardTop}>
+        <ThemedDashboardIcon size={14} uniProps={mutedIcon} />
+        <Text style={styles.cardTitle} numberOfLines={1}>
+          {row.title}
+        </Text>
+        <View style={styles.tags}>
+          {row.tags.map((tag) => (
+            <Text key={tag} style={styles.tag} numberOfLines={1}>
+              {tag}
+            </Text>
+          ))}
+        </View>
+      </View>
+      <View style={styles.cardMeta}>
+        <ThemedCalendarIcon size={13} uniProps={mutedIcon} />
+        <Text style={styles.metaText}>{formatDateTime(row.updatedAt_ms)}</Text>
+        {row.updatedBy ? <Text style={styles.metaText}>{row.updatedBy}</Text> : null}
+        {row.locked ? <ThemedLockIcon size={13} uniProps={mutedIcon} /> : null}
+      </View>
+    </Pressable>
   );
 }
+const ThemedDashboardIcon = withUnistyles(LayoutDashboard);
+const ThemedCalendarIcon = withUnistyles(Calendar);
+const ThemedLockIcon = withUnistyles(Lock);
+const mutedIcon = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 function initialVariables(dashboard: SignozDashboard): Record<string, string[]> {
   const out: Record<string, string[]> = {};
@@ -242,7 +265,11 @@ function DashboardBody({ ctx, dashboard }: { ctx: CockpitContext; dashboard: Sig
               dashboard={dashboard}
               panel={panel}
               variables={variables}
-              height={Math.max(220, panel.layout.h * ROW_UNIT)}
+              height={
+                panel.kind === "value"
+                  ? 140
+                  : Math.min(320, Math.max(220, panel.layout.h * ROW_UNIT))
+              }
             />
           ))}
         </View>
@@ -421,6 +448,19 @@ function PanelCard({
   );
 }
 
+/** A value panel's number: plain counts grouped like SigNoz ("2,418"), units as usual. */
+function formatPanelValue(value: number | null, unit: string): string {
+  if (
+    value !== null &&
+    Number.isInteger(value) &&
+    (unit === "" || unit === "none") &&
+    Math.abs(value) < 1e9
+  ) {
+    return value.toLocaleString("en-US");
+  }
+  return formatUnitValue(value, unit);
+}
+
 function PanelResult({
   panel,
   result,
@@ -438,12 +478,8 @@ function PanelResult({
         <TimeSeriesChart
           series={result.series}
           unit={unit}
-          height={
-            result.series.length <= 3
-              ? Math.max(80, height - 22 * result.series.length - 8)
-              : height
-          }
-          legend={result.series.length <= 3}
+          height={Math.max(80, height - 30)}
+          legend="inline"
         />
       );
     case "bar":
@@ -452,8 +488,8 @@ function PanelResult({
           series={result.series}
           unit={unit}
           variant="bar"
-          height={height}
-          legend={false}
+          height={Math.max(80, height - 30)}
+          legend="inline"
         />
       ) : (
         <ScrollView>
@@ -465,7 +501,7 @@ function PanelResult({
       return (
         <View style={styles.value} testID={`signoz-panel-value-${panel.id}`}>
           <Text style={styles.valueText} numberOfLines={1} adjustsFontSizeToFit selectable>
-            {formatUnitValue(entry?.value ?? null, unit)}
+            {formatPanelValue(entry?.value ?? null, unit)}
           </Text>
         </View>
       );
@@ -555,6 +591,14 @@ const PREFERRED_FIELDS = [
   "trace_id",
 ];
 
+/** Raw timestamps arrive as epoch ns/µs/ms digits; show them as local date-time. */
+function recordCell(name: string, value: string | undefined): string {
+  if (value === undefined || value === "") return "–";
+  if (name === "timestamp" && /^\d{12,19}$/.test(value))
+    return formatDateTime(epochDigitsToMs(value));
+  return value;
+}
+
 function RecordsTable({ result }: { result: SignozQueryResult }) {
   const { t } = useTranslation();
   const columns = useMemo(() => {
@@ -575,7 +619,7 @@ function RecordsTable({ result }: { result: SignozQueryResult }) {
           <TableRow key={key}>
             {columns.map((name) => (
               <Cell key={name} flex={name === "body" ? 3 : 1} mono={name !== "body"}>
-                {record[name] ?? "–"}
+                {recordCell(name, record[name])}
               </Cell>
             ))}
           </TableRow>
@@ -586,7 +630,54 @@ function RecordsTable({ result }: { result: SignozQueryResult }) {
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  section: { gap: theme.spacing[4] },
+  flex: { flex: 1 },
+  content: { paddingBottom: theme.spacing[8] },
+  section: { gap: theme.spacing[3] },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  title: { fontSize: 18, fontWeight: theme.fontWeight.medium, color: theme.colors.foreground },
+  count: {
+    fontSize: 12,
+    color: theme.colors.foregroundMuted,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  resultsBar: {
+    height: 40,
+    justifyContent: "center",
+    paddingHorizontal: theme.spacing[3],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+    backgroundColor: theme.colors.surface2,
+  },
+  resultsText: { fontSize: 13, color: theme.colors.foregroundMuted },
+  card: {
+    gap: theme.spacing[2],
+    paddingVertical: theme.spacing[3],
+    paddingHorizontal: theme.spacing[3],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  cardTop: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  cardTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: theme.fontWeight.medium,
+    color: theme.colors.foreground,
+  },
+  cardMeta: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  metaText: { fontSize: 12, color: theme.colors.foregroundMuted },
+  tags: { flexDirection: "row", gap: 6 },
+  tag: {
+    fontSize: 12,
+    color: theme.colors.statusWarning,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: theme.colors.statusWarningBackground,
+  },
   stack: { gap: theme.spacing[3] },
   twoLine: { flex: 1, gap: 2 },
   name: { fontSize: 14, fontWeight: theme.fontWeight.medium, color: theme.colors.foreground },
@@ -610,7 +701,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontSize: 14,
     color: theme.colors.foreground,
   },
-  grid: { position: "relative", marginRight: -GRID_GAP },
+  grid: { position: "relative" },
   gridCell: { position: "absolute" },
   panel: {
     backgroundColor: theme.colors.surface1,

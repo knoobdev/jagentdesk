@@ -1,13 +1,12 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { Activity, RefreshCw } from "lucide-react-native";
+import { Activity } from "lucide-react-native";
 import {
   Alert,
   Button,
   PageHeader,
-  Switch,
   buildSettingsHostSectionRoute,
   router,
   useGumloopPageGutterStyle,
@@ -19,7 +18,7 @@ import {
 } from "../../../../packages/app/src/plugins/builtin/host-api";
 import { AlertsSection } from "./alerts";
 import type { CockpitContext } from "./context";
-import { ConnectionPicker, TimeRangePicker, rangeLabelKey } from "./controls";
+import { ConnectionPicker, RefreshControl, TimeRangePicker, rangeLabelKey } from "./controls";
 import { DashboardsSection } from "./dashboards";
 import { useActiveConnection, useAutoRefresh, useRange } from "./data";
 import { ExceptionsSection } from "./exceptions";
@@ -28,11 +27,14 @@ import { MetricsSection } from "./metrics";
 import { stepForRange } from "./model";
 import { SECTION_ICONS } from "./panel";
 import { ServicesSection } from "./services";
-import { useCockpitActions, useCockpitView } from "./store";
+import { useCockpitView } from "./store";
 import { TracesSection } from "./traces";
 import { EmptyText, LoadingState } from "./ui";
 
-/** The SigNoz cockpit (spec 43.3). The left column picks connection, section and window. */
+/**
+ * The SigNoz cockpit (spec 43.3). The left column picks the connection and the section; the page
+ * header holds the one time-range control and refresh, like SigNoz's own top bar.
+ */
 export function SignozScreen({
   serverId,
   focused = true,
@@ -46,7 +48,6 @@ export function SignozScreen({
   const hostConnected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "signoz");
   const view = useCockpitView(serverId);
-  const { refresh, setAutoRefresh } = useCockpitActions(serverId);
   const { connections, connection, loading } = useActiveConnection(serverId);
   const range = useRange(serverId);
   useAutoRefresh(serverId, focused && Boolean(connection));
@@ -54,7 +55,6 @@ export function SignozScreen({
     () => router.navigate(buildSettingsHostSectionRoute(serverId, "plugins") as Href),
     [serverId],
   );
-
   const ctx = useMemo<CockpitContext | null>(
     () =>
       connection
@@ -71,40 +71,27 @@ export function SignozScreen({
         : null,
     [compact, connection, focused, range, serverId, t, view.range],
   );
-
-  const toolbar = useMemo(
-    () => (
-      <View style={styles.toolbar}>
-        {compact ? (
-          <Text style={styles.sectionTitle} testID="signoz-section-title">
-            {t(`signozCockpit.sections.${view.section}`)}
-          </Text>
-        ) : null}
-        <TimeRangePicker serverId={serverId} />
-        <View style={styles.autoRefresh}>
-          <Switch
-            value={view.autoRefresh}
-            onValueChange={setAutoRefresh}
-            accessibilityLabel={t("signozCockpit.autoRefresh")}
-            testID="signoz-auto-refresh"
-          />
-          <Text style={styles.autoRefreshText}>{t("signozCockpit.autoRefresh")}</Text>
+  const actions = useMemo(
+    () =>
+      supported && connection ? (
+        <View style={styles.actions}>
+          <TimeRangePicker serverId={serverId} compact={compact} />
+          <RefreshControl serverId={serverId} />
         </View>
-        <Button
-          size="sm"
-          variant="secondary"
-          leftIcon={RefreshCw}
-          onPress={refresh}
-          testID="signoz-refresh"
-        >
-          {compact ? null : t("signozCockpit.refresh")}
-        </Button>
-      </View>
-    ),
-    [compact, refresh, serverId, setAutoRefresh, t, view.autoRefresh, view.section],
+      ) : null,
+    [compact, connection, serverId, supported],
+  );
+  const sectionTitle = useMemo(
+    () =>
+      compact ? (
+        <Text style={styles.sectionTitle} testID="signoz-section-title">
+          {t(`signozCockpit.sections.${view.section}`)}
+        </Text>
+      ) : null,
+    [compact, t, view.section],
   );
 
-  let body: React.ReactNode;
+  let body: ReactNode;
   if (!supported) {
     body = <EmptyText text={t("signozCockpit.updateHost")} testID="signoz-unsupported" />;
   } else if (loading && connections.length === 0) {
@@ -119,24 +106,6 @@ export function SignozScreen({
         </Button>
       </View>
     );
-  } else {
-    body = (
-      <>
-        {compact ? (
-          <ConnectionPicker
-            serverId={serverId}
-            connections={connections}
-            connection={ctx.connection}
-          />
-        ) : null}
-        <ConnectionBanner
-          status={ctx.connection.status}
-          onOpenSettings={openSettings}
-          lastError={ctx.connection.lastError}
-        />
-        <Section ctx={ctx} />
-      </>
-    );
   }
 
   return (
@@ -145,15 +114,35 @@ export function SignozScreen({
         icon={compact ? SECTION_ICONS[view.section] : Activity}
         title={t("signozCockpit.title")}
         description={t("signozCockpit.description")}
-        tabs={supported && connection ? toolbar : null}
+        actions={actions}
+        tabs={sectionTitle}
       />
-      <ScrollView
-        contentContainerStyle={[styles.content, gutter]}
-        keyboardShouldPersistTaps="handled"
-      >
-        {hostConnected ? null : <Alert variant="warning" title={t("signozCockpit.offline")} />}
-        {body}
-      </ScrollView>
+      {hostConnected ? null : (
+        <View style={[styles.notice, gutter ?? styles.compactGutter]}>
+          <Alert variant="warning" title={t("signozCockpit.offline")} />
+        </View>
+      )}
+      {ctx ? (
+        <View style={[styles.body, gutter ?? styles.compactGutter]}>
+          {compact ? (
+            <ConnectionPicker
+              serverId={serverId}
+              connections={connections}
+              connection={ctx.connection}
+            />
+          ) : null}
+          <ConnectionBanner
+            status={ctx.connection.status}
+            onOpenSettings={openSettings}
+            lastError={ctx.connection.lastError}
+          />
+          <Section ctx={ctx} />
+        </View>
+      ) : (
+        <ScrollView contentContainerStyle={[styles.scroll, gutter ?? styles.compactGutter]}>
+          {body}
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -193,13 +182,12 @@ function ConnectionBanner({
   const { t } = useTranslation();
   if (status === "connected" || status === "checking") return null;
   const signIn = status === "sign_in_again";
+  const known = signIn || status === "unauthorized" || status === "unreachable";
   return (
     <View testID={`signoz-banner-${status}`}>
       <Alert
         variant={signIn || status === "unauthorized" ? "warning" : "error"}
-        title={t(
-          `signozCockpit.banner.${signIn || status === "unauthorized" || status === "unreachable" ? status : "generic"}`,
-        )}
+        title={t(`signozCockpit.banner.${known ? status : "generic"}`)}
         description={lastError ?? undefined}
       >
         <Button
@@ -217,21 +205,22 @@ function ConnectionBanner({
 
 const styles = StyleSheet.create((theme: Theme) => ({
   root: { flex: 1, backgroundColor: theme.colors.surface0 },
-  content: {
-    paddingTop: theme.spacing[4],
-    paddingBottom: theme.spacing[8],
-    paddingHorizontal: theme.spacing[4],
-    gap: theme.spacing[4],
+  actions: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  body: {
+    flex: 1,
+    minHeight: 0,
+    gap: theme.spacing[3],
+    paddingTop: theme.spacing[2],
+    paddingBottom: theme.spacing[4],
   },
-  toolbar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: theme.spacing[3] },
+  notice: { paddingTop: theme.spacing[2] },
+  compactGutter: { paddingHorizontal: theme.spacing[4] },
+  scroll: { paddingTop: theme.spacing[4], paddingBottom: theme.spacing[8] },
   sectionTitle: {
     fontSize: 16,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.foreground,
-    marginRight: "auto",
   },
-  autoRefresh: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
-  autoRefreshText: { fontSize: 13, color: theme.colors.foregroundMuted },
   empty: { alignItems: "center", gap: theme.spacing[3], paddingVertical: theme.spacing[12] },
   emptyTitle: {
     fontSize: 16,
