@@ -3,7 +3,7 @@
 <p align="center">
   <a href="https://github.com/knoobdev/jagentdesk/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/knoobdev/jagentdesk?style=for-the-badge&label=Download&color=2ea44f"></a>
   &nbsp;
-  <a href="https://www.paypal.com/donate/?business=kcode54119%40gmail.com&item_name=Support+JAgentDesk&currency_code=USD"><img alt="Buy me a coffee via PayPal" src="https://img.shields.io/badge/%E2%98%95%20Buy%20me%20a%20coffee-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white"></a>
+  <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=kcode54119%40gmail.com&item_name=Coffee+for+JAgentDesk&currency_code=USD&no_shipping=1"><img alt="Buy me a coffee via PayPal" src="https://img.shields.io/badge/%E2%98%95%20Buy%20me%20a%20coffee-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white"></a>
 </p>
 
 **Self-hosted remote control for your coding agents — your dev environment, in your pocket.**
@@ -407,10 +407,10 @@ Contributions are welcome — please read [CONTRIBUTING.md](CONTRIBUTING.md) fir
 JAgentDesk is free and open source. If it saves you time, buy me a coffee — it keeps new features and fixes coming.
 
 <p align="center">
-  <a href="https://www.paypal.com/donate/?business=kcode54119%40gmail.com&item_name=Support+JAgentDesk&currency_code=USD"><img alt="Donate with PayPal" src="https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif" width="220"></a>
+  <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=kcode54119%40gmail.com&item_name=Coffee+for+JAgentDesk&currency_code=USD&no_shipping=1"><img alt="Pay with PayPal" src="https://www.paypalobjects.com/en_US/i/btn/btn_buynowCC_LG.gif" width="220"></a>
 </p>
 
-<p align="center">PayPal: <b>kcode54119@gmail.com</b> — thank you! 🙏</p>
+<p align="center">Or send any amount with PayPal to <b>kcode54119@gmail.com</b> (Send → “Friends and family”) — thank you! 🙏</p>
 
 ## Acknowledgements
 
