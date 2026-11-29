@@ -96,6 +96,10 @@ import {
   NotificationFeedRequestSchemas,
   NotificationFeedResponseSchemas,
 } from "./notification-feed.js";
+import {
+  BrowserTabsViewRequestSchemas,
+  BrowserTabsViewResponseSchemas,
+} from "./browser-automation/agent-tabs.js";
 import { HostStatsRequestSchemas, HostStatsResponseSchemas } from "./host-stats.js";
 import { WorktreesRequestSchemas, WorktreesResponseSchemas } from "./worktrees.js";
 import {
@@ -4807,6 +4811,8 @@ export const SessionEventSubscriptionSchema = z.enum([
   "notifications.feed.changed",
   // Only sent to clients that saw `server_info.features.worktreeManagement` (ADR-0067).
   "worktrees.changed",
+  // Only sent to clients that saw `server_info.features.browserTabsView` (ADR-0071).
+  "browser.tabs.changed",
   "status.server_info",
   "status.daemon_config_changed",
   "status.plugin_catalog_changed",
@@ -4948,6 +4954,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...NativeSkillsRequestSchemas,
   ...MemoryRequestSchemas,
   ...NotificationFeedRequestSchemas,
+  ...BrowserTabsViewRequestSchemas,
   ...HostStatsRequestSchemas,
   ...WorktreesRequestSchemas,
   UsageHistoryGetRequestSchema,
@@ -5453,6 +5460,9 @@ export const ServerInfoStatusPayloadSchema = z
         pushNotificationPreferences: z.boolean().optional(),
         // COMPAT(notificationFeed): added in v0.12.3, remove gate after 2027-06-01.
         notificationFeed: z.boolean().optional(),
+        // COMPAT(browserTabsView): added in v0.12.6, remove gate after 2027-06-01. Spec 04 §27f:
+        // `browser.tabs.*` and `browser.tab.*` for every client.
+        browserTabsView: z.boolean().optional(),
         // COMPAT(hostStats): added in v0.12.4, remove gate after 2027-06-01.
         hostStats: z.boolean().optional(),
         // COMPAT(worktreeManagement): added in v0.12.4, remove gate after 2027-06-01.
@@ -9926,6 +9936,7 @@ const SessionOutboundCoreOptions = [
   ...NativeSkillsResponseSchemas,
   ...MemoryResponseSchemas,
   ...NotificationFeedResponseSchemas,
+  ...BrowserTabsViewResponseSchemas,
   ...HostStatsResponseSchemas,
   ...WorktreesResponseSchemas,
   UsageHistoryGetResponseSchema,

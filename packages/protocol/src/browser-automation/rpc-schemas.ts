@@ -45,6 +45,9 @@ export const BROWSER_AUTOMATION_COMMAND_NAMES = [
   "close_tab",
   "cdp",
   "dialog",
+  // Spec 04 §27f (ADR-0071): a viewer on another client watches and drives a tab. Never agent tools.
+  "view_screencast",
+  "view_input",
 ] as const;
 
 export const BrowserAutomationCommandNameSchema = z.enum(BROWSER_AUTOMATION_COMMAND_NAMES);
@@ -256,6 +259,43 @@ export const BrowserAutomationDialogCommandSchema = z.object({
   }),
 });
 
+/** Long side of a live-view frame (spec 04 §27f). */
+export const BROWSER_VIEW_MAX_FRAME_SIDE = 1280;
+/** Frames per second a live view may receive (spec 04 §27f). */
+export const BROWSER_VIEW_MAX_FPS = 4;
+
+// Starts or stops the CDP screencast a viewer client watches. The desktop pushes the frames to the
+// daemon as `browser.screencast.frame` while it runs.
+export const BrowserAutomationViewScreencastCommandSchema = z.object({
+  command: z.literal("view_screencast"),
+  args: BrowserAutomationTabTargetSchema.extend({
+    action: z.enum(["start", "stop"]),
+  }),
+});
+
+/** Viewer input. Points are fractions of the last frame (0..1), so they survive any scaling. */
+export const BrowserViewInputSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("tap"), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
+  z.object({
+    kind: z.literal("scroll"),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    /** Scroll distance as a fraction of the viewport (1 = one viewport). */
+    deltaX: z.number().min(-10).max(10),
+    deltaY: z.number().min(-10).max(10),
+  }),
+  z.object({ kind: z.literal("text"), text: z.string().min(1).max(4_000) }),
+  z.object({ kind: z.literal("key"), key: z.enum(["Enter", "Backspace", "Tab", "Escape"]) }),
+  z.object({ kind: z.literal("back") }),
+  z.object({ kind: z.literal("reload") }),
+]);
+export type BrowserViewInput = z.infer<typeof BrowserViewInputSchema>;
+
+export const BrowserAutomationViewInputCommandSchema = z.object({
+  command: z.literal("view_input"),
+  args: BrowserAutomationTabTargetSchema.extend({ input: BrowserViewInputSchema }),
+});
+
 export const BrowserAutomationCommandSchema = z.discriminatedUnion("command", [
   BrowserAutomationListTabsCommandSchema,
   BrowserAutomationNewTabCommandSchema,
@@ -281,6 +321,8 @@ export const BrowserAutomationCommandSchema = z.discriminatedUnion("command", [
   BrowserAutomationCloseTabCommandSchema,
   BrowserAutomationCdpCommandSchema,
   BrowserAutomationDialogCommandSchema,
+  BrowserAutomationViewScreencastCommandSchema,
+  BrowserAutomationViewInputCommandSchema,
 ]);
 
 export const BrowserAutomationTabInfoSchema = z.object({
@@ -514,6 +556,17 @@ export const BrowserAutomationDialogResultSchema = z.object({
     .nullable(),
 });
 
+export const BrowserAutomationViewScreencastResultSchema = z.object({
+  command: z.literal("view_screencast"),
+  browserId: BrowserAutomationBrowserIdSchema,
+  active: z.boolean(),
+});
+
+export const BrowserAutomationViewInputResultSchema = z.object({
+  command: z.literal("view_input"),
+  browserId: BrowserAutomationBrowserIdSchema,
+});
+
 export const BrowserAutomationResultSchema = z.discriminatedUnion("command", [
   BrowserAutomationListTabsResultSchema,
   BrowserAutomationNewTabResultSchema,
@@ -539,6 +592,8 @@ export const BrowserAutomationResultSchema = z.discriminatedUnion("command", [
   BrowserAutomationResizeResultSchema,
   BrowserAutomationCloseTabResultSchema,
   BrowserAutomationDialogResultSchema,
+  BrowserAutomationViewScreencastResultSchema,
+  BrowserAutomationViewInputResultSchema,
 ]);
 
 export const BrowserAutomationErrorSchema = z.object({
