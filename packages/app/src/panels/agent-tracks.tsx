@@ -4,6 +4,7 @@ import { BackgroundWorkTrack } from "@/background-work";
 import { WorkspaceDiffStatPill } from "@/composer/diff-stat-pill";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { AgentBrowserTabsPill } from "@/desktop/browser/live-tabs/composer-pill";
+import { AgentRemoteBrowserTabsPill } from "@/browser-tabs-view/composer-pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { PluginComposerPills } from "@/plugins";
@@ -103,6 +104,7 @@ export const AgentTracks = memo(function AgentTracks({
         onDetachSubagent={canDetachSubagents ? detachSubagent : undefined}
       />
       <AgentBrowserTabsPill serverId={serverId} agentId={agentId} />
+      <AgentRemoteBrowserTabsPill serverId={serverId} agentId={agentId} />
       <PluginComposerPills
         serverId={serverId}
         workspaceId={workspaceId}

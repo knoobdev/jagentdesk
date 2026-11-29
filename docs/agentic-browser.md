@@ -120,6 +120,34 @@ databases are deleted (`packages/desktop/src/features/browser-profile-cleanup.ts
 stay and get one log line. The shared `jagentdesk-browser` partition and every other partition never
 match.
 
+## Tabs on phones and the browser web app (ADR-0071)
+
+Spec 04 §27f. A client without the webview (phone, browser web app) lists an agent's tabs from the
+daemon, not from a desktop: `browser.tabs.list` and the `browser.tabs.changed` event, gated on
+`server_info.features.browserTabsView` (`packages/app/src/browser-tabs-view/`).
+
+- The daemon's list comes from the broker (`browser-tools/broker.ts`): a successful `new_tab` with
+  an `agentId` records the tab, `close_tab` drops it, and each list request reconciles titles, URLs
+  and tabs the user closed by asking every connected desktop for `list_tabs`. A tab whose desktop
+  disconnected stays listed with `available: false` ("Open on a desktop to view"). The list lives in
+  memory: a daemon restart forgets it.
+- A tab showing a file inside the agent's workspace opens in the client's file viewer, which renders
+  HTML. The broker maps the tab's `/api/agent-files/<token>/…` URL back to the file.
+  `browser_new_tab` takes `file://` URLs and absolute paths of `.html`, `.htm`, `.svg` and `.pdf`
+  through the same share as the `open` shim.
+- Any other page opens the live view. The daemon starts the desktop's CDP screencast with the first
+  watcher and stops it with the last (`browser-tools/tab-viewers.ts`), including when a client's last
+  socket closes; it does not wait for the reconnect grace. Main
+  (`browser-automation/screencast.ts`) sends JPEG at most 1280 px on the long side and 4 frames a
+  second, drops unchanged repaints and asks a still page for a repaint once a second. Never stream PNG
+  screenshots instead: polling full PNGs flooded the socket until it closed with 1006.
+- Viewer input is the host command `view_input`: points and scroll distances are fractions of the
+  viewport, so they survive any frame scaling. `view_screencast` and `view_input` stay out of the
+  agent tools and the cockpit steps.
+- Testing: desktop dev's Metro sets `JAGENTDESK_WEB_PLATFORM=electron`, so a browser pointed at it gets
+  the Electron modules ("Browser is desktop-only"). Point the "phone" browser at a second, plain web
+  Metro.
+
 ## Tabs of a workspace on another host (ADR-0065)
 
 A tab of a workspace whose host is not local uses that host's partition,
