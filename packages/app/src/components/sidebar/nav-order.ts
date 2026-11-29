@@ -19,6 +19,7 @@ const APP_NAV_ORDER: readonly string[] = [
   "clusters",
   "argocd",
   "signoz",
+  "sentry",
   "usage",
   "insights",
   "jira",
