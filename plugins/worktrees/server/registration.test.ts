@@ -11,6 +11,7 @@ import {
   DaemonConfigStore,
 } from "../../../packages/server/src/server/plugins/builtin/host-test-api.js";
 import type {
+  AgentManagerEvent,
   BuiltinWorktreeAccess,
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
@@ -78,15 +79,41 @@ async function start() {
     invalidateWorktrees: () => {},
   };
   const logger = pino({ level: "silent" });
+  const broadcasts: SessionOutboundMessage[] = [];
+  const subscribers = new Set<(event: AgentManagerEvent) => void>();
+  const storedAgents: { id: string; cwd: string; title: string }[] = [];
+  const agentManager = {
+    getAgent: (id: string) => {
+      const stored = storedAgents.find((agent) => agent.id === id);
+      return stored ? { id, cwd: stored.cwd, lifecycle: "idle" } : null;
+    },
+    subscribe: (callback: (event: AgentManagerEvent) => void) => {
+      subscribers.add(callback);
+      return () => subscribers.delete(callback);
+    },
+    readAgentTimelineRows: async () => null,
+  };
   const daemon = await registry.start(
     state,
     { home, logger, config } as never,
     {
-      agentManager: { getAgent: () => null },
-      agentStorage: { list: async () => [] },
+      agentManager,
+      agentStorage: {
+        list: async () =>
+          storedAgents.map((agent) => ({
+            ...agent,
+            createdAt: "2026-11-30T00:00:00.000Z",
+            updatedAt: "2026-11-30T00:00:00.000Z",
+            labels: {},
+          })),
+      },
       worktrees: access,
+      broadcastToTrustedSessions: (message: SessionOutboundMessage) => broadcasts.push(message),
     } as never,
   );
+  const emit = (event: AgentManagerEvent) => {
+    for (const subscriber of subscribers) subscriber(event);
+  };
   const pushed: SessionOutboundMessage[] = [];
   const session = registry.session(state, {
     home,
@@ -97,7 +124,17 @@ async function start() {
     provided: () => undefined,
     push: (message: SessionOutboundMessage) => pushed.push(message),
   } as never);
-  return { state, session, pushed, daemon };
+  return {
+    root,
+    state,
+    session,
+    pushed,
+    broadcasts,
+    daemon,
+    emit,
+    storedAgents,
+    subscribers,
+  };
 }
 
 describe("worktrees built-in", () => {
@@ -111,6 +148,52 @@ describe("worktrees built-in", () => {
       1,
     );
     await daemon.stop();
+  });
+
+  it("credits the agent whose shell tool call ran `git worktree add` (spec 03 §18)", async () => {
+    const { root, session, pushed, broadcasts, daemon, emit, storedAgents, subscribers } =
+      await start();
+    expect(subscribers.size).toBe(1);
+    storedAgents.push({ id: "agent-1", cwd: root, title: "Coder" });
+    const command = "git -C repo worktree add ../agent-made -b agent-made";
+    git(root, "-C", "repo", "worktree", "add", "-q", "../agent-made", "-b", "agent-made");
+    emit({
+      type: "agent_stream",
+      agentId: "agent-1",
+      event: {
+        type: "timeline",
+        provider: "mock",
+        item: {
+          type: "tool_call",
+          callId: "c1",
+          name: "Bash",
+          status: "completed",
+          error: null,
+          detail: { type: "shell", command, output: "", exitCode: 0 },
+        },
+      },
+    } as AgentManagerEvent);
+    const deadline = Date.now() + 5_000;
+    while (!broadcasts.some((message) => message.type === "worktrees.changed")) {
+      if (Date.now() > deadline) throw new Error("no worktrees.changed");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(broadcasts.find((message) => message.type === "worktrees.changed")).toMatchObject({
+      payload: { listChanged: true },
+    });
+    await session.dispatch({ type: "worktrees.list.request", requestId: "r2" });
+    const response = pushed.find(
+      (message) => message.type === "worktrees.list.response" && message.payload.requestId === "r2",
+    );
+    const rows = response?.type === "worktrees.list.response" ? response.payload.worktrees : [];
+    const made = rows.find((row) => row.name === "agent-made");
+    expect(made).toMatchObject({
+      createdByJAgentDesk: true,
+      createdBy: { kind: "agent", agentId: "agent-1", agentTitle: "Coder" },
+    });
+    expect(rows.find((row) => row.name === "feature")?.createdByJAgentDesk).toBe(false);
+    await daemon.stop();
+    expect(subscribers.size).toBe(0);
   });
 
   it("when turned off, answers plugin_disabled and drops the feature flag", async () => {

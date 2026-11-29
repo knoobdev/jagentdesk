@@ -72,11 +72,23 @@ export const WorktreeEntrySchema = z.object({
   lastUsedAtMs: z.number().nullable(),
 });
 
+/** A repository inside a project folder that is not a repository itself (spec 03 §18). */
+export const WorktreeRepoSummarySchema = z.object({
+  repoRoot: z.string(),
+  name: z.string(),
+  count: z.number().int(),
+});
+
 export const WorktreeProjectSummarySchema = z.object({
   projectId: z.string().nullable(),
   name: z.string(),
   repoRoot: z.string(),
   count: z.number().int(),
+  /**
+   * Repositories found inside a non-git project folder, each with its worktree count; the page
+   * groups the project's rows by these. Absent for a project that is one repository.
+   */
+  repos: z.array(WorktreeRepoSummarySchema).optional(),
 });
 
 export const WorktreesListRequestSchema = z.object({
@@ -213,6 +225,7 @@ export type WorktreeCreator = z.infer<typeof WorktreeCreatorSchema>;
 export type WorktreeSize = z.infer<typeof WorktreeSizeSchema>;
 export type WorktreeAgentRef = z.infer<typeof WorktreeAgentRefSchema>;
 export type WorktreeEntry = z.infer<typeof WorktreeEntrySchema>;
+export type WorktreeRepoSummary = z.infer<typeof WorktreeRepoSummarySchema>;
 export type WorktreeProjectSummary = z.infer<typeof WorktreeProjectSummarySchema>;
 export type WorktreesListPayload = z.infer<typeof WorktreesListResponseSchema>["payload"];
 export type WorktreesSizeRefreshPayload = z.infer<
