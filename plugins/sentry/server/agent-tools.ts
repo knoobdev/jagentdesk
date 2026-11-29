@@ -958,7 +958,7 @@ function compactRelease(release: SentryRelease) {
     projects: release.projects.map((project) => ({
       slug: project.slug,
       newIssues: project.newGroups,
-      adoption: project.adoption ?? undefined,
+      adoption: project.sessionsAdoption ?? project.adoption ?? undefined,
       crashFreeSessions: project.crashFreeSessions ?? undefined,
       crashFreeUsers: project.crashFreeUsers ?? undefined,
     })),

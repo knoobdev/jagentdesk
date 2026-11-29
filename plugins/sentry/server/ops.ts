@@ -789,6 +789,7 @@ export function mapRelease(raw: unknown, api: SentryApi): SentryRelease {
         platform: ref.platform,
         newGroups: num(project.newGroups) ?? 0,
         adoption: num(health.adoption),
+        sessionsAdoption: num(health.sessionsAdoption),
         crashFreeSessions: num(health.crashFreeSessions),
         crashFreeUsers: num(health.crashFreeUsers),
         sessions: num(health.totalSessions ?? health.sessionsCount),
@@ -1057,7 +1058,10 @@ export async function listAlerts(
     const projects = new Map(projectList.map((entry) => [entry.id, entry.slug]));
     return {
       alerts: arr(workflows).map((workflow) => mapWorkflow(workflow, api, projects)),
-      monitors: arr(detectors).map((detector) => mapDetector(detector, api, projects)),
+      // Sentry's Monitors list hides the per-project system "issue_stream" detectors.
+      monitors: arr(detectors)
+        .filter((detector) => obj(detector).type !== "issue_stream")
+        .map((detector) => mapDetector(detector, api, projects)),
     };
   }
   // Sentry before the workflow engine: combined issue + metric rules.
