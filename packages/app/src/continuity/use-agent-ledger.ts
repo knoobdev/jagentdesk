@@ -37,16 +37,42 @@ export function useAgentLedger(input: {
       ? (state.sessions[input.serverId]?.agents.get(input.agentId)?.updatedAt.getTime() ?? 0)
       : 0,
   );
-  const { refetch } = query;
+  const { refetch, dataUpdatedAt } = query;
   const followedAt = useRef(updatedAt);
+  const lastFollowFetchAt = useRef(0);
+  const followTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (followedAt.current === updatedAt) return;
     followedAt.current = updatedAt;
-    // One fetch at a time: a streaming agent updates faster than the ledger round trip.
-    if (enabled) void refetch({ cancelRefetch: false });
-  }, [enabled, refetch, updatedAt]);
+    if (!enabled || followTimer.current) return;
+    // A streaming agent updates many times a second and each read walks its whole timeline on
+    // the daemon: refetch at most once per interval, after the latest update.
+    const lastFetchAt = Math.max(lastFollowFetchAt.current, dataUpdatedAt);
+    const wait = Math.max(0, lastFetchAt + LEDGER_FOLLOW_INTERVAL_MS - Date.now());
+    followTimer.current = setTimeout(() => {
+      followTimer.current = null;
+      lastFollowFetchAt.current = Date.now();
+      // One fetch at a time: the ledger round trip can outlast the interval.
+      void refetch({ cancelRefetch: false });
+    }, wait);
+  }, [dataUpdatedAt, enabled, refetch, updatedAt]);
+  useEffect(() => {
+    if (enabled) return;
+    if (followTimer.current) clearTimeout(followTimer.current);
+    followTimer.current = null;
+  }, [enabled]);
+  useEffect(
+    () => () => {
+      if (followTimer.current) clearTimeout(followTimer.current);
+      followTimer.current = null;
+    },
+    [],
+  );
   return query;
 }
+
+/** How often a followed ledger refetches while its agent streams. */
+export const LEDGER_FOLLOW_INTERVAL_MS = 5_000;
 
 export { providerDisplayLabel } from "./provider-model-choices";
 
