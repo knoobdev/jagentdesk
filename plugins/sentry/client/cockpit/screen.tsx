@@ -18,7 +18,7 @@ import {
 } from "../../../../packages/app/src/plugins/builtin/host-api";
 import { AlertsSection } from "./alerts";
 import type { CockpitContext } from "./context";
-import { ConnectionPicker, PageFilters, PageFiltersSheetButton } from "./controls";
+import { PageFilters, PageFiltersSheetButton } from "./controls";
 import { CronsSection } from "./crons";
 import { DashboardsSection } from "./dashboards";
 import { IssuesSection } from "./issues";
@@ -124,13 +124,6 @@ export function SentryScreen({
       )}
       {ctx ? (
         <View style={[styles.body, gutter ?? styles.compactGutter]}>
-          {compact && connection ? (
-            <ConnectionPicker
-              serverId={serverId}
-              connections={connections}
-              connection={connection}
-            />
-          ) : null}
           <ConnectionBanner
             status={ctx.connection.status}
             lastError={ctx.connection.lastError}

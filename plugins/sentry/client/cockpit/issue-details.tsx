@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Archive, Bookmark, Check, RotateCcw } from "lucide-react-native";
@@ -11,7 +11,7 @@ import {
 import { DistributionBar, TimeSeriesChart, bucketsToSeries } from "./charts";
 import type { CockpitContext } from "./context";
 import { EventBody, EventNavigation } from "./event";
-import { formatCount, formatDateTime, type AskSubject } from "./model";
+import { formatCount, formatDateTime, rankTags, type AskSubject } from "./model";
 import {
   useIssue,
   useIssueEvent,
@@ -39,7 +39,7 @@ import {
   ErrorState,
   HeaderCell,
   HeaderStat,
-  LevelBadge,
+  LevelMarker,
   LoadingState,
   ProjectBadge,
   TableFrame,
@@ -53,7 +53,7 @@ import {
 
 type DetailTab = "details" | "events" | "tags" | "activity";
 const DETAIL_TABS: readonly DetailTab[] = ["details", "events", "tags", "activity"];
-const TAG_PREVIEW = 4;
+const TAG_PREVIEW = 5;
 /** Sentry's tag value hues, most common first; the rest are "Other". */
 const TAG_HUES = [CATEGORICAL[0], CATEGORICAL[7], CATEGORICAL[1], CATEGORICAL[8]];
 
@@ -74,6 +74,7 @@ export function IssueDetails({ ctx, issue: ref }: { ctx: CockpitContext; issue: 
     eventLoad.reload();
   }, [eventLoad, load]);
   const mutation = useIssueMutation(ctx, reload);
+  const showTags = useCallback(() => setTab("tags"), []);
   const tabs = useMemo<TabItem<DetailTab>[]>(
     () => DETAIL_TABS.map((key) => ({ key, label: t(`sentryCockpit.issue.tabs.${key}`) })),
     [t],
@@ -103,30 +104,7 @@ export function IssueDetails({ ctx, issue: ref }: { ctx: CockpitContext; issue: 
       {mutation.error ? <ErrorState serverId={ctx.serverId} error={mutation.error} /> : null}
       <View style={[styles.columns, ctx.compact ? styles.columnsCompact : null]}>
         <View style={styles.main}>
-          <View style={styles.panel} testID="sentry-issue-graph">
-            <View style={styles.graphHead}>
-              <GraphStat label={t("sentryCockpit.issue.events")} value={formatCount(issue.count)} />
-              <GraphStat
-                label={t("sentryCockpit.issue.users")}
-                value={formatCount(issue.userCount)}
-              />
-            </View>
-            <TimeSeriesChart
-              series={[bucketsToSeries(t("sentryCockpit.issue.events"), graphBuckets(detail, ctx))]}
-              variant="bar"
-              height={ctx.compact ? 120 : 150}
-              colors={[CATEGORICAL[0]]}
-              legend={false}
-              domain={ctx.range}
-            />
-          </View>
-          {tags.data && tags.data.length > 0 ? (
-            <View style={styles.panel} testID="sentry-issue-tag-preview">
-              {tags.data.slice(0, TAG_PREVIEW).map((tag) => (
-                <TagDistributionRow key={tag.key} tag={tag} compact />
-              ))}
-            </View>
-          ) : null}
+          <IssueOverview ctx={ctx} detail={detail} tags={tags.data} onShowTags={showTags} />
           <UnderlineTabs items={tabs} value={tab} onChange={setTab} testPrefix="sentry-issue-tab" />
           {tab === "details" ? (
             <View style={styles.tabBody}>
@@ -161,12 +139,81 @@ export function IssueDetails({ ctx, issue: ref }: { ctx: CockpitContext; issue: 
 const DAY_MS = 24 * 3_600_000;
 
 /** The event graph over the page window: hourly buckets for a day or less, else daily ones. */
-function graphBuckets(detail: IssueDetailView, ctx: CockpitContext): StatBucket[] {
-  const short = ctx.range.end_ms - ctx.range.start_ms <= DAY_MS;
+/**
+ * Sentry's issue graph window: "Since First Seen" when the issue is younger than the page window,
+ * else the page window. Hourly buckets for a day or less, daily ones beyond.
+ */
+function graphWindow(
+  detail: IssueDetailView,
+  ctx: CockpitContext,
+): { domain: { start_ms: number; end_ms: number }; buckets: StatBucket[] } {
+  const firstSeen = detail.issue.firstSeen_ms;
+  const start =
+    firstSeen > ctx.range.start_ms
+      ? Math.max(ctx.range.start_ms, firstSeen - 30 * 60_000)
+      : ctx.range.start_ms;
+  const domain = { start_ms: start, end_ms: ctx.range.end_ms };
+  const short = domain.end_ms - domain.start_ms <= DAY_MS;
+  const step = short ? 3_600_000 : DAY_MS;
   const source = short ? detail.stats24h : detail.stats30d;
-  return source.filter(
-    ([time]) =>
-      time >= ctx.range.start_ms - (short ? 3_600_000 : DAY_MS) && time <= ctx.range.end_ms,
+  return {
+    domain,
+    buckets: source.filter(([time]) => time >= start - step && time <= domain.end_ms),
+  };
+}
+
+/** The event graph and the tag preview beside it (Sentry's issue details top). */
+function IssueOverview({
+  ctx,
+  detail,
+  tags,
+  onShowTags,
+}: {
+  ctx: CockpitContext;
+  detail: IssueDetailView;
+  tags: TagDistribution[] | undefined;
+  onShowTags: () => void;
+}) {
+  const { t } = useTranslation();
+  const graph = graphWindow(detail, ctx);
+  return (
+    <View style={[styles.graphRow, ctx.compact ? styles.graphRowCompact : null]}>
+      <View style={[styles.panel, styles.graphPanel]} testID="sentry-issue-graph">
+        <View style={styles.graphHead}>
+          <GraphStat
+            label={t("sentryCockpit.issue.events")}
+            value={formatCount(detail.issue.count)}
+          />
+          <GraphStat
+            label={t("sentryCockpit.issue.users")}
+            value={formatCount(detail.issue.userCount)}
+          />
+        </View>
+        <TimeSeriesChart
+          series={[bucketsToSeries(t("sentryCockpit.issue.events"), graph.buckets)]}
+          variant="bar"
+          height={ctx.compact ? 120 : 130}
+          colors={[CATEGORICAL[0]]}
+          legend={false}
+          domain={graph.domain}
+        />
+      </View>
+      {tags && tags.length > 0 ? (
+        <View
+          style={[styles.panel, ctx.compact ? null : styles.tagPanel]}
+          testID="sentry-issue-tag-preview"
+        >
+          {rankTags(tags)
+            .slice(0, TAG_PREVIEW)
+            .map((tag) => (
+              <TagDistributionRow key={tag.key} tag={tag} compact />
+            ))}
+          <Pressable onPress={onShowTags} accessibilityRole="button" testID="sentry-issue-all-tags">
+            <Text style={styles.allTags}>{t("sentryCockpit.issue.allTags")}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -239,28 +286,35 @@ function IssueHeader({
     <View style={styles.header} testID="sentry-issue-header">
       <View style={styles.headerTop}>
         <View style={styles.headerTitleBlock}>
-          <Text style={styles.headerTitle} selectable numberOfLines={3}>
-            {type && value ? (
-              <>
-                <Text style={styles.headerType}>{type}</Text>
-                <Text style={styles.headerValue}>{`: ${value}`}</Text>
-              </>
-            ) : (
-              issue.title
-            )}
+          <Text style={styles.headerTitle} selectable numberOfLines={2}>
+            {type || issue.title}
           </Text>
-          {issue.culprit ? (
-            <Text
-              style={styles.culprit}
-              selectable
-              numberOfLines={1}
-              dataSet={CODE_SURFACE_DATASET}
-            >
-              {issue.culprit}
-            </Text>
+          {value && value !== issue.title ? (
+            <View style={styles.headerMessage}>
+              <LevelMarker level={issue.level} height={15} />
+              <Text style={styles.headerValue} selectable numberOfLines={2}>
+                {value}
+              </Text>
+            </View>
           ) : null}
           <View style={styles.badges}>
-            <LevelBadge level={issue.level} />
+            <Text style={styles.headerStatus} testID="sentry-issue-status">
+              {t(statusLabelKey(issue))}
+            </Text>
+            {issue.culprit ? (
+              <>
+                <View style={styles.badgeDivider} />
+                <Text
+                  style={styles.culprit}
+                  selectable
+                  numberOfLines={1}
+                  dataSet={CODE_SURFACE_DATASET}
+                >
+                  {issue.culprit}
+                </Text>
+              </>
+            ) : null}
+            <View style={styles.badgeDivider} />
             <ProjectBadge slug={issue.project.slug} size={14} />
             <Text style={styles.shortId} dataSet={CODE_SURFACE_DATASET}>
               {issue.shortId}
@@ -268,7 +322,6 @@ function IssueHeader({
             {issue.isUnhandled ? (
               <Tag label={t("sentryCockpit.issues.unhandled")} color="#F55459" />
             ) : null}
-            <Tag label={t(statusLabelKey(issue))} testID="sentry-issue-status" />
             {issue.priority ? (
               <Tag label={t(`sentryCockpit.issue.priority.${issue.priority}`)} />
             ) : null}
@@ -374,21 +427,21 @@ function IssueSidebar({
       style={[styles.sidebar, compact ? styles.sidebarCompact : null]}
       testID="sentry-issue-sidebar"
     >
-      <SidebarBlock title={t("sentryCockpit.issue.firstSeen")}>
-        <Text style={styles.sideStrong}>{ago(issue.firstSeen_ms)}</Text>
-        <Text style={styles.sideMuted}>{formatDateTime(issue.firstSeen_ms)}</Text>
-        {issue.firstRelease ? (
-          <Text style={styles.sideMuted} numberOfLines={1}>
-            {t("sentryCockpit.issue.inRelease", { release: issue.firstRelease })}
-          </Text>
-        ) : null}
-      </SidebarBlock>
       <SidebarBlock title={t("sentryCockpit.issue.lastSeen")}>
         <Text style={styles.sideStrong}>{ago(issue.lastSeen_ms)}</Text>
         <Text style={styles.sideMuted}>{formatDateTime(issue.lastSeen_ms)}</Text>
         {issue.lastRelease ? (
           <Text style={styles.sideMuted} numberOfLines={1}>
             {t("sentryCockpit.issue.inRelease", { release: issue.lastRelease })}
+          </Text>
+        ) : null}
+      </SidebarBlock>
+      <SidebarBlock title={t("sentryCockpit.issue.firstSeen")}>
+        <Text style={styles.sideStrong}>{ago(issue.firstSeen_ms)}</Text>
+        <Text style={styles.sideMuted}>{formatDateTime(issue.firstSeen_ms)}</Text>
+        {issue.firstRelease ? (
+          <Text style={styles.sideMuted} numberOfLines={1}>
+            {t("sentryCockpit.issue.inRelease", { release: issue.firstRelease })}
           </Text>
         ) : null}
       </SidebarBlock>
@@ -428,11 +481,11 @@ function SidebarBlock({ title, children }: { title: string; children: React.Reac
   );
 }
 
-/** One tag key: name, its top values as a split bar, value · percent labels. */
-export function TagDistributionRow({ tag, compact }: { tag: TagDistribution; compact?: boolean }) {
+/** One tag key as Sentry's preview: key, split bar of the top values, "33% value" of the top one. */
+export function TagDistributionRow({ tag }: { tag: TagDistribution; compact?: boolean }) {
   const { t } = useTranslation();
   const total = Math.max(1, tag.totalValues);
-  const top = tag.topValues.slice(0, compact ? 3 : 4);
+  const top = tag.topValues.slice(0, 4);
   const covered = top.reduce((sum, value) => sum + value.count, 0);
   const segments = [
     ...top.map((value, index) => ({
@@ -442,22 +495,20 @@ export function TagDistributionRow({ tag, compact }: { tag: TagDistribution; com
     })),
     ...(covered < total ? [{ key: "__other", share: (total - covered) / total, color: null }] : []),
   ];
+  const lead = top[0];
   return (
     <View style={styles.tagRow} testID={`sentry-tag-${tag.key}`}>
       <Text style={styles.tagName} numberOfLines={1}>
-        {tag.name || tag.key}
+        {tag.key}
       </Text>
       <View style={styles.tagBar}>
         <DistributionBar segments={segments} />
       </View>
-      <View style={styles.tagValues}>
-        {top.map((value, index) => (
-          <Text key={value.value} style={styles.tagValueText} numberOfLines={1}>
-            <Text style={[styles.tagSwatch, { color: TAG_HUES[index] }]}>{"■ "}</Text>
-            {`${value.value || t("sentryCockpit.issue.emptyValue")} ${Math.round((value.count / total) * 100)}%`}
-          </Text>
-        ))}
-      </View>
+      <Text style={styles.tagValueText} numberOfLines={1}>
+        {lead
+          ? `${Math.round((lead.count / total) * 100)}% ${lead.value || t("sentryCockpit.issue.emptyValue")}`
+          : ""}
+      </Text>
     </View>
   );
 }
@@ -631,9 +682,15 @@ const styles = StyleSheet.create((theme: Theme) => ({
   header: { gap: theme.spacing[3] },
   headerTop: { flexDirection: "row", gap: theme.spacing[4], alignItems: "flex-start" },
   headerTitleBlock: { flex: 1, minWidth: 0, gap: 4 },
-  headerTitle: { fontSize: 20, color: theme.colors.foreground },
-  headerType: { fontWeight: theme.fontWeight.semibold },
-  headerValue: { color: theme.colors.foreground },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+  },
+  headerMessage: { flexDirection: "row", alignItems: "center", gap: 6 },
+  headerStatus: { fontSize: 13, color: theme.colors.foregroundMuted },
+  badgeDivider: { width: 1, height: 12, backgroundColor: theme.colors.border },
+  headerValue: { flexShrink: 1, fontSize: 14, color: theme.colors.foreground },
   culprit: { fontSize: 13, color: theme.colors.foregroundMuted, fontFamily: theme.fontFamily.mono },
   badges: {
     flexDirection: "row",
@@ -693,24 +750,20 @@ const styles = StyleSheet.create((theme: Theme) => ({
   sideStrong: { fontSize: 13, color: theme.colors.foreground },
   sideMuted: { fontSize: 12, color: theme.colors.foregroundMuted },
   sideRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  tagRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[3],
-    minHeight: 26,
-    flexWrap: "wrap",
+  tagRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2], minHeight: 22 },
+  tagName: {
+    width: 64,
+    fontSize: 12,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
   },
-  tagName: { width: 110, fontSize: 13, color: theme.colors.foreground },
-  tagBar: { width: 140 },
-  tagValues: {
-    flex: 1,
-    minWidth: 160,
-    flexDirection: "row",
-    gap: theme.spacing[3],
-    flexWrap: "wrap",
-  },
-  tagValueText: { fontSize: 12, color: theme.colors.foregroundMuted, maxWidth: 220 },
-  tagSwatch: { fontSize: 10 },
+  tagBar: { width: 64 },
+  tagValueText: { flex: 1, fontSize: 12, color: theme.colors.foreground },
+  allTags: { fontSize: 13, color: "#7553FF", marginTop: 2 },
+  graphRow: { flexDirection: "row", gap: theme.spacing[3], alignItems: "stretch" },
+  graphRowCompact: { flexDirection: "column" },
+  graphPanel: { flex: 1, minWidth: 0 },
+  tagPanel: { width: 260, gap: 4 },
   tagCards: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[3] },
   tagCard: {
     width: "48%",

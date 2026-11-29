@@ -9,10 +9,17 @@ import {
   inlineUnistylesStyle,
   type Theme,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
-import { formatClockMs, formatDateTime, keyed } from "./model";
+import { formatClockMs, keyed } from "./model";
 import { StackTraceSection } from "./stack-trace";
 import type { Breadcrumb, EventContext, SentryEvent } from "./types";
-import { FoldSection, KeyValueTable, LEVEL_COLORS, SearchField, categoricalColor } from "./ui";
+import {
+  FoldSection,
+  KeyValueTable,
+  LEVEL_COLORS,
+  SearchField,
+  categoricalColor,
+  useAgo,
+} from "./ui";
 
 const mutedIcon = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const foregroundIcon = (theme: Theme) => ({ color: theme.colors.foreground });
@@ -32,6 +39,7 @@ export function EventNavigation({
   isLatest: boolean;
 }) {
   const { t } = useTranslation();
+  const ago = useAgo();
   const older = useCallback(() => {
     if (event?.previousEventId) onNavigate(event.previousEventId);
   }, [event?.previousEventId, onNavigate]);
@@ -46,7 +54,7 @@ export function EventNavigation({
     <View style={styles.nav} testID="sentry-event-nav">
       <View style={styles.navLeft}>
         <Text style={styles.navTitle}>
-          {isLatest ? t("sentryCockpit.event.latest") : t("sentryCockpit.event.selected")}
+          {event ? t("sentryCockpit.event.idLabel", { id: event.id.slice(0, 8) }) : ""}
         </Text>
         {event ? (
           <Pressable
@@ -56,13 +64,10 @@ export function EventNavigation({
             accessibilityLabel={t("sentryCockpit.event.copyId")}
             testID="sentry-event-id"
           >
-            <Text style={styles.eventIdText} dataSet={CODE_SURFACE_DATASET}>
-              {event.id.slice(0, 8)}
-            </Text>
             <ThemedCopy size={12} uniProps={mutedIcon} />
           </Pressable>
         ) : null}
-        {event ? <Text style={styles.navTime}>{formatDateTime(event.dateCreated_ms)}</Text> : null}
+        {event ? <Text style={styles.navTime}>{ago(event.dateCreated_ms)}</Text> : null}
       </View>
       <View style={styles.navButtons}>
         <NavButton
@@ -121,6 +126,56 @@ function NavButton({
   );
 }
 
+function contextValue(event: SentryEvent, key: string, field: string): string | null {
+  const context = event.contexts.find((entry) => entry.key === key);
+  return context?.entries.find(([name]) => name === field)?.[1] ?? null;
+}
+
+function tagValue(event: SentryEvent, key: string): string | null {
+  return event.tags.find((tag) => tag.key === key)?.value ?? null;
+}
+
+/** Sentry's event header strip: user, runtime, OS, release, environment. */
+function eventSummary(event: SentryEvent): string[] {
+  const runtime = [
+    contextValue(event, "runtime", "name"),
+    contextValue(event, "runtime", "version"),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const os = [
+    contextValue(event, "os", "name") ?? contextValue(event, "client_os", "name"),
+    contextValue(event, "os", "version"),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const browser = [
+    contextValue(event, "browser", "name"),
+    contextValue(event, "browser", "version"),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return [
+    event.user?.email ?? event.user?.username ?? event.user?.id ?? null,
+    browser || runtime || null,
+    os || null,
+    event.release,
+    event.environment,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .filter((part, index, all) => all.indexOf(part) === index);
+}
+
+/** Sentry's "Highlights": the tags and context fields it pins for every event. */
+function eventHighlights(event: SentryEvent): [string, string][] {
+  const rows: [string, string][] = [];
+  for (const key of ["handled", "level", "transaction", "url"])
+    rows.push([key, tagValue(event, key) ?? "--"]);
+  const traceId = event.traceId ?? contextValue(event, "trace", "trace_id");
+  if (traceId) rows.push(["trace", traceId]);
+  return rows;
+}
+
 /** The event's folded sections, in Sentry's order. */
 export function EventBody({ event, compact }: { event: SentryEvent; compact: boolean }) {
   const { t } = useTranslation();
@@ -135,8 +190,27 @@ export function EventBody({ event, compact }: { event: SentryEvent; compact: boo
     if (event.user.ip) rows.push([t("sentryCockpit.event.userFields.ip"), event.user.ip]);
     return rows;
   }, [event.user, t]);
+  const summary = useMemo(() => eventSummary(event), [event]);
+  const highlights = useMemo(() => eventHighlights(event), [event]);
   return (
     <View testID="sentry-event-body">
+      {summary.length > 0 ? (
+        <View style={styles.summary} testID="sentry-event-summary">
+          {summary.map((part, index) => (
+            <View key={part} style={styles.summaryPart}>
+              {index > 0 ? <View style={styles.summaryDivider} /> : null}
+              <Text style={styles.summaryText} numberOfLines={1}>
+                {part}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {highlights.length > 0 ? (
+        <FoldSection title={t("sentryCockpit.issue.highlights")} testID="sentry-section-highlights">
+          <KeyValueTable entries={highlights} />
+        </FoldSection>
+      ) : null}
       {event.exceptions.length > 0 ? (
         <FoldSection
           title={t("sentryCockpit.event.sections.stackTrace")}
@@ -392,6 +466,18 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   disabled: { opacity: 0.4 },
   message: { fontSize: 13, fontFamily: theme.fontFamily.mono, color: theme.colors.foreground },
+  summary: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+    paddingVertical: theme.spacing[3],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  summaryPart: { flexDirection: "row", alignItems: "center", gap: 10 },
+  summaryDivider: { width: 1, height: 14, backgroundColor: theme.colors.border },
+  summaryText: { fontSize: 14, color: theme.colors.foreground, maxWidth: 260 },
   tagGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   tagPill: {
     flexDirection: "row",

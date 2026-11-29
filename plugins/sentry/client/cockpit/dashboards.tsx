@@ -21,8 +21,8 @@ const mutedIcon = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const ThemedDashboardIcon = withUnistyles(LayoutDashboard);
 
 const GRID_COLUMNS = 6;
-const ROW_PX = 64;
-const GAP = 12;
+const ROW_PX = 120;
+const GAP = 16;
 
 export function DashboardsSection({ ctx }: { ctx: CockpitContext }) {
   const view = useCockpitView(ctx.serverId);
@@ -409,7 +409,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontSize: 11,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.foregroundMuted,
-    textTransform: "uppercase",
   },
   tableRow: {
     flexDirection: "row",

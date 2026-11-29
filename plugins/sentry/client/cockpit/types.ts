@@ -236,6 +236,16 @@ export interface ReleaseRow {
   /** Session counts per bucket, for the row's sparkline. */
   sessionStats: readonly StatBucket[];
   lastDeploy: { environment: string; finished_ms: number | null } | null;
+  /** Release health per project: one table row each in Sentry's release card. */
+  projectHealth: readonly {
+    id: string;
+    slug: string;
+    adoption: number | null;
+    crashFreeSessions: number | null;
+    crashFreeUsers: number | null;
+    sessions: number | null;
+    newGroups: number;
+  }[];
   webUrl: string | null;
 }
 

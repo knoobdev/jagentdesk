@@ -1,12 +1,12 @@
 import { useCallback, useMemo, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import {
   CODE_SURFACE_DATASET,
   type Theme,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
-import { Meter, MiniBars } from "./charts";
+import { Meter } from "./charts";
 import type { CockpitContext } from "./context";
 import { formatCount, formatDateTime, formatPercent, type AskSubject } from "./model";
 import { useRelease, useReleases } from "./queries";
@@ -17,10 +17,8 @@ import {
   BackLink,
   CATEGORICAL,
   Cell,
-  ColumnHeader,
   EmptyText,
   ErrorState,
-  HeaderCell,
   LevelMarker,
   LoadingState,
   ProjectBadge,
@@ -65,43 +63,18 @@ function ReleaseList({ ctx }: { ctx: CockpitContext }) {
         compact={ctx.compact}
         testID="sentry-release-search"
       />
-      <TableFrame testID="sentry-release-table">
-        {ctx.compact ? null : (
-          <ColumnHeader>
-            <HeaderCell label={t("sentryCockpit.releases.columns.release")} flex={2} />
-            <HeaderCell label={t("sentryCockpit.releases.columns.project")} flex={1} />
-            <HeaderCell label={t("sentryCockpit.releases.columns.adoption")} width={130} />
-            <HeaderCell
-              label={t("sentryCockpit.releases.columns.crashFreeSessions")}
-              width={130}
-              align="right"
-            />
-            <HeaderCell
-              label={t("sentryCockpit.releases.columns.crashFreeUsers")}
-              width={120}
-              align="right"
-            />
-            <HeaderCell label={t("sentryCockpit.releases.columns.sessions")} width={120} />
-            <HeaderCell
-              label={t("sentryCockpit.releases.columns.newIssues")}
-              width={90}
-              align="right"
-            />
-          </ColumnHeader>
-        )}
-        {load.loading ? <LoadingState /> : null}
-        {load.error ? (
-          <View style={styles.pad}>
-            <ErrorState serverId={ctx.serverId} error={load.error} onRetry={load.reload} />
-          </View>
-        ) : null}
-        {!load.loading && !load.error && rows.length === 0 ? (
-          <EmptyText text={t("sentryCockpit.releases.empty")} />
-        ) : null}
+      {load.loading ? <LoadingState /> : null}
+      {load.error ? (
+        <ErrorState serverId={ctx.serverId} error={load.error} onRetry={load.reload} />
+      ) : null}
+      {!load.loading && !load.error && rows.length === 0 ? (
+        <EmptyText text={t("sentryCockpit.releases.empty")} />
+      ) : null}
+      <View style={styles.cards} testID="sentry-release-table">
         {rows.map((row) => (
           <ReleaseRowView key={row.version} row={row} compact={ctx.compact} onOpen={open} />
         ))}
-      </TableFrame>
+      </View>
     </ScrollView>
   );
 }
@@ -137,49 +110,85 @@ function ReleaseRowView({
     );
   }
   return (
-    <TableRow
-      onPress={press}
-      style={styles.releaseRow}
-      testID={`sentry-release-${row.shortVersion}`}
-    >
-      <View style={styles.colRelease}>
-        <Text style={styles.version} numberOfLines={1} dataSet={CODE_SURFACE_DATASET}>
-          {row.shortVersion}
+    <View style={styles.card} testID={`sentry-release-${row.shortVersion}`}>
+      <Pressable onPress={press} style={styles.cardSide} accessibilityRole="button">
+        <Text style={styles.cardVersion} numberOfLines={1} dataSet={CODE_SURFACE_DATASET}>
+          {shortRelease(row.shortVersion)}
+        </Text>
+        <Text style={styles.cardProject} numberOfLines={1}>
+          {row.projects.map((project) => project.slug).join(", ")}
         </Text>
         <Text style={styles.muted} numberOfLines={1}>
-          {t("sentryCockpit.releases.created", { when: ago(row.dateCreated_ms) })}
-          {row.commitCount > 0
-            ? ` · ${t("sentryCockpit.releases.commits", { count: row.commitCount })}`
-            : ""}
+          {[ago(row.dateCreated_ms), row.lastDeploy?.environment ?? null]
+            .filter(Boolean)
+            .join(" | ")}
         </Text>
-      </View>
-      <View style={styles.colProject}>
-        {row.projects.slice(0, 3).map((project) => (
-          <ProjectBadge key={project.id} slug={project.slug} size={14} />
+        {row.commitCount > 0 ? (
+          <Text style={styles.muted} numberOfLines={1}>
+            {t("sentryCockpit.releases.commits", { count: row.commitCount })}
+          </Text>
+        ) : null}
+      </Pressable>
+      <View style={styles.cardTable}>
+        <View style={styles.cardHead}>
+          <Text style={[styles.headText, styles.colProjectSlug]}>
+            {t("sentryCockpit.releases.columns.projectSlug")}
+          </Text>
+          <Text style={[styles.headText, styles.colAdoption]}>
+            {t("sentryCockpit.releases.columns.adoption")}
+          </Text>
+          <Text style={[styles.headText, styles.colRate]}>
+            {t("sentryCockpit.releases.columns.crashFreeRate")}
+          </Text>
+          <Text style={[styles.headText, styles.colRate]}>
+            {t("sentryCockpit.releases.columns.crashFreeUsers")}
+          </Text>
+          <Text style={[styles.headText, styles.colIssues]}>
+            {t("sentryCockpit.releases.columns.newIssues")}
+          </Text>
+        </View>
+        {row.projectHealth.map((health) => (
+          <Pressable
+            key={health.id}
+            onPress={press}
+            style={styles.cardRow}
+            accessibilityRole="button"
+          >
+            <View style={styles.colProjectSlug}>
+              <ProjectBadge slug={health.slug} size={14} />
+            </View>
+            <View style={[styles.colAdoption, styles.adoptionCell]}>
+              <Text style={styles.meterText}>
+                {health.adoption === null ? "—" : formatPercent(health.adoption, 1)}
+              </Text>
+              <Meter value={health.adoption} color={CATEGORICAL[0]} />
+            </View>
+            <Text
+              style={[
+                styles.pct,
+                styles.colRate,
+                { color: crashFreeColor(health.crashFreeSessions) },
+              ]}
+            >
+              {formatPercent(health.crashFreeSessions)}
+            </Text>
+            <Text
+              style={[styles.pct, styles.colRate, { color: crashFreeColor(health.crashFreeUsers) }]}
+            >
+              {formatPercent(health.crashFreeUsers)}
+            </Text>
+            <Text style={[styles.count, styles.colIssues]}>{formatCount(health.newGroups)}</Text>
+          </Pressable>
         ))}
       </View>
-      <View style={styles.colAdoption}>
-        <Meter value={row.adoption} color={CATEGORICAL[0]} />
-        <Text style={styles.meterText}>
-          {row.adoption === null ? "—" : formatPercent(row.adoption, 1)}
-        </Text>
-      </View>
-      <Text style={[styles.pct, styles.colCrash, { color: crashFreeColor(row.crashFreeSessions) }]}>
-        {formatPercent(row.crashFreeSessions)}
-      </Text>
-      <Text style={[styles.pct, styles.colUsers, { color: crashFreeColor(row.crashFreeUsers) }]}>
-        {formatPercent(row.crashFreeUsers)}
-      </Text>
-      <View style={styles.colSessions}>
-        {row.sessionStats.length > 0 ? (
-          <MiniBars stats={row.sessionStats} height={24} color={CATEGORICAL[1]} />
-        ) : (
-          <Text style={styles.muted}>—</Text>
-        )}
-      </View>
-      <Text style={[styles.count, styles.colIssues]}>{formatCount(row.newGroups)}</Text>
-    </TableRow>
+    </View>
   );
+}
+
+/** "api-python@2.3.0" → "2.3.0", like Sentry's release link. */
+function shortRelease(version: string): string {
+  const at = version.lastIndexOf("@");
+  return at > 0 ? version.slice(at + 1) : version;
 }
 
 function ReleaseDetail({ ctx, version }: { ctx: CockpitContext; version: string }) {
@@ -358,7 +367,50 @@ const styles = StyleSheet.create((theme: Theme) => ({
   scroll: { flex: 1 },
   root: { gap: theme.spacing[3], paddingBottom: theme.spacing[8] },
   pad: { padding: theme.spacing[3] },
-  releaseRow: { minHeight: 60 },
+  cards: { gap: theme.spacing[4] },
+  card: {
+    flexDirection: "row",
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: 10,
+    overflow: "hidden",
+    backgroundColor: theme.colors.surface1,
+  },
+  cardSide: {
+    width: 260,
+    padding: theme.spacing[4],
+    gap: 3,
+    borderRightWidth: 1,
+    borderRightColor: theme.colors.border,
+  },
+  cardVersion: { fontSize: 18, color: "#7553FF", fontFamily: theme.fontFamily.mono },
+  cardProject: { fontSize: 14, color: theme.colors.foreground },
+  cardTable: { flex: 1, minWidth: 0 },
+  cardHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[3],
+    minHeight: 40,
+    paddingHorizontal: theme.spacing[4],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+    backgroundColor: theme.colors.surface2,
+  },
+  headText: {
+    fontSize: 13,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foregroundMuted,
+  },
+  cardRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[3],
+    minHeight: 52,
+    paddingHorizontal: theme.spacing[4],
+  },
+  colProjectSlug: { flex: 1, minWidth: 0 },
+  colRate: { width: 130, textAlign: "right" },
+  adoptionCell: { flexDirection: "row", alignItems: "center", gap: 8 },
   phoneCell: { flex: 1, minWidth: 0, gap: 2 },
   version: {
     fontSize: 14,
@@ -369,7 +421,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
   muted: { fontSize: 12, color: theme.colors.foregroundMuted },
   colRelease: { flex: 2, minWidth: 0, gap: 2 },
   colProject: { flex: 1, minWidth: 0, gap: 4 },
-  colAdoption: { width: 130, gap: 4 },
+  colAdoption: { width: 180 },
   meterText: { fontSize: 12, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] },
   colCrash: { width: 130 },
   colUsers: { width: 120 },

@@ -153,12 +153,14 @@ export function activity(wire: SentryActivity): IssueActivity {
 }
 
 export function event(wire: SentryEventDetail): SentryEvent {
-  const contexts: EventContext[] = Object.entries(wire.contexts).map(([key, map]) => ({
-    key,
-    type: map.type ?? key,
-    title: key,
-    entries: Object.entries(map).filter(([name]) => name !== "type"),
-  }));
+  const contexts: EventContext[] = Object.entries(wire.contexts)
+    .filter(([, map]) => Object.keys(map).some((name) => name !== "type"))
+    .map(([key, map]) => ({
+      key,
+      type: map.type ?? key,
+      title: key,
+      entries: Object.entries(map).filter(([name]) => name !== "type"),
+    }));
   const user = wire.user
     ? {
         id: wire.user.id ?? null,
@@ -357,6 +359,15 @@ export function release(wire: SentryRelease): ReleaseRow {
     crashFreeUsers: health?.crashFreeUsers ?? null,
     sessions: health?.sessions ?? null,
     sessionStats: [],
+    projectHealth: wire.projects.map((project) => ({
+      id: project.id,
+      slug: project.slug,
+      adoption: project.adoption,
+      crashFreeSessions: project.crashFreeSessions,
+      crashFreeUsers: project.crashFreeUsers,
+      sessions: project.sessions,
+      newGroups: project.newGroups,
+    })),
     lastDeploy: wire.lastDeploy
       ? { environment: wire.lastDeploy.environment, finished_ms: wire.lastDeploy.dateFinished_ms }
       : null,

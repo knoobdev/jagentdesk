@@ -72,9 +72,11 @@ function ProjectItem({
 export function ProjectPicker({
   serverId,
   projects,
+  segment,
 }: {
   serverId: string;
   projects: readonly SentryProjectRef[];
+  segment?: boolean;
 }) {
   const { t } = useTranslation();
   const view = useCockpitView(serverId);
@@ -98,12 +100,12 @@ export function ProjectPicker({
   return (
     <DropdownMenu>
       <DropdownTrigger
-        style={styles.trigger}
+        style={segment ? styles.segment : styles.trigger}
         testID="sentry-project-picker"
         accessibilityLabel={t("sentryCockpit.filters.projects")}
       >
-        <ThemedProjects size={14} uniProps={mutedIcon} />
-        <Text style={styles.triggerText} numberOfLines={1}>
+        {segment ? null : <ThemedProjects size={14} uniProps={mutedIcon} />}
+        <Text style={segment ? styles.segmentText : styles.triggerText} numberOfLines={1}>
           {label}
         </Text>
       </DropdownTrigger>
@@ -156,9 +158,11 @@ function EnvItem({
 export function EnvironmentPicker({
   serverId,
   environments,
+  segment,
 }: {
   serverId: string;
   environments: readonly string[];
+  segment?: boolean;
 }) {
   const { t } = useTranslation();
   const view = useCockpitView(serverId);
@@ -166,12 +170,12 @@ export function EnvironmentPicker({
   return (
     <DropdownMenu>
       <DropdownTrigger
-        style={styles.trigger}
+        style={segment ? styles.segment : styles.trigger}
         testID="sentry-env-picker"
         accessibilityLabel={t("sentryCockpit.filters.environment")}
       >
-        <ThemedEnv size={14} uniProps={mutedIcon} />
-        <Text style={styles.triggerText} numberOfLines={1}>
+        {segment ? null : <ThemedEnv size={14} uniProps={mutedIcon} />}
+        <Text style={segment ? styles.segmentText : styles.triggerText} numberOfLines={1}>
           {view.environment ?? t("sentryCockpit.filters.allEnvironments")}
         </Text>
       </DropdownTrigger>
@@ -278,7 +282,7 @@ function CustomRangeSheet({ serverId, onClose }: { serverId: string; onClose: ()
   );
 }
 
-export function TimeRangePicker({ serverId }: { serverId: string }) {
+export function TimeRangePicker({ serverId, segment }: { serverId: string; segment?: boolean }) {
   const { t } = useTranslation();
   const { range } = useCockpitView(serverId);
   const { setPreset } = useCockpitActions(serverId);
@@ -289,12 +293,12 @@ export function TimeRangePicker({ serverId }: { serverId: string }) {
     <>
       <DropdownMenu>
         <DropdownTrigger
-          style={styles.trigger}
+          style={segment ? styles.segment : styles.trigger}
           testID="sentry-range"
           accessibilityLabel={t("sentryCockpit.range.label")}
         >
-          <ThemedCalendar size={14} uniProps={mutedIcon} />
-          <Text style={styles.triggerText} numberOfLines={1}>
+          {segment ? null : <ThemedCalendar size={14} uniProps={mutedIcon} />}
+          <Text style={segment ? styles.segmentText : styles.triggerText} numberOfLines={1}>
             {range.kind === "preset" ? range.preset.toUpperCase() : rangeLabel(range, t)}
           </Text>
         </DropdownTrigger>
@@ -349,9 +353,13 @@ export function PageFilters({
 }) {
   return (
     <View style={styles.filters} testID="sentry-page-filters">
-      <ProjectPicker serverId={serverId} projects={projects} />
-      <EnvironmentPicker serverId={serverId} environments={environments} />
-      <TimeRangePicker serverId={serverId} />
+      <View style={styles.segmentGroup}>
+        <ProjectPicker serverId={serverId} projects={projects} segment />
+        <View style={styles.segmentDivider} />
+        <EnvironmentPicker serverId={serverId} environments={environments} segment />
+        <View style={styles.segmentDivider} />
+        <TimeRangePicker serverId={serverId} segment />
+      </View>
       <RefreshButton serverId={serverId} />
     </View>
   );
@@ -506,6 +514,31 @@ export function ConnectionPicker({
 
 const styles = StyleSheet.create((theme: Theme) => ({
   filters: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  segmentGroup: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    height: 36,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+    overflow: "hidden",
+    ...theme.shadow.sm,
+  },
+  segmentDivider: { width: 1, backgroundColor: theme.colors.border },
+  segment: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    maxWidth: 220,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+    flexShrink: 1,
+  },
   trigger: {
     height: 32,
     flexDirection: "row",

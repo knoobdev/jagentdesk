@@ -26,7 +26,9 @@ import {
   ISSUE_SORTS,
   ISSUE_TABS,
   ISSUE_TAB_QUERY,
+  formatAge,
   formatCount,
+  statsMax,
   type IssueSort,
   type IssueTab,
 } from "./model";
@@ -47,7 +49,6 @@ import {
   LoadingState,
   ProjectBadge,
   TableFrame,
-  Tag,
   UnderlineTabs,
   useAgo,
   type TabItem,
@@ -266,6 +267,7 @@ function StreamTabs({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      style={styles.tabScrollBox}
       contentContainerStyle={styles.tabScroll}
     >
       {bar}
@@ -538,26 +540,35 @@ function BulkHeader({
   );
 }
 
+/** Sentry's `GroupHeaderRow`: the exception type (or title) in bold. */
 function IssueTitle({ issue, lines }: { issue: SentryIssue; lines: number }) {
   const type = issue.metadata.type?.trim();
-  const value = issue.metadata.value?.trim();
-  if (type && value) {
-    return (
-      <Text style={styles.title} numberOfLines={lines}>
-        <Text style={styles.titleType}>{type}</Text>
-        <Text style={styles.titleValue}>{` ${value}`}</Text>
-      </Text>
-    );
-  }
   return (
-    <Text style={[styles.title, styles.titleType]} numberOfLines={lines}>
-      {issue.title}
+    <Text style={styles.title} numberOfLines={lines}>
+      {type || issue.title}
     </Text>
   );
 }
 
+/** The second line: level marker and the message (Sentry's `EventMessage`). */
+function IssueMessage({ issue }: { issue: SentryIssue }) {
+  const value = issue.metadata.value?.trim();
+  const message = value && value !== issue.title ? value : issue.culprit;
+  return (
+    <View style={styles.messageLine}>
+      <LevelMarker level={issue.level} height={14} />
+      <Text style={styles.message} numberOfLines={1}>
+        {message ?? ""}
+      </Text>
+    </View>
+  );
+}
+
+/** The third line: project, short id, Unhandled, comments, culprit (Sentry's `GroupMetaRow`). */
 function IssueMeta({ issue }: { issue: SentryIssue }) {
   const { t } = useTranslation();
+  const value = issue.metadata.value?.trim();
+  const showCulprit = Boolean(value && value !== issue.title && issue.culprit);
   return (
     <View style={styles.meta}>
       <ProjectBadge slug={issue.project.slug} hideName size={14} />
@@ -565,14 +576,10 @@ function IssueMeta({ issue }: { issue: SentryIssue }) {
         {issue.shortId}
       </Text>
       {issue.isUnhandled ? (
-        <Tag label={t("sentryCockpit.issues.unhandled")} color="#F55459" />
-      ) : null}
-      {issue.substatus === "new" ? <Tag label={t("sentryCockpit.issues.substatus.new")} /> : null}
-      {issue.substatus === "regressed" ? (
-        <Tag label={t("sentryCockpit.issues.substatus.regressed")} />
-      ) : null}
-      {issue.substatus === "escalating" ? (
-        <Tag label={t("sentryCockpit.issues.substatus.escalating")} color="#FF7738" />
+        <>
+          <View style={styles.metaDivider} />
+          <Text style={styles.unhandled}>{t("sentryCockpit.issues.unhandled")}</Text>
+        </>
       ) : null}
       {issue.numComments > 0 ? (
         <View style={styles.metaIcon}>
@@ -581,11 +588,50 @@ function IssueMeta({ issue }: { issue: SentryIssue }) {
         </View>
       ) : null}
       {issue.isBookmarked ? <ThemedBookmark size={12} uniProps={mutedIcon} /> : null}
-      {issue.culprit ? (
-        <Text style={styles.culprit} numberOfLines={1}>
-          {issue.culprit}
-        </Text>
+      {showCulprit ? (
+        <>
+          <View style={styles.metaDivider} />
+          <Text style={styles.culprit} numberOfLines={1}>
+            {issue.culprit}
+          </Text>
+        </>
       ) : null}
+    </View>
+  );
+}
+
+function substatusKey(issue: SentryIssue): string | null {
+  if (issue.status === "resolved") return "sentryCockpit.issue.status.resolved";
+  if (issue.status === "ignored") return "sentryCockpit.issue.status.archived";
+  switch (issue.substatus) {
+    case "new":
+    case "regressed":
+    case "escalating":
+      return `sentryCockpit.issues.substatus.${issue.substatus}`;
+    case "ongoing":
+      return "sentryCockpit.issues.substatus.ongoing";
+    default:
+      return null;
+  }
+}
+
+/** Sentry's trend cell: bar histogram on a dashed baseline, the peak, and the status under it. */
+function TrendCell({ issue }: { issue: SentryIssue }) {
+  const { t } = useTranslation();
+  const peak = statsMax(issue.stats);
+  const key = substatusKey(issue);
+  return (
+    <View style={[styles.trendCell, styles.colTrend]}>
+      <View style={styles.trendChart}>
+        <MiniBars
+          stats={issue.stats}
+          color={CATEGORICAL[0]}
+          height={26}
+          testID={`sentry-issue-trend-${issue.shortId}`}
+        />
+        <Text style={styles.trendPeak}>{peak > 0 ? formatCount(peak) : ""}</Text>
+      </View>
+      {key ? <Text style={styles.trendStatus}>{t(key)}</Text> : null}
     </View>
   );
 }
@@ -618,9 +664,10 @@ function IssueRow({
         accessibilityRole="button"
         testID={`sentry-issue-${issue.shortId}`}
       >
-        <LevelMarker level={issue.level} height={34} />
+        {issue.hasSeen ? <View style={styles.unreadSpacer} /> : <View style={styles.unread} />}
         <View style={styles.phoneMain}>
-          <IssueTitle issue={issue} lines={2} />
+          <IssueTitle issue={issue} lines={1} />
+          <IssueMessage issue={issue} />
           <IssueMeta issue={issue} />
           <Text style={styles.phoneStats} numberOfLines={1}>
             {t("sentryCockpit.issues.phoneStats", {
@@ -644,12 +691,17 @@ function IssueRow({
         testID={`sentry-issue-${issue.shortId}`}
       >
         <View style={styles.issueCell}>
-          <LevelMarker level={issue.level} height={16} />
+          {issue.hasSeen ? (
+            <View style={styles.unreadSpacer} />
+          ) : (
+            <View style={styles.unread} testID="sentry-issue-unread" />
+          )}
           <View style={styles.issueText}>
             <View style={styles.titleLine}>
               <IssueTitle issue={issue} lines={1} />
               {resolved ? <ThemedCheck size={14} uniProps={mutedIcon} /> : null}
             </View>
+            <IssueMessage issue={issue} />
             <IssueMeta issue={issue} />
           </View>
         </View>
@@ -657,15 +709,9 @@ function IssueRow({
           {ago(issue.lastSeen_ms)}
         </Text>
         <Text style={[styles.num, styles.colAge]} numberOfLines={1}>
-          {ago(issue.firstSeen_ms).replace(/ ago$/, "")}
+          {formatAge(issue.firstSeen_ms, Date.now()) ?? "—"}
         </Text>
-        <View style={[styles.trendCell, styles.colTrend]}>
-          <MiniBars
-            stats={issue.stats}
-            color={CATEGORICAL[0]}
-            testID={`sentry-issue-trend-${issue.shortId}`}
-          />
-        </View>
+        <TrendCell issue={issue} />
         <Text style={[styles.num, styles.count, styles.colCount]} numberOfLines={1}>
           {formatCount(issue.count)}
         </Text>
@@ -689,6 +735,7 @@ function IssueRow({
 
 const styles = StyleSheet.create((theme: Theme) => ({
   root: { flex: 1, minHeight: 0, gap: theme.spacing[3] },
+  tabScrollBox: { flexGrow: 0 },
   tabScroll: { paddingRight: theme.spacing[4] },
   searchRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   scroll: { flex: 1 },
@@ -711,7 +758,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontSize: 12,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.foregroundMuted,
-    textTransform: "uppercase",
     marginRight: "auto",
   },
   trendOption: { fontSize: 12, color: theme.colors.foregroundMuted },
@@ -754,7 +800,27 @@ const styles = StyleSheet.create((theme: Theme) => ({
   issueCell: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: 8 },
   issueText: { flex: 1, minWidth: 0, gap: 4 },
   titleLine: { flexDirection: "row", alignItems: "center", gap: 6 },
-  title: { flexShrink: 1, fontSize: 14, color: theme.colors.foreground },
+  title: {
+    flexShrink: 1,
+    fontSize: 14,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+  },
+  messageLine: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
+  message: { flexShrink: 1, fontSize: 14, color: theme.colors.foreground },
+  metaDivider: { width: 1, height: 12, backgroundColor: theme.colors.border },
+  unhandled: { fontSize: 12, color: "#F55459" },
+  unread: { width: 8, height: 8, borderRadius: 4, marginTop: 26, backgroundColor: "#7553FF" },
+  unreadSpacer: { width: 8 },
+  trendChart: { flexDirection: "row", alignItems: "flex-end", gap: 4, height: 28 },
+  trendPeak: {
+    width: 26,
+    fontSize: 10,
+    color: theme.colors.foregroundMuted,
+    alignSelf: "flex-start",
+    fontVariant: ["tabular-nums"],
+  },
+  trendStatus: { fontSize: 12, color: theme.colors.foregroundMuted, marginTop: 2 },
   titleType: { fontWeight: theme.fontWeight.semibold, color: theme.colors.foreground },
   titleValue: { color: theme.colors.foregroundMuted },
   meta: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "nowrap", minWidth: 0 },
@@ -769,7 +835,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontVariant: ["tabular-nums"],
   },
   count: { fontSize: 14, color: theme.colors.foreground },
-  trendCell: { height: 32 },
+  trendCell: { justifyContent: "center" },
   assignee: { alignItems: "center", justifyContent: "center" },
   unassigned: {
     width: 22,

@@ -12,6 +12,7 @@ import {
 import { useWidth } from "./charts";
 import type { CockpitContext } from "./context";
 import {
+  formatAge,
   formatDateTime,
   formatDuration,
   layoutWaterfall,
@@ -60,7 +61,10 @@ export function TraceView({ ctx, traceId }: { ctx: CockpitContext; traceId: stri
   const rows = useMemo(() => layoutWaterfall(spans, collapsed), [collapsed, spans]);
   const bounds = useMemo(() => traceBounds(spans), [spans]);
   const root = rows[0]?.span ?? null;
-  const errorCount = load.data?.errorCount ?? 0;
+  const issueCount = useMemo(
+    () => new Set(spans.flatMap((span) => span.errors.map((error) => error.issueId))).size,
+    [spans],
+  );
   const projects = load.data?.projects ?? [];
   const webUrl = load.data?.webUrl ?? null;
   const toggle = useCallback((spanId: string) => {
@@ -83,7 +87,7 @@ export function TraceView({ ctx, traceId }: { ctx: CockpitContext; traceId: stri
         bounds={bounds}
         projects={projects}
         spanCount={spans.length}
-        errorCount={errorCount}
+        issueCount={issueCount}
         webUrl={webUrl}
       />
       {load.loading ? <LoadingState /> : null}
@@ -135,7 +139,7 @@ function TraceHeader({
   bounds,
   projects,
   spanCount,
-  errorCount,
+  issueCount,
   webUrl,
 }: {
   ctx: CockpitContext;
@@ -144,7 +148,7 @@ function TraceHeader({
   bounds: { start_ms: number; end_ms: number } | null;
   projects: readonly string[];
   spanCount: number;
-  errorCount: number;
+  issueCount: number;
   webUrl: string | null;
 }) {
   const { t } = useTranslation();
@@ -169,10 +173,14 @@ function TraceHeader({
     <>
       <View style={styles.header}>
         <View style={styles.headerMain}>
-          <Text style={styles.kicker}>{t("sentryCockpit.trace.title")}</Text>
-          <Text style={styles.title} numberOfLines={2} selectable>
-            {root ? `${root.op} — ${root.transaction ?? root.description ?? ""}` : traceId}
+          <Text style={styles.title} numberOfLines={1} selectable>
+            {root ? root.op : t("sentryCockpit.trace.title")}
           </Text>
+          {root ? (
+            <Text style={styles.subtitle} numberOfLines={1} selectable>
+              {root.transaction ?? root.description ?? ""}
+            </Text>
+          ) : null}
           <View style={styles.metaRow}>
             <Text style={styles.traceId} dataSet={CODE_SURFACE_DATASET} selectable>
               {traceId}
@@ -185,12 +193,16 @@ function TraceHeader({
         </View>
         {ctx.compact ? null : (
           <View style={styles.stats}>
-            <HeaderStat
-              label={t("sentryCockpit.trace.duration")}
-              value={bounds ? formatDuration(bounds.end_ms - bounds.start_ms) : "—"}
-            />
+            <HeaderStat label={t("sentryCockpit.trace.issues")} value={String(issueCount)} />
             <HeaderStat label={t("sentryCockpit.trace.spans")} value={String(spanCount)} />
-            <HeaderStat label={t("sentryCockpit.trace.errors")} value={String(errorCount)} />
+            <HeaderStat
+              label={t("sentryCockpit.trace.age")}
+              value={bounds ? (formatAge(bounds.start_ms, Date.now()) ?? "0min") : "—"}
+            />
+            <HeaderStat
+              label={t("sentryCockpit.trace.rootDuration")}
+              value={root ? formatDuration(root.duration_ms) : "—"}
+            />
           </View>
         )}
       </View>
@@ -267,10 +279,23 @@ function Ruler({
   );
 }
 
+/** Sentry's waterfall hues for the common op families; others take a stable categorical slot. */
+const OP_COLORS: Record<string, string> = {
+  http: "#E9626E",
+  db: "#3A1873",
+  cache: "#2BA185",
+  ui: "#3C74DD",
+  resource: "#F5B000",
+  browser: "#7553FF",
+  function: "#FF7738",
+  task: "#E1567C",
+};
+
 function barColor(span: TraceSpan): string {
   if (span.errors.length > 0 || (span.status && span.status !== "ok" && span.status !== "unknown"))
-    return LEVEL_COLORS.fatal;
-  return categoricalColor(opFamily(span.op));
+    return "#D21D2D";
+  const family = opFamily(span.op);
+  return OP_COLORS[family] ?? categoricalColor(family);
 }
 
 function SpanRow({
@@ -503,6 +528,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
   root: { flex: 1, minHeight: 0, gap: theme.spacing[3] },
   header: { flexDirection: "row", gap: theme.spacing[4], alignItems: "flex-start" },
   headerMain: { flex: 1, minWidth: 0, gap: 4 },
+  subtitle: { fontSize: 14, color: theme.colors.foregroundMuted },
   kicker: {
     fontSize: 12,
     fontWeight: theme.fontWeight.semibold,

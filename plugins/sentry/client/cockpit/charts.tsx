@@ -229,7 +229,7 @@ function TimeSeriesSvg({
                   return (
                     <Rect
                       key={key}
-                      x={xOf(geo, time) - barW / 2}
+                      x={Math.max(AXIS_LEFT + 1, xOf(geo, time) - barW / 2)}
                       y={y1}
                       width={barW}
                       height={Math.max(0.5, y0 - y1)}
@@ -247,7 +247,10 @@ function TimeSeriesSvg({
               point.v === null || point.v <= 0 ? null : (
                 <Rect
                   key={`${key}-${point.t_ms}`}
-                  x={xOf(geo, point.t_ms) - barW / 2 + index * (barW / series.length)}
+                  x={Math.max(
+                    AXIS_LEFT + 1,
+                    xOf(geo, point.t_ms) - barW / 2 + index * (barW / series.length),
+                  )}
                   y={yOf(geo, point.v)}
                   width={Math.max(1, barW / Math.max(1, series.length) - 1)}
                   height={Math.max(0, bottom - yOf(geo, point.v))}

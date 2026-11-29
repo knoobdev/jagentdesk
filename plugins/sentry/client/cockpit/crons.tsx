@@ -10,6 +10,7 @@ import { useWidth } from "./charts";
 import type { CockpitContext } from "./context";
 import {
   checkInTicks,
+  crontabWords,
   formatAxisTime,
   formatDateTime,
   formatDuration,
@@ -68,6 +69,9 @@ function useScheduleLabel(): (monitor: MonitorRow) => string {
           ? t(`sentryCockpit.crons.every.${unit}`, { count: Number(count) || 1 })
           : monitor.schedule;
       }
+      const words = crontabWords(monitor.schedule);
+      if (words)
+        return t(`sentryCockpit.crons.crontab.${words.key}`, { count: words.count, at: words.at });
       return monitor.timezone ? `${monitor.schedule} (${monitor.timezone})` : monitor.schedule;
     },
     [t],
@@ -461,7 +465,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontSize: 12,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.foregroundMuted,
-    textTransform: "uppercase",
   },
   nameCol: { width: NAME_COL },
   envCol: { width: 140 },

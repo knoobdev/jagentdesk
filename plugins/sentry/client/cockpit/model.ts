@@ -324,6 +324,31 @@ export function statsTotal(stats: readonly StatBucket[]): number {
   return total;
 }
 
+// ── tags ────────────────────────────────────────────────────────────────
+
+/** The tags Sentry's issue preview shows first (`issueTagsPreview`), then the rest by name. */
+const TAG_PRIORITY = [
+  "user",
+  "release",
+  "environment",
+  "browser",
+  "os",
+  "os.name",
+  "device",
+  "runtime",
+  "url",
+  "transaction",
+  "mechanism",
+];
+
+export function rankTags<T extends { key: string }>(tags: readonly T[]): T[] {
+  const rank = (key: string) => {
+    const index = TAG_PRIORITY.indexOf(key);
+    return index === -1 ? TAG_PRIORITY.length : index;
+  };
+  return [...tags].sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+}
+
 // ── stack traces ────────────────────────────────────────────────────────
 
 /** A frame row of the stack trace: frames in display order plus runs of collapsed system frames. */
@@ -444,7 +469,27 @@ export function opFamily(op: string): string {
   return dot === -1 ? op : op.slice(0, dot);
 }
 
-// ── crons ───────────────────────────────────────────────────────────────
+// ── crons ───
+
+/** Common crontab shapes in words, like Sentry's `scheduleAsText`; null → show the expression. */
+export function crontabWords(
+  expression: string,
+): { key: string; count?: number; at?: string } | null {
+  const parts = expression.trim().split(/\s+/);
+  if (parts.length !== 5) return null;
+  const [minute, hour, day, month, weekday] = parts;
+  const rest = day === "*" && month === "*" && weekday === "*";
+  if (minute === "*" && hour === "*" && rest) return { key: "everyMinute" };
+  const stepMinute = /^\*\/(\d+)$/.exec(minute);
+  if (stepMinute && hour === "*" && rest)
+    return { key: "everyNMinutes", count: Number(stepMinute[1]) };
+  if (/^\d+$/.test(minute) && hour === "*" && rest) return { key: "everyHour" };
+  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && rest)
+    return { key: "everyDayAt", at: `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}` };
+  return null;
+}
+
+// ── crons (timeline) ───────────────────────────────────────────────────────────────
 
 export interface CheckInTick {
   start_ms: number;

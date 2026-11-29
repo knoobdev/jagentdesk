@@ -155,6 +155,7 @@ export const sentryCockpitStrings = {
     unhandled: "Unhandled",
     unassigned: "Unassigned",
     substatus: {
+      ongoing: "Ongoing",
       new: "New",
       regressed: "Regressed",
       escalating: "Escalating",
@@ -179,6 +180,8 @@ export const sentryCockpitStrings = {
     inRelease: "in release {{release}}",
     assignee: "Assignee",
     participants: "Participants",
+    allTags: "View all tags",
+    highlights: "Highlights",
     status: {
       unresolved: "Unresolved",
       resolved: "Resolved",
@@ -228,6 +231,7 @@ export const sentryCockpitStrings = {
     older: "Older event",
     newer: "Newer event",
     toLatest: "Latest event",
+    idLabel: "ID: {{id}}",
     sections: {
       stackTrace: "Stack Trace",
       message: "Message",
@@ -305,6 +309,9 @@ export const sentryCockpitStrings = {
   },
   trace: {
     title: "Trace",
+    issues: "Issues",
+    age: "Age",
+    rootDuration: "Root Duration",
     duration: "Duration",
     spans: "Spans",
     errors: "Errors",
@@ -329,6 +336,8 @@ export const sentryCockpitStrings = {
     columns: {
       release: "Release",
       project: "Project",
+      projectSlug: "Project Slug",
+      crashFreeRate: "Crash Free Rate",
       adoption: "Adoption",
       crashFreeSessions: "Crash Free Sessions",
       crashFreeUsers: "Crash Free Users",
@@ -414,6 +423,13 @@ export const sentryCockpitStrings = {
       month_other: "Every {{count}} months",
       year_one: "Every year",
       year_other: "Every {{count}} years",
+    },
+    crontab: {
+      everyMinute: "Every minute",
+      everyNMinutes_one: "Every minute",
+      everyNMinutes_other: "Every {{count}} minutes",
+      everyHour: "Every hour",
+      everyDayAt: "Every day at {{at}}",
     },
     minutes_one: "{{count}} minute",
     minutes_other: "{{count}} minutes",

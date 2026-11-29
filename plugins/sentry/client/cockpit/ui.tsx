@@ -1024,7 +1024,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderBottomColor: theme.colors.border,
     backgroundColor: theme.colors.surface2,
   },
-  headerBox: { justifyContent: "center", flexDirection: "row", alignItems: "center" },
+  headerBox: { justifyContent: "flex-start", flexDirection: "row", alignItems: "center" },
   headerSortable: { gap: 4 },
   headerRight: { justifyContent: "flex-end" },
   headerCenter: { justifyContent: "center" },
@@ -1032,7 +1032,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontSize: 12,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.foregroundMuted,
-    textTransform: "uppercase",
   },
   headerCellActive: { color: theme.colors.foreground },
   row: {
