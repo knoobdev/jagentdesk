@@ -61,7 +61,10 @@ func (s src) Status() *wire.Status                    { return nil }
 
 type pairYes struct{ got string }
 
-func (p *pairYes) Compare(_ context.Context, code, _ string) (bool, error) { p.got = code; return true, nil }
+func (p *pairYes) Compare(_ context.Context, code, _ string) (bool, error) {
+	p.got = code
+	return true, nil
+}
 
 type rig struct {
 	d      *simdaemon.Daemon
@@ -263,9 +266,10 @@ func TestAskDeclineAndStop(t *testing.T) {
 	}
 }
 
-// A45.3 in miniature: a 24 MiB push with two cuts resumes and matches.
+// A45.3 in miniature: a 24 MiB push with two cuts resumes and matches. The
+// session survives the cuts, so "Ask me each time" asks only once.
 func TestPushResumesAfterCuts(t *testing.T) {
-	r := newRig(t, state.Unattended)
+	r := newRig(t, state.AskEachTime)
 	data := make([]byte, 24<<20)
 	_, _ = rand.Read(data)
 	target := filepath.Join(r.root, "big.bin")
@@ -273,11 +277,15 @@ func TestPushResumesAfterCuts(t *testing.T) {
 	var sent int64
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	sid := ""
 	for attempt := 0; attempt < 10; attempt++ {
 		dc := r.conn(t)
-		sid, resp, err := dc.OpenSession(ctx, []string{"files"}, time.Minute)
-		if err != nil || !resp.Granted {
-			t.Fatalf("%+v %v", resp, err)
+		if sid == "" {
+			id, resp, err := dc.OpenSession(ctx, []string{"files"}, time.Minute)
+			if err != nil || !resp.Granted {
+				t.Fatalf("%+v %v", resp, err)
+			}
+			sid = id
 		}
 		cutAt := int64(-1)
 		if cuts < 2 {
@@ -297,6 +305,12 @@ func TestPushResumesAfterCuts(t *testing.T) {
 	}
 	if cuts != 2 {
 		t.Fatalf("cuts %d", cuts)
+	}
+	r.prompt.mu.Lock()
+	asked := r.prompt.asked
+	r.prompt.mu.Unlock()
+	if asked != 1 {
+		t.Fatalf("owner asked %d times across reconnects", asked)
 	}
 	got, err := os.ReadFile(target)
 	if err != nil || !bytes.Equal(got, data) {

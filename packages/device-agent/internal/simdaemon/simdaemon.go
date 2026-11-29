@@ -472,6 +472,7 @@ func (c *DeviceConn) Push(ctx context.Context, session, transferID, path string,
 	}
 	start := int64(r.Payload["offset"].(float64))
 	pos, acked := start, start
+	rewound := false
 	ackCh := make(chan int64, 64)
 	stop := make(chan struct{})
 	defer close(stop)
@@ -498,11 +499,16 @@ func (c *DeviceConn) Push(ctx context.Context, session, transferID, path string,
 		}
 		select {
 		case a := <-ackCh:
+			// Acks report the device's end of file. Progress moves the window;
+			// a duplicate ack while bytes are in flight means the device dropped
+			// a chunk — rewind once, then ignore the duplicates the chunks still
+			// in flight produce until progress resumes (no go-back-N storm).
 			if a > acked {
 				acked = a
-			}
-			if a < pos { // device dropped something: resend from its end
+				rewound = false
+			} else if a == acked && pos > a && !rewound {
 				pos = a
+				rewound = true
 			}
 			if onProgress != nil {
 				onProgress(acked)

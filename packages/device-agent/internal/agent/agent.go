@@ -59,7 +59,14 @@ type session struct {
 	scopes    map[string]bool
 	ctx       context.Context
 	cancel    context.CancelFunc
+	// suspendedAt is set while the relay is down; the session survives a
+	// reconnect within SessionResumeWindow so a network blip does not ask
+	// the owner again.
+	suspendedAt time.Time
 }
+
+// SessionResumeWindow is how long a session survives a dropped connection.
+const SessionResumeWindow = 2 * time.Minute
 
 // Agent owns sessions and routes requests.
 type Agent struct {
@@ -154,21 +161,23 @@ func (a *Agent) Policy() wire.Policy {
 func (a *Agent) Attach(s Sink) {
 	a.mu.Lock()
 	a.sink = s
-	var ended []*session
+	now := a.now()
 	if s == nil {
-		for id, ss := range a.sessions {
-			ended = append(ended, ss)
-			a.ended[id] = "disconnected"
-			delete(a.sessions, id)
+		for _, ss := range a.sessions {
+			ss.suspendedAt = now
 		}
 		for id, cancel := range a.prompts {
 			cancel()
 			delete(a.prompts, id)
 		}
+	} else {
+		for _, ss := range a.sessions {
+			ss.suspendedAt = time.Time{}
+		}
 	}
 	a.mu.Unlock()
-	for _, ss := range ended {
-		ss.cancel()
+	if s == nil {
+		time.AfterFunc(SessionResumeWindow, a.expireSuspended)
 	}
 	if a.Shells != nil {
 		if s == nil {
@@ -186,6 +195,26 @@ func (a *Agent) Attach(s Sink) {
 		}
 	}
 	a.refreshIndicator()
+}
+
+// expireSuspended ends sessions whose connection did not come back in time.
+func (a *Agent) expireSuspended() {
+	a.mu.Lock()
+	var ended []*session
+	for id, ss := range a.sessions {
+		if !ss.suspendedAt.IsZero() && a.now().Sub(ss.suspendedAt) >= SessionResumeWindow-time.Second {
+			ended = append(ended, ss)
+			a.ended[id] = "disconnected"
+			delete(a.sessions, id)
+		}
+	}
+	a.mu.Unlock()
+	for _, ss := range ended {
+		ss.cancel()
+	}
+	if len(ended) > 0 {
+		a.refreshIndicator()
+	}
 }
 
 func (a *Agent) send(v any) {
@@ -250,7 +279,21 @@ func (a *Agent) HandleSessionRequest(req wire.SessionRequest) {
 	a.mu.Lock()
 	paused := a.paused
 	st := a.settings
+	existing := a.sessions[req.SessionID]
+	var already []string
+	if existing != nil && existing.target == req.Target {
+		for _, sc := range req.Scopes {
+			if existing.scopes[sc] {
+				already = append(already, sc)
+			}
+		}
+	}
 	a.mu.Unlock()
+	if existing != nil && !paused && len(already) == len(req.Scopes) && len(already) > 0 {
+		// The daemon re-confirms a session the owner already granted (after a reconnect).
+		reply(true, already, "")
+		return
+	}
 	entry := audit.Entry{SessionID: req.SessionID, Host: req.Requester.Host, Agent: req.Requester.AgentTitle, Op: "session.request",
 		Detail: map[string]any{"scopes": req.Scopes, "target": req.Target}}
 	if paused {

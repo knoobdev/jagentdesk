@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"io"
+	"log"
 	"sync"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/jezek/xgb/xproto"
 	"github.com/jezek/xgb/xtest"
 
+	"jagentdesk/device-agent/internal/backend/keysym"
 	"jagentdesk/device-agent/internal/platform"
 )
 
@@ -44,6 +47,8 @@ type X struct {
 
 // Open connects to display ("" = $DISPLAY) and checks XTEST.
 func Open(display string) (*X, error) {
+	// xgb logs to stderr about missing ~/.Xauthority (normal on Xvfb); keep logs ours.
+	xgb.Logger = log.New(io.Discard, "", 0)
 	conn, err := xgb.NewConnDisplay(display)
 	if err != nil {
 		return nil, fmt.Errorf("x11: connect %q: %w", display, err)
@@ -272,44 +277,12 @@ func (x *X) Scroll(ctx context.Context, dx, dy int) error {
 	return nil
 }
 
-var namedKeysyms = map[string]xproto.Keysym{
-	platform.KeyCtrl: 0xffe3, platform.KeyShift: 0xffe1, platform.KeyAlt: 0xffe9, platform.KeyMeta: 0xffeb,
-	platform.KeyEnter: 0xff0d, platform.KeyTab: 0xff09, platform.KeyEscape: 0xff1b, platform.KeyBackspace: 0xff08,
-	platform.KeyDelete: 0xffff, platform.KeySpace: 0x20, platform.KeyUp: 0xff52, platform.KeyDown: 0xff54,
-	platform.KeyLeft: 0xff51, platform.KeyRight: 0xff53, platform.KeyHome: 0xff50, platform.KeyEnd: 0xff57,
-	platform.KeyPageUp: 0xff55, platform.KeyPageDown: 0xff56, platform.KeyInsert: 0xff63,
-	platform.KeyCapsLock: 0xffe5, platform.KeyPrintScr: 0xff61, platform.KeyMenu: 0xff67,
-	platform.KeyVolUp: 0x1008ff13, platform.KeyVolDown: 0x1008ff11, platform.KeyMute: 0x1008ff12,
-}
-
-// RuneKeysym maps a character to its X keysym (Latin-1 direct, else 0x01000000+U).
-func RuneKeysym(r rune) xproto.Keysym {
-	switch r {
-	case '\n', '\r':
-		return 0xff0d
-	case '\t':
-		return 0xff09
-	case '\b':
-		return 0xff08
-	}
-	if (r >= 0x20 && r <= 0x7e) || (r >= 0xa0 && r <= 0xff) {
-		return xproto.Keysym(r)
-	}
-	return xproto.Keysym(0x01000000 | uint32(r))
-}
+// RuneKeysym maps a character to its X keysym.
+func RuneKeysym(r rune) xproto.Keysym { return xproto.Keysym(keysym.Rune(r)) }
 
 func keyKeysym(k platform.Key) (xproto.Keysym, error) {
-	if k.Name == "" {
-		return RuneKeysym(k.Rune), nil
-	}
-	if ks, ok := namedKeysyms[k.Name]; ok {
-		return ks, nil
-	}
-	var n int
-	if _, err := fmt.Sscanf(k.Name, "f%d", &n); err == nil && n >= 1 && n <= 24 {
-		return xproto.Keysym(0xffbe + n - 1), nil
-	}
-	return 0, fmt.Errorf("x11: no keysym for %q", k)
+	ks, err := keysym.Of(k)
+	return xproto.Keysym(ks), err
 }
 
 // lookup finds the keycode and shift level producing ks.

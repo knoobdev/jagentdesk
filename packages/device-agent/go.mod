@@ -3,6 +3,7 @@ module jagentdesk/device-agent
 go 1.26.0
 
 require (
+	fyne.io/systray v1.12.2 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
