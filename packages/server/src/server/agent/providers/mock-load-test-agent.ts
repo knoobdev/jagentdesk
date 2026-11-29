@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Logger } from "pino";
 import type {
@@ -310,6 +311,40 @@ function parseBackgroundWake(prompt: AgentPromptInput): BackgroundWakeRequest | 
     chain: Math.min(Math.max(Number(chain ?? 1), 1), 50),
     tasks: Math.min(Math.max(Number(tasks ?? 1), 1), 10),
   };
+}
+
+/**
+ * `run shell: <command>` lines (dev-only mock provider): the turn runs each command with `sh -c`
+ * in the agent's folder and reports it as a finished shell tool call, so features that read an
+ * agent's own shell commands (background work, Worktrees "Created by") can be driven end to end.
+ */
+function parseMockShellCommands(prompt: AgentPromptInput): string[] {
+  const commands: string[] = [];
+  for (const line of promptToText(prompt).split("\n")) {
+    const match = /^\s*run shell:\s*(.+)$/i.exec(line);
+    if (match?.[1]?.trim()) commands.push(match[1].trim());
+  }
+  return commands;
+}
+
+const MOCK_SHELL_TIMEOUT_MS = 60_000;
+
+function runMockShell(
+  command: string,
+  cwd: string,
+): Promise<{ output: string; exitCode: number | null }> {
+  return new Promise((resolvePromise) => {
+    execFile(
+      "sh",
+      ["-c", command],
+      { cwd, timeout: MOCK_SHELL_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+      (error, stdout, stderr) => {
+        let exitCode: number | null = 0;
+        if (error) exitCode = typeof error.code === "number" ? error.code : null;
+        resolvePromise({ output: `${stdout}${stderr}`, exitCode });
+      },
+    );
+  });
 }
 
 function parseSteeringReplayShape(prompt: AgentPromptInput): SteeringReplayShape | null {
@@ -851,6 +886,8 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly listeners = new Set<(event: AgentStreamEvent) => void>();
   private readonly history: AgentStreamEvent[];
   private readonly logger?: Logger;
+  /** The agent's folder; `run shell:` commands run here. */
+  private readonly cwd: string;
   private activeTurn: ActiveTurn | null = null;
   private pendingPermissions = new Map<string, AgentPermissionRequest>();
   private modeId: string | null;
@@ -872,6 +909,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.id = options.sessionId;
     this.history = options.history ?? [];
     this.logger = options.logger;
+    this.cwd = options.config.cwd;
     this.modeId = options.config.modeId ?? MOCK_LOAD_TEST_MODE_ID;
     this.modelId = options.config.model ?? MOCK_LOAD_TEST_DEFAULT_MODEL_ID;
     this.assistantResponse =
@@ -971,10 +1009,13 @@ export class MockLoadTestAgentSession implements AgentSession {
     const settledAssistantImageMarkdown = parseSettledAssistantImageMarkdown(prompt);
     const steeringReplayShape = parseSteeringReplayShape(prompt);
     const backgroundWake = parseBackgroundWake(prompt);
+    const shellCommands = parseMockShellCommands(prompt);
     const scheduleTurn = () => {
       const failure = requestedTurnFailure(prompt);
       if (failure) {
         this.scheduleFailedTurn(turn, failure);
+      } else if (shellCommands.length > 0) {
+        this.scheduleShellTurn(turn, shellCommands);
       } else if (backgroundWake) {
         this.scheduleBackgroundWakeTurn(turn, backgroundWake);
       } else if (steeringReplayShape) {
@@ -1286,6 +1327,41 @@ export class MockLoadTestAgentSession implements AgentSession {
         timeline: [],
         canceled: false,
       });
+    }, 0);
+    turn.timer.unref?.();
+  }
+
+  private scheduleShellTurn(turn: ActiveTurn, commands: string[]): void {
+    turn.timer = setTimeout(async () => {
+      if (this.activeTurn !== turn) return;
+      this.clearTurnTimer(turn);
+      this.emitTurnStarted(turn);
+      for (const [index, command] of commands.entries()) {
+        const callId = `${turn.turnId}:mock-shell-${index + 1}`;
+        const detail: ToolCallDetail = { type: "shell", command, cwd: this.cwd };
+        this.emitTimeline(
+          turn.turnId,
+          createToolCall({ callId, name: "bash", status: "running", detail }),
+        );
+        const result = await runMockShell(command, this.cwd);
+        if (this.activeTurn !== turn) return;
+        this.emitTimeline(
+          turn.turnId,
+          createToolCall({
+            callId,
+            name: "bash",
+            status: result.exitCode === 0 ? "completed" : "failed",
+            detail: { ...detail, output: result.output, exitCode: result.exitCode },
+          }),
+        );
+      }
+      const text = `Ran ${commands.length} shell command${commands.length === 1 ? "" : "s"}.`;
+      this.emitTimeline(turn.turnId, {
+        type: "assistant_message",
+        text,
+        messageId: turn.assistantMessageId,
+      });
+      this.finishTurnWithText(turn, text);
     }, 0);
     turn.timer.unref?.();
   }
