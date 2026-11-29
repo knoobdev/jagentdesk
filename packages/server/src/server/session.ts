@@ -262,6 +262,7 @@ import { type HubExecutionAgents } from "./hub/daemon-executions.js";
 import { DownloadTokenStore } from "./file-download/token-store.js";
 import type { PushNotifications } from "./push/index.js";
 import type { NotificationFeed } from "./notification-feed/feed.js";
+import type { BrowserTabViewer, BrowserTabViewers } from "./browser-tools/tab-viewers.js";
 import type { HostStatsSampler } from "./host-stats/sampler.js";
 import {
   archivePersistedWorkspaceRecord,
@@ -635,6 +636,9 @@ export interface SessionOptions {
   /** The host's notification list (ADR-0063); absent in tests that do not need it. */
   notificationFeed?: NotificationFeed;
 
+  /** Phone view of desktop browser tabs (spec 04 §27f); absent in tests that do not need it. */
+  browserTabViewers?: BrowserTabViewers | null;
+
   /** The daemon's host machine sampler (ADR-0066); absent in tests that do not need it. */
   hostStats?: HostStatsSampler;
 
@@ -878,6 +882,9 @@ function worktreeCreatorIntent(callerAgentId: string | undefined): {
 } {
   return callerAgentId ? { createdBy: { kind: "agent", agentId: callerAgentId } } : {};
 }
+
+/** Spec 04 §27f: a phone on a slow link skips live-view frames instead of queueing them. */
+const BROWSER_TAB_FRAME_MAX_BUFFERED_BYTES = 768 * 1024;
 
 export function isSessionRpcAllowed(scopes: readonly string[], rpcName: string): boolean {
   return scopes.some((scope) => {
@@ -1135,6 +1142,19 @@ export class Session {
 
   private readonly pushNotifications: PushNotifications;
   private readonly notificationFeed: NotificationFeed | null;
+  private readonly browserTabViewers: BrowserTabViewers | null;
+  // A live-view frame is dropped for this client while its socket holds more than this.
+  private readonly browserTabViewer: BrowserTabViewer = {
+    deliver: (message, options) => {
+      if (this.isCleanedUp) return false;
+      if (options?.droppable) {
+        const buffered = this.getTransportBufferedAmount();
+        if (buffered !== null && buffered > BROWSER_TAB_FRAME_MAX_BUFFERED_BYTES) return false;
+      }
+      this.emit(message);
+      return true;
+    },
+  };
   private readonly hostStats: HostStatsSampler | null;
   /** This client's `host.stats` subscriptions, by subscription id, each with its stop. */
   private readonly hostStatsSubscriptions = new Map<string, () => void>();
@@ -1352,6 +1372,7 @@ export class Session {
     this.onWorkspaceRecovered = onWorkspaceRecovered ?? null;
     this.pushNotifications = pushNotifications;
     this.notificationFeed = options.notificationFeed ?? null;
+    this.browserTabViewers = options.browserTabViewers ?? null;
     this.hostStats = options.hostStats ?? null;
     this.jagentdeskHome = jagentdeskHome;
     this.createNetworkTunnelTicket = createNetworkTunnelTicket;
@@ -3104,6 +3125,7 @@ export class Session {
       () => this.dispatchTerminalMessage(msg, source),
       () => this.dispatchChatScheduleLoopMessage(msg),
       () => this.dispatchNotificationFeedMessage(msg),
+      () => this.dispatchBrowserTabsViewMessage(msg),
       () => this.dispatchHostStatsMessage(msg),
       () => {
         // Opening a bot item on any client reads its notification rows (ADR-0063).
@@ -4225,6 +4247,63 @@ export class Session {
         type: "import_host_data_response",
         payload: { requestId: msg.requestId, result: null, error: message },
       });
+    }
+  }
+
+  // Spec 04 §27f (ADR-0071): agent browser tabs for every client, and their live view.
+  private dispatchBrowserTabsViewMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    const viewers = this.browserTabViewers;
+    switch (msg.type) {
+      case "browser.tabs.list.request":
+        if (!viewers) throw new Error("Browser tabs are not available on this host");
+        return viewers.list(msg.agentId).then((payload) => {
+          this.emit({
+            type: "browser.tabs.list.response",
+            payload: { requestId: msg.requestId, ...payload },
+          });
+          return;
+        });
+      case "browser.tab.frames.subscribe.request":
+        if (!viewers) throw new Error("Browser tabs are not available on this host");
+        return viewers
+          .subscribe({
+            viewer: this.browserTabViewer,
+            agentId: msg.agentId,
+            browserId: msg.browserId,
+          })
+          .then((result) => {
+            this.emit({
+              type: "browser.tab.frames.subscribe.response",
+              payload: { requestId: msg.requestId, browserId: msg.browserId, ...result },
+            });
+            return;
+          });
+      case "browser.tab.frames.unsubscribe.request":
+        viewers?.unsubscribe(this.browserTabViewer, msg.browserId);
+        this.emit({
+          type: "browser.tab.frames.unsubscribe.response",
+          payload: { requestId: msg.requestId, browserId: msg.browserId },
+        });
+        return Promise.resolve();
+      case "browser.tab.input.request":
+        if (!viewers) throw new Error("Browser tabs are not available on this host");
+        return viewers
+          .input({ agentId: msg.agentId, browserId: msg.browserId, input: msg.input })
+          .then((error) => {
+            this.emit({
+              type: "browser.tab.input.response",
+              payload: { requestId: msg.requestId, browserId: msg.browserId, error },
+            });
+            return;
+          });
+      case "browser.screencast.frame":
+        viewers?.frame(this.clientId, msg);
+        return Promise.resolve();
+      case "browser.screencast.ended":
+        viewers?.ended(this.clientId, msg);
+        return Promise.resolve();
+      default:
+        return undefined;
     }
   }
 
@@ -10381,7 +10460,8 @@ export class Session {
         event !== "agent.background_work.update" &&
         event !== "plugin.notification" &&
         event !== "notifications.feed.changed" &&
-        event !== "worktrees.changed"
+        event !== "worktrees.changed" &&
+        event !== "browser.tabs.changed"
       );
     return [...this.eventSubscriptions.values()].some(
       ({ owner, events }) =>
@@ -10498,9 +10578,15 @@ export class Session {
   /**
    * Clean up session resources
    */
+  /** Stops every live view this client watches (spec 04 §27f); it subscribes again on reconnect. */
+  public releaseBrowserTabViews(): void {
+    this.browserTabViewers?.detach(this.browserTabViewer);
+  }
+
   public async cleanup(): Promise<void> {
     this.sessionLogger.trace({}, "agent.session.lifecycle.cleanup");
     this.isCleanedUp = true;
+    this.browserTabViewers?.detach(this.browserTabViewer);
     for (const subscriptionId of this.backgroundWorkOutputs.keys())
       this.stopBackgroundWorkOutput(subscriptionId);
     for (const subscriptionId of this.hostStatsSubscriptions.keys())

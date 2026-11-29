@@ -68,6 +68,7 @@ import {
   AgentFileShares,
   createAgentBrowserOpenRouteHandler,
   createAgentFilesRouteHandler,
+  localFileUrl,
 } from "./agent-browser-shim/routes.js";
 import { createServer as createHTTPServer, type IncomingMessage, type ServerResponse } from "http";
 import { constants, existsSync, unlinkSync } from "fs";
@@ -1002,6 +1003,16 @@ export async function createJAgentDeskDaemon(
     }),
   );
   app.use(AGENT_FILES_ROUTE, createAgentFilesRouteHandler(agentFileShares));
+  // Spec 04 §27f: phones open a tab showing a local file in their own file viewer, and
+  // browser_new_tab takes file:// URLs through the same share.
+  browserToolsBroker.setLocalFiles({
+    resolveUrl: (url) => agentFileShares.resolveUrl(url),
+    shareFile: (filePath) =>
+      localFileUrl(
+        { shares: agentFileShares, baseUrl: () => createLoopbackBaseUrl(boundListenTarget) },
+        filePath,
+      ),
+  });
 
   // Serve the bundled browser web UI when enabled. Mounted after service-proxy
   // classification and host/CORS handling, but before daemon bearer auth, so

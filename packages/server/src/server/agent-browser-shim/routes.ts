@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type express from "express";
 import type { Logger } from "pino";
 import { z } from "zod";
@@ -14,6 +15,7 @@ export const AGENT_FILES_ROUTE = "/api/agent-files";
 const WEB_FILE = /\.(?:html?|svg|pdf)$/i;
 const MAX_SHARED_ROOTS = 256;
 const LOOPBACK_REMOTE_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 function isLoopback(remoteAddress: string | undefined): boolean {
   return remoteAddress !== undefined && LOOPBACK_REMOTE_ADDRESSES.has(remoteAddress);
@@ -45,6 +47,35 @@ export class AgentFileShares {
       }
     }
     return { token, relativePath: path.basename(filePath) };
+  }
+
+  /**
+   * The local file a tab URL shows: a share served from {@link AGENT_FILES_ROUTE} on loopback, or a
+   * `file:` URL. Null for anything else (spec 04 §27f: a phone opens such a tab in its file viewer).
+   */
+  async resolveUrl(url: string): Promise<string | null> {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol === "file:") {
+      try {
+        return fileURLToPath(parsed);
+      } catch {
+        return null;
+      }
+    }
+    if (parsed.protocol !== "http:" || !LOOPBACK_HOSTNAMES.has(parsed.hostname)) return null;
+    const prefix = `${AGENT_FILES_ROUTE}/`;
+    if (!parsed.pathname.startsWith(prefix)) return null;
+    const [token = "", ...rest] = parsed.pathname.slice(prefix.length).split("/");
+    try {
+      return await this.resolve(token, rest.map((part) => decodeURIComponent(part)).join("/"));
+    } catch {
+      return null;
+    }
   }
 
   /** The absolute file for a request path under a token, or null outside the shared root. */
@@ -113,8 +144,9 @@ function hasToken(header: string | undefined, token: string): boolean {
   return provided.length === expected.length && timingSafeEqual(provided, expected);
 }
 
-async function localFileUrl(
-  deps: AgentBrowserOpenDependencies,
+/** The loopback URL the in-app browser loads a local web file from (shared with its directory). */
+export async function localFileUrl(
+  deps: Pick<AgentBrowserOpenDependencies, "shares" | "baseUrl">,
   filePath: string,
 ): Promise<{ url: string } | { error: string }> {
   if (!path.isAbsolute(filePath) || !WEB_FILE.test(filePath)) {

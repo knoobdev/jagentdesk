@@ -544,6 +544,14 @@ const INBOUND_PERMISSION = {
   // daemon.read/daemon.manage; pairing requires access.manage; agent/workspace ops
   // use workspace.* (added for the v0.7.2 upstream merge). ---
   "browser.list.request": "workspace.read",
+  // Spec 04 §27f (ADR-0071): listing an agent's tabs reads the workspace; watching and driving a
+  // tab is control of the agent, like sending it a message. A desktop sends frames as a host.
+  "browser.tabs.list.request": "workspace.read",
+  "browser.tab.frames.subscribe.request": "workspace.write",
+  "browser.tab.frames.unsubscribe.request": "workspace.write",
+  "browser.tab.input.request": "workspace.write",
+  "browser.screencast.frame": "workspace.write",
+  "browser.screencast.ended": "workspace.write",
   "browser.screenshot.request": "workspace.read",
   "cluster/connect": "daemon.manage",
   "cluster/contexts": "daemon.read",
@@ -1439,6 +1447,13 @@ const OUTBOUND_PERMISSION = {
   // daemon.read/daemon.manage; pairing requires access.manage; agent/workspace ops
   // use workspace.* (added for the v0.7.2 upstream merge). ---
   "browser.list.response": "workspace.read",
+  "browser.tabs.list.response": "workspace.read",
+  "browser.tabs.changed": "workspace.read",
+  "browser.tab.frames.subscribe.response": "workspace.write",
+  "browser.tab.frames.unsubscribe.response": "workspace.write",
+  "browser.tab.frame": "workspace.write",
+  "browser.tab.frames.ended": "workspace.write",
+  "browser.tab.input.response": "workspace.write",
   "browser.screenshot.response": "workspace.read",
   "cluster/connect/response": "daemon.manage",
   "cluster/contexts/response": "daemon.read",
