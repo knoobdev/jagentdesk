@@ -61,6 +61,8 @@ release notes live in [`releases/`](releases/v0.12.5.md).
 - [databases.md](databases.md) — the Databases built-in.
 - [ssh.md](ssh.md) — the SSH servers built-in.
 - [remote-tasks.md](remote-tasks.md) — the Remote tasks built-in.
+- [remote-devices.md](remote-devices.md) — the Remote devices built-in: devices, lease, consent, `device_*` tools, RPCs.
+- [remote-devices-protocol.md](remote-devices-protocol.md) — wire protocol between a device agent and the daemon.
 - [simulators.md](simulators.md) — the Devices & simulators built-in.
 - [host-tools.md](host-tools.md) — host capabilities and the tool installer.
 - [agentic-browser.md](agentic-browser.md) — the Agentic browser built-in.
