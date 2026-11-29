@@ -89,6 +89,9 @@ type Agent struct {
 	settings state.Settings
 	onPolicy []func()
 	now      func() time.Time
+
+	inputOnce sync.Once
+	inputQ    chan func()
 }
 
 func New(store *state.Store, log *audit.Log, prompter Prompter, ind Indicator, local *Local, fm *files.Manager, sm *shell.Manager) (*Agent, error) {
@@ -568,7 +571,7 @@ func (a *Agent) HandleRequest(env wire.Envelope, raw json.RawMessage) {
 		}
 	}
 	ctx := withSession(s.ctx, env.SessionID)
-	go func() {
+	run := func() {
 		start := a.now()
 		result, werr := target.Handle(ctx, env.Type, raw, sink)
 		if s.ctx.Err() != nil {
@@ -588,7 +591,22 @@ func (a *Agent) HandleRequest(env wire.Envelope, raw json.RawMessage) {
 			return // the binary response already answered the request
 		}
 		_ = sink.SendJSON(wire.Response(env.Type, env.RequestID, result, werr))
-	}()
+	}
+	if scope == "input" {
+		// Mouse/keyboard actions run in arrival order: "type" then "ctrl+s"
+		// must never swap, even when the daemon sends them back to back.
+		a.inputOnce.Do(func() {
+			a.inputQ = make(chan func(), 256)
+			go func() {
+				for f := range a.inputQ {
+					f()
+				}
+			}()
+		})
+		a.inputQ <- run
+		return
+	}
+	go run()
 }
 
 // auditDetail keeps metadata only — never typed text, file bytes or output.
