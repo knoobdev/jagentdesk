@@ -10,6 +10,8 @@ code stays on your machine. Every device pairs with the daemon first: you compar
 both screens and approve on both.
 
 > **📦 [Download the latest release →](https://github.com/knoobdev/jagentdesk/releases/latest)**
+>
+> **☕ [Buy me a coffee via PayPal →](https://www.paypal.com/donate/?business=kcode54119%40gmail.com&item_name=Support+JAgentDesk&currency_code=USD)** — if JAgentDesk saves you time, a coffee keeps it going.
 
 JAgentDesk is an independently developed fork of [Paseo](https://github.com/getpaseo/paseo). It keeps
 up with Paseo and adds its own pieces: the relay
@@ -395,6 +397,16 @@ Contributions are welcome — please read [CONTRIBUTING.md](CONTRIBUTING.md) fir
 - **DeepSeek** — engineering support.
 
 ---
+
+## ☕ Support JAgentDesk
+
+JAgentDesk is free and open source. If it helps you, you can buy me a coffee:
+
+[![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-0070BA?logo=paypal&logoColor=white)](https://www.paypal.com/donate/?business=kcode54119%40gmail.com&item_name=Support+JAgentDesk&currency_code=USD)
+
+PayPal: **kcode54119@gmail.com**
+
+Every coffee goes into more features, faster fixes and keeping up with Paseo. Thank you!
 
 ## Acknowledgements
 
