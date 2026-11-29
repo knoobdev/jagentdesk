@@ -90,7 +90,10 @@ function IssueStream({ ctx }: { ctx: CockpitContext }) {
   const { setIssueTab, setIssueQuery, setIssueSort, openIssue } = useCockpitActions(ctx.serverId);
   const [cursor, setCursor] = useState<string | null>(null);
   const [cursorTrail, setCursorTrail] = useState<(string | null)[]>([]);
-  const [trend, setTrend] = useState<"24h" | "14d">("24h");
+  // Sentry shows the 14d histogram when the page window is longer than a day.
+  const [trend, setTrend] = useState<"24h" | "14d">(() =>
+    ctx.range.end_ms - ctx.range.start_ms > 24 * 3_600_000 ? "14d" : "24h",
+  );
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const tabQuery = ISSUE_TAB_QUERY[view.issueTab];
   const query = view.issueQuery.trim() ? `${tabQuery} ${view.issueQuery.trim()}` : tabQuery;

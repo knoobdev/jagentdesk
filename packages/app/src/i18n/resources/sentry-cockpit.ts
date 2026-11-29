@@ -134,8 +134,9 @@ export const sentryCockpitStrings = {
     searchPlaceholder: "Search for events, users, tags, and more",
     sort: {
       label: "Sort",
+      recommended: "Recommended",
       date: "Last Seen",
-      new: "First Seen",
+      new: "Age",
       trends: "Trends",
       freq: "Events",
       user: "Users",

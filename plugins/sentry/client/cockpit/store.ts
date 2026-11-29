@@ -42,7 +42,7 @@ const DEFAULT_VIEW: Omit<CockpitView, "anchor_ms"> = {
   range: { kind: "preset", preset: "14d" },
   issueTab: "unresolved",
   issueQuery: "",
-  issueSort: "date",
+  issueSort: "recommended",
   issue: null,
   traceId: null,
   release: null,

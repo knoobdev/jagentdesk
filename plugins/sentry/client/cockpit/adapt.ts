@@ -354,7 +354,7 @@ export function release(wire: SentryRelease): ReleaseRow {
     newGroups: wire.newGroups,
     commitCount: wire.commitCount,
     authors: wire.authors,
-    adoption: health?.adoption ?? null,
+    adoption: health?.sessionsAdoption ?? health?.adoption ?? null,
     crashFreeSessions: health?.crashFreeSessions ?? null,
     crashFreeUsers: health?.crashFreeUsers ?? null,
     sessions: health?.sessions ?? null,
@@ -362,7 +362,7 @@ export function release(wire: SentryRelease): ReleaseRow {
     projectHealth: wire.projects.map((project) => ({
       id: project.id,
       slug: project.slug,
-      adoption: project.adoption,
+      adoption: project.sessionsAdoption ?? project.adoption,
       crashFreeSessions: project.crashFreeSessions,
       crashFreeUsers: project.crashFreeUsers,
       sessions: project.sessions,

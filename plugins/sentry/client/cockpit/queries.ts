@@ -329,10 +329,7 @@ function mapRules(payload: {
   alerts: Parameters<typeof adapt.alertRule>[0][];
 }): AlertRules {
   return {
-    // Sentry's Monitors list hides the per-project system "Issue Stream" detectors.
-    monitors: payload.monitors
-      .filter((rule) => rule.type !== "issue_stream")
-      .map((rule) => adapt.alertRule(rule, "monitor")),
+    monitors: payload.monitors.map((rule) => adapt.alertRule(rule, "monitor")),
     alerts: payload.alerts.map((rule) => adapt.alertRule(rule, "alert")),
   };
 }

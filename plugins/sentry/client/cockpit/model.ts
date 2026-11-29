@@ -224,7 +224,8 @@ export const ISSUE_TAB_QUERY: Record<IssueTab, string> = {
   archived: "is:archived",
 };
 
-export const ISSUE_SORTS = ["date", "new", "trends", "freq", "user"] as const;
+/** Sentry 26's sort menu, "Recommended" first (the Feed's default). */
+export const ISSUE_SORTS = ["recommended", "date", "new", "trends", "freq", "user"] as const;
 export type IssueSort = (typeof ISSUE_SORTS)[number];
 
 // ── search syntax suggestions ───────────────────────────────────────────
