@@ -164,6 +164,8 @@ export const WorktreesCleanupIdleRequestSchema = z.object({
   type: z.literal("worktrees.cleanup_idle.request"),
   requestId: z.string(),
   projectId: z.string().optional(),
+  /** Only this repository of a non-git project folder (spec 03 §18). */
+  repoRoot: z.string().optional(),
 });
 
 export const WorktreesCleanupIdleResponseSchema = z.object({

@@ -233,10 +233,14 @@ export class WorktreeService {
    */
   async cleanupIdle(filter: {
     projectId?: string;
+    repoRoot?: string;
   }): Promise<Omit<WorktreesCleanupIdlePayload, "requestId">> {
+    const repoRoot = filter.repoRoot ? await canonicalPath(filter.repoRoot) : null;
     const candidates = (await this.collect()).filter(
       (entry) =>
-        isCleanupCandidate(entry) && (!filter.projectId || entry.projectId === filter.projectId),
+        isCleanupCandidate(entry) &&
+        (!filter.projectId || entry.projectId === filter.projectId) &&
+        (!repoRoot || entry.repoRoot === repoRoot),
     );
     const removedPaths: string[] = [];
     const failed: { path: string; error: string }[] = [];
@@ -252,7 +256,12 @@ export class WorktreeService {
       }
     }
     this.deps.logger.info(
-      { projectId: filter.projectId ?? null, removedPaths, failed: failed.map((f) => f.path) },
+      {
+        projectId: filter.projectId ?? null,
+        repoRoot,
+        removedPaths,
+        failed: failed.map((f) => f.path),
+      },
       "worktrees: cleaned up idle worktrees",
     );
     return { removedPaths, failed, error: null };

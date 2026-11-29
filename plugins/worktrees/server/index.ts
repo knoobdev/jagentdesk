@@ -141,7 +141,10 @@ async function handle(
     }
     case "worktrees.cleanup_idle.request": {
       const result = service
-        ? await service.cleanupIdle(message.projectId ? { projectId: message.projectId } : {})
+        ? await service.cleanupIdle({
+            ...(message.projectId ? { projectId: message.projectId } : {}),
+            ...(message.repoRoot ? { repoRoot: message.repoRoot } : {}),
+          })
         : { removedPaths: [], failed: [], error: unavailable };
       push({
         type: "worktrees.cleanup_idle.response",

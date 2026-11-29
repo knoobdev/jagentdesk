@@ -114,3 +114,60 @@ export function middleEllipsis(text: string, max: number): string {
   const tail = Math.floor((max - 1) / 2);
   return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
 }
+
+/** The last folder of a path, for repository names. */
+export function folderName(path: string): string {
+  const trimmed = path.replace(/[/\\]+$/, "");
+  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return index >= 0 ? trimmed.slice(index + 1) : trimmed;
+}
+
+/** The rows of the page or project in view: the project, and optionally one of its repositories. */
+export function inScope(
+  entry: WorktreeEntry,
+  scope: { project: string | null; repoRoot: string | null },
+): boolean {
+  if (scope.project && (entry.projectId ?? entry.repoRoot) !== scope.project) return false;
+  return !scope.repoRoot || entry.repoRoot === scope.repoRoot;
+}
+
+export interface WorktreeSection {
+  key: string;
+  /** `repo` alone inside one project, `project / repo` across projects. */
+  title: string;
+  entries: WorktreeEntry[];
+}
+
+/**
+ * Spec 03 §18: rows of a project folder holding several repositories are grouped by repository.
+ * Null when no row belongs to such a project (the list stays flat). Other projects' rows form one
+ * section each, titled by the project. Sections keep the order rows come in.
+ */
+export function groupByRepo(
+  entries: WorktreeEntry[],
+  projects: WorktreeProjectSummary[],
+  options: { withProject: boolean },
+): WorktreeSection[] | null {
+  const multiRepo = new Set(
+    projects.filter((project) => (project.repos?.length ?? 0) > 0).map(projectKey),
+  );
+  const keyOf = (entry: WorktreeEntry) => entry.projectId ?? entry.repoRoot;
+  if (!entries.some((entry) => multiRepo.has(keyOf(entry)))) return null;
+  const sections = new Map<string, WorktreeSection>();
+  for (const entry of entries) {
+    const project = keyOf(entry);
+    const grouped = multiRepo.has(project);
+    const key = grouped ? `${project}\u0000${entry.repoRoot}` : project;
+    let section = sections.get(key);
+    if (!section) {
+      const projectName = entry.projectName ?? folderName(entry.repoRoot);
+      const repo = folderName(entry.repoRoot);
+      let title = projectName;
+      if (grouped) title = options.withProject ? `${projectName} / ${repo}` : repo;
+      section = { key, title, entries: [] };
+      sections.set(key, section);
+    }
+    section.entries.push(entry);
+  }
+  return [...sections.values()].sort((left, right) => left.title.localeCompare(right.title));
+}

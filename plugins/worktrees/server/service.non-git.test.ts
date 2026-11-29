@@ -301,6 +301,17 @@ describe("worktrees of a non-git project folder (spec 03 §18)", () => {
     expect(git(path.join(fixture.hdc, "repoA"), "branch", "--list", "x")).toContain("x");
   });
 
+  it("cleans up one repository of the folder when asked to", async () => {
+    await coderCreatesTwo(fixture);
+    fixture.statuses.set("coder", "idle");
+    const result = await fixture.service.cleanupIdle({
+      projectId: "prj_hdc",
+      repoRoot: path.join(fixture.hdc, "repoB"),
+    });
+    expect(result.removedPaths).toEqual([path.join(fixture.hdc, ".wt", "repoB-y")]);
+    expect(existsSync(path.join(fixture.hdc, ".wt", "repoA-x"))).toBe(true);
+  });
+
   it("finds a new repository on Refresh, not before the cached search expires", async () => {
     expect((await fixture.service.list()).worktrees).toEqual([]);
     const repoD = path.join(fixture.hdc, "team", "repoD");
