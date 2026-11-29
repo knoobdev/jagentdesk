@@ -1246,11 +1246,22 @@ function DesktopComboboxChildrenBody(props: {
   stickyHeader: ReactNode;
   children: ReactNode;
 }): ReactElement {
+  const header = props.header ? <InlineHeaderView header={props.header} /> : props.stickyHeader;
+  // Children that own their scrolling (the model picker's FlatList) need a bounded box.
+  // A ScrollView with scrollEnabled={false} lays them out at full content height, so the
+  // list never scrolls and the popover clips it.
+  if (!props.scrollEnabled) {
+    return (
+      <>
+        {header}
+        <View style={styles.desktopChildrenBody}>{props.children}</View>
+      </>
+    );
+  }
   return (
     <>
-      {props.header ? <InlineHeaderView header={props.header} /> : props.stickyHeader}
+      {header}
       <ScrollView
-        scrollEnabled={props.scrollEnabled}
         contentContainerStyle={styles.desktopChildrenScrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -2066,6 +2077,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   desktopChildrenScrollContent: {
     // No padding — custom children (e.g. model selector) control their own spacing
+  },
+  desktopChildrenBody: {
+    flex: 1,
+    minHeight: 0,
   },
   desktopScrollContentAboveSearch: {
     flexGrow: 1,

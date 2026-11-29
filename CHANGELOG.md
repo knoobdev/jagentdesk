@@ -1,9 +1,27 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.4`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.5`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.5 — 2026-11-29
+
+Sentry plugin (sign in from your own browser, scope-aware agent tools with triage behind permission cards, PII masked for
+agents, cockpit after Sentry's pages) and the composer's model list scrolls again. Full notes:
+[docs/releases/v0.12.5.md](docs/releases/v0.12.5.md).
+
+### Changes
+
+- Sentry built-in plugin (ADR-0070, default off): `sentry_*` agent tools (issues, events, traces, releases, alerts, crons,
+  replays; triage and comments for Can triage connections behind permission cards), Sign in with browser (device
+  authorization or OAuth + PKCE through the system browser) or auth token, cockpit for Issues, Issue details, Traces,
+  Releases, Alerts, Crons, Dashboards, Replays.
+
+### Fixes
+
+- Model picker popover: the model list owns its scrolling inside a bounded box again (port of Paseo's combobox body), so
+  long lists scroll.
 
 ## v0.12.4 — 2026-11-29
 

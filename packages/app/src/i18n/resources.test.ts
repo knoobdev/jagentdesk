@@ -54,6 +54,8 @@ const OPTIONAL_ENGLISH_FALLBACK_PREFIXES = [
   "memory.",
   // SigNoz cockpit (resources/signoz-cockpit.ts) ships English in every locale for now.
   "signozCockpit.",
+  // Sentry cockpit (resources/sentry-cockpit.ts) ships English in every locale for now.
+  "sentryCockpit.",
 ];
 function isOptionalEnglishFallbackKey(key: string): boolean {
   return OPTIONAL_ENGLISH_FALLBACK_PREFIXES.some((prefix) => key.startsWith(prefix));

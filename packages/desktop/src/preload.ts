@@ -88,6 +88,10 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
     browserSignIn: (input: { url: string; timeoutMs?: number }) =>
       ipcRenderer.invoke("jagentdesk:signoz:browser-sign-in", input),
   },
+  // Sentry "Sign in with browser" (spec 44.1): opens the Sentry approval page in the system browser.
+  sentry: {
+    openSignIn: (url: string) => ipcRenderer.invoke("jagentdesk:sentry:open-sign-in", url),
+  },
   dialog: {
     ask: (message: string, options?: Record<string, unknown>) =>
       ipcRenderer.invoke("jagentdesk:dialog:ask", message, options),

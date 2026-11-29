@@ -4,7 +4,9 @@ import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { signozStrings } from "./signoz";
+import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
+import { sentryCockpitStrings } from "./sentry-cockpit";
 import { pluginSettings } from "./plugin-settings";
 
 export const en = {
@@ -12,7 +14,9 @@ export const en = {
   memory: memoryStrings,
   worktrees: worktreesStrings.en,
   signoz: signozStrings.en,
+  sentry: sentryStrings.en,
   signozCockpit: signozCockpitStrings,
+  sentryCockpit: sentryCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
