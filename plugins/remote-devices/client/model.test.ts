@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentDownloads,
+  createLineEndingFixer,
   containRect,
   deviceStatusKind,
   deviceTabs,
@@ -244,6 +245,8 @@ describe("keyboard", () => {
     expect(key("a")).toEqual({ kind: "type", text: "a" });
     expect(key("A", { shift: true })).toEqual({ kind: "type", text: "A" });
     expect(key("ế")).toEqual({ kind: "type", text: "ế" });
+    expect(key(" ")).toEqual({ kind: "type", text: " " });
+    expect(key(" ", { ctrl: true })).toEqual({ kind: "key", keys: ["ctrl+space"] });
     expect(key("Enter")).toEqual({ kind: "key", keys: ["enter"] });
     expect(key("Tab", { shift: true })).toEqual({ kind: "key", keys: ["shift+tab"] });
     expect(key("s", { ctrl: true })).toEqual({ kind: "key", keys: ["ctrl+s"] });
@@ -259,6 +262,16 @@ describe("keyboard", () => {
     expect(wheelToNotches(-250, 0)).toEqual({ dx: -3, dy: 0 });
     expect(wheelToNotches(0, 5000)).toEqual({ dx: 0, dy: 10 });
     expect(wheelToNotches(0.2, 0)).toEqual({ dx: 0, dy: 0 });
+  });
+});
+
+describe("shell line endings", () => {
+  it("turns bare LF into CRLF until the stream shows CRLF", () => {
+    const fix = createLineEndingFixer();
+    expect(fix("a\nb\n")).toBe("a\r\nb\r\n");
+    expect(fix("prompt$ ")).toBe("prompt$ ");
+    expect(fix("c\r\nd\n")).toBe("c\r\nd\n");
+    expect(fix("e\n")).toBe("e\n");
   });
 });
 

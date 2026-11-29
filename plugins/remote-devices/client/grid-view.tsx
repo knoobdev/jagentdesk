@@ -1,5 +1,5 @@
-import { memo, useCallback, useMemo } from "react";
-import { Image, Pressable, ScrollView, Text, View } from "react-native";
+import { memo, useCallback, useMemo, useState } from "react";
+import { Image, Pressable, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { type Theme } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -13,18 +13,34 @@ import { DeviceGlyph, StatusDot, useStatusLabel } from "./ui";
 // Grid of many devices (spec 45.2): one small live picture per device, refreshed every 2 s
 // (`GRID_FPS`), only while the grid is on screen. A tile opens the device page.
 
-function tileStyle({ hovered }: { hovered?: boolean }) {
-  return [styles.tile, hovered ? styles.tileHover : null];
+function tileStyle(width: { width: number } | null) {
+  return ({ hovered }: { hovered?: boolean }) => [
+    styles.tile,
+    width,
+    hovered ? styles.tileHover : null,
+  ];
+}
+
+/** Tiles are at least this wide; columns share the row so the grid spans the page. */
+const MIN_TILE_WIDTH = 260;
+const GAP = 16;
+
+export function gridColumns(width: number): { columns: number; tileWidth: number } {
+  if (width <= 0) return { columns: 1, tileWidth: 0 };
+  const columns = Math.max(1, Math.floor((width + GAP) / (MIN_TILE_WIDTH + GAP)));
+  return { columns, tileWidth: Math.floor((width - GAP * (columns - 1)) / columns) };
 }
 
 const DeviceTile = memo(function DeviceTile({
   api,
   device,
   active,
+  width,
 }: {
   api: RemoteDevicesApi | null;
   device: RemoteDeviceView;
   active: boolean;
+  width: number;
 }) {
   const { t } = useTranslation();
   const status = useStatusLabel(device);
@@ -33,12 +49,14 @@ const DeviceTile = memo(function DeviceTile({
   const open = useCallback(() => openDevice(device.key, "screen"), [device.key]);
   const uri = live.frame ? frameUri(live.frame) : null;
   const source = useMemo(() => (uri ? { uri } : null), [uri]);
+  const sized = useMemo(() => (width > 0 ? { width } : null), [width]);
+  const pressStyle = useMemo(() => tileStyle(sized), [sized]);
   let placeholder = status;
   if (canWatch) placeholder = "";
   else if (device.online) placeholder = t("remoteDevices.grid.noScreen");
   return (
     <Pressable
-      style={tileStyle}
+      style={pressStyle}
       onPress={open}
       accessibilityRole="button"
       accessibilityLabel={device.name}
@@ -83,11 +101,27 @@ export function DevicesGrid({
   active: boolean;
 }) {
   const { t } = useTranslation();
+  const [width, setWidth] = useState(0);
+  const onLayout = useCallback(
+    (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width),
+    [],
+  );
+  const { tileWidth } = gridColumns(width);
   if (rows.length === 0) return <Text style={styles.empty}>{t("remoteDevices.grid.empty")}</Text>;
   return (
-    <ScrollView contentContainerStyle={styles.grid} testID="remote-devices-grid">
+    <ScrollView
+      contentContainerStyle={styles.grid}
+      onLayout={onLayout}
+      testID="remote-devices-grid"
+    >
       {rows.map((row) => (
-        <DeviceTile key={row.device.key} api={api} device={row.device} active={active} />
+        <DeviceTile
+          key={row.device.key}
+          api={api}
+          device={row.device}
+          active={active}
+          width={tileWidth}
+        />
       ))}
     </ScrollView>
   );
@@ -97,11 +131,10 @@ const styles = StyleSheet.create((theme: Theme) => ({
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: theme.spacing[4],
+    gap: GAP,
     paddingBottom: theme.spacing[6],
   },
   tile: {
-    width: { xs: "100%", md: 280 },
     gap: 6,
     padding: theme.spacing[2],
     borderRadius: 14,

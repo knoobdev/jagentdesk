@@ -40,6 +40,14 @@ import {
 import { DeviceGlyph, StatusChip, TextChip, themed } from "./ui";
 
 const EmptyGlyph = themed(MonitorSmartphone);
+
+function renderListIcon({ color, size }: { color: string; size: number }) {
+  return <List color={color} size={size} />;
+}
+
+function renderGridIcon({ color, size }: { color: string; size: number }) {
+  return <LayoutGrid color={color} size={size} />;
+}
 const mutedTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 // The Devices page (spec 45.1, 45.2). Without a selected device: the list (or the grid of live
@@ -219,13 +227,13 @@ export function RemoteDevicesScreen({
       {
         value: "list",
         label: t("remoteDevices.layout.list"),
-        icon: List,
+        icon: renderListIcon,
         testID: "remote-devices-layout-list",
       },
       {
         value: "grid",
         label: t("remoteDevices.layout.grid"),
-        icon: LayoutGrid,
+        icon: renderGridIcon,
         testID: "remote-devices-layout-grid",
       },
     ],

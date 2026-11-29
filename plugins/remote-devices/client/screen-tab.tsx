@@ -15,6 +15,7 @@ import {
   Alert,
   Button,
   isWeb,
+  useIsCompactFormFactor,
   useToast,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -165,7 +166,7 @@ export function LiveStage({
     <View ref={stageRef} style={styles.stage} onLayout={onLayout} testID={testID} {...responder}>
       {imageSource ? (
         // The gesture layer is the stage; the image must not take the press (web drag ghost).
-        <View style={styles.frame} pointerEvents="none">
+        <View style={styles.frameLayer}>
           <Image source={imageSource} style={styles.frame} resizeMode="contain" fadeDuration={0} />
         </View>
       ) : (
@@ -239,6 +240,65 @@ function TypeTextRow({
   );
 }
 
+function ScreenToolbar({
+  controlledByMe,
+  showKeyboard,
+  keyboard,
+  interactive,
+  keys,
+  frame,
+  onControl,
+  onToggleKeyboard,
+  onKey,
+}: {
+  controlledByMe: boolean;
+  showKeyboard: boolean;
+  keyboard: boolean;
+  interactive: boolean;
+  keys: OsKey[];
+  frame: RemoteDeviceLiveFrame | null;
+  onControl: () => void;
+  onToggleKeyboard: () => void;
+  onKey: (entry: OsKey) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.toolbar}>
+      <Button
+        size="sm"
+        variant={controlledByMe ? "outline" : "default"}
+        leftIcon={controlledByMe ? Undo2 : Hand}
+        onPress={onControl}
+        testID="remote-device-control"
+      >
+        {controlledByMe
+          ? t("remoteDevices.screen.giveBack")
+          : t("remoteDevices.screen.takeControl")}
+      </Button>
+      {showKeyboard ? (
+        <Button
+          size="sm"
+          variant={keyboard ? "default" : "outline"}
+          leftIcon={Keyboard}
+          onPress={onToggleKeyboard}
+          disabled={!interactive}
+          testID="remote-device-keyboard"
+        >
+          {t("remoteDevices.screen.keyboard")}
+        </Button>
+      ) : null}
+      {keys.map((entry) => (
+        <KeyButton key={entry.id} entry={entry} onRun={onKey} />
+      ))}
+      {frame ? (
+        <Text style={styles.meta} testID="remote-device-frame-size">
+          {`${frame.sourceWidth} × ${frame.sourceHeight}`}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 function LiveScreen({
   api,
   device,
@@ -257,6 +317,8 @@ function LiveScreen({
   const agentHolds = kind === "in_use" || kind === "waiting";
   const interactive = device.online && !agentHolds;
   const touch = isTouchDevice(device);
+  // A phone browser has no hardware keyboard to capture; it uses "Type text".
+  const compact = useIsCompactFormFactor();
   const keys = useMemo(() => osKeys(device), [device]);
 
   const send = useCallback(
@@ -303,39 +365,17 @@ function LiveScreen({
       : t("remoteDevices.screen.viewOnly");
   return (
     <View style={styles.root} testID="remote-device-screen-tab">
-      <View style={styles.toolbar}>
-        <Button
-          size="sm"
-          variant={controlledByMe ? "outline" : "default"}
-          leftIcon={controlledByMe ? Undo2 : Hand}
-          onPress={control}
-          testID="remote-device-control"
-        >
-          {controlledByMe
-            ? t("remoteDevices.screen.giveBack")
-            : t("remoteDevices.screen.takeControl")}
-        </Button>
-        {isWeb && !touch ? (
-          <Button
-            size="sm"
-            variant={keyboard ? "default" : "outline"}
-            leftIcon={Keyboard}
-            onPress={toggleKeyboard}
-            disabled={!interactive}
-            testID="remote-device-keyboard"
-          >
-            {t("remoteDevices.screen.keyboard")}
-          </Button>
-        ) : null}
-        {keys.map((entry) => (
-          <KeyButton key={entry.id} entry={entry} onRun={runKey} />
-        ))}
-        {live.frame ? (
-          <Text style={styles.meta} testID="remote-device-frame-size">
-            {`${live.frame.sourceWidth} × ${live.frame.sourceHeight}`}
-          </Text>
-        ) : null}
-      </View>
+      <ScreenToolbar
+        controlledByMe={controlledByMe}
+        showKeyboard={isWeb && !touch && !compact}
+        keyboard={keyboard}
+        interactive={interactive}
+        keys={keys}
+        frame={live.frame}
+        onControl={control}
+        onToggleKeyboard={toggleKeyboard}
+        onKey={runKey}
+      />
       {holderNotice ? (
         <Text style={styles.muted} testID="remote-device-view-only">
           {holderNotice}
@@ -355,7 +395,9 @@ function LiveScreen({
         onAction={send}
         testID="remote-device-live"
       />
-      <TypeTextRow interactive={interactive} onSend={sendText} />
+      {device.capabilities.includes("input") ? (
+        <TypeTextRow interactive={interactive} onSend={sendText} />
+      ) : null}
     </View>
   );
 }
@@ -384,6 +426,8 @@ const styles = StyleSheet.create((theme: Theme) => ({
     overflow: "hidden",
   },
   frame: { width: "100%", height: "100%" },
+  // The gesture layer is the stage; the picture never takes the press.
+  frameLayer: { width: "100%", height: "100%", pointerEvents: "none" },
   typeRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   typeInput: {
     flex: 1,

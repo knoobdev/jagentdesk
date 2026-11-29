@@ -43,7 +43,9 @@ const ActivityRow = memo(function ActivityRow({
   compact: boolean;
 }) {
   const { t } = useTranslation();
-  const time = new Date(entry.ts_ms).toLocaleString(undefined, TIME_FORMAT);
+  const date = new Date(entry.ts_ms);
+  // Phones show the time only; the column is too narrow for the date.
+  const time = compact ? date.toLocaleTimeString() : date.toLocaleString(undefined, TIME_FORMAT);
   return (
     <View style={styles.row} testID="remote-activity-row">
       <Text style={[styles.cell, styles.time]} numberOfLines={1}>
@@ -152,6 +154,7 @@ export function ActivityTab({
     <View style={styles.root} testID="remote-device-activity-tab">
       {agentIds.length > 0 ? (
         <ScrollView
+          style={styles.filterBar}
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filters}
@@ -205,6 +208,8 @@ export function ActivityTab({
 
 const styles = StyleSheet.create((theme: Theme) => ({
   root: { flex: 1, minHeight: 0, gap: theme.spacing[2] },
+  // A horizontal ScrollView grows to fill a column unless told not to.
+  filterBar: { flexGrow: 0, flexShrink: 0 },
   filters: {
     flexDirection: "row",
     gap: 4,

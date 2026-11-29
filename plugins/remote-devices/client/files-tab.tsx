@@ -100,8 +100,8 @@ const EntryRow = memo(function EntryRow({
   return (
     <Pressable
       style={styles.row}
+      // Files are not pressable as a row; their Download button is (a disabled row would disable it).
       onPress={isDir ? open : undefined}
-      disabled={!isDir}
       testID={`remote-file-${entry.name}`}
     >
       <View style={styles.nameCell}>
@@ -154,6 +154,11 @@ function TransferRow({
   let stateText: string;
   switch (transfer.state) {
     case "running":
+      // The size is known once the device answers the first request.
+      if (transfer.size <= 0) {
+        stateText = t("remoteDevices.files.state.starting");
+        break;
+      }
       stateText = t("remoteDevices.files.state.running", {
         done: formatBytes(transfer.bytesDone),
         total: formatBytes(transfer.size),
@@ -688,7 +693,11 @@ function FileBrowser({
       style={[styles.layout, compact ? styles.layoutCompact : null]}
       testID="remote-device-files-tab"
     >
-      <View ref={dropRef} style={[styles.browser, dropping ? styles.browserDrop : null]}>
+      <View
+        ref={dropRef}
+        style={[styles.browser, dropping ? styles.browserDrop : null]}
+        testID="remote-files-drop"
+      >
         {roots.length > 1 ? (
           <View style={styles.roots}>
             {roots.map((entry) => (

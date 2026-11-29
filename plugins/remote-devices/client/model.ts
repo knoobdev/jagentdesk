@@ -328,7 +328,6 @@ export function gestureToAction(input: {
 const NAMED_KEYS: Record<string, string> = {
   Enter: "enter",
   Tab: "tab",
-  " ": "space",
   Backspace: "backspace",
   Delete: "delete",
   Escape: "escape",
@@ -342,6 +341,8 @@ const NAMED_KEYS: Record<string, string> = {
   PageDown: "pagedown",
   Insert: "insert",
 };
+
+const CHARACTER_KEYS: Record<string, string> = { " ": "space", "+": "plus" };
 
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta", "OS", "AltGraph", "CapsLock"]);
 
@@ -367,7 +368,7 @@ export function keyEventToAction(event: {
   let base = named;
   if (!base) {
     if (event.key.length !== 1) return null;
-    base = event.key === "+" ? "plus" : event.key.toLowerCase();
+    base = CHARACTER_KEYS[event.key] ?? event.key.toLowerCase();
   }
   const parts: string[] = [];
   if (event.ctrlKey) parts.push("ctrl");
@@ -386,6 +387,26 @@ export function wheelToNotches(deltaX: number, deltaY: number): { dx: number; dy
     return Math.sign(delta) * Math.min(10, steps);
   };
   return { dx: notch(deltaX), dy: notch(deltaY) };
+}
+
+// ── Shell ───────────────────────────────────────────────────────────────
+
+/**
+ * Terminal output fixer for one shell. A PTY ends lines with CRLF; a shell without one (some
+ * device agents run pipes) sends bare LF, which a terminal draws as a staircase. Bare LF becomes
+ * CRLF until the stream shows a CRLF of its own; from then on output passes through untouched so
+ * full-screen programs keep their cursor moves.
+ */
+export function createLineEndingFixer(): (data: string) => string {
+  let pty = false;
+  return (data) => {
+    if (pty) return data;
+    if (data.includes("\r\n")) {
+      pty = true;
+      return data;
+    }
+    return data.replace(/\r?\n/g, "\r\n");
+  };
 }
 
 // ── Files ───────────────────────────────────────────────────────────────

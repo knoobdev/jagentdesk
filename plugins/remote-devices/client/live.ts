@@ -19,12 +19,24 @@ interface Stream {
   viewers: Map<number, { fps: number; onFrame: Listener; onError: ErrorListener }>;
   fps: number;
   last: RemoteDeviceLiveFrame | null;
-  starting: Promise<void> | null;
+  /** When the stream was (re)started or last delivered a frame. */
+  aliveAtMs: number;
 }
+
+/**
+ * A device sends a frame at least every 2 s while a stream runs, even when the screen is still. A
+ * stream that goes quiet longer than this ended on the daemon side (device reconnected, the
+ * control session was replaced) and is started again.
+ */
+export function staleAfterMs(fps: number): number {
+  return Math.max(6_000, 3_000 / Math.max(fps, 0.1));
+}
+const WATCHDOG_MS = 2_000;
 
 interface LiveHub {
   streams: Map<string, Stream>;
   stopPush: () => void;
+  watchdog: ReturnType<typeof setInterval> | null;
 }
 
 const hubs = new WeakMap<RemoteDevicesApi, LiveHub>();
@@ -40,11 +52,30 @@ function hubFor(api: RemoteDevicesApi): LiveHub {
     const stream = streams.get(frame.key);
     if (!stream) return;
     stream.last = frame;
+    stream.aliveAtMs = Date.now();
     for (const viewer of stream.viewers.values()) viewer.onFrame(frame);
   });
-  hub = { streams, stopPush };
+  hub = { streams, stopPush, watchdog: null };
   hubs.set(api, hub);
   return hub;
+}
+
+function ensureWatchdog(api: RemoteDevicesApi, hub: LiveHub): void {
+  if (hub.watchdog) return;
+  hub.watchdog = setInterval(() => {
+    if (hub.streams.size === 0) {
+      if (hub.watchdog) clearInterval(hub.watchdog);
+      hub.watchdog = null;
+      return;
+    }
+    const now = Date.now();
+    for (const [key, stream] of hub.streams) {
+      if (stream.fps > 0 && now - stream.aliveAtMs > staleAfterMs(stream.fps)) {
+        stream.fps = 0;
+        start(api, key, stream);
+      }
+    }
+  }, WATCHDOG_MS);
 }
 
 function desiredFps(stream: Stream): number {
@@ -57,7 +88,8 @@ function start(api: RemoteDevicesApi, key: string, stream: Stream): void {
   const fps = desiredFps(stream);
   if (fps === stream.fps) return;
   stream.fps = fps;
-  stream.starting = api
+  stream.aliveAtMs = Date.now();
+  void api
     .call("remote_devices.live.start.request", { key, maxFps: fps })
     .then(() => undefined)
     .catch((error: unknown) => {
@@ -77,13 +109,14 @@ export function watchDevice(
   const hub = hubFor(api);
   let stream = hub.streams.get(key);
   if (!stream) {
-    stream = { viewers: new Map(), fps: 0, last: null, starting: null };
+    stream = { viewers: new Map(), fps: 0, last: null, aliveAtMs: 0 };
     hub.streams.set(key, stream);
   }
   const id = nextViewer++;
   stream.viewers.set(id, { fps, onFrame, onError });
   if (stream.last) onFrame(stream.last);
   start(api, key, stream);
+  ensureWatchdog(api, hub);
   const held = stream;
   return () => {
     held.viewers.delete(id);

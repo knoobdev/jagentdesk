@@ -136,6 +136,7 @@ export const remoteDevicesStrings = {
       pull: "Download",
     },
     state: {
+      starting: "Starting…",
       running: "{{done}} of {{total}}",
       waiting: "Waiting for the device — resumes on its own",
       done: "Done",

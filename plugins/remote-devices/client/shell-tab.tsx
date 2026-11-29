@@ -12,6 +12,7 @@ import {
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { errorMessage, type RemoteDevicesApi } from "./api";
+import { createLineEndingFixer } from "./model";
 import type { RemoteDeviceView } from "./types";
 
 // Shell tab (spec 45.2): a terminal on the device through `remote_devices.shell.*`, drawn with the
@@ -83,12 +84,14 @@ export function ShellTab({
     let cancelled = false;
     // Output can arrive before the open response names the shell; hold it until then.
     const early = new Map<string, string[]>();
+    const fixLineEndings = createLineEndingFixer();
     shellIdRef.current = null;
     setPhase({ kind: "starting" });
     const stop = api.subscribe((message) => {
       if (message.type === "remote_devices.shell.output") {
         const { shellId, data } = message.payload as { shellId: string; data: string };
-        if (shellId === shellIdRef.current) emulatorRef.current?.writeOutput(encoder.encode(data));
+        if (shellId === shellIdRef.current)
+          emulatorRef.current?.writeOutput(encoder.encode(fixLineEndings(data)));
         else if (!shellIdRef.current) early.set(shellId, [...(early.get(shellId) ?? []), data]);
       } else if (message.type === "remote_devices.shell.exited") {
         const { shellId, exitCode } = message.payload as {
@@ -114,7 +117,7 @@ export function ShellTab({
         }
         shellIdRef.current = shellId;
         for (const data of early.get(shellId) ?? [])
-          emulatorRef.current?.writeOutput(encoder.encode(data));
+          emulatorRef.current?.writeOutput(encoder.encode(fixLineEndings(data)));
         early.clear();
         setPhase({ kind: "open", shellId });
         return undefined;
