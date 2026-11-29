@@ -115,17 +115,14 @@ export function TraceView({ ctx, traceId }: { ctx: CockpitContext; traceId: stri
       {load.data?.truncated ? (
         <Text style={styles.meta}>{t("sentryCockpit.trace.truncated")}</Text>
       ) : null}
-      {selected && !ctx.compact ? (
-        <SpanDrawer
+      {selected ? (
+        <SpanPanel
           ctx={ctx}
           traceId={traceId}
           span={selected}
           bounds={bounds}
           onClose={closeDrawer}
         />
-      ) : null}
-      {selected && ctx.compact ? (
-        <SpanSheet ctx={ctx} traceId={traceId} span={selected} bounds={bounds} onClose={closeDrawer} />
       ) : null}
     </View>
   );
@@ -200,6 +197,17 @@ function TraceHeader({
       <View style={styles.actions}>{actions}</View>
     </>
   );
+}
+
+/** Desktop: Sentry's span drawer under the waterfall. Phone: the same details in a sheet. */
+function SpanPanel(props: {
+  ctx: CockpitContext;
+  traceId: string;
+  span: TraceSpan;
+  bounds: { start_ms: number; end_ms: number } | null;
+  onClose: () => void;
+}) {
+  return props.ctx.compact ? <SpanSheet {...props} /> : <SpanDrawer {...props} />;
 }
 
 function SpanSheet({

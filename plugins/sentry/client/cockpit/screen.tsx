@@ -161,7 +161,8 @@ function EmptyBody({
   onConnect: () => void;
 }) {
   const { t } = useTranslation();
-  if (!supported) return <EmptyText text={t("sentryCockpit.updateHost")} testID="sentry-unsupported" />;
+  if (!supported)
+    return <EmptyText text={t("sentryCockpit.updateHost")} testID="sentry-unsupported" />;
   if (loading) return <LoadingState />;
   return (
     <View style={styles.empty} testID="sentry-no-connection">

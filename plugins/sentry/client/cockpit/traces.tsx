@@ -162,19 +162,21 @@ function Breakdown({ row }: { row: TraceRow }) {
   return (
     <View style={styles.breakdown} onLayout={onLayout}>
       {width > 0
-        ? keyed(row.breakdown, (slice) => `${slice.project}-${slice.start_ms}`).map(({ item: slice, key }) => (
-            <View
-              key={key}
-              style={[
-                styles.breakdownSlice,
-                inlineUnistylesStyle({
-                  left: ((slice.start_ms - row.start_ms) / total) * width,
-                  width: Math.max(2, (slice.duration_ms / total) * width),
-                  backgroundColor: categoricalColor(slice.project),
-                }),
-              ]}
-            />
-          ))
+        ? keyed(row.breakdown, (slice) => `${slice.project}-${slice.start_ms}`).map(
+            ({ item: slice, key }) => (
+              <View
+                key={key}
+                style={[
+                  styles.breakdownSlice,
+                  inlineUnistylesStyle({
+                    left: ((slice.start_ms - row.start_ms) / total) * width,
+                    width: Math.max(2, (slice.duration_ms / total) * width),
+                    backgroundColor: categoricalColor(slice.project),
+                  }),
+                ]}
+              />
+            ),
+          )
         : null}
     </View>
   );
@@ -238,7 +240,8 @@ function TraceRowView({
           style={[
             styles.durationTrack,
             inlineUnistylesStyle({
-              width: `${Math.max(4, (row.duration_ms / Math.max(1, maxDuration)) * 100)}%` as `${number}%`,
+              width:
+                `${Math.max(4, (row.duration_ms / Math.max(1, maxDuration)) * 100)}%` as `${number}%`,
             }),
           ]}
         >

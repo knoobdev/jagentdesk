@@ -202,7 +202,12 @@ function IssueStream({ ctx }: { ctx: CockpitContext }) {
             />
           ) : null}
           {!ctx.compact && (selected.size === 0 || !canSelect) ? (
-            <StreamColumns canSelect={canSelect} onToggleAll={toggleAll} trend={trend} onTrend={setTrend} />
+            <StreamColumns
+              canSelect={canSelect}
+              onToggleAll={toggleAll}
+              trend={trend}
+              onTrend={setTrend}
+            />
           ) : null}
           {load.loading ? <LoadingState /> : null}
           {load.error ? (
@@ -253,10 +258,16 @@ function StreamTabs({
   onChange: (tab: IssueTab) => void;
   compact: boolean;
 }) {
-  const bar = <UnderlineTabs items={tabs} value={value} onChange={onChange} testPrefix="sentry-issue-tab" />;
+  const bar = (
+    <UnderlineTabs items={tabs} value={value} onChange={onChange} testPrefix="sentry-issue-tab" />
+  );
   if (!compact) return bar;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.tabScroll}
+    >
       {bar}
     </ScrollView>
   );
@@ -275,7 +286,7 @@ function StreamColumns({
 }) {
   const { t } = useTranslation();
   return (
-            <ColumnHeader>
+    <ColumnHeader>
       {canSelect ? (
         <SelectBox
           checked={false}
@@ -289,22 +300,14 @@ function StreamColumns({
         width={COL_LAST_SEEN}
         align="right"
       />
-      <HeaderCell
-        label={t("sentryCockpit.issues.columns.age")}
-        width={COL_AGE}
-        align="right"
-      />
+      <HeaderCell label={t("sentryCockpit.issues.columns.age")} width={COL_AGE} align="right" />
       <TrendHeader value={trend} onChange={onTrend} />
       <HeaderCell
         label={t("sentryCockpit.issues.columns.events")}
         width={COL_COUNT}
         align="right"
       />
-      <HeaderCell
-        label={t("sentryCockpit.issues.columns.users")}
-        width={COL_COUNT}
-        align="right"
-      />
+      <HeaderCell label={t("sentryCockpit.issues.columns.users")} width={COL_COUNT} align="right" />
       <HeaderCell
         label={t("sentryCockpit.issues.columns.assignee")}
         width={COL_ASSIGNEE}

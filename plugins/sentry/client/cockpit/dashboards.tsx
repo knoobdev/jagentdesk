@@ -247,7 +247,9 @@ function WidgetCard({
         {!unsupported && load.error ? (
           <ErrorState serverId={ctx.serverId} error={load.error} onRetry={load.reload} />
         ) : null}
-        {!unsupported && result ? <WidgetContent widget={widget} result={result} ctx={ctx} /> : null}
+        {!unsupported && result ? (
+          <WidgetContent widget={widget} result={result} ctx={ctx} />
+        ) : null}
       </View>
     </View>
   );
@@ -299,26 +301,28 @@ function WidgetContent({
             </Text>
           ))}
         </View>
-        {keyed(result.table.rows, (row) => String(row[columns[0]?.name ?? ""] ?? "")).map(({ item: row, key }) => (
-          <View key={key} style={styles.tableRow}>
-            {columns.map((column, index) => {
-              const value = row[column.name];
-              const text =
-                typeof value === "number"
-                  ? formatValue(value, column.type, column.unit)
-                  : (value ?? "—");
-              return (
-                <Text
-                  key={column.name}
-                  style={[styles.tableCell, index === 0 ? styles.tableFirst : styles.tableNum]}
-                  numberOfLines={1}
-                >
-                  {text}
-                </Text>
-              );
-            })}
-          </View>
-        ))}
+        {keyed(result.table.rows, (row) => String(row[columns[0]?.name ?? ""] ?? "")).map(
+          ({ item: row, key }) => (
+            <View key={key} style={styles.tableRow}>
+              {columns.map((column, index) => {
+                const value = row[column.name];
+                const text =
+                  typeof value === "number"
+                    ? formatValue(value, column.type, column.unit)
+                    : (value ?? "—");
+                return (
+                  <Text
+                    key={column.name}
+                    style={[styles.tableCell, index === 0 ? styles.tableFirst : styles.tableNum]}
+                    numberOfLines={1}
+                  >
+                    {text}
+                  </Text>
+                );
+              })}
+            </View>
+          ),
+        )}
       </ScrollView>
     );
   }

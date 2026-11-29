@@ -286,13 +286,11 @@ export function Breadcrumbs({ crumbs }: { crumbs: readonly Breadcrumb[] }) {
         testID="sentry-crumb-search"
       />
       <View style={styles.timeline}>
-        {shown.map((crumb, index) => (
-          <CrumbRow
-            key={`${crumb.timestamp_ms ?? 0}-${index}`}
-            crumb={crumb}
-            last={index === shown.length - 1}
-          />
-        ))}
+        {keyed(shown, (crumb) => `${crumb.timestamp_ms ?? 0}-${crumb.category ?? crumb.type}`).map(
+          ({ item: crumb, key, index }) => (
+            <CrumbRow key={key} crumb={crumb} last={index === shown.length - 1} />
+          ),
+        )}
       </View>
       {!all && filtered.length > CRUMB_PREVIEW ? (
         <Pressable

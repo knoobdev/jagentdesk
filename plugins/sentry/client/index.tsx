@@ -1,9 +1,10 @@
 import { Bug } from "lucide-react-native";
 import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
+import { SentryCockpitPanel } from "./cockpit/panel";
+import { SentryScreen } from "./cockpit/screen";
 
 // Sentry built-in client (spec 44). This package owns the connection settings and the cockpit
-// (spec 44.3) on top of the `sentry.*` RPCs documented in docs/sentry.md. The cockpit registers
-// `app.leftPanel("sentry", …)` and `app.screen("sentry", …)` from ./cockpit.
+// (spec 44.3) on top of the `sentry.*` RPCs documented in docs/sentry.md.
 export function register(app: BuiltinClientHost) {
   const destination = {
     id: "sentry",
@@ -15,4 +16,7 @@ export function register(app: BuiltinClientHost) {
   };
   app.sidebarDestination(destination);
   app.mobileDrawerEntry(destination);
+  // Its own left column: connection and the seven sections (spec 44.3, 38 §4.3).
+  app.leftPanel("sentry", SentryCockpitPanel);
+  app.screen("sentry", SentryScreen);
 }

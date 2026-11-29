@@ -30,7 +30,10 @@ export function StackTraceSection({ exceptions }: { exceptions: readonly Excepti
     ],
     [t],
   );
-  const ordered = useMemo(() => keyed(exceptions.toReversed(), (exception) => exception.type ?? "exception"), [exceptions]);
+  const ordered = useMemo(
+    () => keyed(exceptions.toReversed(), (exception) => exception.type ?? "exception"),
+    [exceptions],
+  );
   return (
     <View style={styles.root} testID="sentry-stack-trace">
       <View style={styles.toolbar}>
