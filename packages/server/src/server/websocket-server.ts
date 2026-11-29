@@ -3013,6 +3013,8 @@ export class VoiceAssistantWebSocketServer {
         jira: true,
         // SigNoz (spec 43 / ADR-0069): the built-in plugin state masks this (default off).
         signoz: true,
+        // Sentry (spec 44 / ADR-0070): the built-in plugin state masks this (default off).
+        sentry: true,
         // Advertise the plugin management surface only when a PluginService is
         // wired; without it the plugin.* RPCs return empty/disabled results.
         ...(this.pluginRuntime
