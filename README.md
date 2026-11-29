@@ -1,5 +1,11 @@
 # JAgentDesk
 
+<p align="center">
+  <a href="https://github.com/knoobdev/jagentdesk/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/knoobdev/jagentdesk?style=for-the-badge&label=Download&color=2ea44f"></a>
+  &nbsp;
+  <a href="https://www.paypal.com/donate/?business=kcode54119%40gmail.com&item_name=Support+JAgentDesk&currency_code=USD"><img alt="Buy me a coffee via PayPal" src="https://img.shields.io/badge/%E2%98%95%20Buy%20me%20a%20coffee-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white"></a>
+</p>
+
 **Self-hosted remote control for your coding agents — your dev environment, in your pocket.**
 
 JAgentDesk runs AI coding agents (Claude Code, Codex, GitHub Copilot, OpenCode, Pi, OMP and more) on
@@ -10,8 +16,6 @@ code stays on your machine. Every device pairs with the daemon first: you compar
 both screens and approve on both.
 
 > **📦 [Download the latest release →](https://github.com/knoobdev/jagentdesk/releases/latest)**
->
-> **☕ [Buy me a coffee via PayPal →](https://www.paypal.com/donate/?business=kcode54119%40gmail.com&item_name=Support+JAgentDesk&currency_code=USD)** — if JAgentDesk saves you time, a coffee keeps it going.
 
 JAgentDesk is an independently developed fork of [Paseo](https://github.com/getpaseo/paseo). It keeps
 up with Paseo and adds its own pieces: the relay
@@ -400,13 +404,13 @@ Contributions are welcome — please read [CONTRIBUTING.md](CONTRIBUTING.md) fir
 
 ## ☕ Support JAgentDesk
 
-JAgentDesk is free and open source. If it helps you, you can buy me a coffee:
+JAgentDesk is free and open source. If it saves you time, buy me a coffee — it keeps new features and fixes coming.
 
-[![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-0070BA?logo=paypal&logoColor=white)](https://www.paypal.com/donate/?business=kcode54119%40gmail.com&item_name=Support+JAgentDesk&currency_code=USD)
+<p align="center">
+  <a href="https://www.paypal.com/donate/?business=kcode54119%40gmail.com&item_name=Support+JAgentDesk&currency_code=USD"><img alt="Donate with PayPal" src="https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif" width="220"></a>
+</p>
 
-PayPal: **kcode54119@gmail.com**
-
-Every coffee goes into more features, faster fixes and keeping up with Paseo. Thank you!
+<p align="center">PayPal: <b>kcode54119@gmail.com</b> — thank you! 🙏</p>
 
 ## Acknowledgements
 
