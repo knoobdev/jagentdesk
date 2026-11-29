@@ -1,0 +1,400 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Image,
+  Text,
+  TextInput,
+  View,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from "react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { useTranslation } from "react-i18next";
+import { Hand, Keyboard, Undo2 } from "lucide-react-native";
+import {
+  Alert,
+  Button,
+  isWeb,
+  useToast,
+  type Theme,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+import { errorMessage, type RemoteDevicesApi } from "./api";
+import { frameUri, SCREEN_FPS, useLiveFrames } from "./live";
+import { useLiveStageWebInput } from "./live-input";
+import {
+  deviceStatusKind,
+  gestureToAction,
+  isTouchDevice,
+  keyEventToAction,
+  stageToDevice,
+  wheelToNotches,
+  type Size,
+} from "./model";
+import type { DeviceInputAction, RemoteDeviceLiveFrame, RemoteDeviceView } from "./types";
+
+// Screen tab (spec 45.2): the live view (≤ 4 fps, only while open) with mouse/touch/keyboard
+// mapped to device pixels, "Take control" / "Give back to agent", keyboard capture on desktop web
+// and the OS buttons (Ctrl+Alt+Del on Windows, Home/Back/Recents on phones).
+
+const ThemedSpinner = withUnistyles(ActivityIndicator);
+const ThemedTextInput = withUnistyles(TextInput);
+const spinnerTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const placeholderTint = (theme: Theme) => ({ placeholderTextColor: theme.colors.foregroundMuted });
+
+type ButtonName = "home" | "back" | "recents" | "lock";
+
+interface OsKey {
+  id: string;
+  labelKey: string;
+  run: { kind: "key"; keys: string[] } | { kind: "button"; button: ButtonName };
+}
+
+function osKeys(device: RemoteDeviceView): OsKey[] {
+  const keys: OsKey[] = [];
+  if (device.platform === "windows")
+    keys.push({
+      id: "cad",
+      labelKey: "ctrlAltDel",
+      run: { kind: "key", keys: ["ctrl+alt+delete"] },
+    });
+  if (device.capabilities.includes("buttons")) {
+    keys.push({ id: "home", labelKey: "home", run: { kind: "button", button: "home" } });
+    if (device.platform === "android") {
+      keys.push({ id: "back", labelKey: "back", run: { kind: "button", button: "back" } });
+      keys.push({ id: "recents", labelKey: "recents", run: { kind: "button", button: "recents" } });
+    }
+    keys.push({ id: "lock", labelKey: "lock", run: { kind: "button", button: "lock" } });
+  }
+  if (!isTouchDevice(device)) {
+    keys.push({ id: "esc", labelKey: "escape", run: { kind: "key", keys: ["escape"] } });
+    keys.push({ id: "tab", labelKey: "tab", run: { kind: "key", keys: ["tab"] } });
+    keys.push({ id: "enter", labelKey: "enter", run: { kind: "key", keys: ["enter"] } });
+  }
+  return keys;
+}
+
+function KeyButton({ entry, onRun }: { entry: OsKey; onRun: (entry: OsKey) => void }) {
+  const { t } = useTranslation();
+  const press = useCallback(() => onRun(entry), [entry, onRun]);
+  return (
+    <Button size="sm" variant="outline" onPress={press} testID={`remote-device-key-${entry.id}`}>
+      {t(`remoteDevices.screen.keys.${entry.labelKey}`)}
+    </Button>
+  );
+}
+
+/** The frame plus the gesture layer. Exported for the grid tile (non-interactive). */
+export function LiveStage({
+  frame,
+  interactive,
+  touch,
+  keyboard,
+  onAction,
+  testID,
+}: {
+  frame: RemoteDeviceLiveFrame | null;
+  interactive: boolean;
+  touch: boolean;
+  keyboard: boolean;
+  onAction: (action: DeviceInputAction) => void;
+  testID?: string;
+}) {
+  const stageRef = useRef<View>(null);
+  const [stage, setStage] = useState<Size>({ width: 0, height: 0 });
+  const press = useRef<{ x: number; y: number; t: number } | null>(null);
+  const source = useMemo<Size | null>(
+    () => (frame ? { width: frame.sourceWidth, height: frame.sourceHeight } : null),
+    [frame],
+  );
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setStage({ width, height });
+  }, []);
+
+  const web = useLiveStageWebInput(stageRef, {
+    enabled: interactive && source !== null,
+    keyboard,
+    onWheel: (point, deltaX, deltaY) => {
+      if (!source) return;
+      const at = stageToDevice(point, stage, source);
+      const notches = wheelToNotches(deltaX, deltaY);
+      if (at && (notches.dx || notches.dy)) onAction({ kind: "scroll", ...at, ...notches });
+    },
+    onKey: (event) => {
+      const action = keyEventToAction(event);
+      if (action) onAction(action);
+    },
+  });
+
+  const responder = useMemo(
+    () => ({
+      onStartShouldSetResponder: () => interactive && source !== null,
+      onMoveShouldSetResponder: () => interactive && source !== null,
+      onResponderGrant: (event: GestureResponderEvent) => {
+        press.current = {
+          x: event.nativeEvent.locationX,
+          y: event.nativeEvent.locationY,
+          t: Date.now(),
+        };
+      },
+      onResponderRelease: (event: GestureResponderEvent) => {
+        const start = press.current;
+        press.current = null;
+        if (!start || !source) return;
+        const action = gestureToAction({
+          from: start,
+          to: { x: event.nativeEvent.locationX, y: event.nativeEvent.locationY },
+          durationMs: Date.now() - start.t,
+          stage,
+          source,
+          touch,
+          button: web.button.current ?? "left",
+        });
+        if (action) onAction(action);
+      },
+      onResponderTerminate: () => {
+        press.current = null;
+      },
+    }),
+    [interactive, onAction, source, stage, touch, web.button],
+  );
+
+  const uri = frame ? frameUri(frame) : null;
+  const imageSource = useMemo(() => (uri ? { uri } : null), [uri]);
+  return (
+    <View ref={stageRef} style={styles.stage} onLayout={onLayout} testID={testID} {...responder}>
+      {imageSource ? (
+        // The gesture layer is the stage; the image must not take the press (web drag ghost).
+        <View style={styles.frame} pointerEvents="none">
+          <Image source={imageSource} style={styles.frame} resizeMode="contain" fadeDuration={0} />
+        </View>
+      ) : (
+        <ThemedSpinner uniProps={spinnerTint} />
+      )}
+    </View>
+  );
+}
+
+export function ScreenTab({
+  api,
+  device,
+  active,
+}: {
+  api: RemoteDevicesApi | null;
+  device: RemoteDeviceView;
+  active: boolean;
+}) {
+  const { t } = useTranslation();
+  if (!device.online) {
+    return (
+      <View style={styles.notice}>
+        <Alert variant="warning" title={t("remoteDevices.screen.deviceOffline")} />
+      </View>
+    );
+  }
+  if (!device.capabilities.includes("live") && !device.capabilities.includes("screen")) {
+    return <Text style={styles.muted}>{t("remoteDevices.screen.noLive")}</Text>;
+  }
+  return <LiveScreen api={api} device={device} active={active} />;
+}
+
+/** "Type text": sends a whole string at once (phones, IME, pasting). */
+function TypeTextRow({
+  interactive,
+  onSend,
+}: {
+  interactive: boolean;
+  onSend: (text: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [text, setText] = useState("");
+  const send = useCallback(() => {
+    if (!text) return;
+    onSend(text);
+    setText("");
+  }, [onSend, text]);
+  return (
+    <View style={styles.typeRow}>
+      <ThemedTextInput
+        value={text}
+        onChangeText={setText}
+        onSubmitEditing={send}
+        placeholder={t("remoteDevices.screen.typePlaceholder")}
+        uniProps={placeholderTint}
+        editable={interactive}
+        style={styles.typeInput}
+        accessibilityLabel={t("remoteDevices.screen.typeText")}
+        testID="remote-device-type-input"
+      />
+      <Button
+        size="sm"
+        variant="outline"
+        onPress={send}
+        disabled={!interactive || !text}
+        testID="remote-device-type-send"
+      >
+        {t("remoteDevices.screen.send")}
+      </Button>
+    </View>
+  );
+}
+
+function LiveScreen({
+  api,
+  device,
+  active,
+}: {
+  api: RemoteDevicesApi | null;
+  device: RemoteDeviceView;
+  active: boolean;
+}) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const kind = deviceStatusKind(device);
+  const live = useLiveFrames(api, device.key, SCREEN_FPS, active && device.online);
+  const [keyboard, setKeyboard] = useState(false);
+  const controlledByMe = kind === "controlled";
+  const agentHolds = kind === "in_use" || kind === "waiting";
+  const interactive = device.online && !agentHolds;
+  const touch = isTouchDevice(device);
+  const keys = useMemo(() => osKeys(device), [device]);
+
+  const send = useCallback(
+    (action: DeviceInputAction) => {
+      if (!api) return;
+      void api
+        .call("remote_devices.input.request", { key: device.key, action })
+        .catch((error: unknown) =>
+          toast.error(t("remoteDevices.screen.inputFailed", { error: errorMessage(error) })),
+        );
+    },
+    [api, device.key, t, toast],
+  );
+  const runKey = useCallback(
+    (entry: OsKey) => {
+      if (!api) return;
+      if (entry.run.kind === "key") {
+        send({ kind: "key", keys: entry.run.keys });
+        return;
+      }
+      void api
+        .call("remote_devices.button.request", { key: device.key, button: entry.run.button })
+        .catch((error: unknown) =>
+          toast.error(t("remoteDevices.screen.inputFailed", { error: errorMessage(error) })),
+        );
+    },
+    [api, device.key, send, t, toast],
+  );
+  const control = useCallback(() => {
+    if (!api) return;
+    const type = controlledByMe
+      ? "remote_devices.control.give_back.request"
+      : "remote_devices.control.take.request";
+    void api
+      .call(type, { key: device.key })
+      .catch((error: unknown) => toast.error(errorMessage(error)));
+  }, [api, controlledByMe, device.key, toast]);
+  const toggleKeyboard = useCallback(() => setKeyboard((value) => !value), []);
+  const sendText = useCallback((text: string) => send({ kind: "type", text }), [send]);
+  let holderNotice: string | null = null;
+  if (agentHolds)
+    holderNotice = device.inUseBy?.agentTitle
+      ? t("remoteDevices.screen.agentInControl", { agent: device.inUseBy.agentTitle })
+      : t("remoteDevices.screen.viewOnly");
+  return (
+    <View style={styles.root} testID="remote-device-screen-tab">
+      <View style={styles.toolbar}>
+        <Button
+          size="sm"
+          variant={controlledByMe ? "outline" : "default"}
+          leftIcon={controlledByMe ? Undo2 : Hand}
+          onPress={control}
+          testID="remote-device-control"
+        >
+          {controlledByMe
+            ? t("remoteDevices.screen.giveBack")
+            : t("remoteDevices.screen.takeControl")}
+        </Button>
+        {isWeb && !touch ? (
+          <Button
+            size="sm"
+            variant={keyboard ? "default" : "outline"}
+            leftIcon={Keyboard}
+            onPress={toggleKeyboard}
+            disabled={!interactive}
+            testID="remote-device-keyboard"
+          >
+            {t("remoteDevices.screen.keyboard")}
+          </Button>
+        ) : null}
+        {keys.map((entry) => (
+          <KeyButton key={entry.id} entry={entry} onRun={runKey} />
+        ))}
+        {live.frame ? (
+          <Text style={styles.meta} testID="remote-device-frame-size">
+            {`${live.frame.sourceWidth} × ${live.frame.sourceHeight}`}
+          </Text>
+        ) : null}
+      </View>
+      {holderNotice ? (
+        <Text style={styles.muted} testID="remote-device-view-only">
+          {holderNotice}
+        </Text>
+      ) : null}
+      {keyboard && interactive ? (
+        <Text style={styles.keyboardOn} testID="remote-device-keyboard-on">
+          {t("remoteDevices.screen.keyboardOn")}
+        </Text>
+      ) : null}
+      {live.error ? <Alert variant="error" title={live.error} /> : null}
+      <LiveStage
+        frame={live.frame}
+        interactive={interactive}
+        touch={touch}
+        keyboard={keyboard && interactive}
+        onAction={send}
+        testID="remote-device-live"
+      />
+      <TypeTextRow interactive={interactive} onSend={sendText} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create((theme: Theme) => ({
+  root: { flex: 1, minHeight: 0, gap: theme.spacing[2] },
+  toolbar: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: theme.spacing[2] },
+  meta: {
+    marginLeft: "auto",
+    fontSize: 13,
+    color: theme.colors.foregroundMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  muted: { fontSize: 14, color: theme.colors.foregroundMuted },
+  keyboardOn: { fontSize: 13, color: theme.colors.accent },
+  notice: { paddingTop: theme.spacing[2] },
+  stage: {
+    flex: 1,
+    minHeight: 240,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface2,
+    overflow: "hidden",
+  },
+  frame: { width: "100%", height: "100%" },
+  typeRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  typeInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 32,
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+    fontSize: 14,
+    color: theme.colors.foreground,
+  },
+}));

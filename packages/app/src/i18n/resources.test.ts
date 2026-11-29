@@ -56,6 +56,8 @@ const OPTIONAL_ENGLISH_FALLBACK_PREFIXES = [
   "signozCockpit.",
   // Sentry cockpit (resources/sentry-cockpit.ts) ships English in every locale for now.
   "sentryCockpit.",
+  // Remote devices (resources/remote-devices.ts) ships English in every locale for now.
+  "remoteDevices.",
 ];
 function isOptionalEnglishFallbackKey(key: string): boolean {
   return OPTIONAL_ENGLISH_FALLBACK_PREFIXES.some((prefix) => key.startsWith(prefix));
