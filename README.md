@@ -56,6 +56,12 @@ Jira, Argo CD, forges and devices, Bots, and connected hosts.
 
 ---
 
+## ✨ New in v0.12.5
+
+A Sentry plugin: agents search issues, read stack traces, traces, releases and crons, and triage behind your approval;
+you sign in from the browser you already use; the cockpit works like Sentry's own pages. The composer's model list scrolls
+again. Details: **[docs/releases/v0.12.5.md](docs/releases/v0.12.5.md)**.
+
 ## ✨ New in v0.12.4
 
 A SigNoz plugin (agents query traces, logs, metrics and alerts by your role; sign in with the browser or an API key; a
@@ -232,6 +238,8 @@ Each of these is a built-in plugin with its own entry under **Tools** in the sid
   WSL2) on a copy of your workspace or with no code at all. [docs/remote-tasks.md](docs/remote-tasks.md)
 - **Custom API providers** — point JAgentDesk at an OpenAI- or Anthropic-compatible model server, direct,
   over Tailscale or through an SSH server. [docs/custom-providers.md](docs/custom-providers.md)
+- **SigNoz** _(off by default)_ — agents query traces, logs, metrics, dashboards and alerts by your SigNoz role; a cockpit like SigNoz's own pages. [docs/signoz.md](docs/signoz.md)
+- **Sentry** _(off by default)_ — agents search issues, read stack traces and traces, and triage behind your approval; sign in from your own browser. [docs/sentry.md](docs/sentry.md)
 - **Jira** — boards, backlog, sprints, issues and a Jira chat agent.
 - **Argo CD** — applications with the resource graph, diff, sync, rollback and an Argo CD chat agent.
 - **Forge** — GitHub, GitLab and Bitbucket (cloud and self-hosted): repositories, code, pull requests,
@@ -366,7 +374,7 @@ GitHub release. To cut one:
 ```bash
 # set "version" in the root package.json, then sync every workspace:
 npm run version:sync-internal
-git tag v0.12.4
+git tag v0.12.5
 git push origin main --tags
 ```
 
