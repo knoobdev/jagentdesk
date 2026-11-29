@@ -149,9 +149,15 @@ describe.skipIf(!env)("Sentry built-in acceptance (local self-hosted Sentry)", (
         timeout: 10_000,
       }),
     ).rejects.toMatchObject({ code: "plugin_disabled" });
+    // The same session keeps working after the switch: no reconnect (spec 36.3).
     await client.setBuiltinPlugin("sentry", true);
-    await connectClient();
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (client.getLastServerInfoMessage()?.features?.sentry === true) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     expect(client.getLastServerInfoMessage()?.features?.sentry).toBe(true);
+    const listed = await client.sentry("sentry.connections.list.request", {});
+    expect(listed).toMatchObject({ error: null, connections: [] });
   });
 
   test("A44.5: auth token connection — wrong token Unauthorized, read token Read only, no leak", async () => {

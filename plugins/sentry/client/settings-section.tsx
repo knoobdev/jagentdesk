@@ -569,6 +569,8 @@ function AddConnectionForm({ serverId, onDone }: { serverId: string; onDone: () 
         return;
       }
       if (method === "token" && saved.connection.status === "unauthorized") {
+        // A token Sentry rejects is not kept: show why and let the user paste another.
+        await client.sentry("sentry.connections.delete.request", { id: saved.connection.id });
         setError(saved.connection.lastError ?? t("sentry.settings.status.unauthorized"));
         return;
       }
