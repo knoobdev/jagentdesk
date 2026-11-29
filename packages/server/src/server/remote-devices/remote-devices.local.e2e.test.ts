@@ -1,8 +1,11 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import pino from "pino";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -23,6 +26,8 @@ import { SimDeviceAgent, resolveSetupCode, type SimConsentAnswer } from "./sim/a
 const RELAY = process.env.JAGENTDESK_REMOTE_DEVICES_RELAY;
 const relay = { endpoint: RELAY ?? "", useTls: false };
 const PORT = Number(process.env.JAGENTDESK_REMOTE_DEVICES_PORT ?? 6967);
+const FLEET_SCRIPT = fileURLToPath(new URL("./sim/fleet.ts", import.meta.url));
+const DEVICES_PER_PROCESS = Number(process.env.JAGENTDESK_REMOTE_DEVICES_PER_PROCESS ?? 5);
 const SCALE = Number(process.env.JAGENTDESK_REMOTE_DEVICES_SCALE ?? 50);
 
 let root: string;
@@ -31,6 +36,68 @@ let client: DaemonClient;
 const logLines: string[] = [];
 const sims: SimDeviceAgent[] = [];
 const pushes: { type: string; payload: Record<string, unknown> }[] = [];
+
+/** A child process hosting simulated devices (sim/fleet.ts), driven over JSON lines. */
+class FleetProcess {
+  private readonly child: ChildProcess;
+  private readonly events: Record<string, unknown>[] = [];
+  private readonly waiters = new Set<() => void>();
+
+  constructor(dataRoot: string) {
+    this.child = spawn(process.execPath, ["--import", "tsx", FLEET_SCRIPT, dataRoot], {
+      stdio: ["pipe", "pipe", "inherit"],
+      env: process.env,
+    });
+    createInterface({ input: this.child.stdout! }).on("line", (line) => {
+      try {
+        this.events.push(JSON.parse(line) as Record<string, unknown>);
+      } catch {
+        return;
+      }
+      for (const wake of this.waiters) wake();
+    });
+  }
+
+  send(command: Record<string, unknown>): void {
+    this.child.stdin!.write(`${JSON.stringify(command)}\n`);
+  }
+
+  /** Takes the first unread event of `type` (for `name`). */
+  async next(type: string, name?: string): Promise<Record<string, unknown>> {
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      const index = this.events.findIndex(
+        (event) =>
+          (event.event === type || event.event === "error") && (!name || event.name === name),
+      );
+      if (index >= 0) {
+        const [event] = this.events.splice(index, 1);
+        if (event!.event === "error") throw new Error(`${name}: ${String(event!.message)}`);
+        return event!;
+      }
+      if (Date.now() > deadline) throw new Error(`Fleet event ${type} for ${name} did not arrive`);
+      await new Promise<void>((resolve) => {
+        this.waiters.add(resolve);
+        setTimeout(resolve, 500);
+      });
+    }
+  }
+
+  quit(): void {
+    this.send({ cmd: "quit" });
+    setTimeout(() => this.child.kill("SIGTERM"), 5_000).unref();
+  }
+}
+
+/** The `remote_devices.pairing.changed` push of `offerId` in state `comparing`. */
+function comparingOffer(offerId: string) {
+  return pushes.find(
+    (push) =>
+      push.type === "remote_devices.pairing.changed" &&
+      (push.payload.offer as { offerId: string; state: string }).offerId === offerId &&
+      (push.payload.offer as { state: string }).state === "comparing",
+  );
+}
 
 function logged(fragment: string): boolean {
   return logLines.some((line) => line.includes(fragment));
@@ -100,6 +167,32 @@ interface ToolOutcome {
   images: { data: string; mimeType: string }[];
   isError: boolean;
   ms: number;
+}
+
+/** One MCP session per agent, as a real agent keeps (its catalog is built once). */
+async function openMcp(agentId: string): Promise<Client> {
+  const mcp = new Client({ name: "remote-devices-acceptance", version: "1" });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${agentId}`),
+    ),
+  );
+  return mcp;
+}
+
+async function timedScreenshot(
+  mcp: Client,
+  device: string,
+): Promise<{ ms: number; isError: boolean }> {
+  const started = Date.now();
+  const result = (await mcp.callTool(
+    { name: "device_screenshot", arguments: { device } },
+    undefined,
+    {
+      timeout: 60_000,
+    },
+  )) as { isError?: boolean };
+  return { ms: Date.now() - started, isError: result.isError === true };
 }
 
 async function callTool(
@@ -457,61 +550,158 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
   }, 900_000);
 
   test(`A45.7: ${SCALE} simulated devices, p95 screenshot ≤ 2 s, lease contention`, async () => {
-    const fleet: SimDeviceAgent[] = [];
-    for (let i = 0; i < SCALE; i++)
-      fleet.push(await pairSim({ name: `Fleet ${String(i).padStart(2, "0")}` }));
-    const agents = await Promise.all(
-      fleet.map((_, i) => newAgent(path.join(root, `fleet-agent-${i}`))),
+    // Devices run in their own processes (DEVICES_PER_PROCESS each) so their screen encoding does not share
+    // the daemon's event loop, as on real hardware.
+    const processes = Array.from(
+      { length: Math.ceil(SCALE / DEVICES_PER_PROCESS) },
+      () => new FleetProcess(root),
     );
-    const latencies: number[] = [];
-    for (let round = 0; round < 3; round++) {
-      await Promise.all(
-        fleet.map(async (sim, i) => {
-          // Change the screen first so every screenshot is freshly encoded.
-          sim.screen.apply({
-            kind: "click",
-            x: sim.screen.textArea.x + 5,
-            y: sim.screen.textArea.y + 5,
-            button: "left",
-            count: 1,
-          });
-          sim.screen.apply({ kind: "type", text: `round ${round} ` });
-          const shot = await callTool(agents[i]!.id, "device_screenshot", {
-            device: sim.identity!.deviceId,
-          });
-          expect(shot.isError, shot.text).toBe(false);
-          latencies.push(shot.ms);
-        }),
+    const fleet: { name: string; deviceId: string; process: FleetProcess }[] = [];
+    try {
+      for (let i = 0; i < SCALE; i++) {
+        const name = `Fleet ${String(i).padStart(2, "0")}`;
+        const owner = processes[i % processes.length]!;
+        const begun = await client.remoteDevices("remote_devices.pairing.begin.request", {});
+        const offer = begun.offer!;
+        owner.send({ cmd: "pair", name, link: offer.link });
+        const deviceCode = (await owner.next("code", name)).code as string;
+        const comparing = await until(
+          () => comparingOffer(offer.offerId),
+          20_000,
+          `pairing ${name}`,
+        );
+        expect((comparing.payload.offer as { code: string }).code).toBe(deviceCode);
+        await client.remoteDevices("remote_devices.pairing.approve.request", {
+          offerId: offer.offerId,
+          accepted: true,
+        });
+        const online = await owner.next("online", name);
+        fleet.push({ name, deviceId: online.deviceId as string, process: owner });
+      }
+      const agents = await Promise.all(
+        fleet.map((_, i) => newAgent(path.join(root, `fleet-agent-${i}`))),
       );
-    }
-    latencies.sort((a, b) => a - b);
-    const p95 = latencies[Math.floor(latencies.length * 0.95) - 1]!;
-    console.log(
-      `A45.7 ${latencies.length} screenshots: p50 ${latencies[Math.floor(latencies.length / 2)]} ms, p95 ${p95} ms, max ${latencies.at(-1)} ms`,
-    );
-    expect(p95).toBeLessThanOrEqual(2_000);
-    expect(fleet.every((sim) => sim.isOnline)).toBe(true);
-    expect(logLines.filter((line) => line.includes("remote_device_offline")).length).toBe(
-      logLines.filter((line) => line.includes("remote_device_offline")).length,
-    );
+      const sessions: Client[] = [];
+      for (const agent of agents) sessions.push(await openMcp(agent.id));
+      const latencies: number[] = [];
+      // Round 0 warms up (MCP session, consent, lease); rounds 1-3 are measured.
+      for (let round = 0; round < 4; round++) {
+        const shots = await Promise.all(
+          fleet.map(async (device, i) => {
+            // Change the screen first so every screenshot is freshly encoded.
+            device.process.send({ cmd: "touch", name: device.name, text: `round ${round} ` });
+            await device.process.next("touched", device.name);
+            return timedScreenshot(sessions[i]!, device.deviceId);
+          }),
+        );
+        expect(shots.filter((shot) => shot.isError)).toEqual([]);
+        if (round > 0) latencies.push(...shots.map((shot) => shot.ms));
+      }
+      await Promise.all(sessions.map((mcp) => mcp.close()));
+      latencies.sort((x, y) => x - y);
+      const p95 = latencies[Math.ceil(latencies.length * 0.95) - 1]!;
+      const summary = `A45.7 ${latencies.length} screenshots from ${SCALE} devices: p50 ${latencies[Math.floor(latencies.length / 2)]} ms, p95 ${p95} ms, max ${latencies.at(-1)} ms`;
+      console.log(summary);
+      if (process.env.JAGENTDESK_REMOTE_DEVICES_METRICS)
+        await writeFile(process.env.JAGENTDESK_REMOTE_DEVICES_METRICS, `${summary}\n`, {
+          flag: "a",
+        });
+      // The relay dropped nobody: no device went offline during the run.
+      expect(logLines.filter((line) => line.includes("remote_device_offline"))).toEqual([]);
+      for (const owner of processes) {
+        owner.send({ cmd: "status" });
+        const status = await owner.next("status");
+        expect(Object.values(status.online as Record<string, boolean>).every(Boolean)).toBe(true);
+      }
 
-    // Two agents contend for one device: the holder keeps it, the other is told who has it.
-    const contested = fleet[0]!.identity!.deviceId;
-    const [first, second] = await Promise.all([
-      callTool(agents[1]!.id, "device_screenshot", { device: contested }),
-      callTool(agents[2]!.id, "device_screenshot", { device: contested }),
-    ]);
-    const outcomes = [first, second].map((outcome) => (outcome.isError ? outcome.text : "ok"));
-    // agents[0] still holds fleet[0] from the rounds above (lease lasts 2 idle minutes).
-    expect(outcomes.every((text) => text.startsWith("Device in use by"))).toBe(true);
-    await callTool(agents[0]!.id, "device_release", { device: contested });
-    const [a, b] = await Promise.all([
-      callTool(agents[1]!.id, "device_screenshot", { device: contested }),
-      callTool(agents[2]!.id, "device_screenshot", { device: contested }),
-    ]);
-    expect([a, b].filter((outcome) => !outcome.isError)).toHaveLength(1);
-    expect([a, b].filter((outcome) => outcome.text.startsWith("Device in use by"))).toHaveLength(1);
+      // Two agents contend for one device: the holder keeps it, the others are told who has it.
+      const contested = fleet[0]!.deviceId;
+      const [first, second] = await Promise.all([
+        callTool(agents[1]!.id, "device_screenshot", { device: contested }),
+        callTool(agents[2]!.id, "device_screenshot", { device: contested }),
+      ]);
+      // agents[0] still holds fleet[0] from the rounds above (the lease lasts 2 idle minutes).
+      expect([first, second].every((outcome) => outcome.text.startsWith("Device in use by"))).toBe(
+        true,
+      );
+      await callTool(agents[0]!.id, "device_release", { device: contested });
+      const [a, b] = await Promise.all([
+        callTool(agents[1]!.id, "device_screenshot", { device: contested }),
+        callTool(agents[2]!.id, "device_screenshot", { device: contested }),
+      ]);
+      expect([a, b].filter((outcome) => !outcome.isError)).toHaveLength(1);
+      expect([a, b].filter((outcome) => outcome.text.startsWith("Device in use by"))).toHaveLength(
+        1,
+      );
+      // Last, so a slow host still reports the checks above.
+      expect(p95).toBeLessThanOrEqual(2_000);
+    } finally {
+      for (const owner of processes) owner.quit();
+    }
   }, 900_000);
+
+  test("A45.8: remote_run on a paired desktop device (no SSH): background job, log, pull result", async () => {
+    const sim = await pairSim({ name: "Build box" });
+    const workspace = path.join(root, "workspace-a458");
+    await mkdir(path.join(workspace, "src"), { recursive: true });
+    await writeFile(path.join(workspace, "src", "data.txt"), "payload-from-workspace\n");
+    await writeFile(path.join(workspace, ".env"), "SECRET=never-sent\n");
+    const agent = await newAgent(workspace);
+    const serverId = `device:${sim.identity!.deviceId}`;
+    const targets = await callTool(agent.id, "remote_targets", {});
+    expect(targets.isError, targets.text).toBe(false);
+    expect(targets.text).toContain(serverId);
+
+    const run = callTool(agent.id, "remote_run", {
+      serverId,
+      command: "cat src/data.txt; ls -a; sleep 2; echo built > result.txt; echo finished",
+      waitMs: 0,
+    });
+    const card = await answerNextCard(agent.id, "allow");
+    expect(JSON.stringify(card)).toContain("Build box");
+    const started = JSON.parse((await run).text) as { job: { id: string; status: string } };
+    expect(["syncing", "running"]).toContain(started.job.status);
+    const waited = await callTool(agent.id, "remote_job_wait", {
+      jobId: started.job.id,
+      waitMs: 60_000,
+    });
+    const result = JSON.parse(waited.text) as {
+      job: {
+        status: string;
+        exitCode: number;
+        sync: { filesUploaded: number; excludedSecrets: string[] };
+      };
+      output: string;
+    };
+    expect(result.job).toMatchObject({ status: "succeeded", exitCode: 0 });
+    expect(result.job.sync.excludedSecrets).toContain(".env");
+    expect(result.output).toContain("payload-from-workspace");
+    expect(result.output).toContain("finished");
+    expect(result.output).not.toContain(".env");
+    const log = JSON.parse(
+      (await callTool(agent.id, "remote_job_output", { jobId: started.job.id })).text,
+    ) as {
+      chunk: string;
+      complete: boolean;
+    };
+    expect(log.complete).toBe(true);
+    expect(log.chunk).toContain("finished");
+
+    const remoteResult = path.join(
+      sim.filesRoot,
+      ".jagentdesk-jobs",
+      started.job.id,
+      "src",
+      "result.txt",
+    );
+    const pulled = await callTool(agent.id, "device_file_pull", {
+      device: sim.identity!.deviceId,
+      from: remoteResult,
+      to: "result.txt",
+    });
+    expect(pulled.isError, pulled.text).toBe(false);
+    expect(await readFile(path.join(workspace, "result.txt"), "utf8")).toBe("built\n");
+  }, 180_000);
 
   test("A45.9: daemon and device audit lines exist; no screenshot or file content in logs", async () => {
     const home = daemon.jagentdeskHome;

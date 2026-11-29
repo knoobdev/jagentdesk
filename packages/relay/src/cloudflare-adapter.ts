@@ -42,6 +42,7 @@ import {
   MAX_RELAY_CLIENTS_PER_SERVER,
   MAX_RELAY_DEVICES_PER_SERVER,
   MAX_RELAY_DEVICE_FRAME_BYTES,
+  MAX_RELAY_DEVICE_CONNECTS_PER_IP_PER_MINUTE,
   RELAY_CLOSE_TOO_MANY_DEVICES,
   RELAY_DEVICE_CONNECTION_ID_PREFIX,
   MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE,
@@ -1068,22 +1069,39 @@ export class RelayDurableObject {
 const MAX_CONNECT_IP_BUCKETS = 4096;
 const connectTimestampsByIp = new Map<string, number[]>();
 
-function checkIpConnectRateLimit(request: Request): Response | null {
+/**
+ * Device sockets (role=device, and the daemon's data socket for a `dev_` connection) use their own,
+ * larger per-IP budget: one daemon serves hundreds of devices and re-opens a data socket for each
+ * after a relay restart; a fleet behind one NAT reconnects together.
+ */
+function isDeviceConnect(url: URL): boolean {
+  return (
+    url.searchParams.get("role") === "device" ||
+    (url.searchParams.get("connectionId") ?? "").startsWith(RELAY_DEVICE_CONNECTION_ID_PREFIX)
+  );
+}
+
+function checkIpConnectRateLimit(request: Request, url?: URL): Response | null {
   const ip = request.headers.get("CF-Connecting-IP");
   // No CF-Connecting-IP: wrangler dev / local harnesses. Best effort: skip.
   if (!ip) return null;
 
+  const device = url ? isDeviceConnect(url) : false;
+  const bucket = device ? `${ip}#device` : ip;
+  const limit = device
+    ? MAX_RELAY_DEVICE_CONNECTS_PER_IP_PER_MINUTE
+    : MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE;
   const now = Date.now();
   const windowStart = now - 60_000;
-  const timestamps = (connectTimestampsByIp.get(ip) ?? []).filter((t) => t > windowStart);
-  if (timestamps.length >= MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE) {
-    connectTimestampsByIp.set(ip, timestamps);
-    return new Response("Too many relay connections from this IP (limit 60/min)", {
+  const timestamps = (connectTimestampsByIp.get(bucket) ?? []).filter((t) => t > windowStart);
+  if (timestamps.length >= limit) {
+    connectTimestampsByIp.set(bucket, timestamps);
+    return new Response(`Too many relay connections from this IP (limit ${limit}/min)`, {
       status: 429,
     });
   }
   timestamps.push(now);
-  connectTimestampsByIp.set(ip, timestamps);
+  connectTimestampsByIp.set(bucket, timestamps);
   if (connectTimestampsByIp.size > MAX_CONNECT_IP_BUCKETS) {
     for (const [key, list] of connectTimestampsByIp) {
       const fresh = list.filter((t) => t > windowStart);
@@ -1198,7 +1216,7 @@ export default {
       return new Response("Invalid v parameter (expected 2)", { status: 400 });
     }
 
-    const rateLimited = checkIpConnectRateLimit(request);
+    const rateLimited = checkIpConnectRateLimit(request, url);
     if (rateLimited) return rateLimited;
 
     const id = env.RELAY.idFromName(serverId);

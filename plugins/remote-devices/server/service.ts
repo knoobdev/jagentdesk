@@ -703,11 +703,13 @@ export class RemoteDevicesService {
     key: string,
     options: { region?: DeviceRect; maxEdge?: number; quality?: number } = {},
   ): Promise<ScreenshotResult> {
+    const startedMs = Date.now();
     return this.withSession(
       key,
       actor,
       SCREEN_SCOPES,
       async ({ link, session, target, capabilities, screen }) => {
+        const sessionMs = Date.now() - startedMs;
         requireCapability({ capabilities }, "screen");
         let region: DeviceRect | undefined;
         if (options.region && screen) {
@@ -754,6 +756,15 @@ export class RemoteDevicesService {
           ok: true,
           detail: `${mapping.width}x${mapping.height}`,
         });
+        this.log.debug(
+          {
+            deviceId: target.deviceId,
+            sessionMs,
+            totalMs: Date.now() - startedMs,
+            bytes: result.bytes?.length ?? 0,
+          },
+          "remote_device_screenshot_timing",
+        );
         return { jpeg: result.bytes ?? new Uint8Array(), mapping };
       },
     );
