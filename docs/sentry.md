@@ -44,7 +44,7 @@ executable that receives the URL instead (`packages/desktop/src/features/sentry-
 phone has no loopback to the daemon and no way to open the browser on the host, so it uses the
 connections the desktop made, or an auth token (ADR-0070 §2).
 
-OAuth access tokens expire (30 days on Sentry); the daemon refreshes with `grant_type=refresh_token`
+OAuth access tokens expire after 30 days (`ApiToken.DEFAULT_EXPIRATION`); the daemon refreshes with `grant_type=refresh_token`
 a day before `expiresAt_ms`, and once on a 401. Refresh is single-flight per connection because
 Sentry rotates the refresh token. A refresh Sentry rejects makes the connection "Sign in again".
 Public clients refresh without a secret.
@@ -203,6 +203,14 @@ Gotchas:
 - Pagination is the `Link` header (`rel="next"; results="true"; cursor="…"`), not the body.
 - `events/{id}` inside an issue returns `previousEventID`/`nextEventID`; outside an issue it needs
   the project slug.
+- `events-stats` rounds the window end down to the interval unless `partial=1` is sent, which
+  hides the newest bucket (an hour of data with `interval=1h`). The daemon always sends it.
+- `open-periods/` (monitor incidents) takes exactly one `detectorId` or `groupId`; the daemon asks
+  each metric, uptime and cron monitor.
+- An issue event has `projectID` but no slug; the daemon reads the slug from the issue.
+- `/api/0/` answers anonymous requests with `auth: null`, but a bad or expired Bearer token gets 401.
+- Self-hosted runs in single-organization mode: rename the default `sentry` organization instead of
+  creating one.
 - Release health needs `health=1` and at most one project; adoption and crash-free come from
   sessions, so an SDK without session tracking shows none.
 

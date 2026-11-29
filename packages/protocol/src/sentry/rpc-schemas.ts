@@ -254,7 +254,7 @@ export const SentryAuthBrowserCancelResponseSchema = response(
   "sentry.auth.browser_cancel.response",
   {},
 );
-/** Forgets the stored token (revoking it on Sentry when possible). */
+/** Forgets the stored token; status becomes `sign_in_again` (OAuth) or `unauthorized` (token). */
 export const SentryAuthSignOutRequestSchema = request("sentry.auth.sign_out.request", {
   id: z.string(),
 });
