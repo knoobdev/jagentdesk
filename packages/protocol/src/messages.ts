@@ -271,6 +271,11 @@ import {
   SignozPushSchemas,
 } from "./signoz/rpc-schemas.js";
 import {
+  SentryRequestSchemas,
+  SentryResponseSchemas,
+  SentryPushSchemas,
+} from "./sentry/rpc-schemas.js";
+import {
   SideloadRequestSchemas,
   SideloadResponseSchemas,
   SideloadPushSchemas,
@@ -4855,6 +4860,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...DatabaseRequestSchemas,
   ...ArgoCdRequestSchemas,
   ...SignozRequestSchemas,
+  ...SentryRequestSchemas,
   ...BotsRequestSchemas,
   ...JiraRequestSchemas,
   ...SshRequestSchemas,
@@ -5645,6 +5651,10 @@ export const ServerInfoStatusPayloadSchema = z
         // SigNoz settings and cockpit on it.
         // COMPAT(signoz): added in v0.12.4, remove gate after 2027-06-01.
         signoz: z.boolean().optional(),
+        // Sentry built-in (spec 44 / ADR-0070); follows the plugin switch. The app gates the
+        // Sentry settings and cockpit on it.
+        // COMPAT(sentry): added in v0.12.5, remove gate after 2027-06-01.
+        sentry: z.boolean().optional(),
         // Sideload (spec 26 / ADR-0032): the Sims "Sideload" tab and sideload.* / android.* RPCs.
         sideload: z.boolean().optional(),
         // Sideload "Browse host…" (26.9 / ADR-0032 §9): sideload.host.browse. The app shows the
@@ -9855,7 +9865,10 @@ export function parseHubExecutionOutboundMessage(value: unknown): HubExecutionOu
 
 export type DaemonUpdateProgressMessage = z.infer<typeof DaemonUpdateProgressMessageSchema>;
 
-export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
+// The outbound union is built from named option tuples and annotated with their alias: written as
+// one literal, its declaration grows past what TypeScript will serialize (TS7056). Add new
+// namespaces to SessionOutboundPluginOptions.
+const SessionOutboundCoreOptions = [
   ...HostPairingResponseSchemas,
   HostsListResponseSchema,
   HostsChangedSchema,
@@ -10271,7 +10284,17 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceLabelUpdateResponseSchema,
   WorkspaceLabelDeleteResponseSchema,
   WorkspaceLabelDeleteInspectResponseSchema,
-]);
+] as const;
+
+const SessionOutboundPluginOptions = [...SentryResponseSchemas, ...SentryPushSchemas] as const;
+
+type SessionOutboundOptions = [
+  ...typeof SessionOutboundCoreOptions,
+  ...typeof SessionOutboundPluginOptions,
+];
+
+export const SessionOutboundMessageSchema: z.ZodDiscriminatedUnion<SessionOutboundOptions, "type"> =
+  z.discriminatedUnion("type", [...SessionOutboundCoreOptions, ...SessionOutboundPluginOptions]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;
 
@@ -11516,7 +11539,11 @@ export const WSSessionInboundSchema = z.object({
   message: SessionInboundMessageSchema,
 });
 
-export const WSSessionOutboundSchema = z.object({
+// Annotated for the same reason as SessionOutboundMessageSchema (TS7056).
+export const WSSessionOutboundSchema: z.ZodObject<{
+  type: z.ZodLiteral<"session">;
+  message: typeof SessionOutboundMessageSchema;
+}> = z.object({
   type: z.literal("session"),
   message: SessionOutboundMessageSchema,
 });
@@ -11553,7 +11580,10 @@ export const WSInboundMessageSchema = z.discriminatedUnion("type", [
   WSSessionInboundSchema,
 ]);
 
-export const WSOutboundMessageSchema = z.discriminatedUnion("type", [
+export const WSOutboundMessageSchema: z.ZodDiscriminatedUnion<
+  [typeof WSPongMessageSchema, typeof WSChallengeMessageSchema, typeof WSSessionOutboundSchema],
+  "type"
+> = z.discriminatedUnion("type", [
   WSPongMessageSchema,
   WSChallengeMessageSchema,
   WSSessionOutboundSchema,
