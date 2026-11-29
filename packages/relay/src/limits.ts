@@ -24,6 +24,9 @@ export const MAX_RELAY_DEVICE_FRAME_BYTES = 12 * 1024 * 1024;
 /** Device sockets name their connectionId with this prefix; app clients may not use it. */
 export const RELAY_DEVICE_CONNECTION_ID_PREFIX = "dev_";
 
+/** Device-socket connects per IP per minute (separate budget); excess gets HTTP 429. */
+export const MAX_RELAY_DEVICE_CONNECTS_PER_IP_PER_MINUTE = 600;
+
 /** WebSocket connect attempts per IP per minute; excess gets HTTP 429. */
 export const MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE = 60;
 

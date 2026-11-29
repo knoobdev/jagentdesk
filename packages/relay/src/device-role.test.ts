@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
 import relayWorker, { RelayDurableObject } from "./cloudflare-adapter.js";
 import {
+  MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE,
+  MAX_RELAY_DEVICE_CONNECTS_PER_IP_PER_MINUTE,
   MAX_RELAY_CLIENTS_PER_SERVER,
   MAX_RELAY_DEVICE_FRAME_BYTES,
   MAX_RELAY_DEVICES_PER_SERVER,
@@ -224,5 +226,27 @@ describe("relay device setup codes", () => {
     );
     expect(res.status).toBe(400);
     expect(get).not.toHaveBeenCalled();
+  });
+
+  it("gives device sockets their own per-IP connect budget", async () => {
+    const fetch = vi.fn(async () => new Response("ok"));
+    const env = {
+      RELAY: { idFromName: vi.fn(() => ({})), get: vi.fn(() => ({ fetch })) },
+    } as unknown as RelayEnvArg;
+    const knock = (query: string) =>
+      relayWorker.fetch(
+        new Request(`https://relay.test/ws?serverId=s&v=2&${query}`, {
+          headers: { "CF-Connecting-IP": "203.0.113.45" },
+        }),
+        env,
+      );
+    for (let i = 0; i < MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE; i++) await knock("role=client");
+    expect((await knock("role=client")).status).toBe(429);
+    // Devices and the daemon's data sockets for them are still admitted from the same IP.
+    for (let i = 0; i < MAX_RELAY_DEVICE_CONNECTS_PER_IP_PER_MINUTE / 2; i++) {
+      expect((await knock(`role=device&connectionId=${DEVICE_ID}`)).status).not.toBe(429);
+      expect((await knock(`role=server&connectionId=${DEVICE_ID}`)).status).not.toBe(429);
+    }
+    expect((await knock(`role=device&connectionId=${DEVICE_ID}`)).status).toBe(429);
   });
 });

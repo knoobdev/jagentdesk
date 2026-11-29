@@ -125,11 +125,30 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
 - Agent download links follow the host's release (`JAgentDesk-Device-Agent-<version>-<os>-<arch>.*`); a dev build
   (`0.0.0-…`) links to the releases page instead.
 
+## Relay limits for devices
+
+Device sockets have their own budgets so a fleet does not crowd out app clients: 512 devices per server (`4430`
+beyond), 12 MiB per frame on a `dev_` connection (`4009`), and 600 connects per IP per minute for device sockets and the
+daemon's data sockets for them (app clients keep 60). Each device costs two relay sockets: its own and the daemon's
+data socket.
+
 ## Testing
 
 The simulated agent (`sim/agent.ts`) pairs from an offer link, keeps its identity in its data folder, and serves a
 synthetic 1920 × 1080 "Notes" desktop (text area, Save, a "Pay now" button for the sensitive guard), a sandboxed files
-root and `/bin/sh` shells. `dropConnection()` cuts the relay socket; `ownerStop()` presses Stop.
+root and `/bin/sh` shells. `dropConnection()` cuts the relay socket; `ownerStop()` presses Stop. `sim/fleet.ts` hosts
+several simulated devices in one child process, driven over JSON lines.
+
+To run simulated devices against a daemon by hand (for the app UI):
+
+```bash
+cd packages/server
+npx tsx scripts/remote-devices-sim.ts --dir /abs/sims --link 'jagentdesk://device-pair#…'      # or --code ABCD-EFGH --relay host:port
+npx tsx scripts/remote-devices-sim.ts --dir /abs/sims                                           # reconnect the paired ones
+```
+
+`--ask` answers consent dialogs from the terminal, `--phone` makes a touch device, `--count N` pairs N devices; type
+`stop` to press Stop on all of them.
 
 Acceptance against a local relay (port 8973 is free for this; the daemon listens on 6967):
 
@@ -139,9 +158,13 @@ cd packages/server && JAGENTDESK_REMOTE_DEVICES_RELAY=127.0.0.1:8973 \
   npx vitest run src/server/remote-devices/remote-devices.local.e2e.test.ts --maxWorkers=1
 ```
 
-`-t "A45.3"` and friends run one criterion; `JAGENTDESK_REMOTE_DEVICES_SCALE` sets the fleet size of A45.7 (default 50).
-The test writes an isolated `config.json` with usage sources and real providers off; agents are the fake test clients
-calling tools over `/mcp/agents`.
+`-t "A45.3"` and friends run one criterion. A45.7 runs its fleet in child processes
+(`JAGENTDESK_REMOTE_DEVICES_PER_PROCESS`, default 5) with one persistent MCP session per agent and measures three rounds
+after a warm-up; `JAGENTDESK_REMOTE_DEVICES_SCALE` sets the fleet size (default 50) and
+`JAGENTDESK_REMOTE_DEVICES_METRICS` appends the latency summary to a file. On a loaded host the generic `/mcp/agents`
+layer, which builds the agent's tool catalog per request, takes a large share of each call; the daemon logs the device
+round trip alone as `remote_device_screenshot_timing` (debug). The test writes an isolated `config.json` with usage
+sources and real providers off; agents are the fake test clients calling tools over `/mcp/agents`.
 
 The relay must be redeployed (`wrangler deploy` in `packages/relay`) before real device agents can use the `device`
-role and setup codes.
+role, setup codes and the device connect budget.

@@ -122,12 +122,26 @@ function loadBlock(params: {
   bx: number;
   by: number;
   block: Float64Array;
-}): void {
+}): number | null {
   const { pixels, width, height, bx, by, block } = params;
+  let flat = true;
   for (let y = 0; y < 8; y++) {
     const sy = Math.min(by + y, height - 1) * width;
     for (let x = 0; x < 8; x++) block[y * 8 + x] = pixels[sy + Math.min(bx + x, width - 1)]! - 128;
   }
+  for (let i = 1; i < 64 && flat; i++) flat = block[i] === block[0];
+  return flat ? block[0]! : null;
+}
+
+function dctCoefficients(block: Float64Array, temp: Float64Array, quant: Int32Array): Int32Array {
+  forwardDct(block, temp);
+  return quantize(block, quant);
+}
+
+function flatBlock(level: number, quant: Int32Array): Int32Array {
+  const coefficients = new Int32Array(64);
+  coefficients[0] = Math.round((8 * level) / quant[0]!);
+  return coefficients;
 }
 
 /** Separable 8×8 DCT in place: rows then columns. */
@@ -198,9 +212,11 @@ export function encodeGrayJpeg(params: {
   let previousDc = 0;
   for (let by = 0; by < height; by += 8) {
     for (let bx = 0; bx < width; bx += 8) {
-      loadBlock({ pixels, width, height, bx, by, block });
-      forwardDct(block, temp);
-      previousDc = encodeBlock(writer, quantize(block, quant), previousDc);
+      const flat = loadBlock({ pixels, width, height, bx, by, block });
+      // A flat block has only a DC term: F(0,0) = 8 · (value − 128).
+      const coefficients =
+        flat === null ? dctCoefficients(block, temp, quant) : flatBlock(flat, quant);
+      previousDc = encodeBlock(writer, coefficients, previousDc);
     }
   }
   const scan = writer.flush();
