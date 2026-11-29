@@ -97,7 +97,7 @@ function FilterChip({
 
 export function DevicesPanel({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
-  const supported = useHostFeature(serverId, "remoteDevices" as never);
+  const supported = useHostFeature(serverId, "remoteDevices");
   useRemoteDevicesSync(serverId, supported);
   const devices = useDeviceList(serverId);
   const { query, filter } = useHostDevices(serverId, (state) => ({

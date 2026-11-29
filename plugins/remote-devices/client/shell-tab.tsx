@@ -102,7 +102,7 @@ export function ShellTab({
       }
     });
     void api
-      .call<{ shellId: string | null }>("remote_devices.shell.open.request", {
+      .call("remote_devices.shell.open.request", {
         key: device.key,
         ...sizeRef.current,
       })

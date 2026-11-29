@@ -118,7 +118,7 @@ export function ActivityTab({
     if (!api) return;
     setError(null);
     void api
-      .call<{ entries: RemoteDeviceActivity[] }>("remote_devices.activity.list.request", {
+      .call("remote_devices.activity.list.request", {
         key: device.key,
         limit: 500,
       })

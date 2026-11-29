@@ -1,16 +1,13 @@
-import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
+import type {
+  DaemonClient,
+  RemoteDevicesRequestParams,
+  RemoteDevicesRequestType,
+  RemoteDevicesResponsePayload,
+} from "@jagentdesk/client/internal/daemon-client";
 
 // Thin wrapper over `client.remoteDevices(type, params)` (gated on
 // `server_info.features.remoteDevices`) and the raw push stream. Failures come back as `error` on
 // the payload; `call` turns them into thrown errors so callers have one failure path.
-
-export type RemoteDevicesPayload = Record<string, unknown> & { error?: string | null };
-
-type Caller = (
-  type: string,
-  params: Record<string, unknown>,
-  options?: { timeout?: number },
-) => Promise<RemoteDevicesPayload>;
 
 export interface RemoteDevicesPush {
   type: string;
@@ -18,11 +15,11 @@ export interface RemoteDevicesPush {
 }
 
 export interface RemoteDevicesApi {
-  call<T = RemoteDevicesPayload>(
-    type: `remote_devices.${string}.request`,
-    params?: Record<string, unknown>,
+  call<T extends RemoteDevicesRequestType>(
+    type: T,
+    params: RemoteDevicesRequestParams<T>,
     options?: { timeout?: number },
-  ): Promise<T>;
+  ): Promise<RemoteDevicesResponsePayload<T>>;
   subscribe(handler: (message: RemoteDevicesPush) => void): () => void;
   client: DaemonClient;
 }
@@ -30,23 +27,19 @@ export interface RemoteDevicesApi {
 export class RemoteDevicesError extends Error {}
 
 export function createRemoteDevicesApi(client: DaemonClient): RemoteDevicesApi {
-  const caller = (client as unknown as { remoteDevices: Caller }).remoteDevices.bind(client);
   return {
     client,
-    async call<T>(
-      type: `remote_devices.${string}.request`,
-      params: Record<string, unknown> = {},
-      options?: { timeout?: number },
-    ): Promise<T> {
-      const payload = await caller(type, params, options);
-      if (payload.error) throw new RemoteDevicesError(payload.error);
-      return payload as T;
+    async call(type, params, options) {
+      const payload = await client.remoteDevices(type, params, options);
+      // Every remote_devices response carries `error: string | null`.
+      const { error } = payload as { error?: string | null };
+      if (error) throw new RemoteDevicesError(error);
+      return payload;
     },
     subscribe(handler) {
       return client.subscribeRawMessages((message) => {
-        const typed = message as { type?: unknown; payload?: unknown };
-        if (typeof typed.type === "string" && typed.type.startsWith("remote_devices."))
-          handler({ type: typed.type, payload: typed.payload });
+        if (message.type.startsWith("remote_devices."))
+          handler({ type: message.type, payload: (message as { payload?: unknown }).payload });
       });
     },
   };

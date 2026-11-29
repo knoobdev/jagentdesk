@@ -188,7 +188,7 @@ export function RemoteDevicesScreen({
   const { t } = useTranslation();
   const gutter = useGumloopPageGutterStyle();
   const hostConnected = useHostRuntimeIsConnected(serverId);
-  const supported = useHostFeature(serverId, "remoteDevices" as never);
+  const supported = useHostFeature(serverId, "remoteDevices");
   const api = useRemoteDevicesSync(serverId, supported);
   const params = useLocalSearchParams<{ device?: string; tab?: string }>();
   const selectedKey = firstParam(params.device) ?? null;

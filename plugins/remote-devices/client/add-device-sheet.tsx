@@ -308,7 +308,7 @@ export function AddDeviceSheet({
     setBeginError(null);
     setOfferId(null);
     void api
-      .call<{ offer: RemoteDevicePairingOffer | null }>("remote_devices.pairing.begin.request")
+      .call("remote_devices.pairing.begin.request", {})
       .then(({ offer: created }) => {
         if (!created) throw new Error(t("remoteDevices.add.expired"));
         storeOffer(serverId, created);
@@ -337,13 +337,10 @@ export function AddDeviceSheet({
       if (!api || !offer) return;
       setBusy(true);
       void api
-        .call<{ offer: RemoteDevicePairingOffer | null }>(
-          "remote_devices.pairing.approve.request",
-          {
-            offerId: offer.offerId,
-            accepted,
-          },
-        )
+        .call("remote_devices.pairing.approve.request", {
+          offerId: offer.offerId,
+          accepted,
+        })
         .then(({ offer: next }) => {
           if (next) storeOffer(serverId, next);
           return undefined;

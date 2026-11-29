@@ -127,9 +127,9 @@ function applyPush(serverId: string, type: string, payload: unknown): void {
 async function refresh(serverId: string, api: RemoteDevicesApi): Promise<void> {
   try {
     const [list, offers, transfers] = await Promise.all([
-      api.call<{ devices: RemoteDeviceView[] }>("remote_devices.list.request"),
-      api.call<{ offers: RemoteDevicePairingOffer[] }>("remote_devices.pairing.list.request"),
-      api.call<{ transfers: RemoteDeviceTransfer[] }>("remote_devices.transfers.list.request"),
+      api.call("remote_devices.list.request", {}),
+      api.call("remote_devices.pairing.list.request", {}),
+      api.call("remote_devices.transfers.list.request", {}),
     ]);
     patchHost(serverId, () => ({
       loaded: true,

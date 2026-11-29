@@ -20,6 +20,7 @@ import { register as register17 } from "../../../../../plugins/insights/client/i
 import { register as register18 } from "../../../../../plugins/worktrees/client/index";
 import { register as register19 } from "../../../../../plugins/session-share/client/index";
 import { register as register20 } from "../../../../../plugins/browser-tools/client/index";
+import { register as register21 } from "../../../../../plugins/remote-devices/client/index";
 import type { BuiltinClientRegistry } from "./host";
 export function loadBuiltins(registry: BuiltinClientRegistry) {
   register0(registry.forPlugin("docker"));
@@ -43,4 +44,5 @@ export function loadBuiltins(registry: BuiltinClientRegistry) {
   register18(registry.forPlugin("worktrees"));
   register19(registry.forPlugin("session-share"));
   register20(registry.forPlugin("browser-tools"));
+  register21(registry.forPlugin("remote-devices"));
 }

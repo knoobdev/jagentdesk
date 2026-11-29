@@ -302,10 +302,7 @@ function useListing(
       setLoading(true);
       setError(null);
       try {
-        const result = await api.call<{ entries: RemoteDeviceFileEntry[]; truncated: boolean }>(
-          "remote_devices.files.list.request",
-          { key, path: target },
-        );
+        const result = await api.call("remote_devices.files.list.request", { key, path: target });
         setListing({
           path: target,
           entries: sortEntries(result.entries),
@@ -378,10 +375,11 @@ function useUpload(
             bytes,
           });
           if (staged.error || !staged.file) throw new Error(staged.error ?? file.fileName);
-          const { transfer } = await api.call<{ transfer: RemoteDeviceTransfer | null }>(
-            "remote_devices.files.upload.request",
-            { key, localPath: staged.file.path, remotePath: joinDevicePath(path, file.fileName) },
-          );
+          const { transfer } = await api.call("remote_devices.files.upload.request", {
+            key,
+            localPath: staged.file.path,
+            remotePath: joinDevicePath(path, file.fileName),
+          });
           if (transfer) storeTransfer(serverId, transfer);
         } catch (cause) {
           toast.error(t("remoteDevices.files.uploadFailed", { error: errorMessage(cause) }));
@@ -641,7 +639,7 @@ function FileBrowser({
     (entry: RemoteDeviceFileEntry) => {
       if (!api) return;
       void api
-        .call<{ transfer: RemoteDeviceTransfer | null }>("remote_devices.files.download.request", {
+        .call("remote_devices.files.download.request", {
           key: device.key,
           remotePath: joinDevicePath(path, entry.name),
         })
