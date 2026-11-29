@@ -102,6 +102,12 @@ owner's first turn ends, because the first-run rules steer that turn too, so nev
 decide whether to show the screen. In the agent timeline the kickoff is a notice row, not a user
 bubble.
 
+The bot page has no workspace layout, so Home Chat supplies its own pane for the home agent
+([home-pane.tsx](../packages/app/src/bots/home-pane.tsx)). Anything that reads `usePaneContext` —
+the agent chat's tracker rail, subagent rows in the timeline — works there unchanged. Its `openTab`
+opens a subagent or a background task as the centre's second tab beside Home Chat, and a child
+agent through `navigateToAgent`. Side chats are ordinary agent tabs and need none of this.
+
 ## Automations
 
 A bot's automation is a core schedule with `bot: { botId, runsIn, chatId? }`
