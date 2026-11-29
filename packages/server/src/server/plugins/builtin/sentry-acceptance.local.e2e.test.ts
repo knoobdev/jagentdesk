@@ -137,14 +137,14 @@ describe.skipIf(!env)("Sentry built-in acceptance (local self-hosted Sentry)", (
     expect((await toolNames(agent.id)).filter((name) => name.startsWith("sentry_"))).toEqual([]);
     // `client.sentry()` refuses before sending while the feature flag is off; an old client that
     // sends anyway gets plugin_disabled from the daemon.
-    const raw = client as unknown as {
+    const unchecked = client as unknown as {
       sendNamespacedCorrelatedSessionRequest(params: {
         message: { type: string };
         timeout?: number;
       }): Promise<unknown>;
     };
     await expect(
-      raw.sendNamespacedCorrelatedSessionRequest({
+      unchecked.sendNamespacedCorrelatedSessionRequest({
         message: { type: "sentry.connections.list.request" },
         timeout: 10_000,
       }),
