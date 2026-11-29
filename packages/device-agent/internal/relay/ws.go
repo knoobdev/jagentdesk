@@ -24,6 +24,11 @@ type Endpoint struct {
 
 // BuildURL mirrors buildRelayWebSocketUrl in packages/protocol/src/daemon-endpoints.ts.
 func BuildURL(ep Endpoint, serverID, role string) (string, error) {
+	return BuildURLWithConnection(ep, serverID, role, "")
+}
+
+// BuildURLWithConnection adds the connectionId a device chooses for its socket.
+func BuildURLWithConnection(ep Endpoint, serverID, role, connectionID string) (string, error) {
 	host, port, err := splitEndpoint(ep.Endpoint)
 	if err != nil {
 		return "", err
@@ -37,8 +42,24 @@ func BuildURL(ep Endpoint, serverID, role string) (string, error) {
 	q.Set("serverId", serverID)
 	q.Set("role", role)
 	q.Set("v", "2")
+	if connectionID != "" {
+		q.Set("connectionId", connectionID)
+	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
+}
+
+// HTTPBase is the relay's HTTPS (or HTTP) origin, for /device-pair lookups.
+func HTTPBase(ep Endpoint) (string, error) {
+	host, port, err := splitEndpoint(ep.Endpoint)
+	if err != nil {
+		return "", err
+	}
+	scheme := "http"
+	if ep.UseTLS {
+		scheme = "https"
+	}
+	return scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
 
 func splitEndpoint(raw string) (string, int, error) {
@@ -109,4 +130,12 @@ func Ping(ctx context.Context, c Conn) error {
 		return w.c.Ping(ctx)
 	}
 	return nil
+}
+
+// CloseCode extracts the WebSocket close code from a read error, or -1.
+func CloseCode(err error) int {
+	if err == nil {
+		return -1
+	}
+	return int(websocket.CloseStatus(err))
 }
