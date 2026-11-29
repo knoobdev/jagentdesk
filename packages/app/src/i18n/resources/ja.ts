@@ -4,6 +4,7 @@ import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { signozStrings } from "./signoz";
+import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
 import { type TranslationResources } from "./en";
@@ -14,6 +15,7 @@ export const ja: TranslationResources = {
   memory: memoryStrings,
   worktrees: worktreesStrings.ja,
   signoz: signozStrings.ja,
+  sentry: sentryStrings.ja,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
   builtinPlugins: builtinPluginStrings,

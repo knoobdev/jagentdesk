@@ -4,6 +4,7 @@ import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { signozStrings } from "./signoz";
+import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
 import { type TranslationResources } from "./en";
@@ -14,6 +15,7 @@ export const ar: TranslationResources = {
   memory: memoryStrings,
   worktrees: worktreesStrings.ar,
   signoz: signozStrings.ar,
+  sentry: sentryStrings.ar,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
   builtinPlugins: builtinPluginStrings,

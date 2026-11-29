@@ -776,8 +776,13 @@ export const SentryReleaseProjectSchema = z.object({
   name: z.string(),
   platform: z.string().nullable(),
   newGroups: z.number(),
-  /** Percent 0–100 or null when Sentry has no session data. */
+  /** Users adoption, percent 0–100, or null when sessions carry no users. */
   adoption: z.number().nullable(),
+  /**
+   * Sessions adoption, percent 0–100 — what Sentry's Releases page shows with its default
+   * "Sessions" display. Optional: added after the first contract.
+   */
+  sessionsAdoption: z.number().nullable().optional(),
   crashFreeSessions: z.number().nullable(),
   crashFreeUsers: z.number().nullable(),
   sessions: z.number().nullable(),

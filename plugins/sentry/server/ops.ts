@@ -486,6 +486,24 @@ export function intervalFor(filter: PageFilter): string {
   return "1d";
 }
 
+/** Rows Sentry accepts from one events-stats query (buckets × series); more answers 400. */
+const MAX_STATS_ROWS = 5_000;
+
+/**
+ * The requested interval, or the window's default when it would make too many buckets — a
+ * dashboard widget saved with `5m` viewed over 14 days, for example (Sentry's UI widens it too).
+ */
+export function usableInterval(filter: PageFilter & { interval?: string }, series: number): string {
+  const fallback = intervalFor(filter);
+  if (!filter.interval) return fallback;
+  const span =
+    filter.start_ms !== undefined && filter.end_ms !== undefined
+      ? filter.end_ms - filter.start_ms
+      : periodMs(filter.statsPeriod || "24h");
+  const buckets = span / periodMs(filter.interval);
+  return buckets * series > MAX_STATS_ROWS ? fallback : filter.interval;
+}
+
 export function periodMs(period: string): number {
   const match = /^(\d+)([smhdw])$/u.exec(period.trim());
   if (!match) return 86_400_000;
@@ -499,8 +517,8 @@ export async function exploreStats(
   api: SentryApi,
   input: StatsQuery,
 ): Promise<{ series: SentrySeries[]; interval_ms: number }> {
-  const interval = input.interval || intervalFor(input);
   const grouped = Boolean(input.groupBy?.length && input.topEvents);
+  const interval = usableInterval(input, grouped ? (input.topEvents ?? 5) + 1 : 1);
   const body = await api.call(
     {
       method: "GET",
@@ -789,6 +807,7 @@ export function mapRelease(raw: unknown, api: SentryApi): SentryRelease {
         platform: ref.platform,
         newGroups: num(project.newGroups) ?? 0,
         adoption: num(health.adoption),
+        sessionsAdoption: num(health.sessionsAdoption),
         crashFreeSessions: num(health.crashFreeSessions),
         crashFreeUsers: num(health.crashFreeUsers),
         sessions: num(health.totalSessions ?? health.sessionsCount),
@@ -1057,7 +1076,10 @@ export async function listAlerts(
     const projects = new Map(projectList.map((entry) => [entry.id, entry.slug]));
     return {
       alerts: arr(workflows).map((workflow) => mapWorkflow(workflow, api, projects)),
-      monitors: arr(detectors).map((detector) => mapDetector(detector, api, projects)),
+      // Sentry's Monitors list hides the per-project system "issue_stream" detectors.
+      monitors: arr(detectors)
+        .filter((detector) => obj(detector).type !== "issue_stream")
+        .map((detector) => mapDetector(detector, api, projects)),
     };
   }
   // Sentry before the workflow engine: combined issue + metric rules.

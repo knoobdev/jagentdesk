@@ -192,3 +192,12 @@ describe("sentry mapping", () => {
     });
   });
 });
+
+describe("sentry stats interval", () => {
+  it("widens a saved interval that would make too many buckets", async () => {
+    const { usableInterval } = await import("./ops.js");
+    expect(usableInterval({ statsPeriod: "14d", interval: "5m" }, 6)).toBe("3h");
+    expect(usableInterval({ statsPeriod: "24h", interval: "5m" }, 6)).toBe("5m");
+    expect(usableInterval({ statsPeriod: "24h" }, 1)).toBe("30m");
+  });
+});

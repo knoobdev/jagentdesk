@@ -120,6 +120,7 @@ export { DiffViewer } from "@/components/diff-viewer";
 export { parseUnifiedDiff } from "@/utils/tool-call-parsers";
 export type { DesktopArgoCdBridge } from "@/desktop/host";
 export type { DesktopSignozBridge, DesktopSignozSignInResult } from "@/desktop/host";
+export type { DesktopSentryBridge } from "@/desktop/host";
 export { FormTextInput, Field } from "@/components/ui/form-field";
 export { useToast } from "@/contexts/toast-context";
 export { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";

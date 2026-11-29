@@ -2,6 +2,7 @@ import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { signozStrings } from "./signoz";
+import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
 import { builtinPluginStrings } from "./builtin-plugins";
@@ -30,6 +31,7 @@ export const vi = {
   memory: memoryStrings,
   worktrees: worktreesStrings.vi,
   signoz: signozStrings.vi,
+  sentry: sentryStrings.vi,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
   subagents: {
