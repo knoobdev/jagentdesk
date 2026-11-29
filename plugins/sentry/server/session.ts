@@ -72,7 +72,7 @@ export class SentrySession {
       this.reply(responseType, {
         requestId: message.requestId,
         ...failure,
-        ...emptyPayload(message.type),
+        ...emptyPayload(message),
       });
     }
   }
@@ -386,6 +386,9 @@ const EMPTY_PAYLOADS: Partial<Record<SentryRequest["type"], Record<string, unkno
   "sentry.issue.comment.request": { activity: null },
 };
 
-function emptyPayload(type: SentryRequest["type"]): Record<string, unknown> {
-  return EMPTY_PAYLOADS[type] ?? {};
+function emptyPayload(message: SentryRequest): Record<string, unknown> {
+  // A failed widget still names its widget, so the dashboard knows which tile failed.
+  if (message.type === "sentry.dashboard.widget.query.request")
+    return { widgetId: message.widgetId, result: null };
+  return EMPTY_PAYLOADS[message.type] ?? {};
 }
