@@ -36,6 +36,8 @@ function createSessionForTest(options: {
       listAgents: () => [],
       listProviderSubagentActivity: () => [],
       getAgentBackgroundWorkSummary: () => undefined,
+      warmAgentProgress: async () => {},
+      getAgentProgressSummary: () => undefined,
       ...options.agentManager,
     }),
     agentStorage: createStub<SessionOptions["agentStorage"]>({

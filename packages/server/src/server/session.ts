@@ -391,6 +391,14 @@ const LEGACY_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
 const MAX_BACKGROUND_WORK_OUTPUTS_PER_SESSION = 8;
 /** ADR-0068: each one samples a process tree every 2 s, so a session keeps few open. */
 const MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION = 4;
+const MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION = 8;
+
+type AgentWorkEvent = Extract<AgentManagerEvent, { type: "agent_progress" | "background_work" }>;
+
+/** Events that only re-send the agent's work: its background list or its progress summary. */
+function isAgentWorkEvent(event: AgentManagerEvent): event is AgentWorkEvent {
+  return event.type === "agent_progress" || event.type === "background_work";
+}
 
 const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -1163,6 +1171,8 @@ export class Session {
   /** ADR-0062 output streams this client opened, by subscription id. */
   private readonly backgroundWorkOutputs = new Map<string, { stop: StopFollowing | null }>();
   private readonly backgroundWorkActivities = new Map<string, { stop: StopFollowing | null }>();
+  /** ADR-0073: open progress subscriptions by id. */
+  private readonly agentProgressSubscriptions = new Map<string, () => void>();
 
   private viewedTimelineAgentIds = new Set<string>();
 
@@ -2589,13 +2599,8 @@ export class Session {
           return;
         }
 
-        if (event.type === "background_work") {
-          void this.forwardBackgroundWork(event.agentId).catch((error) =>
-            this.sessionLogger.error(
-              { err: error, agentId: event.agentId },
-              "Failed to emit background work update",
-            ),
-          );
+        if (isAgentWorkEvent(event)) {
+          this.forwardAgentWorkEvent(event);
           return;
         }
 
@@ -2682,6 +2687,30 @@ export class Session {
     else if (record) await this.agentUpdates.forwardStoredAgent(record);
   }
 
+  private forwardAgentWorkEvent(event: AgentWorkEvent): void {
+    const { agentId } = event;
+    const forward =
+      event.type === "agent_progress"
+        ? this.forwardAgentPayload(agentId)
+        : this.forwardBackgroundWork(agentId);
+    void forward.catch((error) =>
+      this.sessionLogger.error(
+        { err: error, agentId },
+        event.type === "agent_progress"
+          ? "Failed to emit agent progress summary"
+          : "Failed to emit background work update",
+      ),
+    );
+  }
+
+  /** ADR-0073: the progress pill reads the agent payload's summary. */
+  private async forwardAgentPayload(agentId: string): Promise<void> {
+    const target = await this.resolveBackgroundWorkAgent(agentId);
+    if ("error" in target) return;
+    if (target.agent) await this.agentUpdates.forwardLiveAgent(target.agent);
+    else if (target.record) await this.agentUpdates.forwardStoredAgent(target.record);
+  }
+
   private projectBackgroundWorkItems(items: AgentBackgroundWorkItem[]): AgentBackgroundWorkItem[] {
     if (
       isSessionRpcAllowed(this.scopes, "schedule/delete") &&
@@ -2733,6 +2762,8 @@ export class Session {
     payload.archivedAt = storedRecord?.archivedAt ?? null;
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
+      await this.agentManager.warmAgentProgress(payload.id);
+      payload.progress = this.agentManager.getAgentProgressSummary(payload.id);
     }
     return payload;
   }
@@ -3578,6 +3609,12 @@ export class Session {
         return this.handleAgentBackgroundWorkActivitySubscribeRequest(msg);
       case "agent.background_work.activity.unsubscribe.request":
         return this.handleAgentBackgroundWorkActivityUnsubscribeRequest(msg);
+      case "agent.progress.get.request":
+        return this.handleAgentProgressGetRequest(msg);
+      case "agent.progress.subscribe.request":
+        return this.handleAgentProgressSubscribeRequest(msg);
+      case "agent.progress.unsubscribe.request":
+        return this.handleAgentProgressUnsubscribeRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "agent.timeline.set_subscription.request":
@@ -9565,6 +9602,93 @@ export class Session {
     });
   }
 
+  private async handleAgentProgressGetRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.progress.get.request" }>,
+  ): Promise<void> {
+    const { agentId, requestId } = msg;
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      const progress = await this.agentManager.progress.get(agentId);
+      this.emit({
+        type: "agent.progress.get.response",
+        payload: { requestId, agentId, progress, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.progress.get.response",
+        payload: {
+          requestId,
+          agentId,
+          progress: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async handleAgentProgressSubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.progress.subscribe.request" }>,
+  ): Promise<void> {
+    const { agentId, subscriptionId, requestId } = msg;
+    const fail = (error: string) =>
+      this.emit({
+        type: "agent.progress.subscribe.response",
+        payload: { requestId, subscriptionId, agentId, progress: null, error },
+      });
+    this.stopAgentProgress(subscriptionId);
+    if (this.agentProgressSubscriptions.size >= MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION) {
+      fail("Too many open progress views");
+      return;
+    }
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      // Nothing is pushed before the response, which carries the first value.
+      let answered = false;
+      const release = this.agentManager.progress.subscribe(agentId, (progress) => {
+        if (!answered) return;
+        this.emit({
+          type: "agent.progress.changed",
+          payload: { subscriptionId, agentId, progress },
+        });
+      });
+      this.agentProgressSubscriptions.set(subscriptionId, release);
+      const progress = await this.agentManager.progress.get(agentId);
+      if (this.agentProgressSubscriptions.get(subscriptionId) !== release || this.isCleanedUp) {
+        release();
+        fail("Progress subscription was closed");
+        return;
+      }
+      this.agentManager.progress.primed(agentId, progress);
+      this.emit({
+        type: "agent.progress.subscribe.response",
+        payload: { requestId, subscriptionId, agentId, progress, error: null },
+      });
+      answered = true;
+    } catch (error) {
+      this.stopAgentProgress(subscriptionId);
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async handleAgentProgressUnsubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.progress.unsubscribe.request" }>,
+  ): Promise<void> {
+    this.stopAgentProgress(msg.subscriptionId);
+    this.emit({
+      type: "agent.progress.unsubscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId: msg.subscriptionId, error: null },
+    });
+  }
+
+  private stopAgentProgress(subscriptionId: string): void {
+    const release = this.agentProgressSubscriptions.get(subscriptionId);
+    if (!release) return;
+    this.agentProgressSubscriptions.delete(subscriptionId);
+    release();
+  }
+
   private stopBackgroundWorkActivity(subscriptionId: string): void {
     const entry = this.backgroundWorkActivities.get(subscriptionId);
     if (!entry) return;
@@ -10507,6 +10631,8 @@ export class Session {
       this.stopHostStats(subscriptionId);
     for (const subscriptionId of this.backgroundWorkActivities.keys())
       this.stopBackgroundWorkActivity(subscriptionId);
+    for (const subscriptionId of this.agentProgressSubscriptions.keys())
+      this.stopAgentProgress(subscriptionId);
     await this.delivery.close();
 
     if (this.unsubscribeAgentEvents) {

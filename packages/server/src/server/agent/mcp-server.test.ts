@@ -235,6 +235,7 @@ function buildAgentManagerSpies() {
   const getTimeline = vi.fn().mockReturnValue([]);
   return {
     createAgent: vi.fn(),
+    takeProgressNudge: vi.fn(() => null),
     waitForAgentEvent: vi.fn().mockResolvedValue({
       status: "idle",
       permission: null,
@@ -647,6 +648,10 @@ class FakeBrowserToolsBroker {
 class BoundaryAgentManagerFake {
   public getPluginTools(): [] {
     return [];
+  }
+
+  public takeProgressNudge(): null {
+    return null;
   }
 
   private readonly agent = createManagedAgent({

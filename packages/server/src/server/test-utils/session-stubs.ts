@@ -36,6 +36,8 @@ export function asAgentManager(stub: {
     getRetiredInternalAgent: () => null,
     effectiveOptionsFor: (_provider: string, own?: Record<string, unknown>) => own ?? {},
     getAgentBackgroundWorkSummary: () => undefined,
+    warmAgentProgress: async () => {},
+    getAgentProgressSummary: () => undefined,
     ...stub,
   });
 }
