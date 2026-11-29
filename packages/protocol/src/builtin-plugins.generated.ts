@@ -22,6 +22,7 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "worktrees",
   "session-share",
   "browser-tools",
+  "remote-devices",
 ] as const;
 export const BUNDLED_PLUGIN_IDS = [
   "worktree-include",
@@ -328,6 +329,13 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     id: "zai-usage-source",
     name: "Z.ai usage",
     description: "Read local zai account quotas.",
+    defaultEnabled: true,
+    requires: [],
+  },
+  {
+    id: "remote-devices",
+    name: "Remote devices",
+    description: "Let agents control computers and phones through a device agent over the relay.",
     defaultEnabled: true,
     requires: [],
   },

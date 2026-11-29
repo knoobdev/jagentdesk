@@ -694,6 +694,12 @@ export type DaemonToDeviceMessage = z.infer<typeof DaemonToDeviceMessageSchema>;
 
 export type DeviceRequest = z.infer<(typeof DeviceRequestSchemas)[number]>;
 export type DeviceRequestType = DeviceRequest["type"];
+/** A request before the sender assigns `requestId` (distributes over the union). */
+export type DeviceRequestInput = DeviceRequest extends infer R
+  ? R extends DeviceRequest
+    ? Omit<R, "requestId">
+    : never
+  : never;
 export type DeviceResponse = z.infer<(typeof DeviceResponseSchemas)[number]>;
 export type DeviceResponseFor<T extends DeviceRequestType> = Extract<
   DeviceResponse,

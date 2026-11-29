@@ -1,3 +1,4 @@
+import type { RemoteJob } from "@jagentdesk/protocol/remote-exec/rpc-schemas";
 import type { BuiltinPluginId } from "@jagentdesk/protocol/builtin-plugins";
 import type { ClientCapability } from "@jagentdesk/protocol/client-capabilities";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
@@ -76,7 +77,68 @@ export interface BuiltinPorts extends BuiltinProvidedServices {
  * Services one built-in offers the built-ins that require it. Core declares each contract so a
  * feature never imports another feature; the consumer's `requires` keeps the provider enabled.
  */
+/** A paired desktop device that runs `remote_*` jobs (spec 45.3, ADR-0072 §6). */
+export interface DeviceExecTarget {
+  /** `device:<device key>`; what `remote_run` takes as serverId. */
+  serverId: string;
+  label: string;
+  platform: string;
+  online: boolean;
+}
+
+/** One file of a run's code snapshot, sent to the device in one archive. */
+export interface DeviceExecFile {
+  absolutePath: string;
+  /** Path inside the job folder, "/" separated. */
+  relativePath: string;
+  executable: boolean;
+  symlink: boolean;
+}
+
+/** `remote_*` jobs on device agents, in the RemoteJob shape of spec 33. */
+export interface DeviceExecPort {
+  targets(): DeviceExecTarget[];
+  owns(jobId: string): boolean;
+  run(input: {
+    serverId: string;
+    workspacePath: string;
+    workspaceKey: string;
+    command: string;
+    timeoutMs: number;
+    agentId: string | null;
+    agentTitle: string;
+    /** null = sendCode:false (empty folder). */
+    files: DeviceExecFile[] | null;
+    excludedSecrets: string[];
+    skipped: string[];
+  }): Promise<RemoteJob>;
+  wait(
+    jobId: string,
+    waitMs: number,
+  ): Promise<{
+    job: RemoteJob;
+    output: string;
+    outputOffset: number;
+    outputTruncatedHead: boolean;
+  }>;
+  output(
+    jobId: string,
+    offset: number,
+    limit: number,
+  ): Promise<{
+    chunk: string;
+    offset: number;
+    nextOffset: number;
+    totalBytes: number;
+    complete: boolean;
+  }>;
+  stop(jobId: string): Promise<RemoteJob>;
+  jobs(workspacePath: string | undefined, limit: number): RemoteJob[];
+}
+
 export interface BuiltinProvidedServices {
+  /** Remote devices: run `remote_*` jobs on paired desktop devices (consumed by Remote tasks). */
+  "remote-devices.exec": DeviceExecPort;
   /** Devices: install one app file on several iOS simulators (Workbench's sim_install_batch). */
   "devices.simulator-installer": {
     installOnMany(
