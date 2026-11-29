@@ -248,7 +248,7 @@ func pairCmd(home string, args []string) error {
 	fs := flag.NewFlagSet("pair", flag.ExitOnError)
 	link := fs.String("link", "", "pairing link from the app")
 	code := fs.String("code", "", "setup code from the app (ABCD-EFGH)")
-	relayHost := fs.String("relay", "", "relay endpoint for setup codes (default "+DefaultRelay+")")
+	relayHost := fs.String("relay", "", "relay to use: host[:port], https://… or http://… for a local relay (default "+DefaultRelay+")")
 	yes := fs.Bool("yes", false, "accept the 6-digit code without asking (compare it in the app)")
 	_ = fs.Parse(args)
 	if *link == "" && *code == "" {
@@ -378,12 +378,11 @@ func (p *pairing) Start(link, code, relayHost string) error {
 	go func() {
 		ctx, cancel := context.WithTimeout(p.ctx, wire.PairingOfferTTLMs*time.Millisecond)
 		defer cancel()
+		override := relayHost != ""
+		ep := ParseRelay(relayHost)
 		if link == "" {
-			if relayHost == "" {
-				relayHost = DefaultRelay
-			}
 			var err error
-			if link, err = conn.ResolveSetupCode(ctx, relay.Endpoint{Endpoint: relayHost, UseTLS: !strings.HasPrefix(relayHost, "127.0.0.1") && !strings.HasPrefix(relayHost, "localhost")}, code); err != nil {
+			if link, err = conn.ResolveSetupCode(ctx, ep, code); err != nil {
 				p.set(pairStatus{State: "failed", Error: err.Error()})
 				return
 			}
@@ -392,6 +391,13 @@ func (p *pairing) Start(link, code, relayHost string) error {
 		if err != nil {
 			p.set(pairStatus{State: "failed", Error: err.Error()})
 			return
+		}
+		if override {
+			// The owner's relay setting wins over the address in the offer (a
+			// self-hosted relay known here by another name). The daemon key in
+			// the offer still pins the encrypted channel.
+			offer.Relay.Endpoint = ep.Endpoint
+			offer.Relay.UseTLS = &ep.UseTLS
 		}
 		pr, err := p.client.Pair(ctx, offer, p)
 		if err != nil {
@@ -406,6 +412,21 @@ func (p *pairing) Start(link, code, relayHost string) error {
 		}
 	}()
 	return nil
+}
+
+// ParseRelay reads the owner's relay setting: "host[:port]" (TLS),
+// "https://host[:port]" or "http://host[:port]" (no TLS, local relays).
+func ParseRelay(v string) relay.Endpoint {
+	v = strings.TrimSuffix(strings.TrimSpace(v), "/")
+	switch {
+	case v == "":
+		return relay.Endpoint{Endpoint: DefaultRelay, UseTLS: true}
+	case strings.HasPrefix(v, "http://"):
+		return relay.Endpoint{Endpoint: strings.TrimPrefix(v, "http://"), UseTLS: false}
+	case strings.HasPrefix(v, "https://"):
+		return relay.Endpoint{Endpoint: strings.TrimPrefix(v, "https://"), UseTLS: true}
+	}
+	return relay.Endpoint{Endpoint: v, UseTLS: true}
 }
 
 // ---------------------------------------------------------------- run

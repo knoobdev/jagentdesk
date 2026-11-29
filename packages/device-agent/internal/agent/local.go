@@ -572,10 +572,13 @@ func (l *Local) HandleFileChunk(transferID string, offset int64, data []byte, si
 type liveStream struct {
 	session string
 	cancel  context.CancelFunc
-	mu      sync.Mutex
-	cond    *sync.Cond
-	sent    int64
-	acked   int64
+	// sendMu is held while a frame is being sent; stopLive takes it after
+	// cancelling so no frame leaves once stopLive returns.
+	sendMu sync.Mutex
+	mu     sync.Mutex
+	cond   *sync.Cond
+	sent   int64
+	acked  int64
 }
 
 func (l *Local) startLive(session string, parent context.Context, id string, fps float64, maxEdge, quality int, sink Sink) {
@@ -633,7 +636,14 @@ func (l *Local) startLive(session string, parent context.Context, id string, fps
 			header := map[string]any{"type": "device.live.frame", "streamId": id, "seq": seq, "mime": "image/jpeg",
 				"width": shot.Width, "height": shot.Height, "sourceWidth": shot.SourceWidth, "sourceHeight": shot.SourceHeight,
 				"sourceX": shot.sourceX, "sourceY": shot.sourceY}
-			if err := sink.SendBinary(header, shot.JPEG); err != nil {
+			ls.sendMu.Lock()
+			if ctx.Err() != nil {
+				ls.sendMu.Unlock()
+				return
+			}
+			err := sink.SendBinary(header, shot.JPEG)
+			ls.sendMu.Unlock()
+			if err != nil {
 				return
 			}
 			lastSum, lastSent = sum, time.Now()
@@ -664,6 +674,8 @@ func (l *Local) stopLive(id string) {
 	l.liveMu.Unlock()
 	if ls != nil {
 		ls.cancel()
+		ls.sendMu.Lock() // wait out a frame already being sent
+		ls.sendMu.Unlock()
 	}
 }
 

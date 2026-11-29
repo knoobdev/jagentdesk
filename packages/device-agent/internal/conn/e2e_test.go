@@ -352,6 +352,7 @@ func TestLiveFramesAndPolicyUpdate(t *testing.T) {
 		t.Fatal("no frame after ack")
 	}
 	r.ag.Stop("owner_stop")
+	time.Sleep(300 * time.Millisecond) // frames sent before Stop may still be in transit
 	for len(dc.Frames) > 0 {
 		<-dc.Frames
 	}

@@ -473,16 +473,20 @@ func (a *Agent) Stop(reason string) {
 		delete(a.prompts, id)
 	}
 	a.mu.Unlock()
-	for _, s := range ended {
-		s.cancel()
-	}
+	// Tell the daemon first: an in-flight command cancelled below answers
+	// no_session, and the daemon must already know why (owner Stop, not a
+	// device that lost its session).
+	// Live frames stop before the announcement so none follows it.
 	if a.Local != nil {
 		a.Local.StopAllLive()
+	}
+	a.send(wire.SessionStopped{Type: "device.session.stopped", SessionID: nil, Reason: reason})
+	for _, s := range ended {
+		s.cancel()
 	}
 	if a.Files != nil {
 		a.Files.StopAll()
 	}
-	a.send(wire.SessionStopped{Type: "device.session.stopped", SessionID: nil, Reason: reason})
 	if reason == "owner_stop" {
 		a.ownerAudit("owner_stop", fmt.Sprintf("%d session(s)", len(ended)))
 	}

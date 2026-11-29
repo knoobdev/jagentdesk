@@ -63,6 +63,16 @@ docker build -t jagentdesk-devdesktop-xvfb:test test/xvfb
 XVFB_EVIDENCE_DIR=/abs/dir go test -tags xvfb -run XvfbAgent -v ./test/xvfb/
 ```
 
+Against the real daemon and relay, `packages/server/src/server/remote-devices/remote-devices.go-agent.e2e.test.ts`
+pairs the same container through `wrangler dev --local` (started and restarted by the test to cut the network) and
+drives `device_*` tools over `/mcp/agents`; set `JAGENTDESK_GO_AGENT_BIN_DIR` to a directory holding the Linux build.
+The container dials the relay as `host.docker.internal`, which is why `pair` takes `--relay http://host:port`. In
+"Ask me each time" the device asks again whenever the daemon widens a session's scopes or the app opens its own session
+(a download), so the test's owner answers every prompt while a call runs.
+
+On Stop the agent announces `device.session.stopped` before anything in flight fails with `no_session`, and no live
+frame leaves after it. A `no_session` that arrives first reads to the daemon as a device that lost its session.
+
 GTK's save dialog swallows Enter after a typed path (autocompletion); click **Save** from `device.ui_tree` the way a
 model would. `jagentdesk-device-agent diag --tree` dumps displays, one capture and the UI tree on the machine it runs
 on, which is the first thing to ask an owner for when capture or the tree misbehaves.
