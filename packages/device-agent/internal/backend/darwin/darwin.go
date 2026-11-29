@@ -41,7 +41,7 @@ type Mac struct {
 func New() *Mac { return &Mac{pressed: map[platform.Button]bool{}} }
 
 func (m *Mac) Backend() platform.Backend {
-	return platform.Backend{Name: "macos", Screen: m, Input: m, A11y: m, Opener: m, Permissions: m.Permissions, Close: func() error { return nil }}
+	return platform.Backend{Name: "macos", Screen: m, Input: m, A11y: m, Opener: m, Permissions: m.Permissions, RequestPermissions: m.RequestPermissions, Close: func() error { return nil }}
 }
 
 // Permissions reports the two grants the owner has to give.

@@ -107,7 +107,9 @@ type Backend struct {
 	Opener Opener
 	// Permissions reports missing OS grants (macOS Screen Recording/Accessibility).
 	Permissions func() []PermissionStatus
-	Close       func() error
+	// RequestPermissions shows the OS prompts for missing grants (macOS first run).
+	RequestPermissions func()
+	Close              func() error
 }
 
 type PermissionStatus struct {

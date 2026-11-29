@@ -471,6 +471,7 @@ func runAgent(home string, args []string) error {
 	if err != nil {
 		return err
 	}
+	detachConsole()
 	logf, err := os.OpenFile(filepath.Join(home, "agent.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -579,6 +580,17 @@ func runAgent(home string, args []string) error {
 	if *headless {
 		<-ctx.Done()
 		return nil
+	}
+	// macOS onboarding: with the owner at the screen, ask for missing grants once per start.
+	if b.Permissions != nil && b.RequestPermissions != nil {
+		for _, p := range b.Permissions() {
+			if !p.Granted {
+				log.Info("asking the owner for OS permissions", "missing", p.Name)
+				b.RequestPermissions()
+				go openLocal(srv.URL()) // the settings page lists each grant with where to turn it on
+				break
+			}
+		}
 	}
 	go func() {
 		<-ctx.Done()

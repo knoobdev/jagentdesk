@@ -1,0 +1,28 @@
+# nfpm (MIT) builds the .deb and .rpm. Version and arch come from the environment.
+name: jagentdesk-device-agent
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: JAgentDesk <noreply@jagentdesk.local>
+description: |
+  JAgentDesk Device Agent lets a paired JAgentDesk host and its AI agents see
+  and control this computer through the encrypted relay, with the owner's
+  consent for each session.
+homepage: https://github.com/knoobdev/jagentdesk
+license: Apache-2.0
+recommends:
+  - zenity
+  - at-spi2-core
+  - xdg-utils
+suggests:
+  - gstreamer1.0-pipewire
+contents:
+  - src: out/jagentdesk-device-agent
+    dst: /usr/bin/jagentdesk-device-agent
+    file_info: { mode: 0755 }
+  - src: packaging/linux/jagentdesk-device-agent.service
+    dst: /usr/lib/systemd/user/jagentdesk-device-agent.service
+  - src: packaging/linux/jagentdesk-device-agent.desktop
+    dst: /usr/share/applications/jagentdesk-device-agent.desktop
