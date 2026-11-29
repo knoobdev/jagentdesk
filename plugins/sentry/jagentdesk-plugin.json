@@ -1,0 +1,13 @@
+{
+  "kind": "builtin",
+  "id": "sentry",
+  "name": "Sentry",
+  "description": "Search Sentry issues, events, traces, releases, alerts, crons, dashboards and replays.",
+  "defaultEnabled": false,
+  "requires": [],
+  "builtinOrder": 9.6,
+  "builtinEntrypoints": {
+    "server": "server/index.ts",
+    "client": "client/index.tsx"
+  }
+}

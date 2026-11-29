@@ -10,6 +10,7 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "jira",
   "argocd",
   "signoz",
+  "sentry",
   "devices",
   "workbench",
   "forge-hub",
@@ -110,6 +111,14 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     id: "signoz",
     name: "SigNoz",
     description: "Query SigNoz traces, logs, metrics, dashboards, alerts and exceptions.",
+    defaultEnabled: false,
+    requires: [],
+  },
+  {
+    id: "sentry",
+    name: "Sentry",
+    description:
+      "Search Sentry issues, events, traces, releases, alerts, crons, dashboards and replays.",
     defaultEnabled: false,
     requires: [],
   },

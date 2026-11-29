@@ -69,6 +69,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   jira: ["jira"],
   argocd: ["argocd"],
   signoz: ["signoz"],
+  sentry: ["sentry"],
   devices: ["devices", "sideload", "sideloadHostBrowse"],
   workbench: ["workbench"],
   "forge-hub": [

@@ -20,6 +20,7 @@ const PLUGINS = {
   databases: { rpc: ["database/"], tools: ["sql_", "database_"] },
   argocd: { rpc: ["argocd."], tools: ["argocd_"] },
   signoz: { rpc: ["signoz."], tools: ["signoz_"] },
+  sentry: { rpc: ["sentry."], tools: ["sentry_"] },
   "ssh-servers": { rpc: ["ssh."], tools: ["ssh_"] },
   "remote-tasks": { rpc: ["remote_exec."], tools: ["remote_"] },
   "custom-providers": { rpc: ["providers.custom."], tools: ["provider_"] },

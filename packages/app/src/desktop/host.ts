@@ -304,10 +304,16 @@ export interface DesktopSignozBridge {
   browserSignIn: (input: { url: string; timeoutMs?: number }) => Promise<DesktopSignozSignInResult>;
 }
 
+/** Sentry "Sign in with browser" (spec 44.1): Electron only; opens the system browser. */
+export interface DesktopSentryBridge {
+  openSignIn: (url: string) => Promise<void>;
+}
+
 export interface DesktopHostBridge {
   platform?: string;
   argocd?: DesktopArgoCdBridge;
   signoz?: DesktopSignozBridge;
+  sentry?: DesktopSentryBridge;
   browserHostLabel?: string;
   browserHostInstanceId?: string;
   invoke?: DesktopInvokeBridge["invoke"];

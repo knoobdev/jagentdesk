@@ -52,7 +52,7 @@ describe("static built-in plugin registry", () => {
             (STATIC_BUILTIN_PLUGIN_IDS as readonly string[]).includes(id) && !enabled,
         )
         .map(({ id }) => id),
-    ).toEqual(["signoz", "autorun", "session-share", "browser-tools"]);
+    ).toEqual(["signoz", "sentry", "autorun", "session-share", "browser-tools"]);
     const loader = new BuiltinPluginLoader(undefined, []);
     expect(new Set(loader.ids)).toEqual(new Set(BUILTIN_PLUGIN_IDS));
   });

@@ -5,7 +5,8 @@ import {
   WSPongMessageSchema,
 } from "../messages.js";
 
-export const sessionOutboundMessageOptions = SessionOutboundMessageSchema.options;
+export const sessionOutboundMessageOptions: (typeof SessionOutboundMessageSchema)["options"] =
+  SessionOutboundMessageSchema.options;
 
 const [firstSessionTag, ...otherSessionTags] = sessionOutboundMessageOptions.map((option) =>
   z.object({ type: option.shape.type }),

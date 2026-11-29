@@ -2,6 +2,7 @@ import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { signozStrings } from "./signoz";
+import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { builtinPluginStrings } from "./builtin-plugins";
 // Vietnamese (Tiếng Việt). Partial translation of the app shell; any missing key
@@ -29,6 +30,7 @@ export const vi = {
   memory: memoryStrings,
   worktrees: worktreesStrings.vi,
   signoz: signozStrings.vi,
+  sentry: sentryStrings.vi,
   signozCockpit: signozCockpitStrings,
   subagents: {
     title: "Các tác tử con",

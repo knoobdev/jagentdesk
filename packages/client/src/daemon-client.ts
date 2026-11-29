@@ -2161,6 +2161,22 @@ export type SignozResponsePayload<T extends SignozRequestType> = CorrelatedRespo
   SignozResponseTypeOf<T>
 >;
 
+// Sentry (spec 44 / ADR-0070): one typed entry point for every `sentry.*.request`, like SigNoz.
+export type SentryRequestType = Extract<SessionInboundMessage["type"], `sentry.${string}.request`>;
+
+export type SentryRequestParams<T extends SentryRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type SentryResponseTypeOf<T extends SentryRequestType> = T extends `${infer Prefix}.request`
+  ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+  : never;
+
+export type SentryResponsePayload<T extends SentryRequestType> = CorrelatedResponsePayload<
+  SentryResponseTypeOf<T>
+>;
+
 /**
  * The request could not complete because the daemon connection was lost, not
  * established, or timed out. Callers may retry once the connection recovers.
@@ -10910,6 +10926,26 @@ export class DaemonClient {
     return this.sendNamespacedCorrelatedSessionRequest<
       SignozResponseTypeOf<T>,
       SignozResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
+  // ── Sentry (spec 44 / ADR-0070) ──
+  // Gated on `server_info.features.sentry`. Tokens and client secrets never come back; failures
+  // arrive as `{ error, errorCode }` on the response payload. A turned-off plugin rejects with
+  // `plugin_disabled`.
+  async sentry<T extends SentryRequestType>(
+    type: T,
+    params: SentryRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<SentryResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.sentry !== true)
+      throw new Error("Update the host or turn on Sentry to use Sentry");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      SentryResponseTypeOf<T>,
+      SentryResponsePayload<T>
     >({
       message: { ...params, type },
       timeout: options?.timeout,
