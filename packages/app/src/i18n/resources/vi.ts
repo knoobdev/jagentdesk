@@ -3,6 +3,7 @@ import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { signozStrings } from "./signoz";
 import { signozCockpitStrings } from "./signoz-cockpit";
+import { sentryCockpitStrings } from "./sentry-cockpit";
 import { builtinPluginStrings } from "./builtin-plugins";
 // Vietnamese (Tiếng Việt). Partial translation of the app shell; any missing key
 // falls back to English (i18next fallbackLng: "en"). Extend incrementally.
@@ -30,6 +31,7 @@ export const vi = {
   worktrees: worktreesStrings.vi,
   signoz: signozStrings.vi,
   signozCockpit: signozCockpitStrings,
+  sentryCockpit: sentryCockpitStrings,
   subagents: {
     title: "Các tác tử con",
     pillLabelOne: "1 tác tử con",

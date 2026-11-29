@@ -5,6 +5,7 @@ import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { signozStrings } from "./signoz";
 import { signozCockpitStrings } from "./signoz-cockpit";
+import { sentryCockpitStrings } from "./sentry-cockpit";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -14,6 +15,7 @@ export const ja: TranslationResources = {
   worktrees: worktreesStrings.ja,
   signoz: signozStrings.ja,
   signozCockpit: signozCockpitStrings,
+  sentryCockpit: sentryCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
