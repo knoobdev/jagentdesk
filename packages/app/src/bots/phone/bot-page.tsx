@@ -63,7 +63,7 @@ export function PhoneBotPage({
           <PhoneBotPanelButton serverId={serverId} bot={bot} buttonStyle={styles.button} />
         </View>
       ) : null}
-      {panel.openFile ? <BotCentreTabs bot={bot} /> : null}
+      {panel.openFile || panel.openPane ? <BotCentreTabs serverId={serverId} bot={bot} /> : null}
       <BotHomeChat serverId={serverId} bot={bot} />
       <PhoneBotPanelSheet serverId={serverId} bot={bot} live={live} />
     </View>
