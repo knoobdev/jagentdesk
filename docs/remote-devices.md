@@ -16,6 +16,7 @@ control computers and phones that run a device agent. Device agents dial out to 
 | `device_*` tools                 | `plugins/remote-devices/server/agent-tools.ts`                                                                             |
 | `remote_*` on devices            | `plugins/remote-devices/server/jobs.ts`, consumed by Remote tasks through the `remote-devices.exec` port                   |
 | Simulated device agent           | `packages/server/src/server/remote-devices/sim/`                                                                           |
+| App (Devices section)            | `plugins/remote-devices/client/` (view logic in `model.ts`, live streams in `live.ts`, push-synced store in `store.ts`)    |
 
 Device sockets never reach the app session protocol: bootstrap secures them in protected Noise mode and hands them to
 the ingress, which refuses them (`4006`) while the built-in is off.
@@ -101,6 +102,28 @@ Pushes: `remote_devices.device.changed { key, device | null }`, `remote_devices.
 
 A finished download is fetched like any daemon file: `file_download_token_request { cwd: dirname(localPath), path:
 localPath }`. Live view and terminals end when the app session closes.
+
+## The app
+
+Tools → **Devices** (`/h/:serverId/remote-devices?device=<key>&tab=<tab>`). The Gumloop sidebar used to label
+Simulators "Devices"; that name belongs to this section now and Simulators keep their own title.
+
+- **One live stream per device per session.** The device page (4 fps) and the grid (0.5 fps) share it in `live.ts`;
+  it runs at the highest rate asked for and stops with the last viewer. The daemon ends a stream when the user's control
+  session is replaced (the first input upgrades it from `screen` to `screen,input`) and when the device reconnects, so
+  the client starts a stream again once it has been quiet for three frame intervals (at least 6 s).
+- **Input is in device pixels** of the latest frame (`sourceWidth × sourceHeight`). A press that moves less than 6 px
+  is a click or tap; a held touch is a long press. On web, keyboard capture types printable keys as text, so any layout
+  or IME reaches the device, and sends the rest as chords. `type` needs the `input` capability; touch-only devices get
+  no "Type text" row.
+- **Uploads** go through `client.uploadFile` (the daemon stages the file) and then `files.upload` with the staged path.
+  `uploadFile` does not resolve over the desktop app's Local transport today; uploads from the phone and plain web work.
+- **Downloads** finish in the app's download flow. Electron has no `will-download` handler, so a scripted desktop run
+  must intercept the final save or Electron shows its own Save dialog.
+- **Shell output** from an agent that runs a pipe instead of a PTY has bare LF line ends; the Shell tab turns them into
+  CRLF until the stream shows a CRLF of its own.
+- Agent download links follow the host's release (`JAgentDesk-Device-Agent-<version>-<os>-<arch>.*`); a dev build
+  (`0.0.0-…`) links to the releases page instead.
 
 ## Testing
 

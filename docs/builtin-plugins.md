@@ -30,10 +30,11 @@ do not rename them.
 | `worktrees`        | Worktrees ([ADR-0067 rules](#worktrees))      | on      |               |
 | `session-share`    | Session sharing                               | off     |               |
 | `browser-tools`    | Agentic browser ([guide](agentic-browser.md)) | off     |               |
+| `remote-devices`   | Remote devices ([guide](remote-devices.md))   | on      |               |
 
 The same Built-in list also holds `bots` ([Bots](bots.md)), `worktree-include`, the bundled
 provider plugins and the `*-usage-source` plugins. Those keep the SDK runtime described in
-[Plugins](plugins.md#bundled-plugins); this doc covers the 20 features above. The manifest in
+[Plugins](plugins.md#bundled-plugins); this doc covers the 21 features above. The manifest in
 `plugins/<id>/jagentdesk-plugin.json` is the source of truth for names, defaults and dependencies.
 
 ## Turning a built-in off
