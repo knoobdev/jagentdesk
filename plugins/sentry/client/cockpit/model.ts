@@ -342,7 +342,7 @@ export function frameRows(
   newestFirst = true,
 ): FrameRow[] {
   const frames = exception.frames.map((frame, index) => ({ frame, index }));
-  const ordered = newestFirst ? [...frames].reverse() : frames;
+  const ordered = newestFirst ? frames.toReversed() : frames;
   const topIndex = exception.frames.length - 1;
   const hasApp = exception.frames.some((frame) => frame.inApp);
   const rows: FrameRow[] = [];

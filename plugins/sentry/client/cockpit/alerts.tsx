@@ -92,25 +92,7 @@ function AlertList({ ctx, load }: { ctx: CockpitContext; load: ReturnType<typeof
         testID="sentry-alert-search"
       />
       <TableFrame testID="sentry-alert-table">
-        {ctx.compact ? null : tab === "monitor" ? (
-          <ColumnHeader>
-            <HeaderCell label={t("sentryCockpit.alerts.columns.name")} flex={2} />
-            <HeaderCell label={t("sentryCockpit.alerts.columns.type")} width={150} />
-            <HeaderCell label={t("sentryCockpit.alerts.columns.lastIssue")} flex={1} />
-            <HeaderCell label={t("sentryCockpit.alerts.columns.alerts")} width={80} align="right" />
-          </ColumnHeader>
-        ) : (
-          <ColumnHeader>
-            <HeaderCell label={t("sentryCockpit.alerts.columns.name")} flex={2} />
-            <HeaderCell label={t("sentryCockpit.alerts.columns.lastTriggered")} width={130} />
-            <HeaderCell label={t("sentryCockpit.alerts.columns.action")} flex={1} />
-            <HeaderCell
-              label={t("sentryCockpit.alerts.columns.monitors")}
-              width={90}
-              align="right"
-            />
-          </ColumnHeader>
-        )}
+        {ctx.compact ? null : <RuleColumns tab={tab} />}
         {load.loading ? <LoadingState /> : null}
         {load.error ? (
           <View style={styles.pad}>
@@ -137,6 +119,30 @@ function AlertList({ ctx, load }: { ctx: CockpitContext; load: ReturnType<typeof
       </TableFrame>
     </ScrollView>
   );
+}
+
+function RuleColumns({ tab }: { tab: AlertsTab }) {
+  const { t } = useTranslation();
+  if (tab === "monitor") {
+    return (
+      <ColumnHeader>
+            <HeaderCell label={t("sentryCockpit.alerts.columns.name")} flex={2} />
+            <HeaderCell label={t("sentryCockpit.alerts.columns.type")} width={150} />
+            <HeaderCell label={t("sentryCockpit.alerts.columns.lastIssue")} flex={1} />
+            <HeaderCell label={t("sentryCockpit.alerts.columns.alerts")} width={80} align="right" />
+          </ColumnHeader>);
+  }
+  return (
+    <ColumnHeader>
+            <HeaderCell label={t("sentryCockpit.alerts.columns.name")} flex={2} />
+            <HeaderCell label={t("sentryCockpit.alerts.columns.lastTriggered")} width={130} />
+            <HeaderCell label={t("sentryCockpit.alerts.columns.action")} flex={1} />
+            <HeaderCell
+              label={t("sentryCockpit.alerts.columns.monitors")}
+              width={90}
+              align="right"
+            />
+          </ColumnHeader>);
 }
 
 function typeKey(type: string | null): string {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useMemo } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -88,8 +88,8 @@ export function SentryScreen({
       view.range,
     ],
   );
-  const projectList = projects.data ?? [];
-  const envList = environments.data ?? [];
+  const projectList = useMemo(() => projects.data ?? [], [projects.data]);
+  const envList = useMemo(() => environments.data ?? [], [environments.data]);
   const actions = useMemo(() => {
     if (!supported || !ctx) return null;
     return compact ? (
@@ -107,22 +107,6 @@ export function SentryScreen({
       ) : null,
     [compact, t, view.section],
   );
-
-  let body: ReactNode = null;
-  if (!supported)
-    body = <EmptyText text={t("sentryCockpit.updateHost")} testID="sentry-unsupported" />;
-  else if (loading && connections.length === 0) body = <LoadingState />;
-  else if (!ctx) {
-    body = (
-      <View style={styles.empty} testID="sentry-no-connection">
-        <Text style={styles.emptyTitle}>{t("sentryCockpit.noConnection.title")}</Text>
-        <Text style={styles.emptyBody}>{t("sentryCockpit.noConnection.body")}</Text>
-        <Button variant="default" onPress={openSettings} testID="sentry-connect">
-          {t("sentryCockpit.noConnection.connect")}
-        </Button>
-      </View>
-    );
-  }
 
   return (
     <View style={styles.root} testID="sentry-screen">
@@ -156,9 +140,36 @@ export function SentryScreen({
         </View>
       ) : (
         <ScrollView contentContainerStyle={[styles.scroll, gutter ?? styles.compactGutter]}>
-          {body}
+          <EmptyBody
+            supported={supported}
+            loading={loading && connections.length === 0}
+            onConnect={openSettings}
+          />
         </ScrollView>
       )}
+    </View>
+  );
+}
+
+function EmptyBody({
+  supported,
+  loading,
+  onConnect,
+}: {
+  supported: boolean;
+  loading: boolean;
+  onConnect: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!supported) return <EmptyText text={t("sentryCockpit.updateHost")} testID="sentry-unsupported" />;
+  if (loading) return <LoadingState />;
+  return (
+    <View style={styles.empty} testID="sentry-no-connection">
+      <Text style={styles.emptyTitle}>{t("sentryCockpit.noConnection.title")}</Text>
+      <Text style={styles.emptyBody}>{t("sentryCockpit.noConnection.body")}</Text>
+      <Button variant="default" onPress={onConnect} testID="sentry-connect">
+        {t("sentryCockpit.noConnection.connect")}
+      </Button>
     </View>
   );
 }

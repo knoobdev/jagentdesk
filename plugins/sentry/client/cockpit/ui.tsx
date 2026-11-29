@@ -29,7 +29,7 @@ import {
   type Href,
   type Theme,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
-import { buildAskDraft, colorSlot, formatAge, type AskSubject } from "./model";
+import { buildAskDraft, colorSlot, formatAge, keyed, type AskSubject } from "./model";
 import type { SentryLevel } from "./types";
 
 const mutedIcon = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -82,6 +82,14 @@ export const CATEGORICAL = [
   "#53B5E5",
   "#8DBD4A",
 ];
+
+// Stable accessibility states, so rows don't allocate a new object each render.
+export const A11Y_SELECTED = { selected: true } as const;
+export const A11Y_UNSELECTED = { selected: false } as const;
+export const A11Y_EXPANDED = { expanded: true } as const;
+export const A11Y_COLLAPSED = { expanded: false } as const;
+export const A11Y_CHECKED = { checked: true } as const;
+export const A11Y_UNCHECKED = { checked: false } as const;
 
 export function categoricalColor(name: string): string {
   return CATEGORICAL[colorSlot(name, CATEGORICAL.length)];
@@ -242,8 +250,9 @@ export function HeaderCell({
     if (sortKey && onSort) onSort(sortKey);
   }, [onSort, sortKey]);
   const boxStyle = [flex ? { flex } : null, width ? { width } : null];
-  const alignStyle =
-    align === "right" ? styles.headerRight : align === "center" ? styles.headerCenter : null;
+  let alignStyle = null;
+  if (align === "right") alignStyle = styles.headerRight;
+  else if (align === "center") alignStyle = styles.headerCenter;
   const active = sortKey && sort?.key === sortKey ? sort.dir : null;
   const text = (
     <Text style={[styles.headerCell, active ? styles.headerCellActive : null]} numberOfLines={1}>
@@ -335,7 +344,8 @@ export function Cell({
         styles.cell,
         flex ? { flex } : null,
         width ? { width } : null,
-        align === "right" ? styles.right : align === "center" ? styles.center : null,
+        align === "right" ? styles.right : null,
+        align === "center" ? styles.center : null,
         muted ? styles.muted : null,
         mono ? styles.mono : null,
         danger ? styles.dangerText : null,
@@ -492,7 +502,7 @@ function TabButton<K extends string>({
       onPress={press}
       style={[styles.tab, selected ? styles.tabSelected : null]}
       accessibilityRole="tab"
-      accessibilityState={{ selected }}
+      accessibilityState={selected ? A11Y_SELECTED : A11Y_UNSELECTED}
       testID={`${testPrefix}-${item.key}`}
     >
       <Text style={[styles.tabText, selected ? styles.tabTextSelected : null]} numberOfLines={1}>
@@ -559,7 +569,7 @@ export function FoldSection({
           onPress={toggle}
           style={styles.foldToggle}
           accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
+          accessibilityState={open ? A11Y_EXPANDED : A11Y_COLLAPSED}
           accessibilityLabel={title}
         >
           {open ? (
@@ -620,7 +630,7 @@ function PillOption<K extends string>({
       onPress={press}
       style={[styles.pill, selected ? styles.pillSelected : null]}
       accessibilityRole="button"
-      accessibilityState={{ selected }}
+      accessibilityState={selected ? A11Y_SELECTED : A11Y_UNSELECTED}
       testID={testID}
     >
       <Text style={[styles.pillText, selected ? styles.pillTextSelected : null]}>
@@ -938,9 +948,9 @@ export function KeyValueTable({
   if (entries.length === 0) return emptyText ? <EmptyText text={emptyText} /> : null;
   return (
     <View style={styles.kvTable} testID={testID}>
-      {entries.map(([key, value], index) => (
+      {keyed(entries, ([key]) => key).map(({ item: [key, value], key: rowKey, index }) => (
         <View
-          key={`${key}-${index}`}
+          key={rowKey}
           style={[styles.kvRow, index % 2 === 1 ? styles.kvRowAlt : null]}
           dataSet={CODE_SURFACE_DATASET}
         >

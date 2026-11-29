@@ -91,12 +91,9 @@ export function ProjectPicker({
   );
   const clear = useCallback(() => setProjects([]), [setProjects]);
   const picked = projects.filter((project) => chosen.has(project.id));
-  const label =
-    picked.length === 0
-      ? t("sentryCockpit.filters.allProjects")
-      : picked.length === 1
-        ? picked[0].slug
-        : t("sentryCockpit.filters.projectCount", { count: picked.length });
+  let label = t("sentryCockpit.filters.allProjects");
+  if (picked.length === 1) label = picked[0].slug;
+  else if (picked.length > 1) label = t("sentryCockpit.filters.projectCount", { count: picked.length });
   return (
     <DropdownMenu>
       <DropdownTrigger

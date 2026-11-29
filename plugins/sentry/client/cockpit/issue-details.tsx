@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Archive, Bookmark, Check, RotateCcw } from "lucide-react-native";
@@ -232,6 +232,9 @@ function IssueHeader({
   const type = issue.metadata.type?.trim();
   const value = issue.metadata.value?.trim();
   const open = issue.status === "unresolved";
+  const bookmarkLabel = issue.isBookmarked
+    ? t("sentryCockpit.triage.unbookmark")
+    : t("sentryCockpit.triage.bookmark");
   return (
     <View style={styles.header} testID="sentry-issue-header">
       <View style={styles.headerTop}>
@@ -344,11 +347,7 @@ function IssueHeader({
               accessibilityLabel={t("sentryCockpit.triage.bookmark")}
               testID="sentry-issue-bookmark"
             >
-              {ctx.compact
-                ? null
-                : issue.isBookmarked
-                  ? t("sentryCockpit.triage.unbookmark")
-                  : t("sentryCockpit.triage.bookmark")}
+              {ctx.compact ? null : bookmarkLabel}
             </Button>
           </View>
         ) : null}
@@ -656,7 +655,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   triage: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2], flexWrap: "wrap" },
   actionSpacer: { flex: 1 },
-  columns: { flexDirection: "row", gap: theme.spacing[5], alignItems: "flex-start" },
+  columns: { flexDirection: "row", gap: theme.spacing[6], alignItems: "flex-start" },
   columnsCompact: { flexDirection: "column", gap: theme.spacing[3] },
   main: { flex: 1, minWidth: 0, gap: theme.spacing[3], alignSelf: "stretch" },
   panel: {
@@ -667,7 +666,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     gap: theme.spacing[2],
     backgroundColor: theme.colors.surface1,
   },
-  graphHead: { flexDirection: "row", gap: theme.spacing[5] },
+  graphHead: { flexDirection: "row", gap: theme.spacing[6] },
   graphStat: { gap: 0 },
   graphStatLabel: {
     fontSize: 12,

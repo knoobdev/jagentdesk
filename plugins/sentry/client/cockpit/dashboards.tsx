@@ -9,9 +9,9 @@ import {
   openExternalUrl,
   type Theme,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
-import { TimeSeriesChart, useWidth } from "./charts";
+import { TimeSeriesChart, useWidth, type TimeSeriesVariant } from "./charts";
 import type { CockpitContext } from "./context";
-import { formatCount, formatDuration, formatPercent } from "./model";
+import { formatCount, formatDuration, formatPercent, keyed } from "./model";
 import { useDashboard, useDashboards, useWidgetResult } from "./queries";
 import { useCockpitActions, useCockpitView } from "./store";
 import type { DashboardRow, DashboardWidget, WidgetResult } from "./types";
@@ -242,16 +242,20 @@ function WidgetCard({
               </Button>
             ) : null}
           </View>
-        ) : load.loading ? (
-          <LoadingState />
-        ) : load.error ? (
-          <ErrorState serverId={ctx.serverId} error={load.error} onRetry={load.reload} />
-        ) : result ? (
-          <WidgetContent widget={widget} result={result} ctx={ctx} />
         ) : null}
+        {!unsupported && load.loading ? <LoadingState /> : null}
+        {!unsupported && load.error ? (
+          <ErrorState serverId={ctx.serverId} error={load.error} onRetry={load.reload} />
+        ) : null}
+        {!unsupported && result ? <WidgetContent widget={widget} result={result} ctx={ctx} /> : null}
       </View>
     </View>
   );
+}
+
+function chartVariant(display: DashboardWidget["display"], seriesCount: number): TimeSeriesVariant {
+  if (display === "bar") return seriesCount > 1 ? "stacked" : "bar";
+  return display === "area" ? "area" : "line";
 }
 
 function WidgetContent({
@@ -295,8 +299,8 @@ function WidgetContent({
             </Text>
           ))}
         </View>
-        {result.table.rows.map((row, rowIndex) => (
-          <View key={rowIndex} style={styles.tableRow}>
+        {keyed(result.table.rows, (row) => String(row[columns[0]?.name ?? ""] ?? "")).map(({ item: row, key }) => (
+          <View key={key} style={styles.tableRow}>
             {columns.map((column, index) => {
               const value = row[column.name];
               const text =
@@ -318,14 +322,7 @@ function WidgetContent({
       </ScrollView>
     );
   }
-  const variant =
-    widget.display === "bar"
-      ? result.series.length > 1
-        ? "stacked"
-        : "bar"
-      : widget.display === "area"
-        ? "area"
-        : "line";
+  const variant = chartVariant(widget.display, result.series.length);
   return (
     <View style={styles.chartBox} onLayout={measure}>
       {height > 0 ? (

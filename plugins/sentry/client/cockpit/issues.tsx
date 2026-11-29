@@ -35,6 +35,8 @@ import { IssueSearchBar } from "./search";
 import { useCockpitActions, useCockpitView } from "./store";
 import type { SentryIssue } from "./types";
 import {
+  A11Y_CHECKED,
+  A11Y_UNCHECKED,
   Avatar,
   CATEGORICAL,
   ColumnHeader,
@@ -67,6 +69,12 @@ const COL_AGE = 72;
 const COL_TREND = 176;
 const COL_COUNT = 72;
 const COL_ASSIGNEE = 72;
+
+/** Sentry caps tab badges at "99+". */
+function tabCount(count: number | undefined): string | null {
+  if (count === undefined) return null;
+  return count >= 100 ? "99+" : String(count);
+}
 
 /** Issues: the stream, or one issue's details when one is open (spec 44.3). */
 export function IssuesSection({ ctx }: { ctx: CockpitContext }) {
@@ -102,7 +110,7 @@ function IssueStream({ ctx }: { ctx: CockpitContext }) {
         return {
           key: tab,
           label: t(`sentryCockpit.issues.tabs.${tab}`),
-          count: count === undefined ? null : count >= 100 ? "99+" : String(count),
+          count: tabCount(count),
         };
       }),
     [counts.data, t],
@@ -132,7 +140,7 @@ function IssueStream({ ctx }: { ctx: CockpitContext }) {
     },
     [setIssueSort],
   );
-  const issues = load.data?.issues ?? [];
+  const issues = useMemo(() => load.data?.issues ?? [], [load.data]);
   const toggle = useCallback((id: string) => {
     setSelected((current) => {
       const next = new Set(current);
@@ -170,27 +178,7 @@ function IssueStream({ ctx }: { ctx: CockpitContext }) {
 
   return (
     <View style={styles.root} testID="sentry-issues">
-      {ctx.compact ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabScroll}
-        >
-          <UnderlineTabs
-            items={tabs}
-            value={view.issueTab}
-            onChange={changeTab}
-            testPrefix="sentry-issue-tab"
-          />
-        </ScrollView>
-      ) : (
-        <UnderlineTabs
-          items={tabs}
-          value={view.issueTab}
-          onChange={changeTab}
-          testPrefix="sentry-issue-tab"
-        />
-      )}
+      <StreamTabs tabs={tabs} value={view.issueTab} onChange={changeTab} compact={ctx.compact} />
       <View style={styles.searchRow}>
         <IssueSearchBar
           value={view.issueQuery}
@@ -203,7 +191,7 @@ function IssueStream({ ctx }: { ctx: CockpitContext }) {
       {mutation.error ? <ErrorState serverId={ctx.serverId} error={mutation.error} /> : null}
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         <TableFrame testID="sentry-issue-table">
-          {ctx.compact ? null : selected.size > 0 && canSelect ? (
+          {!ctx.compact && selected.size > 0 && canSelect ? (
             <BulkHeader
               count={selected.size}
               allSelected={allSelected}
@@ -212,44 +200,10 @@ function IssueStream({ ctx }: { ctx: CockpitContext }) {
               pending={mutation.pending}
               archived={view.issueTab === "archived"}
             />
-          ) : (
-            <ColumnHeader>
-              {canSelect ? (
-                <SelectBox
-                  checked={false}
-                  onPress={toggleAll}
-                  label={t("sentryCockpit.issues.selectAll")}
-                />
-              ) : null}
-              <HeaderCell label={t("sentryCockpit.issues.columns.issue")} flex={1} />
-              <HeaderCell
-                label={t("sentryCockpit.issues.columns.lastSeen")}
-                width={COL_LAST_SEEN}
-                align="right"
-              />
-              <HeaderCell
-                label={t("sentryCockpit.issues.columns.age")}
-                width={COL_AGE}
-                align="right"
-              />
-              <TrendHeader value={trend} onChange={setTrend} />
-              <HeaderCell
-                label={t("sentryCockpit.issues.columns.events")}
-                width={COL_COUNT}
-                align="right"
-              />
-              <HeaderCell
-                label={t("sentryCockpit.issues.columns.users")}
-                width={COL_COUNT}
-                align="right"
-              />
-              <HeaderCell
-                label={t("sentryCockpit.issues.columns.assignee")}
-                width={COL_ASSIGNEE}
-                align="center"
-              />
-            </ColumnHeader>
-          )}
+          ) : null}
+          {!ctx.compact && (selected.size === 0 || !canSelect) ? (
+            <StreamColumns canSelect={canSelect} onToggleAll={toggleAll} trend={trend} onTrend={setTrend} />
+          ) : null}
           {load.loading ? <LoadingState /> : null}
           {load.error ? (
             <View style={styles.pad}>
@@ -275,35 +229,130 @@ function IssueStream({ ctx }: { ctx: CockpitContext }) {
           ))}
         </TableFrame>
         {issues.length > 0 ? (
-          <View style={styles.pager}>
-            <Text style={styles.pagerText}>
-              {t("sentryCockpit.issues.showing", { count: issues.length, query })}
-            </Text>
-            <View style={styles.pagerButtons}>
-              <Pressable
-                onPress={previous}
-                disabled={cursorTrail.length === 0}
-                style={[styles.pagerButton, cursorTrail.length === 0 ? styles.disabled : null]}
-                accessibilityRole="button"
-                accessibilityLabel={t("sentryCockpit.previous")}
-                testID="sentry-issues-prev"
-              >
-                <ThemedPrev size={16} uniProps={foregroundIcon} />
-              </Pressable>
-              <Pressable
-                onPress={next}
-                disabled={!load.data?.nextCursor}
-                style={[styles.pagerButton, !load.data?.nextCursor ? styles.disabled : null]}
-                accessibilityRole="button"
-                accessibilityLabel={t("sentryCockpit.next")}
-                testID="sentry-issues-next"
-              >
-                <ThemedNext size={16} uniProps={foregroundIcon} />
-              </Pressable>
-            </View>
-          </View>
+          <Pager
+            text={t("sentryCockpit.issues.showing", { count: issues.length, query })}
+            canPrevious={cursorTrail.length > 0}
+            canNext={Boolean(load.data?.nextCursor)}
+            onPrevious={previous}
+            onNext={next}
+          />
         ) : null}
       </ScrollView>
+    </View>
+  );
+}
+
+function StreamTabs({
+  tabs,
+  value,
+  onChange,
+  compact,
+}: {
+  tabs: readonly TabItem<IssueTab>[];
+  value: IssueTab;
+  onChange: (tab: IssueTab) => void;
+  compact: boolean;
+}) {
+  const bar = <UnderlineTabs items={tabs} value={value} onChange={onChange} testPrefix="sentry-issue-tab" />;
+  if (!compact) return bar;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
+      {bar}
+    </ScrollView>
+  );
+}
+
+function StreamColumns({
+  canSelect,
+  onToggleAll,
+  trend,
+  onTrend,
+}: {
+  canSelect: boolean;
+  onToggleAll: () => void;
+  trend: "24h" | "14d";
+  onTrend: (value: "24h" | "14d") => void;
+}) {
+  const { t } = useTranslation();
+  return (
+            <ColumnHeader>
+      {canSelect ? (
+        <SelectBox
+          checked={false}
+          onPress={onToggleAll}
+          label={t("sentryCockpit.issues.selectAll")}
+        />
+      ) : null}
+      <HeaderCell label={t("sentryCockpit.issues.columns.issue")} flex={1} />
+      <HeaderCell
+        label={t("sentryCockpit.issues.columns.lastSeen")}
+        width={COL_LAST_SEEN}
+        align="right"
+      />
+      <HeaderCell
+        label={t("sentryCockpit.issues.columns.age")}
+        width={COL_AGE}
+        align="right"
+      />
+      <TrendHeader value={trend} onChange={onTrend} />
+      <HeaderCell
+        label={t("sentryCockpit.issues.columns.events")}
+        width={COL_COUNT}
+        align="right"
+      />
+      <HeaderCell
+        label={t("sentryCockpit.issues.columns.users")}
+        width={COL_COUNT}
+        align="right"
+      />
+      <HeaderCell
+        label={t("sentryCockpit.issues.columns.assignee")}
+        width={COL_ASSIGNEE}
+        align="center"
+      />
+    </ColumnHeader>
+  );
+}
+
+function Pager({
+  text,
+  canPrevious,
+  canNext,
+  onPrevious,
+  onNext,
+}: {
+  text: string;
+  canPrevious: boolean;
+  canNext: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.pager}>
+      <Text style={styles.pagerText}>{text}</Text>
+      <View style={styles.pagerButtons}>
+        <Pressable
+          onPress={onPrevious}
+          disabled={!canPrevious}
+          style={[styles.pagerButton, canPrevious ? null : styles.disabled]}
+          accessibilityRole="button"
+          accessibilityLabel={t("sentryCockpit.previous")}
+          testID="sentry-issues-prev"
+        >
+          <ThemedPrev size={16} uniProps={foregroundIcon} />
+        </Pressable>
+        <Pressable
+          onPress={onNext}
+          disabled={!canNext}
+          style={[styles.pagerButton, canNext ? null : styles.disabled]}
+          accessibilityRole="button"
+          accessibilityLabel={t("sentryCockpit.next")}
+          testID="sentry-issues-next"
+        >
+          <ThemedNext size={16} uniProps={foregroundIcon} />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -322,7 +371,7 @@ function SelectBox({
       onPress={onPress}
       style={styles.selectBox}
       accessibilityRole="checkbox"
-      accessibilityState={{ checked }}
+      accessibilityState={checked ? A11Y_CHECKED : A11Y_UNCHECKED}
       accessibilityLabel={label}
       hitSlop={6}
     >

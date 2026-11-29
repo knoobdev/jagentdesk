@@ -7,9 +7,9 @@ import {
   CODE_SURFACE_DATASET,
   type Theme,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
-import { defaultExpandedFrame, frameLocation, frameRows, type FrameRow } from "./model";
+import { defaultExpandedFrame, frameLocation, frameRows, keyed, type FrameRow } from "./model";
 import type { ExceptionValue, StackFrame } from "./types";
-import { KeyValueTable, PillToggle, Tag } from "./ui";
+import { A11Y_COLLAPSED, A11Y_EXPANDED, KeyValueTable, PillToggle, Tag } from "./ui";
 
 const mutedIcon = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const ThemedDown = withUnistyles(ChevronDown);
@@ -30,7 +30,7 @@ export function StackTraceSection({ exceptions }: { exceptions: readonly Excepti
     ],
     [t],
   );
-  const ordered = useMemo(() => [...exceptions].reverse(), [exceptions]);
+  const ordered = useMemo(() => keyed(exceptions.toReversed(), (exception) => exception.type ?? "exception"), [exceptions]);
   return (
     <View style={styles.root} testID="sentry-stack-trace">
       <View style={styles.toolbar}>
@@ -53,9 +53,9 @@ export function StackTraceSection({ exceptions }: { exceptions: readonly Excepti
           </Text>
         </Pressable>
       </View>
-      {ordered.map((exception, index) => (
+      {ordered.map(({ item: exception, key, index }) => (
         <ExceptionBlock
-          key={`${exception.type ?? "exception"}-${index}`}
+          key={key}
           exception={exception}
           fullStack={view === "full"}
           newestFirst={newestFirst}
@@ -113,9 +113,8 @@ function ExceptionBlock({
           <Tag label={t("sentryCockpit.stack.mechanism", { type: mechanism.type ?? "generic" })} />
           {mechanism.handled === false ? (
             <Tag label={t("sentryCockpit.stack.handledNo")} color="#F55459" />
-          ) : mechanism.handled === true ? (
-            <Tag label={t("sentryCockpit.stack.handledYes")} />
           ) : null}
+          {mechanism.handled === true ? <Tag label={t("sentryCockpit.stack.handledYes")} /> : null}
         </View>
       ) : null}
       <View style={styles.frames}>
@@ -184,19 +183,14 @@ function FrameRowView({
         onPress={hasDetail ? toggle : undefined}
         style={styles.frameHead}
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+        accessibilityState={open ? A11Y_EXPANDED : A11Y_COLLAPSED}
         dataSet={CODE_SURFACE_DATASET}
       >
         <FrameTitle frame={frame} />
         <View style={styles.frameTags}>
           {frame.inApp ? <Tag label={t("sentryCockpit.stack.inApp")} color="#7553FF" /> : null}
-          {hasDetail ? (
-            open ? (
-              <ThemedDown size={14} uniProps={mutedIcon} />
-            ) : (
-              <ThemedRight size={14} uniProps={mutedIcon} />
-            )
-          ) : null}
+          {hasDetail && open ? <ThemedDown size={14} uniProps={mutedIcon} /> : null}
+          {hasDetail && !open ? <ThemedRight size={14} uniProps={mutedIcon} /> : null}
         </View>
       </Pressable>
       {open && hasDetail ? <FrameContext frame={frame} /> : null}

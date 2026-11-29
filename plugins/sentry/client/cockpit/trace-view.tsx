@@ -24,6 +24,8 @@ import { useSpanAttributes, useTrace } from "./queries";
 import { useCockpitActions } from "./store";
 import type { TraceSpan } from "./types";
 import {
+  A11Y_COLLAPSED,
+  A11Y_EXPANDED,
   BackLink,
   EmptyText,
   ErrorState,
@@ -71,54 +73,19 @@ export function TraceView({ ctx, traceId }: { ctx: CockpitContext; traceId: stri
   }, []);
   const selected = spans.find((span) => span.spanId === selectedId) ?? null;
   const closeDrawer = useCallback(() => setSelectedId(null), []);
-  const subject = useMemo<AskSubject>(
-    () => ({
-      kind: "trace",
-      traceId,
-      rootName: root?.transaction ?? root?.description ?? root?.op ?? traceId,
-      url: webUrl,
-    }),
-    [root, traceId, webUrl],
-  );
-  const actions = useEntityActionsNode({
-    serverId: ctx.serverId,
-    webUrl,
-    subject,
-    connectionName: ctx.connection.name,
-    organization: ctx.organization,
-    compact: ctx.compact,
-  });
   return (
     <View style={styles.root} testID="sentry-trace-view">
       <BackLink label={t("sentryCockpit.sections.traces")} onPress={back} />
-      <View style={styles.header}>
-        <View style={styles.headerMain}>
-          <Text style={styles.kicker}>{t("sentryCockpit.trace.title")}</Text>
-          <Text style={styles.title} numberOfLines={2} selectable>
-            {root ? `${root.op} — ${root.transaction ?? root.description ?? ""}` : traceId}
-          </Text>
-          <View style={styles.metaRow}>
-            <Text style={styles.traceId} dataSet={CODE_SURFACE_DATASET} selectable>
-              {traceId}
-            </Text>
-            {bounds ? <Text style={styles.meta}>{formatDateTime(bounds.start_ms)}</Text> : null}
-            {projects.map((project) => (
-              <ProjectBadge key={project} slug={project} size={14} />
-            ))}
-          </View>
-        </View>
-        {ctx.compact ? null : (
-          <View style={styles.stats}>
-            <HeaderStat
-              label={t("sentryCockpit.trace.duration")}
-              value={bounds ? formatDuration(bounds.end_ms - bounds.start_ms) : "—"}
-            />
-            <HeaderStat label={t("sentryCockpit.trace.spans")} value={String(spans.length)} />
-            <HeaderStat label={t("sentryCockpit.trace.errors")} value={String(errorCount)} />
-          </View>
-        )}
-      </View>
-      <View style={styles.actions}>{actions}</View>
+      <TraceHeader
+        ctx={ctx}
+        traceId={traceId}
+        root={root}
+        bounds={bounds}
+        projects={projects}
+        spanCount={spans.length}
+        errorCount={errorCount}
+        webUrl={webUrl}
+      />
       {load.loading ? <LoadingState /> : null}
       {load.error ? (
         <ErrorState serverId={ctx.serverId} error={load.error} onRetry={load.reload} />
@@ -158,16 +125,101 @@ export function TraceView({ ctx, traceId }: { ctx: CockpitContext; traceId: stri
         />
       ) : null}
       {selected && ctx.compact ? (
-        <AdaptiveModalSheet
-          header={{ title: selected.op }}
-          visible
-          onClose={closeDrawer}
-          testID="sentry-span-sheet"
-        >
-          <SpanDetails ctx={ctx} traceId={traceId} span={selected} bounds={bounds} />
-        </AdaptiveModalSheet>
+        <SpanSheet ctx={ctx} traceId={traceId} span={selected} bounds={bounds} onClose={closeDrawer} />
       ) : null}
     </View>
+  );
+}
+
+function TraceHeader({
+  ctx,
+  traceId,
+  root,
+  bounds,
+  projects,
+  spanCount,
+  errorCount,
+  webUrl,
+}: {
+  ctx: CockpitContext;
+  traceId: string;
+  root: TraceSpan | null;
+  bounds: { start_ms: number; end_ms: number } | null;
+  projects: readonly string[];
+  spanCount: number;
+  errorCount: number;
+  webUrl: string | null;
+}) {
+  const { t } = useTranslation();
+  const subject = useMemo<AskSubject>(
+    () => ({
+      kind: "trace",
+      traceId,
+      rootName: root?.transaction ?? root?.description ?? root?.op ?? traceId,
+      url: webUrl,
+    }),
+    [root, traceId, webUrl],
+  );
+  const actions = useEntityActionsNode({
+    serverId: ctx.serverId,
+    webUrl,
+    subject,
+    connectionName: ctx.connection.name,
+    organization: ctx.organization,
+    compact: ctx.compact,
+  });
+  return (
+    <>
+      <View style={styles.header}>
+        <View style={styles.headerMain}>
+          <Text style={styles.kicker}>{t("sentryCockpit.trace.title")}</Text>
+          <Text style={styles.title} numberOfLines={2} selectable>
+            {root ? `${root.op} — ${root.transaction ?? root.description ?? ""}` : traceId}
+          </Text>
+          <View style={styles.metaRow}>
+            <Text style={styles.traceId} dataSet={CODE_SURFACE_DATASET} selectable>
+              {traceId}
+            </Text>
+            {bounds ? <Text style={styles.meta}>{formatDateTime(bounds.start_ms)}</Text> : null}
+            {projects.map((project) => (
+              <ProjectBadge key={project} slug={project} size={14} />
+            ))}
+          </View>
+        </View>
+        {ctx.compact ? null : (
+          <View style={styles.stats}>
+            <HeaderStat
+              label={t("sentryCockpit.trace.duration")}
+              value={bounds ? formatDuration(bounds.end_ms - bounds.start_ms) : "—"}
+            />
+            <HeaderStat label={t("sentryCockpit.trace.spans")} value={String(spanCount)} />
+            <HeaderStat label={t("sentryCockpit.trace.errors")} value={String(errorCount)} />
+          </View>
+        )}
+      </View>
+      <View style={styles.actions}>{actions}</View>
+    </>
+  );
+}
+
+function SpanSheet({
+  ctx,
+  traceId,
+  span,
+  bounds,
+  onClose,
+}: {
+  ctx: CockpitContext;
+  traceId: string;
+  span: TraceSpan;
+  bounds: { start_ms: number; end_ms: number } | null;
+  onClose: () => void;
+}) {
+  const header = useMemo(() => ({ title: span.op }), [span.op]);
+  return (
+    <AdaptiveModalSheet header={header} visible onClose={onClose} testID="sentry-span-sheet">
+      <SpanDetails ctx={ctx} traceId={traceId} span={span} bounds={bounds} />
+    </AdaptiveModalSheet>
   );
 }
 
@@ -247,7 +299,7 @@ function SpanRow({
           onPress={toggle}
           style={styles.toggle}
           accessibilityRole="button"
-          accessibilityState={{ expanded: !collapsed }}
+          accessibilityState={collapsed ? A11Y_COLLAPSED : A11Y_EXPANDED}
           testID={`sentry-span-toggle-${span.spanId}`}
         >
           {collapsed ? (

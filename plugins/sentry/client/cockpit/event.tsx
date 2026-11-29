@@ -9,7 +9,7 @@ import {
   inlineUnistylesStyle,
   type Theme,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
-import { formatClockMs, formatDateTime } from "./model";
+import { formatClockMs, formatDateTime, keyed } from "./model";
 import { StackTraceSection } from "./stack-trace";
 import type { Breadcrumb, EventContext, SentryEvent } from "./types";
 import { FoldSection, KeyValueTable, LEVEL_COLORS, SearchField, categoricalColor } from "./ui";
@@ -144,7 +144,8 @@ export function EventBody({ event, compact }: { event: SentryEvent; compact: boo
         >
           <StackTraceSection exceptions={event.exceptions} />
         </FoldSection>
-      ) : event.message ? (
+      ) : null}
+      {event.exceptions.length === 0 && event.message ? (
         <FoldSection title={t("sentryCockpit.event.sections.message")}>
           <Text style={styles.message} selectable dataSet={CODE_SURFACE_DATASET}>
             {event.message}
@@ -267,7 +268,7 @@ export function Breadcrumbs({ crumbs }: { crumbs: readonly Breadcrumb[] }) {
   const showAll = useCallback(() => setAll(true), []);
   const filtered = useMemo(() => {
     const needle = filter.trim().toLowerCase();
-    const newest = [...crumbs].reverse();
+    const newest = crumbs.toReversed();
     if (!needle) return newest;
     return newest.filter((crumb) =>
       [crumb.category, crumb.message, crumb.type, ...Object.values(crumb.data ?? {})]
