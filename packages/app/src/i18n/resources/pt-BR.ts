@@ -6,6 +6,7 @@ import { worktreesStrings } from "./worktrees";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
+import { sentryCockpitStrings } from "./sentry-cockpit";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -16,6 +17,7 @@ export const ptBR: TranslationResources = {
   signoz: signozStrings.ptBR,
   sentry: sentryStrings.ptBR,
   signozCockpit: signozCockpitStrings,
+  sentryCockpit: sentryCockpitStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
