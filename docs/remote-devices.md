@@ -1,0 +1,124 @@
+# Remote devices
+
+The Remote devices built-in (`plugins/remote-devices/`, spec `45`, `ADR-0072`) lets agents and the person in the app
+control computers and phones that run a device agent. Device agents dial out to the relay; the wire protocol is in
+[remote-devices-protocol.md](remote-devices-protocol.md). On by default; with no paired device it adds no tools.
+
+## Where things live
+
+| Piece                            | Path                                                                                                                       |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Wire schemas (device ↔ daemon)   | `packages/protocol/src/remote-devices/wire.ts`                                                                             |
+| App RPC schemas                  | `packages/protocol/src/remote-devices/rpc-schemas.ts`                                                                      |
+| Relay `device` role, setup codes | `packages/relay/src/cloudflare-adapter.ts` (`MAX_RELAY_DEVICES_PER_SERVER`, `MAX_RELAY_DEVICE_FRAME_BYTES` in `limits.ts`) |
+| Routing `dev_` relay sockets     | `packages/server/src/server/bootstrap.ts` → `remote-devices/device-ingress.ts`                                             |
+| Engine                           | `plugins/remote-devices/server/service.ts` (sessions, transfers, shells, pairing, registry, audit in sibling files)        |
+| `device_*` tools                 | `plugins/remote-devices/server/agent-tools.ts`                                                                             |
+| `remote_*` on devices            | `plugins/remote-devices/server/jobs.ts`, consumed by Remote tasks through the `remote-devices.exec` port                   |
+| Simulated device agent           | `packages/server/src/server/remote-devices/sim/`                                                                           |
+
+Device sockets never reach the app session protocol: bootstrap secures them in protected Noise mode and hands them to
+the ingress, which refuses them (`4006`) while the built-in is off.
+
+## State on disk
+
+`$JAGENTDESK_HOME/remote-devices/`:
+
+- `devices.json` (0600) — paired devices: id, Ed25519 public key, info, owner policy, capabilities, file roots. Removing
+  a device deletes its record; its key stops passing admission and its socket closes with `4003`.
+- `audit.jsonl` — append-only, one line per action: `ts_ms`, `device_id`, `actor` (`agent` / `user` / `owner` /
+  `daemon`), `agent_id`, `action`, `ok`, `detail`. Details are paths, button names, sizes, first word of a command —
+  never screenshots, typed text, file contents or shell output.
+- `downloads/` — files the app downloaded from devices; `jobs/` — transient `remote_run` archives.
+
+Screenshots and live frames are never written to disk or logs.
+
+## Lease, consent, Stop
+
+- One agent holds a target at a time. The first `device_*` call takes the lease; others get `Device in use by <agent
+title>`. The lease ends after 2 idle minutes or `device_release`.
+- Opening a lease sends `device.session.request`. "Ask me each time" devices answer when the owner decides (≤ 2 min);
+  the agent gets `The device owner declined` or `No answer from the device owner` and no command is sent.
+- Owner Stop fails every in-flight request of that device's sessions at once and the agent's next call with `The device
+owner stopped control`; the call after that asks for consent again.
+- The person in the app has a separate session (live view, Take control). Take control ends the agent's lease and keeps
+  agents out until Give back.
+- Presses on controls labelled Send, Pay, Buy, Delete, Transfer, Confirm payment… or the Vietnamese equivalents
+  (`plugins/remote-devices/server/sensitive.ts`) raise the JAgentDesk permission card first. Detection needs the UI tree;
+  a device without `a11y_tree` cannot be checked by label. `device_shell` and `device_file_push` always ask.
+
+## Agent tools
+
+`device_list`, `device_screenshot`, `device_click`, `device_drag`, `device_type`, `device_key`, `device_scroll`,
+`device_tap`, `device_swipe`, `device_long_press`, `device_ui_tree`, `device_tap_element`, `device_open`,
+`device_button`, `device_wait_for`, `device_shell`, `device_shell_output`, `device_file_push`, `device_file_pull`,
+`device_file_list`, `device_release`. Action tools take `then: "screenshot" | "ui_tree"`.
+
+Coordinates are pixels of the agent's last screenshot (longest edge ≤ 1280). The engine keeps each agent's last
+screenshot mapping per device and converts to device pixels; `device_ui_tree` reports boxes in the same image space.
+
+`remote_targets` / `remote_run` / `remote_job_*` (spec 33) list paired desktop devices that allow shell and files as
+`device:<id>` targets. A device run packs the snapshot (same secret and source rules) into one tar, pushes it through
+the resumable file engine, unpacks with `tar -xf` under `<first file root>/.jagentdesk-jobs/<job id>/src` and runs the
+command as a device shell. Device jobs live in memory; they do not survive a daemon restart (SSH jobs do).
+
+## RPCs for the app
+
+Every request is `{ type, requestId, …params }`; every response is `{ type, payload: { requestId, error, …result } }`
+with `error: string | null`. Gate the surface on `server_info.features.remoteDevices`. From the client package use
+`client.remoteDevices(type, params)`.
+
+| Request                                             | Params                                                                                              | Result                                            | Permission |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ---------- |
+| `remote_devices.list`                               | `query?`, `platform?`, `state?`                                                                     | `devices[]`                                       | read       |
+| `remote_devices.get`                                | `key`                                                                                               | `device`                                          | read       |
+| `remote_devices.remove`                             | `deviceId`                                                                                          | `removed`                                         | manage     |
+| `remote_devices.disconnect`                         | `deviceId` (ends all sessions; stays paired)                                                        | —                                                 | manage     |
+| `remote_devices.pairing.begin`                      | —                                                                                                   | `offer` (`link` for QR, `setupCode`, `expiresAt`) | manage     |
+| `remote_devices.pairing.list`                       | —                                                                                                   | `offers[]`                                        | read       |
+| `remote_devices.pairing.approve`                    | `offerId`, `accepted`                                                                               | `offer`                                           | manage     |
+| `remote_devices.pairing.cancel`                     | `offerId`                                                                                           | —                                                 | manage     |
+| `remote_devices.live.start`                         | `key`, `maxFps?` (≤ 4; grid 0.5)                                                                    | `streamId`                                        | manage     |
+| `remote_devices.live.stop`                          | `key`                                                                                               | —                                                 | manage     |
+| `remote_devices.control.take` / `.give_back`        | `key`                                                                                               | —                                                 | manage     |
+| `remote_devices.input`                              | `key`, `action` (device pixels)                                                                     | —                                                 | manage     |
+| `remote_devices.button`                             | `key`, `button`                                                                                     | —                                                 | manage     |
+| `remote_devices.files.list` / `.mkdir`              | `key`, `path`                                                                                       | `entries[]`, `truncated`                          | manage     |
+| `remote_devices.files.upload`                       | `key`, `localPath` (daemon path, e.g. `file.upload.response.file.path`), `remotePath`, `overwrite?` | `transfer`                                        | manage     |
+| `remote_devices.files.download`                     | `key`, `remotePath`                                                                                 | `transfer` (`localPath` under `downloads/`)       | manage     |
+| `remote_devices.transfers.list`                     | `key?`                                                                                              | `transfers[]`                                     | read       |
+| `remote_devices.transfers.cancel`                   | `transferId`                                                                                        | —                                                 | manage     |
+| `remote_devices.shell.open`                         | `key`, `cols`, `rows`, `cwd?`                                                                       | `shellId`                                         | manage     |
+| `remote_devices.shell.input` / `.resize` / `.close` | `shellId`, …                                                                                        | —                                                 | manage     |
+| `remote_devices.activity.list`                      | `key?`, `agentId?`, `limit?`                                                                        | `entries[]` (audit lines, newest first)           | read       |
+
+Pushes: `remote_devices.device.changed { key, device | null }`, `remote_devices.pairing.changed { offer }` (when
+`offer.state` is `comparing`, show `offer.code` next to the device's 6 digits and an Approve button),
+`remote_devices.transfer.changed { transfer }` (`state`: `running`, `waiting` while the device is offline, `done`,
+`failed`, `cancelled`), `remote_devices.activity.appended { entry }`. Only to the session that asked:
+`remote_devices.live.frame { key, seq, width, height, sourceWidth, sourceHeight, jpegBase64 }`,
+`remote_devices.shell.output { shellId, offset, data }`, `remote_devices.shell.exited`.
+
+A finished download is fetched like any daemon file: `file_download_token_request { cwd: dirname(localPath), path:
+localPath }`. Live view and terminals end when the app session closes.
+
+## Testing
+
+The simulated agent (`sim/agent.ts`) pairs from an offer link, keeps its identity in its data folder, and serves a
+synthetic 1920 × 1080 "Notes" desktop (text area, Save, a "Pay now" button for the sensitive guard), a sandboxed files
+root and `/bin/sh` shells. `dropConnection()` cuts the relay socket; `ownerStop()` presses Stop.
+
+Acceptance against a local relay (port 8973 is free for this; the daemon listens on 6967):
+
+```bash
+cd packages/relay && npx wrangler dev --local --ip 127.0.0.1 --port 8973
+cd packages/server && JAGENTDESK_REMOTE_DEVICES_RELAY=127.0.0.1:8973 \
+  npx vitest run src/server/remote-devices/remote-devices.local.e2e.test.ts --maxWorkers=1
+```
+
+`-t "A45.3"` and friends run one criterion; `JAGENTDESK_REMOTE_DEVICES_SCALE` sets the fleet size of A45.7 (default 50).
+The test writes an isolated `config.json` with usage sources and real providers off; agents are the fake test clients
+calling tools over `/mcp/agents`.
+
+The relay must be redeployed (`wrangler deploy` in `packages/relay`) before real device agents can use the `device`
+role and setup codes.
