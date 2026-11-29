@@ -1506,6 +1506,7 @@ function ExplorerAddTabMenu({
   const plugins = useInstalledPlugins();
   const inspectorTabs = useBuiltinInspectorTabs(serverId);
   const ledgerSupported = useHostFeature(serverId, "crossProviderContinuity");
+  const progressSupported = useHostFeature(serverId, "agentProgress");
   const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId })!;
   const items = useMemo(
     () => [
@@ -1514,6 +1515,9 @@ function ExplorerAddTabMenu({
       { target: { kind: "pull_request" } as const, label: t("panels.pullRequest.label") },
       ...(ledgerSupported
         ? [{ target: { kind: "ledger" } as const, label: t("continuity.ledger.tab") }]
+        : []),
+      ...(progressSupported
+        ? [{ target: { kind: "progress" } as const, label: t("progress.title") }]
         : []),
       { target: { kind: "working_diff" } as const, label: t("panels.diff.changesSubtitle") },
       ...inspectorTabs.map((tab) => ({
@@ -1539,7 +1543,7 @@ function ExplorerAddTabMenu({
             })),
         ),
     ],
-    [inspectorTabs, ledgerSupported, plugins, serverId, t],
+    [inspectorTabs, ledgerSupported, plugins, progressSupported, serverId, t],
   );
   const kinds = tabs.map((item) => item.tab.kind);
   return (

@@ -59,6 +59,7 @@ export function OutputSourceTabs({
 function tabLabel(t: ReturnType<typeof useTranslation>["t"], tab: OutputTab): string {
   if (tab.kind === "provider") return t("message.backgroundWork.detail.output");
   if (tab.kind === "activity") return t("message.backgroundWork.activity.tab");
+  if (tab.kind === "progress") return t("progress.title");
   return tab.label;
 }
 

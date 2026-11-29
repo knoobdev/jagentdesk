@@ -25,6 +25,12 @@ Labels come from the background item's description, then the prompt file's name,
 
 `wait-explain.ts` reads the first `while`/`until` loop of the command, or of the script it runs: `[ -f x ]`, `kill -0 pid`, `grep -q text file`, `while true … if …; then break`, else the condition text. "Checks so far" is one plus the full intervals since the task started, so it is exact only for loops whose check is instant.
 
+## Where it shows
+
+- The pill (`app/src/progress/track.tsx`) sits in the agent chat's tracker rail (`panels/agent-tracks.tsx`). Wide screens open the inspector's Progress tab (a core explorer tab like Ledger); phones open a sheet.
+- A running background task whose command or script is a `sleep` loop gets a Progress tab in its detail, selected first.
+- TODO(bot chats): spec 04 §27g also wants the pill on bot chats. Bot chats have no tracker rail on main yet; when they get one, mount `ProgressTrack` there with the bot's agent id.
+
 ## Cadence
 
 - The board and the ledger push at once: `report_progress` and `update_session_ledger` dispatch `agent_progress`, which re-sends the agent payload (`progress` summary for the pill) and refreshes open subscriptions.

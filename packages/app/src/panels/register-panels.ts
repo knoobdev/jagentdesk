@@ -1,6 +1,7 @@
 import {
   filesPanelRegistration,
   ledgerPanelRegistration,
+  progressPanelRegistration,
   changesTreePanelRegistration,
   pullRequestPanelRegistration,
 } from "./explorer-panels";
@@ -27,6 +28,7 @@ export function ensurePanelsRegistered(): void {
   registerPanel(changesTreePanelRegistration);
   registerPanel(pullRequestPanelRegistration);
   registerPanel(ledgerPanelRegistration);
+  registerPanel(progressPanelRegistration);
   registerPanel(draftPanelRegistration);
   registerPanel(agentPanelRegistration);
   registerPanel(providerSubagentPanelRegistration);

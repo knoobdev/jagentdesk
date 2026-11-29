@@ -29,6 +29,8 @@ import { ScriptSection } from "./sources-view";
 import { useBackgroundWorkDetail } from "./use-detail";
 import { BackgroundWorkActivityView } from "./activity/view";
 import { hostSupportsActivity } from "./activity/use-activity";
+import { BackgroundWorkProgressTab } from "./progress-tab";
+import { hostSupportsProgress } from "@/progress/use-agent-progress";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 
 /** Items the daemon itself runs (heartbeats, change-request watches); see the server's store. */
@@ -221,6 +223,22 @@ export function BackgroundWorkDetail({
  * each file the command redirects into. The first tab is the one with the newest data; it stays
  * put once something has been written, and the viewer's own pick always wins.
  */
+/** The detail's tabs: output sources, Activity (ADR-0068) and, for a running wait, Progress. */
+function useDetailSources(
+  serverId: string,
+  itemId: string,
+  detail: JAgentDeskAgentBackgroundWorkDetail,
+) {
+  const client = useHostRuntimeClient(serverId);
+  // ADR-0068: daemon items (heartbeats, watches) run no process of their own.
+  const activity = hostSupportsActivity(client) && !isDaemonItemId(itemId);
+  const progress = hostSupportsProgress(client) && detail.status === "running";
+  return useMemo(
+    () => backgroundWorkSources(detail, { activity, progress }),
+    [activity, detail, progress],
+  );
+}
+
 function DetailSources({
   serverId,
   agentId,
@@ -235,16 +253,29 @@ function DetailSources({
   height: number | undefined;
 }): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
-  // ADR-0068: daemon items (heartbeats, watches) run no process of their own.
-  const activity = hostSupportsActivity(client) && !isDaemonItemId(itemId);
-  const sources = useMemo(() => backgroundWorkSources(detail, { activity }), [activity, detail]);
+  const sources = useDetailSources(serverId, itemId, detail);
   const [picked, setPicked] = useState<string | null>(null);
   const [settled, setSettled] = useState<string | null>(null);
   if (settled === null && !sources.empty) setSettled(sources.defaultTabId);
   const wanted = picked ?? settled ?? sources.defaultTabId;
   const tab = sources.tabs.find((candidate) => candidate.id === wanted) ?? sources.tabs[0];
   const showTabs = sources.tabs.length > 1 || tab.kind === "redirect";
+  if (tab.kind === "progress") {
+    return (
+      <>
+        {sources.script ? <ScriptSection script={sources.script} /> : null}
+        <BackgroundWorkProgressTab
+          serverId={serverId}
+          agentId={agentId}
+          itemId={itemId}
+          tabs={sources.tabs}
+          selectedTab={tab.id}
+          onSelectTab={setPicked}
+          height={height}
+        />
+      </>
+    );
+  }
   if (tab.kind === "activity") {
     return (
       <>

@@ -1,7 +1,8 @@
 import { useCallback } from "react";
 import { View } from "react-native";
-import { BookText, FolderTree, GitPullRequest, ListTree } from "lucide-react-native";
+import { BookText, FolderTree, GitPullRequest, ListChecks, ListTree } from "lucide-react-native";
 import { LedgerPane } from "@/continuity/ledger-pane";
+import { ProgressPane } from "@/progress/progress-pane";
 import { useTranslation } from "react-i18next";
 import { usePaneContext } from "@/panels/pane-context";
 import type { PanelRegistration } from "@/panels/panel-registry";
@@ -62,6 +63,22 @@ function useLedgerDescriptor() {
     tooltip: label,
     titleState: "ready" as const,
     icon: BookText,
+    statusBucket: null,
+  };
+}
+function ProgressPanel() {
+  const { serverId, workspaceId } = usePaneContext();
+  return <ProgressPane serverId={serverId} workspaceId={workspaceId} />;
+}
+function useProgressDescriptor() {
+  const { t } = useTranslation();
+  const label = t("progress.title");
+  return {
+    label,
+    subtitle: label,
+    tooltip: label,
+    titleState: "ready" as const,
+    icon: ListChecks,
     statusBucket: null,
   };
 }
@@ -139,6 +156,11 @@ export const ledgerPanelRegistration: PanelRegistration<"ledger"> = {
   kind: "ledger",
   component: LedgerPanel,
   useDescriptor: useLedgerDescriptor,
+};
+export const progressPanelRegistration: PanelRegistration<"progress"> = {
+  kind: "progress",
+  component: ProgressPanel,
+  useDescriptor: useProgressDescriptor,
 };
 export const pullRequestPanelRegistration: PanelRegistration<"pull_request"> = {
   kind: "pull_request",

@@ -7,6 +7,7 @@ import { AgentBrowserTabsPill } from "@/desktop/browser/live-tabs/composer-pill"
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { PluginComposerPills } from "@/plugins";
+import { ProgressTrack } from "@/progress/track";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -74,6 +75,16 @@ export const AgentTracks = memo(function AgentTracks({
   );
   const openFileExplorerForCheckout = usePanelStore((state) => state.openFileExplorerForCheckout);
   const setExplorerTabForCheckout = usePanelStore((state) => state.setExplorerTabForCheckout);
+  const workspaceRoot = useSessionStore(
+    (state) => state.sessions[serverId]?.workspaces.get(workspaceId)?.workspaceDirectory ?? null,
+  );
+  // ADR-0073 §5: on wide screens the pill opens the inspector's Progress tab.
+  const handleOpenProgress = useCallback(() => {
+    if (!workspaceRoot) return;
+    const checkout = { serverId, cwd: workspaceRoot, isGit: true };
+    openFileExplorerForCheckout({ checkout, isCompact });
+    setExplorerTabForCheckout({ ...checkout, tab: "progress" });
+  }, [isCompact, openFileExplorerForCheckout, serverId, setExplorerTabForCheckout, workspaceRoot]);
   const handleOpenChanges = useCallback(
     (workspaceDirectory: string) => {
       const checkout = { serverId, cwd: workspaceDirectory, isGit: true };
@@ -91,6 +102,7 @@ export const AgentTracks = memo(function AgentTracks({
         count={backgroundWorkCount}
         onOpenInTab={handleOpenBackgroundWork}
       />
+      <ProgressTrack serverId={serverId} agentId={agentId} onOpenInspector={handleOpenProgress} />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <SubagentsTrack
         serverId={serverId}

@@ -1,6 +1,7 @@
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
@@ -30,6 +31,7 @@ export const vi = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.vi,
+  progress: progressStrings.vi,
   signoz: signozStrings.vi,
   sentry: sentryStrings.vi,
   signozCockpit: signozCockpitStrings,
