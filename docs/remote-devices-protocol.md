@@ -296,4 +296,5 @@ contents or shell output.
 ## Implementing a device agent
 
 `packages/server/src/server/remote-devices/sim/` is a complete agent in TypeScript (the simulated device used by tests): its
-connection, pairing, admission, session and file code is the reference for the other agents.
+connection, pairing, admission, session and file code is the reference for the other agents. The Android agent ([device-agent-android.md](device-agent-android.md)) ports the same
+channel to Kotlin; its JVM tests share the relay's Noise vectors and the SAS vector.

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Agent" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#1F6FEB</item>
+        <item name="android:colorAccent">#1F6FEB</item>
+        <item name="android:statusBarColor">#F6F8FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#F6F8FA</item>
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+    <style name="Theme.Agent.Translucent" parent="@android:style/Theme.Translucent.NoTitleBar" />
+    <color name="bg">#F6F8FA</color>
+    <color name="card">#FFFFFF</color>
+    <color name="text">#1F2328</color>
+    <color name="muted">#59636E</color>
+    <color name="danger">#CF222E</color>
+    <color name="ok">#1A7F37</color>
+</resources>

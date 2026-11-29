@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JAgentDesk Device Agent</string>
+    <string name="accessibility_label">JAgentDesk remote control</string>
+    <string name="accessibility_description">Lets the JAgentDesk host you paired see this screen and tap, swipe and type for you, only during a session you allow. A notification shows while it is controlled; tap Stop to end it at once.</string>
+    <string name="ime_label">JAgentDesk remote keyboard</string>
+</resources>
