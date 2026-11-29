@@ -206,12 +206,23 @@ func (w *W) start(ctx context.Context) error {
 	if t, ok := res["restore_token"].Value().(string); ok && t != "" && w.tokens != nil {
 		w.tokens.SaveToken(t)
 	}
-	streams, ok := res["streams"].Value().([][]any)
-	if !ok || len(streams) == 0 {
+	// streams is a(ua{sv}); godbus decodes each struct as []any.
+	var first []any
+	switch v := res["streams"].Value().(type) {
+	case [][]any:
+		if len(v) > 0 {
+			first = v[0]
+		}
+	case []any:
+		if len(v) > 0 {
+			first, _ = v[0].([]any)
+		}
+	}
+	if len(first) < 2 {
 		return errors.New("wayland: the portal returned no screen stream")
 	}
-	node, _ := streams[0][0].(uint32)
-	props, _ := streams[0][1].(map[string]dbus.Variant)
+	node, _ := first[0].(uint32)
+	props, _ := first[1].(map[string]dbus.Variant)
 	w.stream = node
 	w.width, w.height = pair(props["size"])
 	w.posX, w.posY = pair(props["position"])

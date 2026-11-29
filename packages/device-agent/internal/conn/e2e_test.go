@@ -321,3 +321,62 @@ func TestPushResumesAfterCuts(t *testing.T) {
 		t.Fatalf("sent %d bytes for %d", sent, len(data))
 	}
 }
+
+func TestLiveFramesAndPolicyUpdate(t *testing.T) {
+	r := newRig(t, state.Unattended)
+	dc := r.conn(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	sid, resp, err := dc.OpenSession(ctx, []string{"screen"}, time.Minute)
+	if err != nil || !resp.Granted {
+		t.Fatal(resp, err)
+	}
+	if rep, _ := dc.Request(ctx, sid, "device.live.start.request", map[string]any{"streamId": "lv1", "maxFps": 4, "maxEdge": 640, "quality": 50}); rep.Error != nil {
+		t.Fatal(rep.Error)
+	}
+	// An unchanged screen sends a frame every 2 s; without acks the device stops after 2.
+	time.Sleep(4800 * time.Millisecond)
+	if n := len(dc.Frames); n != 2 {
+		t.Fatalf("%d unacked frames, want 2", n)
+	}
+	f := <-dc.Frames
+	if f.Payload["width"].(float64) != 640 || f.Payload["streamId"] != "lv1" {
+		t.Fatalf("%+v", f.Payload)
+	}
+	<-dc.Frames
+	// The fake screen never changes: after acks the next frame comes on the 2 s keep-alive.
+	_ = dc.Ack(ctx, "lv1", 1)
+	select {
+	case <-dc.Frames:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no frame after ack")
+	}
+	r.ag.Stop("owner_stop")
+	for len(dc.Frames) > 0 {
+		<-dc.Frames
+	}
+	_ = dc.Ack(ctx, "lv1", 10)
+	time.Sleep(2500 * time.Millisecond)
+	if len(dc.Frames) != 0 {
+		t.Fatal("frames after Stop")
+	}
+	// Owner turns shell off → device.update with the new policy.
+	st := r.ag.Settings()
+	st.AllowShell = false
+	_ = r.ag.UpdateSettings(st)
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-dc.Events:
+			if ev["type"] == "device.update" {
+				pol := ev["policy"].(map[string]any)
+				if pol["allowShell"] != false {
+					t.Fatalf("%+v", pol)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("no device.update")
+		}
+	}
+}

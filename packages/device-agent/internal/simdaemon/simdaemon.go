@@ -430,6 +430,11 @@ func (c *DeviceConn) OpenSession(ctx context.Context, scopes []string, timeout t
 	}
 }
 
+// Ack acknowledges a live frame.
+func (c *DeviceConn) Ack(ctx context.Context, streamID string, seq int) error {
+	return c.ch.SendJSON(ctx, map[string]any{"type": "device.live.ack", "streamId": streamID, "seq": seq})
+}
+
 func (c *DeviceConn) EndSession(ctx context.Context, id, reason string) error {
 	return c.ch.SendJSON(ctx, map[string]any{"type": "device.session.end", "sessionId": id, "reason": reason})
 }
