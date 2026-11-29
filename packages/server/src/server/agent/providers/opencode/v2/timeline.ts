@@ -34,7 +34,14 @@ export class V2Timeline {
     this.streams.set(textPartKey(part.assistantMessageID, part.type, part.ordinal), "");
   }
 
-  constructor(private readonly includeClientMessageId = true) {}
+  constructor(
+    private readonly includeClientMessageId = true,
+    /**
+     * A subagent's timeline is all the user sees of it, so its failure reason goes in as a row.
+     * The parent session reports its own failures as turn failures instead.
+     */
+    private readonly options: { reportAssistantErrors?: boolean } = {},
+  ) {}
 
   delta(event: TextPartDelta): AgentStreamEvent | null {
     const key = textPartKey(event.assistantMessageID, event.type, event.ordinal);
@@ -149,6 +156,13 @@ export class V2Timeline {
         this.textPart(message.id, part, ordinal, state, push);
       } else {
         await this.toolPart(message.id, partIndex, part, push);
+      }
+    }
+    if (this.options.reportAssistantErrors && message.error) {
+      const key = `${message.id}:error`;
+      if (!this.content.has(key)) {
+        this.content.set(key, message.error.message);
+        push({ type: "error", message: message.error.message });
       }
     }
     if (isAssistantSettled(message)) {
