@@ -20,6 +20,7 @@ import { register as register17 } from "../../../../../../plugins/insights/serve
 import { register as register18 } from "../../../../../../plugins/worktrees/server/index.js";
 import { register as register19 } from "../../../../../../plugins/session-share/server/index.js";
 import { register as register20 } from "../../../../../../plugins/browser-tools/server/index.js";
+import { register as register21 } from "../../../../../../plugins/remote-devices/server/index.js";
 import type { BuiltinServerRegistry } from "./host.js";
 export function loadBuiltins(registry: BuiltinServerRegistry) {
   register0(registry.forPlugin("docker"));
@@ -43,4 +44,5 @@ export function loadBuiltins(registry: BuiltinServerRegistry) {
   register18(registry.forPlugin("worktrees"));
   register19(registry.forPlugin("session-share"));
   register20(registry.forPlugin("browser-tools"));
+  register21(registry.forPlugin("remote-devices"));
 }

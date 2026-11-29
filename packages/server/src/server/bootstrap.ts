@@ -267,6 +267,7 @@ import { loadOrCreateDaemonKeyPair } from "./daemon-keypair.js";
 import { createTsnetListener, type TsnetListener } from "./tsnet-listener.js";
 import { createRelayRuntime, type RelayRuntime } from "./relay-runtime.js";
 import { admitSecuredRelaySocket } from "./websocket/secure-relay-ingress.js";
+import { createDeviceIngress, isDeviceConnectionId } from "./remote-devices/device-ingress.js";
 import { createPairedDeviceStore, type PairedDeviceStore } from "./pairing/paired-devices.js";
 import {
   createNonceChallengeManager,
@@ -1832,6 +1833,8 @@ export async function createJAgentDeskDaemon(
   // Statically linked features start after the shared libraries they consume and the agent
   // manager exist: they subscribe to agent events and reach clients through the WebSocket server
   // once it is bound.
+  // Device agents (spec 45) arrive as relay data sockets with a `dev_` connection id.
+  const deviceIngress = createDeviceIngress();
   const builtinServices = createBuiltinCoreServices(
     config.jagentdeskHome,
     logger,
@@ -1853,6 +1856,22 @@ export async function createJAgentDeskDaemon(
         for (const session of wsServer?.listTrustedSessions() ?? []) {
           session.emitServerMessage(message);
         }
+      },
+      remoteDevices: {
+        ingress: deviceIngress,
+        offerContext: () => {
+          const relay = relayRuntime?.getConfig() ?? {
+            enabled: config.relayEnabled ?? true,
+            endpoint: config.relayEndpoint ?? DEFAULT_RELAY_ENDPOINT,
+            useTls: config.relayUseTls ?? true,
+          };
+          return {
+            serverId,
+            daemonPublicKeyB64: daemonKeyPair.publicKeyB64,
+            hostName: getHostName(),
+            relay: relay.enabled ? { endpoint: relay.endpoint, useTls: relay.useTls } : null,
+          };
+        },
       },
     },
     {
@@ -2600,22 +2619,37 @@ export async function createJAgentDeskDaemon(
               serverId,
               getRelayOwnership: () => daemonKeyPair.ensureRelayIdentity(),
               attachSocket: (ws, metadata) =>
-                admitSecuredRelaySocket(
-                  ws,
-                  {
-                    daemonKeyPair: daemonKeyPair.keyPair,
-                    logger: relaySecurityLogger,
-                    requireProtectedMode: () => false,
-                  },
-                  async (secured) => {
-                    if (!wsServer) throw new Error("WebSocket server is not ready");
-                    await wsServer.attachExternalSocket(secured.socket, {
-                      ...metadata,
-                      transport: "relay",
-                      securityMode: secured.securityMode,
-                    });
-                  },
-                ),
+                isDeviceConnectionId(metadata?.relayConnectionId)
+                  ? // Device agents never get the app session protocol; protected mode only.
+                    admitSecuredRelaySocket(
+                      ws,
+                      {
+                        daemonKeyPair: daemonKeyPair.keyPair,
+                        logger: relaySecurityLogger,
+                        requireProtectedMode: () => true,
+                      },
+                      async (secured) => {
+                        deviceIngress.attach(secured.socket, {
+                          connectionId: metadata!.relayConnectionId!,
+                        });
+                      },
+                    )
+                  : admitSecuredRelaySocket(
+                      ws,
+                      {
+                        daemonKeyPair: daemonKeyPair.keyPair,
+                        logger: relaySecurityLogger,
+                        requireProtectedMode: () => false,
+                      },
+                      async (secured) => {
+                        if (!wsServer) throw new Error("WebSocket server is not ready");
+                        await wsServer.attachExternalSocket(secured.socket, {
+                          ...metadata,
+                          transport: "relay",
+                          securityMode: secured.securityMode,
+                        });
+                      },
+                    ),
             });
             daemonConfigStore.onFieldChange("relay.enabled", (value) => {
               if (config.relayEnabledMutable === false && value !== config.relayEnabled) {

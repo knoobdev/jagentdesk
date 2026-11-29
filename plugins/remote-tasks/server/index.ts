@@ -7,6 +7,7 @@ import { handleRemoteExecMessage, remoteExecJobUpdated } from "./rpc.js";
 import { createRemoteExecService } from "./service.js";
 import type { RemoteExecService } from "./types.js";
 import { createRemoteExecDeps } from "./wiring.js";
+import { createRunPlan } from "./run-plan.js";
 
 export const REMOTE_EXEC_RPC_METHODS = [
   "remote_exec.check_target.request",
@@ -68,16 +69,24 @@ export function register(host: BuiltinServerHost) {
     // Jobs belong to the daemon engine, not to the connection.
     stop: () => {},
   }));
-  host.agentTools((registerTool, { callerAgentId, services }) => {
+  host.agentTools((registerTool, { callerAgentId, callerAgentTitle, services, provided }) => {
     const engine = services ? remoteExecEngines.get(services) : undefined;
     const storage = services?.ssh?.storage;
     const agents = services?.agents;
     if (!engine || !storage || !agents) return;
+    // Paired desktop devices (Remote devices, spec 45.3 / ADR-0072 §6) are targets too.
+    const devices = () => provided("remote-devices.exec") ?? null;
     for (const tool of createRemoteExecAgentTools({
       service: engine,
       // An advertised tool must work, so the whole set is only offered while at least
-      // one SSH server opts into remote tasks (spec 33.7).
-      hasEnabledTarget: () => storage.listServers().some((server) => server.remoteExec?.enabled),
+      // one SSH server opts into remote tasks or a device can run jobs (spec 33.7, 45.3).
+      hasEnabledTarget: () =>
+        storage.listServers().some((server) => server.remoteExec?.enabled) ||
+        (devices()?.targets().length ?? 0) > 0,
+      devices,
+      callerAgentTitle: () => callerAgentTitle(),
+      planRun: (input) =>
+        createRunPlan({ ...input, daemonId: services.daemonId ?? "", homeDir: services.home }),
       callerCwd: () => (callerAgentId ? agents.cwd(callerAgentId) : null),
       callerAgentId,
       requestPermission: (agentId, request) => agents.requestHostToolPermission(agentId, request),

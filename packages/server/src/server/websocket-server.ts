@@ -3015,6 +3015,8 @@ export class VoiceAssistantWebSocketServer {
         signoz: true,
         // Sentry (spec 44 / ADR-0070): the built-in plugin state masks this (default off).
         sentry: true,
+        // Remote devices (spec 45 / ADR-0072): the built-in plugin state masks this (default on).
+        remoteDevices: true,
         // Advertise the plugin management surface only when a PluginService is
         // wired; without it the plugin.* RPCs return empty/disabled results.
         ...(this.pluginRuntime

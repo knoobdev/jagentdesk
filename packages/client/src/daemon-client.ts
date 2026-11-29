@@ -2145,6 +2145,25 @@ export type ArgoCdResponsePayload<T extends ArgoCdRequestType> = CorrelatedRespo
   ArgoCdResponseTypeOf<T>
 >;
 
+// Remote devices (spec 45 / ADR-0072): one typed entry point for every `remote_devices.*.request`.
+export type RemoteDevicesRequestType = Extract<
+  SessionInboundMessage["type"],
+  `remote_devices.${string}.request`
+>;
+
+export type RemoteDevicesRequestParams<T extends RemoteDevicesRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type RemoteDevicesResponseTypeOf<T extends RemoteDevicesRequestType> =
+  T extends `${infer Prefix}.request`
+    ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+    : never;
+
+export type RemoteDevicesResponsePayload<T extends RemoteDevicesRequestType> =
+  CorrelatedResponsePayload<RemoteDevicesResponseTypeOf<T>>;
+
 // SigNoz (spec 43 / ADR-0069): one typed entry point for every `signoz.*.request`, like Argo CD.
 export type SignozRequestType = Extract<SessionInboundMessage["type"], `signoz.${string}.request`>;
 
@@ -10926,6 +10945,26 @@ export class DaemonClient {
     return this.sendNamespacedCorrelatedSessionRequest<
       SignozResponseTypeOf<T>,
       SignozResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
+  // ── Remote devices (spec 45 / ADR-0072) ──
+  // Gated on `server_info.features.remoteDevices`. Failures arrive as `error` on the payload.
+  // Pushes (`remote_devices.device.changed`, `.pairing.changed`, `.transfer.changed`,
+  // `.activity.appended`, `.live.frame`, `.shell.output`) come through subscribeRawMessages.
+  async remoteDevices<T extends RemoteDevicesRequestType>(
+    type: T,
+    params: RemoteDevicesRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<RemoteDevicesResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.remoteDevices !== true)
+      throw new Error("Update the host or turn on Remote devices to use devices");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      RemoteDevicesResponseTypeOf<T>,
+      RemoteDevicesResponsePayload<T>
     >({
       message: { ...params, type },
       timeout: options?.timeout,
