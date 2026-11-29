@@ -9,7 +9,8 @@
  * socket has passed the ownership challenge (see ownership.ts, spec 35.2).
  */
 
-export type ConnectionRole = "server" | "client";
+/** `device` = a device agent (spec 45); it rides the client side of the data path. */
+export type ConnectionRole = "server" | "client" | "device";
 
 /**
  * Ownership-challenge state of a socket. Server sockets start "pending" and
