@@ -53,6 +53,13 @@ export interface ProgressLedger {
   nextStep: string | null;
 }
 
+export interface ProgressDetachedSource {
+  /** Groups found at the last 60 s count; never scans. */
+  count(agentId: string): number;
+  /** The coder CLIs inside them; `sample` re-reads them. */
+  coders(agentId: string, sample: boolean): Promise<AgentProgressCoder[]>;
+}
+
 export interface AgentProgressServiceOptions {
   store: AgentProgressStore;
   logger: Logger;
@@ -63,6 +70,8 @@ export interface AgentProgressServiceOptions {
   ledger(agentId: string): Promise<ProgressLedger | null>;
   /** The agent's summary changed; its payload should be re-sent. */
   onSummaryChange(agentId: string): void;
+  /** ADR-0073 §7: coders found as detached processes (`nohup zsh launch.sh & disown`). */
+  detached?: ProgressDetachedSource;
   writers?: FileWriterReader;
   now?: () => number;
   sampleMs?: number;
@@ -142,12 +151,14 @@ export class AgentProgressService {
   summary(agentId: string): AgentProgressSummary | undefined {
     const board = this.store.peek(agentId);
     const inferred = this.inferredCounts.get(agentId) ?? 0;
-    if (!board && inferred === 0) return undefined;
+    const detached = this.options.detached?.count(agentId) ?? 0;
+    if (!board && inferred === 0 && detached === 0) return undefined;
     const counts = board ? boardCounts(board) : { done: 0, total: 0 };
     return {
       ...counts,
       updatedAt: board?.updatedAt ?? null,
       ...(inferred > 0 ? { inferred } : {}),
+      ...(detached > 0 ? { detached } : {}),
     };
   }
 
@@ -329,12 +340,36 @@ export class AgentProgressService {
     const sampledAt = sample ? new Date(this.now()).toISOString() : null;
     if (sample) await this.sampleCoders(agentId, launches, known);
     const coders = launches.map((launch) => toCoder(launch, known.get(launch.id)));
+    coders.push(...(await this.detachedCoders(agentId, sample, coders)));
     return {
       ledger: ledger && hasLedgerContent(ledger) ? ledger : null,
       coders,
       waits,
       sampledAt: sampledAt ?? this.lastSampledAt.get(agentId) ?? null,
     };
+  }
+
+  /**
+   * ADR-0073 §7: coders running in detached groups, less those the agent's own command already
+   * shows (a `nohup claude -p … > a.log &` is both).
+   */
+  private async detachedCoders(
+    agentId: string,
+    sample: boolean,
+    known: readonly AgentProgressCoder[],
+  ): Promise<AgentProgressCoder[]> {
+    if (!this.options.detached) return [];
+    const found = await this.options.detached.coders(agentId, sample).catch((error: unknown) => {
+      this.logger.debug({ agentId, err: errorCode(error) }, "agent_progress.detached_failed");
+      return [] as AgentProgressCoder[];
+    });
+    return found.filter(
+      (coder) =>
+        !known.some(
+          (other) =>
+            other.cli === coder.cli && other.logFile !== null && other.logFile === coder.logFile,
+        ),
+    );
   }
 
   /** Coders started from the agent's shell calls and background work, oldest first. */

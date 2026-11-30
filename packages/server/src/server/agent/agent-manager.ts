@@ -86,6 +86,7 @@ import {
   type ProgressShellCall,
 } from "./progress/progress-service.js";
 import { PROGRESS_INSTRUCTION } from "./progress/instructions.js";
+import { AgentDetachedService } from "./detached/detached-service.js";
 import { composeSystemPromptParts } from "./system-prompt.js";
 import {
   SESSION_LEDGER_INSTRUCTION,
@@ -1325,6 +1326,8 @@ export class AgentManager {
   private readonly continuity: SessionContinuity;
   /** ADR-0073: the board the agent reports and what the daemon infers. */
   readonly progress: AgentProgressService;
+  /** ADR-0073 §6–7: processes the agent left running detached, found by its id. */
+  readonly detached: AgentDetachedService;
   private readonly durable: DurableContext;
   /**
    * Spec 42 switches and the Memory port. The daemon wires them at startup (defaults on); an
@@ -1372,6 +1375,7 @@ export class AgentManager {
     this.setOperatorContext(options.operatorContext);
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
     this.continuity = createSessionContinuity(options);
+    this.detached = this.createDetachedService(options);
     this.progress = this.createProgressService(options);
     this.durable = new DurableContext({
       store: this.continuity.store,
@@ -2246,6 +2250,37 @@ export class AgentManager {
     return this.progress.takeNudge(agentId);
   }
 
+  /** ADR-0073 §7: starts the 60 s recount of detached processes; the daemon calls it once. */
+  startDetachedCounting(): void {
+    this.detached.start();
+  }
+
+  private createDetachedService(options: AgentManagerOptions): AgentDetachedService {
+    return new AgentDetachedService({
+      logger: options.logger,
+      agentIds: () =>
+        [...this.agents.values()].filter((agent) => !agent.internal).map((agent) => agent.id),
+      attachedRoots: () => {
+        const roots: number[] = [];
+        for (const agent of this.agents.values()) {
+          roots.push(...(agent.session?.providerProcessIds?.() ?? []));
+          for (const item of this.backgroundWork.listWithEnded(agent.id)) {
+            const pid = this.backgroundWork.detail(agent.id, item.id)?.pid;
+            if (typeof pid === "number") roots.push(pid);
+          }
+        }
+        return roots;
+      },
+      agentCwd: (agentId) => {
+        const agent = this.agents.get(agentId);
+        return agent ? agent.cwd : undefined;
+      },
+      shellCalls: (agentId) =>
+        this.progressShellCalls(agentId).map((call) => ({ command: call.command, cwd: call.cwd })),
+      onSummaryChange: (agentId) => this.dispatch({ type: "agent_progress", agentId }),
+    });
+  }
+
   private createProgressService(options: AgentManagerOptions): AgentProgressService {
     const registry = options.registry;
     return new AgentProgressService({
@@ -2271,6 +2306,10 @@ export class AgentManager {
         };
       },
       onSummaryChange: (agentId) => this.dispatch({ type: "agent_progress", agentId }),
+      detached: {
+        count: (agentId) => this.detached.summary(agentId)?.count ?? 0,
+        coders: (agentId, sample) => this.detached.coders(agentId, sample),
+      },
     });
   }
 
@@ -6528,6 +6567,7 @@ export class AgentManager {
     this.clearProviderBackgroundWork(agentId);
     this.backgroundWork.forget(agentId);
     this.progress.forget(agentId);
+    this.detached.forget(agentId);
   }
 
   private emitClosedAgent(
@@ -7971,6 +8011,7 @@ export class AgentManager {
    * either install them or close them.
    */
   async flushForShutdown(): Promise<void> {
+    this.detached.stop();
     await this.flushTasks({ includeAgentRegistrations: true });
   }
 

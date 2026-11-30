@@ -1193,6 +1193,7 @@ export class Session {
   private readonly backgroundWorkActivities = new Map<string, { stop: StopFollowing | null }>();
   /** ADR-0073: open progress subscriptions by id. */
   private readonly agentProgressSubscriptions = new Map<string, () => void>();
+  private readonly agentDetachedSubscriptions = new Map<string, () => void>();
 
   private viewedTimelineAgentIds = new Set<string>();
 
@@ -3142,6 +3143,7 @@ export class Session {
       () => this.dispatchAgentRewindMessage(msg, source),
       () => this.dispatchAgentRelationshipMessage(msg),
       () => this.dispatchAgentTimelineMessage(msg, source),
+      () => this.dispatchAgentDetachedMessage(msg),
       () => this.dispatchHubExecutionMessage(msg),
       () => this.dispatchCreationMessage(msg, source),
       () => this.dispatchMetadataMessage(msg),
@@ -3598,6 +3600,20 @@ export class Session {
     switch (msg.type) {
       case "agent.detach.request":
         return this.handleDetachAgentRequest(msg.agentId, msg.requestId);
+      default:
+        return undefined;
+    }
+  }
+
+  /** ADR-0073 §7. */
+  private dispatchAgentDetachedMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.detached.subscribe.request":
+        return this.handleAgentDetachedSubscribeRequest(msg);
+      case "agent.detached.unsubscribe.request":
+        return this.handleAgentDetachedUnsubscribeRequest(msg);
+      case "agent.detached.stop.request":
+        return this.handleAgentDetachedStopRequest(msg);
       default:
         return undefined;
     }
@@ -9762,6 +9778,94 @@ export class Session {
     });
   }
 
+  /** ADR-0073 §7: the agent's detached processes, sampled every 15 s while subscribed. */
+  private async handleAgentDetachedSubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.detached.subscribe.request" }>,
+  ): Promise<void> {
+    const { agentId, subscriptionId, requestId } = msg;
+    const fail = (error: string) =>
+      this.emit({
+        type: "agent.detached.subscribe.response",
+        payload: { requestId, subscriptionId, agentId, detached: null, error },
+      });
+    this.stopAgentDetached(subscriptionId);
+    if (this.agentDetachedSubscriptions.size >= MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION) {
+      fail("Too many open detached process views");
+      return;
+    }
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      let answered = false;
+      const release = this.agentManager.detached.subscribe(agentId, (detached) => {
+        if (!answered) return;
+        this.emit({
+          type: "agent.detached.changed",
+          payload: { subscriptionId, agentId, detached },
+        });
+      });
+      this.agentDetachedSubscriptions.set(subscriptionId, release);
+      const detached = await this.agentManager.detached.get(agentId);
+      if (this.agentDetachedSubscriptions.get(subscriptionId) !== release || this.isCleanedUp) {
+        release();
+        fail("Detached process subscription was closed");
+        return;
+      }
+      this.agentManager.detached.primed(agentId, detached);
+      this.emit({
+        type: "agent.detached.subscribe.response",
+        payload: { requestId, subscriptionId, agentId, detached, error: null },
+      });
+      answered = true;
+    } catch (error) {
+      this.stopAgentDetached(subscriptionId);
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async handleAgentDetachedUnsubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.detached.unsubscribe.request" }>,
+  ): Promise<void> {
+    this.stopAgentDetached(msg.subscriptionId);
+    this.emit({
+      type: "agent.detached.unsubscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId: msg.subscriptionId, error: null },
+    });
+  }
+
+  private async handleAgentDetachedStopRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.detached.stop.request" }>,
+  ): Promise<void> {
+    const { agentId, groupId, requestId } = msg;
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      const signalled = await this.agentManager.detached.stopGroup(agentId, groupId);
+      this.emit({
+        type: "agent.detached.stop.response",
+        payload: { requestId, agentId, groupId, signalled, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.detached.stop.response",
+        payload: {
+          requestId,
+          agentId,
+          groupId,
+          signalled: 0,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private stopAgentDetached(subscriptionId: string): void {
+    const release = this.agentDetachedSubscriptions.get(subscriptionId);
+    if (!release) return;
+    this.agentDetachedSubscriptions.delete(subscriptionId);
+    release();
+  }
+
   private stopAgentProgress(subscriptionId: string): void {
     const release = this.agentProgressSubscriptions.get(subscriptionId);
     if (!release) return;
@@ -10720,6 +10824,8 @@ export class Session {
       this.stopBackgroundWorkActivity(subscriptionId);
     for (const subscriptionId of this.agentProgressSubscriptions.keys())
       this.stopAgentProgress(subscriptionId);
+    for (const subscriptionId of this.agentDetachedSubscriptions.keys())
+      this.stopAgentDetached(subscriptionId);
     await this.delivery.close();
 
     if (this.unsubscribeAgentEvents) {

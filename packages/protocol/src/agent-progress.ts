@@ -105,6 +105,11 @@ export const AgentProgressCoderSchema = z.object({
   branch: z.string().nullable(),
   /** Commits made in that folder since it started, newest first (at most 5). */
   commits: z.array(AgentProgressCommitSchema),
+  /**
+   * Set when the coder was found as a detached process (ADR-0073 §7) rather than in the agent's
+   * own command: the `agent.detached` group it runs in.
+   */
+  detachedGroupId: z.string().optional(),
 });
 
 export type AgentProgressCoder = z.infer<typeof AgentProgressCoderSchema>;
@@ -161,6 +166,11 @@ export const AgentProgressSummarySchema = z.object({
   updatedAt: z.string().nullable(),
   /** Coders and waits the daemon inferred. */
   inferred: z.number().int().nonnegative().optional(),
+  /**
+   * ADR-0073 §7: groups of detached processes carrying the agent's id, recounted every 60 s.
+   * Carried here rather than as its own payload field to keep the outbound union serializable.
+   */
+  detached: z.number().int().nonnegative().optional(),
 });
 
 export type AgentProgressSummary = z.infer<typeof AgentProgressSummarySchema>;

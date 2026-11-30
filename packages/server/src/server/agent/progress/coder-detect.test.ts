@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { detectCoders } from "./coder-detect.js";
+import { coderCliOfProcess, detectCoders } from "./coder-detect.js";
 
 const context = { cwd: "/work/repo", home: "/Users/me" };
 
@@ -70,5 +70,24 @@ describe("detectCoders", () => {
   test("a variable redirect target is not resolved", () => {
     const [coder] = detectCoders({ ...context, command: 'claude -p x > "$LOG" &' });
     expect(coder.logPath).toBeNull();
+  });
+});
+
+describe("coderCliOfProcess", () => {
+  test("reads the CLI a live process runs, through its interpreter", () => {
+    expect(coderCliOfProcess("/opt/homebrew/bin/node /tmp/fake/claude -p apply the plan")).toBe(
+      "claude",
+    );
+    expect(
+      coderCliOfProcess("node /usr/lib/node_modules/@openai/codex/bin/codex.js exec fix"),
+    ).toBe("codex");
+    expect(coderCliOfProcess("/Users/me/.local/bin/claude --print --model x")).toBe("claude");
+    expect(coderCliOfProcess("opencode run hello")).toBe("opencode");
+  });
+
+  test("is null for interactive runs and other programs", () => {
+    expect(coderCliOfProcess("claude")).toBeNull();
+    expect(coderCliOfProcess("zsh runs/launch-apply.sh X")).toBeNull();
+    expect(coderCliOfProcess("sleep 120")).toBeNull();
   });
 });
