@@ -263,11 +263,31 @@ export class AgentDetachedService {
    * still the agent's are signalled, and to its process group when all of that group is in it.
    */
   async stopGroup(agentId: string, groupId: string): Promise<number> {
+    const scan = await this.freshScan();
+    const group = this.groupsOf(scan, agentId).find((found) => groupIdOf(found) === groupId);
+    if (!group) throw new Error("These processes are no longer running");
+    const signalled = this.signalGroup(scan, group);
+    this.afterStop(agentId, signalled);
+    return signalled;
+  }
+
+  /** ADR-0075 §3: every group of the agent, each as {@link stopGroup} stops one. */
+  async stopAll(agentId: string): Promise<number> {
+    const scan = await this.freshScan();
+    let signalled = 0;
+    for (const group of this.groupsOf(scan, agentId)) signalled += this.signalGroup(scan, group);
+    this.afterStop(agentId, signalled);
+    return signalled;
+  }
+
+  private async freshScan(): Promise<Scan> {
     if (!this.env.available) throw new Error(this.env.reason);
     const scan = await this.scan({ fresh: true });
     if (!scan) throw new Error("Process list not available");
-    const group = this.groupsOf(scan, agentId).find((found) => groupIdOf(found) === groupId);
-    if (!group) throw new Error("These processes are no longer running");
+    return scan;
+  }
+
+  private signalGroup(scan: Scan, group: DetachedProcessGroup): number {
     let signalled = 0;
     const members = new Set(group.pids);
     const pgid = group.pgid;
@@ -293,6 +313,10 @@ export class AgentDetachedService {
         // Already gone.
       }
     }
+    return signalled;
+  }
+
+  private afterStop(agentId: string, signalled: number): void {
     this.lastScan = null;
     this.logger.info({ agentId, signalled }, "agent_detached.stopped");
     setTimeout(() => {
@@ -300,7 +324,6 @@ export class AgentDetachedService {
       const watch = this.watches.get(agentId);
       if (watch) void this.refresh(agentId, watch);
     }, 500).unref?.();
-    return signalled;
   }
 
   forget(agentId: string): void {

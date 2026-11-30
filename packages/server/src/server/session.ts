@@ -3612,6 +3612,8 @@ export class Session {
         return this.handleAgentDetachedSubscribeRequest(msg);
       case "agent.detached.unsubscribe.request":
         return this.handleAgentDetachedUnsubscribeRequest(msg);
+      case "agent.detached.stop_all.request":
+        return this.handleAgentDetachedStopAllRequest(msg);
       case "agent.detached.stop.request":
         return this.handleAgentDetachedStopRequest(msg);
       default:
@@ -9852,6 +9854,31 @@ export class Session {
           requestId,
           agentId,
           groupId,
+          signalled: 0,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async handleAgentDetachedStopAllRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.detached.stop_all.request" }>,
+  ): Promise<void> {
+    const { agentId, requestId } = msg;
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      const signalled = await this.agentManager.detached.stopAll(agentId);
+      this.emit({
+        type: "agent.detached.stop_all.response",
+        payload: { requestId, agentId, signalled, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.detached.stop_all.response",
+        payload: {
+          requestId,
+          agentId,
           signalled: 0,
           error: error instanceof Error ? error.message : String(error),
         },

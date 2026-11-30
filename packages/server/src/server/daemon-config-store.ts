@@ -537,6 +537,7 @@ function mergeMutableConfigIntoPersistedConfig(params: {
     resumeOnStartup: mutable.resumeOnStartup,
     resumePrompt: mutable.resumePrompt,
     idleRuntimeCleanup: mutable.idleRuntimeCleanup !== false,
+    stopDetachedOnStop: mutable.stopDetachedOnStop !== false,
     ...persistedContinuityConfig(mutable),
   };
   return {

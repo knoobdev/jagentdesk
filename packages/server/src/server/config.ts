@@ -575,6 +575,7 @@ export function loadConfig(
     voiceLlmProviderExplicit: voiceLlm.providerExplicit,
     voiceLlmModel: voiceLlm.model,
     ...resolveRestartRecoveryConfig(persisted.agents),
+    ...resolveDetachedConfig(persisted.agents),
     agentProviderSettings: extractAgentProviderSettings(providerOverrides),
     idleRuntimeCleanup: persisted.agents?.idleRuntimeCleanup ?? true,
     agentFailover: persisted.agents?.failover,
@@ -583,6 +584,11 @@ export function loadConfig(
     providerOverrides,
     log: resolveLogConfigFromEnv(env, persisted),
   };
+}
+
+/** ADR-0075 §3: ask to stop an agent's detached processes when the user stops it. On by default. */
+function resolveDetachedConfig(agents: PersistedConfig["agents"]) {
+  return { stopDetachedOnStop: agents?.stopDetachedOnStop ?? true };
 }
 
 function resolveRestartRecoveryConfig(agents: PersistedConfig["agents"]) {

@@ -496,6 +496,11 @@ export const vi = {
           hint: "Giải phóng bộ nhớ sau một giờ không hoạt động.",
           info: "Dừng tiến trình agent và giữ lại cuộc hội thoại. Gửi tin nhắn để tiếp tục.\n\nCông việc đang chạy, thông báo đang chờ và kiểm tra an toàn của nhà cung cấp ngăn việc giải phóng.",
         },
+        stopDetachedOnStop: {
+          title: "Dừng các tiến trình tách rời của agent khi agent dừng",
+          hint: "Hỏi có dừng chúng không khi bạn dừng hoặc lưu trữ agent.",
+          info: "Các tiến trình agent khởi chạy bằng nohup hoặc disown vẫn chạy sau khi agent dừng. Khi bật, dừng hoặc lưu trữ agent sẽ hỏi có dừng luôn chúng không, mặc định là Dừng chúng. Khi tắt, chúng chạy tiếp cho tới khi bạn dừng chúng từ nhãn tiến trình tách rời.",
+        },
       },
       agentProfiles: {
         featureCountOne: "{{count}} feature",

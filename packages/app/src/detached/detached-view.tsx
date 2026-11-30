@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import type { AgentDetachedGroup } from "@jagentdesk/protocol/agent-detached";
 import { Button } from "@/components/ui/button";
+import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { formatTimeAgo } from "@/utils/time";
@@ -47,6 +48,7 @@ export function DetachedView({
       {detached.status === "available" && detached.groups.length === 0 ? (
         <Text style={styles.muted}>{t("detached.none")}</Text>
       ) : null}
+      {detached.groups.length > 0 ? <StopAllRow serverId={serverId} agentId={agentId} /> : null}
       {detached.groups.map((group) => (
         <GroupCard key={group.id} serverId={serverId} agentId={agentId} group={group} />
       ))}
@@ -55,6 +57,62 @@ export function DetachedView({
           {t("detached.sampled", { time: formatTimeAgo(new Date(detached.sampledAt)) })}
         </Text>
       ) : null}
+    </View>
+  );
+}
+
+/** ADR-0075 §3: one SIGTERM for every group the agent left running. */
+function StopAllRow({
+  serverId,
+  agentId,
+}: {
+  serverId: string;
+  agentId: string;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  const client = useHostRuntimeClient(serverId);
+  const supported = useHostFeature(serverId, "agentDetachedStopAll");
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const stopAll = useCallback(async () => {
+    if (!client) return;
+    const confirmed = await confirmDialog({
+      title: t("detached.stopAllTitle"),
+      message: t("detached.stopAllMessage"),
+      confirmLabel: t("detached.stopAll"),
+      cancelLabel: t("detached.cancel"),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setStopping(true);
+    setError(null);
+    try {
+      await client.stopAgentDetachedAll({ agentId });
+    } catch (stopError) {
+      setError(
+        t("detached.stopFailed", {
+          message: stopError instanceof Error ? stopError.message : String(stopError),
+        }),
+      );
+    } finally {
+      setStopping(false);
+    }
+  }, [agentId, client, t]);
+  const handleStopAll = useCallback(() => void stopAll(), [stopAll]);
+  if (!supported) return null;
+  return (
+    <View style={styles.stopAllRow}>
+      {error ? <Text style={styles.error}>{error}</Text> : <View style={styles.titleColumn} />}
+      <Button
+        variant="destructive"
+        size="sm"
+        loading={stopping}
+        disabled={stopping || !client}
+        onPress={handleStopAll}
+        testID="detached-stop-all"
+      >
+        {t("detached.stopAll")}
+      </Button>
     </View>
   );
 }
@@ -189,6 +247,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
   },
   header: { flexDirection: "row", alignItems: "flex-start", gap: theme.spacing[2] },
+  stopAllRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   titleColumn: { flex: 1, gap: 2 },
   label: { color: theme.colors.foreground, fontSize: theme.fontSize.sm, fontWeight: "600" },
   command: {

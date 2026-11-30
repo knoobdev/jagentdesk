@@ -5347,6 +5347,17 @@ export class DaemonClient {
     return payload.signalled;
   }
 
+  /** ADR-0075 §3: SIGTERM to every detached group of the agent. Resolves with the processes signalled. */
+  async stopAgentDetachedAll(input: { agentId: string; timeout?: number }): Promise<number> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.detached.stop_all.response">({
+        timeout: input.timeout,
+        message: { type: "agent.detached.stop_all.request", agentId: input.agentId },
+      });
+    if (payload.error) throw new Error(payload.error);
+    return payload.signalled;
+  }
+
   /**
    * ADR-0068: follows one background item's process tree and milestones. Every push is a whole
    * snapshot. The subscription does not survive a reconnect; subscribe again.

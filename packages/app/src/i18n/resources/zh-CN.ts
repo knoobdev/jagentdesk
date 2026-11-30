@@ -2847,6 +2847,11 @@ export const zhCN: TranslationResources = {
           hint: "空闲一小时后释放内存。",
           info: "停止 Agent 进程，但保留对话。发送消息即可继续。\n\n进行中的工作、待处理的通知和 Provider 安全检查会阻止清理。",
         },
+        stopDetachedOnStop: {
+          title: "代理停止时停止其分离的进程",
+          hint: "停止或归档代理时询问是否一并停止。",
+          info: "代理通过 nohup 或 disown 启动的进程会在代理停止后继续运行。开启后，停止或归档代理时会询问是否一并停止它们，默认为“停止它们”。关闭后，它们会一直运行，直到你在已分离进程标签中停止它们。",
+        },
       },
       workspaces: {
         unavailable: "连接到这个 Host 以管理 Workspace",

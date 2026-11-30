@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { AgentDetachedGroup } from "@jagentdesk/protocol/agent-detached";
 import { i18n } from "@/i18n/i18next";
-import { describeCoders, describeGroupUsage, formatBytes } from "./format";
+import { describeCoders, describeGroupUsage, detachedToOfferStop, formatBytes } from "./format";
 
 const GROUP: AgentDetachedGroup = {
   id: "4242",
@@ -47,5 +47,19 @@ describe("detached format", () => {
   it("formats memory", () => {
     expect(formatBytes(300 * 1024)).toBe("300 KB");
     expect(formatBytes(1.4 * 1024 * 1024 * 1024)).toBe("1.4 GB");
+  });
+});
+
+describe("detachedToOfferStop (ADR-0075 §3)", () => {
+  it("asks when the agent left processes, the host can stop them all and the setting is on", () => {
+    expect(detachedToOfferStop({ count: 2, supported: true, setting: undefined })).toBe(2);
+    expect(detachedToOfferStop({ count: 2, supported: true, setting: true })).toBe(2);
+  });
+
+  it("asks nothing with the setting off, an older host or nothing detached", () => {
+    expect(detachedToOfferStop({ count: 2, supported: true, setting: false })).toBe(0);
+    expect(detachedToOfferStop({ count: 2, supported: false, setting: true })).toBe(0);
+    expect(detachedToOfferStop({ count: 0, supported: true, setting: true })).toBe(0);
+    expect(detachedToOfferStop({ count: undefined, supported: true, setting: true })).toBe(0);
   });
 });

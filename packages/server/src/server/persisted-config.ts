@@ -404,6 +404,7 @@ export const PersistedConfigSchema = z
         resumePrompt: z.string().optional(),
         providers: z.preprocess(normalizeAgentProviders, ProviderOverridesSchema).optional(),
         idleRuntimeCleanup: z.boolean().optional(),
+        stopDetachedOnStop: z.boolean().optional(),
         metadataGeneration: AgentMetadataGenerationSchema.optional(),
         failover: FailoverConfigSchema.optional(),
         crossProviderChildren: CrossProviderChildrenConfigSchema.optional(),
