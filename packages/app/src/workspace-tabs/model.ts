@@ -46,6 +46,8 @@ export type WorkspaceTabTarget =
   | { kind: "pull_request" }
   /** Spec 40 §2: the focused agent's session ledger, in the inspector. */
   | { kind: "ledger" }
+  /** ADR-0073: the inspected agent's progress board, in the inspector. */
+  | { kind: "progress" }
   | WorkspaceFileTabTarget
   | WorkspaceWorkingDiffTabTarget
   | PluginWorkspaceTabTarget

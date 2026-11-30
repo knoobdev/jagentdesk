@@ -1,4 +1,6 @@
 import { SessionLedgerUpdateInputSchema } from "../session-ledger/ledger-schema.js";
+import { ReportProgressInputSchema } from "@jagentdesk/protocol/agent-progress";
+import { addModelVisibleStructuredContent } from "./jagentdesk-tool-serialization.js";
 import { parseProviderModel } from "../failover/child-provider-policy.js";
 import { builtinServerRegistry } from "../../plugins/builtin/loaded.js";
 import type {
@@ -1172,7 +1174,15 @@ function createToolCatalog(
       if (!tool) {
         throw new JAgentDeskToolInputError(`JAgentDesk tool not found: ${name}`);
       }
-      return tool.handler(await parseToolInput(tool, input), context);
+      const result = await tool.handler(await parseToolInput(tool, input), context);
+      // ADR-0073 §2: the reminder rides on a result the agent receives anyway; no turn starts.
+      const nudge =
+        callerAgentId && name !== "report_progress" && !result.isError
+          ? agentManager.takeProgressNudge(callerAgentId)
+          : null;
+      if (!nudge) return result;
+      const visible = addModelVisibleStructuredContent(result);
+      return { ...visible, content: [...visible.content, { type: "text", text: nudge }] };
     },
   });
 
@@ -2217,6 +2227,42 @@ function createToolCatalog(
             goalChanged: result.goalChanged,
             nextStepChanged: result.nextStepChanged,
             openItems,
+          }),
+        };
+      },
+    );
+  }
+
+  if (callerAgentId) {
+    registerTool(
+      "report_progress",
+      {
+        title: "Report progress",
+        description:
+          "Show the user where multi-part work stands, as a board of parts. Each call replaces the " +
+          "whole board (earlier boards stay in its history), so send every part. status is one of " +
+          "todo, doing, waiting, done, blocked, failed; use done for what is finished, doing for what " +
+          "runs now, waitingOn for what you wait for, and progress {current, total} for counted " +
+          "steps. next lists the steps after this. Call it when you start multi-part work, whenever " +
+          "a part changes status or a phase ends, and before you wait for a long time.",
+        inputSchema: ReportProgressInputSchema.shape,
+        outputSchema: {
+          revision: z.number(),
+          done: z.number(),
+          total: z.number(),
+        },
+      },
+      async (input) => {
+        const board = await agentManager.progress.report(
+          callerAgentId,
+          ReportProgressInputSchema.parse(input),
+        );
+        return {
+          content: [],
+          structuredContent: ensureValidJson({
+            revision: board.revision,
+            done: board.items.filter((item) => item.status === "done").length,
+            total: board.items.length,
           }),
         };
       },

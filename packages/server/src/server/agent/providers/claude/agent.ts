@@ -556,6 +556,23 @@ export const refuseSystemBrowserBashHook: HookCallback = async (input) => {
   };
 };
 
+/**
+ * ADR-0073 §2: a due progress reminder joins the result of the next tool Claude runs, as extra
+ * context for that result. It changes nothing about the tool or the turn.
+ */
+export function progressNudgeHooks(
+  takeNudge: (() => string | null) | undefined,
+): Array<{ hooks: HookCallback[] }> {
+  if (!takeNudge) return [];
+  const hook: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PostToolUse") return {};
+    const nudge = takeNudge();
+    if (!nudge) return {};
+    return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: nudge } };
+  };
+  return [{ hooks: [hook] }];
+}
+
 type ClaudeMcpServersDelivery = NonNullable<ClaudeOptions["mcpServersDelivery"]>;
 
 interface ClaudeAgentSessionOptions {
@@ -580,6 +597,8 @@ interface ClaudeAgentSessionOptions {
   spawnEnvOverlay?: () => Promise<Record<string, string> | null>;
   /** Spec 42 §3: PreCompact instruction and PostCompact summary. */
   compactionHooks?: AgentCompactionHooks;
+  /** ADR-0073 §2: the progress reminder, added to the next tool result. */
+  progressNudge?: () => string | null;
 }
 
 type ClaudeThinkingEffort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -1811,6 +1830,7 @@ export class ClaudeAgentClient implements AgentClient {
       launchEnv: launchContext?.env,
       wrap: launchContext?.wrap,
       compactionHooks: launchContext?.compactionHooks,
+      progressNudge: launchContext?.progressNudge,
       inAppBrowser: launchContext?.inAppBrowser,
       hideProviderConnectors: launchContext?.hideProviderConnectors,
       persistSession: options?.persistSession,
@@ -1847,6 +1867,7 @@ export class ClaudeAgentClient implements AgentClient {
       launchEnv: launchContext?.env,
       wrap: launchContext?.wrap,
       compactionHooks: launchContext?.compactionHooks,
+      progressNudge: launchContext?.progressNudge,
       inAppBrowser: launchContext?.inAppBrowser,
       hideProviderConnectors: launchContext?.hideProviderConnectors,
       logger: this.logger,
@@ -2624,6 +2645,7 @@ class ClaudeAgentSession implements AgentSession {
 
   private readonly agentId?: string;
   private readonly compactionHooks?: AgentCompactionHooks;
+  private readonly progressNudge?: () => string | null;
 
   private readonly inAppBrowser: boolean;
   private readonly hideProviderConnectors: readonly string[];
@@ -2856,6 +2878,7 @@ class ClaudeAgentSession implements AgentSession {
     this.rewindSdk = options.rewindSdk ?? realClaudeRewindSdk;
     this.spawnEnvOverlay = options.spawnEnvOverlay;
     this.compactionHooks = options.compactionHooks;
+    this.progressNudge = options.progressNudge;
     this.contextUsage = new ClaudeContextUsageState(
       getClaudeContextWindowMaxTokens(this.config.model),
     );
@@ -6094,8 +6117,10 @@ class ClaudeAgentSession implements AgentSession {
    * they can never alter tool execution or turn control.
    */
   private buildSessionHooks(): NonNullable<ClaudeOptions["hooks"]> {
+    const effort = this.buildSubagentEffortHooks();
     const hooks = {
-      ...this.buildSubagentEffortHooks(),
+      ...effort,
+      PostToolUse: [...(effort.PostToolUse ?? []), ...progressNudgeHooks(this.progressNudge)],
       Stop: [{ hooks: [this.observeStopHook] }],
     };
     if (!this.inAppBrowser) return hooks;

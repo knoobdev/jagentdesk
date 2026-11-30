@@ -1,4 +1,5 @@
 import { LedgerPane } from "@/continuity/ledger-pane";
+import { ProgressPane } from "@/progress/progress-pane";
 import { useHostFeature } from "@/runtime/host-features";
 import { Portal } from "@gorhom/portal";
 import { useBuiltinInspectorTabs } from "@/plugins/builtin/surfaces";
@@ -449,13 +450,53 @@ function resolveVisibleExplorerTab(input: {
   requestedTab: ExplorerTab;
   showPrTab: boolean;
   ledgerSupported: boolean;
+  progressSupported: boolean;
   isGit: boolean;
 }): ExplorerTab {
   if (input.requestedTab === "pr" && !input.showPrTab) return "changes";
-  if (input.requestedTab === "ledger" && !input.ledgerSupported) {
+  if (
+    (input.requestedTab === "ledger" && !input.ledgerSupported) ||
+    (input.requestedTab === "progress" && !input.progressSupported)
+  ) {
     return input.isGit ? "changes" : "files";
   }
   return input.requestedTab;
+}
+
+/** ADR-0073: the Progress tab, on hosts that keep progress boards. */
+function ProgressExplorerTabButton({
+  supported,
+  active,
+  onTabPress,
+}: {
+  supported: boolean;
+  active: boolean;
+  onTabPress: (tab: ExplorerTab) => void;
+}) {
+  const { t } = useTranslation();
+  if (!supported) return null;
+  return (
+    <ExplorerTabButton
+      tab="progress"
+      active={active}
+      label={t("progress.title")}
+      onTabPress={onTabPress}
+      testID="explorer-tab-progress"
+    />
+  );
+}
+
+function ProgressTabContent({
+  visible,
+  serverId,
+  workspaceId,
+}: {
+  visible: boolean;
+  serverId: string;
+  workspaceId?: string | null;
+}) {
+  if (!visible) return null;
+  return <ProgressPane serverId={serverId} workspaceId={workspaceId} />;
 }
 
 interface SidebarContentProps {
@@ -499,10 +540,12 @@ function ExplorerSidebarContent({
   const requestedTab: ExplorerTab =
     !isGit && (activeTab === "changes" || activeTab === "pr") ? "files" : activeTab;
   const ledgerSupported = useHostFeature(serverId, "crossProviderContinuity");
+  const progressSupported = useHostFeature(serverId, "agentProgress");
   const resolvedTab = resolveVisibleExplorerTab({
     requestedTab,
     showPrTab,
     ledgerSupported,
+    progressSupported,
     isGit,
   });
   const prTabLabel = formatPrTabLabel(prPane.prNumber);
@@ -555,6 +598,11 @@ function ExplorerSidebarContent({
               testID="explorer-tab-ledger"
             />
           )}
+          <ProgressExplorerTabButton
+            supported={progressSupported}
+            active={coreTab === "progress"}
+            onTabPress={handleCoreTabPress}
+          />
           {isGit && showPrTab && (
             <ExplorerTabButton
               tab="pr"
@@ -620,6 +668,11 @@ function ExplorerSidebarContent({
           />
         )}
         {coreTab === "ledger" && <LedgerPane serverId={serverId} workspaceId={workspaceId} />}
+        <ProgressTabContent
+          visible={coreTab === "progress"}
+          serverId={serverId}
+          workspaceId={workspaceId}
+        />
         {coreTab === "pr" && (
           <PrTabContent
             serverId={serverId}

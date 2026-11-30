@@ -11,6 +11,8 @@ import type {
 export const PROVIDER_TAB_ID = "provider";
 /** ADR-0068: the process tree and milestones, beside the output tabs. */
 export const ACTIVITY_TAB_ID = "activity";
+/** ADR-0073: what a waiting task waits for, beside the agent's progress board. */
+export const PROGRESS_TAB_ID = "progress";
 
 export interface LastRead {
   at: string;
@@ -21,6 +23,7 @@ export interface LastRead {
 export type OutputTab =
   | { id: typeof PROVIDER_TAB_ID; kind: "provider"; available: boolean }
   | { id: typeof ACTIVITY_TAB_ID; kind: "activity" }
+  | { id: typeof PROGRESS_TAB_ID; kind: "progress" }
   | {
       id: string;
       kind: "redirect";
@@ -49,8 +52,8 @@ export interface BackgroundWorkSources {
 }
 
 export function backgroundWorkSources(
-  detail: Pick<JAgentDeskAgentBackgroundWorkDetail, "outputAvailable" | "sources">,
-  options: { activity?: boolean } = {},
+  detail: Pick<JAgentDeskAgentBackgroundWorkDetail, "outputAvailable" | "sources" | "command">,
+  options: { activity?: boolean; progress?: boolean } = {},
 ): BackgroundWorkSources {
   const sources = detail.sources ?? [];
   const provider = sources.find((source) => source.kind === "provider");
@@ -73,16 +76,16 @@ export function backgroundWorkSources(
   }
   const outputTabs = tabs.slice();
   if (options.activity) tabs.push({ id: ACTIVITY_TAB_ID, kind: "activity" });
+  // A wait loop prints little; what it waits for is the useful first view.
+  const waits = options.progress === true && isWaitLoop(detail, scriptSource?.script?.content);
+  if (waits) tabs.push({ id: PROGRESS_TAB_ID, kind: "progress" });
   const withData = [provider, ...redirects].filter(
     (source): source is JAgentDeskAgentBackgroundWorkSource =>
       source !== undefined && (source.size ?? 0) > 0 && tabs.some((tab) => tab.id === source.id),
   );
   const newest = newestSource(withData);
   // An old daemon reports no sizes: its single provider tab is the default.
-  const defaultTabId =
-    newest?.id ??
-    outputTabs.find((tab) => tab.kind !== "activity" && tab.available)?.id ??
-    outputTabs[0].id;
+  const defaultTabId = waits ? PROGRESS_TAB_ID : newestTabId(newest, outputTabs);
   return {
     tabs,
     defaultTabId,
@@ -140,4 +143,26 @@ export function scriptLanguage(label: string, content: string): string | null {
   const program = shebang[1].split("/").pop() ?? "";
   const interpreter = program === "env" ? (shebang[2] ?? "") : program;
   return SHEBANG_LANGUAGES[interpreter] ?? null;
+}
+
+/** The source with the newest data, else the first available output; an old daemon's provider. */
+function newestTabId(
+  newest: JAgentDeskAgentBackgroundWorkSource | null,
+  outputTabs: readonly OutputTab[],
+): string {
+  return (
+    newest?.id ??
+    outputTabs.find((tab) => "available" in tab && tab.available)?.id ??
+    outputTabs[0].id
+  );
+}
+
+const WAIT_LOOP = /\b(?:while|until)\b[\s\S]*?\bdo\b[\s\S]*?\bsleep\s+\d/;
+
+/** The command or its script loops with `sleep` until something happens (ADR-0073 §3). */
+export function isWaitLoop(
+  detail: Pick<JAgentDeskAgentBackgroundWorkDetail, "command">,
+  script: string | undefined,
+): boolean {
+  return WAIT_LOOP.test(detail.command ?? "") || WAIT_LOOP.test(script ?? "");
 }

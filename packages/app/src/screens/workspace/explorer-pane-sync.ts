@@ -10,8 +10,9 @@ type LayoutStoreState = ReturnType<typeof useWorkspaceLayoutStore.getState>;
 export function resolveExplorerPanelKind(
   tab: string,
   isGit: boolean,
-): "files" | "changes_tree" | "pull_request" | "ledger" {
+): "files" | "changes_tree" | "pull_request" | "ledger" | "progress" {
   if (tab === "ledger") return "ledger";
+  if (tab === "progress") return "progress";
   if (!isGit || tab === "files") return "files";
   return tab === "pr" ? "pull_request" : "changes_tree";
 }

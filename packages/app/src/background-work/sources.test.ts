@@ -125,4 +125,38 @@ describe("background work sources", () => {
   ])("highlights %s as %s", (label, content, language) => {
     expect(scriptLanguage(label, content)).toBe(language);
   });
+  test("a running wait loop gets a Progress tab, shown first (ADR-0073)", () => {
+    const loop = backgroundWorkSources(
+      { outputAvailable: true, command: "while ! [ -f done ]; do sleep 120; done" },
+      { activity: true, progress: true },
+    );
+    expect(loop.tabs.map((tab) => tab.id)).toEqual(["provider", "activity", "progress"]);
+    expect(loop.defaultTabId).toBe("progress");
+    const script = backgroundWorkSources(
+      {
+        outputAvailable: true,
+        command: "zsh /tmp/wait-apply.sh",
+        sources: [
+          { ...provider, available: true },
+          {
+            id: "script",
+            kind: "script",
+            label: "wait-apply.sh",
+            script: {
+              content: "until grep -q done /tmp/a.log\ndo\n  sleep 60\ndone\n",
+              truncated: false,
+              lineCount: 4,
+            },
+          },
+        ],
+      },
+      { progress: true },
+    );
+    expect(script.defaultTabId).toBe("progress");
+    const build = backgroundWorkSources(
+      { outputAvailable: true, command: "npm run build" },
+      { progress: true },
+    );
+    expect(build.tabs.map((tab) => tab.id)).toEqual(["provider"]);
+  });
 });

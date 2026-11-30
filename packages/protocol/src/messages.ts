@@ -101,6 +101,11 @@ import {
   BrowserTabsViewResponseSchemas,
 } from "./browser-automation/agent-tabs.js";
 import { HostStatsRequestSchemas, HostStatsResponseSchemas } from "./host-stats.js";
+import {
+  AgentProgressRequestSchemas,
+  AgentProgressResponseSchemas,
+  AgentProgressSummarySchema,
+} from "./agent-progress.js";
 import { WorktreesRequestSchemas, WorktreesResponseSchemas } from "./worktrees.js";
 import {
   UsageHistoryGetRequestSchema,
@@ -1259,6 +1264,8 @@ export const AgentSnapshotPayloadSchema = z.object({
   lastUserMessageAt: z.string().nullable(),
   status: AgentStatusSchema,
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
+  // ADR-0073: the progress board's done/total for the tracker pill. Absent from older daemons.
+  progress: AgentProgressSummarySchema.optional(),
   activeTurn: AgentActiveTurnPayloadSchema.nullable().optional(),
   capabilities: AgentCapabilityFlagsSchema,
   currentModeId: z.string().nullable(),
@@ -1294,6 +1301,8 @@ export const AgentListItemPayloadSchema = z.object({
   effectiveThinkingOptionId: z.string().nullable().optional(),
   status: AgentStatusSchema,
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
+  // ADR-0073: the progress board's done/total for the tracker pill. Absent from older daemons.
+  progress: AgentProgressSummarySchema.optional(),
   cwd: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -4956,6 +4965,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...NotificationFeedRequestSchemas,
   ...BrowserTabsViewRequestSchemas,
   ...HostStatsRequestSchemas,
+  ...AgentProgressRequestSchemas,
   ...WorktreesRequestSchemas,
   UsageHistoryGetRequestSchema,
   UsageHistoryResetRequestSchema,
@@ -5465,6 +5475,9 @@ export const ServerInfoStatusPayloadSchema = z
         browserTabsView: z.boolean().optional(),
         // COMPAT(hostStats): added in v0.12.4, remove gate after 2027-06-01.
         hostStats: z.boolean().optional(),
+        // COMPAT(agentProgress): added in v0.12.6, remove gate after 2027-06-01.
+        // agent.progress.* and the agent payload's `progress` summary (ADR-0073).
+        agentProgress: z.boolean().optional(),
         // COMPAT(worktreeManagement): added in v0.12.4, remove gate after 2027-06-01.
         worktreeManagement: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.9.59, remove after 2027-05-24.
@@ -9938,6 +9951,7 @@ const SessionOutboundCoreOptions = [
   ...NotificationFeedResponseSchemas,
   ...BrowserTabsViewResponseSchemas,
   ...HostStatsResponseSchemas,
+  ...AgentProgressResponseSchemas,
   ...WorktreesResponseSchemas,
   UsageHistoryGetResponseSchema,
   UsageHistoryResetResponseSchema,

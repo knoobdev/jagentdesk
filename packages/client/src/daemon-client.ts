@@ -221,6 +221,7 @@ import type {
   NotificationFeedMarkReadPayload,
 } from "@jagentdesk/protocol/notification-feed";
 import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
+import type { AgentProgress } from "@jagentdesk/protocol/agent-progress";
 import type {
   WorktreesCleanupIdlePayload,
   WorktreesListPayload,
@@ -5194,6 +5195,68 @@ export class DaemonClient {
           message: { type: "agent.background_work.output.unsubscribe.request", subscriptionId },
         },
       ).catch(() => undefined);
+    };
+  }
+
+  /** ADR-0073: the agent's progress board and what the daemon infers, sampled once. */
+  async getAgentProgress(agentId: string, options?: { timeout?: number }): Promise<AgentProgress> {
+    // COMPAT(agentProgress): added in v0.12.6, remove gate after 2027-06-01.
+    if (this.lastServerInfoMessage?.features?.agentProgress !== true) {
+      throw new Error("Update the host to see the agent's progress.");
+    }
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.progress.get.response">({
+        timeout: options?.timeout,
+        message: { type: "agent.progress.get.request", agentId },
+      });
+    if (payload.error || !payload.progress) throw new Error(payload.error ?? "No progress");
+    return payload.progress;
+  }
+
+  /**
+   * ADR-0073: follows the agent's progress. The daemon samples coders every 15 s only while a
+   * subscription is open and pushes the whole progress when anything changed. The first value
+   * comes with the response. The subscription does not survive a reconnect; subscribe again.
+   */
+  async subscribeAgentProgress(input: {
+    agentId: string;
+    onProgress: (progress: AgentProgress) => void;
+    timeout?: number;
+  }): Promise<() => void> {
+    // COMPAT(agentProgress): added in v0.12.6, remove gate after 2027-06-01.
+    if (this.lastServerInfoMessage?.features?.agentProgress !== true) {
+      throw new Error("Update the host to see the agent's progress.");
+    }
+    const subscriptionId = this.createRequestId();
+    const release = this.on("agent.progress.changed", (message) => {
+      if (message.payload.subscriptionId === subscriptionId)
+        input.onProgress(message.payload.progress);
+    });
+    try {
+      const payload =
+        await this.sendNamespacedCorrelatedSessionRequest<"agent.progress.subscribe.response">({
+          timeout: input.timeout,
+          message: {
+            type: "agent.progress.subscribe.request",
+            agentId: input.agentId,
+            subscriptionId,
+          },
+        });
+      if (payload.error || !payload.progress) throw new Error(payload.error ?? "No progress");
+      input.onProgress(payload.progress);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+      if (this.connectionState.status !== "connected") return;
+      void this.sendNamespacedCorrelatedSessionRequest<"agent.progress.unsubscribe.response">({
+        message: { type: "agent.progress.unsubscribe.request", subscriptionId },
+      }).catch(() => undefined);
     };
   }
 

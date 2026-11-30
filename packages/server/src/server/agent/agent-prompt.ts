@@ -940,7 +940,7 @@ export function setupFinishNotification(
     }
     const title = record?.title ?? childAgentId;
     const lastAssistantMessage = await agentManager.getLastAssistantMessage(childAgentId);
-    const body = formatFinishNotificationBody({
+    const report = formatFinishNotificationBody({
       childAgentId,
       title,
       reason,
@@ -948,6 +948,9 @@ export function setupFinishNotification(
       permissionRequest,
       pendingWork,
     });
+    // ADR-0073 §2: a due progress reminder rides on this notice; it starts no turn of its own.
+    const nudge = agentManager.takeProgressNudge(callerAgentId);
+    const body = nudge ? `${report}\n\n${nudge}` : report;
 
     // The report and its completion share the recipient's ordered queue.
     const receipt = enqueueAgentMessage(
@@ -1143,7 +1146,7 @@ export function setupFinishNotification(
         return;
       }
 
-      if (event.type === "timeline_replacement" || event.type === "agent_removed") {
+      if (event.type !== "agent_stream" && event.type !== "provider_subagent") {
         return;
       }
 

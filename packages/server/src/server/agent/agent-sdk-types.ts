@@ -728,6 +728,11 @@ export interface AgentCompactionHooks {
 export interface AgentLaunchContext {
   /** Spec 42 §3 compaction hooks; runtime-only. */
   compactionHooks?: AgentCompactionHooks;
+  /**
+   * ADR-0073 §2: the progress reminder due for this agent, taken once. Providers with tool-result
+   * hooks add it to the next tool result the agent receives; it never starts a turn.
+   */
+  progressNudge?: () => string | null;
   /** Launch-only instructions contributed by plugins. */
   appendSystemPrompt?: string[];
   /** Launch-only plugin MCP servers and their owners; never persisted. */

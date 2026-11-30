@@ -2955,6 +2955,8 @@ export class VoiceAssistantWebSocketServer {
         backgroundWorkSources: true,
         // COMPAT(backgroundWorkActivity): added in v0.12.4, remove gate after 2027-05-29.
         backgroundWorkActivity: true,
+        // COMPAT(agentProgress): added in v0.12.6, remove gate after 2027-06-01.
+        agentProgress: true,
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain advertisement.
         projectedSubagentTimeline: true,
         wholeTurnTimeline: true,
