@@ -106,13 +106,18 @@ export const connection = new AgentSideConnection((agent) => {
     async initialize() {
       return {
         protocolVersion: 1,
-        agentCapabilities: { mcpCapabilities: { http: true, sse: false } },
+        // loadSession: an agent created before a daemon restart is resumed into the same session.
+        agentCapabilities: { loadSession: true, mcpCapabilities: { http: true, sse: false } },
       };
     },
     async newSession({ mcpServers }) {
       const sessionId = `session-${sessions.size + 1}`;
       sessions.set(sessionId, { mcpServers, mcp: null });
       return { sessionId };
+    },
+    async loadSession({ sessionId, mcpServers }) {
+      sessions.set(sessionId, { mcpServers, mcp: null });
+      return {};
     },
     async authenticate() {
       return {};

@@ -275,6 +275,11 @@ describe.skipIf(!RELAY)("Remote devices co-control, composer agent, Disconnect (
       initialPrompt: `${context}\n\nopen Chrome`,
     });
     await until(() => sim.screen.status === "Opened Chrome", 60_000, "Chrome opened on the sim");
+    // The device page and the owner's dialog name the agent by its title.
+    expect((await listed(key))?.inUseBy).toMatchObject({
+      kind: "agent",
+      agentTitle: "Studio PC agent",
+    });
     const timeline = await until(
       async () => {
         const page = await client.fetchAgentTimeline(created.id, { limit: 200 });
