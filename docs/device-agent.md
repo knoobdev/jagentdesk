@@ -94,7 +94,11 @@ from the OS only; `internal/video` tries them in this order and the stream falls
 - `JAGENTDESK_DEVICE_VIDEO=off` keeps a machine on JPEG. `JAGENTDESK_DEVICE_LOG_LEVEL=debug` logs every daemon
   request the agent receives and answers (type, requestId, ms) and relay writes slower than 500 ms; the daemon logs
   the same requestId (`remote_device_request_sent`, `remote_device_request_timeout`), so a missing answer shows which
-  side held it.
+  side held it. At that level the agent also logs every goroutine's stack once nothing has arrived from the host for
+  20 s (the host pings every 15 s): a reader waiting on a lock instead of the network is a hung stream, not the link.
+- **Nothing in a stream may hold `ls.mu` across code that can panic.** The connection's read loop takes it for every
+  ack and feedback; a stream that died holding it stopped all input until the 45 s heartbeat (the v0.12.7 input
+  stall: a picture-size rung past the ladder in `Rate.Edge`). Stream goroutines recover and end only their stream.
 
 ## Testing
 

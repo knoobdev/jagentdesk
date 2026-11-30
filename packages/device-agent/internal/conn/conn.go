@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -442,6 +443,7 @@ func (c *Client) serve(ctx context.Context, ch *relay.Channel, w wire.Welcome) e
 		defer t.Stop()
 		var lastScreen *wire.Screen
 		screenCheck := time.Now()
+		dumped := false
 		for {
 			select {
 			case <-sctx.Done():
@@ -449,6 +451,16 @@ func (c *Client) serve(ctx context.Context, ch *relay.Channel, w wire.Welcome) e
 			case <-t.C:
 			}
 			now := time.Now().UnixMilli()
+			// Debug: the daemon pings every 15 s, so 20 s of silence is a stall; the stacks show
+			// whether the reader waits on the network or on a lock.
+			if silent := now - lastRecv.Load(); silent >= 20_000 && !dumped && c.logger().Enabled(sctx, slog.LevelDebug) {
+				dumped = true
+				buf := make([]byte, 1<<20)
+				buf = buf[:runtime.Stack(buf, true)]
+				c.logger().Debug("nothing received from the host for 20 s", "goroutines", string(buf))
+			} else if silent < 20_000 {
+				dumped = false
+			}
 			if now-lastRecv.Load() >= wire.HeartbeatTimeoutMs {
 				close(dead)
 				_ = ch.Close(wire.CloseHeartbeatTimeout, "heartbeat timeout")
