@@ -3,12 +3,15 @@ import type { RemoteDevicesApi } from "./api";
 import { errorMessage } from "./api";
 import type { RemoteDeviceLiveFrame } from "./types";
 
-// Live view frames (spec 45.2, ADR-0072 §5): JPEG ≤ 4 fps, only while something shows them. The
-// daemon keeps one stream per (session, device), so the device page and the grid share it here:
-// the stream runs at the highest rate any viewer asked for and stops with the last viewer.
+// Live view frames (spec 45.2, ADR-0074 §2): JPEG, only while something shows them; the device
+// adapts quality, size and rate to the link. The daemon keeps one stream per (session, device), so
+// the device page and the grid share it here: the stream runs at the highest rate any viewer asked
+// for and stops with the last viewer.
 
-/** Device page Screen tab. */
-export const SCREEN_FPS = 4;
+/** Device page Screen tab (ADR-0074 §2). */
+export const SCREEN_FPS = 15;
+/** Hosts up to v0.12.6 refuse a live.start above this. */
+export const LEGACY_MAX_FPS = 4;
 /** Grid thumbnails: one frame every 2 s (spec 45.2). */
 export const GRID_FPS = 0.5;
 
@@ -84,13 +87,20 @@ function desiredFps(stream: Stream): number {
   return fps;
 }
 
+/** The rate to ask a host for: older hosts take at most 4 fps. */
+export function hostFps(fps: number, supportsLive15: boolean): number {
+  return supportsLive15 ? fps : Math.min(fps, LEGACY_MAX_FPS);
+}
+
 function start(api: RemoteDevicesApi, key: string, stream: Stream): void {
   const fps = desiredFps(stream);
   if (fps === stream.fps) return;
   stream.fps = fps;
   stream.aliveAtMs = Date.now();
+  // COMPAT(remoteDevicesLive15): added in v0.12.7, remove the gate after 2027-06-01.
+  const live15 = api.client.getLastServerInfoMessage()?.features?.remoteDevicesLive15 === true;
   void api
-    .call("remote_devices.live.start.request", { key, maxFps: fps })
+    .call("remote_devices.live.start.request", { key, maxFps: hostFps(fps, live15) })
     .then(() => undefined)
     .catch((error: unknown) => {
       stream.fps = 0;
@@ -156,6 +166,37 @@ export function useLiveFrames(
     );
   }, [active, api, key]);
   return state;
+}
+
+/** Frames that arrived within `windowMs` before `now`; drops older ones from `arrivals` in place. */
+export function countRecent(arrivals: number[], now: number, windowMs = 1_000): number {
+  while (arrivals.length > 0 && now - arrivals[0]! > windowMs) arrivals.shift();
+  return arrivals.length;
+}
+
+export interface LiveRateView {
+  /** Frames the viewer received in the last second. */
+  fps: number;
+  /** Device ↔ host round trip the device measured, when it reports one. */
+  rttMs: number | null;
+}
+
+/** Received frame rate (updated every second, so it falls to 0 when frames stop) and latency. */
+export function useLiveRate(frame: RemoteDeviceLiveFrame | null): LiveRateView {
+  const arrivals = useRef<number[]>([]);
+  const [fps, setFps] = useState(0);
+  const seq = frame ? `${frame.streamId}:${frame.seq}` : null;
+  useEffect(() => {
+    if (!seq) return;
+    arrivals.current.push(Date.now());
+    setFps(countRecent(arrivals.current, Date.now()));
+  }, [seq]);
+  useEffect(() => {
+    const timer = setInterval(() => setFps(countRecent(arrivals.current, Date.now())), 1_000);
+    return () => clearInterval(timer);
+  }, []);
+  const rtt = frame?.stats?.rttMs;
+  return { fps, rttMs: typeof rtt === "number" ? rtt : null };
 }
 
 export function frameUri(frame: RemoteDeviceLiveFrame): string {

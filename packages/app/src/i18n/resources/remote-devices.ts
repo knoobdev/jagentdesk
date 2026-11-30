@@ -109,6 +109,7 @@ export const remoteDevicesStrings = {
     },
     inputFailed: "The device did not take that input: {{error}}",
     fps: "{{fps}} fps",
+    liveRate: "{{fps}} fps · {{ms}} ms",
   },
   files: {
     roots: "Folders",
