@@ -1,6 +1,11 @@
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { renderAgentBrowserShim, SHIM_ENDPOINT_FILE, SHIM_MARKER_FILE } from "./shim-script.js";
+import { renderPosixAgentBrowserShim } from "./posix-shim.js";
+import {
+  renderWindowsAgentBrowserShim,
+  SHIM_ENDPOINT_FILE,
+  SHIM_MARKER_FILE,
+} from "./shim-script.js";
 
 export const AGENT_SHIM_DIR_NAME = "agent-bin";
 export const BROWSER_SHIM_FILE = "jagentdesk-browser.js";
@@ -38,6 +43,10 @@ async function writeAtomic(file: string, content: string, mode: number): Promise
  * Writes the shims (spec 04 §27b item 3b). `open` is the macOS command, `xdg-open` the Linux one;
  * Windows gets `explorer.cmd`, because `start` and `Start-Process` are shell built-ins no PATH
  * entry can replace. The shims carry no secret; the endpoint file does and is owner-only.
+ *
+ * ADR-0075 §1: on macOS and Linux the shims are /bin/sh programs. The daemon's Node is written in
+ * only when it is a plain Node: under Electron it is the binary inside the app bundle, and running
+ * that after the user replaced the app started the new build.
  */
 export async function installAgentBrowserShims(input: {
   dir: string;
@@ -46,10 +55,8 @@ export async function installAgentBrowserShims(input: {
   platform?: NodeJS.Platform;
 }): Promise<void> {
   const platform = input.platform ?? process.platform;
-  const source = renderAgentBrowserShim({
-    nodePath: input.nodePath ?? process.execPath,
-    electron: input.electron ?? Boolean(process.versions.electron),
-  });
+  const nodePath = input.nodePath ?? process.execPath;
+  const electron = input.electron ?? Boolean(process.versions.electron);
   await mkdir(input.dir, { recursive: true, mode: 0o700 });
   await writeAtomic(
     path.join(input.dir, SHIM_MARKER_FILE),
@@ -61,21 +68,22 @@ export async function installAgentBrowserShims(input: {
     `${JSON.stringify({ type: "commonjs" })}\n`,
     0o644,
   );
-  await writeAtomic(path.join(input.dir, BROWSER_SHIM_FILE), source, 0o755);
   if (platform === "win32") {
+    const source = renderWindowsAgentBrowserShim({ nodePath, electron });
+    await writeAtomic(path.join(input.dir, BROWSER_SHIM_FILE), source, 0o755);
     await writeAtomic(path.join(input.dir, "explorer.js"), source, 0o755);
-    const node = input.nodePath ?? process.execPath;
-    const electron =
-      (input.electron ?? Boolean(process.versions.electron))
-        ? "set ELECTRON_RUN_AS_NODE=1\r\nset JAGENTDESK_SHIM_ELECTRON=1\r\n"
-        : "";
+    const electronEnv = electron
+      ? "set ELECTRON_RUN_AS_NODE=1\r\nset JAGENTDESK_SHIM_ELECTRON=1\r\n"
+      : "";
     await writeAtomic(
       path.join(input.dir, "explorer.cmd"),
-      `@echo off\r\nsetlocal\r\n${electron}"${node}" "%~dp0explorer.js" %*\r\n`,
+      `@echo off\r\nsetlocal\r\n${electronEnv}"${nodePath}" "%~dp0explorer.js" %*\r\n`,
       0o755,
     );
     return;
   }
+  const source = renderPosixAgentBrowserShim({ nodePath: electron ? null : nodePath });
+  await writeAtomic(path.join(input.dir, BROWSER_SHIM_FILE), source, 0o755);
   await writeAtomic(path.join(input.dir, "open"), source, 0o755);
   await writeAtomic(path.join(input.dir, "xdg-open"), source, 0o755);
 }
