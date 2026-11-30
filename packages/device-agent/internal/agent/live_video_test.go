@@ -73,7 +73,7 @@ func (s *frameSink) jsonOfType(typ string) []map[string]any {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -101,7 +101,10 @@ func TestLiveStartStreamsH264WhenAnEncoderWorks(t *testing.T) {
 	fb := &video.FakeBackend{}
 	video.Register(fb)
 	t.Cleanup(func() { video.Unregister(fb) })
-	fake := platform.NewFake(1366, 768)
+	// 322×182: an odd-free but not 16-aligned size, and small enough that the fake's per-pixel
+	// capture stays fast under -race. The fake screen never changes, so after the first second
+	// the stream sends one frame a second (the idle rule): wait for packets, not for a rate.
+	fake := platform.NewFake(322, 182)
 	l := NewLocal(control.New(fake.Backend()), nil, nil)
 	f := l.Features(context.Background())
 	if len(f.VideoEncoders) == 0 || f.VideoEncoders[0].API != "fake" || !f.Cursor || !f.ClipboardText || !f.PointerButtons || !f.PixelScroll {
@@ -110,13 +113,13 @@ func TestLiveStartStreamsH264WhenAnEncoderWorks(t *testing.T) {
 	sink := &frameSink{}
 	res := startRequest(t, l, sink, map[string]any{"codec": "h264", "minKbps": 500, "maxKbps": 4000})
 	defer l.StopAllLive()
-	if res["codec"] != "h264" || res["encoder"] != "fake" || res["width"] != 1366 || res["height"] != 768 {
+	if res["codec"] != "h264" || res["encoder"] != "fake" || res["width"] != 322 || res["height"] != 182 {
 		t.Fatalf("start response %v", res)
 	}
 	if fb.OpenCount() != 1 {
 		t.Fatalf("opened %d encoders", fb.OpenCount())
 	}
-	if got := fb.Opened[0]; got.Width != 1366 || got.Height != 768 || got.Kbps != video.DefaultStartKbps || got.FPS != 30 {
+	if got := fb.Opened[0]; got.Width != 322 || got.Height != 182 || got.Kbps != video.DefaultStartKbps || got.FPS != 30 {
 		t.Fatalf("encoder config %+v", got)
 	}
 	// Ack what arrives so the window keeps moving.
@@ -128,7 +131,7 @@ func TestLiveStartStreamsH264WhenAnEncoderWorks(t *testing.T) {
 		}
 		return len(hs)
 	}
-	waitFor(t, "five packets", func() bool { return ackAll() >= 5 })
+	waitFor(t, "three packets", func() bool { return ackAll() >= 3 })
 	hs, ps := sink.ofType("device.live.video")
 	first := hs[0]
 	if first["keyframe"] != true || first["codecString"] != "avc1.42C028" || first["avcC"] == nil || first["seq"].(float64) != 0 {
@@ -137,7 +140,7 @@ func TestLiveStartStreamsH264WhenAnEncoderWorks(t *testing.T) {
 	if nals := video.SplitAnnexB(ps[0]); video.NALType(nals[0]) != video.NALSPS || video.NALType(nals[2]) != video.NALIDR {
 		t.Fatalf("first payload %x", ps[0])
 	}
-	if first["sourceWidth"].(float64) != 1366 || first["width"].(float64) != 1366 || first["stats"].(map[string]any)["codec"] != "h264" {
+	if first["sourceWidth"].(float64) != 322 || first["width"].(float64) != 322 || first["stats"].(map[string]any)["codec"] != "h264" {
 		t.Fatalf("sizes/stats %v", first)
 	}
 	for i, h := range hs[1:] {
