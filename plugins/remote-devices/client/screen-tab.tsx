@@ -201,9 +201,11 @@ export function LiveStage({
         />
       ) : null}
       {canType && typing ? (
-        <Text style={styles.typingNotice} testID="remote-device-typing">
-          {t("remoteDevices.screen.typingTo", { device: typeInto })}
-        </Text>
+        <View style={styles.typingNoticeRow}>
+          <Text style={styles.typingNotice} numberOfLines={2} testID="remote-device-typing">
+            {t("remoteDevices.screen.typingTo", { device: typeInto })}
+          </Text>
+        </View>
       ) : null}
       {canType && (isNative || compact) ? (
         <Pressable
@@ -475,17 +477,23 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   // Typing goes to the device while the view has focus (ADR-0074 §3).
   stageTyping: { borderWidth: 2, borderColor: theme.colors.accent },
-  typingNotice: {
+  // Clear of the corner keyboard toggle on phones.
+  typingNoticeRow: {
     position: "absolute",
+    left: 48,
+    right: 48,
     bottom: theme.spacing[2],
-    alignSelf: "center",
+    alignItems: "center",
+    pointerEvents: "none",
+  },
+  typingNotice: {
+    textAlign: "center",
     paddingHorizontal: theme.spacing[2],
     paddingVertical: 2,
     borderRadius: 6,
     fontSize: 12,
     color: theme.colors.foreground,
     backgroundColor: theme.colors.surface1,
-    pointerEvents: "none",
   },
   keyboardToggle: {
     position: "absolute",
