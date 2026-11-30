@@ -3034,6 +3034,8 @@ export class VoiceAssistantWebSocketServer {
         sentry: true,
         // Remote devices (spec 45 / ADR-0072): the built-in plugin state masks this (default on).
         remoteDevices: true,
+        // Device co-control (ADR-0074 §1): Pause agent / Resume agent; masked with the plugin.
+        remoteDevicesCoControl: true,
         // Advertise the plugin management surface only when a PluginService is
         // wired; without it the plugin.* RPCs return empty/disabled results.
         ...(this.pluginRuntime

@@ -253,6 +253,13 @@ export class SimDeviceAgent {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private onlineWaiters = new Set<() => void>();
   private online = false;
+  /** Connection attempts so far (tests check that a disconnected device does not redial). */
+  connects = 0;
+  /**
+   * `"Disconnected by {{host}}"` while the host refuses this device (ADR-0074 §5). The agent waits
+   * on the parked socket for `device.welcome` instead of redialing.
+   */
+  hostDisconnected: string | null = null;
   private pairing: {
     offer: DevicePairingOffer;
     secretKey: Uint8Array;
@@ -355,6 +362,11 @@ export class SimDeviceAgent {
     if (!this.online) throw new Error(`${this.options.name} did not come online`);
   }
 
+  /** The owner pressed Reconnect after the host disconnected this device. */
+  ownerReconnect(): void {
+    this.send({ type: "device.reconnect" });
+  }
+
   /** Cuts the relay connection without a close handshake; the agent reconnects. */
   dropConnection(): void {
     this.connection?.ws.terminate();
@@ -401,6 +413,7 @@ export class SimDeviceAgent {
     relay: { endpoint: string; useTls: boolean };
   }) {
     if (this.stopped) return;
+    this.connects++;
     const generation = ++this.generation;
     const connectionId = `${DEVICE_CONNECTION_ID_PREFIX}${randomBytes(16).toString("base64url")}`;
     const url = buildRelayWebSocketUrl({
@@ -629,6 +642,7 @@ export class SimDeviceAgent {
       case "device.pair.result":
         return this.pairResult(message);
       case "device.welcome":
+        this.hostDisconnected = null;
         this.online = true;
         this.attempt = 0;
         this.startHeartbeat();
@@ -640,6 +654,13 @@ export class SimDeviceAgent {
       case "device.rejected":
         this.log(`rejected: ${message.reason}`);
         if (message.reason === "removed") this.stopped = true;
+        if (message.reason === "host_disconnected") {
+          // Mid-session the daemon closes the socket next and the redial is parked; during
+          // admission this socket stays open and the next frame is the welcome.
+          this.hostDisconnected = message.message;
+          this.online = false;
+          this.attempt = 0;
+        }
         return;
       case "device.ping":
         this.send({ type: "device.pong", ts: message.ts });

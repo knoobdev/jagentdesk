@@ -64,7 +64,14 @@ export interface DeviceView {
   online: boolean;
   /** `online`, `offline`, `in_use`, `waiting_for_owner`. */
   state: "online" | "offline" | "in_use" | "waiting_for_owner";
+  /** The agent holding the lease, else the person when their input is on. */
   inUseBy: { kind: "agent"; agentId: string; agentTitle: string } | { kind: "user" } | null;
+  /** Disconnect in the app: offline and refused until Reconnect (ADR-0074 §5). */
+  disconnectedByHost: boolean;
+  /** The person took control (their input is on, next to any agent). */
+  userControl: boolean;
+  /** Pause agent: every agent call on this target fails with "Paused by the user". */
+  agentPaused: boolean;
   lastSeenMs: number;
   pairedAtMs: number;
   policy: DeviceRecord["policy"];
@@ -107,6 +114,8 @@ export interface RemoteDevicesDeps {
 const ADMISSION_TIMEOUT_MS = 30_000;
 /** A device may sit on the pairing screen while the owner reads it. */
 const PAIRING_TIMEOUT_MS = 15 * 60_000;
+/** An agent's tool result notes the person's input sent within this window (ADR-0074 §1). */
+export const USER_ACTIVE_WINDOW_MS = 5_000;
 const SCREEN_SCOPES: DeviceScope[] = ["screen"];
 const INPUT_SCOPES: DeviceScope[] = ["screen", "input"];
 
@@ -175,6 +184,15 @@ export class RemoteDevicesService {
   private readonly mappings = new Map<string, ScreenshotMapping>();
   private readonly live = new Map<string, LiveStream>();
   private readonly unattached = new Set<DeviceLink>();
+  /** Device id → its socket parked with `host_disconnected`, kept so Reconnect is instant. */
+  private readonly parked = new Map<string, { link: DeviceLink; hello: DeviceHello }>();
+  /**
+   * Target key → tail of its input queue. The person's and the agents' input actions run one at a
+   * time in arrival order, so a click never lands in the middle of another actor's typing.
+   */
+  private readonly inputQueues = new Map<string, Promise<unknown>>();
+  /** Target key → when the person last sent input. */
+  private readonly userInputAtMs = new Map<string, number>();
   private removeHandler: (() => void) | null = null;
   private readonly log: Logger;
 
@@ -220,10 +238,15 @@ export class RemoteDevicesService {
     this.removeHandler = null;
     this.pairing.stop();
     this.sessions.stop();
-    for (const link of [...this.links.values(), ...this.unattached])
+    for (const link of [
+      ...this.links.values(),
+      ...this.unattached,
+      ...[...this.parked.values()].map((entry) => entry.link),
+    ])
       link.close(1001, "Daemon stopping");
     this.links.clear();
     this.unattached.clear();
+    this.parked.clear();
   }
 
   // ── Admission ─────────────────────────────────────────────────────────
@@ -328,6 +351,42 @@ export class RemoteDevicesService {
       )
     )
       return reject("bad_signature", "Signature check failed");
+    if (record.disconnectedByHost) return this.park(link, record.deviceId, hello);
+    this.accept(link, record.deviceId, hello);
+  }
+
+  /**
+   * Disconnect (ADR-0074 §5): refuse the device with `host_disconnected` but keep its socket, so
+   * the device does not redial and Reconnect (here or on the device) takes effect at once.
+   */
+  private park(link: DeviceLink, deviceId: string, hello: DeviceHello): void {
+    const previous = this.parked.get(deviceId);
+    if (previous && previous.link !== link)
+      previous.link.close(DEVICE_CLOSE_REPLACED, "Replaced by a newer connection");
+    this.parked.set(deviceId, { link, hello });
+    this.log.info({ deviceId }, "remote_device_parked_host_disconnected");
+    void link
+      .sendJson({
+        type: "device.rejected",
+        reason: "host_disconnected",
+        message: `Disconnected by ${this.deps.host.offerContext().hostName}`,
+      })
+      .catch(() => {});
+    const stop = link.onInbound((inbound) => {
+      if (inbound.kind !== "json" || inbound.message.type !== "device.reconnect") return;
+      stop();
+      this.audit.append({ device_id: deviceId, actor: "owner", action: "reconnected", ok: true });
+      this.reconnect(deviceId, "owner");
+    });
+    link.onClose(() => {
+      if (this.parked.get(deviceId)?.link === link) this.parked.delete(deviceId);
+    });
+  }
+
+  private accept(link: DeviceLink, deviceId: string, hello: DeviceHello): void {
+    const record = this.registry.get(deviceId);
+    if (!record) return link.close(DEVICE_CLOSE_REMOVED, "removed");
+    const serverId = this.deps.host.offerContext().serverId;
     const previous = this.links.get(record.deviceId);
     if (previous && previous !== link)
       previous.close(DEVICE_CLOSE_REPLACED, "Replaced by a newer connection");
@@ -538,10 +597,11 @@ export class RemoteDevicesService {
     const child = childId ? record.children?.find((entry) => entry.childId === childId) : undefined;
     const online = this.isOnline(record.deviceId) && (!child || isChildUsable(child));
     const lease = this.sessions.holder(key);
+    const userControl = this.sessions.isTakenOver(key);
     let inUseBy: DeviceView["inUseBy"] = null;
-    if (this.sessions.isTakenOver(key)) inUseBy = { kind: "user" };
-    else if (lease?.actor.kind === "agent")
+    if (lease?.actor.kind === "agent")
       inUseBy = { kind: "agent", agentId: lease.actor.agentId, agentTitle: lease.actor.agentTitle };
+    else if (userControl) inUseBy = { kind: "user" };
     let state: DeviceView["state"] = "online";
     if (!online) state = "offline";
     else if (lease?.state === "pending") state = "waiting_for_owner";
@@ -559,6 +619,9 @@ export class RemoteDevicesService {
       online,
       state,
       inUseBy,
+      disconnectedByHost: record.disconnectedByHost === true,
+      userControl,
+      agentPaused: this.sessions.isAgentPaused(key),
       lastSeenMs: online ? Date.now() : record.lastSeenMs,
       pairedAtMs: record.pairedAtMs,
       policy: record.policy,
@@ -589,7 +652,8 @@ export class RemoteDevicesService {
     const record = this.registry.get(deviceId);
     if (!record) return false;
     this.sessions.endAll("removed", deviceId);
-    const link = this.links.get(deviceId);
+    const link = this.links.get(deviceId) ?? this.parked.get(deviceId)?.link;
+    this.parked.delete(deviceId);
     this.registry.remove(deviceId);
     if (link) {
       void link
@@ -605,12 +669,41 @@ export class RemoteDevicesService {
     return true;
   }
 
-  /** Ends every session of the device (agents lose the lease); the device stays paired. */
+  /**
+   * Disconnect (ADR-0074 §5): ends every session, drops the device's socket and refuses it with
+   * `host_disconnected` until Reconnect. The pairing stays; Remove is what forgets the device.
+   */
   disconnect(deviceId: string): boolean {
     if (!this.registry.get(deviceId)) return false;
+    this.registry.update(deviceId, { disconnectedByHost: true });
     this.sessions.endAll("released", deviceId);
+    const link = this.links.get(deviceId);
+    if (link) {
+      // A current agent waits on the parked socket after it redials once; an older one retries
+      // every 30 s and is refused each time.
+      void link
+        .sendJson({
+          type: "device.rejected",
+          reason: "host_disconnected",
+          message: `Disconnected by ${this.deps.host.offerContext().hostName}`,
+        })
+        .finally(() => link.close(4001, "host_disconnected"));
+    }
     this.audit.append({ device_id: deviceId, actor: "user", action: "disconnected", ok: true });
     this.emitDevice(deviceId);
+    return true;
+  }
+
+  /** Reconnect from the app (`user`) or the device (`owner`): a parked socket is admitted now. */
+  reconnect(deviceId: string, by: "user" | "owner" = "user"): boolean {
+    if (!this.registry.get(deviceId)) return false;
+    this.registry.update(deviceId, { disconnectedByHost: false });
+    if (by === "user")
+      this.audit.append({ device_id: deviceId, actor: "user", action: "reconnected", ok: true });
+    const parked = this.parked.get(deviceId);
+    this.parked.delete(deviceId);
+    if (parked?.link.isOpen) this.accept(parked.link, deviceId, parked.hello);
+    else this.emitDevice(deviceId);
     return true;
   }
 
@@ -846,12 +939,14 @@ export class RemoteDevicesService {
             toolName: options.toolName ?? `device_${action.kind}`,
           });
         }
-        await link.request({
-          type: "device.input.request",
-          sessionId: session.sessionId,
-          ...(target.childId ? { target: target.childId } : {}),
-          action: mapped,
-        });
+        await this.enqueueInput(key, actor, () =>
+          link.request({
+            type: "device.input.request",
+            sessionId: session.sessionId,
+            ...(target.childId ? { target: target.childId } : {}),
+            action: mapped,
+          }),
+        );
         this.auditAction(
           actor,
           key,
@@ -913,12 +1008,14 @@ export class RemoteDevicesService {
         const action: DeviceInputAction = capabilities.includes("touch")
           ? { kind: "tap", x, y }
           : { kind: "click", x, y, button: "left", count: 1 };
-        await link.request({
-          type: "device.input.request",
-          sessionId: session.sessionId,
-          ...(target.childId ? { target: target.childId } : {}),
-          action,
-        });
+        await this.enqueueInput(key, actor, () =>
+          link.request({
+            type: "device.input.request",
+            sessionId: session.sessionId,
+            ...(target.childId ? { target: target.childId } : {}),
+            action,
+          }),
+        );
         this.auditAction(actor, key, "tap_element", true);
         return node;
       },
@@ -988,6 +1085,7 @@ export class RemoteDevicesService {
           }
           this.sessions.touch(session);
           await new Promise((resolve) => setTimeout(resolve, 1_000));
+          this.sessions.assertNotPaused(key, actor);
         }
       },
     );
@@ -1003,13 +1101,47 @@ export class RemoteDevicesService {
   ): Promise<void> {
     await this.withSession(key, actor, scopes, async ({ link, session, target, capabilities }) => {
       requireCapability({ capabilities }, capability);
-      await link.request({
-        ...request,
-        sessionId: session.sessionId,
-        ...(target.childId ? { target: target.childId } : {}),
-      } as never);
+      const send = () =>
+        link.request({
+          ...request,
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+        } as never);
+      // Open and OS buttons drive the screen, so they share the input queue; file calls do not.
+      await (scopes.includes("input") ? this.enqueueInput(key, actor, send) : send());
       this.auditAction(actor, key, request.type.replace(/^device\.|\.request$/g, ""), true, detail);
     });
+  }
+
+  /**
+   * Runs one input step of `actor` on `key` after every step queued before it. An agent step
+   * that waited behind others is checked against Pause agent again before it runs.
+   */
+  private enqueueInput<T>(key: string, actor: DeviceActor, run: () => Promise<T>): Promise<T> {
+    if (actor.kind === "user") this.userInputAtMs.set(key, Date.now());
+    const previous = this.inputQueues.get(key) ?? Promise.resolve();
+    const next = previous
+      .catch(() => {})
+      .then(() => {
+        this.sessions.assertNotPaused(key, actor);
+        return run();
+      });
+    const tail: Promise<void> = next
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (this.inputQueues.get(key) === tail) this.inputQueues.delete(key);
+      });
+    this.inputQueues.set(key, tail);
+    return next;
+  }
+
+  /** True when the person sent input on `key` in the last 5 s (ADR-0074 §1). */
+  userActiveRecently(key: string, nowMs = Date.now()): boolean {
+    const at = this.userInputAtMs.get(key);
+    return at !== undefined && nowMs - at <= USER_ACTIVE_WINDOW_MS;
   }
 
   private mapAction(actor: DeviceActor, key: string, action: DeviceInputAction): DeviceInputAction {
@@ -1480,6 +1612,19 @@ export class RemoteDevicesService {
   giveBack(key: string): void {
     this.sessions.giveBack(parseTargetKey(key));
     this.auditAction({ kind: "user" }, key, "give_back", true);
+    this.emitDevice(parseTargetKey(key).deviceId);
+  }
+
+  /** Pause agent (ADR-0074 §1): agents keep their lease, every `device_*` call is refused. */
+  pauseAgents(key: string): void {
+    this.sessions.pauseAgents(parseTargetKey(key));
+    this.auditAction({ kind: "user" }, key, "pause_agents", true);
+    this.emitDevice(parseTargetKey(key).deviceId);
+  }
+
+  resumeAgents(key: string): void {
+    this.sessions.resumeAgents(parseTargetKey(key));
+    this.auditAction({ kind: "user" }, key, "resume_agents", true);
     this.emitDevice(parseTargetKey(key).deviceId);
   }
 

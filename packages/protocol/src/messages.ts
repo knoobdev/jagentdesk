@@ -5693,6 +5693,10 @@ export const ServerInfoStatusPayloadSchema = z
         // the Devices section and remote_devices.* RPCs on it.
         // COMPAT(remoteDevices): added in v0.12.6, remove gate after 2027-06-01.
         remoteDevices: z.boolean().optional(),
+        // Remote devices co-control (ADR-0074 §1): Take control no longer blocks agents and
+        // remote_devices.agent.pause/resume exist. The app shows Pause agent only with it.
+        // COMPAT(remoteDevicesCoControl): added in v0.12.7, remove gate after 2027-06-01.
+        remoteDevicesCoControl: z.boolean().optional(),
         // Sideload (spec 26 / ADR-0032): the Sims "Sideload" tab and sideload.* / android.* RPCs.
         sideload: z.boolean().optional(),
         // Sideload "Browse host…" (26.9 / ADR-0032 §9): sideload.host.browse. The app shows the

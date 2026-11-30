@@ -15,6 +15,7 @@ export const REMOTE_DEVICES_RPC_METHODS = [
   "remote_devices.get.request",
   "remote_devices.remove.request",
   "remote_devices.disconnect.request",
+  "remote_devices.reconnect.request",
   "remote_devices.pairing.begin.request",
   "remote_devices.pairing.list.request",
   "remote_devices.pairing.approve.request",
@@ -23,6 +24,8 @@ export const REMOTE_DEVICES_RPC_METHODS = [
   "remote_devices.live.stop.request",
   "remote_devices.control.take.request",
   "remote_devices.control.give_back.request",
+  "remote_devices.agent.pause.request",
+  "remote_devices.agent.resume.request",
   "remote_devices.input.request",
   "remote_devices.button.request",
   "remote_devices.files.list.request",
@@ -70,6 +73,9 @@ export function createRemoteDevicesSession(params: {
       case "remote_devices.disconnect.request":
         service.disconnect(message.deviceId);
         return {};
+      case "remote_devices.reconnect.request":
+        service.reconnect(message.deviceId);
+        return {};
       case "remote_devices.pairing.begin.request":
         return { offer: await service.pairing.createOffer() };
       case "remote_devices.pairing.list.request":
@@ -111,6 +117,12 @@ export function createRemoteDevicesSession(params: {
         return {};
       case "remote_devices.control.give_back.request":
         service.giveBack(message.key);
+        return {};
+      case "remote_devices.agent.pause.request":
+        service.pauseAgents(message.key);
+        return {};
+      case "remote_devices.agent.resume.request":
+        service.resumeAgents(message.key);
         return {};
       case "remote_devices.input.request":
         await service.input(USER, message.key, message.action, { space: "device" });

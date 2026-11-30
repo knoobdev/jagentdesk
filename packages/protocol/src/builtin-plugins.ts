@@ -70,7 +70,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   argocd: ["argocd"],
   signoz: ["signoz"],
   sentry: ["sentry"],
-  "remote-devices": ["remoteDevices"],
+  "remote-devices": ["remoteDevices", "remoteDevicesCoControl"],
   devices: ["devices", "sideload", "sideloadHostBrowse"],
   workbench: ["workbench"],
   "forge-hub": [
