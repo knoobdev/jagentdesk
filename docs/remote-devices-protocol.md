@@ -27,14 +27,16 @@ minimumMode: "protected" })` from `@jagentdesk/relay/e2ee` (Noise NK 25519/ChaCh
 
 Limits inside the channel:
 
-| Limit                                   | Value                                          |
-| --------------------------------------- | ---------------------------------------------- |
-| One message (text or binary, plaintext) | 8 MiB (`DEVICE_MAX_MESSAGE_BYTES`)             |
-| File chunk payload                      | 1 MiB (`DEVICE_FILE_CHUNK_BYTES`)              |
-| Unacknowledged file bytes in flight     | 8 MiB (`DEVICE_FILE_WINDOW_BYTES`)             |
-| Screenshot / live frame longest edge    | 1280 px                                        |
-| Live frames                             | ≤ 20 fps (`DEVICE_LIVE_MAX_FPS`), window below |
-| Heartbeat                               | ping every 15 s; no frame for 45 s = dead      |
+| Limit                                   | Value                                                                         |
+| --------------------------------------- | ----------------------------------------------------------------------------- |
+| One message (text or binary, plaintext) | 8 MiB (`DEVICE_MAX_MESSAGE_BYTES`)                                            |
+| File chunk payload                      | 1 MiB (`DEVICE_FILE_CHUNK_BYTES`)                                             |
+| Unacknowledged file bytes in flight     | 8 MiB (`DEVICE_FILE_WINDOW_BYTES`)                                            |
+| Screenshot / live frame longest edge    | 1280 px                                                                       |
+| Live frames                             | ≤ 20 fps (`DEVICE_LIVE_MAX_FPS`), window below                                |
+| H.264 live video                        | ≤ 60 fps (`DEVICE_VIDEO_MAX_FPS`), 0.5–8 Mbit/s by default, coded edge ≤ 3840 |
+| Clipboard                               | text ≤ 1 M chars, PNG ≤ 4 MiB                                                 |
+| Heartbeat                               | ping every 15 s; no frame for 45 s = dead                                     |
 
 Reconnect after any close with backoff (1.5 s doubling to 30 s, ±20 % jitter), then pairing-free admission again. Close
 codes on the device socket after the handshake: `4001` rejected, `4002` replaced by a newer socket of the same device,
@@ -53,6 +55,8 @@ error, `4006` the Remote devices built-in is turned off (retry slowly, every 5 m
 | ---------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `device.screenshot.response` | device → daemon | JPEG; header `payload` has `requestId`, `width/height` (JPEG), `sourceX/sourceY/sourceWidth/sourceHeight` (device pixels covered) |
 | `device.live.frame`          | device → daemon | JPEG; `streamId`, `seq`, same size fields                                                                                         |
+| `device.live.video`          | device → daemon | one H.264 access unit, Annex-B; `streamId`, `seq`, `keyframe`, `tsUs`, coded and source size; keyframes add `codecString`, `avcC` |
+| `device.live.cursor`         | device → daemon | PNG of the pointer shape when the `shapeId` is new, else empty; `x`, `y`, `visible`, hotspot                                      |
 | `device.file.chunk`          | both            | file bytes at `offset` of `transferId`                                                                                            |
 | `device.shell.output`        | device → daemon | live shell output at `offset` of `shellId`                                                                                        |
 | `device.shell.read.response` | device → daemon | retained output from `offset`                                                                                                     |
@@ -159,6 +163,19 @@ for 15 s.
 | `files`     | `device.file.*`                                                       |
 | `ios_host`  | `children` in hello/update; requests carry `target`                   |
 
+Abilities added later go in the optional `features` object of `device.hello` / `device.update`, not in
+`capabilities`: daemons up to v0.12.6 refuse a hello whose `capabilities` holds a value they do not know.
+
+| `features` field | Enables                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------------- |
+| `videoEncoders`  | `codec: "h264"` on `device.live.start` (list of `{ codec, api, hardware, … }`)               |
+| `cursor`         | `cursor: true` on `device.live.start`, `device.live.cursor` frames                           |
+| `clipboardText`  | `device.clipboard.*` with text                                                               |
+| `clipboardImage` | `device.clipboard.*` with `imagePngBase64`                                                   |
+| `pointerButtons` | `device.input` kinds `button_down`, `button_up`                                              |
+| `pixelScroll`    | `scroll` with `unit: "pixel"`                                                                |
+| `displays`       | `display` on `device.live.start`, `device.screenshot`, `device.input`; `displays[]` in hello |
+
 A request for a missing capability is answered `not_supported`. Shell and file requests while the owner has turned them
 off are answered `not_permitted`.
 
@@ -222,12 +239,17 @@ scaled screenshot coordinates the model sees back to device pixels; the device n
 | `device.file.cancel`      | `transferId`                                                           | —                                                                                                                                                                           |
 | `device.live.start`       | `streamId`, `maxFps ≤ 20`, `maxEdge ≤ 1280`, `quality`                 | —                                                                                                                                                                           |
 | `device.live.stop`        | `streamId`                                                             | —                                                                                                                                                                           |
+| `device.clipboard.set`    | `text?`, `imagePngBase64?`                                             | —                                                                                                                                                                           |
+| `device.clipboard.get`    | —                                                                      | `text?`, `imagePngBase64?`                                                                                                                                                  |
 
 ### Input actions
 
 `click {x, y, button, count}`, `move {x, y}`, `drag {from, to, button, durationMs}`, `scroll {x, y, dx, dy}` (wheel
 notches, positive = down/right), `type {text}`, `key {keys}`, and on touch devices `tap {x, y}`,
-`long_press {x, y, durationMs}`, `swipe {from, to, durationMs}`.
+`long_press {x, y, durationMs}`, `swipe {from, to, durationMs}`. With `features.pointerButtons`:
+`button_down {x, y, button}` / `button_up {x, y, button}` so a person can hold a button while `move`s follow
+(drag-select); the device releases held buttons when the session ends. With `features.pixelScroll`, `scroll` takes
+`unit: "pixel"` and fractional deltas for trackpads.
 
 `keys` is a list of chords pressed in order; a chord joins key names with `+`: `["ctrl+s"]`, `["cmd+shift+t"]`,
 `["enter"]`. Key names: `a`–`z`, `0`–`9`, `f1`–`f24`, `enter`, `tab`, `space`, `backspace`, `delete`, `escape`, `up`,
@@ -303,6 +325,50 @@ at 4 fps with two frames in flight, and daemons up to v0.12.6 ask for ≤ 4):
 
 Frames from v0.12.7 agents carry `capturedAtMs` (device clock) and `stats { fps, targetFps, quality, maxEdge, rttMs,
 captureMs, kbps }`; the daemon forwards both to the app for the corner overlay.
+
+### H.264 video (ADR-0076)
+
+The daemon asks for video by adding `codec: "h264"` (plus `minKbps`, `maxKbps`, `videoMaxEdge`, `cursor`,
+`clipboard`, `display`) to `device.live.start`, only for a device that lists an H.264 encoder in
+`features.videoEncoders`; `maxFps` may then go to 60. The JPEG fields stay in the request, so an agent that cannot start
+its encoder answers `codec: "jpeg"` and streams JPEG as above. The response says what runs: `codec`, `codecString`,
+`encoder`, `hardware`, `width`, `height`.
+
+- **Packets.** One `device.live.video` binary frame per access unit: Annex-B NAL units with start codes, no B-frames
+  (decode order = display order), baseline or main profile. Every keyframe is an IDR with SPS and PPS in front of it in
+  the same payload, and its header carries `codecString` (for WebCodecs `configure`) and `avcC` (for decoders that take
+  a description and length-prefixed NALs). `tsUs` is the presentation time since the stream (re)started;
+  `capturedAtMs` is the device clock for the latency overlay.
+- **Keyframes** on start/retune, on `device.live.keyframe { streamId, reason? }`, and at least every 4 s
+  (`DEVICE_VIDEO_KEYFRAME_INTERVAL_MS`).
+- **No single drops.** H.264 frames depend on the previous one. A hop that must drop a packet (slow app link) drops
+  every packet up to the next keyframe and sends `device.live.keyframe`. The device never drops a packet it has
+  encoded; when the window is full it skips capturing instead.
+- **Window and acks** work as for JPEG: the daemon acks each packet with `device.live.ack`, the window follows the
+  minimum round trip.
+- **Rate control.** Target 30 fps (≤ 60), bitrate between `minKbps` and `maxKbps` (default 500–8000). The device lowers
+  bitrate first when acks show queueing or the delivered rate falls below the target, frame rate only at the bottom,
+  and probes back up when the link is quiet. `device.live.feedback { streamId, latencyMs?, rttMs?, decodeMs?, fps?,
+kbps?, dropped?, queuedBytes?, maxKbps? }` from the daemon (about once a second, from the viewer's numbers) feeds the
+  same controller: drops or a growing `queuedBytes` lower the bitrate, `maxKbps` caps it.
+- **Unchanged screens** still cost nothing: the device skips the encode when the captured picture did not change and
+  sends a frame at least once a second, so the overlay's `Idle` shows.
+- **Stats** add `codec`, `targetKbps`, `encodeMs`, `encoder`, `hardware` to the JPEG `stats`.
+- **Encoders** come from the OS only (no x264/FFmpeg): Media Foundation on Windows, VideoToolbox on macOS, MediaCodec
+  on Android, VAAPI on Linux when libva and a driver are present, else OpenH264 when the person installed Cisco's
+  binary. [device-agent.md](device-agent.md) has the per-OS details.
+
+### Cursor and clipboard
+
+- With `cursor: true` the device leaves the pointer out of the picture and sends `device.live.cursor` whenever it moves
+  (≤ 60 Hz) or changes shape. The PNG payload comes the first time a `shapeId` appears in the stream and after each
+  `device.live.keyframe`; otherwise the payload is empty and the app reuses its cached image. `x`/`y` are in input
+  coordinates; `hotX`/`hotY`/`width`/`height` are image pixels, `scale` image pixels per device pixel.
+- Clipboard sharing is the owner's choice (`policy.allowClipboard`, off when absent). With it, `clipboard: true` on
+  `device.live.start` makes the device send `device.clipboard.changed { streamId, text?, imagePngBase64? }` when its
+  clipboard changes while the stream runs. `device.clipboard.set` needs a session with `input`, `device.clipboard.get`
+  one with `screen`; without the owner's permission both answer `not_permitted`. The device does not echo a value the
+  daemon just set.
 
 ## iOS host
 
