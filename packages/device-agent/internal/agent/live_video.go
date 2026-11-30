@@ -47,7 +47,8 @@ type videoState struct {
 	info video.Info
 	// nextSeq survives an encoder reopen (resize) so the daemon's acks stay monotonic.
 	nextSeq int64
-	edge    int
+	// edge is the requested longest edge; rate.Edge(edge) is the one in use.
+	edge int
 }
 
 // LiveLog is where streams report encoder failures and fallbacks.
@@ -169,6 +170,13 @@ func (l *Local) runVideo(ctx context.Context, id string, ls *liveStream, sink Si
 		}
 		full := windowFull || ls.waiting
 		w, h := v.pkt.Size()
+		edge := v.rate.Edge(v.edge)
+		if v.rate.AdviseEdge(time.Now()) {
+			// The encoder is what holds the frame rate down: a smaller picture (or a larger one
+			// again when encoding got cheap) with a fresh encoder.
+			edge = v.rate.Edge(v.edge)
+			resolved = time.Time{}
+		}
 		ls.mu.Unlock()
 		if full {
 			select {
@@ -195,7 +203,7 @@ func (l *Local) runVideo(ctx context.Context, id string, ls *liveStream, sink Si
 				continue
 			}
 			display, resolved = d, time.Now()
-			sw, sh := control.ScaledSize(d.Bounds.W, d.Bounds.H, v.edge)
+			sw, sh := control.ScaledSize(d.Bounds.W, d.Bounds.H, edge)
 			sw, sh = video.EvenSize(sw, sh)
 			pendingSize = sw != w || sh != h
 		}
@@ -205,7 +213,7 @@ func (l *Local) runVideo(ctx context.Context, id string, ls *liveStream, sink Si
 			seq := ls.video.pkt.NextSeq()
 			old := ls.video.pkt
 			ls.mu.Unlock()
-			pkt, info, err := l.openVideo(ctx, display, v.edge, v.rate, seq)
+			pkt, info, err := l.openVideo(ctx, display, edge, v.rate, seq)
 			if err != nil {
 				LiveLog.Warn("live view: reopening the H.264 encoder failed", "err", err)
 				ls.cancel()
@@ -226,7 +234,7 @@ func (l *Local) runVideo(ctx context.Context, id string, ls *liveStream, sink Si
 		case buf = <-free:
 		}
 		started := time.Now()
-		frame, err := l.Ctl.LiveFrame(ctx, display, v.edge, buf)
+		frame, err := l.Ctl.LiveFrame(ctx, display, edge, buf)
 		if err != nil {
 			free <- buf
 			if ctx.Err() != nil {
@@ -272,8 +280,9 @@ func (l *Local) encodeVideo(ctx context.Context, id string, ls *liveStream, sink
 		}
 		frame, d := raw.frame, raw.display
 		w, h := pkt.Size()
-		if b := frame.Image.Rect; b.Dx() < w || b.Dy() < h {
-			// Captured before a resize was noticed; the capture loop reopens the encoder.
+		if w0, h0 := video.EvenSize(frame.Image.Rect.Dx(), frame.Image.Rect.Dy()); w0 != w || h0 != h {
+			// Captured for another size (display resized, picture size changed) before the
+			// encoder was reopened.
 			free <- frame.Image
 			continue
 		}
@@ -366,6 +375,7 @@ func (ls *liveStream) videoStats() map[string]any {
 		"encodeMs":   v.rate.EncodeTime().Milliseconds(),
 		"kbps":       bytes * 8 / 1000,
 		"encoder":    v.info.API,
+		"maxEdge":    v.rate.Edge(v.edge),
 		"hardware":   v.info.Hardware,
 	}
 }

@@ -74,6 +74,44 @@ type Rate struct {
 	trouble bool
 	// Smoothed per-frame stage times.
 	capture, encode time.Duration
+	// Picture size: rung 0 is the requested size, each rung below is smaller (EdgeRungs).
+	rung       int
+	rungAt     time.Time
+	encSamples int
+}
+
+// EdgeRungs scale the requested longest edge when the encoder cannot keep up: a software
+// encoder at 1080p may manage 10 fps where 1280 px gives 30, and for remote control a
+// smooth picture beats a sharp one that stutters.
+var EdgeRungs = []float64{1, 5.0 / 6, 2.0 / 3, 0.5}
+
+// Edge is the longest edge to capture and encode now, for a requested edge.
+func (r *Rate) Edge(requested int) int {
+	return max(int(float64(requested)*EdgeRungs[r.rung])&^1, 2)
+}
+
+// AdviseEdge moves the size rung: down when encoding is what holds the frame rate below
+// 70 % of the target, up when encoding takes under 40 % of a frame interval at the target
+// rate. It reports whether the rung changed; the caller then opens an encoder of the new size,
+// and the stage timings start over.
+func (r *Rate) AdviseEdge(now time.Time) bool {
+	if r.encSamples < 10 {
+		return false
+	}
+	budget := time.Duration(float64(time.Second) / r.MaxFPS)
+	since := now.Sub(r.rungAt)
+	switch {
+	case r.rung < len(EdgeRungs)-1 && r.fps < r.MaxFPS*0.7 && r.encode > budget && r.encode >= r.capture && since >= 3*time.Second:
+		r.rung++
+	case r.rung > 0 && r.encode < budget*4/10 && r.fps >= r.MaxFPS && since >= 10*time.Second:
+		r.rung--
+	default:
+		return false
+	}
+	r.rungAt, r.lastChange = now, now
+	r.fps = r.MaxFPS
+	r.capture, r.encode, r.encSamples = 0, 0, 0
+	return true
 }
 
 // NewRate starts at a middle bitrate (a keyframe at 8 Mbit/s on a phone link would stall the first
@@ -181,6 +219,7 @@ func (r *Rate) Feedback(f Feedback, now time.Time) bool {
 func (r *Rate) Produced(capture, encode time.Duration, now time.Time) bool {
 	r.capture = ewma(r.capture, capture)
 	r.encode = ewma(r.encode, encode)
+	r.encSamples++
 	return r.Adapt(now)
 }
 

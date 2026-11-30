@@ -138,3 +138,52 @@ func TestRateWindowFollowsTheQuietestRoundTrip(t *testing.T) {
 		t.Fatalf("window grew with the queue: %d", w)
 	}
 }
+
+func TestRateLowersThePictureSizeWhenTheEncoderIsTheLimit(t *testing.T) {
+	now := time.Unix(0, 0)
+	r := NewRate(500, 8000, 30, now)
+	if r.Edge(1920) != 1920 {
+		t.Fatalf("edge %d", r.Edge(1920))
+	}
+	// 1080p in software: 90 ms per frame.
+	for i := 0; i < 40; i++ {
+		now = now.Add(100 * time.Millisecond)
+		r.Produced(20*time.Millisecond, 90*time.Millisecond, now)
+	}
+	if !r.AdviseEdge(now) || r.Edge(1920) != 1600 || r.FPS() != 30 {
+		t.Fatalf("edge %d fps %v", r.Edge(1920), r.FPS())
+	}
+	// Not again before fresh measurements and 3 s.
+	if r.AdviseEdge(now.Add(time.Second)) {
+		t.Fatal("moved again without new samples")
+	}
+	for step := 0; step < 3; step++ {
+		for i := 0; i < 40; i++ {
+			now = now.Add(100 * time.Millisecond)
+			r.Produced(20*time.Millisecond, 60*time.Millisecond, now)
+		}
+		r.AdviseEdge(now)
+	}
+	if r.Edge(1920) != 960 {
+		t.Fatalf("bottom rung edge %d", r.Edge(1920))
+	}
+	// A slow capture (not the encoder) does not shrink the picture: smaller frames would not help.
+	r2 := NewRate(500, 8000, 30, time.Unix(0, 0))
+	n2 := time.Unix(0, 0)
+	for i := 0; i < 40; i++ {
+		n2 = n2.Add(100 * time.Millisecond)
+		r2.Produced(90*time.Millisecond, 40*time.Millisecond, n2)
+	}
+	if r2.AdviseEdge(n2) {
+		t.Fatal("capture-bound stream shrank the picture")
+	}
+	// Cheap encoding at the full rate for 10 s: back up one rung.
+	for i := 0; i < 150; i++ {
+		now = now.Add(100 * time.Millisecond)
+		r.Produced(5*time.Millisecond, 8*time.Millisecond, now)
+		r.Ack(10*time.Millisecond, 1000, now)
+	}
+	if !r.AdviseEdge(now) || r.Edge(1920) != 1280 {
+		t.Fatalf("did not step back up: edge %d fps %v", r.Edge(1920), r.FPS())
+	}
+}
