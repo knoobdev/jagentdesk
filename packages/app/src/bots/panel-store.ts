@@ -1,7 +1,9 @@
 // Where each bot page is: the right panel's tab (Home · Connectors · Chats · Files, spec 37.4.3),
 // what the Home tab shows (Activity, an item, or Settings, spec 37.4.4-37.4.8), its item filters,
-// and the file the Files tab opened in the centre. Client state, per bot, not persisted.
+// and the file or detail (a subagent, a background task) opened in the centre. Client state, per
+// bot, not persisted.
 import { create } from "zustand";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 export type BotPanelTab = "home" | "connectors" | "chats" | "files";
 /** Settings pages (`bots/settings-view/*`): the root list and the pages a row pushes. */
@@ -18,6 +20,11 @@ export type BotPanelView =
   | { kind: "activity" }
   | { kind: "item"; itemId: string }
   | { kind: "settings"; page: BotSettingsPage };
+/** A detail the Home Chat's tracker rail or timeline opened in the centre, beside Home Chat. */
+export type BotCentrePane = Extract<
+  WorkspaceTabTarget,
+  { kind: "provider_subagent" } | { kind: "background_work" }
+>;
 export interface BotItemFilters {
   needsYouOnly: boolean;
   /** `item.chat.id` of the chat the owner filtered by. */
@@ -29,6 +36,8 @@ export interface BotPanelState {
   filters: BotItemFilters;
   /** A home file the Files tab opened in the centre, beside Home Chat. */
   openFile: string | null;
+  /** Shown instead of `openFile`: the centre holds Home Chat and one more tab. */
+  openPane: BotCentrePane | null;
 }
 
 const DEFAULT_PANEL: BotPanelState = {
@@ -36,6 +45,7 @@ const DEFAULT_PANEL: BotPanelState = {
   view: { kind: "activity" },
   filters: { needsYouOnly: false, chatId: null },
   openFile: null,
+  openPane: null,
 };
 
 interface BotPanelStore {
@@ -49,6 +59,7 @@ interface BotPanelStore {
   backToActivity: (botId: string) => void;
   setFilters: (botId: string, filters: Partial<BotItemFilters>) => void;
   setOpenFile: (botId: string, path: string | null) => void;
+  setOpenPane: (botId: string, pane: BotCentrePane | null) => void;
 }
 
 function update(
@@ -82,8 +93,16 @@ export const useBotPanelStore = create<BotPanelStore>()((set) => ({
       byBot: update(s.byBot, botId, (state) => ({ filters: { ...state.filters, ...filters } })),
     })),
   setOpenFile: (botId, openFile) =>
-    set((s) => ({ byBot: update(s.byBot, botId, () => ({ openFile })) })),
+    set((s) => ({ byBot: update(s.byBot, botId, () => ({ openFile, openPane: null })) })),
+  setOpenPane: (botId, openPane) =>
+    set((s) => ({ byBot: update(s.byBot, botId, () => ({ openPane, openFile: null })) })),
 }));
+
+/** The detail a target opens in a bot's centre, or null for targets that open elsewhere. */
+export function botCentrePaneFor(target: WorkspaceTabTarget): BotCentrePane | null {
+  if (target.kind === "provider_subagent" || target.kind === "background_work") return target;
+  return null;
+}
 
 export function useBotPanel(botId: string): BotPanelState {
   return useBotPanelStore((s) => s.byBot[botId] ?? DEFAULT_PANEL);

@@ -379,6 +379,62 @@ describe("MockLoadTestAgentClient", () => {
     });
   });
 
+  test.each(["opencode", "claude"] as const)(
+    "synthetic %s subagents: three run in parallel beside background work, the last one fails",
+    async (shape) => {
+      vi.useFakeTimers();
+      const client = new MockLoadTestAgentClient();
+      const session = await client.createSession({
+        provider: "mock",
+        cwd: process.cwd(),
+        model: "ten-second-stream",
+      });
+      const events: AgentStreamEvent[] = [];
+      const unsubscribe = session.subscribe((event) => events.push(event));
+
+      const { turnId } = await session.startTurn(
+        `Emit synthetic subagents ${shape} finish after 1000ms with background work`,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.at(-1)).toMatchObject({ type: "turn_completed", turnId });
+      const launches = events.flatMap((event) =>
+        event.type === "timeline" && event.item.type === "tool_call" ? [event.item] : [],
+      );
+      expect(launches.map((launch) => launch.name)).toEqual(
+        Array(3).fill(shape === "opencode" ? "subagent" : "Agent"),
+      );
+      expect(launches.every((launch) => launch.detail.type === "sub_agent")).toBe(true);
+      const upserts = () =>
+        events.flatMap((event) =>
+          event.type === "provider_subagent" && event.event.type === "upsert" ? [event.event] : [],
+        );
+      // Each child names the call that launched it, so the parent's row opens it.
+      expect(upserts().map((upsert) => upsert.toolCallId)).toEqual(
+        launches.map((launch) => launch.callId),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "background_work", items: [expect.anything()] }),
+      );
+
+      await vi.advanceTimersByTimeAsync(1000);
+      unsubscribe();
+      expect(
+        upserts()
+          .slice(3)
+          .map((upsert) => upsert.status),
+      ).toEqual(["completed", "completed", "failed"]);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "provider_subagent",
+          event: expect.objectContaining({
+            type: "timeline",
+            item: expect.objectContaining({ type: "error" }),
+          }),
+        }),
+      );
+    },
+  );
+
   test("a background wake chain answers each task in its own turn and ends with no work", async () => {
     vi.useFakeTimers();
     const client = new MockLoadTestAgentClient();

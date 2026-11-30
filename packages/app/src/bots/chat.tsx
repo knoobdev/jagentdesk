@@ -13,12 +13,27 @@ import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { useBotsConnection, useBotAgent, botsKey } from "./queries";
 import { QueryNotice, ErrorNotice } from "./ui";
 import { Composer } from "@/composer";
+import {
+  resolveComposerTrackControlClearance,
+  resolveComposerTrackTailClearance,
+} from "@/composer/pill-styles";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useAgentInputDraft } from "@/composer/draft/input-draft";
 import type { MessagePayload } from "@/composer/types";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { styles } from "./styles";
 import { botIdFromLabels } from "./envelope";
-export function AgentTimeline({ serverId, agentId }: { serverId: string; agentId: string }) {
+export function AgentTimeline({
+  serverId,
+  agentId,
+  trackRail = false,
+}: {
+  serverId: string;
+  agentId: string;
+  /** The tracker rail floats over the transcript's foot: keep the last row clear of it. */
+  trackRail?: boolean;
+}) {
+  const isCompact = useIsCompactFormFactor();
   const { client, enabled } = useBotsConnection(serverId);
   const agent = useBotAgent(serverId, agentId);
   const { ensureAgentIsInitialized } = useAgentInitialization({ serverId, client });
@@ -77,6 +92,12 @@ export function AgentTimeline({ serverId, agentId }: { serverId: string; agentId
             pendingPermissions={permissions}
             turnPresentation={turn}
             isAuthoritativeHistoryReady={history.isSuccess}
+            bottomOverlayTailClearance={
+              trackRail ? resolveComposerTrackTailClearance(isCompact) : undefined
+            }
+            bottomOverlayControlClearance={
+              trackRail ? resolveComposerTrackControlClearance(isCompact) : undefined
+            }
           />
         </PaneFocusProvider>
       ) : null}

@@ -13,6 +13,10 @@ import type { ProviderSubagentInputEvent } from "../../../provider-subagents/sto
 
 import { syncTailMessages } from "./history.js";
 import { buildOpenCodeSubagentSubtitle } from "../subagent-presentation.js";
+import {
+  deriveOpencodeToolDetail,
+  isOpenCodeSubagentToolName,
+} from "../tool-call-detail-parser.js";
 
 import type { V2Api } from "./api.js";
 
@@ -28,6 +32,11 @@ interface ChildrenOptions {
   reportError?: (error: unknown) => void;
   deltaDebounceMs?: number;
 }
+/** The parent's `subagent` call that started a child: the parent's timeline row opens it. */
+interface Launch {
+  toolCallId: string;
+  description: string | null;
+}
 interface Child {
   parentID: string;
   timeline: V2Timeline;
@@ -36,6 +45,7 @@ interface Child {
 }
 export class SessionChildren {
   private readonly children = new Map<string, Child>();
+  private readonly launches = new Map<string, Launch>();
   private readonly pendingParents = new Set<string>();
   private readonly pendingChildren = new Set<string>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -182,6 +192,42 @@ export class SessionChildren {
       await this.reconcile(id);
     }
   }
+  /**
+   * Records which `subagent` call started each child in a session's messages. A child can be
+   * listed before its launch call returns its sessionID, so a link found later re-announces it.
+   */
+  linkLaunches(history: readonly SessionMessageInfo[]) {
+    for (const message of history) {
+      if (message.type !== "assistant") continue;
+      for (const part of message.content) {
+        if (part.type !== "tool" || !isOpenCodeSubagentToolName(part.name)) continue;
+        if (part.state.status === "streaming") continue;
+        const output =
+          "content" in part.state && part.state.content
+            ? part.state.content
+                .map((entry) => (entry.type === "text" ? entry.text : ""))
+                .join("\n")
+            : undefined;
+        const detail = deriveOpencodeToolDetail(
+          part.name,
+          part.state.input,
+          output,
+          part.state.metadata ?? undefined,
+        );
+        if (detail.type !== "sub_agent" || !detail.childSessionId) continue;
+        // A follow-up call names the same child; the row that launched it keeps the link.
+        if (this.launches.has(detail.childSessionId)) continue;
+        const launch = { toolCallId: part.id, description: detail.description ?? null };
+        this.launches.set(detail.childSessionId, launch);
+        if (this.children.has(detail.childSessionId))
+          this.options.emit({
+            type: "provider_subagent",
+            provider: "opencode",
+            event: { type: "upsert", id: detail.childSessionId, ...launch },
+          });
+      }
+    }
+  }
   private remove(id: string) {
     this.pendingChildren.delete(id);
     this.pendingParents.delete(id);
@@ -189,6 +235,7 @@ export class SessionChildren {
       this.pendingDelay = null;
       this.clearFlushTimer();
     }
+    this.launches.delete(id);
     if (!this.children.delete(id)) return;
     // OpenCode deletes a session's descendants with it.
     for (const [childID, child] of this.children) {
@@ -205,7 +252,11 @@ export class SessionChildren {
     let child = this.children.get(info.id);
     if (!child) {
       await this.options.adoptChild?.(info.id);
-      child = this.children.get(info.id) ?? { parentID, timeline: new V2Timeline(), history: [] };
+      child = this.children.get(info.id) ?? {
+        parentID,
+        timeline: new V2Timeline(true, { reportAssistantErrors: true }),
+        history: [],
+      };
       this.children.set(info.id, child);
     }
     const active = await this.options.client().session.active();
@@ -224,10 +275,12 @@ export class SessionChildren {
         info.tokens.cache.read +
         info.tokens.cache.write,
     });
+    const launch = this.launches.get(info.id);
     const presentation: ProviderSubagentInputEvent = {
       type: "upsert",
       id: info.id,
       title: info.title ?? null,
+      ...launch,
       ...(subtitle ? { subtitle } : {}),
       status,
       cwd: info.location.directory,
@@ -240,6 +293,8 @@ export class SessionChildren {
     }
     const synced = await syncTailMessages(this.options.client(), info.id, child.history);
     child.history = synced.history;
+    // A child's own `subagent` calls start grandchildren.
+    this.linkLaunches(synced.history);
     await child.timeline.messages(
       synced.history,
       (event) => {

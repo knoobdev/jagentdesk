@@ -509,6 +509,53 @@ describe("opencode tool-call mapper", () => {
     });
   });
 
+  // OpenCode v2 renamed `task` to `subagent`: `agent` replaces `subagent_type`, the call returns
+  // at once with the child's sessionID, and the child reports back later.
+  it("maps OpenCode v2 subagent calls to sub_agent detail with the child session", () => {
+    const item = expectMapped(
+      mapOpencodeToolCall({
+        toolName: "subagent",
+        callId: "opencode-v2-subagent",
+        status: "completed",
+        input: {
+          agent: "general",
+          description: "Recon Mobbin",
+          prompt: "Look at the reference app",
+        },
+        output:
+          'The subagent is working in the background (sessionID: ses_2268db431ffe299vL1bbot8R7Z). You will receive a <background-result kind="subagent"> message when it goes idle.',
+      }),
+    );
+
+    expect(item.detail).toEqual({
+      type: "sub_agent",
+      subAgentType: "general",
+      description: "Recon Mobbin",
+      childSessionId: "ses_2268db431ffe299vL1bbot8R7Z",
+      log: "",
+      actions: [],
+    });
+  });
+
+  it("maps an OpenCode v2 subagent follow-up to the child it continues", () => {
+    const item = expectMapped(
+      mapOpencodeToolCall({
+        toolName: "subagent",
+        callId: "opencode-v2-subagent-follow-up",
+        status: "running",
+        input: {
+          agent: "general",
+          description: "Builder",
+          prompt: "Also add i18n",
+          sessionID: "ses_child",
+        },
+        output: null,
+      }),
+    );
+
+    expect(item.detail).toMatchObject({ type: "sub_agent", childSessionId: "ses_child" });
+  });
+
   it("maps aborted task calls to sub_agent detail", () => {
     const item = expectMapped(
       mapOpencodeToolCall({

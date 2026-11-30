@@ -210,7 +210,7 @@ function BotPage({ serverId, bot }: { serverId: string; bot: Bot }) {
             <ThemedPanelRight size={18} uniProps={muted} />
           </Pressable>
         </View>
-        <BotCentreTabs bot={bot} />
+        <BotCentreTabs serverId={serverId} bot={bot} />
         <BotHomeChat serverId={serverId} bot={bot} />
       </View>
       {inspectorOpen ? (
