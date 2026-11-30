@@ -99,12 +99,12 @@ func TestVideoAgentStreamsH264OnXvfb(t *testing.T) {
 	}
 
 	var (
-		stream                []byte
-		latencies             []float64
+		stream                 []byte
+		latencies              []float64
 		videoFrames, keyframes int
-		cursorFrames, bytes   int
-		inputMs               []float64
-		lastStats             map[string]any
+		cursorFrames, bytes    int
+		inputMs                []float64
+		lastStats              map[string]any
 	)
 	measureFrom := time.Now().Add(3 * time.Second)
 	end := measureFrom.Add(30 * time.Second)
