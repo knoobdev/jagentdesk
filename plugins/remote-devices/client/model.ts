@@ -297,6 +297,8 @@ export function gestureToAction(input: {
   touch: boolean;
   button?: "left" | "right" | "middle";
   clickCount?: number;
+  /** The press came from a finger (phone app): a held press on a computer is a right click. */
+  fromTouch?: boolean;
 }): DeviceInputAction | null {
   const start = stageToDevice(input.from, input.stage, input.source);
   if (!start) return null;
@@ -307,6 +309,8 @@ export function gestureToAction(input: {
         ? { kind: "long_press", ...start, durationMs: Math.min(10_000, input.durationMs) }
         : { kind: "tap", ...start };
     }
+    if (input.fromTouch && input.durationMs >= LONG_PRESS_MS)
+      return { kind: "click", ...start, button: "right", count: 1 };
     return {
       kind: "click",
       ...start,

@@ -216,7 +216,8 @@ export interface LiveBadge {
 export function liveBadgeParts(
   badge: LiveBadge,
 ): Array<{ key: "fps" | "ms" | "mbps" | "h264" | "jpeg"; values?: Record<string, string> }> | null {
-  if (badge.fps === 0) return null;
+  // A still screen: JPEG sends nothing, H.264 one tiny frame a second.
+  if (badge.fps <= 1) return null;
   const parts: NonNullable<ReturnType<typeof liveBadgeParts>> = [
     { key: "fps", values: { fps: String(badge.fps) } },
   ];

@@ -129,6 +129,7 @@ describe("liveBadgeParts", () => {
       { key: "h264" },
     ]);
     expect(liveBadgeParts({ fps: 0, latencyMs: 10, mbps: 1, codec: "jpeg" })).toBeNull();
+    expect(liveBadgeParts({ fps: 1, latencyMs: 10, mbps: 0.1, codec: "h264" })).toBeNull();
     expect(liveBadgeParts({ fps: 12, latencyMs: null, mbps: null, codec: "jpeg" })).toEqual([
       { key: "fps", values: { fps: "12" } },
       { key: "jpeg" },

@@ -14,12 +14,12 @@ export type { KeyboardSinkHandle, KeyboardSinkProps } from "./keyboard-sink";
 // On a phone browser focusing it opens the soft keyboard. On web an RN TextInput ref is its DOM node.
 
 export const KeyboardSink = forwardRef<KeyboardSinkHandle, KeyboardSinkProps>(function KeyboardSink(
-  { onAction, onFocusChange, accessibilityLabel, testID },
+  { onAction, onFocusChange, onPaste, accessibilityLabel, testID },
   ref,
 ) {
   const input = useRef<TextInput>(null);
-  const latest = useRef({ onAction, onFocusChange });
-  latest.current = { onAction, onFocusChange };
+  const latest = useRef({ onAction, onFocusChange, onPaste });
+  latest.current = { onAction, onFocusChange, onPaste };
   useImperativeHandle(
     ref,
     () => ({
@@ -60,10 +60,10 @@ export const KeyboardSink = forwardRef<KeyboardSinkHandle, KeyboardSinkProps>(fu
       composing = false;
       flush();
     };
-    const onPaste = (event: ClipboardEvent) => {
+    const onPasteEvent = (event: ClipboardEvent) => {
       event.preventDefault();
       const text = event.clipboardData?.getData("text/plain") ?? "";
-      if (text) latest.current.onAction({ kind: "type", text });
+      if (text && !latest.current.onPaste?.(text)) latest.current.onAction({ kind: "type", text });
     };
     const onFocus = () => latest.current.onFocusChange(true);
     const onBlur = () => {
@@ -75,7 +75,7 @@ export const KeyboardSink = forwardRef<KeyboardSinkHandle, KeyboardSinkProps>(fu
     element.addEventListener("input", onInput);
     element.addEventListener("compositionstart", onCompositionStart);
     element.addEventListener("compositionend", onCompositionEnd);
-    element.addEventListener("paste", onPaste);
+    element.addEventListener("paste", onPasteEvent);
     element.addEventListener("focus", onFocus);
     element.addEventListener("blur", onBlur);
     return () => {
@@ -83,7 +83,7 @@ export const KeyboardSink = forwardRef<KeyboardSinkHandle, KeyboardSinkProps>(fu
       element.removeEventListener("input", onInput);
       element.removeEventListener("compositionstart", onCompositionStart);
       element.removeEventListener("compositionend", onCompositionEnd);
-      element.removeEventListener("paste", onPaste);
+      element.removeEventListener("paste", onPasteEvent);
       element.removeEventListener("focus", onFocus);
       element.removeEventListener("blur", onBlur);
     };

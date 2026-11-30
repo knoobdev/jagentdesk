@@ -19,6 +19,11 @@ export interface KeyboardSinkHandle {
 export interface KeyboardSinkProps {
   onAction: (action: DeviceInputAction) => void;
   onFocusChange: (focused: boolean) => void;
+  /**
+   * A paste (web). Return true when it was handled (clipboard sync put it on the device clipboard
+   * and pressed the device's paste keys); otherwise the text is typed.
+   */
+  onPaste?: (text: string) => boolean;
   accessibilityLabel: string;
   testID?: string;
 }
