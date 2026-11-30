@@ -103,6 +103,8 @@ class OkHttpTransport private constructor(private val ws: WebSocketHolder) : Tra
         if (!ok) throw ws.closedBy ?: TransportClosedException(-1, "send failed")
     }
 
+    override fun queuedBytes(): Long = ws.socket.queueSize()
+
     override fun close(code: Int, reason: String) {
         // Close codes must be 1000 or 3000–4999 for close frames an application sends.
         val c = if (code == 1000 || code in 3000..4999) code else 1000

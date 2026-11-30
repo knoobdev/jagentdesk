@@ -31,8 +31,11 @@ object Wire {
     const val HEARTBEAT_INTERVAL_MS = 15_000L
     const val HEARTBEAT_TIMEOUT_MS = 45_000L
     const val SCREENSHOT_MAX_EDGE = 1280
-    const val LIVE_MAX_FPS = 4.0
+    /** Highest live.start maxFps (ADR-0074 §2); daemons up to v0.12.6 ask for ≤ 4. */
+    const val LIVE_MAX_FPS = 20.0
+    /** Protocol v1 window; the adaptive window grows with the round trip up to [LIVE_MAX_IN_FLIGHT_FRAMES]. */
     const val LIVE_MAX_UNACKED_FRAMES = 2
+    const val LIVE_MAX_IN_FLIGHT_FRAMES = 8
     const val CONSENT_TIMEOUT_MS = 120_000L
     const val PAIRING_OFFER_TTL_MS = 10 * 60_000L
     const val SHELL_OUTPUT_RETAINED_BYTES = 4 * 1024 * 1024

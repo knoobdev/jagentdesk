@@ -47,6 +47,9 @@ interface Transport {
     /** Waits while the outgoing queue is full (backpressure), then queues the frame. */
     suspend fun send(frame: Frame)
 
+    /** Bytes queued for the network and not yet written; 0 when the transport cannot tell. */
+    fun queuedBytes(): Long = 0
+
     fun close(code: Int, reason: String)
 }
 
@@ -197,6 +200,9 @@ class SecureChannel private constructor(
     }
 
     suspend fun sendText(text: String) = send(false, text.toByteArray(Charsets.UTF_8))
+
+    /** Bytes the transport has queued and not yet written (live view pacing). */
+    fun queuedBytes(): Long = transport.queuedBytes()
 
     /** Next application frame. Plaintext handshake retries are absorbed; anything else that fails authentication closes the channel. */
     suspend fun receive(): Message {
