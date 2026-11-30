@@ -73,6 +73,49 @@ type Input interface {
 	TypeText(ctx context.Context, text string) error
 }
 
+// PixelScroller is implemented by Input backends that scroll by pixels (trackpads, smooth
+// scrolling; `scroll` with `unit: "pixel"`). Others get wheel notches accumulated from pixels.
+type PixelScroller interface {
+	ScrollPixels(ctx context.Context, dx, dy float64) error
+}
+
+// Cursor is the pointer as the live view shows it (ADR-0076 §2). X/Y are physical desktop
+// pixels. Shape identifies the image: it changes when the image does, so the stream sends an
+// image only for a shape it has not sent yet.
+type Cursor struct {
+	X, Y    int
+	Visible bool
+	Shape   string
+	// Image is set when the caller asked for it: straight-alpha RGBA, HotX/HotY in image pixels,
+	// Scale image pixels per desktop pixel (0 = 1).
+	Image      *image.RGBA
+	HotX, HotY int
+	Scale      float64
+}
+
+// CursorSource reads the pointer. withImage=false must be cheap (it runs up to 60 times a
+// second); withImage=true runs once per new shape.
+type CursorSource interface {
+	Cursor(ctx context.Context, withImage bool) (Cursor, error)
+}
+
+// Clipboard reads and writes the system clipboard (ADR-0076 §2). The agent checks the owner's
+// permission before any call.
+type Clipboard interface {
+	ReadText(ctx context.Context) (string, error)
+	WriteText(ctx context.Context, text string) error
+	// ChangeCount changes whenever the clipboard content changes (Windows sequence number, macOS
+	// changeCount, X11 selection owner timestamp). ok=false: not available, the caller compares
+	// the text instead.
+	ChangeCount(ctx context.Context) (n uint64, ok bool, err error)
+}
+
+// ClipboardImages is implemented by clipboards that also carry PNG images.
+type ClipboardImages interface {
+	ReadImagePNG(ctx context.Context) ([]byte, error)
+	WriteImagePNG(ctx context.Context, png []byte) error
+}
+
 // Node is one accessibility element. Bounds are physical desktop pixels.
 type Node struct {
 	Role     string  `json:"role"`
@@ -113,6 +156,9 @@ type Backend struct {
 	Input  Input
 	A11y   Accessibility
 	Opener Opener
+	// Cursor and Clipboard are optional (ADR-0076): nil = not on this OS / session type.
+	Cursor    CursorSource
+	Clipboard Clipboard
 	// Permissions reports missing OS grants (macOS Screen Recording/Accessibility).
 	Permissions func() []PermissionStatus
 	// RequestPermissions shows the OS prompts for missing grants (macOS first run).
