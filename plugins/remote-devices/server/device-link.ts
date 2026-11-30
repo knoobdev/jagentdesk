@@ -31,9 +31,22 @@ export interface DeviceResponseResult {
 interface PendingRequest {
   type: string;
   sessionId: string;
+  /** Position among requests the device answers strictly in arrival order (its input queue). */
+  orderedSeq?: number;
   resolve(result: DeviceResponseResult): void;
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+export interface DeviceRequestOptions {
+  /**
+   * The device runs this request in its input queue, which answers in arrival order: a success
+   * for a later ordered request proves this one's answer was lost, and it fails at once instead
+   * of waiting out the timeout.
+   */
+  ordered?: boolean;
+  /** Called once the request left on the transport. */
+  onWritten?: () => void;
 }
 
 /** The device answered with `error`. `code` is the wire error code. */
@@ -64,6 +77,7 @@ export class DeviceLink {
   private lastOutboundMs = Date.now();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private nextRequestId = 1;
+  private nextOrderedSeq = 1;
   private closed = false;
 
   constructor(
@@ -118,30 +132,64 @@ export class DeviceLink {
    * Sends a request and resolves with its response payload, or rejects with the device's error,
    * `Device offline` when the socket closes, or a timeout.
    */
-  request(message: DeviceRequestInput, timeoutMs = 30_000): Promise<DeviceResponseResult> {
+  request(
+    message: DeviceRequestInput,
+    timeoutMs = 30_000,
+    options: DeviceRequestOptions = {},
+  ): Promise<DeviceResponseResult> {
     if (!this.isOpen)
       return Promise.reject(new DeviceToolError("offline", DEVICE_MESSAGES.offline));
     const requestId = `r${this.nextRequestId++}`;
     const full = { ...message, requestId } as DeviceRequest;
+    const queuedAtMs = Date.now();
+    let writtenAtMs: number | null = null;
     return new Promise<DeviceResponseResult>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
+        // Request id and type only: payloads can hold typed text.
+        this.log.info(
+          {
+            connectionId: this.connectionId,
+            requestId,
+            type: message.type,
+            writeMs: writtenAtMs === null ? null : writtenAtMs - queuedAtMs,
+            lastInboundAgoMs: Date.now() - this.lastInboundMs,
+            bufferedAmount: this.socket.bufferedAmount,
+          },
+          "remote_device_request_timeout",
+        );
         reject(new DeviceToolError("timeout", `The device did not answer ${message.type} in time`));
       }, timeoutMs);
       this.pending.set(requestId, {
         type: deviceResponseType(full.type),
         sessionId: full.sessionId,
+        ...(options.ordered ? { orderedSeq: this.nextOrderedSeq++ } : {}),
         resolve,
         reject,
         timer,
       });
-      this.sendJson(full).catch((error: unknown) => {
-        const entry = this.pending.get(requestId);
-        if (!entry) return;
-        this.pending.delete(requestId);
-        clearTimeout(entry.timer);
-        entry.reject(error instanceof Error ? error : new Error(String(error)));
-      });
+      this.sendJson(full)
+        .then(() => {
+          writtenAtMs = Date.now();
+          options.onWritten?.();
+          this.log.debug(
+            {
+              connectionId: this.connectionId,
+              requestId,
+              type: message.type,
+              writeMs: writtenAtMs - queuedAtMs,
+            },
+            "remote_device_request_sent",
+          );
+          return undefined;
+        })
+        .catch((error: unknown) => {
+          const entry = this.pending.get(requestId);
+          if (!entry) return;
+          this.pending.delete(requestId);
+          clearTimeout(entry.timer);
+          entry.reject(error instanceof Error ? error : new Error(String(error)));
+        });
     });
   }
 
@@ -228,6 +276,15 @@ export class DeviceLink {
     }
     if (message.type === "device.pong") return;
     if ("payload" in message && this.settle(message.type, message.payload)) return;
+    if ("payload" in message && message.type.endsWith(".response"))
+      this.log.debug(
+        {
+          connectionId: this.connectionId,
+          requestId: message.payload.requestId,
+          type: message.type,
+        },
+        "remote_device_response_unmatched",
+      );
     this.emit({ kind: "json", message });
   }
 
@@ -239,7 +296,27 @@ export class DeviceLink {
     const error = payload.error as { code: string; message: string } | null;
     if (error) entry.reject(new DeviceRequestError(error.code, error.message));
     else entry.resolve({ payload: payload as Record<string, unknown>, bytes });
+    if (!error && entry.orderedSeq !== undefined) this.failLostOrdered(entry.orderedSeq);
     return true;
+  }
+
+  /** Fails ordered requests sent before `seq`: the device answered past them, so theirs was lost. */
+  private failLostOrdered(seq: number): void {
+    for (const [requestId, entry] of this.pending) {
+      if (entry.orderedSeq === undefined || entry.orderedSeq >= seq) continue;
+      this.pending.delete(requestId);
+      clearTimeout(entry.timer);
+      this.log.info(
+        { connectionId: this.connectionId, requestId, type: entry.type },
+        "remote_device_answer_lost",
+      );
+      entry.reject(
+        new DeviceToolError(
+          "timeout",
+          "The device did not answer this input; later input went through",
+        ),
+      );
+    }
   }
 
   private emit(inbound: DeviceInbound): void {

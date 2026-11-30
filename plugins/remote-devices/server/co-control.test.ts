@@ -2,10 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pino from "pino";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeviceAgentTools } from "./agent-tools.js";
 import type { DeviceLink } from "./device-link.js";
-import { RemoteDevicesService, type RemoteDevicesDeps } from "./service.js";
+import { DeviceRequestError } from "./device-link.js";
+import { INPUT_STALL_MS, RemoteDevicesService, type RemoteDevicesDeps } from "./service.js";
 import type { DeviceActor } from "./sessions.js";
 
 // ADR-0074 §1 / spec A45.11: the person's Take control shares the device with the agent, both
@@ -26,6 +27,10 @@ interface SentRequest {
 class FakeDevice {
   readonly requests: SentRequest[] = [];
   autoAnswer = true;
+  /** Report each request as written to the socket (the real link does). */
+  reportWrites = false;
+  /** Answer the next live.start with no_session (the device restarted and lost the session). */
+  loseSessionOnce = false;
   constructor(private readonly service: () => RemoteDevicesService) {}
 
   readonly link = {
@@ -39,10 +44,20 @@ class FakeDevice {
           }),
         );
     },
-    request: (message: { type: string; sessionId: string; action?: { kind: string } }) =>
-      new Promise((resolve) => {
+    request: (
+      message: { type: string; sessionId: string; action?: { kind: string } },
+      _timeoutMs?: number,
+      options?: { onWritten?: () => void },
+    ) =>
+      new Promise((resolve, reject) => {
         const finish = () => resolve({ payload: {}, bytes: undefined });
         this.requests.push({ ...message, finish });
+        if (message.type === "device.live.start.request" && this.loseSessionOnce) {
+          this.loseSessionOnce = false;
+          reject(new DeviceRequestError("no_session", "no active control session"));
+          return;
+        }
+        if (this.reportWrites) queueMicrotask(() => options?.onWritten?.());
         if (this.autoAnswer) finish();
       }),
     rejectSession: () => {},
@@ -175,6 +190,43 @@ describe("device co-control (ADR-0074 §1, A45.11)", () => {
     const result = await agentClick;
     expect(result.isError).toBe(false);
     expect(result.text).toContain("The user is also controlling this device.");
+  });
+
+  it("an unanswered step holds the next one for INPUT_STALL_MS only, order kept", async () => {
+    service.takeControl(DEVICE);
+    await service.input(USER, DEVICE, { kind: "key", keys: ["shift"] }, { space: "device" });
+    vi.useFakeTimers();
+    try {
+      device.autoAnswer = false;
+      device.reportWrites = true;
+      device.requests.length = 0;
+      const lost = service.input(USER, DEVICE, { kind: "move", x: 1, y: 1 }, { space: "device" });
+      const click = service.input(USER, DEVICE, { kind: "click", x: 2, y: 2 }, { space: "device" });
+      const key = service.input(USER, DEVICE, { kind: "key", keys: ["a"] }, { space: "device" });
+      await vi.advanceTimersByTimeAsync(INPUT_STALL_MS - 10);
+      expect(device.inputs()).toEqual(["move"]);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(device.inputs()).toEqual(["move", "click"]);
+      // An answered step lets the next one go at once.
+      device.requests[1]!.finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(device.inputs()).toEqual(["move", "click", "key"]);
+      device.requests[2]!.finish();
+      await Promise.all([click, key]);
+      device.requests[0]!.finish();
+      await lost;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a live start the device answers no_session leaves exactly one stream", async () => {
+    device.loseSessionOnce = true;
+    const viewer = { frame: () => {}, video: () => {}, cursor: () => {}, clipboard: () => {} };
+    const started = await service.liveSubscribe(DEVICE, "viewer-1", viewer, { maxFps: 15 });
+    const live = (service as unknown as { live: Map<string, { streamId: string }> }).live;
+    expect([...live.keys()]).toEqual([started.streamId]);
+    expect(device.requests.filter((r) => r.type === "device.live.start.request")).toHaveLength(2);
   });
 
   it("adds the note only while the person sent input in the last 5 s", async () => {

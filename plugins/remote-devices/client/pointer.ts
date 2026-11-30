@@ -7,6 +7,8 @@ import type { Size } from "./model";
 
 /** Pointer moves leave at most this often (60 Hz). */
 export const MOVE_INTERVAL_MS = 16;
+/** A move still unanswered after this stops holding the next one (a lost or very late answer). */
+export const MOVE_STALL_MS = 1_000;
 /** Wheel / two-finger deltas are batched this long before one `scroll` leaves. */
 export const SCROLL_INTERVAL_MS = 16;
 /** Pixels of one wheel notch for devices without pixel scrolling. */
@@ -67,12 +69,15 @@ export function clientToDevice(
 /**
  * Pointer moves to the device: the newest point wins, at most one request in flight and one every
  * `MOVE_INTERVAL_MS`. A slow link therefore never queues moves; the device pointer jumps to where
- * the person's pointer is now. `flush` sends the pending point at once (before a button press, so
+ * the person's pointer is now. A move unanswered for `MOVE_STALL_MS` no longer counts as in
+ * flight, so a lost answer never freezes the pointer. `flush` sends the pending point at once (before a button press, so
  * the press lands where the pointer is).
  */
 export class MoveCoalescer {
   private pending: { x: number; y: number } | null = null;
   private inFlight = false;
+  private flight = 0;
+  private stall: ReturnType<typeof setTimeout> | null = null;
   private lastSentMs = Number.NEGATIVE_INFINITY;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -97,6 +102,8 @@ export class MoveCoalescer {
     this.pending = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.stall) clearTimeout(this.stall);
+    this.stall = null;
   }
 
   private pump(): void {
@@ -113,13 +120,19 @@ export class MoveCoalescer {
     this.pending = null;
     this.inFlight = true;
     this.lastSentMs = this.deps.now();
+    const flight = ++this.flight;
+    const land = () => {
+      if (flight !== this.flight || !this.inFlight) return;
+      if (this.stall) clearTimeout(this.stall);
+      this.stall = null;
+      this.inFlight = false;
+      this.pump();
+    };
+    this.stall = setTimeout(land, MOVE_STALL_MS);
     void this.deps
       .send(point)
       .catch(() => {})
-      .finally(() => {
-        this.inFlight = false;
-        this.pump();
-      });
+      .finally(land);
   }
 }
 

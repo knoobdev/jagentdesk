@@ -35,7 +35,12 @@ import type {
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { AuditLog, type AuditEntry } from "./audit.js";
 import { fullScreenMapping, toDevicePoint, type ScreenshotMapping } from "./coords.js";
-import { DeviceLink, DeviceRequestError, type DeviceInbound } from "./device-link.js";
+import {
+  DeviceLink,
+  DeviceRequestError,
+  type DeviceInbound,
+  type DeviceRequestOptions,
+} from "./device-link.js";
 import { DevicePairing, type PairingDeps, type PairingView } from "./pairing.js";
 import { DeviceRegistry } from "./registry.js";
 import { sensitiveAtPoint, sensitiveNode } from "./sensitive.js";
@@ -126,6 +131,12 @@ const ADMISSION_TIMEOUT_MS = 30_000;
 const PAIRING_TIMEOUT_MS = 15 * 60_000;
 /** An agent's tool result notes the person's input sent within this window (ADR-0074 §1). */
 export const USER_ACTIVE_WINDOW_MS = 5_000;
+/**
+ * How long an input step that left but is not answered yet holds the next one. Answers take
+ * well under a second even on a congested 2 Mbit/s link; beyond this the next step goes out behind
+ * it on the wire.
+ */
+export const INPUT_STALL_MS = 1_000;
 const SCREEN_SCOPES: DeviceScope[] = ["screen"];
 const INPUT_SCOPES: DeviceScope[] = ["screen", "input"];
 
@@ -1230,14 +1241,18 @@ export class RemoteDevicesService {
             toolName: options.toolName ?? `device_${action.kind}`,
           });
         }
-        await this.enqueueInput(key, actor, () =>
-          link.request({
-            type: "device.input.request",
-            sessionId: session.sessionId,
-            ...(target.childId ? { target: target.childId } : {}),
-            action: mapped,
-            ...(display ? { display } : {}),
-          }),
+        await this.enqueueInput(key, actor, (ordered) =>
+          link.request(
+            {
+              type: "device.input.request",
+              sessionId: session.sessionId,
+              ...(target.childId ? { target: target.childId } : {}),
+              action: mapped,
+              ...(display ? { display } : {}),
+            },
+            undefined,
+            ordered,
+          ),
         );
         // A person's pointer moves arrive up to 60 times a second; the audit keeps the clicks,
         // drags, keys and scrolls around them.
@@ -1303,13 +1318,17 @@ export class RemoteDevicesService {
         const action: DeviceInputAction = capabilities.includes("touch")
           ? { kind: "tap", x, y }
           : { kind: "click", x, y, button: "left", count: 1 };
-        await this.enqueueInput(key, actor, () =>
-          link.request({
-            type: "device.input.request",
-            sessionId: session.sessionId,
-            ...(target.childId ? { target: target.childId } : {}),
-            action,
-          }),
+        await this.enqueueInput(key, actor, (ordered) =>
+          link.request(
+            {
+              type: "device.input.request",
+              sessionId: session.sessionId,
+              ...(target.childId ? { target: target.childId } : {}),
+              action,
+            },
+            undefined,
+            ordered,
+          ),
         );
         this.auditAction(actor, key, "tap_element", true);
         return node;
@@ -1396,12 +1415,16 @@ export class RemoteDevicesService {
   ): Promise<void> {
     await this.withSession(key, actor, scopes, async ({ link, session, target, capabilities }) => {
       requireCapability({ capabilities }, capability);
-      const send = () =>
-        link.request({
-          ...request,
-          sessionId: session.sessionId,
-          ...(target.childId ? { target: target.childId } : {}),
-        } as never);
+      const send = (ordered?: DeviceRequestOptions) =>
+        link.request(
+          {
+            ...request,
+            sessionId: session.sessionId,
+            ...(target.childId ? { target: target.childId } : {}),
+          } as never,
+          undefined,
+          ordered,
+        );
       // Open and OS buttons drive the screen, so they share the input queue; file calls do not.
       await (scopes.includes("input") ? this.enqueueInput(key, actor, send) : send());
       this.auditAction(actor, key, request.type.replace(/^device\.|\.request$/g, ""), true, detail);
@@ -1409,27 +1432,49 @@ export class RemoteDevicesService {
   }
 
   /**
-   * Runs one input step of `actor` on `key` after every step queued before it. An agent step
-   * that waited behind others is checked against Pause agent again before it runs.
+   * Runs one input step of `actor` on `key` after every step queued before it (ADR-0074 §1: one
+   * queue in arrival order). An agent step that waited behind others is checked against Pause
+   * agent again before it runs.
+   *
+   * The next step goes out when this one is answered, or {@link INPUT_STALL_MS} after this one
+   * left while its answer is still missing. The device runs input in arrival order either way,
+   * so order holds, and an answer that is slow or lost (a congested link) never freezes the
+   * input behind it; the device's answer to that later step fails a lost one at once
+   * (`DeviceLink` ordered requests).
    */
-  private enqueueInput<T>(key: string, actor: DeviceActor, run: () => Promise<T>): Promise<T> {
+  private enqueueInput<T>(
+    key: string,
+    actor: DeviceActor,
+    run: (ordered: DeviceRequestOptions) => Promise<T>,
+  ): Promise<T> {
     if (actor.kind === "user") this.userInputAtMs.set(key, Date.now());
     const previous = this.inputQueues.get(key) ?? Promise.resolve();
-    const next = previous
+    let release!: () => void;
+    const turn = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let stall: ReturnType<typeof setTimeout> | null = null;
+    const next = previous.then(() => {
+      this.sessions.assertNotPaused(key, actor);
+      return run({
+        ordered: true,
+        onWritten: () => {
+          stall = setTimeout(release, INPUT_STALL_MS);
+          stall.unref?.();
+        },
+      });
+    });
+    void next
       .catch(() => {})
-      .then(() => {
-        this.sessions.assertNotPaused(key, actor);
-        return run();
-      });
-    const tail: Promise<void> = next
-      .then(
-        () => undefined,
-        () => undefined,
-      )
       .finally(() => {
-        if (this.inputQueues.get(key) === tail) this.inputQueues.delete(key);
+        if (stall) clearTimeout(stall);
+        release();
       });
-    this.inputQueues.set(key, tail);
+    this.inputQueues.set(key, turn);
+    void turn.then(() => {
+      if (this.inputQueues.get(key) === turn) this.inputQueues.delete(key);
+      return undefined;
+    });
     return next;
   }
 
@@ -1975,13 +2020,17 @@ export class RemoteDevicesService {
     const actor: DeviceActor = { kind: "user" };
     await this.withSession(key, actor, INPUT_SCOPES, async ({ link, session, target }) => {
       this.requireClipboard(target, value.imagePngBase64 !== undefined);
-      await this.enqueueInput(key, actor, () =>
-        link.request({
-          type: "device.clipboard.set.request",
-          sessionId: session.sessionId,
-          ...(value.text !== undefined ? { text: value.text } : {}),
-          ...(value.imagePngBase64 !== undefined ? { imagePngBase64: value.imagePngBase64 } : {}),
-        }),
+      await this.enqueueInput(key, actor, (ordered) =>
+        link.request(
+          {
+            type: "device.clipboard.set.request",
+            sessionId: session.sessionId,
+            ...(value.text !== undefined ? { text: value.text } : {}),
+            ...(value.imagePngBase64 !== undefined ? { imagePngBase64: value.imagePngBase64 } : {}),
+          },
+          undefined,
+          ordered,
+        ),
       );
       this.auditAction(
         actor,

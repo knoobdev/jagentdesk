@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clientToDevice,
   MOVE_INTERVAL_MS,
+  MOVE_STALL_MS,
   MoveCoalescer,
   pictureSize,
   SCROLL_INTERVAL_MS,
@@ -75,6 +76,36 @@ describe("MoveCoalescer", () => {
     pending.shift()!();
     await vi.advanceTimersByTimeAsync(MOVE_INTERVAL_MS * 2);
     expect(sent).toHaveLength(2);
+    coalescer.stop();
+  });
+
+  it("a move whose answer never comes holds the next one for MOVE_STALL_MS only", async () => {
+    const sent: Array<{ x: number; y: number }> = [];
+    const pending: Array<() => void> = [];
+    const coalescer = new MoveCoalescer({
+      send: (point) => {
+        sent.push(point);
+        return new Promise<void>((resolve) => pending.push(resolve));
+      },
+      now: () => Date.now(),
+    });
+    coalescer.offer({ x: 1, y: 1 });
+    coalescer.offer({ x: 2, y: 2 });
+    await vi.advanceTimersByTimeAsync(MOVE_STALL_MS - 1);
+    expect(sent).toEqual([{ x: 1, y: 1 }]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toEqual([
+      { x: 1, y: 1 },
+      { x: 2, y: 2 },
+    ]);
+    // The late answer of the first move does not release the second one early.
+    coalescer.offer({ x: 3, y: 3 });
+    pending.shift()!();
+    await vi.advanceTimersByTimeAsync(MOVE_INTERVAL_MS);
+    expect(sent).toHaveLength(2);
+    pending.shift()!();
+    await vi.advanceTimersByTimeAsync(MOVE_INTERVAL_MS);
+    expect(sent).toHaveLength(3);
     coalescer.stop();
   });
 });

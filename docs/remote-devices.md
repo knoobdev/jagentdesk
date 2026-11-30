@@ -49,7 +49,10 @@ owner stopped control`; the call after that asks for consent again.
   agent keeps its lease and both drive the device (`ADR-0074` §1). Every input step of the person and of the agents
   goes through one queue per target in arrival order (`enqueueInput` in `service.ts`), so a click never lands inside
   someone else's typing. Consent and the sensitive-label card happen before a step joins the queue, so a pending card
-  never blocks the person. While the person sent input in the last 5 s, each `device_*` result ends with
+  never blocks the person. A step holds the next one until it is answered or for 1 s after it left (`INPUT_STALL_MS`),
+  whichever comes first: the device runs input in arrival order anyway, so a slow or lost answer on a congested link
+  never freezes the queue for the 30 s request timeout. A lost answer fails as soon as the device answers a later step
+  (ordered requests in `device-link.ts`). While the person sent input in the last 5 s, each `device_*` result ends with
   `The user is also controlling this device.`
 - Pause agent refuses every agent call on the target with `Paused by the user`, including a step already queued; the
   lease stays. Resume agent lifts it. Only another agent gets `Device in use by <agent title>`.
@@ -204,8 +207,8 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   box (`clientToDevice`), so fit, 100 % (one device pixel per screen pixel), pinch zoom and scrolling all map the
   same way. On web (`client/live-input.web.ts`) the mouse works like a remote desktop: press and release go out as
   `button_down` / `button_up` to devices with `features.pointerButtons` (drag-select, window drags and the device's own
-  double-click timing), else as one click or drag on release; every move goes out, newest-wins, one request in flight,
-  ≤ 60 Hz (`MoveCoalescer`), and the person's own moves are not written to the audit log. The wheel and trackpad send
+  double-click timing), else as one click or drag on release; every move goes out, newest-wins, one request in flight
+  (a move unanswered for 1 s stops counting), ≤ 60 Hz (`MoveCoalescer`), and the person's own moves are not written to the audit log. The wheel and trackpad send
   pixel deltas batched per frame to devices with `features.pixelScroll`, fractional notches to the rest; Ctrl+wheel
   and trackpad pinch zoom the view. The device pointer is drawn by the app from the device's cursor image and hotspot
   (`live.cursor`), at the person's own pointer while it is over the picture, so it never waits for a frame; the
