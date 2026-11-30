@@ -65,6 +65,7 @@ release notes live in [`releases/`](releases/v0.12.5.md).
 - [remote-devices.md](remote-devices.md) — the Remote devices built-in: devices, lease, consent, `device_*` tools, RPCs.
 - [remote-devices-protocol.md](remote-devices-protocol.md) — wire protocol between a device agent and the daemon.
 - [device-agent.md](device-agent.md) — the desktop device agent in Go: layout, platform gotchas, Xvfb test, signing and updates.
+- [device-agent-android.md](device-agent-android.md) — the Android device agent APK: why not on Play, command mapping, owner side, tests, releases.
 - [simulators.md](simulators.md) — the Devices & simulators built-in.
 - [host-tools.md](host-tools.md) — host capabilities and the tool installer.
 - [agentic-browser.md](agentic-browser.md) — the Agentic browser built-in.
