@@ -33,10 +33,14 @@ const (
 
 // X is one connection to an X server.
 type X struct {
-	mu     sync.Mutex
-	conn   *xgb.Conn
-	screen *xproto.ScreenInfo
-	randr  bool
+	mu sync.Mutex
+	// MIT-SHM capture for the live view (shm_linux.go); shmOff after it failed once.
+	shm     *shmBuf
+	shmInit bool
+	shmOff  bool
+	conn    *xgb.Conn
+	screen  *xproto.ScreenInfo
+	randr   bool
 
 	minKC, maxKC xproto.Keycode
 	perKC        int
@@ -75,6 +79,7 @@ func (x *X) Close() error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.restoreScratch()
+	x.releaseShm()
 	x.conn.Close()
 	return nil
 }
