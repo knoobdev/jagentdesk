@@ -6,6 +6,7 @@ import type {
   JAgentDeskToolExecutionContext,
   JAgentDeskToolResult,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { BrowserAutomationBrowserIdSchema } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
 
@@ -25,12 +26,15 @@ export interface RegisterBrowserToolsOptions {
       context: JAgentDeskToolExecutionContext,
     ) => Promise<JAgentDeskToolResult>,
   ) => void;
-  broker: Pick<BrowserToolsBroker, "execute" | "listBrowserHosts">;
+  broker: Pick<BrowserToolsBroker, "execute" | "listBrowserHosts"> &
+    Partial<Pick<BrowserToolsBroker, "shareLocalFile">>;
   callerAgentId?: string;
   resolveCallerAgent: () => CallerAgentContext | null;
 }
 
 const HTTP_URL_ONLY_MESSAGE = "URL must use http/https only";
+const NEW_TAB_URL_MESSAGE =
+  "URL must use http/https, or be a file:// URL or absolute path of a local .html, .htm, .svg or .pdf file";
 const WORKSPACE_CONTEXT_MESSAGE =
   "This browser tool needs a workspace. Start the agent from a JAgentDesk workspace before calling browser_new_tab or browser_list_tabs.";
 const URL_WHITESPACE_PATTERN = /\s/;
@@ -46,6 +50,20 @@ const BrowserHttpUrlInputSchema = z
         code: "custom",
         message: HTTP_URL_ONLY_MESSAGE,
       });
+      return z.NEVER;
+    }
+    return normalized;
+  });
+// browser_new_tab also opens a local .html/.htm/.svg/.pdf file: `file://` URL or absolute path.
+const BrowserNewTabUrlInputSchema = z
+  .string()
+  .trim()
+  .transform((value, context) => {
+    const local = readLocalFileTarget(value);
+    if (local) return pathToFileURL(local).href;
+    const normalized = normalizeHttpUrlInput(value);
+    if (!normalized) {
+      context.addIssue({ code: "custom", message: NEW_TAB_URL_MESSAGE });
       return z.NEVER;
     }
     return normalized;
@@ -117,8 +135,8 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       description:
         "Open a background browser tab in this agent's workspace. Choose a browserHostId when multiple browser hosts can open tabs. Use the returned browserId for tab commands.",
       inputSchema: {
-        url: BrowserHttpUrlInputSchema.optional().describe(
-          "An HTTP or HTTPS URL. A URL without a scheme uses HTTP.",
+        url: BrowserNewTabUrlInputSchema.optional().describe(
+          "An HTTP or HTTPS URL (a URL without a scheme uses HTTP), or a file:// URL or absolute path of a local .html, .htm, .svg or .pdf file such as a report you wrote.",
         ),
         browserHostId: z
           .string()
@@ -128,11 +146,21 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
           .describe("Destination ID from browser_list_hosts."),
       },
     },
-    async ({ url, browserHostId }) => {
+    async ({ url: target, browserHostId }: { url?: string; browserHostId?: string }) => {
       const context = resolveBrowserToolContext(options);
       const missingWorkspace = requireWorkspaceContext(context);
       if (missingWorkspace) {
         return missingWorkspace;
+      }
+      let url = target;
+      if (target?.startsWith("file:")) {
+        const shared = options.broker.shareLocalFile
+          ? await options.broker.shareLocalFile(fileURLToPath(target))
+          : { error: "This host cannot open local files in its browser." };
+        if ("error" in shared) {
+          return { content: [{ type: "text", text: shared.error }], isError: true };
+        }
+        url = shared.url;
       }
       const payload = await options.broker.execute({
         agentId: context.agentId,
@@ -811,6 +839,17 @@ function resolveBrowserToolContext(options: RegisterBrowserToolsOptions): {
     ...(callerAgent?.cwd ? { cwd: callerAgent.cwd } : {}),
     ...(callerAgent?.workspaceId ? { workspaceId: callerAgent.workspaceId } : {}),
   };
+}
+
+function readLocalFileTarget(value: string): string | null {
+  if (/^file:\/\//i.test(value)) {
+    try {
+      return fileURLToPath(value);
+    } catch {
+      return null;
+    }
+  }
+  return value.startsWith("/") ? value : null;
 }
 
 function normalizeHttpUrlInput(value: string): string | null {

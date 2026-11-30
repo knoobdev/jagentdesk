@@ -211,6 +211,12 @@ import {
 import type { HostAdd, HostUpdate, HostDirectory } from "@jagentdesk/protocol/hosts";
 import type { NotificationPreferences } from "@jagentdesk/protocol/notification-preferences";
 import type {
+  BrowserScreencastEndedMessage,
+  BrowserScreencastFrameMessage,
+  BrowserTabsListPayload,
+} from "@jagentdesk/protocol/browser-automation/agent-tabs";
+import type { BrowserViewInput } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
+import type {
   NotificationFeedListPayload,
   NotificationFeedMarkReadPayload,
 } from "@jagentdesk/protocol/notification-feed";
@@ -9355,6 +9361,87 @@ export class DaemonClient {
   private requireWorktreeManagement(): void {
     if (this.lastServerInfoMessage?.features?.worktreeManagement !== true)
       throw new Error("Update the host or turn on Worktrees to manage its worktrees");
+  }
+
+  /** The browser tabs an agent opened in a desktop app (spec 04 §27f). */
+  async listAgentBrowserTabs(
+    agentId: string,
+    options?: { requestId?: string },
+  ): Promise<BrowserTabsListPayload> {
+    this.requireBrowserTabsView();
+    return this.sendNamespacedCorrelatedSessionRequest<"browser.tabs.list.response">({
+      requestId: options?.requestId,
+      message: { type: "browser.tabs.list.request", agentId },
+    });
+  }
+
+  /** Starts receiving `browser.tab.frame` for a tab; `error` says why the tab cannot be shown. */
+  async subscribeBrowserTabFrames(
+    input: { agentId: string; browserId: string },
+    options?: { requestId?: string },
+  ): Promise<{ device: string | null; error: string | null }> {
+    this.requireBrowserTabsView();
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"browser.tab.frames.subscribe.response">({
+        requestId: options?.requestId,
+        message: { type: "browser.tab.frames.subscribe.request", ...input },
+      });
+    return { device: payload.device, error: payload.error };
+  }
+
+  async unsubscribeBrowserTabFrames(
+    browserId: string,
+    options?: { requestId?: string },
+  ): Promise<void> {
+    this.requireBrowserTabsView();
+    await this.sendNamespacedCorrelatedSessionRequest<"browser.tab.frames.unsubscribe.response">({
+      requestId: options?.requestId,
+      message: { type: "browser.tab.frames.unsubscribe.request", browserId },
+    });
+  }
+
+  /** Sends a tap, scroll, text or navigation to a tab being watched. Resolves to an error or null. */
+  async sendBrowserTabInput(
+    input: { agentId: string; browserId: string; input: BrowserViewInput },
+    options?: { requestId?: string },
+  ): Promise<string | null> {
+    this.requireBrowserTabsView();
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"browser.tab.input.response">(
+      {
+        requestId: options?.requestId,
+        message: { type: "browser.tab.input.request", ...input },
+      },
+    );
+    return payload.error;
+  }
+
+  /** Desktop browser host: a screencast frame of a tab the daemon asked to stream. */
+  sendBrowserScreencastFrame(frame: Omit<BrowserScreencastFrameMessage, "type">): boolean {
+    // A frame lost to a dropped connection is replaced by the next one.
+    try {
+      void this.sendSessionMessageStrict({ type: "browser.screencast.frame", ...frame }).catch(
+        () => undefined,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Desktop browser host: a screencast stopped because its tab went away. */
+  sendBrowserScreencastEnded(input: Omit<BrowserScreencastEndedMessage, "type">): void {
+    try {
+      void this.sendSessionMessageStrict({ type: "browser.screencast.ended", ...input }).catch(
+        () => undefined,
+      );
+    } catch {
+      // Disconnected: the daemon ends the stream when the desktop's connection goes.
+    }
+  }
+
+  private requireBrowserTabsView(): void {
+    if (this.lastServerInfoMessage?.features?.browserTabsView !== true)
+      throw new Error("Update the host to see this agent's browser tabs");
   }
 
   private requireNotificationFeed(): void {

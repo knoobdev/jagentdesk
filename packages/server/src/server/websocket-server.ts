@@ -91,6 +91,7 @@ import {
   type PushNotificationSender,
 } from "./push/index.js";
 import { NotificationFeed, type NotificationFeedChange } from "./notification-feed/feed.js";
+import { BrowserTabViewers } from "./browser-tools/tab-viewers.js";
 import { HostStatsSampler } from "./host-stats/sampler.js";
 import { createPlatformHostStatsSource } from "./host-stats/readers.js";
 import { type ScriptHealthState } from "./script-health-monitor.js";
@@ -840,6 +841,8 @@ export class VoiceAssistantWebSocketServer {
   private unsubscribeTerminalActivity: (() => void) | null = null;
 
   private readonly browserToolsBroker: BrowserToolsBroker | null;
+  /** Phone view of desktop browser tabs (spec 04 §27f); null without a browser broker. */
+  private readonly browserTabViewers: BrowserTabViewers | null = null;
 
   private readonly hubRelationships: HubRelationshipManagement | null;
 
@@ -960,6 +963,15 @@ export class VoiceAssistantWebSocketServer {
     this.daemonVersion = daemonVersion.trim();
     this.daemonRuntimeConfig = daemonRuntimeConfig;
     this.browserToolsBroker = browserToolsBroker ?? null;
+    if (this.browserToolsBroker) {
+      this.browserTabViewers = new BrowserTabViewers({
+        broker: this.browserToolsBroker,
+        logger: this.logger,
+      });
+      this.browserToolsBroker.onAgentTabsChanged((agentIds) =>
+        this.broadcastBrowserTabsChanged(agentIds),
+      );
+    }
     this.hubRelationships = hubRelationships ?? null;
     this.pairing = pairing ?? null;
     this.sasPairing = pairing
@@ -2323,6 +2335,7 @@ export class VoiceAssistantWebSocketServer {
         }),
       pushNotifications: this.pushNotifications,
       notificationFeed: this.notificationFeed,
+      browserTabViewers: this.browserTabViewers,
       hostStats: this.hostStats,
       jagentdeskHome: this.jagentdeskHome,
       worktreesRoot: this.worktreesRoot,
@@ -3041,6 +3054,8 @@ export class VoiceAssistantWebSocketServer {
         checkoutDiffAll: true,
         // COMPAT(notificationFeed): added in v0.12.3, remove gate after 2027-06-01.
         notificationFeed: true,
+        // COMPAT(browserTabsView): added in v0.12.6, remove gate after 2027-06-01.
+        ...(this.browserTabViewers ? { browserTabsView: true } : {}),
         // COMPAT(hostStats): added in v0.12.4, remove gate after 2027-06-01.
         hostStats: true,
         workspaceRequestReceipts: true,
@@ -3221,6 +3236,9 @@ export class VoiceAssistantWebSocketServer {
 
     if (connection.sockets.size === 0) {
       this.unregisterBrowserToolsClient(connection.clientId);
+      // A client that went away stops its live views now, not after the reconnect grace: the
+      // desktop would otherwise stream frames to nobody (spec 04 §27f).
+      connection.session.releaseBrowserTabViews();
       // Plugin sessions are ephemeral in-process sockets: never hold them in the
       // external reconnect-grace window. Clean up immediately and resolve `closed`
       // so the PluginRuntime can complete its stop/reload sequence deterministically.
@@ -4438,6 +4456,18 @@ export class VoiceAssistantWebSocketServer {
       body: params.body,
       target: { type: "agent", agentId: params.agentId, workspaceId: params.workspaceId },
     });
+  }
+
+  // Spec 04 §27f: clients re-list an agent's browser tabs when it opens or closes one, or when the
+  // desktop holding them connects or leaves.
+  private broadcastBrowserTabsChanged(agentIds: string[]): void {
+    const message = wrapSessionMessage({ type: "browser.tabs.changed", payload: { agentIds } });
+    for (const [ws, connection] of this.sessions) {
+      if (connection.kind !== "trusted" || this.pluginSocketIds.has(ws)) continue;
+      if (!connection.session.getPermissions().includes("workspace.read")) continue;
+      if (!connection.session.wantsEvent("browser.tabs.changed", ws)) continue;
+      this.sendToClient(ws, message);
+    }
   }
 
   private broadcastNotificationFeedChange(change: NotificationFeedChange): void {

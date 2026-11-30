@@ -1,6 +1,10 @@
 import type { BrowserAutomationHostCapability } from "@jagentdesk/protocol/browser-automation/capabilities";
 import { BROWSER_AUTOMATION_COMMAND_NAMES } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@jagentdesk/protocol/messages";
+import type {
+  BrowserScreencastEndedMessage,
+  BrowserScreencastFrameMessage,
+} from "@jagentdesk/protocol/browser-automation/agent-tabs";
 import { getDesktopHost, type DesktopHostBridge } from "@/desktop/host";
 import { syncFingerprintProfileNow } from "@/desktop/browser/fingerprint-profile-sync";
 import {
@@ -42,6 +46,46 @@ interface BrowserAutomationClient {
     handler: (message: BrowserAutomationExecuteRequest) => void,
   ): () => void;
   sendBrowserAutomationExecuteResponse(response: BrowserAutomationExecuteResponse): void;
+  /** Spec 04 §27f: forwards a tab's live-view frames to the daemon that asked for them. */
+  sendBrowserScreencastFrame?(frame: Omit<BrowserScreencastFrameMessage, "type">): boolean;
+  sendBrowserScreencastEnded?(input: Omit<BrowserScreencastEndedMessage, "type">): void;
+}
+
+// Spec 04 §27f: main streams a tab's frames to this window; each goes to the daemon connection
+// that started the live view. A window can be connected to several hosts.
+const screencastClientsByBrowserId = new Map<string, BrowserAutomationClient>();
+let screencastBridgeInstalled = false;
+
+function installScreencastBridge(getHost: () => DesktopHostBridge | null): void {
+  if (screencastBridgeInstalled) return;
+  const on = getHost()?.events?.on;
+  if (!on) return;
+  screencastBridgeInstalled = true;
+  void on("browser-screencast-frame", (payload) => {
+    const frame = payload as Omit<BrowserScreencastFrameMessage, "type">;
+    screencastClientsByBrowserId.get(frame.browserId)?.sendBrowserScreencastFrame?.(frame);
+  });
+  void on("browser-screencast-ended", (payload) => {
+    const ended = payload as Omit<BrowserScreencastEndedMessage, "type">;
+    const client = screencastClientsByBrowserId.get(ended.browserId);
+    screencastClientsByBrowserId.delete(ended.browserId);
+    client?.sendBrowserScreencastEnded?.(ended);
+  });
+}
+
+function trackScreencastClient(
+  request: BrowserAutomationExecuteRequest,
+  client: BrowserAutomationClient,
+): void {
+  if (request.command.command !== "view_screencast") return;
+  const { browserId, action } = request.command.args;
+  if (action === "start") screencastClientsByBrowserId.set(browserId, client);
+  else if (screencastClientsByBrowserId.get(browserId) === client)
+    screencastClientsByBrowserId.delete(browserId);
+}
+
+function isViewerCommand(request: BrowserAutomationExecuteRequest): boolean {
+  return request.command.command === "view_screencast" || request.command.command === "view_input";
 }
 
 export interface BrowserAutomationHandlerOptions {
@@ -62,8 +106,25 @@ export function mountBrowserAutomationHandler(
 ): () => void {
   installBrowserProxyRendererBridge();
   const getHost = options.getHost ?? getDesktopHost;
+  installScreencastBridge(getHost);
   const activity = useBrowserActivityStore.getState();
   const unsubscribe = options.client.on("browser.automation.execute.request", (request) => {
+    // A phone watching a tab is not an agent step: keep it out of the cockpit timeline.
+    if (isViewerCommand(request)) {
+      trackScreencastClient(request, options.client);
+      void handleBrowserAutomationRequest({
+        client: options.client,
+        getHost,
+        request,
+        serverId: options.serverId,
+        ensureResidentBrowserWebview:
+          options.ensureResidentBrowserWebview ?? ensureResidentBrowserWebviewDefault,
+        readHostBrowserRouting: options.readHostBrowserRouting ?? readHostBrowserRoutingDefault,
+        prepareHostBrowserPartition:
+          options.prepareHostBrowserPartition ?? prepareHostBrowserPartitionDefault,
+      });
+      return;
+    }
     // Record every agent browser command as a live step for the cockpit timeline.
     const argBrowserId = readArgBrowserId(request);
     activity.begin({
@@ -113,6 +174,9 @@ export function mountBrowserAutomationHandler(
   });
   return () => {
     unsubscribe();
+    for (const [browserId, client] of screencastClientsByBrowserId) {
+      if (client === options.client) screencastClientsByBrowserId.delete(browserId);
+    }
   };
 }
 

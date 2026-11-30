@@ -601,6 +601,34 @@ describe("registerBrowserTools", () => {
     ]);
   });
 
+  test("new tab opens a local web file through its loopback share (spec 04 §27f)", async () => {
+    const harness = new BrowserToolHarness();
+    harness.broker.setResponse(newTabPayload());
+    const shared: string[] = [];
+    Object.assign(harness.broker, {
+      shareLocalFile: async (filePath: string) => {
+        shared.push(filePath);
+        return { url: "http://127.0.0.1:6966/api/agent-files/tok/report.html" };
+      },
+    });
+
+    await harness.execute("browser_new_tab", { url: "file:///repo/docs/report.html" });
+    await harness.execute("browser_new_tab", { url: "/repo/docs/report.html" });
+
+    expect(shared).toEqual(["/repo/docs/report.html", "/repo/docs/report.html"]);
+    expect(harness.broker.calls.map((call) => call.command)).toEqual([
+      {
+        command: "new_tab",
+        args: { url: "http://127.0.0.1:6966/api/agent-files/tok/report.html" },
+      },
+      {
+        command: "new_tab",
+        args: { url: "http://127.0.0.1:6966/api/agent-files/tok/report.html" },
+      },
+    ]);
+    expect(harness.validate("browser_new_tab", { url: "ftp://example.com/x" }).success).toBe(false);
+  });
+
   test("new tab sends workspace in the request envelope", async () => {
     const harness = new BrowserToolHarness();
     harness.broker.setResponse(newTabPayload());
@@ -710,11 +738,6 @@ describe("registerBrowserTools", () => {
       name: "navigate rejects file URLs",
       toolName: "browser_navigate",
       input: { browserId: BROWSER_ID, url: "file:///tmp/index.html" },
-    },
-    {
-      name: "new tab rejects file URLs",
-      toolName: "browser_new_tab",
-      input: { url: "file:///tmp/index.html" },
     },
     {
       name: "navigate rejects invalid ports",
