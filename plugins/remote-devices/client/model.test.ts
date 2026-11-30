@@ -18,6 +18,7 @@ import {
   textEditToActions,
   pathCrumbs,
   joinDevicePath,
+  showsOpenH264Hint,
   stageToDevice,
   visibleTransfers,
   wheelToNotches,
@@ -412,5 +413,37 @@ describe("gestureToAction from a finger on a computer (ADR-0076 §2)", () => {
       count: 1,
     });
     expect(gestureToAction({ ...base, durationMs: 100 })).toMatchObject({ button: "left" });
+  });
+});
+
+describe("showsOpenH264Hint", () => {
+  const linuxWith = (features: RemoteDeviceView["features"]) => ({
+    platform: "linux" as const,
+    features,
+  });
+  const openh264 = {
+    codec: "h264",
+    api: "openh264",
+    hardware: false,
+  } as NonNullable<NonNullable<RemoteDeviceView["features"]>["videoEncoders"]>[number];
+
+  it("shows on a Linux device streaming JPEG because it has no encoder", () => {
+    expect(showsOpenH264Hint(linuxWith({ videoEncoders: [] }), "jpeg")).toBe(true);
+    expect(showsOpenH264Hint(linuxWith({ cursor: true }), "jpeg")).toBe(true);
+  });
+
+  it("stays hidden when the device has an encoder, streams H.264 or has not started", () => {
+    expect(showsOpenH264Hint(linuxWith({ videoEncoders: [openh264] }), "jpeg")).toBe(false);
+    expect(showsOpenH264Hint(linuxWith({ videoEncoders: [openh264] }), "h264")).toBe(false);
+    expect(showsOpenH264Hint(linuxWith({ videoEncoders: [] }), null)).toBe(false);
+  });
+
+  it("is only for Linux agents that report features", () => {
+    expect(
+      showsOpenH264Hint({ platform: "windows", features: { videoEncoders: [] } }, "jpeg"),
+    ).toBe(false);
+    expect(showsOpenH264Hint({ platform: "macos", features: {} }, "jpeg")).toBe(false);
+    expect(showsOpenH264Hint({ platform: "android", features: {} }, "jpeg")).toBe(false);
+    expect(showsOpenH264Hint(linuxWith(undefined), "jpeg")).toBe(false);
   });
 });

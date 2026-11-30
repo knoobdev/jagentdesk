@@ -21,7 +21,7 @@ import { errorMessage, type RemoteDevicesApi } from "./api";
 import { useDeviceChat } from "./device-chat";
 import { useLiveFullscreen } from "./fullscreen";
 import { LiveStage } from "./live-stage";
-import { deviceStatusKind, isTouchDevice } from "./model";
+import { deviceStatusKind, isTouchDevice, showsOpenH264Hint } from "./model";
 import type { LiveZoom } from "./pointer";
 import type { DeviceInputAction, RemoteDeviceView } from "./types";
 import { useLiveScreen } from "./use-live-screen";
@@ -176,6 +176,8 @@ interface ViewMenuProps {
   displays: Array<{ id: string; name: string }>;
   display: string | undefined;
   onDisplay: (id: string) => void;
+  /** The device could stream H.264 if its owner turned OpenH264 on (Linux, ADR-0077). */
+  openH264Hint: boolean;
 }
 
 function ViewMenu(props: ViewMenuProps) {
@@ -240,6 +242,14 @@ function ViewMenu(props: ViewMenuProps) {
           >
             {t("remoteDevices.screen.view.clipboard")}
           </DropdownMenuItem>
+        ) : null}
+        {props.openH264Hint ? (
+          <>
+            <DropdownMenuSeparator />
+            <View style={styles.menuHint} testID="remote-device-openh264-hint">
+              <Text style={styles.menuHintText}>{t("remoteDevices.screen.view.jpegOnly")}</Text>
+            </View>
+          </>
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -503,6 +513,7 @@ function LiveScreen({
     [device.displays],
   );
   const clipboardAvailable = device.features?.clipboardText === true;
+  const openH264Hint = showsOpenH264Hint(device, live.codec);
   const view = useMemo<ViewMenuProps>(
     () => ({
       zoom,
@@ -518,6 +529,7 @@ function LiveScreen({
       displays,
       display,
       onDisplay: setDisplay,
+      openH264Hint,
     }),
     [
       clipboardAllowed,
@@ -529,6 +541,7 @@ function LiveScreen({
       interactive,
       lockPointer,
       onZoom,
+      openH264Hint,
       toggleClipboard,
       zoom,
     ],
@@ -618,4 +631,11 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
     fontWeight: theme.chrome.buttonTextWeight,
   },
+  // A menu hint that wraps: the sentence is longer than a row.
+  menuHint: {
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+    maxWidth: 280,
+  },
+  menuHintText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
 }));
