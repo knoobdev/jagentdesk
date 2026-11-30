@@ -3,6 +3,7 @@ package video
 import (
 	"image"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,7 +34,7 @@ type Packetizer struct {
 	w, h    int
 	params  ParamSets
 	start   time.Time
-	seq     int64
+	seq     atomic.Int64
 	lastKey time.Time
 	cfg     KeyframeConfig
 	now     func() time.Time
@@ -44,8 +45,14 @@ type Packetizer struct {
 
 // NewPacketizer starts a stream; seq continues from firstSeq so a retuned stream keeps numbering.
 func NewPacketizer(enc Encoder, w, h int, firstSeq int64) *Packetizer {
-	return &Packetizer{enc: enc, w: w, h: h, seq: firstSeq, wantKey: true, now: time.Now}
+	p := &Packetizer{enc: enc, w: w, h: h, wantKey: true, now: time.Now}
+	p.seq.Store(firstSeq)
+	return p
 }
+
+// SetNextSeq continues another packetizer's numbering (an encoder reopened for a new size);
+// call it before the first Encode, from the goroutine that encodes.
+func (p *Packetizer) SetNextSeq(n int64) { p.seq.Store(n) }
 
 // RequestKeyframe makes the next Encode an IDR (device.live.keyframe).
 func (p *Packetizer) RequestKeyframe() {
@@ -56,7 +63,7 @@ func (p *Packetizer) RequestKeyframe() {
 
 func (p *Packetizer) Size() (int, int) { return p.w, p.h }
 func (p *Packetizer) Encoder() Encoder { return p.enc }
-func (p *Packetizer) NextSeq() int64   { return p.seq }
+func (p *Packetizer) NextSeq() int64   { return p.seq.Load() }
 
 // Encode turns one captured frame into a packet. ok is false when the encoder produced nothing for
 // this frame (its rate control skipped it).
@@ -98,7 +105,7 @@ func (p *Packetizer) Encode(img *image.RGBA, captured time.Time) (Packet, bool, 
 		p.RequestKeyframe()
 		return Packet{}, false, nil
 	}
-	pkt := Packet{Seq: p.seq, Keyframe: au.Keyframe, TsUs: pts.Microseconds(), Width: p.w, Height: p.h, Data: au.Data, Encode: encodeTime}
+	pkt := Packet{Seq: p.seq.Load(), Keyframe: au.Keyframe, TsUs: pts.Microseconds(), Width: p.w, Height: p.h, Data: au.Data, Encode: encodeTime}
 	if au.Keyframe {
 		p.lastKey = now
 		cfg, err := ConfigFor(au.SPS, au.PPS)
@@ -109,7 +116,7 @@ func (p *Packetizer) Encode(img *image.RGBA, captured time.Time) (Packet, bool, 
 		p.cfg = cfg
 		pkt.CodecString, pkt.AvcC = cfg.CodecString, cfg.AvcC
 	}
-	p.seq++
+	p.seq.Add(1)
 	return pkt, true, nil
 }
 

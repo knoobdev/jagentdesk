@@ -49,6 +49,22 @@ type videoState struct {
 	nextSeq int64
 	// edge is the requested longest edge; rate.Edge(edge) is the one in use.
 	edge int
+	// retired are encoders replaced by a resize. Only the encode goroutine closes them, between
+	// two frames: closing one from the capture goroutine while Encode runs freed memory the
+	// encoder's own threads were still using, and OpenH264 crashed the agent without a Go trace.
+	retired []*video.Packetizer
+}
+
+// closeRetired closes replaced encoders; call it only from the encode goroutine, never while it
+// is inside Encode.
+func (ls *liveStream) closeRetired() {
+	ls.mu.Lock()
+	retired := ls.video.retired
+	ls.video.retired = nil
+	ls.mu.Unlock()
+	for _, p := range retired {
+		_ = p.Encoder().Close()
+	}
 }
 
 // LiveLog is where streams report encoder failures and fallbacks.
@@ -210,10 +226,10 @@ func (l *Local) runVideo(ctx context.Context, id string, ls *liveStream, sink Si
 		if pendingSize {
 			// The display changed size: a new encoder, which starts with a keyframe.
 			ls.mu.Lock()
-			seq := ls.video.pkt.NextSeq()
 			old := ls.video.pkt
 			ls.mu.Unlock()
-			pkt, info, err := l.openVideo(ctx, display, edge, v.rate, seq)
+			// The encode goroutine gives it the old one's next seq before its first frame.
+			pkt, info, err := l.openVideo(ctx, display, edge, v.rate, 0)
 			if err != nil {
 				LiveLog.Warn("live view: reopening the H.264 encoder failed", "err", err)
 				ls.cancel()
@@ -221,8 +237,8 @@ func (l *Local) runVideo(ctx context.Context, id string, ls *liveStream, sink Si
 			}
 			ls.mu.Lock()
 			ls.video.pkt, ls.video.info = pkt, info
+			ls.video.retired = append(ls.video.retired, old)
 			ls.mu.Unlock()
-			_ = old.Encoder().Close()
 			pendingSize = false
 			lastSum = 0
 			continue
@@ -263,7 +279,10 @@ func (l *Local) encodeVideo(ctx context.Context, id string, ls *liveStream, sink
 	live, async := sink.(LiveSink)
 	stopped := false
 	lastKbps, lastFPS := 0, 0.0
+	var lastPkt *video.Packetizer
+	defer ls.closeRetired()
 	for raw := range frames {
+		ls.closeRetired()
 		if stopped {
 			free <- raw.frame.Image
 			continue
@@ -273,6 +292,14 @@ func (l *Local) encodeVideo(ctx context.Context, id string, ls *liveStream, sink
 		pkt := v.pkt
 		kbps, fps := v.rate.Kbps(), v.rate.FPS()
 		ls.mu.Unlock()
+		if pkt != lastPkt {
+			// A new encoder (resize) continues the numbering and starts at the rate it was
+			// opened with.
+			if lastPkt != nil {
+				pkt.SetNextSeq(lastPkt.NextSeq())
+			}
+			lastPkt, lastKbps, lastFPS = pkt, kbps, fps
+		}
 		if kbps != lastKbps || math.Abs(fps-lastFPS) > 0.5 {
 			if err := pkt.Encoder().SetRate(kbps, fps); err == nil {
 				lastKbps, lastFPS = kbps, fps
