@@ -276,6 +276,7 @@ function CoderRow({ coder }: { coder: AgentProgressCoder }): ReactElement {
       </View>
       <Text style={styles.meta} numberOfLines={1}>
         {[
+          coder.detachedGroupId ? t("detached.tag") : null,
           coder.cli,
           where,
           t("progress.coders.started", {
@@ -300,9 +301,10 @@ function CoderRow({ coder }: { coder: AgentProgressCoder }): ReactElement {
             </Text>
           ))}
         </View>
-      ) : (
+      ) : null}
+      {coder.commits.length === 0 && !coder.detachedGroupId ? (
         <Text style={styles.meta}>{t("progress.coders.noCommits")}</Text>
-      )}
+      ) : null}
     </View>
   );
 }

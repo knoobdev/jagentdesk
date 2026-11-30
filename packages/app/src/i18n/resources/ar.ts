@@ -4,6 +4,7 @@ import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
@@ -17,6 +18,7 @@ export const ar: TranslationResources = {
   memory: memoryStrings,
   worktrees: worktreesStrings.ar,
   progress: progressStrings.ar,
+  detached: detachedStrings.ar,
   signoz: signozStrings.ar,
   sentry: sentryStrings.ar,
   signozCockpit: signozCockpitStrings,

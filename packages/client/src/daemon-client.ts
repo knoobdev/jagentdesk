@@ -222,6 +222,7 @@ import type {
 } from "@jagentdesk/protocol/notification-feed";
 import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
 import type { AgentProgress } from "@jagentdesk/protocol/agent-progress";
+import type { AgentDetached } from "@jagentdesk/protocol/agent-detached";
 import type {
   WorktreesCleanupIdlePayload,
   WorktreesListPayload,
@@ -5277,6 +5278,73 @@ export class DaemonClient {
         message: { type: "agent.progress.unsubscribe.request", subscriptionId },
       }).catch(() => undefined);
     };
+  }
+
+  /**
+   * ADR-0073 §7: follows the processes the agent left running detached (found by its
+   * JAGENTDESK_AGENT_ID). The daemon samples them every 15 s only while a subscription is open and
+   * pushes the whole list when a group changed. The first value comes with the response. The
+   * subscription does not survive a reconnect; subscribe again.
+   */
+  async subscribeAgentDetached(input: {
+    agentId: string;
+    onDetached: (detached: AgentDetached) => void;
+    timeout?: number;
+  }): Promise<() => void> {
+    // COMPAT(agentDetached): added in v0.12.6, remove gate after 2027-06-01.
+    if (this.lastServerInfoMessage?.features?.agentDetached !== true) {
+      throw new Error("Update the host to see detached processes.");
+    }
+    const subscriptionId = this.createRequestId();
+    const release = this.on("agent.detached.changed", (message) => {
+      if (message.payload.subscriptionId === subscriptionId)
+        input.onDetached(message.payload.detached);
+    });
+    try {
+      const payload =
+        await this.sendNamespacedCorrelatedSessionRequest<"agent.detached.subscribe.response">({
+          timeout: input.timeout,
+          message: {
+            type: "agent.detached.subscribe.request",
+            agentId: input.agentId,
+            subscriptionId,
+          },
+        });
+      if (payload.error || !payload.detached) throw new Error(payload.error ?? "No processes");
+      input.onDetached(payload.detached);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+      if (this.connectionState.status !== "connected") return;
+      void this.sendNamespacedCorrelatedSessionRequest<"agent.detached.unsubscribe.response">({
+        message: { type: "agent.detached.unsubscribe.request", subscriptionId },
+      }).catch(() => undefined);
+    };
+  }
+
+  /** ADR-0073 §7: SIGTERM to one detached group. Resolves with the number of processes signalled. */
+  async stopAgentDetachedGroup(input: {
+    agentId: string;
+    groupId: string;
+    timeout?: number;
+  }): Promise<number> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.detached.stop.response">({
+        timeout: input.timeout,
+        message: {
+          type: "agent.detached.stop.request",
+          agentId: input.agentId,
+          groupId: input.groupId,
+        },
+      });
+    if (payload.error) throw new Error(payload.error);
+    return payload.signalled;
   }
 
   /**

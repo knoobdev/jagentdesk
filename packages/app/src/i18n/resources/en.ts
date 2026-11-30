@@ -4,6 +4,7 @@ import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
@@ -16,6 +17,7 @@ export const en = {
   memory: memoryStrings,
   worktrees: worktreesStrings.en,
   progress: progressStrings.en,
+  detached: detachedStrings.en,
   signoz: signozStrings.en,
   sentry: sentryStrings.en,
   signozCockpit: signozCockpitStrings,

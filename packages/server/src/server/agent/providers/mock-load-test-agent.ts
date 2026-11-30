@@ -333,12 +333,20 @@ const MOCK_SHELL_TIMEOUT_MS = 60_000;
 function runMockShell(
   command: string,
   cwd: string,
+  launchEnv: Readonly<Record<string, string>>,
 ): Promise<{ output: string; exitCode: number | null }> {
   return new Promise((resolvePromise) => {
     execFile(
       "sh",
       ["-c", command],
-      { cwd, timeout: MOCK_SHELL_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+      // Like a real provider's shell tool, the command inherits the agent's launch env
+      // (JAGENTDESK_AGENT_ID…), so detached processes it starts can be traced back (ADR-0073 §6).
+      {
+        cwd,
+        env: { ...process.env, ...launchEnv },
+        timeout: MOCK_SHELL_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+      },
       (error, stdout, stderr) => {
         let exitCode: number | null = 0;
         if (error) exitCode = typeof error.code === "number" ? error.code : null;
@@ -852,7 +860,7 @@ export class MockLoadTestAgentClient implements AgentClient {
 
   async createSession(
     config: AgentSessionConfig,
-    _launchContext?: AgentLaunchContext,
+    launchContext?: AgentLaunchContext,
   ): Promise<AgentSession> {
     const sessionId = randomUUID();
     const history: AgentStreamEvent[] = [];
@@ -862,13 +870,14 @@ export class MockLoadTestAgentClient implements AgentClient {
       sessionId,
       history,
       logger: this.logger,
+      launchEnv: launchContext?.env,
     });
   }
 
   async resumeSession(
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
-    _launchContext?: AgentLaunchContext,
+    launchContext?: AgentLaunchContext,
   ): Promise<AgentSession> {
     const metadata = (handle.metadata ?? {}) as Partial<AgentSessionConfig>;
     let history = this.sessionHistories.get(handle.sessionId);
@@ -886,6 +895,7 @@ export class MockLoadTestAgentClient implements AgentClient {
       sessionId: handle.sessionId,
       history,
       logger: this.logger,
+      launchEnv: launchContext?.env,
     });
   }
 
@@ -938,6 +948,8 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly logger?: Logger;
   /** The agent's folder; `run shell:` commands run here. */
   private readonly cwd: string;
+  /** The agent's launch env; `run shell:` commands inherit it. */
+  private readonly launchEnv: Readonly<Record<string, string>>;
   private activeTurn: ActiveTurn | null = null;
   private pendingPermissions = new Map<string, AgentPermissionRequest>();
   private modeId: string | null;
@@ -955,8 +967,10 @@ export class MockLoadTestAgentSession implements AgentSession {
     sessionId: string;
     history?: AgentStreamEvent[];
     logger?: Logger;
+    launchEnv?: Readonly<Record<string, string>>;
   }) {
     this.id = options.sessionId;
+    this.launchEnv = { ...options.launchEnv };
     this.history = options.history ?? [];
     this.logger = options.logger;
     this.cwd = options.config.cwd;
@@ -1396,7 +1410,7 @@ export class MockLoadTestAgentSession implements AgentSession {
           turn.turnId,
           createToolCall({ callId, name: "bash", status: "running", detail }),
         );
-        const result = await runMockShell(command, this.cwd);
+        const result = await runMockShell(command, this.cwd, this.launchEnv);
         if (this.activeTurn !== turn) return;
         this.emitTimeline(
           turn.turnId,

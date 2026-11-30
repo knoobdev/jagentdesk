@@ -9,6 +9,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { PluginComposerPills } from "@/plugins";
 import { ProgressTrack } from "@/progress/track";
+import { DetachedTrack } from "@/detached/track";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -104,6 +105,7 @@ export const AgentTracks = memo(function AgentTracks({
         onOpenInTab={handleOpenBackgroundWork}
       />
       <ProgressTrack serverId={serverId} agentId={agentId} onOpenInspector={handleOpenProgress} />
+      <DetachedTrack serverId={serverId} agentId={agentId} />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <SubagentsTrack
         serverId={serverId}
