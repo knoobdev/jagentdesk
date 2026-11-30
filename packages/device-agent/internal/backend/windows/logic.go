@@ -20,6 +20,14 @@ func Normalize(x, y, vx, vy, vw, vh int) (int32, int32) {
 	return int32(nx), int32(ny)
 }
 
+// BGRAToRGBA converts a 32-bit top-down GDI DIB (B, G, R, unused) into opaque RGBA pixels.
+func BGRAToRGBA(dst, src []byte) {
+	n := min(len(dst), len(src)) &^ 3
+	for i := 0; i < n; i += 4 {
+		dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i+2], src[i+1], src[i], 0xff
+	}
+}
+
 // Virtual-key codes.
 var vkNamed = map[string]uint16{
 	platform.KeyCtrl: 0x11, platform.KeyShift: 0x10, platform.KeyAlt: 0x12, platform.KeyMeta: 0x5B,
