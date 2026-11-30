@@ -44,6 +44,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
@@ -98,6 +99,7 @@ class FakeDaemon(val scope: CoroutineScope) {
     val hostCode = CompletableDeferred<String>()
     var approve = true
     val inbound = Channel<Any>(Channel.UNLIMITED) // JsonObject or BinaryFrame.Decoded
+    @Volatile
     var channel: SecureChannel? = null
     val hellos = Channel<JsonObject>(Channel.UNLIMITED)
 
@@ -135,13 +137,14 @@ class FakeDaemon(val scope: CoroutineScope) {
         v.update(msg, 0, msg.size)
         assertTrue("signature", v.verifySignature(B64.decode(hello.str("signature")!!)))
         hellos.send(hello)
+        // Set before the welcome: once the agent is online the test may send at once.
+        channel = ch
         ch.sendText(
             jsonOf(
                 "type" to "device.welcome", "deviceId" to deviceId, "serverId" to serverId, "hostName" to "Test host", "heartbeatIntervalMs" to 15000,
                 "limits" to jsonOf("maxMessageBytes" to Wire.MAX_MESSAGE_BYTES, "fileChunkBytes" to Wire.FILE_CHUNK_BYTES, "fileWindowBytes" to Wire.FILE_WINDOW_BYTES),
             ).toString(),
         )
-        channel = ch
         try {
             while (true) {
                 val m = ch.receive()
@@ -158,23 +161,50 @@ class FakeDaemon(val scope: CoroutineScope) {
 
     suspend fun send(o: JsonObject) = channel!!.sendText(o.toString())
 
-    /** Next inbound JSON of [type] (others are skipped; acks are kept by [skipAcks]=false). */
-    suspend fun next(type: String, timeoutMs: Long = 10_000): JsonObject = withTimeout(timeoutMs) {
-        while (true) {
-            val m = inbound.receive()
-            if (m is JsonObject && m.str("type") == type) return@withTimeout m
+    // Messages that arrived while the test waited for another type. The agent sends replies, audit
+    // events and streamed frames from separate coroutines, so their order on the wire is not fixed
+    // (device.audit can precede device.session.response, shell output can precede the start
+    // response). Keeping them lets each wait find its message whatever the order.
+    private val stash = ArrayList<Any>()
+
+    private suspend fun <T : Any> take(what: String, timeoutMs: Long, match: (Any) -> T?): T {
+        val iter = stash.iterator()
+        while (iter.hasNext()) {
+            val r = match(iter.next())
+            if (r != null) {
+                iter.remove()
+                return r
+            }
         }
-        @Suppress("UNREACHABLE_CODE")
-        error("unreachable")
+        return withTimeoutOrNull(timeoutMs) {
+            var r: T? = null
+            while (r == null) {
+                val m = inbound.receive()
+                r = match(m)
+                if (r == null) stash.add(m)
+            }
+            r
+        } ?: throw AssertionError("no $what within ${timeoutMs}ms; unmatched: ${stash.map { if (it is JsonObject) it.str("type") else (it as BinaryFrame.Decoded).header.str("type") }}")
     }
 
-    suspend fun nextBinary(type: String, timeoutMs: Long = 10_000): BinaryFrame.Decoded = withTimeout(timeoutMs) {
+    /** Next inbound JSON of [type], in arrival order; other messages wait for their own [next]. */
+    suspend fun next(type: String, timeoutMs: Long = WAIT_MS): JsonObject =
+        take(type, timeoutMs) { m -> (m as? JsonObject)?.takeIf { it.str("type") == type } }
+
+    suspend fun nextBinary(type: String, timeoutMs: Long = WAIT_MS): BinaryFrame.Decoded =
+        take("binary $type", timeoutMs) { m -> (m as? BinaryFrame.Decoded)?.takeIf { it.header.str("type") == type } }
+
+    /** Next device.audit with [action]; earlier audit events are consumed. */
+    suspend fun nextAudit(action: String): JsonObject {
         while (true) {
-            val m = inbound.receive()
-            if (m is BinaryFrame.Decoded && m.header.str("type") == type) return@withTimeout m
+            val a = next("device.audit")
+            if (a.str("action") == action) return a
         }
-        @Suppress("UNREACHABLE_CODE")
-        error("unreachable")
+    }
+
+    companion object {
+        /** Generous: a 2-CPU CI runner under load is far slower than a laptop. */
+        const val WAIT_MS = 30_000L
     }
 }
 
@@ -261,11 +291,11 @@ class AgentE2ETest {
         assertEquals("dvc_test1", p.deviceId)
         pairing = false
         val runJob = scope.launch { h.client.run() }
-        val hello = withTimeout(10_000) { daemon.hellos.receive() }
+        val hello = withTimeout(FakeDaemon.WAIT_MS) { daemon.hellos.receive() }
         assertEquals("android", hello.obj("info")!!.str("platform"))
         assertTrue(hello.strings("capabilities").containsAll(listOf("touch", "a11y_tree", "files", "shell")))
         assertEquals("ask", hello.obj("policy")!!.str("mode"))
-        withTimeout(5_000) { while (h.client.state.phase != "online") kotlinx.coroutines.delay(20) }
+        withTimeout(FakeDaemon.WAIT_MS) { while (h.client.state.phase != "online") kotlinx.coroutines.delay(20) }
 
         // A command before consent → no_session.
         daemon.send(jsonOf("type" to "device.screenshot.request", "requestId" to "r0", "sessionId" to "s1", "maxEdge" to 1280, "quality" to 70))
@@ -273,7 +303,7 @@ class AgentE2ETest {
 
         // Decline.
         daemon.send(jsonOf("type" to "device.session.request", "sessionId" to "s0", "requester" to jsonOf("host" to "Test host", "agentTitle" to "Agent A"), "scopes" to listOf("screen", "input"), "timeoutMs" to 120000))
-        val (req0, answer0) = withTimeout(5_000) { h.prompts.receive() }
+        val (req0, answer0) = withTimeout(FakeDaemon.WAIT_MS) { h.prompts.receive() }
         assertEquals("Agent A", req0.agentTitle)
         answer0.complete(ConsentAnswer(false, emptyList()))
         val declined = daemon.next("device.session.response")
@@ -283,7 +313,7 @@ class AgentE2ETest {
 
         // Grant screen + input + files.
         daemon.send(jsonOf("type" to "device.session.request", "sessionId" to "s1", "requester" to jsonOf("host" to "Test host", "agentTitle" to "Agent A"), "scopes" to listOf("screen", "input", "files"), "timeoutMs" to 120000))
-        val (req1, answer1) = withTimeout(5_000) { h.prompts.receive() }
+        val (req1, answer1) = withTimeout(FakeDaemon.WAIT_MS) { h.prompts.receive() }
         answer1.complete(ConsentAnswer(true, req1.scopes))
         val granted = daemon.next("device.session.response")
         assertTrue(granted.bool("granted")!!)
@@ -296,7 +326,7 @@ class AgentE2ETest {
         assertArrayEquals(byteArrayOf(-1, -40, -1, 1, 2, 3), shot.payloadBytes())
 
         daemon.send(jsonOf("type" to "device.input.request", "requestId" to "r2", "sessionId" to "s1", "action" to jsonOf("kind" to "type", "text" to "Xin chào")))
-        assertEquals("Xin chào", withTimeout(5_000) { h.backend.inputs.receive() }.str("text"))
+        assertEquals("Xin chào", withTimeout(FakeDaemon.WAIT_MS) { h.backend.inputs.receive() }.str("text"))
         assertEquals(null, daemon.next("device.input.response").obj("payload")!!["error"]?.let { if (it is kotlinx.serialization.json.JsonNull) null else it })
 
         daemon.send(jsonOf("type" to "device.ui_tree.request", "requestId" to "r3", "sessionId" to "s1", "filter" to "network", "maxNodes" to 100))
@@ -359,13 +389,16 @@ class AgentE2ETest {
         daemon.send(jsonOf("type" to "device.screenshot.request", "requestId" to "r10", "sessionId" to "s1", "maxEdge" to 1280, "quality" to 70))
         val refused = daemon.next("device.screenshot.response").obj("payload")!!.obj("error")!!
         assertEquals("no_session", refused.str("code"))
-        assertTrue(System.currentTimeMillis() - started < 1000)
+        // "At once" means without waiting for a command or consent timeout; the bound leaves room for a slow runner.
+        val tookMs = System.currentTimeMillis() - started
+        assertTrue("stop to refusal took ${tookMs}ms", tookMs < 5_000)
 
-        // The device's audit has the decisions and commands, without typed text.
+        // The device's audit has the decisions and commands, without typed text. owner_stop is written
+        // by the stop coroutine after device.session.stopped goes out, and before its device.audit is sent.
+        daemon.nextAudit("owner_stop")
         val log = File(dir, "activity.jsonl").readText()
-        assertTrue(log.contains("\"consent_granted\"") && log.contains("\"owner_stop\"") && log.contains("\"input\""))
+        for (want in listOf("\"consent_granted\"", "\"owner_stop\"", "\"input\"", "\"chars\":8")) assertTrue("activity log lacks $want:\n$log", log.contains(want))
         assertFalse(log.contains("Xin chào"))
-        assertTrue(log.contains("\"chars\":8"))
         runJob.cancel()
     }
 
@@ -381,17 +414,22 @@ class AgentE2ETest {
         h.client.pair(daemon.offer()) { _, _ -> true }
         pairing = false
         val runJob = scope.launch { h.client.run() }
-        withTimeout(10_000) { daemon.hellos.receive() }
-        withTimeout(5_000) { while (daemon.channel == null || h.client.state.phase != "online") kotlinx.coroutines.delay(20) }
+        withTimeout(FakeDaemon.WAIT_MS) { daemon.hellos.receive() }
+        withTimeout(FakeDaemon.WAIT_MS) { while (daemon.channel == null || h.client.state.phase != "online") kotlinx.coroutines.delay(20) }
         daemon.send(jsonOf("type" to "device.session.request", "sessionId" to "s2", "requester" to jsonOf("host" to "Test host"), "scopes" to listOf("screen", "shell"), "timeoutMs" to 120000))
         val granted = daemon.next("device.session.response")
         assertTrue(granted.bool("granted")!!)
         daemon.send(jsonOf("type" to "device.shell.start.request", "requestId" to "r1", "sessionId" to "s2", "shellId" to "sh1", "command" to "printf 'hello from sh'; exit 3"))
         assertNotNull(daemon.next("device.shell.start.response").obj("payload")!!.long("pid"))
-        val out = daemon.nextBinary("device.shell.output")
-        assertEquals("hello from sh", String(out.payloadBytes()))
         val exited = daemon.next("device.shell.exited")
         assertEquals(3L, exited.long("exitCode"))
+        // Output frames go out before device.shell.exited; the reader may split them.
+        val out = java.io.ByteArrayOutputStream()
+        while (out.size() < exited.long("outputBytes")!!) {
+            val c = daemon.nextBinary("device.shell.output")
+            out.write(c.payload, c.payloadOffset, c.payloadSize)
+        }
+        assertEquals("hello from sh", out.toString(Charsets.UTF_8))
         runJob.cancel()
     }
 

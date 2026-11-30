@@ -176,7 +176,9 @@ func TestPortalSessionInputAndScreenshot(t *testing.T) {
 	if err != nil || shot.Bounds().Dx() != 64 {
 		t.Fatalf("capture %v", err)
 	}
+	p.mu.Lock()
 	got := strings.Join(p.calls, "|")
+	p.mu.Unlock()
 	for _, want := range []string{"CreateSession", "SelectDevices types=3 persist=2", "SelectSources types=1", "Start",
 		"motion 42 100,200", "button 0x111 1", "button 0x111 0", "axis 0 3", "keysym 0xffe3 1", "keysym 0x1001eef 1", "Screenshot interactive=false"} {
 		if !strings.Contains(got, want) {
@@ -192,7 +194,10 @@ func TestPortalSessionInputAndScreenshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	w2.Close()
-	if p.seenRestore != "tok-123" {
-		t.Fatalf("restore token not sent: %q", p.seenRestore)
+	p.mu.Lock()
+	seenRestore := p.seenRestore
+	p.mu.Unlock()
+	if seenRestore != "tok-123" {
+		t.Fatalf("restore token not sent: %q", seenRestore)
 	}
 }
