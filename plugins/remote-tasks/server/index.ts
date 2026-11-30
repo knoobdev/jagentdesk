@@ -64,6 +64,7 @@ export function register(host: BuiltinServerHost) {
         remoteExecEngines.get(services) ?? null,
         message,
         services.push,
+        services.provided("remote-devices.exec") ?? null,
       );
     },
     // Jobs belong to the daemon engine, not to the connection.

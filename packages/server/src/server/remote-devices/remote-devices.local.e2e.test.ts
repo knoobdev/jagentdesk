@@ -99,6 +99,10 @@ function comparingOffer(offerId: string) {
   );
 }
 
+function relayControlConnects(): number {
+  return logLines.filter((line) => line.includes("relay_control_connected")).length;
+}
+
 async function listedDevice(key: string) {
   const listed = await client.remoteDevices("remote_devices.list.request", {});
   return listed.devices?.find((entry) => entry.key === key);
@@ -851,4 +855,58 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
     const files = await readdir(path.join(home, "remote-devices"));
     expect(files.filter((name) => /\.(jpe?g|png)$/i.test(name))).toEqual([]);
   });
+  // Last: it restarts the shared daemon.
+  test("a device job survives a daemon restart and finishes; job cards read it", async () => {
+    const sim = await pairSim({ name: "Restart box" });
+    const workspace = path.join(root, "workspace-restart");
+    const agent = await newAgent(workspace);
+    const run = callTool(agent.id, "remote_run", {
+      serverId: `device:${sim.identity!.deviceId}`,
+      command: "echo before-restart; sleep 8; echo after-restart",
+      sendCode: false,
+      waitMs: 0,
+    });
+    await answerNextCard(agent.id, "allow");
+    const jobId = (JSON.parse((await run).text) as { job: { id: string } }).job.id;
+    await until(
+      async () =>
+        (await client.remoteExecGetJob({ jobId })).job?.status === "running" ? true : null,
+      30_000,
+      "job running",
+    );
+
+    await client.close();
+    await daemon.close();
+    const controlLines = relayControlConnects();
+    daemon = await createTestJAgentDeskDaemon({
+      jagentdeskHomeRoot: root,
+      cleanup: false,
+      listenPort: PORT,
+      relay,
+      logger: pino({ level: "debug" }, { write: (line: string) => logLines.push(line) }),
+    });
+    await until(
+      () => relayControlConnects() > controlLines,
+      30_000,
+      "relay control socket after restart",
+    );
+    client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws`, appVersion: "0.12.5" });
+    await client.connect();
+
+    const listed = await client.remoteExecListJobs({});
+    expect(listed.jobs.map((job) => job.id)).toContain(jobId);
+    const finished = await until(
+      async () => {
+        const { job } = await client.remoteExecGetJob({ jobId });
+        return job && job.status !== "running" ? job : null;
+      },
+      60_000,
+      "job finished after restart",
+    );
+    expect(finished).toMatchObject({ status: "succeeded", exitCode: 0 });
+    const output = await client.remoteExecReadJobOutput({ jobId, offset: 0 });
+    expect(output.error).toBeNull();
+    expect(output.chunk).toContain("before-restart");
+    expect(output.chunk).toContain("after-restart");
+  }, 180_000);
 });

@@ -1803,7 +1803,8 @@ export class Session {
         },
       ),
       service: builtinServerRegistry.lookup(this.jagentdeskHome),
-      provided: builtinServerRegistry.provided,
+      // Ports are per daemon (`host.provide` getters read the daemon scope), as for agent tools.
+      provided: pluginRuntime?.builtinDaemon?.provided ?? builtinServerRegistry.provided,
       transportBufferedAmount: () => this.getTransportBufferedAmount(),
       daemon: pluginRuntime?.builtinDaemon,
       supports: (capability) => this.supports(capability),

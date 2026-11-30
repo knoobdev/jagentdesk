@@ -39,12 +39,23 @@ export function register(host: BuiltinServerHost) {
       services.logger.warn({ err: error }, "Remote devices unavailable");
     }
     remoteDevicesEngines.set(services, engine);
-    if (engine) deviceJobs.set(daemon, new DeviceJobs(engine, services.home));
+    const jobs = engine ? new DeviceJobs(engine, services.home) : null;
+    if (jobs) deviceJobs.set(daemon, jobs);
+    let stopJobUpdates: (() => void) | undefined;
     return {
       start: () => {
+        // Job cards of device jobs follow the same push as SSH jobs (spec 33.8, 45.3).
+        stopJobUpdates ??= jobs?.onJobUpdated((job) =>
+          services.broadcastToTrustedSessions?.({
+            type: "remote_exec.job_updated",
+            payload: { job },
+          } as never),
+        );
         engine?.start();
       },
       stop: () => {
+        stopJobUpdates?.();
+        stopJobUpdates = undefined;
         engine?.stop();
       },
     };

@@ -1213,6 +1213,18 @@ export class RemoteDevicesService {
     });
   }
 
+  /**
+   * Catches the mirror of `shellId` up under `actor`'s session: a device job restored after a
+   * daemon restart has no session, and `device.shell.read` needs one.
+   */
+  async syncShell(actor: DeviceActor, shellId: string): Promise<void> {
+    const shell = this.shells.get(shellId);
+    if (!shell) throw new DeviceToolError("not_found", `Unknown shell ${shellId}`);
+    await this.withSession(shell.deviceKey, actor, ["shell"], ({ link, session }) =>
+      this.readMissingOutput(shellId, link, session),
+    );
+  }
+
   /** Reads output the daemon missed (reconnect or dropped frames) with the owning lease. */
   private async catchUpShell(shellId: string): Promise<void> {
     const shell = this.shells.get(shellId);
@@ -1222,6 +1234,16 @@ export class RemoteDevicesService {
       .sessionsOf(shell.deviceId)
       .find((entry) => entry.state === "granted");
     if (!link?.isOpen || !session) return;
+    await this.readMissingOutput(shellId, link, session);
+  }
+
+  private async readMissingOutput(
+    shellId: string,
+    link: DeviceLink,
+    session: DeviceSession,
+  ): Promise<void> {
+    const shell = this.shells.get(shellId);
+    if (!shell) return;
     for (let guard = 0; guard < 64; guard++) {
       const result = await link.request({
         type: "device.shell.read.request",

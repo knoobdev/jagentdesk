@@ -65,6 +65,35 @@ export class ShellTable {
     return record;
   }
 
+  /**
+   * A shell the daemon started before it restarted (a persisted device job). The mirror is empty
+   * until the device's retained output is read again (`RemoteDevicesService.syncShell`).
+   */
+  restore(params: {
+    shellId: string;
+    deviceKey: string;
+    deviceId: string;
+    command: string;
+    agentId: string | null;
+    startedAtMs: number;
+  }): ShellRecord {
+    const existing = this.shells.get(params.shellId);
+    if (existing) return existing;
+    const record: ShellRecord = {
+      ...params,
+      pty: false,
+      running: true,
+      exitCode: null,
+      signal: null,
+      totalBytes: 0,
+      firstOffset: 0,
+      chunks: [],
+      retainedBytes: 0,
+    };
+    this.shells.set(record.shellId, record);
+    return record;
+  }
+
   get(shellId: string): ShellRecord | null {
     return this.shells.get(shellId) ?? null;
   }

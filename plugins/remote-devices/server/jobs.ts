@@ -3,20 +3,25 @@
 // come back through the shell mirror. Remote tasks (spec 33) consumes this as the
 // `remote-devices.exec` port; SSH targets stay with Remote tasks.
 import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
-import type { RemoteJob } from "@jagentdesk/protocol/remote-exec/rpc-schemas";
-import type {
-  DeviceExecPort,
-  DeviceExecTarget,
+import { z } from "zod";
+import { RemoteJobSchema, type RemoteJob } from "@jagentdesk/protocol/remote-exec/rpc-schemas";
+import {
+  writePrivateFileAtomicSync,
+  type DeviceExecPort,
+  type DeviceExecTarget,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type { RemoteDevicesService } from "./service.js";
 import type { DeviceActor } from "./sessions.js";
-import { DeviceToolError } from "./types.js";
+import { DeviceToolError, parseTargetKey } from "./types.js";
 import { wakeableSleep } from "./wake.js";
 
 const OUTPUT_TAIL_BYTES = 64 * 1024;
 const TARGET_PREFIX = "device:";
+/** Newest device jobs kept in `remote-devices/jobs.json`, like Remote tasks' jobs.json (spec 33.6). */
+const JOBS_KEPT = 200;
 
 interface JobState {
   job: RemoteJob;
@@ -25,7 +30,22 @@ interface JobState {
   shellId: string | null;
   timer: ReturnType<typeof setTimeout> | null;
   waiters: Set<() => void>;
+  /** Restored after a daemon restart: the output mirror is empty until read under a session. */
+  needsSync: boolean;
 }
+
+const ActorSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("agent"), agentId: z.string(), agentTitle: z.string() }),
+  z.object({ kind: z.literal("user") }),
+]);
+/** What survives a daemon restart: the job record, its device, actor and device shell. */
+const StoredJobSchema = z.object({
+  job: RemoteJobSchema,
+  deviceKey: z.string(),
+  actor: ActorSchema,
+  shellId: z.string().nullable(),
+});
+const JobsFileSchema = z.object({ v: z.literal(1), jobs: z.array(StoredJobSchema) });
 
 function isTerminal(status: RemoteJob["status"]): boolean {
   return status !== "syncing" && status !== "running";
@@ -37,16 +57,114 @@ function posixQuote(value: string): string {
 
 export class DeviceJobs implements DeviceExecPort {
   private readonly states = new Map<string, JobState>();
+  private readonly listeners = new Set<(job: RemoteJob) => void>();
+  private readonly file: string;
 
   constructor(
     private readonly service: RemoteDevicesService,
     private readonly home: string,
   ) {
+    this.file = path.join(home, "remote-devices", "jobs.json");
     service.shells.onOutput((shell, data) => {
       if (data) return;
       for (const state of this.states.values())
         if (state.shellId === shell.shellId) this.finished(state, shell.exitCode, shell.signal);
     });
+    this.restore();
+  }
+
+  /**
+   * Jobs of the previous daemon run: a running job keeps following its device shell (the device
+   * keeps shells and their output across reconnects); a job that was still uploading its
+   * snapshot cannot continue and fails.
+   */
+  private restore(): void {
+    if (!existsSync(this.file)) return;
+    const parsed = JobsFileSchema.safeParse(JSON.parse(readFileSync(this.file, "utf8")));
+    if (!parsed.success) return;
+    for (const stored of parsed.data.jobs)
+      this.states.set(stored.job.id, {
+        ...stored,
+        timer: null,
+        waiters: new Set(),
+        needsSync: false,
+      });
+    for (const state of this.states.values()) {
+      if (isTerminal(state.job.status)) continue;
+      if (state.job.status === "syncing" || !state.shellId) {
+        this.update(state, {
+          status: "failed",
+          finishedAtMs: Date.now(),
+          error: {
+            code: "daemon_restarted",
+            message: "The daemon restarted before the job started on the device",
+          },
+        });
+        continue;
+      }
+      const target = parseTargetKey(state.deviceKey);
+      this.service.shells.restore({
+        shellId: state.shellId,
+        deviceKey: state.deviceKey,
+        deviceId: target.deviceId,
+        command: state.job.command,
+        agentId: state.job.agentId,
+        startedAtMs: state.job.startedAtMs ?? state.job.createdAtMs,
+      });
+      state.needsSync = true;
+      this.armTimeout(state);
+    }
+  }
+
+  private persist(): void {
+    const jobs = [...this.states.values()]
+      .sort((a, b) => b.job.createdAtMs - a.job.createdAtMs)
+      .slice(0, JOBS_KEPT);
+    for (const state of this.states.values())
+      if (!jobs.includes(state) && isTerminal(state.job.status)) this.states.delete(state.job.id);
+    writePrivateFileAtomicSync(
+      this.file,
+      `${JSON.stringify({
+        v: 1,
+        jobs: jobs.map(({ job, deviceKey, actor, shellId }) => ({
+          job,
+          deviceKey,
+          actor,
+          shellId,
+        })),
+      })}\n`,
+    );
+  }
+
+  private armTimeout(state: JobState): void {
+    if (state.timer) clearTimeout(state.timer);
+    const startedAtMs = state.job.startedAtMs ?? Date.now();
+    const remaining = Math.max(0, startedAtMs + state.job.timeoutMs - Date.now());
+    state.timer = setTimeout(() => {
+      void this.kill(state, "timed_out");
+    }, remaining);
+    state.timer.unref?.();
+  }
+
+  /** Reads the device's retained output of a restored job once a session can be opened. */
+  private async syncRestored(state: JobState): Promise<void> {
+    if (!state.needsSync || !state.shellId) return;
+    try {
+      await this.service.syncShell(state.actor, state.shellId);
+      state.needsSync = false;
+    } catch {
+      // Offline or refused: the job keeps its last known state until the next call.
+    }
+  }
+
+  get(jobId: string): RemoteJob | null {
+    const state = this.states.get(jobId);
+    return state ? { ...state.job } : null;
+  }
+
+  onJobUpdated(listener: (job: RemoteJob) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   targets(): DeviceExecTarget[] {
@@ -120,8 +238,10 @@ export class DeviceJobs implements DeviceExecPort {
       shellId: null,
       timer: null,
       waiters: new Set(),
+      needsSync: false,
     };
     this.states.set(job.id, state);
+    this.persist();
     void this.execute(state, input, view.platform, view.fileRoots[0]!.path).catch(
       (error: unknown) => {
         this.update(state, {
@@ -193,10 +313,7 @@ export class DeviceJobs implements DeviceExecPort {
     });
     state.shellId = shellId;
     this.update(state, { status: "running", startedAtMs: Date.now() });
-    state.timer = setTimeout(() => {
-      void this.kill(state, "timed_out");
-    }, state.job.timeoutMs);
-    state.timer.unref?.();
+    this.armTimeout(state);
     // The shell may have finished before its id was recorded.
     const shell = this.service.shells.get(shellId);
     if (shell && !shell.running) this.finished(state, shell.exitCode, shell.signal);
@@ -210,7 +327,7 @@ export class DeviceJobs implements DeviceExecPort {
       status: exitCode === 0 ? "succeeded" : "failed",
       exitCode,
       finishedAtMs: Date.now(),
-      outputBytes: shell?.totalBytes ?? 0,
+      outputBytes: Math.max(shell?.totalBytes ?? 0, state.job.outputBytes),
       ...(signal && exitCode === null
         ? { error: { code: "signal", message: `Ended by ${signal}` } }
         : {}),
@@ -236,16 +353,21 @@ export class DeviceJobs implements DeviceExecPort {
     this.update(state, {
       status,
       finishedAtMs: Date.now(),
-      outputBytes: shell?.totalBytes ?? state.job.outputBytes,
+      outputBytes: Math.max(shell?.totalBytes ?? 0, state.job.outputBytes),
     });
   }
 
   private update(state: JobState, patch: Partial<RemoteJob>): void {
     state.job = { ...state.job, ...patch };
     if (isTerminal(state.job.status)) {
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = null;
       for (const wake of state.waiters) wake();
       state.waiters.clear();
     }
+    this.persist();
+    const job = { ...state.job };
+    for (const listener of this.listeners) listener(job);
   }
 
   private require(jobId: string): JobState {
@@ -253,12 +375,18 @@ export class DeviceJobs implements DeviceExecPort {
     if (!state) throw new DeviceToolError("not_found", `Unknown job ${jobId}`);
     if (state.shellId) {
       const shell = this.service.shells.get(state.shellId);
-      if (shell) state.job = { ...state.job, outputBytes: shell.totalBytes };
+      // A restored mirror starts empty; keep the persisted count until it caught up.
+      if (shell)
+        state.job = {
+          ...state.job,
+          outputBytes: Math.max(shell.totalBytes, state.needsSync ? state.job.outputBytes : 0),
+        };
     }
     return state;
   }
 
   async wait(jobId: string, waitMs: number) {
+    await this.syncRestored(this.require(jobId));
     const state = this.require(jobId);
     if (!isTerminal(state.job.status)) {
       const sleep = wakeableSleep(waitMs);
@@ -279,6 +407,7 @@ export class DeviceJobs implements DeviceExecPort {
   }
 
   async output(jobId: string, offset: number, limit: number) {
+    await this.syncRestored(this.require(jobId));
     const state = this.require(jobId);
     if (!state.shellId)
       return {

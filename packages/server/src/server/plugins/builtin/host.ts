@@ -134,6 +134,8 @@ export interface DeviceExecPort {
   }>;
   stop(jobId: string): Promise<RemoteJob>;
   jobs(workspacePath: string | undefined, limit: number): RemoteJob[];
+  /** One job for the app's job card (`remote_exec.get_job`); null when unknown. */
+  get(jobId: string): RemoteJob | null;
 }
 
 export interface BuiltinProvidedServices {
