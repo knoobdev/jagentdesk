@@ -6,6 +6,15 @@ export {
 } from "./bootstrap.js";
 export { loadConfig, type CliConfigOverrides } from "./config.js";
 export { resolveJAgentDeskHome } from "./jagentdesk-home.js";
+export {
+  DESKTOP_HANDOFF_ROUTE,
+  DesktopHandoffRequestSchema,
+  handOffToDesktopApp,
+  removeDesktopHandoffRecord,
+  writeDesktopHandoffRecord,
+  type DesktopHandoffRequest,
+  type DesktopHandoffResult,
+} from "./desktop-handoff.js";
 export { getOrCreateServerId } from "./server-id.js";
 export { createRootLogger, type LogLevel, type LogFormat } from "./logger.js";
 export {

@@ -1,7 +1,12 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { spawnProcess } from "@jagentdesk/server";
+import {
+  handOffToDesktopApp,
+  spawnProcess,
+  type DesktopHandoffRequest,
+  type DesktopHandoffResult,
+} from "@jagentdesk/server";
 import { buildAgentDeepLink, type AgentDeepLinkTarget } from "@jagentdesk/protocol/agent-deep-link";
 
 function findDesktopApp(): string | null {
@@ -70,7 +75,9 @@ function spawnDetached(command: string, args: string[]): void {
 
 function launchDesktop(args: string[]): void {
   if (process.env.JAGENTDESK_DESKTOP_CLI === "1") {
-    throw new Error("Cannot open JAgentDesk Desktop while running in desktop CLI passthrough mode.");
+    throw new Error(
+      "Cannot open JAgentDesk Desktop while running in desktop CLI passthrough mode.",
+    );
   }
 
   const desktopApp = findDesktopApp();
@@ -89,9 +96,56 @@ function launchDesktop(args: string[]): void {
   spawnDetached(desktopApp, args);
 }
 
-export async function openDesktopWithProject(projectPath: string): Promise<void> {
+export const DESKTOP_NOT_RUNNING_MESSAGE = "JAgentDesk is not running";
+
+/**
+ * ADR-0075 §2: only a person at a terminal starts the desktop app. Inside an agent
+ * (JAGENTDESK_AGENT_ID, inherited by everything an agent starts, detached or not) or without a
+ * TTY the request goes to a running app or fails.
+ */
+export function mayLaunchDesktop(input: { env: NodeJS.ProcessEnv; interactive: boolean }): boolean {
+  return !input.env.JAGENTDESK_AGENT_ID && input.interactive;
+}
+
+function isInteractive(): boolean {
+  return process.stdin.isTTY === true && process.stdout.isTTY === true;
+}
+
+export interface OpenDesktopDeps {
+  env: NodeJS.ProcessEnv;
+  interactive: boolean;
+  handOff: (request: DesktopHandoffRequest) => Promise<DesktopHandoffResult>;
+  launch: (args: string[]) => void;
+}
+
+function defaultDeps(): OpenDesktopDeps {
+  return {
+    env: process.env,
+    interactive: isInteractive(),
+    handOff: (request) => handOffToDesktopApp({ request, env: process.env }),
+    launch: launchDesktop,
+  };
+}
+
+/** A running app takes the request; otherwise only an interactive user's call starts it. */
+export async function openInDesktop(
+  request: DesktopHandoffRequest,
+  launchArgs: string[],
+  deps: OpenDesktopDeps = defaultDeps(),
+): Promise<void> {
+  const handedOff = await deps.handOff(request);
+  if (handedOff.status === "opened") return;
+  if (handedOff.status === "rejected") throw new Error(handedOff.message);
+  if (!mayLaunchDesktop(deps)) throw new Error(DESKTOP_NOT_RUNNING_MESSAGE);
+  deps.launch(launchArgs);
+}
+
+export async function openDesktopWithProject(
+  projectPath: string,
+  deps?: OpenDesktopDeps,
+): Promise<void> {
   try {
-    launchDesktop([projectPath]);
+    await openInDesktop({ kind: "project", path: projectPath }, [projectPath], deps);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${message}\n`);
@@ -99,6 +153,10 @@ export async function openDesktopWithProject(projectPath: string): Promise<void>
   }
 }
 
-export async function openDesktopWithAgent(target: AgentDeepLinkTarget): Promise<void> {
-  launchDesktop([buildAgentDeepLink(target)]);
+export async function openDesktopWithAgent(
+  target: AgentDeepLinkTarget,
+  deps?: OpenDesktopDeps,
+): Promise<void> {
+  const link = buildAgentDeepLink(target);
+  await openInDesktop({ kind: "agent", link }, [link], deps);
 }
