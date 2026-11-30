@@ -11,9 +11,11 @@ import {
   gestureToAction,
   groupDevices,
   keyEventToAction,
+  liveKeyDown,
   mergeActivity,
   normalizeReleaseVersion,
   parentDevicePath,
+  textEditToActions,
   pathCrumbs,
   joinDevicePath,
   stageToDevice,
@@ -255,6 +257,61 @@ describe("keyboard", () => {
     expect(key("F5")).toEqual({ kind: "key", keys: ["f5"] });
     expect(key("Shift", { shift: true })).toBeNull();
     expect(key("Dead")).toBeNull();
+  });
+
+  it("sends named keys and chords from the focused live view, passes text and paste", () => {
+    const down = (
+      k: string,
+      mods: Partial<Record<"ctrl" | "alt" | "shift" | "meta", boolean>> = {},
+    ) =>
+      liveKeyDown({
+        key: k,
+        ctrlKey: mods.ctrl ?? false,
+        altKey: mods.alt ?? false,
+        shiftKey: mods.shift ?? false,
+        metaKey: mods.meta ?? false,
+      });
+    expect(down("a")).toEqual({ kind: "pass" });
+    expect(down("ế")).toEqual({ kind: "pass" });
+    expect(down("v", { meta: true })).toEqual({ kind: "pass" });
+    expect(down("V", { ctrl: true, shift: true })).toEqual({ kind: "pass" });
+    expect(down("Process")).toEqual({ kind: "pass" });
+    expect(down("Escape")).toEqual({ kind: "send", action: { kind: "key", keys: ["escape"] } });
+    expect(down("Backspace")).toEqual({
+      kind: "send",
+      action: { kind: "key", keys: ["backspace"] },
+    });
+    expect(down("ArrowLeft")).toEqual({ kind: "send", action: { kind: "key", keys: ["left"] } });
+    expect(down("c", { meta: true })).toEqual({
+      kind: "send",
+      action: { kind: "key", keys: ["cmd+c"] },
+    });
+    expect(
+      liveKeyDown({
+        key: "a",
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        metaKey: false,
+        isComposing: true,
+      }),
+    ).toEqual({ kind: "pass" });
+  });
+
+  it("turns hidden-input edits into typing, including Vietnamese IME rewrites", () => {
+    expect(textEditToActions(" ", " Xin chào")).toEqual([{ kind: "type", text: "Xin chào" }]);
+    // Telex: "a" then "a" → "â" rewrites the last letter.
+    expect(textEditToActions(" Vi", " Vie")).toEqual([{ kind: "type", text: "e" }]);
+    expect(textEditToActions(" Vie", " Viê")).toEqual([
+      { kind: "key", keys: ["backspace"] },
+      { kind: "type", text: "ê" },
+    ]);
+    expect(textEditToActions(" ab", " ")).toEqual([
+      { kind: "key", keys: ["backspace"] },
+      { kind: "key", keys: ["backspace"] },
+    ]);
+    expect(textEditToActions(" ", "")).toEqual([{ kind: "key", keys: ["backspace"] }]);
+    expect(textEditToActions(" x", " x")).toEqual([]);
   });
 
   it("converts wheel pixels to notches", () => {

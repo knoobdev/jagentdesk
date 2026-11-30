@@ -2,27 +2,19 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Pressable,
   Text,
-  TextInput,
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import {
-  Hand,
-  Keyboard,
-  MessageSquare,
-  Pause,
-  Play,
-  TextCursorInput,
-  Undo2,
-} from "lucide-react-native";
+import { Hand, Keyboard, MessageSquare, Pause, Play, Undo2 } from "lucide-react-native";
 import {
   Alert,
   Button,
-  isWeb,
+  isNative,
   useHostFeature,
   useIsCompactFormFactor,
   useToast,
@@ -31,12 +23,12 @@ import {
 import { errorMessage, type RemoteDevicesApi } from "./api";
 import { DeviceChatPanel, useDeviceChat } from "./device-chat";
 import { frameUri, SCREEN_FPS, useLiveFrames, useLiveRate } from "./live";
+import { KeyboardSink, type KeyboardSinkHandle } from "./keyboard-sink";
 import { useLiveStageWebInput } from "./live-input";
 import {
   deviceStatusKind,
   gestureToAction,
   isTouchDevice,
-  keyEventToAction,
   stageToDevice,
   wheelToNotches,
   type Size,
@@ -45,15 +37,16 @@ import type { DeviceInputAction, RemoteDeviceLiveFrame, RemoteDeviceView } from 
 
 // Screen tab (spec 45.2): the live view (only while open) with mouse/touch/keyboard mapped to
 // device pixels, "Take control" / "Give back to agent" (the person's input next to the agent's,
-// ADR-0074 §1), "Pause agent" / "Resume agent", keyboard capture on desktop web, "Type text…" and
-// the OS buttons (Ctrl+Alt+Del on Windows, Home/Back/Recents on phones). The live view takes the
-// full height; the device agent's chat with its composer sits next to it (device-chat.tsx,
-// ADR-0074 §3), "Chat" reopens it once closed.
+// ADR-0074 §1), "Pause agent" / "Resume agent" and the OS buttons (Ctrl+Alt+Del on Windows,
+// Home/Back/Recents/Lock on phones). Typing goes straight into the view (ADR-0074 §3): a click or
+// tap focuses it, then every key, IME text and paste reaches the device until focus leaves it
+// (keyboard-sink). The live view takes the full height; the device agent's chat with its composer
+// sits next to it (device-chat.tsx), "Chat" reopens it once closed.
 
 const ThemedSpinner = withUnistyles(ActivityIndicator);
-const ThemedTextInput = withUnistyles(TextInput);
+const ThemedKeyboard = withUnistyles(Keyboard);
 const spinnerTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const placeholderTint = (theme: Theme) => ({ placeholderTextColor: theme.colors.foregroundMuted });
+const keyboardTint = (theme: Theme) => ({ color: theme.colors.foreground });
 
 type ButtonName = "home" | "back" | "recents" | "lock";
 
@@ -79,11 +72,6 @@ function osKeys(device: RemoteDeviceView): OsKey[] {
     }
     keys.push({ id: "lock", labelKey: "lock", run: { kind: "button", button: "lock" } });
   }
-  if (!isTouchDevice(device)) {
-    keys.push({ id: "esc", labelKey: "escape", run: { kind: "key", keys: ["escape"] } });
-    keys.push({ id: "tab", labelKey: "tab", run: { kind: "key", keys: ["tab"] } });
-    keys.push({ id: "enter", labelKey: "enter", run: { kind: "key", keys: ["enter"] } });
-  }
   return keys;
 }
 
@@ -102,9 +90,9 @@ export function LiveStage({
   frame,
   interactive,
   touch,
-  keyboard,
   onAction,
   showRate,
+  typeInto,
   testID,
 }: {
   frame: RemoteDeviceLiveFrame | null;
@@ -112,11 +100,17 @@ export function LiveStage({
   showRate?: boolean;
   interactive: boolean;
   touch: boolean;
-  keyboard: boolean;
   onAction: (action: DeviceInputAction) => void;
+  /** Device name: a click or tap focuses the view and typing goes to the device (ADR-0074 §3). */
+  typeInto?: string;
   testID?: string;
 }) {
+  const { t } = useTranslation();
+  const compact = useIsCompactFormFactor();
   const stageRef = useRef<View>(null);
+  const sink = useRef<KeyboardSinkHandle>(null);
+  const [typing, setTyping] = useState(false);
+  const canType = typeInto !== undefined && interactive;
   const [stage, setStage] = useState<Size>({ width: 0, height: 0 });
   const press = useRef<{ x: number; y: number; t: number } | null>(null);
   const source = useMemo<Size | null>(
@@ -130,16 +124,12 @@ export function LiveStage({
 
   const web = useLiveStageWebInput(stageRef, {
     enabled: interactive && source !== null,
-    keyboard,
+    holdFocus: canType,
     onWheel: (point, deltaX, deltaY) => {
       if (!source) return;
       const at = stageToDevice(point, stage, source);
       const notches = wheelToNotches(deltaX, deltaY);
       if (at && (notches.dx || notches.dy)) onAction({ kind: "scroll", ...at, ...notches });
-    },
-    onKey: (event) => {
-      const action = keyEventToAction(event);
-      if (action) onAction(action);
     },
   });
 
@@ -157,6 +147,8 @@ export function LiveStage({
       onResponderRelease: (event: GestureResponderEvent) => {
         const start = press.current;
         press.current = null;
+        // Synchronous with the gesture, so a phone browser opens its keyboard.
+        if (canType) sink.current?.focus();
         if (!start || !source) return;
         const action = gestureToAction({
           from: start,
@@ -173,13 +165,23 @@ export function LiveStage({
         press.current = null;
       },
     }),
-    [interactive, onAction, source, stage, touch, web.button],
+    [canType, interactive, onAction, source, stage, touch, web.button],
   );
+  const toggleKeyboard = useCallback(() => {
+    if (sink.current?.isFocused()) sink.current.blur();
+    else sink.current?.focus();
+  }, []);
 
   const uri = frame ? frameUri(frame) : null;
   const imageSource = useMemo(() => (uri ? { uri } : null), [uri]);
   return (
-    <View ref={stageRef} style={styles.stage} onLayout={onLayout} testID={testID} {...responder}>
+    <View
+      ref={stageRef}
+      style={typing && canType ? [styles.stage, styles.stageTyping] : styles.stage}
+      onLayout={onLayout}
+      testID={testID}
+      {...responder}
+    >
       {imageSource ? (
         // The gesture layer is the stage; the image must not take the press (web drag ghost).
         <View style={styles.frameLayer}>
@@ -189,6 +191,32 @@ export function LiveStage({
         <ThemedSpinner uniProps={spinnerTint} />
       )}
       {showRate && frame ? <LiveRateBadge frame={frame} /> : null}
+      {canType ? (
+        <KeyboardSink
+          ref={sink}
+          onAction={onAction}
+          onFocusChange={setTyping}
+          accessibilityLabel={t("remoteDevices.screen.typingTo", { device: typeInto })}
+          testID="remote-device-keyboard-sink"
+        />
+      ) : null}
+      {canType && typing ? (
+        <Text style={styles.typingNotice} testID="remote-device-typing">
+          {t("remoteDevices.screen.typingTo", { device: typeInto })}
+        </Text>
+      ) : null}
+      {canType && (isNative || compact) ? (
+        <Pressable
+          style={typing ? [styles.keyboardToggle, styles.keyboardToggleOn] : styles.keyboardToggle}
+          onPress={toggleKeyboard}
+          accessibilityRole="button"
+          accessibilityLabel={t("remoteDevices.screen.keyboardToggle")}
+          hitSlop={8}
+          testID="remote-device-keyboard-toggle"
+        >
+          <ThemedKeyboard size={16} uniProps={keyboardTint} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -230,82 +258,26 @@ export function ScreenTab({
   return <LiveScreen api={api} serverId={serverId} device={device} active={active} />;
 }
 
-/** "Type text…": sends a whole string at once (phones, IME, pasting). */
-function TypeTextRow({
-  interactive,
-  onSend,
-}: {
-  interactive: boolean;
-  onSend: (text: string) => void;
-}) {
-  const { t } = useTranslation();
-  const [text, setText] = useState("");
-  const send = useCallback(() => {
-    if (!text) return;
-    onSend(text);
-    setText("");
-  }, [onSend, text]);
-  return (
-    <View style={styles.typeRow}>
-      <ThemedTextInput
-        autoFocus
-        value={text}
-        onChangeText={setText}
-        onSubmitEditing={send}
-        placeholder={t("remoteDevices.screen.typePlaceholder")}
-        uniProps={placeholderTint}
-        editable={interactive}
-        style={styles.typeInput}
-        accessibilityLabel={t("remoteDevices.screen.typeText")}
-        testID="remote-device-type-input"
-      />
-      <Button
-        size="sm"
-        variant="outline"
-        onPress={send}
-        disabled={!interactive || !text}
-        testID="remote-device-type-send"
-      >
-        {t("remoteDevices.screen.send")}
-      </Button>
-    </View>
-  );
-}
-
 function ScreenToolbar({
   controlledByMe,
   agentPaused,
   showPause,
-  showKeyboard,
-  showTypeText,
-  keyboard,
-  typing,
-  interactive,
   keys,
   frame,
   showChat,
   onControl,
   onPause,
-  onToggleKeyboard,
-  onToggleTyping,
   onKey,
   onOpenChat,
 }: {
   controlledByMe: boolean;
   agentPaused: boolean;
   showPause: boolean;
-  showKeyboard: boolean;
-  showTypeText: boolean;
-  keyboard: boolean;
-  typing: boolean;
-  interactive: boolean;
   keys: OsKey[];
   frame: RemoteDeviceLiveFrame | null;
   showChat: boolean;
   onControl: () => void;
   onPause: () => void;
-  onToggleKeyboard: () => void;
-  onToggleTyping: () => void;
   onKey: (entry: OsKey) => void;
   onOpenChat: () => void;
 }) {
@@ -334,30 +306,6 @@ function ScreenToolbar({
           {agentPaused
             ? t("remoteDevices.screen.resumeAgent")
             : t("remoteDevices.screen.pauseAgent")}
-        </Button>
-      ) : null}
-      {showKeyboard ? (
-        <Button
-          size="sm"
-          variant={keyboard ? "default" : "outline"}
-          leftIcon={Keyboard}
-          onPress={onToggleKeyboard}
-          disabled={!interactive}
-          testID="remote-device-keyboard"
-        >
-          {t("remoteDevices.screen.keyboard")}
-        </Button>
-      ) : null}
-      {showTypeText ? (
-        <Button
-          size="sm"
-          variant={typing ? "default" : "outline"}
-          leftIcon={TextCursorInput}
-          onPress={onToggleTyping}
-          disabled={!interactive}
-          testID="remote-device-type-text"
-        >
-          {t("remoteDevices.screen.typeText")}
         </Button>
       ) : null}
       {keys.map((entry) => (
@@ -401,8 +349,6 @@ function LiveScreen({
   const live = useLiveFrames(api, device.key, SCREEN_FPS, active && device.online);
   const chat = useDeviceChat(serverId, device);
   const coControl = useHostFeature(serverId, "remoteDevicesCoControl");
-  const [keyboard, setKeyboard] = useState(false);
-  const [typing, setTyping] = useState(false);
   // COMPAT(remoteDevicesCoControl): an older host reports Take control as `inUseBy: user` only.
   const controlledByMe = device.userControl ?? kind === "controlled";
   const agentPaused = device.agentPaused === true;
@@ -410,8 +356,6 @@ function LiveScreen({
   // Take control turns the person's input on next to the agent (ADR-0074 §1).
   const interactive = device.online && (controlledByMe || !agentHolds);
   const touch = isTouchDevice(device);
-  // A phone browser has no hardware keyboard to capture; it uses "Type text".
-  const compact = useIsCompactFormFactor();
   const keys = useMemo(() => osKeys(device), [device]);
 
   const send = useCallback(
@@ -458,9 +402,6 @@ function LiveScreen({
       .call(type, { key: device.key })
       .catch((error: unknown) => toast.error(errorMessage(error)));
   }, [agentPaused, api, device.key, toast]);
-  const toggleKeyboard = useCallback(() => setKeyboard((value) => !value), []);
-  const toggleTyping = useCallback(() => setTyping((value) => !value), []);
-  const sendText = useCallback((text: string) => send({ kind: "type", text }), [send]);
   const { setOpen: setChatOpen } = chat;
   const openChat = useCallback(() => setChatOpen(true), [setChatOpen]);
   const agentTitle = device.inUseBy?.kind === "agent" ? device.inUseBy.agentTitle : undefined;
@@ -480,18 +421,11 @@ function LiveScreen({
           controlledByMe={controlledByMe}
           agentPaused={agentPaused}
           showPause={coControl}
-          showKeyboard={isWeb && !touch && !compact}
-          showTypeText={canType}
-          keyboard={keyboard}
-          typing={typing}
-          interactive={interactive}
           keys={keys}
           frame={live.frame}
           showChat={!chat.open}
           onControl={control}
           onPause={pause}
-          onToggleKeyboard={toggleKeyboard}
-          onToggleTyping={toggleTyping}
           onKey={runKey}
           onOpenChat={openChat}
         />
@@ -500,20 +434,14 @@ function LiveScreen({
             {holderNotice}
           </Text>
         ) : null}
-        {keyboard && interactive ? (
-          <Text style={styles.keyboardOn} testID="remote-device-keyboard-on">
-            {t("remoteDevices.screen.keyboardOn")}
-          </Text>
-        ) : null}
-        {canType && typing ? <TypeTextRow interactive={interactive} onSend={sendText} /> : null}
         {live.error ? <Alert variant="error" title={live.error} /> : null}
         <LiveStage
           frame={live.frame}
           interactive={interactive}
           touch={touch}
-          keyboard={keyboard && interactive}
           onAction={send}
           showRate
+          typeInto={canType ? device.name : undefined}
           testID="remote-device-live"
         />
       </View>
@@ -533,7 +461,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontVariant: ["tabular-nums"],
   },
   muted: { fontSize: 14, color: theme.colors.foregroundMuted },
-  keyboardOn: { fontSize: 13, color: theme.colors.accent },
   notice: { paddingTop: theme.spacing[2] },
   stage: {
     flex: 1,
@@ -546,6 +473,34 @@ const styles = StyleSheet.create((theme: Theme) => ({
     backgroundColor: theme.colors.surface2,
     overflow: "hidden",
   },
+  // Typing goes to the device while the view has focus (ADR-0074 §3).
+  stageTyping: { borderWidth: 2, borderColor: theme.colors.accent },
+  typingNotice: {
+    position: "absolute",
+    bottom: theme.spacing[2],
+    alignSelf: "center",
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: 2,
+    borderRadius: 6,
+    fontSize: 12,
+    color: theme.colors.foreground,
+    backgroundColor: theme.colors.surface1,
+    pointerEvents: "none",
+  },
+  keyboardToggle: {
+    position: "absolute",
+    left: theme.spacing[2],
+    bottom: theme.spacing[2],
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+  },
+  keyboardToggleOn: { borderColor: theme.colors.accent },
   frame: { width: "100%", height: "100%" },
   rateBadge: {
     position: "absolute",
@@ -562,17 +517,4 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   // The gesture layer is the stage; the picture never takes the press.
   frameLayer: { width: "100%", height: "100%", pointerEvents: "none" },
-  typeRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
-  typeInput: {
-    flex: 1,
-    minWidth: 0,
-    height: 32,
-    paddingHorizontal: theme.spacing[3],
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-    fontSize: 14,
-    color: theme.colors.foreground,
-  },
 }));

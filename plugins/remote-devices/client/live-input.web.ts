@@ -7,9 +7,10 @@ export type { LiveStageWebInput, LiveStageWebState } from "./live-input";
 const BUTTONS = ["left", "middle", "right"] as const;
 
 /**
- * Browser extras of the live stage: the wheel scrolls the device, the right button and middle
- * button reach it instead of the browser menu, and while keyboard capture is on every key press
- * goes to the device (spec 45.2). On web a React Native View ref is its DOM element.
+ * Browser extras of the live stage: the wheel scrolls the device, and the right button and middle
+ * button reach it instead of the browser menu (spec 45.2). A press keeps the focus where it is so
+ * the view's hidden field (keyboard-sink) can take it on release. On web a React Native View ref is
+ * its DOM element.
  */
 export function useLiveStageWebInput(
   ref: RefObject<View | null>,
@@ -24,6 +25,7 @@ export function useLiveStageWebInput(
     if (!element) return undefined;
     const onMouseDown = (event: MouseEvent) => {
       button.current = BUTTONS[event.button] ?? "left";
+      if (latest.current.enabled && latest.current.holdFocus) event.preventDefault();
     };
     const onContextMenu = (event: MouseEvent) => {
       if (latest.current.enabled) event.preventDefault();
@@ -47,21 +49,6 @@ export function useLiveStageWebInput(
       element.removeEventListener("wheel", onWheel);
     };
   }, [ref]);
-
-  useEffect(() => {
-    if (!input.keyboard || !input.enabled) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      const target = event.target as HTMLElement | null;
-      // Text fields on the page (the "Type text" box, search) keep their keys.
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      latest.current.onKey(event);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [input.enabled, input.keyboard]);
 
   return { button };
 }

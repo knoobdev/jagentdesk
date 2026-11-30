@@ -1,20 +1,14 @@
 import type { RefObject } from "react";
 import type { View } from "react-native";
 
-// Native has no wheel, right button or hardware keyboard capture on the live stage; touch goes
-// through the responder handlers. The web build (`live-input.web.ts`) adds them.
+// Native has no wheel or right button on the live stage; touch goes through the responder
+// handlers and typing through keyboard-sink. The web build (`live-input.web.ts`) adds them.
 
 export interface LiveStageWebInput {
   enabled: boolean;
-  keyboard: boolean;
+  /** The view types into the device: a press must not move focus away from its hidden field. */
+  holdFocus: boolean;
   onWheel: (point: { x: number; y: number }, deltaX: number, deltaY: number) => void;
-  onKey: (event: {
-    key: string;
-    ctrlKey: boolean;
-    altKey: boolean;
-    shiftKey: boolean;
-    metaKey: boolean;
-  }) => void;
 }
 
 export interface LiveStageWebState {

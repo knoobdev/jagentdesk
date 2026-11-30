@@ -381,6 +381,45 @@ export function keyEventToAction(event: {
   return { kind: "key", keys: [parts.join("+")] };
 }
 
+/**
+ * A keydown while the live view has focus (ADR-0074 §3): named keys and chords go to the device
+ * as keys; printable characters, IME composition and paste (Cmd/Ctrl+V) pass to the hidden input,
+ * whose committed text is typed (see [textEditToActions]).
+ */
+export function liveKeyDown(event: {
+  key: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+  isComposing?: boolean;
+}): { kind: "pass" } | { kind: "send"; action: DeviceInputAction } {
+  if (event.isComposing || event.key === "Process") return { kind: "pass" };
+  const paste =
+    (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "v";
+  if (paste) return { kind: "pass" };
+  const action = keyEventToAction(event);
+  if (!action || action.kind === "type") return { kind: "pass" };
+  return { kind: "send", action };
+}
+
+/**
+ * What changed in the hidden input → device actions: one Backspace per removed character after
+ * the common prefix, then the new text. An IME that rewrites the last letter ("a" → "â") becomes
+ * Backspace + "â"; a paste becomes its text.
+ */
+export function textEditToActions(previous: string, next: string): DeviceInputAction[] {
+  const before = [...previous];
+  const after = [...next];
+  let same = 0;
+  while (same < before.length && same < after.length && before[same] === after[same]) same += 1;
+  const actions: DeviceInputAction[] = [];
+  for (let i = same; i < before.length; i += 1) actions.push({ kind: "key", keys: ["backspace"] });
+  const text = after.slice(same).join("");
+  if (text) actions.push({ kind: "type", text });
+  return actions;
+}
+
 /** Wheel pixels → notches (positive = down/right), at most 10 per event. */
 export function wheelToNotches(deltaX: number, deltaY: number): { dx: number; dy: number } {
   const notch = (delta: number) => {

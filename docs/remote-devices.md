@@ -154,11 +154,19 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   chat. Every message carries the device context line (`client/chat-model.ts`) as a text attachment: the agent gets
   it, the user's bubble does not show it (the daemon leaves attachment text out of `user_message`). The embedded
   conversation hides its own composer (`EmbeddedAgentPaneProvider hideComposer`), so the panel's composer is the one
-  place to type. Typing straight into the device is Capture keyboard or Type text….
+  place to type.
+- **Typing goes straight into the live view** (`client/keyboard-sink*.tsx`, ADR-0074 §3). A click or tap on the view
+  focuses a hidden text field inside it (accent ring, "Typing goes to <device> — click outside to stop"); focus
+  anywhere else ends it. There is no type box and no capture button. On web, named keys and chords leave from keydown
+  (`liveKeyDown`, so Tab, Esc and Enter stay out of the page); printable keys, IME composition and paste land in the
+  field and are typed once committed, which is how Vietnamese Telex/VNI arrives as finished letters. Cmd/Ctrl+V is
+  never sent as a chord: the browser's paste event delivers the clipboard text. On native the field keeps one space
+  and each change is diffed (`textEditToActions`), so Backspace on an "empty" field and IME rewrites ("a" → "â")
+  still reach the device. The press that focuses has to call `focus()` inside the gesture or a phone browser keeps
+  its keyboard closed; on web the stage's mousedown is cancelled so the click does not move focus first. Phones get
+  a keyboard toggle in the view's corner. Typing needs the `input` capability.
 - **Input is in device pixels** of the latest frame (`sourceWidth × sourceHeight`). A press that moves less than 6 px
-  is a click or tap; a held touch is a long press. On web, keyboard capture types printable keys as text, so any layout
-  or IME reaches the device, and sends the rest as chords. `type` needs the `input` capability; touch-only devices get
-  no "Type text" row.
+  is a click or tap; a held touch is a long press.
 - **Uploads** go through `client.uploadFile` (the daemon stages the file) and then `files.upload` with the staged path.
   `uploadFile` sends the binary frames right behind its JSON request without waiting; on a local socket they can reach
   the daemon's upload store first, so the store holds them (≤ 10 s) until the request registers
