@@ -171,7 +171,7 @@ func (l *Local) runVideo(ctx context.Context, id string, ls *liveStream, sink Si
 		full := windowFull || ls.waiting
 		w, h := v.pkt.Size()
 		edge := v.rate.Edge(v.edge)
-		if v.rate.AdviseEdge(time.Now()) {
+		if v.rate.AdviseEdge(v.edge, time.Now()) {
 			// The encoder is what holds the frame rate down: a smaller picture (or a larger one
 			// again when encoding got cheap) with a fresh encoder.
 			edge = v.rate.Edge(v.edge)
@@ -305,6 +305,9 @@ func (l *Local) encodeVideo(ctx context.Context, id string, ls *liveStream, sink
 			"capturedAtMs": raw.at.UnixMilli(), "stats": ls.videoStats()}
 		if p.Keyframe {
 			header["codecString"], header["avcC"] = p.CodecString, p.AvcC
+			ls.mu.Lock()
+			ls.video.rate.KeyframeSent(len(p.Data), time.Now())
+			ls.mu.Unlock()
 		}
 		seq, size := p.Seq, len(p.Data)
 		if !async {

@@ -64,6 +64,8 @@ interface Sample {
   stats: Record<string, unknown> | null;
 }
 let sink: ((sample: Sample) => void) | null = null;
+/** Device clock minus host clock (the container's VM clock drifts from the Mac's). */
+let clockOffsetMs = 0;
 const received: Buffer[] = [];
 let keyframeSeen = false;
 
@@ -227,6 +229,10 @@ function p95(values: number[]): number | null {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]!;
 }
 
+function onlineCount(): number {
+  return logLines.filter((line) => line.includes('"remote_device_online"')).length;
+}
+
 function logged(fragment: string): boolean {
   return logLines.some((line) => line.includes(fragment));
 }
@@ -250,6 +256,7 @@ async function onlineDeviceKey(): Promise<string> {
 interface PhaseResult {
   phase: string;
   seconds: number;
+  clockOffsetMs: number;
   codec: string[];
   frames: number;
   keyframes: number;
@@ -281,7 +288,7 @@ function onPush(message: { type: string }): void {
       keyframe,
       bytes: data.length,
       width: Number(payload.width),
-      latencyMs: capturedAtMs === null ? null : now - capturedAtMs,
+      latencyMs: capturedAtMs === null ? null : now - (capturedAtMs - clockOffsetMs),
       stats: (payload.stats as Record<string, unknown> | undefined) ?? null,
     });
   } else if (message.type === "remote_devices.live.frame") {
@@ -291,7 +298,7 @@ function onPush(message: { type: string }): void {
       keyframe: false,
       bytes: Math.floor((String(payload.jpegBase64 ?? "").length * 3) / 4),
       width: Number(payload.width),
-      latencyMs: capturedAtMs === null ? null : now - capturedAtMs,
+      latencyMs: capturedAtMs === null ? null : now - (capturedAtMs - clockOffsetMs),
       stats: (payload.stats as Record<string, unknown> | undefined) ?? null,
     });
   }
@@ -329,7 +336,24 @@ async function personAndViewer(stop: () => boolean, samples: Sample[]): Promise<
   return times;
 }
 
+/**
+ * Device clock minus host clock from ten `date` readings: the one with the shortest round trip
+ * (NTP's rule), since docker exec under load is slow and lopsided.
+ */
+async function measureClockOffset(): Promise<number> {
+  let best = { rtt: Infinity, offset: 0 };
+  for (let i = 0; i < 10; i += 1) {
+    const before = Date.now();
+    const device = Number((await docker("exec", box, "date", "+%s%3N")).trim());
+    const after = Date.now();
+    if (after - before < best.rtt)
+      best = { rtt: after - before, offset: device - (before + after) / 2 };
+  }
+  return best.offset;
+}
+
 async function measure(phase: string, durationMs: number): Promise<PhaseResult> {
+  clockOffsetMs = await measureClockOffset();
   const samples: Sample[] = [];
   const offlineBefore = offlineCount();
   sink = (sample) => samples.push(sample);
@@ -356,6 +380,7 @@ async function measure(phase: string, durationMs: number): Promise<PhaseResult> 
   const result: PhaseResult = {
     phase,
     seconds,
+    clockOffsetMs: Math.round(clockOffsetMs),
     codec: [...new Set(samples.map((s) => s.codec))],
     frames: samples.length,
     keyframes: samples.filter((s) => s.keyframe).length,
@@ -380,7 +405,7 @@ async function measure(phase: string, durationMs: number): Promise<PhaseResult> 
       })
       .map((sample) => {
         const st = sample.stats ?? {};
-        return `${st.codec ?? "jpeg"} ${st.fps}/${st.targetFps}fps ${st.targetKbps ?? st.quality}kbps rtt${st.rttMs} enc${st.encodeMs ?? st.captureMs} ${st.encoder ?? ""}`;
+        return `${st.codec ?? "jpeg"} ${st.fps}/${st.targetFps}fps ${st.targetKbps ?? st.quality}kbps ${st.maxEdge}px rtt${st.rttMs} enc${st.encodeMs ?? st.captureMs} ${st.encoder ?? ""}`;
       }),
   };
   console.log(`A45.15 ${phase}: ${JSON.stringify(result)}`);
@@ -548,6 +573,10 @@ describe.skipIf(!BIN_DIR)(
           `${process.env.JAGENTDESK_GO_AGENT_LOG}.agent.out`,
           await docker("exec", box, "cat", "/tmp/agent.out").catch(() => ""),
         );
+        await writeFile(
+          `${process.env.JAGENTDESK_GO_AGENT_LOG}.device-activity.jsonl`,
+          await docker("exec", box, "cat", `${HOME_IN_BOX}/activity.jsonl`).catch(() => ""),
+        );
       }
       if (box) await docker("rm", "-f", box).catch(() => undefined);
       await client?.close();
@@ -572,9 +601,21 @@ describe.skipIf(!BIN_DIR)(
     test("with OpenH264: ≥ 25 fps, ≤ 150 ms, input ≤ 200 ms unthrottled; ≥ 15 fps at 2 Mbit/s", async () => {
       const lib = await docker("exec", box, "/usr/local/bin/get-openh264.sh");
       logLines.push(`openh264 ${lib.trim()}`);
+      const onlineBefore = logLines.filter((line) =>
+        line.includes('"remote_device_online"'),
+      ).length;
       await stopAgent();
       await startAgent();
-      deviceId = await until(onlineDeviceKey, 60_000, "device online again");
+      // After Take control the device's state is in_use, not online: wait for the new socket.
+      await until(() => onlineCount() > onlineBefore, 60_000, "device online again");
+      await until(
+        async () => {
+          const got = await client.remoteDevices("remote_devices.get.request", { key: deviceId });
+          return (got as { device?: { online?: boolean } | null }).device?.online === true;
+        },
+        30_000,
+        "device view online",
+      );
       await client.remoteDevices("remote_devices.control.take.request", { key: deviceId });
       const started = await startLive();
       expect(started.error).toBeNull();

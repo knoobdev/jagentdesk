@@ -60,18 +60,28 @@ func TestRateProbesBackFrameRateFirstThenBitrate(t *testing.T) {
 	r := NewRate(500, 8000, 30, now)
 	r.kbps, r.fps = 1000, 15
 	r.lastChange = now
-	now = feed(r, now, 70, 15, 20*time.Millisecond, 4000) // 4.6 s of quiet link
-	if r.FPS() <= 15 {
-		t.Fatalf("fps %v did not probe up", r.FPS())
-	}
-	if r.Kbps() != 1000 {
-		t.Fatalf("bitrate %d moved before the frame rate was back", r.Kbps())
-	}
-	for i := 0; i < 10; i++ {
-		now = feed(r, now, 60, 30, 20*time.Millisecond, 4000)
+	for i := 0; i < 600; i++ {
+		now = now.Add(50 * time.Millisecond)
+		r.Ack(20*time.Millisecond, 4000, now)
+		if r.Kbps() > 1000 && r.FPS() < 30 {
+			t.Fatalf("bitrate %d rose while the frame rate was %v", r.Kbps(), r.FPS())
+		}
 	}
 	if r.FPS() != 30 || r.Kbps() <= 1000 || r.Kbps() > 8000 {
 		t.Fatalf("after recovery fps %v kbps %d", r.FPS(), r.Kbps())
+	}
+}
+
+// One congestion episode on a 2 Mbit/s link: the bitrate settles near what the link delivers
+// instead of being cut again and again while the queue drains.
+func TestRateCutsOnceToTheDeliveredRate(t *testing.T) {
+	now := time.Unix(0, 0)
+	r := NewRate(500, 8000, 30, now)
+	now = feed(r, now, 60, 30, 30*time.Millisecond, 10_000) // 2.4 Mbit/s offered, quiet
+	// The link now carries 1.9 Mbit/s: packets of 8 KB at 30 fps queue for a second.
+	now = feed(r, now, 30, 30, 600*time.Millisecond, 8000)
+	if r.Kbps() < 1400 {
+		t.Fatalf("cut to %d kbit/s on a 1.9 Mbit/s link", r.Kbps())
 	}
 }
 
@@ -142,6 +152,7 @@ func TestRateWindowFollowsTheQuietestRoundTrip(t *testing.T) {
 func TestRateLowersThePictureSizeWhenTheEncoderIsTheLimit(t *testing.T) {
 	now := time.Unix(0, 0)
 	r := NewRate(500, 8000, 30, now)
+	r.kbps = 8000 // the link is not the limit here
 	if r.Edge(1920) != 1920 {
 		t.Fatalf("edge %d", r.Edge(1920))
 	}
@@ -150,11 +161,11 @@ func TestRateLowersThePictureSizeWhenTheEncoderIsTheLimit(t *testing.T) {
 		now = now.Add(100 * time.Millisecond)
 		r.Produced(20*time.Millisecond, 90*time.Millisecond, now)
 	}
-	if !r.AdviseEdge(now) || r.Edge(1920) != 1600 || r.FPS() != 30 {
+	if !r.AdviseEdge(1920, now) || r.Edge(1920) != 1600 || r.FPS() != 30 {
 		t.Fatalf("edge %d fps %v", r.Edge(1920), r.FPS())
 	}
 	// Not again before fresh measurements and 3 s.
-	if r.AdviseEdge(now.Add(time.Second)) {
+	if r.AdviseEdge(1920, now.Add(time.Second)) {
 		t.Fatal("moved again without new samples")
 	}
 	for step := 0; step < 3; step++ {
@@ -162,19 +173,20 @@ func TestRateLowersThePictureSizeWhenTheEncoderIsTheLimit(t *testing.T) {
 			now = now.Add(100 * time.Millisecond)
 			r.Produced(20*time.Millisecond, 60*time.Millisecond, now)
 		}
-		r.AdviseEdge(now)
+		r.AdviseEdge(1920, now)
 	}
 	if r.Edge(1920) != 960 {
 		t.Fatalf("bottom rung edge %d", r.Edge(1920))
 	}
 	// A slow capture (not the encoder) does not shrink the picture: smaller frames would not help.
 	r2 := NewRate(500, 8000, 30, time.Unix(0, 0))
+	r2.kbps = 8000
 	n2 := time.Unix(0, 0)
 	for i := 0; i < 40; i++ {
 		n2 = n2.Add(100 * time.Millisecond)
 		r2.Produced(90*time.Millisecond, 40*time.Millisecond, n2)
 	}
-	if r2.AdviseEdge(n2) {
+	if r2.AdviseEdge(1920, n2) {
 		t.Fatal("capture-bound stream shrank the picture")
 	}
 	// Cheap encoding at the full rate for 10 s: back up one rung.
@@ -183,7 +195,54 @@ func TestRateLowersThePictureSizeWhenTheEncoderIsTheLimit(t *testing.T) {
 		r.Produced(5*time.Millisecond, 8*time.Millisecond, now)
 		r.Ack(10*time.Millisecond, 1000, now)
 	}
-	if !r.AdviseEdge(now) || r.Edge(1920) != 1280 {
+	if !r.AdviseEdge(1920, now) || r.Edge(1920) != 1280 {
 		t.Fatalf("did not step back up: edge %d fps %v", r.Edge(1920), r.FPS())
+	}
+}
+
+func TestRatePicksThePictureSizeFromTheBitrate(t *testing.T) {
+	now := time.Unix(0, 0)
+	r := NewRate(500, 8000, 30, now)
+	r.kbps = 1500
+	if r.AdviseEdge(1920, now) {
+		t.Fatal("changed size at once")
+	}
+	now = now.Add(2 * time.Second)
+	if !r.AdviseEdge(1920, now) || r.Edge(1920) != 1280 {
+		t.Fatalf("1.5 Mbit/s: edge %d", r.Edge(1920))
+	}
+	// A brief rise does not bring the big picture back; 10 s well above does, one step at a time.
+	r.kbps = 4000
+	now = now.Add(5 * time.Second)
+	if r.AdviseEdge(1920, now) {
+		t.Fatal("went up after 5 s")
+	}
+	now = now.Add(10 * time.Second) // 10 s after the rise was first seen
+	if !r.AdviseEdge(1920, now) || r.Edge(1920) != 1920 {
+		t.Fatalf("4 Mbit/s: edge %d", r.Edge(1920))
+	}
+	// A 1280 px request needs less bitrate for the same rung.
+	r2 := NewRate(500, 8000, 30, now)
+	r2.kbps = 1500
+	r2.AdviseEdge(1280, now)
+	if r2.AdviseEdge(1280, now.Add(3*time.Second)) || r2.Edge(1280) != 1280 {
+		t.Fatalf("1280 request at 1.5 Mbit/s: edge %d", r2.Edge(1280))
+	}
+}
+
+func TestRateKeyframeQueueIsNotCongestion(t *testing.T) {
+	now := time.Unix(0, 0)
+	r := NewRate(500, 8000, 30, now)
+	now = feed(r, now, 60, 30, 30*time.Millisecond, 8000)
+	before := r.Kbps()
+	r.KeyframeSent(150_000, now) // ~0.5 s at 2.5 Mbit/s
+	now = feed(r, now, 10, 30, 400*time.Millisecond, 8000)
+	if r.Kbps() < before {
+		t.Fatalf("a keyframe's queue cut the bitrate %d → %d", before, r.Kbps())
+	}
+	// A queue that outlasts the keyframe still counts.
+	now = feed(r, now, 60, 30, 600*time.Millisecond, 8000)
+	if r.Kbps() >= before {
+		t.Fatalf("persistent queue ignored: %d", r.Kbps())
 	}
 }

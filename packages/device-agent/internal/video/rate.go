@@ -74,44 +74,95 @@ type Rate struct {
 	trouble bool
 	// Smoothed per-frame stage times.
 	capture, encode time.Duration
-	// Picture size: rung 0 is the requested size, each rung below is smaller (EdgeRungs).
-	rung       int
-	rungAt     time.Time
-	encSamples int
+	// Picture size: rung 0 is the requested size, each rung below is smaller (EdgeRungs). The
+	// CPU and the bitrate each ask for a rung; the smaller picture wins.
+	cpuRung, bwRung int
+	rungAt          time.Time
+	bwWant          int
+	bwWantSince     time.Time
+	encSamples      int
+	// graceUntil: a keyframe is still draining through the bottleneck; its queue is not a
+	// reason to cut the bitrate.
+	graceUntil time.Time
 }
 
-// EdgeRungs scale the requested longest edge when the encoder cannot keep up: a software
-// encoder at 1080p may manage 10 fps where 1280 px gives 30, and for remote control a
-// smooth picture beats a sharp one that stutters.
+// EdgeRungs scale the requested longest edge when the encoder cannot keep up or the bitrate is
+// low: a software encoder at 1080p may manage 10 fps where 1280 px gives 30, and 2 Mbit/s spread
+// over 1080p makes the encoder skip frames and every keyframe a half-second burst. For remote
+// control a smooth picture beats a sharp one that stutters.
 var EdgeRungs = []float64{1, 5.0 / 6, 2.0 / 3, 0.5}
+
+// rungKbps is the bitrate a rung needs at 1920 px (screen content at 30 fps); it scales with
+// the requested area.
+var rungKbps = []float64{3000, 2100, 1300, 0}
+
+func (r *Rate) rung() int { return max(r.cpuRung, r.bwRung) }
 
 // Edge is the longest edge to capture and encode now, for a requested edge.
 func (r *Rate) Edge(requested int) int {
-	return max(int(float64(requested)*EdgeRungs[r.rung])&^1, 2)
+	return max(int(float64(requested)*EdgeRungs[r.rung()])&^1, 2)
 }
 
-// AdviseEdge moves the size rung: down when encoding is what holds the frame rate below
-// 70 % of the target, up when encoding takes under 40 % of a frame interval at the target
-// rate. It reports whether the rung changed; the caller then opens an encoder of the new size,
-// and the stage timings start over.
-func (r *Rate) AdviseEdge(now time.Time) bool {
-	if r.encSamples < 10 {
-		return false
+// bwFor is the rung the current bitrate calls for; up is the stricter test for going back up.
+func (r *Rate) bwFor(requested int, up bool) int {
+	area := float64(requested) * float64(requested) / (1920 * 1920)
+	margin := 1.0
+	if up {
+		margin = 1.2
 	}
+	for i, need := range rungKbps {
+		if r.kbps >= need*area*margin {
+			return i
+		}
+	}
+	return len(rungKbps) - 1
+}
+
+// AdviseEdge moves the size rung and reports whether the picture size changed; the caller then
+// opens an encoder of the new size (which starts with a keyframe).
+//   - CPU: down when encoding holds the frame rate under 70 % of the target, up after 10 s of
+//     encoding in under 40 % of a frame interval at the full rate.
+//   - Bitrate: down after 2 s below what the rung needs, up after 10 s at 1.2× what the bigger
+//     rung needs (each change costs a keyframe, so it must not flap).
+func (r *Rate) AdviseEdge(requested int, now time.Time) bool {
+	before := r.rung()
 	budget := time.Duration(float64(time.Second) / r.MaxFPS)
 	since := now.Sub(r.rungAt)
+	if r.encSamples >= 10 {
+		switch {
+		case r.cpuRung < len(EdgeRungs)-1 && r.fps < r.MaxFPS*0.7 && r.encode > budget && r.encode >= r.capture && since >= 3*time.Second:
+			r.cpuRung = max(r.cpuRung, before) + 1
+		case r.cpuRung > 0 && r.encode < budget*4/10 && r.fps >= r.MaxFPS && since >= 10*time.Second:
+			r.cpuRung--
+		}
+	}
+	want := r.bwFor(requested, false)
+	if want < r.bwRung {
+		want = max(r.bwFor(requested, true), want)
+	}
+	if want != r.bwWant {
+		r.bwWant, r.bwWantSince = want, now
+	}
 	switch {
-	case r.rung < len(EdgeRungs)-1 && r.fps < r.MaxFPS*0.7 && r.encode > budget && r.encode >= r.capture && since >= 3*time.Second:
-		r.rung++
-	case r.rung > 0 && r.encode < budget*4/10 && r.fps >= r.MaxFPS && since >= 10*time.Second:
-		r.rung--
-	default:
+	case want > r.bwRung && now.Sub(r.bwWantSince) >= 2*time.Second:
+		r.bwRung = want
+	case want < r.bwRung && now.Sub(r.bwWantSince) >= 10*time.Second && since >= 10*time.Second:
+		r.bwRung = want
+	}
+	if r.rung() == before {
 		return false
 	}
 	r.rungAt, r.lastChange = now, now
 	r.fps = r.MaxFPS
 	r.capture, r.encode, r.encSamples = 0, 0, 0
 	return true
+}
+
+// KeyframeSent gives a keyframe of `bytes` time to drain before the queue it builds counts as
+// congestion.
+func (r *Rate) KeyframeSent(bytes int, now time.Time) {
+	rate := max(r.Delivered(), r.kbps, float64(r.MinKbps)) * 1000 / 8
+	r.graceUntil = now.Add(time.Duration(float64(bytes)/rate*float64(time.Second)) + r.minRTT)
 }
 
 // NewRate starts at a middle bitrate (a keyframe at 8 Mbit/s on a phone link would stall the first
@@ -266,14 +317,26 @@ func (r *Rate) Adapt(now time.Time) bool {
 		return true
 	}
 	q := r.queueDelay()
-	congested := r.trouble || q > max(queueHigh, r.minRTT/2) || r.srtt > maxRTT || r.starved(now)
-	if congested && now.Sub(r.lastDown) >= max(min(r.srtt, maxRTT), 250*time.Millisecond) {
+	if now.Before(r.graceUntil) {
+		q = 0
+	}
+	congested := r.trouble || q > max(queueHigh, r.minRTT/2) || (r.srtt > maxRTT && !now.Before(r.graceUntil)) || r.starved(now)
+	// After a cut the smoothed round trip still shows the queue that is draining; cutting again on
+	// it would take the bitrate far below the link (the 2 Mbit/s relay test fell to 0.7 Mbit/s).
+	// The viewer's drop reports are explicit and act at once.
+	hold := max(2*min(r.srtt, maxRTT), time.Second)
+	if r.trouble {
+		hold = 250 * time.Millisecond
+	}
+	if congested && now.Sub(r.lastDown) >= hold {
 		r.trouble = false
 		r.lastDown, r.lastChange = now, now
 		if r.kbps > float64(r.MinKbps) {
-			next := r.kbps * 0.7
+			// To what the link delivered, a little under it so the queue drains, never below half
+			// in one step.
+			next := r.kbps * 0.85
 			if d := r.Delivered(); d > 0 {
-				next = min(next, d*0.85)
+				next = min(next, max(d*0.9, r.kbps*0.5))
 			}
 			r.kbps = max(float64(r.MinKbps), next)
 			return true
@@ -285,7 +348,12 @@ func (r *Rate) Adapt(now time.Time) bool {
 		return false
 	}
 	cpuRoom := max(r.capture, r.encode) < interval*6/10
-	if !congested && q < max(queueLow, r.minRTT/4) && r.srtt < maxRTT/2 && since >= probeIdle {
+	// Ramp every second once the link has been calm for a while; right after a cut, wait longer.
+	probe := probeIdle
+	if now.Sub(r.lastDown) > 5*time.Second {
+		probe = time.Second
+	}
+	if !congested && q < max(queueLow, r.minRTT/4) && r.srtt < maxRTT/2 && since >= probe {
 		switch {
 		case r.fps < r.MaxFPS && cpuRoom:
 			r.fps = min(r.MaxFPS, r.fps+5)
