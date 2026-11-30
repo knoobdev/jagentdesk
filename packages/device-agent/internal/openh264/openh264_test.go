@@ -340,3 +340,15 @@ func TestUnsupportedMachine(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+func TestManagerCreatesTheStateDirectory(t *testing.T) {
+	m, a, _ := newManager(t)
+	m.Home = filepath.Join(m.Home, "not", "yet")
+	m.Start()
+	if err := m.Enable(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(filepath.Join(m.Home, ChoiceFile)); err != nil || fi.Mode().Perm() != 0o600 || !a.allowed {
+		t.Fatalf("choice file: %v %v", fi, err)
+	}
+}

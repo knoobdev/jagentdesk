@@ -69,7 +69,7 @@ func (c *codecMenu) State() tray.CodecState {
 		problem = p
 	}
 	return tray.CodecState{Title: title, Checked: st.Enabled, Attribution: openh264.Attribution, Problem: problem,
-		CanRemove: st.Installed && !st.Downloading, Busy: st.Downloading,
+		CanRemove: st.Installed && !st.Busy, Busy: st.Busy,
 		RemoveTitle: openh264.RemoveTitle, LicensesTitle: openh264.LicensesTitle}
 }
 
@@ -80,7 +80,7 @@ func (c *codecMenu) Toggle() {
 	defer c.asking.Store(false)
 	c.problem.Store("")
 	st := c.m.Status()
-	if st.Downloading {
+	if st.Busy {
 		return
 	}
 	if st.Enabled {
@@ -159,11 +159,6 @@ func openH264Cmd(home string, args []string) error {
 		c = newFileOpenH264(home)
 	}
 	return runOpenH264(c, action, *yes, os.Stdin, os.Stdout, stdinIsTTY())
-}
-
-func stdinIsTTY() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // openH264Client is the running agent or the files, behind one interface.
@@ -281,8 +276,8 @@ func (a agentOpenH264) enable(consent bool) error {
 		if err != nil {
 			return err
 		}
-		if st.Downloading {
-			if st.Progress/10 != last {
+		if st.Busy {
+			if st.Downloading && st.Progress/10 != last {
 				last = st.Progress / 10
 				fmt.Fprintf(os.Stderr, "Downloading from %s: %d %%\n", openh264.Host, st.Progress)
 			}

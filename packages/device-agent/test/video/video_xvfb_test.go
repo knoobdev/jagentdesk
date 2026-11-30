@@ -59,7 +59,7 @@ func TestVideoAgentStreamsH264OnXvfb(t *testing.T) {
 	endpoint := "host.docker.internal:" + addr[strings.LastIndex(addr, ":")+1:]
 	name := fmt.Sprintf("jad-videoagent-%d", time.Now().UnixNano()%1_000_000)
 	docker(t, "run", "-d", "--rm", "--name", name, "--add-host", "host.docker.internal:host-gateway",
-		"-v", binDir+":/opt/agent:ro", image, "/usr/local/bin/session.sh")
+		"-v", binDir+":/opt/agent:ro", testImage(), "/usr/local/bin/session.sh")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
 	t.Logf("OpenH264: %s", strings.TrimSpace(docker(t, "exec", name, "/usr/local/bin/get-openh264.sh")))
 	docker(t, "exec", name, "sh", "-c", "mkdir -p "+home+" && "+agent+" --home "+home+

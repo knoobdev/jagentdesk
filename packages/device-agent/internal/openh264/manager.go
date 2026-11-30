@@ -68,8 +68,10 @@ type Status struct {
 	Installed bool   `json:"installed"`
 	Path      string `json:"path,omitempty"`
 	// Library is the OpenH264 the encoder loaded, downloaded or installed by hand ("" none).
-	Library     string `json:"library,omitempty"`
-	Downloading bool   `json:"downloading"`
+	Library string `json:"library,omitempty"`
+	// Busy: turning on is in progress (verifying or downloading); Downloading: the download part.
+	Busy        bool `json:"busy"`
+	Downloading bool `json:"downloading"`
 	// Progress is the download's percent.
 	Progress    int    `json:"progress,omitempty"`
 	Error       string `json:"error,omitempty"`
@@ -98,6 +100,7 @@ type Manager struct {
 	mu          sync.Mutex
 	supported   bool
 	choice      string
+	busy        bool
 	downloading bool
 	progress    int
 	err         string
@@ -134,6 +137,10 @@ func (m *Manager) readChoice() string {
 }
 
 func (m *Manager) saveChoice(on bool) error {
+	// The CLI may run before the agent ever created its state directory.
+	if err := os.MkdirAll(m.Home, 0o700); err != nil {
+		return err
+	}
 	return state.WriteJSON(filepath.Join(m.Home, ChoiceFile), map[string]bool{"enabled": on})
 }
 
@@ -217,19 +224,19 @@ func (m *Manager) begin(consented bool) error {
 	switch {
 	case !m.supported:
 		return ErrUnsupported
-	case m.downloading:
+	case m.busy:
 		return ErrBusy
 	case !consented && m.NeedsDownload():
 		return ErrNeedsConsent
 	}
-	m.downloading, m.progress, m.err = true, 0, ""
+	m.busy, m.progress, m.err = true, 0, ""
 	return nil
 }
 
 func (m *Manager) enable(ctx context.Context, consented bool) error {
 	defer func() {
 		m.mu.Lock()
-		m.downloading = false
+		m.busy, m.downloading = false, false
 		m.mu.Unlock()
 		m.status()
 	}()
@@ -241,6 +248,9 @@ func (m *Manager) enable(ctx context.Context, consented bool) error {
 		if !consented {
 			return ErrNeedsConsent
 		}
+		m.mu.Lock()
+		m.downloading = true
+		m.mu.Unlock()
 		m.status()
 		path, err = Fetch(ctx, m.Client, m.Build, m.Dir, func(done, total int64) {
 			p := int(done * 100 / max(total, 1))
@@ -295,7 +305,7 @@ func (m *Manager) Disable() error {
 // where the owner put it.
 func (m *Manager) Remove() error {
 	m.mu.Lock()
-	busy := m.downloading
+	busy := m.busy
 	m.mu.Unlock()
 	if busy {
 		return ErrBusy
@@ -321,7 +331,7 @@ func (m *Manager) Remove() error {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	st := Status{Supported: m.supported, Version: m.Build.Version, Arch: m.Build.Arch, Choice: m.choice,
-		Downloading: m.downloading, Progress: m.progress, Error: m.err, Attribution: Attribution}
+		Busy: m.busy, Downloading: m.downloading, Progress: m.progress, Error: m.err, Attribution: Attribution}
 	m.mu.Unlock()
 	if !st.Supported {
 		return st
