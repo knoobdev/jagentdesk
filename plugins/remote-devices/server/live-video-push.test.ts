@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   LIVE_VIDEO_HIGH_WATER_BYTES,
+  LIVE_VIDEO_HOLD_LATENCY_MS,
+  LIVE_VIDEO_HOLD_MS,
   LIVE_VIDEO_KEYFRAME_RETRY_MS,
   LiveVideoPusher,
 } from "./live-video-push.js";
@@ -89,5 +91,22 @@ describe("LiveVideoPusher", () => {
     pusher.stop();
     pusher.offer(packet("d1", 0, true));
     expect(pushed).toEqual([]);
+  });
+
+  it("holds a lagging viewer's video so the link drains, then resumes at a keyframe", () => {
+    const { state, pushed, asks, pusher } = setup();
+    pusher.offer(packet("d1", 0, true));
+    pusher.congestion("d1", LIVE_VIDEO_HOLD_LATENCY_MS - 1);
+    pusher.offer(packet("d1", 1));
+    pusher.congestion("d1", LIVE_VIDEO_HOLD_LATENCY_MS + 500);
+    expect(pusher.holding("d1")).toBe(true);
+    pusher.offer(packet("d1", 2, true));
+    pusher.offer(packet("d1", 3));
+    state.now = LIVE_VIDEO_HOLD_MS;
+    pusher.offer(packet("d1", 4));
+    expect(asks).toEqual(["d1:resume"]);
+    pusher.offer(packet("d1", 5, true));
+    expect(pushed).toEqual(["d1:0", "d1:1", "d1:5"]);
+    expect(pusher.takeDropped("d1")).toBe(3);
   });
 });

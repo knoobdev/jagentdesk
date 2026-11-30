@@ -9,6 +9,14 @@
 export const LIVE_VIDEO_HIGH_WATER_BYTES = 256 * 1024;
 /** One keyframe request per device this often at most. */
 export const LIVE_VIDEO_KEYFRAME_RETRY_MS = 500;
+/**
+ * A viewer whose capture → render latency is above this is behind a queue the daemon cannot see
+ * (kernel socket buffers, a relay, a slow phone network): its video is held so the queue drains
+ * and RPC answers get through, then resumes at the next keyframe.
+ */
+export const LIVE_VIDEO_HOLD_LATENCY_MS = 400;
+/** How long one hold lasts; the viewer's next feedback renews it while it is still behind. */
+export const LIVE_VIDEO_HOLD_MS = 1_500;
 
 export interface LiveVideoPacketLike {
   deviceKey: string;
@@ -30,6 +38,8 @@ export class LiveVideoPusher<P extends LiveVideoPacketLike> {
   /** Devices whose stream lost a packet here: drop until their next keyframe. */
   private readonly broken = new Set<string>();
   private readonly askedAtMs = new Map<string, number>();
+  /** Device → when its hold ends. */
+  private readonly holdUntilMs = new Map<string, number>();
   private stopped = false;
   /** Packets dropped (for the viewer's feedback and tests). */
   dropped = 0;
@@ -41,6 +51,16 @@ export class LiveVideoPusher<P extends LiveVideoPacketLike> {
   offer(packet: P): void {
     if (this.stopped) return;
     const key = packet.deviceKey;
+    const holdUntil = this.holdUntilMs.get(key);
+    if (holdUntil !== undefined) {
+      if (this.now() < holdUntil) {
+        this.dropped += 1;
+        this.droppedByDevice.set(key, (this.droppedByDevice.get(key) ?? 0) + 1);
+        return;
+      }
+      this.holdUntilMs.delete(key);
+      this.ask(key, "resume");
+    }
     if (this.broken.has(key) && !packet.keyframe) {
       this.drop(key, "dropped");
       return;
@@ -54,6 +74,18 @@ export class LiveVideoPusher<P extends LiveVideoPacketLike> {
     this.deps.push(packet);
   }
 
+  /** The viewer's capture → render latency (`live.feedback`): hold its video while it lags. */
+  congestion(deviceKey: string, latencyMs: number | undefined): void {
+    if (latencyMs === undefined || latencyMs <= LIVE_VIDEO_HOLD_LATENCY_MS) return;
+    this.broken.add(deviceKey);
+    this.holdUntilMs.set(deviceKey, this.now() + LIVE_VIDEO_HOLD_MS);
+  }
+
+  holding(deviceKey: string): boolean {
+    const until = this.holdUntilMs.get(deviceKey);
+    return until !== undefined && this.now() < until;
+  }
+
   /** A viewer joined an H.264 stream mid-way: it needs a keyframe before anything decodes. */
   join(deviceKey: string): void {
     this.askedAtMs.delete(deviceKey);
@@ -62,6 +94,7 @@ export class LiveVideoPusher<P extends LiveVideoPacketLike> {
 
   forget(deviceKey: string): void {
     this.broken.delete(deviceKey);
+    this.holdUntilMs.delete(deviceKey);
     this.askedAtMs.delete(deviceKey);
     this.droppedByDevice.delete(deviceKey);
   }
@@ -83,8 +116,12 @@ export class LiveVideoPusher<P extends LiveVideoPacketLike> {
     this.ask(deviceKey, reason);
   }
 
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
   private ask(deviceKey: string, reason: string): void {
-    const now = this.deps.now?.() ?? Date.now();
+    const now = this.now();
     const last = this.askedAtMs.get(deviceKey);
     if (last !== undefined && now - last < LIVE_VIDEO_KEYFRAME_RETRY_MS) return;
     this.askedAtMs.set(deviceKey, now);

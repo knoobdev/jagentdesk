@@ -154,7 +154,12 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   (`server/live-video-push.ts`) drops everything up to the next keyframe once more than 256 KB wait on the app
   socket, and asks the device for a keyframe; the app's `VideoGate` (`client/video.ts`) does the same after a join,
   a gap in `seq`, a decode error or a decoder more than 4 frames behind. A viewer that joins a running stream gets a
-  keyframe request at once and the last pointer image from the daemon's cache. The first input upgrades the person's
+  keyframe request at once and the last pointer image from the daemon's cache.
+- **A slow app link fills queues the daemon cannot see.** Kernel socket buffers and the relay hold seconds of video
+  while `bufferedAmount` stays 0, and RPC answers wait behind them (measured: 10 s input round trips on a 2 Mbit/s
+  link). So when a viewer's `live.feedback` reports more than 400 ms capture → render, the daemon holds that session's
+  video for 1.5 s (renewed while it stays behind), then resumes at the next keyframe; the drops also reach the device
+  as `dropped`, which lowers its bitrate. The first input upgrades the person's
   session from `screen` to `screen,input`; the device ends the old session's stream and the daemon restarts it on the
   new session under the same `streamId`.
 - **A device reconnect keeps the stream.** The daemon keeps the person's streams and their granted session when the

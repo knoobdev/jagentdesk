@@ -209,6 +209,7 @@ export function createRemoteDevicesSession(params: {
       case "remote_devices.live.feedback.request": {
         const { type: _type, requestId: _requestId, key, ...feedback } = message;
         const queued = bufferedAmount();
+        video.congestion(key, feedback.latencyMs);
         service.liveFeedback(key, subscriberId, {
           ...feedback,
           dropped: (feedback.dropped ?? 0) + video.takeDropped(key),
