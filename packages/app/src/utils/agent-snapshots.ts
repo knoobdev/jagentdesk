@@ -54,6 +54,7 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     provider: snapshot.provider,
     status: snapshot.status,
     backgroundWork: snapshot.backgroundWork,
+    ...(snapshot.progress ? { progress: snapshot.progress } : {}),
     activeTurn,
     createdAt,
     updatedAt,

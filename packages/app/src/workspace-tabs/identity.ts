@@ -79,6 +79,7 @@ function normalizeSimpleWorkspaceTabTarget(value: WorkspaceTabTarget): Workspace
     case "files":
     case "pull_request":
     case "ledger":
+    case "progress":
       return { kind: value.kind };
     case "setup": {
       const workspaceId = trimNonEmpty(value.workspaceId);
@@ -147,6 +148,14 @@ export function workspaceTabTargetsEqual(
   return secondaryWorkspaceTabTargetsEqual(left, right);
 }
 
+const SINGLETON_KINDS: ReadonlySet<WorkspaceTabTarget["kind"]> = new Set([
+  "changes_tree",
+  "ledger",
+  "progress",
+  "files",
+  "pull_request",
+]);
+
 function secondaryWorkspaceTabTargetsEqual(
   left: WorkspaceTabTarget,
   right: WorkspaceTabTarget,
@@ -160,14 +169,8 @@ function secondaryWorkspaceTabTargetsEqual(
   if (left.kind === "working_diff" && right.kind === "working_diff") {
     return left.focusPath === right.focusPath && left.focusRequestId === right.focusRequestId;
   }
-  if (left.kind === "changes_tree" && right.kind === "changes_tree") return true;
-  if (left.kind === "ledger" && right.kind === "ledger") return true;
-  if (left.kind === "files" && right.kind === "files") {
-    return true;
-  }
-  if (left.kind === "pull_request" && right.kind === "pull_request") {
-    return true;
-  }
+  // Singleton inspector tabs carry no identity beyond their kind.
+  if (SINGLETON_KINDS.has(left.kind)) return left.kind === right.kind;
   if (left.kind === "setup" && right.kind === "setup") {
     return left.workspaceId === right.workspaceId;
   }
@@ -273,7 +276,8 @@ export function buildDeterministicWorkspaceTabId(target: WorkspaceTabTarget): st
     target.kind === "files" ||
     target.kind === "changes_tree" ||
     target.kind === "pull_request" ||
-    target.kind === "ledger"
+    target.kind === "ledger" ||
+    target.kind === "progress"
   )
     return target.kind;
   return `file_${target.path}`;

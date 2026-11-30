@@ -1,0 +1,132 @@
+name: Device agent (Android)
+
+# Builds JAgentDesk-Device-Agent-<version>-android.apk and attaches it to the release of the tag,
+# next to the desktop device agent assets. Pull requests touching the agent only test and build.
+#
+# Signing is used only when its secrets exist; otherwise the release carries the debug-signed APK
+# and the release notes must say so (docs/device-agent-android.md § Releases):
+#   ANDROID_AGENT_KEYSTORE_BASE64, ANDROID_AGENT_KEYSTORE_PASSWORD,
+#   ANDROID_AGENT_KEY_ALIAS, ANDROID_AGENT_KEY_PASSWORD → release APK (R8, signed)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  pull_request:
+    paths:
+      - "packages/device-agent-android/**"
+      - ".github/workflows/device-agent-android.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to build and attach to (for example v0.13.0)"
+        required: true
+        type: string
+
+concurrency:
+  group: device-agent-android-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+defaults:
+  run:
+    working-directory: packages/device-agent-android
+
+jobs:
+  apk:
+    name: Test and build APK
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.20.0"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build the relay (TypeScript side of the interop test)
+        working-directory: .
+        run: |
+          npm ci --ignore-scripts --workspace=@jagentdesk/relay --include-workspace-root
+          npm run build --workspace=@jagentdesk/relay
+      - name: Version
+        id: v
+        working-directory: .
+        env:
+          TAG: ${{ github.event_name == 'pull_request' && 'v0.0.0-pr' || env.RELEASE_TAG }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Unit, protocol and interop tests
+        run: JAGENTDESK_INTEROP_NODE="$(which node)" ./gradlew --no-daemon :core:test
+      - name: Build APK (release-signed when the keystore secret exists)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_AGENT_KEYSTORE_BASE64 }}
+          JAGENTDESK_AGENT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_AGENT_KEYSTORE_PASSWORD }}
+          JAGENTDESK_AGENT_KEY_ALIAS: ${{ secrets.ANDROID_AGENT_KEY_ALIAS }}
+          JAGENTDESK_AGENT_KEY_PASSWORD: ${{ secrets.ANDROID_AGENT_KEY_PASSWORD }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          name="JAgentDesk-Device-Agent-${VERSION}-android.apk"
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/agent.keystore"
+            export JAGENTDESK_AGENT_KEYSTORE="$RUNNER_TEMP/agent.keystore"
+            ./gradlew --no-daemon :app:assembleRelease -PagentVersion="$VERSION"
+            cp app/build/outputs/apk/release/app-release.apk "dist/$name"
+            rm -f "$RUNNER_TEMP/agent.keystore"
+          else
+            echo "::warning::No Android signing keystore: attaching the debug-signed APK."
+            ./gradlew --no-daemon :app:assembleDebug -PagentVersion="$VERSION"
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/$name"
+          fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "dist/$name" | head -5
+          (cd dist && sha256sum "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-agent-android
+          path: packages/device-agent-android/dist/*
+
+  publish:
+    name: Attach to release
+    needs: apk
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: device-agent-android
+          path: release
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The main release workflow creates the release; wait for it rather than racing it.
+          for i in $(seq 1 30); do
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            sleep 20
+          done
+          for attempt in 1 2 3 4 5; do
+            if gh release upload "$RELEASE_TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"; then
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          exit 1

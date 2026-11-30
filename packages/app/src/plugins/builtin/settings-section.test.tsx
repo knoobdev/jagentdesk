@@ -56,18 +56,18 @@ beforeEach(() => {
   state.confirm.mockReset().mockResolvedValue(true);
 });
 afterEach(cleanup);
-it("renders all 35 names, defaults, descriptions and dependencies", () => {
+it("renders all 40 names, defaults, descriptions and dependencies", () => {
   render(
     <QueryClientProvider client={queryClient}>
       <BuiltinPluginsSection serverId="host" />
     </QueryClientProvider>,
   );
-  expect(screen.getAllByRole("switch")).toHaveLength(35);
+  expect(screen.getAllByRole("switch")).toHaveLength(40);
   expect(
     screen
       .getAllByRole("switch")
       .filter((element) => element.getAttribute("aria-checked") === "true"),
-  ).toHaveLength(29);
+  ).toHaveLength(32);
   expect(screen.getByText(/Requires SSH servers/).textContent).toContain(
     "Run and monitor tasks on SSH servers.",
   );

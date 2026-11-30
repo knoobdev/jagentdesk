@@ -19,6 +19,7 @@ import {
 } from "./guest-dialogs.js";
 import { executeAutomationCommand } from "./service.js";
 import { BrowserSnapshotEngine } from "./snapshot-engine.js";
+import { TabScreencasts, type ScreencastGuest, type ScreencastWindow } from "./screencast.js";
 import {
   listRegisteredJAgentDeskBrowserIds,
   listRegisteredJAgentDeskBrowserIdsForWorkspace,
@@ -71,6 +72,65 @@ interface WebContentsDebugger {
   attach(protocolVersion?: string): void;
   sendCommand(command: string, params?: Record<string, unknown>): Promise<unknown>;
   on(event: "detach", listener: (event: unknown, reason: string) => void): unknown;
+}
+
+const screencasts = new TabScreencasts({
+  send: (guest, command, params) => {
+    const send = adaptWebContents(
+      guest as unknown as BrowserAutomationWebContents,
+    ).sendDebugCommand;
+    if (!send) throw new Error("This tab does not take CDP commands.");
+    return send(command, params);
+  },
+});
+const screencastWindows = new Set<number>();
+
+/** Spec 04 §27f: start or stop the live view of a tab in this window. */
+async function runViewScreencast(input: {
+  requestId: string;
+  browserId: string;
+  action: "start" | "stop";
+  hostContents: HostWebContents & ScreencastWindow;
+}) {
+  const { requestId, browserId, action, hostContents } = input;
+  if (action === "stop") {
+    await screencasts.stop(browserId);
+    return {
+      requestId,
+      ok: true as const,
+      result: { command: "view_screencast" as const, browserId, active: false },
+    };
+  }
+  const guest = getJAgentDeskBrowserWebContentsForHostWindow(browserId, hostContents.id);
+  if (!guest || isGuestGone(guest)) {
+    return {
+      requestId,
+      ok: false as const,
+      error: {
+        code: "browser_tab_not_found" as const,
+        message: `No browser tab found for ID: ${browserId}`,
+        retryable: false,
+      },
+    };
+  }
+  if (!screencastWindows.has(hostContents.id)) {
+    screencastWindows.add(hostContents.id);
+    const windowId = hostContents.id;
+    hostContents.once("destroyed", () => {
+      screencastWindows.delete(windowId);
+      screencasts.stopForWindow(windowId);
+    });
+  }
+  await screencasts.start({
+    browserId,
+    guest: guest as unknown as ScreencastGuest,
+    window: hostContents,
+  });
+  return {
+    requestId,
+    ok: true as const,
+    result: { command: "view_screencast" as const, browserId, active: true },
+  };
 }
 
 interface ConsoleMessageEmitter {
@@ -286,6 +346,27 @@ export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistr
             retryable: false,
           },
         };
+      }
+      const command = parsed.data.command;
+      if (command.command === "view_screencast") {
+        try {
+          return await runViewScreencast({
+            requestId: parsed.data.requestId,
+            browserId: command.args.browserId,
+            action: command.args.action,
+            hostContents: hostContents as HostWebContents & ScreencastWindow,
+          });
+        } catch (error) {
+          return {
+            requestId: parsed.data.requestId,
+            ok: false as const,
+            error: {
+              code: "browser_unknown_error" as const,
+              message: error instanceof Error ? error.message : String(error),
+              retryable: false,
+            },
+          };
+        }
       }
       return executeAutomationCommand(parsed.data, registry, {
         snapshotEngine: hostSnapshotEngines.get(hostContents),

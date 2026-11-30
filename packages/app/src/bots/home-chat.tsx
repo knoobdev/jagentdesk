@@ -1,7 +1,8 @@
 // The bot page's centre (spec 37.4.2): a Home Chat tab that is always there and never closes
 // (Orca dfdb4fda (MIT) src/renderer/src/components/bots/BotHomeChat.tsx:10-37 — the daemon makes the
-// chat again when it is gone), a tab for a home file the Files tab opened, the first-run screen until
-// the bot first speaks, the Home Chat timeline, its cards, and the composer.
+// chat again when it is gone), a tab for a home file the Files tab opened or a subagent / background
+// task the tracker rail opened, the first-run screen until the bot first speaks, the Home Chat
+// timeline with the agent chat's tracker rail over its foot, its cards, and the composer.
 import { useCallback, useMemo } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -12,13 +13,14 @@ import { botFirstScreenState } from "@jagentdesk/protocol/bots/rules";
 import type { Theme } from "@/styles/theme";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { FilePanelView } from "@/file-panels/view";
-import { AgentTimeline, MessageComposer } from "./chat";
+import { MessageComposer } from "./chat";
 import { BotAvatar } from "./avatar";
 import { useBotHistory, useBotsConnection, useBotsMutation } from "./queries";
 import { useBotPanel, useBotPanelStore } from "./panel-store";
 import { useHomeChatFocus } from "./home-chat-draft";
 import { BotFirstScreen } from "./first-screen";
 import { BotHomeChatCards } from "./chat-cards/home-chat-cards";
+import { BotCentrePaneLabel, BotCentrePaneView, BotHomeConversation } from "./home-pane";
 
 const ThemedX = withUnistyles(X);
 const muted = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -28,15 +30,16 @@ function basename(path: string): string {
   return trimmed.slice(trimmed.lastIndexOf("/") + 1) || path;
 }
 
-export function BotCentreTabs({ bot }: { bot: Bot }) {
+export function BotCentreTabs({ serverId, bot }: { serverId: string; bot: Bot }) {
   const { t } = useTranslation();
   const panel = useBotPanel(bot.id);
-  const showHome = useCallback(
-    () => useBotPanelStore.getState().setOpenFile(bot.id, null),
-    [bot.id],
-  );
+  const showHome = useCallback(() => {
+    const store = useBotPanelStore.getState();
+    store.setOpenFile(bot.id, null);
+    store.setOpenPane(bot.id, null);
+  }, [bot.id]);
   const closeFile = showHome;
-  const homeActive = panel.openFile === null;
+  const homeActive = panel.openFile === null && panel.openPane === null;
   const homeState = useMemo(() => ({ selected: homeActive }), [homeActive]);
   const homeTabStyle = useMemo(() => [styles.tab, homeActive && styles.tabActive], [homeActive]);
   const homeTextStyle = useMemo(
@@ -76,6 +79,20 @@ export function BotCentreTabs({ bot }: { bot: Bot }) {
           </Pressable>
         </View>
       ) : null}
+      {panel.openPane ? (
+        <View style={[styles.tab, styles.tabActive]} accessibilityRole="tab" testID="bot-pane-tab">
+          <BotCentrePaneLabel serverId={serverId} bot={bot} pane={panel.openPane} active />
+          <Pressable
+            onPress={closeFile}
+            accessibilityRole="button"
+            accessibilityLabel={t("bots.jad.close")}
+            style={styles.close}
+            testID="bot-pane-tab-close"
+          >
+            <ThemedX size={14} uniProps={muted} />
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -104,6 +121,12 @@ export function BotHomeChat({ serverId, bot }: { serverId: string; bot: Bot }) {
     () => (panel.openFile ? { path: panel.openFile } : null),
     [panel.openFile],
   );
+  if (panel.openPane)
+    return (
+      <View style={styles.column}>
+        <BotCentrePaneView serverId={serverId} bot={bot} pane={panel.openPane} />
+      </View>
+    );
   if (location && bot.home)
     return (
       <View style={styles.column}>
@@ -137,7 +160,8 @@ export function BotHomeChat({ serverId, bot }: { serverId: string; bot: Bot }) {
         </Text>
       </ScrollView>
     );
-  else if (homeAgentId) conversation = <AgentTimeline serverId={serverId} agentId={homeAgentId} />;
+  else if (homeAgentId)
+    conversation = <BotHomeConversation serverId={serverId} bot={bot} agentId={homeAgentId} />;
   else conversation = persona;
   return (
     <View style={styles.column} testID="bot-home-chat">

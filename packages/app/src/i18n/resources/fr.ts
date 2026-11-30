@@ -3,10 +3,13 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -14,10 +17,13 @@ export const fr: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.fr,
+  progress: progressStrings.fr,
+  detached: detachedStrings.fr,
   signoz: signozStrings.fr,
   sentry: sentryStrings.fr,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -3398,6 +3404,20 @@ export const fr: TranslationResources = {
       tooltip: "Onglets du navigateur ouverts par cet agent",
       notResponding: "{{count}} ne répond pas",
       crashed: "{{count}} planté",
+    },
+    remote: {
+      onDevice: "Sur {{device}}",
+      openOnDesktop: "Ouvrez sur un ordinateur pour voir",
+      updateDesktop: "Mettez à jour l'app de bureau pour voir cet onglet ici",
+      updateHost: "Mettez à jour l'hôte pour voir les onglets de navigateur de cet agent",
+      liveFrom: "En direct de {{device}}",
+      connecting: "Connexion à l'ordinateur…",
+      closed: "L'onglet a été fermé",
+      back: "Retour",
+      reload: "Recharger",
+      typePlaceholder: "Saisir dans la page",
+      send: "Envoyer le texte",
+      enter: "Appuyer sur Entrée",
     },
   },
   hostStats: {

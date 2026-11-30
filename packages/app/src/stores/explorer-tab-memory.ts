@@ -1,7 +1,13 @@
-export type ExplorerTab = "changes" | "files" | "pr" | "ledger";
+export type ExplorerTab = "changes" | "files" | "pr" | "ledger" | "progress";
 
 export function isExplorerTab(value: unknown): value is ExplorerTab {
-  return value === "changes" || value === "files" || value === "pr" || value === "ledger";
+  return (
+    value === "changes" ||
+    value === "files" ||
+    value === "pr" ||
+    value === "ledger" ||
+    value === "progress"
+  );
 }
 
 export function buildExplorerCheckoutKey(serverId: string, cwd: string): string | null {

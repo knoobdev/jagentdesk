@@ -211,10 +211,18 @@ import {
 import type { HostAdd, HostUpdate, HostDirectory } from "@jagentdesk/protocol/hosts";
 import type { NotificationPreferences } from "@jagentdesk/protocol/notification-preferences";
 import type {
+  BrowserScreencastEndedMessage,
+  BrowserScreencastFrameMessage,
+  BrowserTabsListPayload,
+} from "@jagentdesk/protocol/browser-automation/agent-tabs";
+import type { BrowserViewInput } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
+import type {
   NotificationFeedListPayload,
   NotificationFeedMarkReadPayload,
 } from "@jagentdesk/protocol/notification-feed";
 import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
+import type { AgentProgress } from "@jagentdesk/protocol/agent-progress";
+import type { AgentDetached } from "@jagentdesk/protocol/agent-detached";
 import type {
   WorktreesCleanupIdlePayload,
   WorktreesListPayload,
@@ -2144,6 +2152,25 @@ type ArgoCdResponseTypeOf<T extends ArgoCdRequestType> = T extends `${infer Pref
 export type ArgoCdResponsePayload<T extends ArgoCdRequestType> = CorrelatedResponsePayload<
   ArgoCdResponseTypeOf<T>
 >;
+
+// Remote devices (spec 45 / ADR-0072): one typed entry point for every `remote_devices.*.request`.
+export type RemoteDevicesRequestType = Extract<
+  SessionInboundMessage["type"],
+  `remote_devices.${string}.request`
+>;
+
+export type RemoteDevicesRequestParams<T extends RemoteDevicesRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type RemoteDevicesResponseTypeOf<T extends RemoteDevicesRequestType> =
+  T extends `${infer Prefix}.request`
+    ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+    : never;
+
+export type RemoteDevicesResponsePayload<T extends RemoteDevicesRequestType> =
+  CorrelatedResponsePayload<RemoteDevicesResponseTypeOf<T>>;
 
 // SigNoz (spec 43 / ADR-0069): one typed entry point for every `signoz.*.request`, like Argo CD.
 export type SignozRequestType = Extract<SessionInboundMessage["type"], `signoz.${string}.request`>;
@@ -5189,6 +5216,135 @@ export class DaemonClient {
         },
       ).catch(() => undefined);
     };
+  }
+
+  /** ADR-0073: the agent's progress board and what the daemon infers, sampled once. */
+  async getAgentProgress(agentId: string, options?: { timeout?: number }): Promise<AgentProgress> {
+    // COMPAT(agentProgress): added in v0.12.6, remove gate after 2027-06-01.
+    if (this.lastServerInfoMessage?.features?.agentProgress !== true) {
+      throw new Error("Update the host to see the agent's progress.");
+    }
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.progress.get.response">({
+        timeout: options?.timeout,
+        message: { type: "agent.progress.get.request", agentId },
+      });
+    if (payload.error || !payload.progress) throw new Error(payload.error ?? "No progress");
+    return payload.progress;
+  }
+
+  /**
+   * ADR-0073: follows the agent's progress. The daemon samples coders every 15 s only while a
+   * subscription is open and pushes the whole progress when anything changed. The first value
+   * comes with the response. The subscription does not survive a reconnect; subscribe again.
+   */
+  async subscribeAgentProgress(input: {
+    agentId: string;
+    onProgress: (progress: AgentProgress) => void;
+    timeout?: number;
+  }): Promise<() => void> {
+    // COMPAT(agentProgress): added in v0.12.6, remove gate after 2027-06-01.
+    if (this.lastServerInfoMessage?.features?.agentProgress !== true) {
+      throw new Error("Update the host to see the agent's progress.");
+    }
+    const subscriptionId = this.createRequestId();
+    const release = this.on("agent.progress.changed", (message) => {
+      if (message.payload.subscriptionId === subscriptionId)
+        input.onProgress(message.payload.progress);
+    });
+    try {
+      const payload =
+        await this.sendNamespacedCorrelatedSessionRequest<"agent.progress.subscribe.response">({
+          timeout: input.timeout,
+          message: {
+            type: "agent.progress.subscribe.request",
+            agentId: input.agentId,
+            subscriptionId,
+          },
+        });
+      if (payload.error || !payload.progress) throw new Error(payload.error ?? "No progress");
+      input.onProgress(payload.progress);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+      if (this.connectionState.status !== "connected") return;
+      void this.sendNamespacedCorrelatedSessionRequest<"agent.progress.unsubscribe.response">({
+        message: { type: "agent.progress.unsubscribe.request", subscriptionId },
+      }).catch(() => undefined);
+    };
+  }
+
+  /**
+   * ADR-0073 §7: follows the processes the agent left running detached (found by its
+   * JAGENTDESK_AGENT_ID). The daemon samples them every 15 s only while a subscription is open and
+   * pushes the whole list when a group changed. The first value comes with the response. The
+   * subscription does not survive a reconnect; subscribe again.
+   */
+  async subscribeAgentDetached(input: {
+    agentId: string;
+    onDetached: (detached: AgentDetached) => void;
+    timeout?: number;
+  }): Promise<() => void> {
+    // COMPAT(agentDetached): added in v0.12.6, remove gate after 2027-06-01.
+    if (this.lastServerInfoMessage?.features?.agentDetached !== true) {
+      throw new Error("Update the host to see detached processes.");
+    }
+    const subscriptionId = this.createRequestId();
+    const release = this.on("agent.detached.changed", (message) => {
+      if (message.payload.subscriptionId === subscriptionId)
+        input.onDetached(message.payload.detached);
+    });
+    try {
+      const payload =
+        await this.sendNamespacedCorrelatedSessionRequest<"agent.detached.subscribe.response">({
+          timeout: input.timeout,
+          message: {
+            type: "agent.detached.subscribe.request",
+            agentId: input.agentId,
+            subscriptionId,
+          },
+        });
+      if (payload.error || !payload.detached) throw new Error(payload.error ?? "No processes");
+      input.onDetached(payload.detached);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+      if (this.connectionState.status !== "connected") return;
+      void this.sendNamespacedCorrelatedSessionRequest<"agent.detached.unsubscribe.response">({
+        message: { type: "agent.detached.unsubscribe.request", subscriptionId },
+      }).catch(() => undefined);
+    };
+  }
+
+  /** ADR-0073 §7: SIGTERM to one detached group. Resolves with the number of processes signalled. */
+  async stopAgentDetachedGroup(input: {
+    agentId: string;
+    groupId: string;
+    timeout?: number;
+  }): Promise<number> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.detached.stop.response">({
+        timeout: input.timeout,
+        message: {
+          type: "agent.detached.stop.request",
+          agentId: input.agentId,
+          groupId: input.groupId,
+        },
+      });
+    if (payload.error) throw new Error(payload.error);
+    return payload.signalled;
   }
 
   /**
@@ -9328,6 +9484,8 @@ export class DaemonClient {
 
   async cleanupIdleWorktrees(options?: {
     projectId?: string;
+    /** Only this repository of a non-git project folder. */
+    repoRoot?: string;
     requestId?: string;
   }): Promise<WorktreesCleanupIdlePayload> {
     this.requireWorktreeManagement();
@@ -9336,6 +9494,7 @@ export class DaemonClient {
       message: {
         type: "worktrees.cleanup_idle.request",
         ...(options?.projectId ? { projectId: options.projectId } : {}),
+        ...(options?.repoRoot ? { repoRoot: options.repoRoot } : {}),
       },
       timeout: 600_000,
     });
@@ -9355,6 +9514,87 @@ export class DaemonClient {
   private requireWorktreeManagement(): void {
     if (this.lastServerInfoMessage?.features?.worktreeManagement !== true)
       throw new Error("Update the host or turn on Worktrees to manage its worktrees");
+  }
+
+  /** The browser tabs an agent opened in a desktop app (spec 04 §27f). */
+  async listAgentBrowserTabs(
+    agentId: string,
+    options?: { requestId?: string },
+  ): Promise<BrowserTabsListPayload> {
+    this.requireBrowserTabsView();
+    return this.sendNamespacedCorrelatedSessionRequest<"browser.tabs.list.response">({
+      requestId: options?.requestId,
+      message: { type: "browser.tabs.list.request", agentId },
+    });
+  }
+
+  /** Starts receiving `browser.tab.frame` for a tab; `error` says why the tab cannot be shown. */
+  async subscribeBrowserTabFrames(
+    input: { agentId: string; browserId: string },
+    options?: { requestId?: string },
+  ): Promise<{ device: string | null; error: string | null }> {
+    this.requireBrowserTabsView();
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"browser.tab.frames.subscribe.response">({
+        requestId: options?.requestId,
+        message: { type: "browser.tab.frames.subscribe.request", ...input },
+      });
+    return { device: payload.device, error: payload.error };
+  }
+
+  async unsubscribeBrowserTabFrames(
+    browserId: string,
+    options?: { requestId?: string },
+  ): Promise<void> {
+    this.requireBrowserTabsView();
+    await this.sendNamespacedCorrelatedSessionRequest<"browser.tab.frames.unsubscribe.response">({
+      requestId: options?.requestId,
+      message: { type: "browser.tab.frames.unsubscribe.request", browserId },
+    });
+  }
+
+  /** Sends a tap, scroll, text or navigation to a tab being watched. Resolves to an error or null. */
+  async sendBrowserTabInput(
+    input: { agentId: string; browserId: string; input: BrowserViewInput },
+    options?: { requestId?: string },
+  ): Promise<string | null> {
+    this.requireBrowserTabsView();
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"browser.tab.input.response">(
+      {
+        requestId: options?.requestId,
+        message: { type: "browser.tab.input.request", ...input },
+      },
+    );
+    return payload.error;
+  }
+
+  /** Desktop browser host: a screencast frame of a tab the daemon asked to stream. */
+  sendBrowserScreencastFrame(frame: Omit<BrowserScreencastFrameMessage, "type">): boolean {
+    // A frame lost to a dropped connection is replaced by the next one.
+    try {
+      void this.sendSessionMessageStrict({ type: "browser.screencast.frame", ...frame }).catch(
+        () => undefined,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Desktop browser host: a screencast stopped because its tab went away. */
+  sendBrowserScreencastEnded(input: Omit<BrowserScreencastEndedMessage, "type">): void {
+    try {
+      void this.sendSessionMessageStrict({ type: "browser.screencast.ended", ...input }).catch(
+        () => undefined,
+      );
+    } catch {
+      // Disconnected: the daemon ends the stream when the desktop's connection goes.
+    }
+  }
+
+  private requireBrowserTabsView(): void {
+    if (this.lastServerInfoMessage?.features?.browserTabsView !== true)
+      throw new Error("Update the host to see this agent's browser tabs");
   }
 
   private requireNotificationFeed(): void {
@@ -10926,6 +11166,26 @@ export class DaemonClient {
     return this.sendNamespacedCorrelatedSessionRequest<
       SignozResponseTypeOf<T>,
       SignozResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
+  // ── Remote devices (spec 45 / ADR-0072) ──
+  // Gated on `server_info.features.remoteDevices`. Failures arrive as `error` on the payload.
+  // Pushes (`remote_devices.device.changed`, `.pairing.changed`, `.transfer.changed`,
+  // `.activity.appended`, `.live.frame`, `.shell.output`) come through subscribeRawMessages.
+  async remoteDevices<T extends RemoteDevicesRequestType>(
+    type: T,
+    params: RemoteDevicesRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<RemoteDevicesResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.remoteDevices !== true)
+      throw new Error("Update the host or turn on Remote devices to use devices");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      RemoteDevicesResponseTypeOf<T>,
+      RemoteDevicesResponsePayload<T>
     >({
       message: { ...params, type },
       timeout: options?.timeout,

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=JAgentDesk Device Agent
+Comment=Let a JAgentDesk host control this computer with your consent
+Exec=/usr/bin/jagentdesk-device-agent run
+Icon=preferences-desktop-remote-desktop
+Categories=Network;RemoteAccess;
+Terminal=false

@@ -110,6 +110,9 @@ describe("background work sidebar line", () => {
     );
     mounted.push({ root, container });
 
+    // Host rows are <button>s on web: the line must not be another button or a tab stop in it.
+    expect(byTestId("row").querySelector("button, [tabindex='0']")).toBeNull();
+
     const column = byTestId("column").getBoundingClientRect();
     const line = byTestId("line").getBoundingClientRect();
     expect(line.width).toBeGreaterThan(0);

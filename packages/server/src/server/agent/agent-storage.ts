@@ -298,19 +298,21 @@ export class AgentStorage {
     await (this.pendingWrites.get(agentId) ?? Promise.resolve());
     const paths = Array.from(this.pathsById.get(agentId) ?? []);
     await Promise.all(
-      [...paths, ...paths.map(ledgerPathForRecord)].map(async (filePath) => {
-        try {
-          await fs.unlink(filePath);
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code && code !== "ENOENT") {
-            this.logger.warn(
-              { err: error, agentId, filePath },
-              "Failed to remove agent record file",
-            );
+      [...paths, ...paths.map(ledgerPathForRecord), ...paths.map(progressPathForRecord)].map(
+        async (filePath) => {
+          try {
+            await fs.unlink(filePath);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code && code !== "ENOENT") {
+              this.logger.warn(
+                { err: error, agentId, filePath },
+                "Failed to remove agent record file",
+              );
+            }
           }
-        }
-      }),
+        },
+      ),
     );
 
     this.cache.delete(agentId);
@@ -372,6 +374,13 @@ export class AgentStorage {
     await this.waitForPendingWrite(agentId);
     const recordPath = this.pathById.get(agentId);
     return recordPath ? ledgerPathForRecord(recordPath) : null;
+  }
+
+  async progressPathFor(agentId: string): Promise<string | null> {
+    await this.load();
+    await this.waitForPendingWrite(agentId);
+    const recordPath = this.pathById.get(agentId);
+    return recordPath ? progressPathForRecord(recordPath) : null;
   }
 
   async setTitle(agentId: string, title: string): Promise<void> {
@@ -551,9 +560,15 @@ function carryProviderSessions(
 }
 
 const LEDGER_SUFFIX = ".ledger.json";
+/** ADR-0073: the progress board the agent reports, next to its record. */
+const PROGRESS_SUFFIX = ".progress.json";
 
 function isAgentRecordFileName(name: string): boolean {
-  return name.endsWith(".json") && !name.endsWith(LEDGER_SUFFIX);
+  return name.endsWith(".json") && !name.endsWith(LEDGER_SUFFIX) && !name.endsWith(PROGRESS_SUFFIX);
+}
+
+function progressPathForRecord(recordPath: string): string {
+  return recordPath.replace(/\.json$/, PROGRESS_SUFFIX);
 }
 
 function ledgerPathForRecord(recordPath: string): string {

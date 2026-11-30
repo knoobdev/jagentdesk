@@ -3,10 +3,13 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -14,10 +17,13 @@ export const ar: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.ar,
+  progress: progressStrings.ar,
+  detached: detachedStrings.ar,
   signoz: signozStrings.ar,
   sentry: sentryStrings.ar,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -3338,6 +3344,20 @@ export const ar: TranslationResources = {
       tooltip: "علامات تبويب المتصفح التي فتحها هذا الوكيل",
       notResponding: "{{count}} لا يستجيب",
       crashed: "{{count}} تعطّل",
+    },
+    remote: {
+      onDevice: "على {{device}}",
+      openOnDesktop: "افتحه على جهاز مكتبي للعرض",
+      updateDesktop: "حدّث تطبيق سطح المكتب لعرض هذا التبويب هنا",
+      updateHost: "حدّث المضيف لعرض تبويبات متصفح هذا الوكيل",
+      liveFrom: "مباشر من {{device}}",
+      connecting: "جارٍ الاتصال بسطح المكتب…",
+      closed: "أُغلق التبويب",
+      back: "رجوع",
+      reload: "إعادة تحميل",
+      typePlaceholder: "اكتب في الصفحة",
+      send: "إرسال النص",
+      enter: "اضغط Enter",
     },
   },
   hostStats: {

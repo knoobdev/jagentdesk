@@ -3,10 +3,13 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -14,10 +17,13 @@ export const zhCN: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.zhCN,
+  progress: progressStrings.zhCN,
+  detached: detachedStrings.zhCN,
   signoz: signozStrings.zhCN,
   sentry: sentryStrings.zhCN,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -3260,6 +3266,20 @@ export const zhCN: TranslationResources = {
       tooltip: "此智能体打开的浏览器标签页",
       notResponding: "{{count}} 个无响应",
       crashed: "{{count}} 个已崩溃",
+    },
+    remote: {
+      onDevice: "在 {{device}} 上",
+      openOnDesktop: "在桌面端打开以查看",
+      updateDesktop: "更新桌面应用以在此查看此标签页",
+      updateHost: "更新主机以查看此代理的浏览器标签页",
+      liveFrom: "来自 {{device}} 的实时画面",
+      connecting: "正在连接桌面…",
+      closed: "标签页已关闭",
+      back: "后退",
+      reload: "重新加载",
+      typePlaceholder: "在页面中输入",
+      send: "发送文本",
+      enter: "按 Enter",
     },
   },
   hostStats: {

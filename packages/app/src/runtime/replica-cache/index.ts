@@ -500,6 +500,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     ...(agent.background ? { background: true } : {}),
     requiresAttention: agent.requiresAttention ?? false,
     backgroundWork: agent.backgroundWork,
+    ...(agent.progress ? { progress: agent.progress } : {}),
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
     archivedAt: agent.archivedAt?.toISOString() ?? null,

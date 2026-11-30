@@ -262,6 +262,7 @@ import { type HubExecutionAgents } from "./hub/daemon-executions.js";
 import { DownloadTokenStore } from "./file-download/token-store.js";
 import type { PushNotifications } from "./push/index.js";
 import type { NotificationFeed } from "./notification-feed/feed.js";
+import type { BrowserTabViewer, BrowserTabViewers } from "./browser-tools/tab-viewers.js";
 import type { HostStatsSampler } from "./host-stats/sampler.js";
 import {
   archivePersistedWorkspaceRecord,
@@ -391,6 +392,14 @@ const LEGACY_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
 const MAX_BACKGROUND_WORK_OUTPUTS_PER_SESSION = 8;
 /** ADR-0068: each one samples a process tree every 2 s, so a session keeps few open. */
 const MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION = 4;
+const MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION = 8;
+
+type AgentWorkEvent = Extract<AgentManagerEvent, { type: "agent_progress" | "background_work" }>;
+
+/** Events that only re-send the agent's work: its background list or its progress summary. */
+function isAgentWorkEvent(event: AgentManagerEvent): event is AgentWorkEvent {
+  return event.type === "agent_progress" || event.type === "background_work";
+}
 
 const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -635,6 +644,9 @@ export interface SessionOptions {
   /** The host's notification list (ADR-0063); absent in tests that do not need it. */
   notificationFeed?: NotificationFeed;
 
+  /** Phone view of desktop browser tabs (spec 04 §27f); absent in tests that do not need it. */
+  browserTabViewers?: BrowserTabViewers | null;
+
   /** The daemon's host machine sampler (ADR-0066); absent in tests that do not need it. */
   hostStats?: HostStatsSampler;
 
@@ -878,6 +890,9 @@ function worktreeCreatorIntent(callerAgentId: string | undefined): {
 } {
   return callerAgentId ? { createdBy: { kind: "agent", agentId: callerAgentId } } : {};
 }
+
+/** Spec 04 §27f: a phone on a slow link skips live-view frames instead of queueing them. */
+const BROWSER_TAB_FRAME_MAX_BUFFERED_BYTES = 768 * 1024;
 
 export function isSessionRpcAllowed(scopes: readonly string[], rpcName: string): boolean {
   return scopes.some((scope) => {
@@ -1135,6 +1150,19 @@ export class Session {
 
   private readonly pushNotifications: PushNotifications;
   private readonly notificationFeed: NotificationFeed | null;
+  private readonly browserTabViewers: BrowserTabViewers | null;
+  // A live-view frame is dropped for this client while its socket holds more than this.
+  private readonly browserTabViewer: BrowserTabViewer = {
+    deliver: (message, options) => {
+      if (this.isCleanedUp) return false;
+      if (options?.droppable) {
+        const buffered = this.getTransportBufferedAmount();
+        if (buffered !== null && buffered > BROWSER_TAB_FRAME_MAX_BUFFERED_BYTES) return false;
+      }
+      this.emit(message);
+      return true;
+    },
+  };
   private readonly hostStats: HostStatsSampler | null;
   /** This client's `host.stats` subscriptions, by subscription id, each with its stop. */
   private readonly hostStatsSubscriptions = new Map<string, () => void>();
@@ -1163,6 +1191,9 @@ export class Session {
   /** ADR-0062 output streams this client opened, by subscription id. */
   private readonly backgroundWorkOutputs = new Map<string, { stop: StopFollowing | null }>();
   private readonly backgroundWorkActivities = new Map<string, { stop: StopFollowing | null }>();
+  /** ADR-0073: open progress subscriptions by id. */
+  private readonly agentProgressSubscriptions = new Map<string, () => void>();
+  private readonly agentDetachedSubscriptions = new Map<string, () => void>();
 
   private viewedTimelineAgentIds = new Set<string>();
 
@@ -1352,6 +1383,7 @@ export class Session {
     this.onWorkspaceRecovered = onWorkspaceRecovered ?? null;
     this.pushNotifications = pushNotifications;
     this.notificationFeed = options.notificationFeed ?? null;
+    this.browserTabViewers = options.browserTabViewers ?? null;
     this.hostStats = options.hostStats ?? null;
     this.jagentdeskHome = jagentdeskHome;
     this.createNetworkTunnelTicket = createNetworkTunnelTicket;
@@ -1803,7 +1835,8 @@ export class Session {
         },
       ),
       service: builtinServerRegistry.lookup(this.jagentdeskHome),
-      provided: builtinServerRegistry.provided,
+      // Ports are per daemon (`host.provide` getters read the daemon scope), as for agent tools.
+      provided: pluginRuntime?.builtinDaemon?.provided ?? builtinServerRegistry.provided,
       transportBufferedAmount: () => this.getTransportBufferedAmount(),
       daemon: pluginRuntime?.builtinDaemon,
       supports: (capability) => this.supports(capability),
@@ -2589,13 +2622,8 @@ export class Session {
           return;
         }
 
-        if (event.type === "background_work") {
-          void this.forwardBackgroundWork(event.agentId).catch((error) =>
-            this.sessionLogger.error(
-              { err: error, agentId: event.agentId },
-              "Failed to emit background work update",
-            ),
-          );
+        if (isAgentWorkEvent(event)) {
+          this.forwardAgentWorkEvent(event);
           return;
         }
 
@@ -2682,6 +2710,30 @@ export class Session {
     else if (record) await this.agentUpdates.forwardStoredAgent(record);
   }
 
+  private forwardAgentWorkEvent(event: AgentWorkEvent): void {
+    const { agentId } = event;
+    const forward =
+      event.type === "agent_progress"
+        ? this.forwardAgentPayload(agentId)
+        : this.forwardBackgroundWork(agentId);
+    void forward.catch((error) =>
+      this.sessionLogger.error(
+        { err: error, agentId },
+        event.type === "agent_progress"
+          ? "Failed to emit agent progress summary"
+          : "Failed to emit background work update",
+      ),
+    );
+  }
+
+  /** ADR-0073: the progress pill reads the agent payload's summary. */
+  private async forwardAgentPayload(agentId: string): Promise<void> {
+    const target = await this.resolveBackgroundWorkAgent(agentId);
+    if ("error" in target) return;
+    if (target.agent) await this.agentUpdates.forwardLiveAgent(target.agent);
+    else if (target.record) await this.agentUpdates.forwardStoredAgent(target.record);
+  }
+
   private projectBackgroundWorkItems(items: AgentBackgroundWorkItem[]): AgentBackgroundWorkItem[] {
     if (
       isSessionRpcAllowed(this.scopes, "schedule/delete") &&
@@ -2733,6 +2785,8 @@ export class Session {
     payload.archivedAt = storedRecord?.archivedAt ?? null;
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
+      await this.agentManager.warmAgentProgress(payload.id);
+      payload.progress = this.agentManager.getAgentProgressSummary(payload.id);
     }
     return payload;
   }
@@ -3089,6 +3143,7 @@ export class Session {
       () => this.dispatchAgentRewindMessage(msg, source),
       () => this.dispatchAgentRelationshipMessage(msg),
       () => this.dispatchAgentTimelineMessage(msg, source),
+      () => this.dispatchAgentDetachedMessage(msg),
       () => this.dispatchHubExecutionMessage(msg),
       () => this.dispatchCreationMessage(msg, source),
       () => this.dispatchMetadataMessage(msg),
@@ -3104,6 +3159,7 @@ export class Session {
       () => this.dispatchTerminalMessage(msg, source),
       () => this.dispatchChatScheduleLoopMessage(msg),
       () => this.dispatchNotificationFeedMessage(msg),
+      () => this.dispatchBrowserTabsViewMessage(msg),
       () => this.dispatchHostStatsMessage(msg),
       () => {
         // Opening a bot item on any client reads its notification rows (ADR-0063).
@@ -3549,6 +3605,20 @@ export class Session {
     }
   }
 
+  /** ADR-0073 §7. */
+  private dispatchAgentDetachedMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.detached.subscribe.request":
+        return this.handleAgentDetachedSubscribeRequest(msg);
+      case "agent.detached.unsubscribe.request":
+        return this.handleAgentDetachedUnsubscribeRequest(msg);
+      case "agent.detached.stop.request":
+        return this.handleAgentDetachedStopRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -3578,6 +3648,12 @@ export class Session {
         return this.handleAgentBackgroundWorkActivitySubscribeRequest(msg);
       case "agent.background_work.activity.unsubscribe.request":
         return this.handleAgentBackgroundWorkActivityUnsubscribeRequest(msg);
+      case "agent.progress.get.request":
+        return this.handleAgentProgressGetRequest(msg);
+      case "agent.progress.subscribe.request":
+        return this.handleAgentProgressSubscribeRequest(msg);
+      case "agent.progress.unsubscribe.request":
+        return this.handleAgentProgressUnsubscribeRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "agent.timeline.set_subscription.request":
@@ -4225,6 +4301,63 @@ export class Session {
         type: "import_host_data_response",
         payload: { requestId: msg.requestId, result: null, error: message },
       });
+    }
+  }
+
+  // Spec 04 §27f (ADR-0071): agent browser tabs for every client, and their live view.
+  private dispatchBrowserTabsViewMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    const viewers = this.browserTabViewers;
+    switch (msg.type) {
+      case "browser.tabs.list.request":
+        if (!viewers) throw new Error("Browser tabs are not available on this host");
+        return viewers.list(msg.agentId).then((payload) => {
+          this.emit({
+            type: "browser.tabs.list.response",
+            payload: { requestId: msg.requestId, ...payload },
+          });
+          return;
+        });
+      case "browser.tab.frames.subscribe.request":
+        if (!viewers) throw new Error("Browser tabs are not available on this host");
+        return viewers
+          .subscribe({
+            viewer: this.browserTabViewer,
+            agentId: msg.agentId,
+            browserId: msg.browserId,
+          })
+          .then((result) => {
+            this.emit({
+              type: "browser.tab.frames.subscribe.response",
+              payload: { requestId: msg.requestId, browserId: msg.browserId, ...result },
+            });
+            return;
+          });
+      case "browser.tab.frames.unsubscribe.request":
+        viewers?.unsubscribe(this.browserTabViewer, msg.browserId);
+        this.emit({
+          type: "browser.tab.frames.unsubscribe.response",
+          payload: { requestId: msg.requestId, browserId: msg.browserId },
+        });
+        return Promise.resolve();
+      case "browser.tab.input.request":
+        if (!viewers) throw new Error("Browser tabs are not available on this host");
+        return viewers
+          .input({ agentId: msg.agentId, browserId: msg.browserId, input: msg.input })
+          .then((error) => {
+            this.emit({
+              type: "browser.tab.input.response",
+              payload: { requestId: msg.requestId, browserId: msg.browserId, error },
+            });
+            return;
+          });
+      case "browser.screencast.frame":
+        viewers?.frame(this.clientId, msg);
+        return Promise.resolve();
+      case "browser.screencast.ended":
+        viewers?.ended(this.clientId, msg);
+        return Promise.resolve();
+      default:
+        return undefined;
     }
   }
 
@@ -9565,6 +9698,181 @@ export class Session {
     });
   }
 
+  private async handleAgentProgressGetRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.progress.get.request" }>,
+  ): Promise<void> {
+    const { agentId, requestId } = msg;
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      const progress = await this.agentManager.progress.get(agentId);
+      this.emit({
+        type: "agent.progress.get.response",
+        payload: { requestId, agentId, progress, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.progress.get.response",
+        payload: {
+          requestId,
+          agentId,
+          progress: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async handleAgentProgressSubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.progress.subscribe.request" }>,
+  ): Promise<void> {
+    const { agentId, subscriptionId, requestId } = msg;
+    const fail = (error: string) =>
+      this.emit({
+        type: "agent.progress.subscribe.response",
+        payload: { requestId, subscriptionId, agentId, progress: null, error },
+      });
+    this.stopAgentProgress(subscriptionId);
+    if (this.agentProgressSubscriptions.size >= MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION) {
+      fail("Too many open progress views");
+      return;
+    }
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      // Nothing is pushed before the response, which carries the first value.
+      let answered = false;
+      const release = this.agentManager.progress.subscribe(agentId, (progress) => {
+        if (!answered) return;
+        this.emit({
+          type: "agent.progress.changed",
+          payload: { subscriptionId, agentId, progress },
+        });
+      });
+      this.agentProgressSubscriptions.set(subscriptionId, release);
+      const progress = await this.agentManager.progress.get(agentId);
+      if (this.agentProgressSubscriptions.get(subscriptionId) !== release || this.isCleanedUp) {
+        release();
+        fail("Progress subscription was closed");
+        return;
+      }
+      this.agentManager.progress.primed(agentId, progress);
+      this.emit({
+        type: "agent.progress.subscribe.response",
+        payload: { requestId, subscriptionId, agentId, progress, error: null },
+      });
+      answered = true;
+    } catch (error) {
+      this.stopAgentProgress(subscriptionId);
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async handleAgentProgressUnsubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.progress.unsubscribe.request" }>,
+  ): Promise<void> {
+    this.stopAgentProgress(msg.subscriptionId);
+    this.emit({
+      type: "agent.progress.unsubscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId: msg.subscriptionId, error: null },
+    });
+  }
+
+  /** ADR-0073 §7: the agent's detached processes, sampled every 15 s while subscribed. */
+  private async handleAgentDetachedSubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.detached.subscribe.request" }>,
+  ): Promise<void> {
+    const { agentId, subscriptionId, requestId } = msg;
+    const fail = (error: string) =>
+      this.emit({
+        type: "agent.detached.subscribe.response",
+        payload: { requestId, subscriptionId, agentId, detached: null, error },
+      });
+    this.stopAgentDetached(subscriptionId);
+    if (this.agentDetachedSubscriptions.size >= MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION) {
+      fail("Too many open detached process views");
+      return;
+    }
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      let answered = false;
+      const release = this.agentManager.detached.subscribe(agentId, (detached) => {
+        if (!answered) return;
+        this.emit({
+          type: "agent.detached.changed",
+          payload: { subscriptionId, agentId, detached },
+        });
+      });
+      this.agentDetachedSubscriptions.set(subscriptionId, release);
+      const detached = await this.agentManager.detached.get(agentId);
+      if (this.agentDetachedSubscriptions.get(subscriptionId) !== release || this.isCleanedUp) {
+        release();
+        fail("Detached process subscription was closed");
+        return;
+      }
+      this.agentManager.detached.primed(agentId, detached);
+      this.emit({
+        type: "agent.detached.subscribe.response",
+        payload: { requestId, subscriptionId, agentId, detached, error: null },
+      });
+      answered = true;
+    } catch (error) {
+      this.stopAgentDetached(subscriptionId);
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async handleAgentDetachedUnsubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.detached.unsubscribe.request" }>,
+  ): Promise<void> {
+    this.stopAgentDetached(msg.subscriptionId);
+    this.emit({
+      type: "agent.detached.unsubscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId: msg.subscriptionId, error: null },
+    });
+  }
+
+  private async handleAgentDetachedStopRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.detached.stop.request" }>,
+  ): Promise<void> {
+    const { agentId, groupId, requestId } = msg;
+    try {
+      const target = await this.resolveBackgroundWorkAgent(agentId);
+      if ("error" in target) throw new Error(target.error);
+      const signalled = await this.agentManager.detached.stopGroup(agentId, groupId);
+      this.emit({
+        type: "agent.detached.stop.response",
+        payload: { requestId, agentId, groupId, signalled, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.detached.stop.response",
+        payload: {
+          requestId,
+          agentId,
+          groupId,
+          signalled: 0,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private stopAgentDetached(subscriptionId: string): void {
+    const release = this.agentDetachedSubscriptions.get(subscriptionId);
+    if (!release) return;
+    this.agentDetachedSubscriptions.delete(subscriptionId);
+    release();
+  }
+
+  private stopAgentProgress(subscriptionId: string): void {
+    const release = this.agentProgressSubscriptions.get(subscriptionId);
+    if (!release) return;
+    this.agentProgressSubscriptions.delete(subscriptionId);
+    release();
+  }
+
   private stopBackgroundWorkActivity(subscriptionId: string): void {
     const entry = this.backgroundWorkActivities.get(subscriptionId);
     if (!entry) return;
@@ -10381,7 +10689,8 @@ export class Session {
         event !== "agent.background_work.update" &&
         event !== "plugin.notification" &&
         event !== "notifications.feed.changed" &&
-        event !== "worktrees.changed"
+        event !== "worktrees.changed" &&
+        event !== "browser.tabs.changed"
       );
     return [...this.eventSubscriptions.values()].some(
       ({ owner, events }) =>
@@ -10498,15 +10807,25 @@ export class Session {
   /**
    * Clean up session resources
    */
+  /** Stops every live view this client watches (spec 04 §27f); it subscribes again on reconnect. */
+  public releaseBrowserTabViews(): void {
+    this.browserTabViewers?.detach(this.browserTabViewer);
+  }
+
   public async cleanup(): Promise<void> {
     this.sessionLogger.trace({}, "agent.session.lifecycle.cleanup");
     this.isCleanedUp = true;
+    this.browserTabViewers?.detach(this.browserTabViewer);
     for (const subscriptionId of this.backgroundWorkOutputs.keys())
       this.stopBackgroundWorkOutput(subscriptionId);
     for (const subscriptionId of this.hostStatsSubscriptions.keys())
       this.stopHostStats(subscriptionId);
     for (const subscriptionId of this.backgroundWorkActivities.keys())
       this.stopBackgroundWorkActivity(subscriptionId);
+    for (const subscriptionId of this.agentProgressSubscriptions.keys())
+      this.stopAgentProgress(subscriptionId);
+    for (const subscriptionId of this.agentDetachedSubscriptions.keys())
+      this.stopAgentDetached(subscriptionId);
     await this.delivery.close();
 
     if (this.unsubscribeAgentEvents) {

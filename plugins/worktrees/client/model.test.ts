@@ -10,6 +10,8 @@ import {
   sortWorktrees,
   totalBytes,
   applyWorktreeSizes,
+  groupByRepo,
+  inScope,
 } from "./model";
 
 function entry(overrides: Partial<WorktreeEntry> = {}): WorktreeEntry {
@@ -106,5 +108,57 @@ describe("worktrees model", () => {
     expect(merged?.[0]).toBe(rows[0]);
     expect(applyWorktreeSizes(rows, { sizes: [{ path: "/zzz", size }] })).toBeNull();
     expect(applyWorktreeSizes(rows, { listChanged: true })).toBeNull();
+  });
+});
+
+function namesOf(rows: WorktreeEntry[]): string[] {
+  return rows.map((row) => row.name);
+}
+
+describe("non-git project folders (spec 03 §18)", () => {
+  const hdc = { projectId: "hdc", projectName: "hdc" };
+  const a1 = entry({ ...hdc, name: "a1", path: "/w/hdc/.wt/a1", repoRoot: "/w/hdc/repoA" });
+  const a2 = entry({ ...hdc, name: "a2", path: "/w/hdc/.wt/a2", repoRoot: "/w/hdc/repoA" });
+  const b1 = entry({ ...hdc, name: "b1", path: "/w/hdc/.wt/b1", repoRoot: "/w/hdc/repoB" });
+  const app = entry({ name: "feat", path: "/w/app-feat" });
+  const projects = [
+    { projectId: "prj", name: "app", repoRoot: "/Users/me/src/app", count: 1 },
+    {
+      projectId: "hdc",
+      name: "hdc",
+      repoRoot: "/w/hdc/repoA",
+      count: 3,
+      repos: [
+        { repoRoot: "/w/hdc/repoA", name: "repoA", count: 2 },
+        { repoRoot: "/w/hdc/repoB", name: "repoB", count: 1 },
+      ],
+    },
+  ];
+
+  it("groups a project folder's rows by repository", () => {
+    const sections = groupByRepo([b1, a1, a2], projects, { withProject: false }) ?? [];
+    expect(sections.map((section) => [section.title, namesOf(section.entries)])).toEqual([
+      ["repoA", ["a1", "a2"]],
+      ["repoB", ["b1"]],
+    ]);
+  });
+
+  it("names the project across projects and leaves single-repo projects whole", () => {
+    expect(
+      groupByRepo([app, a1, b1], projects, { withProject: true })?.map((section) => section.title),
+    ).toEqual(["app", "hdc / repoA", "hdc / repoB"]);
+  });
+
+  it("stays flat without a multi-repository project", () => {
+    expect(groupByRepo([app], projects, { withProject: true })).toBeNull();
+  });
+
+  it("scopes rows to a project and one of its repositories", () => {
+    const rows = [a1, a2, b1, app];
+    expect(rows.filter((row) => inScope(row, { project: "hdc", repoRoot: null }))).toHaveLength(3);
+    expect(
+      rows.filter((row) => inScope(row, { project: "hdc", repoRoot: "/w/hdc/repoB" })),
+    ).toEqual([b1]);
+    expect(rows.filter((row) => inScope(row, { project: null, repoRoot: null }))).toHaveLength(4);
   });
 });

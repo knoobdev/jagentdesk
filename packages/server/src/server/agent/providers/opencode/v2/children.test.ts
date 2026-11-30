@@ -1,4 +1,4 @@
-import type { SessionInfo } from "@opencode/client";
+import type { SessionInfo, SessionMessageAssistant } from "@opencode/client";
 import { describe, expect, test, vi } from "vitest";
 
 import type { AgentStreamEvent } from "../../../agent-sdk-types.js";
@@ -441,5 +441,102 @@ describe("OpenCode v2 child presentation", () => {
       children.close();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("OpenCode v2 subagent launches", () => {
+  // Captured shape of OpenCode 2.4's `subagent` tool: it returns at once with the child's sessionID.
+  const launch: SessionMessageAssistant = {
+    id: "launch",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "test", id: "model" },
+    time: { created: 1 },
+    content: [
+      {
+        type: "tool",
+        id: "call-subagent",
+        name: "subagent",
+        state: {
+          status: "completed",
+          input: { agent: "general", description: "Recon Mobbin", prompt: "Look around" },
+          content: [
+            {
+              type: "text",
+              text: 'The subagent is working in the background (sessionID: child). You will receive a <background-result kind="subagent"> message when it goes idle.',
+            },
+          ],
+        },
+        time: { created: 1, ran: 1, completed: 1 },
+      },
+    ],
+  };
+
+  test("a child listed before its launch returns is linked to the launching call", async () => {
+    const { children, upserts } = setup();
+    await children.reconcile("session");
+    expect(upserts().at(-1)).not.toHaveProperty("toolCallId");
+
+    children.linkLaunches([launch]);
+
+    expect(upserts().at(-1)).toEqual({
+      type: "upsert",
+      id: "child",
+      toolCallId: "call-subagent",
+      description: "Recon Mobbin",
+    });
+  });
+
+  test("a child listed after its launch carries the link in its first presentation", async () => {
+    const { children, upserts } = setup();
+    children.linkLaunches([launch]);
+    await children.reconcile("session");
+    expect(upserts()).toEqual([
+      expect.objectContaining({
+        id: "child",
+        toolCallId: "call-subagent",
+        description: "Recon Mobbin",
+      }),
+    ]);
+  });
+
+  test("a failed child's timeline says why it failed", async () => {
+    const harness = new V2Harness();
+    const child: SessionInfo = {
+      ...harness.info,
+      id: "child",
+      parentID: "session",
+      outcome: "failed",
+    };
+    harness.api.session.list = async (input) => ({
+      data: input?.parentID === "session" ? [child] : [],
+      cursor: {},
+    });
+    harness.api.session.get = async () => child;
+    harness.history.push({
+      id: "child-answer",
+      type: "assistant",
+      agent: "general",
+      model: { providerID: "test", id: "model" },
+      time: { created: 2, completed: 3 },
+      content: [],
+      error: { type: "ProviderAuthError", message: "401 Invalid credential" },
+    });
+    const store = new ProviderSubagentStore();
+    const children = new SessionChildren({
+      client: () => harness.api,
+      id: "session",
+      emit: (event) => {
+        if (event.type === "provider_subagent") store.apply("parent", "opencode", event.event);
+      },
+      reconcilePermissions: async () => {},
+    });
+    await children.reconcile("session");
+    // Let the child's timeline publish.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(store.list("parent")).toMatchObject([{ id: "child", status: "failed" }]);
+    const items = store.fetchTimeline("parent", "child").rows.map((row) => row.item);
+    expect(items).toContainEqual({ type: "error", message: "401 Invalid credential" });
   });
 });

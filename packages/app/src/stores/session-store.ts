@@ -40,6 +40,7 @@ import type {
   AgentMetric,
   AgentPersistenceHandle,
 } from "@jagentdesk/protocol/agent-types";
+import type { AgentProgressSummary } from "@jagentdesk/protocol/agent-progress";
 import {
   type AgentBackgroundWorkSummary,
   type ServerInfoStatusPayload,
@@ -133,6 +134,9 @@ export interface Agent {
   status: AgentLifecycleStatus;
 
   backgroundWork?: AgentBackgroundWorkSummary;
+
+  /** ADR-0073: the progress board's counts for the tracker pill. */
+  progress?: AgentProgressSummary;
 
   activeTurn: { turnId: string | null; startedAt: Date | null } | null;
 

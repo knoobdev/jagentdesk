@@ -1,7 +1,4 @@
-import { useMemo } from "react";
-import { Text, View } from "react-native";
-import { useTranslation } from "react-i18next";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { RemoteBrowserLiveView } from "@/browser-tabs-view/live-view";
 
 interface BrowserPaneProps {
   browserId: string;
@@ -12,40 +9,17 @@ interface BrowserPaneProps {
   onFocusPane?: () => void;
 }
 
-export function BrowserPane({ browserId }: BrowserPaneProps) {
-  const { t } = useTranslation();
-  const { theme } = useUnistyles();
-  const titleStyle = useMemo(
-    () => [styles.title, { color: theme.colors.foreground }],
-    [theme.colors.foreground],
-  );
-  const subtitleStyle = useMemo(
-    () => [styles.subtitle, { color: theme.colors.foregroundMuted }],
-    [theme.colors.foregroundMuted],
-  );
-
+/**
+ * Browser web app pane: no webview here, so the tab is shown live from the desktop app holding it
+ * (spec 04 §27f, ADR-0071). Electron uses `index.electron.tsx`.
+ */
+export function BrowserPane({ browserId, serverId, workspaceId, isInteractive }: BrowserPaneProps) {
   return (
-    <View style={styles.container}>
-      <Text style={titleStyle}>{t("workspace.browser.unavailable.title")}</Text>
-      <Text style={subtitleStyle}>{t("workspace.browser.unavailable.subtitle")}</Text>
-      <Text style={subtitleStyle}>{t("workspace.browser.session", { browserId })}</Text>
-    </View>
+    <RemoteBrowserLiveView
+      serverId={serverId}
+      workspaceId={workspaceId}
+      browserId={browserId}
+      isInteractive={isInteractive}
+    />
   );
 }
-
-const styles = StyleSheet.create(() => ({
-  container: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    padding: 16,
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  subtitle: {
-    fontSize: 12,
-  },
-}));

@@ -3,20 +3,26 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { pluginSettings } from "./plugin-settings";
 
 export const en = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.en,
+  progress: progressStrings.en,
+  detached: detachedStrings.en,
   signoz: signozStrings.en,
   sentry: sentryStrings.en,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -3349,6 +3355,20 @@ export const en = {
       tooltip: "Browser tabs this agent opened",
       notResponding: "{{count}} not responding",
       crashed: "{{count}} crashed",
+    },
+    remote: {
+      onDevice: "On {{device}}",
+      openOnDesktop: "Open on a desktop to view",
+      updateDesktop: "Update the desktop app to view this tab here",
+      updateHost: "Update the host to view this agent's browser tabs",
+      liveFrom: "Live from {{device}}",
+      connecting: "Connecting to the desktop…",
+      closed: "The tab was closed",
+      back: "Back",
+      reload: "Reload",
+      typePlaceholder: "Type into the page",
+      send: "Send text",
+      enter: "Press Enter",
     },
   },
   hostStats: {

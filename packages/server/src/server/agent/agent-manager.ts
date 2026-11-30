@@ -79,6 +79,14 @@ import {
 import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
 import type { StoredProviderSession } from "./agent-storage.js";
 import { SessionLedgerStore } from "./session-ledger/ledger-store.js";
+import { AgentProgressStore } from "./progress/progress-store.js";
+import {
+  AgentProgressService,
+  type ProgressBackgroundItem,
+  type ProgressShellCall,
+} from "./progress/progress-service.js";
+import { PROGRESS_INSTRUCTION } from "./progress/instructions.js";
+import { AgentDetachedService } from "./detached/detached-service.js";
 import { composeSystemPromptParts } from "./system-prompt.js";
 import {
   SESSION_LEDGER_INSTRUCTION,
@@ -411,6 +419,8 @@ export type AgentManagerEvent =
   | { type: "agent_removed"; agentId: string; workspaceId?: string; internal: boolean }
   | { type: "provider_subagent"; event: ProviderSubagentStoreEvent }
   | { type: "background_work"; agentId: string; items: AgentBackgroundWorkItem[] }
+  /** ADR-0073: the agent's progress summary or inferred parts changed. */
+  | { type: "agent_progress"; agentId: string }
   | { type: "timeline_replacement"; agentId: string; epoch: string }
   | {
       type: "agent_stream";
@@ -642,6 +652,9 @@ function createSessionContinuity(options: AgentManagerOptions): SessionContinuit
     : async () => null;
   return new SessionContinuity(new SessionLedgerStore(resolvePath, options.logger));
 }
+
+/** Coders started earlier than this many timeline rows ago are no longer inferred. */
+const PROGRESS_TIMELINE_ROWS = 2000;
 
 const DURABLE_CONTEXT_OFF: DurableContextSettings = {
   regroundAfterCompaction: false,
@@ -1311,6 +1324,10 @@ export class AgentManager {
   private readonly onUsageBilled?: AgentManagerOptions["onUsageBilled"];
 
   private readonly continuity: SessionContinuity;
+  /** ADR-0073: the board the agent reports and what the daemon infers. */
+  readonly progress: AgentProgressService;
+  /** ADR-0073 §6–7: processes the agent left running detached, found by its id. */
+  readonly detached: AgentDetachedService;
   private readonly durable: DurableContext;
   /**
    * Spec 42 switches and the Memory port. The daemon wires them at startup (defaults on); an
@@ -1358,6 +1375,8 @@ export class AgentManager {
     this.setOperatorContext(options.operatorContext);
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
     this.continuity = createSessionContinuity(options);
+    this.detached = this.createDetachedService(options);
+    this.progress = this.createProgressService(options);
     this.durable = new DurableContext({
       store: this.continuity.store,
       settings: () =>
@@ -2205,6 +2224,140 @@ export class AgentManager {
 
   getAgentBackgroundWorkSummary(agentId: string) {
     return this.backgroundWork.summary(agentId);
+  }
+
+  /** ADR-0073: loads the stored board once so the payload's summary knows it. */
+  async warmAgentProgress(agentId: string): Promise<void> {
+    if (this.agents.get(agentId)?.internal) return;
+    await this.progress.warm(agentId).catch((error: unknown) => {
+      this.logger.warn({ err: error, agentId }, "Failed to load the progress board");
+    });
+  }
+
+  /** ADR-0073: the progress pill's counts; cached, never reads the disk. */
+  getAgentProgressSummary(agentId: string) {
+    if (this.agents.get(agentId)?.internal) return undefined;
+    return this.progress.summary(agentId);
+  }
+
+  /**
+   * ADR-0073 §2: the reminder line to add to a tool result or background notice the agent
+   * receives anyway, or null. Only agents that have the report_progress tool get one.
+   */
+  takeProgressNudge(agentId: string): string | null {
+    const agent = this.agents.get(agentId);
+    if (!agent || agent.internal || !this.mcpBaseUrl || !this.jagentdeskToolsEnabled) return null;
+    return this.progress.takeNudge(agentId);
+  }
+
+  /** ADR-0073 §7: starts the 60 s recount of detached processes; the daemon calls it once. */
+  startDetachedCounting(): void {
+    this.detached.start();
+  }
+
+  private createDetachedService(options: AgentManagerOptions): AgentDetachedService {
+    return new AgentDetachedService({
+      logger: options.logger,
+      // A stored agent counts too: its detached processes outlive a daemon restart.
+      isCountable: async (agentId) => {
+        const live = this.agents.get(agentId);
+        if (live) return !live.internal;
+        const record = await this.registry?.get(agentId).catch(() => null);
+        return Boolean(record && !record.internal && !record.archivedAt);
+      },
+      attachedRoots: () => {
+        const roots: number[] = [];
+        for (const agent of this.agents.values()) {
+          roots.push(...(agent.session?.providerProcessIds?.() ?? []));
+          for (const item of this.backgroundWork.listWithEnded(agent.id)) {
+            const pid = this.backgroundWork.detail(agent.id, item.id)?.pid;
+            if (typeof pid === "number") roots.push(pid);
+          }
+        }
+        return roots;
+      },
+      agentCwd: async (agentId) => {
+        const agent = this.agents.get(agentId);
+        if (agent) return agent.cwd;
+        const record = await this.registry?.get(agentId).catch(() => null);
+        return record?.cwd ?? null;
+      },
+      shellCalls: (agentId) =>
+        this.progressShellCalls(agentId).map((call) => ({ command: call.command, cwd: call.cwd })),
+      onSummaryChange: (agentId) => this.dispatch({ type: "agent_progress", agentId }),
+    });
+  }
+
+  private createProgressService(options: AgentManagerOptions): AgentProgressService {
+    const registry = options.registry;
+    return new AgentProgressService({
+      store: new AgentProgressStore(
+        registry ? (agentId) => registry.progressPathFor(agentId) : async () => null,
+        options.logger,
+      ),
+      logger: options.logger,
+      agentCwd: (agentId) => {
+        const agent = this.agents.get(agentId);
+        return agent ? agent.cwd : undefined;
+      },
+      shellCalls: (agentId) => this.progressShellCalls(agentId),
+      backgroundItems: (agentId) => this.progressBackgroundItems(agentId),
+      ledger: async (agentId) => {
+        const ledger = await this.continuity.read(agentId);
+        return {
+          goal: ledger.goal?.text ?? null,
+          openItems: ledger.openItems
+            .filter((item) => item.closedSeq == null)
+            .map((item) => item.text),
+          nextStep: ledger.nextStep?.text ?? null,
+        };
+      },
+      onSummaryChange: (agentId) => this.dispatch({ type: "agent_progress", agentId }),
+      detached: {
+        count: (agentId) => this.detached.summary(agentId)?.count ?? 0,
+        coders: (agentId, sample) => this.detached.coders(agentId, sample),
+      },
+    });
+  }
+
+  /** The agent's latest shell calls, from its own timeline (ADR-0064's source of commands). */
+  private progressShellCalls(agentId: string): ProgressShellCall[] {
+    if (!this.agents.has(agentId)) return [];
+    const rows = this.timelineStore.fetch(agentId, {
+      direction: "tail",
+      limit: PROGRESS_TIMELINE_ROWS,
+    }).rows;
+    const calls = new Map<string, ProgressShellCall>();
+    for (const row of rows) {
+      const item = row.item;
+      if (item.type !== "tool_call" || item.detail.type !== "shell") continue;
+      if (calls.has(item.callId)) continue;
+      calls.set(item.callId, {
+        callId: item.callId,
+        command: item.detail.command,
+        cwd: item.detail.cwd ?? null,
+        at: row.timestamp,
+      });
+    }
+    return [...calls.values()];
+  }
+
+  private progressBackgroundItems(agentId: string): ProgressBackgroundItem[] {
+    const items: ProgressBackgroundItem[] = [];
+    for (const item of this.backgroundWork.listWithEnded(agentId)) {
+      const detail = this.backgroundWork.detail(agentId, item.id);
+      if (!detail) continue;
+      items.push({
+        id: item.id,
+        command: item.command ?? null,
+        description: item.description,
+        startedAt: item.startedAt,
+        status: detail.status,
+        exitCode: detail.exitCode,
+        cwd: detail.cwd,
+      });
+    }
+    return items;
   }
 
   /** The live session started work that will start another turn by itself. */
@@ -3700,11 +3853,13 @@ export class AgentManager {
     update: SessionLedgerUpdateInput,
   ): Promise<LedgerMergeResult> {
     this.requireAgent(agentId);
-    return this.continuity.updateNotes({
+    const result = await this.continuity.updateNotes({
       agentId,
       update,
       seq: this.timelineStore.getHead(agentId).seq,
     });
+    this.progress.changed(agentId, { sample: false });
+    return result;
   }
 
   async getSessionLedger(agentId: string): Promise<SessionLedgerView> {
@@ -6418,6 +6573,8 @@ export class AgentManager {
     }
     this.clearProviderBackgroundWork(agentId);
     this.backgroundWork.forget(agentId);
+    this.progress.forget(agentId);
+    this.detached.forget(agentId);
   }
 
   private emitClosedAgent(
@@ -6539,11 +6696,19 @@ export class AgentManager {
       return;
     }
     if (event.type === "background_work") {
+      const before = new Set(this.backgroundWork.list(agent.id).map((item) => item.id));
       const items =
         event.items === null
           ? this.backgroundWork.clear(agent.id)
           : this.backgroundWork.apply(agent.id, event.items);
       this.publishBackgroundWork(agent.id, items);
+      if (items && !agent.internal) {
+        const after = new Set(items.map((item) => item.id));
+        this.progress.observeBackgroundWork(
+          agent.id,
+          [...before].some((id) => !after.has(id)),
+        );
+      }
       // Spec 38 §4.4b: "Started in background" / "Background task finished" rows for providers
       // whose timeline does not carry them. A reset (`items: null`) is not an end.
       if (event.items !== null && items) {
@@ -7683,6 +7848,14 @@ export class AgentManager {
     item = limitAgentTimelineItemContent(item);
     const row = this.timelineStore.append(agentId, item, options);
     this.enqueueDurableTimelineAppend(agentId, row);
+    if (
+      item.type === "tool_call" &&
+      item.status === "completed" &&
+      item.detail.type === "shell" &&
+      !this.agents.get(agentId)?.internal
+    ) {
+      this.progress.observeShellCall(agentId, item.detail.command, item.detail.cwd ?? null);
+    }
     return row;
   }
 
@@ -7845,6 +8018,7 @@ export class AgentManager {
    * either install them or close them.
    */
   async flushForShutdown(): Promise<void> {
+    this.detached.stop();
     await this.flushTasks({ includeAgentRegistrations: true });
   }
 
@@ -7928,7 +8102,7 @@ export class AgentManager {
       }
       if (
         subscriber.agentId &&
-        event.type === "background_work" &&
+        (event.type === "background_work" || event.type === "agent_progress") &&
         subscriber.agentId !== event.agentId
       ) {
         continue;
@@ -7962,7 +8136,8 @@ export class AgentManager {
     if (event.type === "agent_state") return event.agent.internal === true;
     if (event.type === "agent_removed") return event.internal;
     if (event.type === "agent_stream") return this.agents.get(event.agentId)?.internal === true;
-    if (event.type === "background_work") return this.agents.get(event.agentId)?.internal === true;
+    if (event.type === "background_work" || event.type === "agent_progress")
+      return this.agents.get(event.agentId)?.internal === true;
     if (event.type !== "provider_subagent") return false;
     const parentAgentId =
       event.event.type === "upsert"
@@ -8129,6 +8304,7 @@ export class AgentManager {
         this.appendSystemPrompt,
         options.identity,
         options.sessionLedgerTool ? SESSION_LEDGER_INSTRUCTION : undefined,
+        options.sessionLedgerTool ? PROGRESS_INSTRUCTION : undefined,
         options.sessionLedgerTool && this.lessonLearningEnabled() ? LESSON_INSTRUCTION : undefined,
       ) ?? "";
     const operatorContext = this.operatorContext.trim();
@@ -8213,6 +8389,7 @@ export class AgentManager {
       agentId,
       wrap,
       ...(this.durablePorts ? { compactionHooks: this.durable.hooksFor(agentId) } : {}),
+      progressNudge: () => this.takeProgressNudge(agentId),
       ...hostTools,
       ...pluginPromptContext(appendSystemPrompt),
       mcpServers,

@@ -245,6 +245,7 @@ export class OpenCodeV2Session implements AgentSession {
     this.modes = modesFromV2((await this.client.agent.list({ location })).data);
     const initialHistory = await messages(this.client, this.id);
     this.history = initialHistory;
+    this.children.linkLaunches(initialHistory);
     await this.timeline.messages(initialHistory, () => {});
     await this.startStream();
     await this.children.reconcile(this.id);
@@ -711,6 +712,7 @@ export class OpenCodeV2Session implements AgentSession {
     ]);
     this.info = info;
     this.history = synced.history;
+    this.children.linkLaunches(synced.history);
     await this.timeline.messages(synced.history, (event) => this.emitTimeline(event), undefined, {
       startIndex: synced.startIndex,
     });

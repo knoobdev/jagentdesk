@@ -3,10 +3,13 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -14,10 +17,13 @@ export const ru: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.ru,
+  progress: progressStrings.ru,
+  detached: detachedStrings.ru,
   signoz: signozStrings.ru,
   sentry: sentryStrings.ru,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -3399,6 +3405,20 @@ export const ru: TranslationResources = {
       tooltip: "Вкладки браузера, открытые этим агентом",
       notResponding: "не отвечает: {{count}}",
       crashed: "сбой: {{count}}",
+    },
+    remote: {
+      onDevice: "На {{device}}",
+      openOnDesktop: "Откройте на компьютере, чтобы посмотреть",
+      updateDesktop: "Обновите настольное приложение, чтобы видеть эту вкладку здесь",
+      updateHost: "Обновите хост, чтобы видеть вкладки браузера этого агента",
+      liveFrom: "В прямом эфире с {{device}}",
+      connecting: "Подключение к компьютеру…",
+      closed: "Вкладка закрыта",
+      back: "Назад",
+      reload: "Обновить",
+      typePlaceholder: "Ввести текст на странице",
+      send: "Отправить текст",
+      enter: "Нажать Enter",
     },
   },
   hostStats: {

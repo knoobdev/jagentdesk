@@ -10,7 +10,7 @@ import {
   createJAgentDeskToolCatalog,
   type JAgentDeskToolHostDependencies,
 } from "./tools/jagentdesk-tools.js";
-import type { JAgentDeskToolResult } from "./tools/types.js";
+import type { JAgentDeskToolCatalog, JAgentDeskToolResult } from "./tools/types.js";
 
 export type AgentMcpServerOptions = JAgentDeskToolHostDependencies;
 
@@ -31,7 +31,14 @@ function toMcpToolResult(result: JAgentDeskToolResult): CallToolResult {
 }
 
 export async function createAgentMcpServer(options: AgentMcpServerOptions): Promise<McpServer> {
-  const catalog = await createJAgentDeskToolCatalog(options);
+  return createAgentMcpServerForCatalog(await createJAgentDeskToolCatalog(options));
+}
+
+/**
+ * A fresh MCP server over an already built catalog. Stateless HTTP serving needs a new server per
+ * request; the catalog behind it can be reused (`AgentToolCatalogCache`).
+ */
+export function createAgentMcpServerForCatalog(catalog: JAgentDeskToolCatalog): McpServer {
   const server = new McpServer({
     name: "agent-mcp",
     version: "2.0.0",

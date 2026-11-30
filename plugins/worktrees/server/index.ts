@@ -1,28 +1,83 @@
 import type {
+  AgentManagerEvent,
   BuiltinDaemonContext,
   BuiltinServerHost,
   SessionInboundMessage,
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { join } from "node:path";
+import { WorktreeCreations } from "./creations.js";
 import { WorktreeService } from "./service.js";
 
-function createWorktreeService(context: BuiltinDaemonContext): WorktreeService | null {
+interface WorktreesDaemon {
+  service: WorktreeService;
+  stop(): void;
+}
+
+function createWorktreeService(context: BuiltinDaemonContext): WorktreesDaemon | null {
   const access = context.worktrees;
   if (!access) return null;
   const logger = context.logger.child({ module: "worktrees" });
-  return new WorktreeService({
+  const agentManager = context.agentManager;
+  const creations = new WorktreeCreations({
+    dir: join(context.home, "worktrees"),
+    readTimeline: (agentId) => agentManager.readAgentTimelineRows(agentId),
+    onWarn: (error, message) => logger.warn({ err: error }, message),
+  });
+  // Through each session's emit gate, so only subscribed clients that know the event get it.
+  const publish: ConstructorParameters<typeof WorktreeService>[0]["publish"] = (payload) => {
+    const message: SessionOutboundMessage = { type: "worktrees.changed", payload };
+    if (context.broadcastToTrustedSessions) context.broadcastToTrustedSessions(message);
+  };
+  const service = new WorktreeService({
     access,
     logger,
+    creations,
     agents: {
-      list: async () => (await context.agentStorage.list()).filter((record) => !record.internal),
-      status: (agentId) => context.agentManager.getAgent(agentId)?.lifecycle ?? null,
+      list: async () =>
+        (await context.agentStorage.list())
+          .filter((record) => !record.internal)
+          .map((record) => Object.assign({}, record, { cwd: record.cwd })),
+      status: (agentId) => agentManager.getAgent(agentId)?.lifecycle ?? null,
     },
-    // Through each session's emit gate, so only subscribed clients that know the event get it.
-    publish: (payload) => {
-      const message: SessionOutboundMessage = { type: "worktrees.changed", payload };
-      if (context.broadcastToTrustedSessions) context.broadcastToTrustedSessions(message);
-    },
+    publish,
   });
+  const invalidateWorktrees = () => access.invalidateWorktrees();
+  async function recordToolCall(event: Extract<AgentManagerEvent, { type: "agent_stream" }>) {
+    if (event.event.type !== "timeline") return;
+    const item = event.event.item;
+    if (item.type !== "tool_call" || item.detail.type !== "shell") return;
+    const agentId = event.agentId;
+    const atMs = event.timestamp ? Date.parse(event.timestamp) : Number.NaN;
+    try {
+      const changed = await creations.recordToolCall({
+        agentId,
+        agentCwd: agentManager.getAgent(agentId)?.cwd ?? null,
+        item,
+        atMs: Number.isFinite(atMs) ? atMs : Date.now(),
+      });
+      if (!changed) return;
+      logger.info({ agentId }, "worktrees: an agent created a worktree with a shell command");
+      invalidateWorktrees();
+      publish({ listChanged: true });
+    } catch (error) {
+      logger.warn({ err: error, agentId }, "worktrees: recording a worktree creation failed");
+    }
+  }
+  // Spec 03 §18: a finished shell call of an agent that ran `git worktree add` names its creator.
+  const unsubscribe = agentManager.subscribe(
+    (event) => {
+      if (event.type === "agent_stream") void recordToolCall(event);
+    },
+    { replayState: false },
+  );
+  return {
+    service,
+    stop() {
+      unsubscribe();
+      service.stop();
+    },
+  };
 }
 
 async function handle(
@@ -86,7 +141,10 @@ async function handle(
     }
     case "worktrees.cleanup_idle.request": {
       const result = service
-        ? await service.cleanupIdle(message.projectId ? { projectId: message.projectId } : {})
+        ? await service.cleanupIdle({
+            ...(message.projectId ? { projectId: message.projectId } : {}),
+            ...(message.repoRoot ? { repoRoot: message.repoRoot } : {}),
+          })
         : { removedPaths: [], failed: [], error: unavailable };
       push({
         type: "worktrees.cleanup_idle.response",
@@ -110,7 +168,7 @@ async function handle(
 }
 
 export function register(host: BuiltinServerHost) {
-  const worktrees = host.daemonService(createWorktreeService, (service) => service?.stop());
+  const worktrees = host.daemonService(createWorktreeService, (daemon) => daemon?.stop());
   host.rpc(
     "worktrees.",
     [
@@ -121,7 +179,7 @@ export function register(host: BuiltinServerHost) {
       "worktrees.prune.request",
     ],
     (services) => ({
-      handle: (message) => handle(worktrees.get(services.daemon), message, services.push),
+      handle: (message) => handle(worktrees.get(services.daemon)?.service, message, services.push),
       stop() {},
     }),
   );

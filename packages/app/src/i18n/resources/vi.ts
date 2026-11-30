@@ -1,10 +1,13 @@
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { builtinPluginStrings } from "./builtin-plugins";
 // Vietnamese (Tiếng Việt). Partial translation of the app shell; any missing key
 // falls back to English (i18next fallbackLng: "en"). Extend incrementally.
@@ -30,10 +33,13 @@ export const vi = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.vi,
+  progress: progressStrings.vi,
+  detached: detachedStrings.vi,
   signoz: signozStrings.vi,
   sentry: sentryStrings.vi,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   subagents: {
     title: "Các tác tử con",
     pillLabelOne: "1 tác tử con",
@@ -672,6 +678,20 @@ export const vi = {
       tooltip: "Tab trình duyệt agent này đã mở",
       notResponding: "{{count}} không phản hồi",
       crashed: "{{count}} đã sập",
+    },
+    remote: {
+      onDevice: "Trên {{device}}",
+      openOnDesktop: "Mở trên máy tính để xem",
+      updateDesktop: "Cập nhật app máy tính để xem tab này ở đây",
+      updateHost: "Cập nhật máy chủ để xem tab trình duyệt của agent này",
+      liveFrom: "Trực tiếp từ {{device}}",
+      connecting: "Đang kết nối tới máy tính…",
+      closed: "Tab đã đóng",
+      back: "Quay lại",
+      reload: "Tải lại",
+      typePlaceholder: "Gõ vào trang",
+      send: "Gửi chữ",
+      enter: "Nhấn Enter",
     },
   },
   hostStats: {

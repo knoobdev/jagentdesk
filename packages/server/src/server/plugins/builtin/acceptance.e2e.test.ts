@@ -75,7 +75,7 @@ test("36.6 #1: a new host exposes the static and bundled built-ins independently
   const state = await client.getBuiltinPluginState();
   expect(state.canManage).toBe(true);
   expect(state.plugins.map(({ id }) => id)).toEqual(BUILTIN_PLUGIN_IDS);
-  expect(state.plugins.filter(({ enabled }) => enabled)).toHaveLength(31);
+  expect(state.plugins.filter(({ enabled }) => enabled)).toHaveLength(32);
   expect(state.plugins.filter(({ enabled }) => !enabled).map(({ id }) => id)).toEqual([
     "signoz",
     "sentry",
@@ -87,7 +87,7 @@ test("36.6 #1: a new host exposes the static and bundled built-ins independently
     "goose-provider",
   ]);
   await client.patchDaemonConfig({ pluginsEnabled: false });
-  expect((await client.listBuiltinPlugins()).filter(({ enabled }) => enabled)).toHaveLength(31);
+  expect((await client.listBuiltinPlugins()).filter(({ enabled }) => enabled)).toHaveLength(32);
 });
 
 test("36.6 #2: Docker RPCs and new agent catalogs change live; old agents retain their tools", async () => {

@@ -3,10 +3,13 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -14,10 +17,13 @@ export const es: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.es,
+  progress: progressStrings.es,
+  detached: detachedStrings.es,
   signoz: signozStrings.es,
   sentry: sentryStrings.es,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -3351,6 +3357,20 @@ export const es: TranslationResources = {
       tooltip: "Pestañas del navegador que abrió este agente",
       notResponding: "{{count}} no responde",
       crashed: "{{count}} bloqueada",
+    },
+    remote: {
+      onDevice: "En {{device}}",
+      openOnDesktop: "Ábrelo en un escritorio para verlo",
+      updateDesktop: "Actualiza la app de escritorio para ver esta pestaña aquí",
+      updateHost: "Actualiza el host para ver las pestañas del navegador de este agente",
+      liveFrom: "En directo desde {{device}}",
+      connecting: "Conectando con el escritorio…",
+      closed: "La pestaña se cerró",
+      back: "Atrás",
+      reload: "Recargar",
+      typePlaceholder: "Escribe en la página",
+      send: "Enviar texto",
+      enter: "Pulsar Intro",
     },
   },
   hostStats: {

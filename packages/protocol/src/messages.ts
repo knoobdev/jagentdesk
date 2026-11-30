@@ -96,7 +96,17 @@ import {
   NotificationFeedRequestSchemas,
   NotificationFeedResponseSchemas,
 } from "./notification-feed.js";
+import {
+  BrowserTabsViewRequestSchemas,
+  BrowserTabsViewResponseSchemas,
+} from "./browser-automation/agent-tabs.js";
 import { HostStatsRequestSchemas, HostStatsResponseSchemas } from "./host-stats.js";
+import {
+  AgentProgressRequestSchemas,
+  AgentProgressResponseSchemas,
+  AgentProgressSummarySchema,
+} from "./agent-progress.js";
+import { AgentDetachedRequestSchemas, AgentDetachedResponseSchemas } from "./agent-detached.js";
 import { WorktreesRequestSchemas, WorktreesResponseSchemas } from "./worktrees.js";
 import {
   UsageHistoryGetRequestSchema,
@@ -270,6 +280,11 @@ import {
   SignozResponseSchemas,
   SignozPushSchemas,
 } from "./signoz/rpc-schemas.js";
+import {
+  RemoteDevicesRequestSchemas,
+  RemoteDevicesResponseSchemas,
+  RemoteDevicesPushSchemas,
+} from "./remote-devices/rpc-schemas.js";
 import {
   SentryRequestSchemas,
   SentryResponseSchemas,
@@ -1255,6 +1270,8 @@ export const AgentSnapshotPayloadSchema = z.object({
   lastUserMessageAt: z.string().nullable(),
   status: AgentStatusSchema,
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
+  // ADR-0073: the progress board's done/total for the tracker pill. Absent from older daemons.
+  progress: AgentProgressSummarySchema.optional(),
   activeTurn: AgentActiveTurnPayloadSchema.nullable().optional(),
   capabilities: AgentCapabilityFlagsSchema,
   currentModeId: z.string().nullable(),
@@ -1290,6 +1307,8 @@ export const AgentListItemPayloadSchema = z.object({
   effectiveThinkingOptionId: z.string().nullable().optional(),
   status: AgentStatusSchema,
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
+  // ADR-0073: the progress board's done/total for the tracker pill. Absent from older daemons.
+  progress: AgentProgressSummarySchema.optional(),
   cwd: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -4807,6 +4826,8 @@ export const SessionEventSubscriptionSchema = z.enum([
   "notifications.feed.changed",
   // Only sent to clients that saw `server_info.features.worktreeManagement` (ADR-0067).
   "worktrees.changed",
+  // Only sent to clients that saw `server_info.features.browserTabsView` (ADR-0071).
+  "browser.tabs.changed",
   "status.server_info",
   "status.daemon_config_changed",
   "status.plugin_catalog_changed",
@@ -4860,6 +4881,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...DatabaseRequestSchemas,
   ...ArgoCdRequestSchemas,
   ...SignozRequestSchemas,
+  ...RemoteDevicesRequestSchemas,
   ...SentryRequestSchemas,
   ...BotsRequestSchemas,
   ...JiraRequestSchemas,
@@ -4948,7 +4970,10 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...NativeSkillsRequestSchemas,
   ...MemoryRequestSchemas,
   ...NotificationFeedRequestSchemas,
+  ...BrowserTabsViewRequestSchemas,
   ...HostStatsRequestSchemas,
+  ...AgentProgressRequestSchemas,
+  ...AgentDetachedRequestSchemas,
   ...WorktreesRequestSchemas,
   UsageHistoryGetRequestSchema,
   UsageHistoryResetRequestSchema,
@@ -5453,8 +5478,17 @@ export const ServerInfoStatusPayloadSchema = z
         pushNotificationPreferences: z.boolean().optional(),
         // COMPAT(notificationFeed): added in v0.12.3, remove gate after 2027-06-01.
         notificationFeed: z.boolean().optional(),
+        // COMPAT(browserTabsView): added in v0.12.6, remove gate after 2027-06-01. Spec 04 §27f:
+        // `browser.tabs.*` and `browser.tab.*` for every client.
+        browserTabsView: z.boolean().optional(),
         // COMPAT(hostStats): added in v0.12.4, remove gate after 2027-06-01.
         hostStats: z.boolean().optional(),
+        // COMPAT(agentProgress): added in v0.12.6, remove gate after 2027-06-01.
+        // agent.progress.* and the agent payload's `progress` summary (ADR-0073).
+        agentProgress: z.boolean().optional(),
+        // COMPAT(agentDetached): added in v0.12.6, remove gate after 2027-06-01.
+        // agent.detached.* and the agent payload's `detached` summary (ADR-0073 §6–7).
+        agentDetached: z.boolean().optional(),
         // COMPAT(worktreeManagement): added in v0.12.4, remove gate after 2027-06-01.
         worktreeManagement: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.9.59, remove after 2027-05-24.
@@ -5655,6 +5689,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Sentry settings and cockpit on it.
         // COMPAT(sentry): added in v0.12.5, remove gate after 2027-06-01.
         sentry: z.boolean().optional(),
+        // Remote devices built-in (spec 45 / ADR-0072); follows the plugin switch. The app gates
+        // the Devices section and remote_devices.* RPCs on it.
+        // COMPAT(remoteDevices): added in v0.12.6, remove gate after 2027-06-01.
+        remoteDevices: z.boolean().optional(),
         // Sideload (spec 26 / ADR-0032): the Sims "Sideload" tab and sideload.* / android.* RPCs.
         sideload: z.boolean().optional(),
         // Sideload "Browse host…" (26.9 / ADR-0032 §9): sideload.host.browse. The app shows the
@@ -9883,37 +9921,6 @@ const SessionOutboundCoreOptions = [
 
   SessionEventsSetSubscriptionResponseSchema,
   SubscriptionReleaseResponseSchema,
-  ...SpecModeResponseSchemas,
-  ...DatabaseResponseSchemas,
-  ...ArgoCdResponseSchemas,
-  ...ArgoCdPushSchemas,
-  ...SignozResponseSchemas,
-  ...SignozPushSchemas,
-  ...BotsResponseSchemas,
-  ...BotsPushSchemas,
-  ...JiraResponseSchemas,
-  ...JiraPushSchemas,
-  ...SshResponseSchemas,
-  ...SshPushSchemas,
-  ...RemoteExecResponseSchemas,
-  ...RemoteExecPushSchemas,
-  ...CustomProvidersResponseSchemas,
-  ...SideloadResponseSchemas,
-  ...SideloadPushSchemas,
-  ...SftpOutboundSchemas,
-  ...ForwardingOutboundSchemas,
-  ...SnippetsOutboundSchemas,
-  ...LogsImportOutboundSchemas,
-  ...SshEnvironmentOutboundSchemas,
-  ...SshRemoteDockerOutboundSchemas,
-  ...SshRemoteDbOutboundSchemas,
-  ...SshRemoteK8sOutboundSchemas,
-  ...DockerResponseSchemas,
-  ...DockerPushSchemas,
-  ...SimulatorResponseSchemas,
-  ...SimulatorPushSchemas,
-  ...ProxyResponseSchemas,
-  ...ProxyPushSchemas,
   HubExecutionAgentCreateResponseSchema,
   HubExecutionControlResponseSchema,
   HubExecutionAgentUpdateSchema,
@@ -9926,7 +9933,9 @@ const SessionOutboundCoreOptions = [
   ...NativeSkillsResponseSchemas,
   ...MemoryResponseSchemas,
   ...NotificationFeedResponseSchemas,
+  ...BrowserTabsViewResponseSchemas,
   ...HostStatsResponseSchemas,
+  ...AgentProgressResponseSchemas,
   ...WorktreesResponseSchemas,
   UsageHistoryGetResponseSchema,
   UsageHistoryResetResponseSchema,
@@ -10286,7 +10295,44 @@ const SessionOutboundCoreOptions = [
   WorkspaceLabelDeleteInspectResponseSchema,
 ] as const;
 
-const SessionOutboundPluginOptions = [...SentryResponseSchemas, ...SentryPushSchemas] as const;
+const SessionOutboundPluginOptions = [
+  ...SentryResponseSchemas,
+  ...SentryPushSchemas,
+  ...SpecModeResponseSchemas,
+  ...DatabaseResponseSchemas,
+  ...ArgoCdResponseSchemas,
+  ...ArgoCdPushSchemas,
+  ...SignozResponseSchemas,
+  ...SignozPushSchemas,
+  ...RemoteDevicesResponseSchemas,
+  ...RemoteDevicesPushSchemas,
+  ...BotsResponseSchemas,
+  ...BotsPushSchemas,
+  ...JiraResponseSchemas,
+  ...JiraPushSchemas,
+  ...SshResponseSchemas,
+  ...SshPushSchemas,
+  ...RemoteExecResponseSchemas,
+  ...RemoteExecPushSchemas,
+  ...CustomProvidersResponseSchemas,
+  ...SideloadResponseSchemas,
+  ...SideloadPushSchemas,
+  ...SftpOutboundSchemas,
+  ...ForwardingOutboundSchemas,
+  ...SnippetsOutboundSchemas,
+  ...LogsImportOutboundSchemas,
+  ...SshEnvironmentOutboundSchemas,
+  ...SshRemoteDockerOutboundSchemas,
+  ...SshRemoteDbOutboundSchemas,
+  ...SshRemoteK8sOutboundSchemas,
+  ...DockerResponseSchemas,
+  ...DockerPushSchemas,
+  ...SimulatorResponseSchemas,
+  ...SimulatorPushSchemas,
+  ...ProxyResponseSchemas,
+  ...ProxyPushSchemas,
+  ...AgentDetachedResponseSchemas,
+] as const;
 
 type SessionOutboundOptions = [
   ...typeof SessionOutboundCoreOptions,

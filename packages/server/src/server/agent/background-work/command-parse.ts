@@ -96,6 +96,74 @@ export function parseReadCommand(command: string, context: ParseCommandContext):
   }
 }
 
+/** One simple command of a shell command line, as `parseShellCommands` reads it. */
+export interface ShellSimpleCommand {
+  /**
+   * The command word, then its arguments, after `VAR=value` assignments and wrappers such as
+   * `nohup` or `nice -n 5`. A word that is not literal (a variable, glob or brace) is null; `~/…`
+   * is expanded when the home folder is known.
+   */
+  argv: (string | null)[];
+  /** The folder the command runs in after earlier `cd`/`pushd`; null when it cannot be known. */
+  cwd: string | null;
+}
+
+/**
+ * Every simple command of an agent's shell command, in order, with the folder each one runs in
+ * (`cd x && …`, `sh -c "…"` included). Same reader and limits as `parseBackgroundCommand`: a
+ * command line it cannot be sure of yields nothing. Used by the Worktrees built-in to find the
+ * `git worktree add` an agent ran (spec 03 §18).
+ */
+export function parseShellCommands(
+  command: string,
+  context: ParseCommandContext,
+): ShellSimpleCommand[] {
+  try {
+    const commands: ShellSimpleCommand[] = [];
+    walkSimpleCommands(command, { cwd: context.cwd, home: context.home }, commands, 0);
+    return commands;
+  } catch (error) {
+    if (error instanceof Unparsable) return [];
+    throw error;
+  }
+}
+
+function walkSimpleCommands(
+  command: string,
+  state: WalkState,
+  into: ShellSimpleCommand[],
+  depth: number,
+): void {
+  if (depth > MAX_NESTING) throw new Unparsable();
+  for (const { words } of splitCommands(tokenize(command))) {
+    const name = commandName(words);
+    if (!name) continue;
+    const base = name.word.literal ? basename(name.word.value) : null;
+    if (base === "cd" || base === "pushd" || base === "popd") {
+      state.cwd = base === "popd" ? null : changeDirectory(name.rest[0], state);
+      continue;
+    }
+    if (base && SHELLS.has(base)) {
+      const inline = shellInlineCommand(name.rest);
+      if (inline === null) throw new Unparsable();
+      if (inline !== undefined) {
+        walkSimpleCommands(inline, state, into, depth + 1);
+        continue;
+      }
+    }
+    into.push({
+      argv: [name.word, ...name.rest].map((word) => literalValue(word, state)),
+      cwd: state.cwd,
+    });
+  }
+}
+
+function literalValue(word: WordToken, state: WalkState): string | null {
+  if (!word.literal) return null;
+  if (!word.tilde) return word.value;
+  return state.home ? state.home + word.value.slice(1) : null;
+}
+
 interface WalkState {
   cwd: string | null;
   home: string | null;

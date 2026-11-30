@@ -334,6 +334,11 @@ export class AgentBackgroundWorkStore {
     return items;
   }
 
+  /** Live items, then the ones that ended recently (newest first). */
+  listWithEnded(agentId: string): AgentBackgroundWorkItem[] {
+    return [...this.list(agentId), ...(this.ended.get(agentId) ?? []).map((work) => work.item)];
+  }
+
   summary(agentId: string): AgentBackgroundWorkSummary | undefined {
     const items = this.providerItems.get(agentId);
     const daemonItems = this.daemonItems.get(agentId);

@@ -489,7 +489,8 @@ function getFallbackTabOptionDescription(
     tab.target.kind === "files" ||
     tab.target.kind === "changes_tree" ||
     tab.target.kind === "pull_request" ||
-    tab.target.kind === "ledger"
+    tab.target.kind === "ledger" ||
+    tab.target.kind === "progress"
   )
     return tab.target.kind;
   return tab.target.path;

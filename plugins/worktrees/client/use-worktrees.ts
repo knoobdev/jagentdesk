@@ -88,17 +88,23 @@ export type WorktreeSort = "size" | "last_used";
 interface WorktreesViewState {
   /** Selected project per host; null is "All projects". */
   projects: Record<string, string | null>;
+  /** Selected repository of a non-git project folder per host; null is the whole project. */
+  repos: Record<string, string | null>;
   /** "Open Worktrees page" from an agent pre-filters the page by that agent. */
   agents: Record<string, string | null>;
-  selectProject: (serverId: string, projectId: string | null) => void;
+  selectProject: (serverId: string, projectId: string | null, repoRoot?: string | null) => void;
   filterByAgent: (serverId: string, agentId: string | null) => void;
 }
 
 export const useWorktreesView = create<WorktreesViewState>((set) => ({
   projects: {},
+  repos: {},
   agents: {},
-  selectProject: (serverId, projectId) =>
-    set((state) => ({ projects: { ...state.projects, [serverId]: projectId } })),
+  selectProject: (serverId, projectId, repoRoot = null) =>
+    set((state) => ({
+      projects: { ...state.projects, [serverId]: projectId },
+      repos: { ...state.repos, [serverId]: projectId ? repoRoot : null },
+    })),
   filterByAgent: (serverId, agentId) =>
     set((state) => ({ agents: { ...state.agents, [serverId]: agentId } })),
 }));

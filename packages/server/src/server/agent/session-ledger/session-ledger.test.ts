@@ -8,6 +8,7 @@ import type { AgentTimelineItem } from "../agent-sdk-types.js";
 import { collectTimelineLedgerFacts, type LedgerTimelineRow } from "./ledger-builder.js";
 import { mergeSessionLedgerUpdate } from "./ledger-merge.js";
 import {
+  applyLedgerCuts,
   buildLedgerDocument,
   estimateTokens,
   fitHandoff,
@@ -16,7 +17,11 @@ import {
 } from "./ledger-render.js";
 import { emptySessionLedger } from "./ledger-schema.js";
 import { SessionLedgerStore } from "./ledger-store.js";
-import { SessionContinuity } from "./session-continuity.js";
+import {
+  LEDGER_VIEW_BUDGET_TOKENS,
+  LEDGER_VIEW_CUT_NOTE,
+  SessionContinuity,
+} from "./session-continuity.js";
 
 function rows(items: AgentTimelineItem[]): LedgerTimelineRow[] {
   return items.map((item, index) => ({ seq: index + 1, item }));
@@ -196,6 +201,10 @@ describe("collectTimelineLedgerFacts", () => {
   });
 });
 
+function fitHandoffOneCut(document: Parameters<typeof applyLedgerCuts>[0]): boolean {
+  return applyLedgerCuts(document, 1) === 1;
+}
+
 describe("fitHandoff", () => {
   function bigDocument() {
     const items: AgentTimelineItem[] = [];
@@ -319,12 +328,136 @@ describe("fitHandoff", () => {
     expect(document.turnAnswers).toHaveLength(37);
     expect(fitted.overBudget).toBe(false);
   });
+
+  it("fits a document thousands of cuts over budget in a few renders, with the one-cut-at-a-time result", () => {
+    const items: AgentTimelineItem[] = [];
+    for (let turn = 0; turn < 30; turn += 1) {
+      items.push({ type: "user_message", text: `Request ${turn} ${"r".repeat(300)}` });
+      for (let command = 0; command < 25; command += 1) {
+        items.push(
+          shell(`s${turn}-${command}`, `npm test -- ${turn}/${command}`, 1, "x\n".repeat(30)),
+        );
+      }
+      items.push({ type: "assistant_message", text: `Answer ${turn} ${"a".repeat(1200)}` });
+    }
+    const facts = collectTimelineLedgerFacts({ rows: rows(items) });
+    const build = () =>
+      buildLedgerDocument({ facts, notes: emptySessionLedger("a1"), recentTurns: 0 });
+    let renders = 0;
+    const render = (current: ReturnType<typeof build>) => {
+      renders += 1;
+      return renderHandoffText({
+        document: current,
+        mode: "handoff",
+        agentId: "a1",
+        fromProvider: "Claude",
+        toProvider: "Codex",
+      });
+    };
+    // The cut order fitHandoff follows, one cut and one render at a time.
+    const reference = build();
+    let referenceText = render(reference);
+    let referenceCuts = 0;
+    while (estimateTokens(referenceText) > 2_000 && fitHandoffOneCut(reference)) {
+      referenceCuts += 1;
+      referenceText = render(reference);
+    }
+    expect(referenceCuts).toBeGreaterThan(700);
+
+    renders = 0;
+    const fitted = fitHandoff({ document: build(), budgetTokens: 2_000, render });
+    expect(fitted.text).toBe(referenceText);
+    expect(renders).toBeLessThan(40);
+  });
 });
 
 describe("SessionContinuity", () => {
   const dirs: string[] = [];
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps the ledger view of a long autonomous agent small enough for a phone", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "ledger-home-"));
+    dirs.push(home);
+    const continuity = new SessionContinuity(
+      new SessionLedgerStore(
+        async () => path.join(home, "a1.ledger.json"),
+        pino({ level: "silent" }),
+      ),
+    );
+    // The shape of the agent behind the frozen phone: ~15k rows of long autonomous turns.
+    const items: AgentTimelineItem[] = [];
+    for (let turn = 0; turn < 300; turn += 1) {
+      items.push({
+        type: "user_message",
+        text: `Step ${turn}. ${"Do the next item. ".repeat(60)}`,
+      });
+      for (let command = 0; command < 20; command += 1) {
+        items.push(
+          shell(
+            `s${turn}-${command}`,
+            `npm run check -- ${turn}/${command}`,
+            command % 4 === 0 ? 1 : 0,
+            "error TS2345\n".repeat(60),
+          ),
+        );
+      }
+      for (let file = 0; file < 25; file += 1)
+        items.push(edit(`e${turn}-${file}`, `/repo/src/f${(turn * 7 + file) % 400}.ts`));
+      items.push({
+        type: "assistant_message",
+        text: `Step ${turn} done. ${"Summary. ".repeat(200)}`,
+      });
+    }
+    const timeline = rows(items);
+    expect(timeline.length).toBeGreaterThan(14_000);
+    await continuity.updateNotes({
+      agentId: "a1",
+      update: {
+        goal: "GOAL: ship the platform round",
+        decisions: Array.from({ length: 12 }, (_, index) => `Decision ${index}`),
+        openItems: Array.from({ length: 5 }, (_, index) => `Open item ${index}`),
+        nextStep: "NEXT: run the next step",
+      },
+      seq: timeline.length,
+    });
+
+    const markdown = await continuity.renderMarkdown({
+      agentId: "a1",
+      cwd: "/repo",
+      rows: timeline,
+      title: "Big agent",
+    });
+    expect(estimateTokens(markdown)).toBeLessThanOrEqual(LEDGER_VIEW_BUDGET_TOKENS);
+    expect(markdown).toContain("GOAL: ship the platform round");
+    expect(markdown).toContain("NEXT: run the next step");
+    expect(markdown).toContain("Decision 11");
+    expect(markdown).toContain("- [ ] Open item 4");
+    expect(markdown).toContain("Step 299.");
+    expect(markdown.endsWith(LEDGER_VIEW_CUT_NOTE)).toBe(true);
+  });
+
+  it("leaves a small ledger view uncut", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "ledger-home-"));
+    dirs.push(home);
+    const continuity = new SessionContinuity(
+      new SessionLedgerStore(
+        async () => path.join(home, "a1.ledger.json"),
+        pino({ level: "silent" }),
+      ),
+    );
+    const markdown = await continuity.renderMarkdown({
+      agentId: "a1",
+      cwd: "/repo",
+      rows: rows([
+        { type: "user_message", text: "Fix the parser" },
+        { type: "assistant_message", text: "Fixed." },
+      ]),
+      title: "Small agent",
+    });
+    expect(markdown).toContain("Fix the parser");
+    expect(markdown).not.toContain(LEDGER_VIEW_CUT_NOTE);
   });
 
   it("persists notes, includes git diffs of edited files and stages a delta after a seq", async () => {

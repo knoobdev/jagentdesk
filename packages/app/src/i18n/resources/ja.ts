@@ -3,10 +3,13 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -14,10 +17,13 @@ export const ja: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.ja,
+  progress: progressStrings.ja,
+  detached: detachedStrings.ja,
   signoz: signozStrings.ja,
   sentry: sentryStrings.ja,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -3339,6 +3345,20 @@ export const ja: TranslationResources = {
       tooltip: "このエージェントが開いたブラウザタブ",
       notResponding: "応答なし {{count}}",
       crashed: "クラッシュ {{count}}",
+    },
+    remote: {
+      onDevice: "{{device}} 上",
+      openOnDesktop: "デスクトップで開いて表示",
+      updateDesktop: "このタブをここで見るにはデスクトップアプリを更新してください",
+      updateHost: "このエージェントのブラウザタブを見るにはホストを更新してください",
+      liveFrom: "{{device}} からライブ",
+      connecting: "デスクトップに接続中…",
+      closed: "タブは閉じられました",
+      back: "戻る",
+      reload: "再読み込み",
+      typePlaceholder: "ページに入力",
+      send: "テキストを送信",
+      enter: "Enter を押す",
     },
   },
   hostStats: {

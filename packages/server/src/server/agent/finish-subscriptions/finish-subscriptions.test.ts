@@ -58,6 +58,7 @@ function createParentManager() {
     onStop: vi.fn(() => () => {}),
     canSteer: vi.fn(() => false),
     getLastAssistantMessage: vi.fn(async () => "Child answer"),
+    takeProgressNudge: vi.fn(() => null),
   } as unknown as AgentManager;
   const agentStorage = {
     get: vi.fn(async (agentId: string) =>

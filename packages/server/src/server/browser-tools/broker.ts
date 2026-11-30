@@ -35,6 +35,8 @@ export interface BrowserToolsExecuteInput {
 interface PendingBrowserToolsRequest {
   host: RegisteredBrowserHost;
   rememberAffinity: boolean;
+  agentId?: string;
+  workspaceId?: string;
   timeout: ReturnType<typeof setTimeout>;
   resolve: (payload: BrowserToolsResponsePayload) => void;
 }
@@ -53,7 +55,39 @@ type HostSelection =
 export interface BrowserToolsBrokerOptions {
   defaultTimeoutMs?: number;
   createRequestId?: () => string;
+  now?: () => number;
 }
+
+/**
+ * A tab an agent opened, remembered by the daemon so every client can list it (spec 04 §27f,
+ * ADR-0071). It outlives its desktop: with the app closed the tab is listed as unavailable.
+ */
+export interface AgentBrowserTabRecord {
+  browserId: string;
+  agentId: string;
+  workspaceId?: string;
+  url: string;
+  title: string;
+  isLoading?: boolean;
+  browserHostId: string;
+  device: string;
+  openedAt: number;
+}
+
+export interface AgentBrowserTab extends Omit<AgentBrowserTabRecord, "browserHostId"> {
+  available: boolean;
+  live: boolean;
+}
+
+/** Local files agents open are served over loopback; this maps such a URL back to its file. */
+export interface BrowserLocalFiles {
+  resolveUrl(url: string): Promise<string | null>;
+  /** The loopback URL that serves an absolute .html/.htm/.svg/.pdf file to the in-app browser. */
+  shareFile(filePath: string): Promise<{ url: string } | { error: string }>;
+}
+
+const MAX_AGENT_TABS = 500;
+const AGENT_TABS_REFRESH_TIMEOUT_MS = 4_000;
 
 // A busy host can take tens of seconds to attach a new guest webContents and
 // register it; keep the per-command ceiling generous so browser_new_tab does not
@@ -68,10 +102,164 @@ export class BrowserToolsBroker {
   private readonly browserHostByBrowserId = new Map<string, string>();
   private readonly hostIdKey = randomBytes(32);
   private registrationSequence = 0;
+  private readonly agentTabs = new Map<string, AgentBrowserTabRecord>();
+  private readonly agentTabsListeners = new Set<(agentIds: string[]) => void>();
+  private readonly hostGoneListeners = new Set<(browserHostId: string) => void>();
+  private localFiles: BrowserLocalFiles | null = null;
+  private readonly now: () => number;
 
   public constructor(options: BrowserToolsBrokerOptions) {
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_BROWSER_TOOLS_TIMEOUT_MS;
     this.createRequestId = options.createRequestId ?? (() => `browser_${randomUUID()}`);
+    this.now = options.now ?? Date.now;
+  }
+
+  public setLocalFiles(localFiles: BrowserLocalFiles | null): void {
+    this.localFiles = localFiles;
+  }
+
+  public async shareLocalFile(filePath: string): Promise<{ url: string } | { error: string }> {
+    if (!this.localFiles) return { error: "This host cannot open local files in its browser." };
+    return this.localFiles.shareFile(filePath);
+  }
+
+  /** Called with the agents whose tab list changed. */
+  public onAgentTabsChanged(listener: (agentIds: string[]) => void): () => void {
+    this.agentTabsListeners.add(listener);
+    return () => this.agentTabsListeners.delete(listener);
+  }
+
+  /** Called when a browser host disconnects. */
+  public onHostGone(listener: (browserHostId: string) => void): () => void {
+    this.hostGoneListeners.add(listener);
+    return () => this.hostGoneListeners.delete(listener);
+  }
+
+  /** The tabs an agent opened, newest last, each with whether a connected desktop holds it. */
+  public async listAgentTabs(
+    agentId: string,
+  ): Promise<Array<AgentBrowserTab & { filePath?: string }>> {
+    const records = [...this.agentTabs.values()].filter((record) => record.agentId === agentId);
+    return Promise.all(
+      records.map(async (record) => {
+        const host = this.clients.get(record.browserHostId);
+        const filePath = await this.localFiles?.resolveUrl(record.url);
+        const tab: AgentBrowserTab & { filePath?: string } = {
+          browserId: record.browserId,
+          agentId: record.agentId,
+          url: record.url,
+          title: record.title,
+          device: record.device,
+          openedAt: record.openedAt,
+          available: host !== undefined,
+          live: host?.supportedCommands.has("view_screencast") === true,
+        };
+        if (record.workspaceId) tab.workspaceId = record.workspaceId;
+        if (record.isLoading !== undefined) tab.isLoading = record.isLoading;
+        if (filePath) tab.filePath = filePath;
+        return tab;
+      }),
+    );
+  }
+
+  public getAgentTab(browserId: string): AgentBrowserTabRecord | null {
+    return this.agentTabs.get(browserId) ?? null;
+  }
+
+  /** The connection id of the desktop holding a tab, or null when none does. */
+  public getTabHostClientId(browserId: string): string | null {
+    const browserHostId =
+      this.agentTabs.get(browserId)?.browserHostId ?? this.browserHostByBrowserId.get(browserId);
+    return browserHostId ? (this.clients.get(browserHostId)?.client.id ?? null) : null;
+  }
+
+  public getTabHostId(browserId: string): string | null {
+    const browserHostId =
+      this.agentTabs.get(browserId)?.browserHostId ?? this.browserHostByBrowserId.get(browserId);
+    return browserHostId && this.clients.has(browserHostId) ? browserHostId : null;
+  }
+
+  /**
+   * Asks every connected desktop for its tabs and reconciles the agent tabs it holds: titles and
+   * URLs catch up, tabs the user closed in the app drop out. A desktop that does not answer in
+   * time keeps its tabs as they were.
+   */
+  public async refreshAgentTabs(): Promise<void> {
+    const hosts = [...this.clients.values()].filter((host) =>
+      host.supportedCommands.has("list_tabs"),
+    );
+    const changed = new Set<string>();
+    await Promise.all(
+      hosts.map(async (host) => {
+        if (
+          ![...this.agentTabs.values()].some((r) => r.browserHostId === host.target.browserHostId)
+        )
+          return;
+        const payload = await this.sendRequest({
+          host,
+          request: {
+            type: "browser.automation.execute.request",
+            requestId: `agent-tabs:${this.createRequestId()}`,
+            command: { command: "list_tabs", args: {} },
+          },
+          rememberAffinity: false,
+          timeoutMs: AGENT_TABS_REFRESH_TIMEOUT_MS,
+        });
+        if (!payload.ok || payload.result.command !== "list_tabs") return;
+        if (this.clients.get(host.target.browserHostId) !== host) return;
+        const live = new Map(payload.result.tabs.map((tab) => [tab.browserId, tab]));
+        for (const record of this.agentTabs.values()) {
+          if (record.browserHostId !== host.target.browserHostId) continue;
+          const tab = live.get(record.browserId);
+          if (!tab) {
+            this.agentTabs.delete(record.browserId);
+            changed.add(record.agentId);
+            continue;
+          }
+          if (
+            tab.url !== record.url ||
+            tab.title !== record.title ||
+            tab.isLoading !== record.isLoading
+          ) {
+            record.url = tab.url;
+            record.title = tab.title;
+            record.isLoading = tab.isLoading;
+            changed.add(record.agentId);
+          }
+        }
+      }),
+    );
+    this.emitAgentTabsChanged([...changed]);
+  }
+
+  private recordAgentTab(record: AgentBrowserTabRecord): void {
+    this.agentTabs.delete(record.browserId);
+    this.agentTabs.set(record.browserId, record);
+    if (this.agentTabs.size > MAX_AGENT_TABS) {
+      const oldest = this.agentTabs.keys().next().value;
+      if (oldest !== undefined) this.agentTabs.delete(oldest);
+    }
+    this.emitAgentTabsChanged([record.agentId]);
+  }
+
+  private forgetAgentTab(browserId: string): void {
+    const record = this.agentTabs.get(browserId);
+    if (!record) return;
+    this.agentTabs.delete(browserId);
+    this.emitAgentTabsChanged([record.agentId]);
+  }
+
+  private agentsOnHost(browserHostId: string): string[] {
+    const agentIds = new Set<string>();
+    for (const record of this.agentTabs.values()) {
+      if (record.browserHostId === browserHostId) agentIds.add(record.agentId);
+    }
+    return [...agentIds];
+  }
+
+  private emitAgentTabsChanged(agentIds: string[]): void {
+    if (agentIds.length === 0) return;
+    for (const listener of this.agentTabsListeners) listener(agentIds);
   }
 
   public registerClient(client: BrowserHostClient): () => void {
@@ -93,6 +281,7 @@ export class BrowserToolsBroker {
       registeredAt,
       supportedCommands,
     });
+    this.emitAgentTabsChanged(this.agentsOnHost(browserHostId));
     return () => this.unregisterHost(browserHostId, registeredAt);
   }
 
@@ -102,6 +291,8 @@ export class BrowserToolsBroker {
       return;
     }
     this.clients.delete(browserHostId);
+    for (const listener of this.hostGoneListeners) listener(browserHostId);
+    this.emitAgentTabsChanged(this.agentsOnHost(browserHostId));
 
     for (const [requestId, pending] of this.pending) {
       if (pending.host !== current) continue;
@@ -219,6 +410,7 @@ export class BrowserToolsBroker {
     clearTimeout(pending.timeout);
     if (pending.rememberAffinity && parsed.data.payload.ok) {
       this.rememberBrowserHostForPayload(pending.host.target.browserHostId, parsed.data.payload);
+      this.trackAgentTabs(pending, parsed.data.payload);
     }
     pending.resolve(attachBrowserHost(parsed.data.payload, pending.host.target));
     return true;
@@ -391,6 +583,37 @@ export class BrowserToolsBroker {
     });
   }
 
+  private trackAgentTabs(
+    pending: PendingBrowserToolsRequest,
+    payload: Extract<BrowserAutomationExecuteResponse["payload"], { ok: true }>,
+  ): void {
+    const result = payload.result;
+    if (result.command === "new_tab" && pending.agentId) {
+      this.recordAgentTab({
+        browserId: result.browserId,
+        agentId: pending.agentId,
+        workspaceId: result.workspaceId,
+        url: result.url,
+        title: "",
+        browserHostId: pending.host.target.browserHostId,
+        device: pending.host.target.label,
+        openedAt: this.now(),
+      });
+      return;
+    }
+    if (result.command === "close_tab") {
+      this.forgetAgentTab(result.browserId);
+      return;
+    }
+    if (result.command === "navigate") {
+      const record = this.agentTabs.get(result.browserId);
+      if (record && record.url !== result.url) {
+        record.url = result.url;
+        this.emitAgentTabsChanged([record.agentId]);
+      }
+    }
+  }
+
   private rememberBrowserHostForPayload(
     browserHostId: string,
     payload: Extract<BrowserAutomationExecuteResponse["payload"], { ok: true }>,
@@ -439,6 +662,8 @@ export class BrowserToolsBroker {
       this.pending.set(request.requestId, {
         host,
         rememberAffinity: params.rememberAffinity ?? true,
+        ...(request.agentId ? { agentId: request.agentId } : {}),
+        ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
         timeout,
         resolve,
       });

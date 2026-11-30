@@ -114,6 +114,14 @@ const manifests = {
     compactSheet: null,
     resourceKey: () => "ledger",
   },
+  progress: {
+    kind: "progress",
+    supportedHosts: ["explorer"],
+    showCloseButton: true,
+    singleton: true,
+    compactSheet: null,
+    resourceKey: () => "progress",
+  },
   files: {
     kind: "files",
     supportedHosts: ["explorer"],

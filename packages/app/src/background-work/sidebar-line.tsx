@@ -96,10 +96,13 @@ export const BackgroundWorkLine = memo(function BackgroundWorkLine({
       </View>
     );
   }
+  // A press zone, not a control of its own: every host row is a <button> on web, and a button may
+  // not hold another one (React warns, assistive tech flattens it anyway). No role, no tab stop;
+  // the agent's "N background tasks" rail pill is the keyboard way to the same track.
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t("message.backgroundWork.openTrack", { label })}
+      accessible={false}
+      tabIndex={-1}
       onPress={open}
       style={styles.line}
       testID={testID ?? `background-work-line-${agentId}`}

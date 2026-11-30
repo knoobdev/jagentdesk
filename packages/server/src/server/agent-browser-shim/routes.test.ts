@@ -46,6 +46,7 @@ describe("agent browser open and file routes", () => {
   let base: string;
   const executed: BrowserToolsExecuteInput[] = [];
   let replies: BrowserToolsResponsePayload[] = [];
+  const shares = new AgentFileShares();
 
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "agent-browser-routes-")));
@@ -55,7 +56,6 @@ describe("agent browser open and file routes", () => {
     writeFileSync(path.join(root, "secret.txt"), "outside");
     writeFileSync(path.join(root, "site", "data.xlsx"), "x");
     const app = express();
-    const shares = new AgentFileShares();
     app.post(
       AGENT_BROWSER_OPEN_ROUTE,
       express.json(),
@@ -168,6 +168,19 @@ describe("agent browser open and file routes", () => {
     expect(outside.status).toBe(404);
     const unknownToken = await fetch(url.replace(/\/[0-9a-f]{32}\//, `/${"0".repeat(32)}/`));
     expect(unknownToken.status).toBe(404);
+  });
+
+  it("maps a shared tab URL or file URL back to its file, nothing else (spec 04 §27f)", async () => {
+    const response = await post({
+      agentId: AGENT_ID,
+      target: { path: path.join(root, "site", "report.html") },
+    });
+    const { url } = (await response.json()) as { url: string };
+    const realReport = realpathSync(path.join(root, "site", "report.html"));
+    expect(await shares.resolveUrl(url)).toBe(realReport);
+    expect(await shares.resolveUrl(`file://${realReport}`)).toBe(realReport);
+    expect(await shares.resolveUrl("http://localhost:5173/")).toBeNull();
+    expect(await shares.resolveUrl(url.replace("127.0.0.1", "example.org"))).toBeNull();
   });
 
   it("does not open local files that are not web pages", async () => {

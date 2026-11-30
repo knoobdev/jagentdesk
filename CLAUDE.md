@@ -31,6 +31,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/agent-lifecycle.md](docs/agent-lifecycle.md)                     | Agent states, parent/child relationships, archive semantics, tabs vs archive, subagents track                                          |
 | [docs/orchestration.md](docs/orchestration.md)                         | ORC (Supervisor → Lead → Peer) — `/orc` entry point, roles, limits, settings                                                           |
 | [docs/cross-provider-continuity.md](docs/cross-provider-continuity.md) | Session ledger, provider switch handoff and resume, usage-limit failover, child agents on other providers                              |
+| [docs/agent-progress.md](docs/agent-progress.md)                       | Progress board — `report_progress`, inferred coders and waits, detached processes, 15 s sampling while viewed, the update reminder     |
 | [docs/durable-context.md](docs/durable-context.md)                     | Compaction signals, re-grounding block, recitation, 80 % ledger nudge, Claude compact hooks, Rollover, Capture lessons                 |
 | [docs/bots.md](docs/bots.md)                                           | Bots like Orca's: SQLite homes/items, work flow, permissions, triggers, GitHub/GitLab/Telegram/Slack connectors, sharing, RPCs         |
 | [docs/coding-standards.md](docs/coding-standards.md)                   | Type hygiene, error handling, state design, React patterns, file organization                                                          |
@@ -51,7 +52,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/custom-providers.md](docs/custom-providers.md)                   | Custom provider config: Z.AI, Alibaba/Qwen, ACP agents, profiles, custom binaries                                                      |
 | [docs/forge-providers.md](docs/forge-providers.md)                     | Adding a git forge: registry/manifest, drop-in checklist, self-host/GHES, the two facts tiers                                          |
 | [docs/plugins.md](docs/plugins.md)                                     | Local plugin manifest, directory source config, RPCs, native surfaces, and attachment sources                                          |
-| [docs/builtin-plugins.md](docs/builtin-plugins.md)                     | Built-in plugins: the 20 features in `plugins/<id>/`, switches and defaults, host APIs, generated files, boundary lint, contract check |
+| [docs/builtin-plugins.md](docs/builtin-plugins.md)                     | Built-in plugins: the 21 features in `plugins/<id>/`, switches and defaults, host APIs, generated files, boundary lint, contract check |
 | [docs/skills.md](docs/skills.md)                                       | Native skills hub — sources, install scopes, composer use, training                                                                    |
 | [docs/memory.md](docs/memory.md)                                       | Memory built-in — project/global SQLite FTS5 store, auto-inject threshold and caps, tools, "Used N memories"                           |
 | [docs/kubernetes.md](docs/kubernetes.md)                               | Clusters built-in — resource browser, actions, Helm, per-cluster agent chat                                                            |
@@ -59,6 +60,10 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/databases.md](docs/databases.md)                                 | Databases built-in — engines, schema browser, data grid, SQL console, agent chat, secret storage                                       |
 | [docs/ssh.md](docs/ssh.md)                                             | SSH servers built-in — daemon-owned sessions, keychain, forwarding, snippets, agent tools, RPCs                                        |
 | [docs/remote-tasks.md](docs/remote-tasks.md)                           | Remote tasks built-in — `remote_run` jobs on another machine, sources, tools                                                           |
+| [docs/remote-devices.md](docs/remote-devices.md)                       | Remote devices built-in — device registry, lease, consent, `device_*` tools, file transfer, RPCs for the app                           |
+| [docs/remote-devices-protocol.md](docs/remote-devices-protocol.md)     | Device agent wire protocol — relay role `device`, pairing, admission, sessions, commands, files, live view                             |
+| [docs/device-agent.md](docs/device-agent.md)                           | Desktop device agent (Go) — layout, loopback-only owner API, session resume, platform gotchas, Xvfb test, signing and updates          |
+| [docs/device-agent-android.md](docs/device-agent-android.md)           | Android device agent APK — sideload-only (Play policy), accessibility/MediaProjection mapping, consent + Stop, emulator tests, signing |
 | [docs/host-tools.md](docs/host-tools.md)                               | Per-host capabilities and the host tool installer                                                                                      |
 | [docs/agentic-browser.md](docs/agentic-browser.md)                     | Agentic browser built-in — identity profiles, dialogs, broker vs plugin code, tabs of remote hosts                                     |
 | [docs/simulators.md](docs/simulators.md)                               | Devices & simulators built-in — iOS simulator fleet, Android, physical devices, input backends (idb/Maestro), frame sizing             |
@@ -83,7 +88,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md)         | Isolated in-process daemon test harness                                                                                                |
 | [docs/browser-capture-harness.md](docs/browser-capture-harness.md)     | Real-Electron browser screenshot harness and compositor-surface gotcha                                                                 |
 | [docs/android.md](docs/android.md)                                     | App variants, local/cloud builds, EAS workflows, version codes, F-Droid source builds and store metadata                               |
-| [docs/releases/v0.12.5.md](docs/releases/v0.12.5.md)                   | Release notes for v0.12.5; older versions sit next to it in `docs/releases/`                                                           |
+| [docs/releases/v0.12.6.md](docs/releases/v0.12.6.md)                   | Release notes for v0.12.6; older versions sit next to it in `docs/releases/`                                                           |
 | [SECURITY.md](SECURITY.md)                                             | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                                          |
 | [public-docs/security.md](public-docs/security.md)                     | Public security guide — architecture, connection methods, relay encryption, best practices                                             |
 

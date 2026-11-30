@@ -19,6 +19,7 @@ import {
   type RemoteExecJobUpdated,
   type RemoteJob,
 } from "@jagentdesk/protocol/remote-exec/rpc-schemas";
+import type { DeviceExecPort } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { REMOTE_OUTPUT_READ_MAX_BYTES, RemoteExecError, type RemoteExecService } from "./types.js";
 
 // The protocol exports response schemas, not response type aliases (C0's rpc-schemas.ts).
@@ -63,13 +64,13 @@ export function remoteExecJobUpdated(job: RemoteJob): RemoteExecJobUpdated {
  * mapped error string. `service` is null while the remote-exec engine is unavailable; requests
  * then get the UNAVAILABLE error instead of timing out silently.
  */
-async function answer(
+async function answer<S>(
   emit: Emit,
   type: RemoteExecOutboundMessage["type"],
   requestId: string,
-  service: RemoteExecService | null,
+  service: S | null,
   neutralPayload: () => Record<string, unknown>,
-  run: (service: RemoteExecService) => Promise<Record<string, unknown>>,
+  run: (service: S) => Promise<Record<string, unknown>>,
 ): Promise<void> {
   if (!service) {
     emit({
@@ -92,6 +93,36 @@ async function answer(
   }
 }
 
+/** What the job card RPCs read: SSH jobs of the engine and jobs on paired devices (spec 45.3). */
+type JobSource = Pick<RemoteExecService, "listJobs" | "getJob" | "readOutput" | "stopJob">;
+
+function jobSource(
+  service: RemoteExecService | null,
+  devices: DeviceExecPort | null,
+): JobSource | null {
+  if (!devices) return service;
+  const owned = (jobId: string) => devices.owns(jobId);
+  const unavailable = (): never => {
+    throw new Error("remote-exec is unavailable");
+  };
+  return {
+    listJobs: (filter) =>
+      [
+        ...(service?.listJobs(filter) ?? []),
+        ...devices.jobs(filter.workspacePath, filter.limit ?? 200),
+      ]
+        .sort((a, b) => b.createdAtMs - a.createdAtMs)
+        .slice(0, filter.limit),
+    getJob: (jobId) => (owned(jobId) ? devices.get(jobId) : (service?.getJob(jobId) ?? null)),
+    readOutput: (jobId, offset, limit) =>
+      owned(jobId)
+        ? devices.output(jobId, offset, limit)
+        : (service ?? unavailable()).readOutput(jobId, offset, limit),
+    stopJob: (jobId) =>
+      owned(jobId) ? devices.stop(jobId) : (service ?? unavailable()).stopJob(jobId),
+  };
+}
+
 /**
  * Handles one inbound session message. Returns false when the message is not a
  * `remote_exec.*` request (the session then tries its other dispatchers). A `remote_exec.*`
@@ -101,8 +132,10 @@ export async function handleRemoteExecMessage(
   service: RemoteExecService | null,
   message: InboundMessage,
   emit: Emit,
+  devices: DeviceExecPort | null = null,
 ): Promise<boolean> {
   if (!message.type.startsWith("remote_exec.")) return false;
+  const jobSourceOrNull = jobSource(service, devices);
   switch (message.type) {
     case "remote_exec.list_targets.request": {
       const request = RemoteExecListTargetsRequestSchema.parse(message);
@@ -134,7 +167,7 @@ export async function handleRemoteExecMessage(
         emit,
         "remote_exec.list_jobs.response",
         request.requestId,
-        service,
+        jobSourceOrNull,
         () => ({ jobs: [] }),
         (remote) => {
           const jobs = remote.listJobs({
@@ -154,7 +187,7 @@ export async function handleRemoteExecMessage(
         emit,
         "remote_exec.get_job.response",
         request.requestId,
-        service,
+        jobSourceOrNull,
         () => ({ job: null }),
         (remote) => Promise.resolve({ job: remote.getJob(request.jobId) }),
       );
@@ -166,7 +199,7 @@ export async function handleRemoteExecMessage(
         emit,
         "remote_exec.read_job_output.response",
         request.requestId,
-        service,
+        jobSourceOrNull,
         () => ({
           chunk: "",
           offset: request.offset,
@@ -191,7 +224,7 @@ export async function handleRemoteExecMessage(
         emit,
         "remote_exec.stop_job.response",
         request.requestId,
-        service,
+        jobSourceOrNull,
         () => ({ job: null }),
         (remote) => remote.stopJob(request.jobId).then((job) => ({ job })),
       );

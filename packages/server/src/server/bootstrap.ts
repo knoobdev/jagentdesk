@@ -68,6 +68,7 @@ import {
   AgentFileShares,
   createAgentBrowserOpenRouteHandler,
   createAgentFilesRouteHandler,
+  localFileUrl,
 } from "./agent-browser-shim/routes.js";
 import { createServer as createHTTPServer, type IncomingMessage, type ServerResponse } from "http";
 import { constants, existsSync, unlinkSync } from "fs";
@@ -206,7 +207,8 @@ import { AgentManager } from "./agent/agent-manager.js";
 import { AgentTimelineSnapshots } from "./agent/agent-timeline-snapshots.js";
 import { AgentStorage } from "./agent/agent-storage.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
-import { createAgentMcpServer } from "./agent/mcp-server.js";
+import { AgentToolCatalogCache } from "./agent/agent-tool-catalog-cache.js";
+import { createAgentMcpServerForCatalog } from "./agent/mcp-server.js";
 import { createAgentMcpProtocolNormalizer } from "./agent/mcp-protocol.js";
 import {
   createJAgentDeskToolCatalog,
@@ -267,6 +269,7 @@ import { loadOrCreateDaemonKeyPair } from "./daemon-keypair.js";
 import { createTsnetListener, type TsnetListener } from "./tsnet-listener.js";
 import { createRelayRuntime, type RelayRuntime } from "./relay-runtime.js";
 import { admitSecuredRelaySocket } from "./websocket/secure-relay-ingress.js";
+import { createDeviceIngress, isDeviceConnectionId } from "./remote-devices/device-ingress.js";
 import { createPairedDeviceStore, type PairedDeviceStore } from "./pairing/paired-devices.js";
 import {
   createNonceChallengeManager,
@@ -333,6 +336,8 @@ import { DaemonExecutions } from "./hub/daemon-executions.js";
 import { hubScopesForPermissions } from "./authorization/index.js";
 
 const MAX_MCP_DEBUG_BATCH_ITEMS = 10;
+/** How long an agent's MCP tool list may lag state outside its catalog fingerprint. */
+const AGENT_TOOL_CATALOG_TTL_MS = 15_000;
 const REDACTED_LOG_VALUE = "[redacted]";
 const DOWNLOAD_OPEN_FLAGS =
   process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
@@ -1002,6 +1007,16 @@ export async function createJAgentDeskDaemon(
     }),
   );
   app.use(AGENT_FILES_ROUTE, createAgentFilesRouteHandler(agentFileShares));
+  // Spec 04 §27f: phones open a tab showing a local file in their own file viewer, and
+  // browser_new_tab takes file:// URLs through the same share.
+  browserToolsBroker.setLocalFiles({
+    resolveUrl: (url) => agentFileShares.resolveUrl(url),
+    shareFile: (filePath) =>
+      localFileUrl(
+        { shares: agentFileShares, baseUrl: () => createLoopbackBaseUrl(boundListenTarget) },
+        filePath,
+      ),
+  });
 
   // Serve the bundled browser web UI when enabled. Mounted after service-proxy
   // classification and host/CORS handling, but before daemon bearer auth, so
@@ -1265,6 +1280,8 @@ export async function createJAgentDeskDaemon(
     launchHints: (ids) => builtinServerRegistry.launchHints(config.jagentdeskHome, ids),
   });
   agentManager.setHostToolSet(builtinHostToolSet.source);
+  // ADR-0073 §7: recount every agent's detached processes for the tracker pill every 60 s.
+  agentManager.startDetachedCounting();
   agentManager.setHideProviderConnectors(
     () => daemonConfigStore.get().jira?.hideProviderConnectors !== false,
   );
@@ -1832,6 +1849,8 @@ export async function createJAgentDeskDaemon(
   // Statically linked features start after the shared libraries they consume and the agent
   // manager exist: they subscribe to agent events and reach clients through the WebSocket server
   // once it is bound.
+  // Device agents (spec 45) arrive as relay data sockets with a `dev_` connection id.
+  const deviceIngress = createDeviceIngress();
   const builtinServices = createBuiltinCoreServices(
     config.jagentdeskHome,
     logger,
@@ -1853,6 +1872,22 @@ export async function createJAgentDeskDaemon(
         for (const session of wsServer?.listTrustedSessions() ?? []) {
           session.emitServerMessage(message);
         }
+      },
+      remoteDevices: {
+        ingress: deviceIngress,
+        offerContext: () => {
+          const relay = relayRuntime?.getConfig() ?? {
+            enabled: config.relayEnabled ?? true,
+            endpoint: config.relayEndpoint ?? DEFAULT_RELAY_ENDPOINT,
+            useTls: config.relayUseTls ?? true,
+          };
+          return {
+            serverId,
+            daemonPublicKeyB64: daemonKeyPair.publicKeyB64,
+            hostName: getHostName(),
+            relay: relay.enabled ? { endpoint: relay.endpoint, useTls: relay.useTls } : null,
+          };
+        },
       },
     },
     {
@@ -2217,11 +2252,45 @@ export async function createJAgentDeskDaemon(
     // 2025-era clients through its stateless legacy fallback. No per-session
     // state is retained between requests, matching the previous
     // `sessionIdGenerator: undefined` transport.
+    // The stateless route builds an MCP server per request, but the agent's catalog is reused
+    // until something that shapes it changes (agent-tool-catalog-cache.ts).
+    const agentToolCatalogs = new AgentToolCatalogCache<ReturnType<typeof createAgentToolCatalog>>({
+      ttlMs: AGENT_TOOL_CATALOG_TTL_MS,
+      maxEntries: 256,
+    });
+    daemonConfigStore.onChange(() => agentToolCatalogs.invalidateAll());
+    const agentToolCatalogParts = (callerAgentId: string | undefined): unknown[] => {
+      if (!callerAgentId) return [pluginRuntime.builtin.forAgent(undefined)];
+      const agent = agentManager.getAgent(callerAgentId);
+      return [
+        pluginRuntime.builtin.forAgent(callerAgentId),
+        JSON.stringify(agentManager.getJAgentDeskToolPolicy(callerAgentId) ?? null),
+        JSON.stringify(agent?.labels ?? null),
+        agentManager
+          .getPluginTools(callerAgentId)
+          .map((tool) => `${tool.pluginId}/${tool.pluginInstanceId}/${tool.name}`)
+          .join(","),
+      ];
+    };
     const createAgentMcpSession = async (callerAgentId?: string) => {
-      if (callerAgentId) await agentManager.refreshPluginTools(callerAgentId);
-      const agentMcpServer = await createAgentMcpServer(
-        createAgentToolHostDependencies({ callerAgentId }),
+      if (callerAgentId) {
+        const { stale } = await agentManager.refreshPluginTools(callerAgentId);
+        if (stale) agentToolCatalogs.invalidate(callerAgentId);
+      }
+      const catalog = agentToolCatalogs.get(
+        callerAgentId ?? null,
+        agentToolCatalogParts(callerAgentId),
+        () => {
+          const started = performance.now();
+          const built = createAgentToolCatalog({ callerAgentId });
+          logger.debug(
+            { callerAgentId, tools: built.tools.size, ms: Math.round(performance.now() - started) },
+            "agent_tool_catalog_built",
+          );
+          return built;
+        },
       );
+      const agentMcpServer = createAgentMcpServerForCatalog(catalog);
 
       const handler = createMcpHandler(() => agentMcpServer, {
         legacy: "stateless",
@@ -2600,22 +2669,37 @@ export async function createJAgentDeskDaemon(
               serverId,
               getRelayOwnership: () => daemonKeyPair.ensureRelayIdentity(),
               attachSocket: (ws, metadata) =>
-                admitSecuredRelaySocket(
-                  ws,
-                  {
-                    daemonKeyPair: daemonKeyPair.keyPair,
-                    logger: relaySecurityLogger,
-                    requireProtectedMode: () => false,
-                  },
-                  async (secured) => {
-                    if (!wsServer) throw new Error("WebSocket server is not ready");
-                    await wsServer.attachExternalSocket(secured.socket, {
-                      ...metadata,
-                      transport: "relay",
-                      securityMode: secured.securityMode,
-                    });
-                  },
-                ),
+                isDeviceConnectionId(metadata?.relayConnectionId)
+                  ? // Device agents never get the app session protocol; protected mode only.
+                    admitSecuredRelaySocket(
+                      ws,
+                      {
+                        daemonKeyPair: daemonKeyPair.keyPair,
+                        logger: relaySecurityLogger,
+                        requireProtectedMode: () => true,
+                      },
+                      async (secured) => {
+                        deviceIngress.attach(secured.socket, {
+                          connectionId: metadata!.relayConnectionId!,
+                        });
+                      },
+                    )
+                  : admitSecuredRelaySocket(
+                      ws,
+                      {
+                        daemonKeyPair: daemonKeyPair.keyPair,
+                        logger: relaySecurityLogger,
+                        requireProtectedMode: () => false,
+                      },
+                      async (secured) => {
+                        if (!wsServer) throw new Error("WebSocket server is not ready");
+                        await wsServer.attachExternalSocket(secured.socket, {
+                          ...metadata,
+                          transport: "relay",
+                          securityMode: secured.securityMode,
+                        });
+                      },
+                    ),
             });
             daemonConfigStore.onFieldChange("relay.enabled", (value) => {
               if (config.relayEnabledMutable === false && value !== config.relayEnabled) {

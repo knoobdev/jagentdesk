@@ -1,9 +1,32 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.5`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.6`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.6 — 2026-11-30
+
+Remote devices (AI computer use over the relay: Windows/macOS/Linux/Android device agents, iPhone through a host; shell and
+two-way files; remote_run on devices), agent progress board, detached processes, bot chat trackers, the agent's browser
+tabs on phones, Ledger tab fix, worktrees in non-git folders. Full notes: [docs/releases/v0.12.6.md](docs/releases/v0.12.6.md).
+
+### Changes
+
+- Remote devices built-in (ADR-0072, default on): relay `device` role with setup codes, device agents (Go desktop, Kotlin
+  Android, iOS host via iphone-control), `device_*` agent tools with owner consent, lease, sensitive-action approval, audit;
+  chunked resumable file transfer; `remote_run` on device agents; Devices section (list, grid, Screen, Files, Shell, Activity).
+- Agent progress board (ADR-0073): `report_progress`, inferred ledger/coders/wait loops, no-model reminder, Progress pill.
+- Detached processes found by `JAGENTDESK_AGENT_ID` with a "detached" pill and Stop (ADR-0073 §6–8).
+- Bot chats get the agent chat's tracker rail; OpenCode v2 `subagent` tool recognised (spec 37.4.2).
+- Phones see the agent's desktop browser tabs: Globe pill, file viewer, live view with touch input (ADR-0071).
+- Worktrees lists repositories inside non-git project folders and credits agents that ran `git worktree add`.
+
+### Fixes
+
+- Ledger tab view capped (~64 KB) and fitted in ~1 s; phones refetch at most every 5 s.
+- Model picker list scrolls again; desktop-app uploads no longer hang; no nested buttons in sidebar rows; agent tool
+  catalog cached per agent.
 
 ## v0.12.5 — 2026-11-29
 

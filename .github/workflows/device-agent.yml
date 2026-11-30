@@ -1,0 +1,294 @@
+name: Device agent
+
+# Builds JAgentDesk-Device-Agent-<version>-<os>-<arch>.* for Windows, macOS and
+# Linux and attaches them to the release of the tag. Pull requests touching
+# the agent only build and test.
+#
+# Signing is used only when its secrets exist; otherwise the assets are
+# unsigned and the release notes must say so:
+#   macOS   APPLE_DEVELOPER_ID_P12_BASE64, APPLE_DEVELOPER_ID_P12_PASSWORD, APPLE_ID,
+#           APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID → Developer ID + notarization
+#           (without them: ad-hoc signature; macOS asks the owner to allow the app)
+#   Windows WINDOWS_CERT_PFX_BASE64, WINDOWS_CERT_PASSWORD → Authenticode
+#   Updates DEVICE_AGENT_UPDATE_SIGNING_KEY (secret, base64 Ed25519 seed) and
+#           DEVICE_AGENT_UPDATE_PUBLIC_KEY (variable) → signed checksums; agents built
+#           without the public key never install updates on their own.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  pull_request:
+    paths:
+      - "packages/device-agent/**"
+      - ".github/workflows/device-agent.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to build and attach to (for example v0.13.0)"
+        required: true
+        type: string
+
+concurrency:
+  group: device-agent-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  UPLOAD: ${{ github.event_name != 'pull_request' }}
+  UPDATE_PUBLIC_KEY: ${{ vars.DEVICE_AGENT_UPDATE_PUBLIC_KEY }}
+
+defaults:
+  run:
+    working-directory: packages/device-agent
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/device-agent/go.mod
+          cache-dependency-path: packages/device-agent/go.sum
+      - name: Vet every platform
+        run: |
+          for t in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            GOOS=${t%/*} GOARCH=${t#*/} go vet ./...
+          done
+      - name: Unit and in-process end-to-end tests
+        run: go test -race -count=1 ./...
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    needs: test
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, goarch: amd64, nfpm: amd64 }
+          - { arch: arm64, goarch: arm64, nfpm: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/device-agent/go.mod
+          cache-dependency-path: packages/device-agent/go.sum
+      - name: Version
+        id: v
+        run: echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+        working-directory: .
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v0.0.0-pr' || env.RELEASE_TAG }}
+      - name: Build
+        run: scripts/build.sh linux ${{ matrix.goarch }} ${{ steps.v.outputs.version }} out/jagentdesk-device-agent "$UPDATE_PUBLIC_KEY"
+      - name: Package tarball, deb, rpm
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          NFPM_ARCH: ${{ matrix.nfpm }}
+        run: |
+          set -euo pipefail
+          name="JAgentDesk-Device-Agent-${VERSION}-linux-${{ matrix.arch }}"
+          mkdir -p dist "stage/$name"
+          cp out/jagentdesk-device-agent packaging/linux/jagentdesk-device-agent.service packaging/linux/jagentdesk-device-agent.desktop "stage/$name/"
+          tar -C stage -czf "dist/$name.tar.gz" "$name"
+          go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.0 package -f packaging/linux/nfpm.yaml -p deb -t "dist/$name.deb"
+          go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.0 package -f packaging/linux/nfpm.yaml -p rpm -t "dist/$name.rpm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-agent-linux-${{ matrix.arch }}
+          path: packages/device-agent/dist/*
+
+  macos:
+    name: macOS (${{ matrix.arch }})
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { arch: arm64, goarch: arm64, runner: macos-15 }
+          - { arch: x64, goarch: amd64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/device-agent/go.mod
+          cache-dependency-path: packages/device-agent/go.sum
+      - name: Version
+        id: v
+        working-directory: .
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v0.0.0-pr' || env.RELEASE_TAG }}
+        run: echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Build app bundle
+        run: |
+          set -euo pipefail
+          app="out/JAgentDesk Device Agent.app"
+          mkdir -p "$app/Contents/MacOS"
+          scripts/build.sh darwin ${{ matrix.goarch }} ${{ steps.v.outputs.version }} "$app/Contents/MacOS/jagentdesk-device-agent" "$UPDATE_PUBLIC_KEY"
+          sed "s/__VERSION__/${{ steps.v.outputs.version }}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+      - name: Sign and notarize (Developer ID when configured, ad-hoc otherwise)
+        env:
+          P12: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          app="out/JAgentDesk Device Agent.app"
+          name="JAgentDesk-Device-Agent-${{ steps.v.outputs.version }}-macos-${{ matrix.arch }}"
+          mkdir -p dist
+          if [[ -n "$P12" && -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" ]]; then
+            kc="$RUNNER_TEMP/build.keychain"
+            security create-keychain -p "$RUNNER_TEMP" "$kc"
+            security set-keychain-settings -lut 3600 "$kc"
+            security unlock-keychain -p "$RUNNER_TEMP" "$kc"
+            echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$RUNNER_TEMP" "$kc"
+            security list-keychains -d user -s "$kc"
+            identity=$(security find-identity -v -p codesigning "$kc" | awk -F'"' '/Developer ID Application/ {print $2; exit}')
+            codesign --force --options runtime --timestamp --entitlements packaging/macos/entitlements.plist --sign "$identity" "$app"
+            ditto -c -k --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
+            xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+            xcrun stapler staple "$app"
+            echo "signed=developer-id" >> "$GITHUB_STEP_SUMMARY"
+          else
+            codesign --force --sign - "$app"
+            echo "::warning::No Apple Developer ID secrets: the macOS device agent is ad-hoc signed and not notarized. Say so in the release notes."
+          fi
+          ditto -c -k --keepParent "$app" "dist/$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-agent-macos-${{ matrix.arch }}
+          path: packages/device-agent/dist/*
+
+  windows:
+    name: Windows (${{ matrix.arch }})
+    needs: test
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, goarch: amd64 }
+          - { arch: arm64, goarch: arm64 }
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/device-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/device-agent/go.mod
+          cache-dependency-path: packages/device-agent/go.sum
+      - name: Version
+        id: v
+        working-directory: .
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v0.0.0-pr' || env.RELEASE_TAG }}
+        run: echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: scripts/build.sh windows ${{ matrix.goarch }} ${{ steps.v.outputs.version }} out/jagentdesk-device-agent.exe "$UPDATE_PUBLIC_KEY"
+      - name: Sign executable (when configured)
+        env:
+          PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PFX" ]]; then
+            echo "::warning::No Windows code-signing secrets: the device agent is unsigned; SmartScreen will warn. Say so in the release notes."
+            exit 0
+          fi
+          echo "$PFX" | base64 --decode > "$RUNNER_TEMP/cert.pfx"
+          signtool=$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe | tail -1)
+          "$signtool" sign //f "$RUNNER_TEMP/cert.pfx" //p "$PFX_PASSWORD" //fd sha256 //tr http://timestamp.digicert.com //td sha256 out/jagentdesk-device-agent.exe
+      - name: Zip and installer
+        run: |
+          set -euo pipefail
+          v=${{ steps.v.outputs.version }}
+          name="JAgentDesk-Device-Agent-${v}-windows-${{ matrix.arch }}"
+          mkdir -p dist
+          (cd out && 7z a -tzip "../dist/$name.zip" jagentdesk-device-agent.exe >/dev/null)
+          "/c/Program Files (x86)/Inno Setup 6/iscc.exe" //Q "//DVersion=$v" "//DArch=${{ matrix.arch }}" "//DSource=$(cygpath -w "$PWD/out/jagentdesk-device-agent.exe")" "//DOutDir=$(cygpath -w "$PWD/dist")" packaging/windows/installer.iss
+      - name: Sign installer (when configured)
+        env:
+          PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -z "$PFX" ]] && exit 0
+          echo "$PFX" | base64 --decode > "$RUNNER_TEMP/cert.pfx"
+          signtool=$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe | tail -1)
+          "$signtool" sign //f "$RUNNER_TEMP/cert.pfx" //p "$PFX_PASSWORD" //fd sha256 //tr http://timestamp.digicert.com //td sha256 dist/*-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-agent-windows-${{ matrix.arch }}
+          path: packages/device-agent/dist/*
+
+  publish:
+    name: Attach to release
+    needs: [linux, macos, windows]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/device-agent/go.mod
+          cache-dependency-path: packages/device-agent/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: device-agent-*
+          path: packages/device-agent/release
+          merge-multiple: true
+      - name: Checksums and update signature
+        env:
+          DEVICE_AGENT_UPDATE_SIGNING_KEY: ${{ secrets.DEVICE_AGENT_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          v=${RELEASE_TAG#v}
+          sums="JAgentDesk-Device-Agent-${v}-checksums.txt"
+          (cd release && sha256sum JAgentDesk-Device-Agent-* > "../$sums" && mv "../$sums" .)
+          if [[ -n "$DEVICE_AGENT_UPDATE_SIGNING_KEY" ]]; then
+            pub=$(go run ./cmd/sign-checksums "release/$sums")
+            if [[ -n "$UPDATE_PUBLIC_KEY" && "$pub" != "$UPDATE_PUBLIC_KEY" ]]; then
+              echo "::error::DEVICE_AGENT_UPDATE_SIGNING_KEY does not match DEVICE_AGENT_UPDATE_PUBLIC_KEY"
+              exit 1
+            fi
+          else
+            echo "::warning::No update signing key: agents will report updates but not install them."
+          fi
+          ls -la release
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The main release workflow creates the release; wait for it rather than racing it.
+          for i in $(seq 1 30); do
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            sleep 20
+          done
+          for attempt in 1 2 3 4 5; do
+            if gh release upload "$RELEASE_TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"; then
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          exit 1

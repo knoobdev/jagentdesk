@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -271,6 +271,40 @@ describe("MockLoadTestAgentClient", () => {
     expect(events).toHaveLength(eventCountAfterInterrupt);
   });
 
+  test("runs `run shell:` lines in the agent folder and reports them as shell tool calls", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "jad-mock-shell-"));
+    try {
+      const client = new MockLoadTestAgentClient();
+      const session = await client.createSession({
+        provider: "mock",
+        cwd,
+        model: "ten-second-stream",
+      });
+      const events: AgentStreamEvent[] = [];
+      const unsubscribe = session.subscribe((event) => events.push(event));
+      const result = await session.run("run shell: mkdir made && pwd\nrun shell: exit 3");
+      unsubscribe();
+      const finished = events.flatMap((event) =>
+        event.type === "timeline" &&
+        event.item.type === "tool_call" &&
+        event.item.status !== "running"
+          ? [event.item]
+          : [],
+      );
+      expect(finished).toMatchObject([
+        {
+          status: "completed",
+          detail: { type: "shell", command: "mkdir made && pwd", cwd, exitCode: 0 },
+        },
+        { status: "failed", detail: { type: "shell", command: "exit 3", exitCode: 3 } },
+      ]);
+      expect(existsSync(join(cwd, "made"))).toBe(true);
+      expect(result.finalText).toBe("Ran 2 shell commands.");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test("emits a terminal failure without an assistant provider message", async () => {
     vi.useFakeTimers();
     const client = new MockLoadTestAgentClient();
@@ -344,6 +378,62 @@ describe("MockLoadTestAgentClient", () => {
       turnId: wake && "turnId" in wake ? wake.turnId : undefined,
     });
   });
+
+  test.each(["opencode", "claude"] as const)(
+    "synthetic %s subagents: three run in parallel beside background work, the last one fails",
+    async (shape) => {
+      vi.useFakeTimers();
+      const client = new MockLoadTestAgentClient();
+      const session = await client.createSession({
+        provider: "mock",
+        cwd: process.cwd(),
+        model: "ten-second-stream",
+      });
+      const events: AgentStreamEvent[] = [];
+      const unsubscribe = session.subscribe((event) => events.push(event));
+
+      const { turnId } = await session.startTurn(
+        `Emit synthetic subagents ${shape} finish after 1000ms with background work`,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.at(-1)).toMatchObject({ type: "turn_completed", turnId });
+      const launches = events.flatMap((event) =>
+        event.type === "timeline" && event.item.type === "tool_call" ? [event.item] : [],
+      );
+      expect(launches.map((launch) => launch.name)).toEqual(
+        Array(3).fill(shape === "opencode" ? "subagent" : "Agent"),
+      );
+      expect(launches.every((launch) => launch.detail.type === "sub_agent")).toBe(true);
+      const upserts = () =>
+        events.flatMap((event) =>
+          event.type === "provider_subagent" && event.event.type === "upsert" ? [event.event] : [],
+        );
+      // Each child names the call that launched it, so the parent's row opens it.
+      expect(upserts().map((upsert) => upsert.toolCallId)).toEqual(
+        launches.map((launch) => launch.callId),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "background_work", items: [expect.anything()] }),
+      );
+
+      await vi.advanceTimersByTimeAsync(1000);
+      unsubscribe();
+      expect(
+        upserts()
+          .slice(3)
+          .map((upsert) => upsert.status),
+      ).toEqual(["completed", "completed", "failed"]);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "provider_subagent",
+          event: expect.objectContaining({
+            type: "timeline",
+            item: expect.objectContaining({ type: "error" }),
+          }),
+        }),
+      );
+    },
+  );
 
   test("a background wake chain answers each task in its own turn and ends with no work", async () => {
     vi.useFakeTimers();

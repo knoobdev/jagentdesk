@@ -157,7 +157,10 @@ const OpencodeGrepOutputSchema = z
 function extractOpenCodeTaskSessionId(value: unknown): string | undefined {
   const text = readOutputText(value);
   if (text) {
-    const match = text.match(/\btask_id:\s*(ses_[A-Za-z0-9]+)/i);
+    // v1 `task` prints `task_id: ses_…`; v2 `subagent` prints `(sessionID: ses_…)`.
+    const match =
+      text.match(/\btask_id:\s*(ses_[A-Za-z0-9]+)/i) ??
+      text.match(/\bsessionID:\s*([A-Za-z0-9_-]+)/);
     if (match?.[1]) {
       return match[1];
     }
@@ -178,6 +181,12 @@ function extractOpenCodeTaskSessionId(value: unknown): string | undefined {
   );
 }
 
+/** v1 names the launch tool `task`; v2 renamed it `subagent`. */
+export function isOpenCodeSubagentToolName(toolName: string): boolean {
+  const name = toolName.trim().toLowerCase();
+  return name === "task" || name === "subagent";
+}
+
 function deriveOpencodeTaskDetail(
   input: unknown,
   output: unknown,
@@ -187,14 +196,20 @@ function deriveOpencodeTaskDetail(
     return null;
   }
 
-  const subAgentType = normalizeSubAgentText(input.subagent_type ?? input.subAgentType);
+  // OpenCode v2's `subagent` takes `agent` for the type and `sessionID` to continue a child.
+  const subAgentType = normalizeSubAgentText(
+    input.subagent_type ?? input.subAgentType ?? input.agent,
+  );
   const description = normalizeSubAgentText(input.description);
   if (!subAgentType && !description) {
     return null;
   }
 
   const childSessionId =
-    normalizeSubAgentText(metadata?.sessionId) ?? extractOpenCodeTaskSessionId(output);
+    normalizeSubAgentText(input.sessionID) ??
+    normalizeSubAgentText(metadata?.sessionId) ??
+    normalizeSubAgentText(metadata?.sessionID) ??
+    extractOpenCodeTaskSessionId(output);
   return {
     type: "sub_agent",
     ...(subAgentType ? { subAgentType } : {}),
@@ -360,7 +375,7 @@ export function deriveOpencodeToolDetail(
   output: unknown,
   metadata?: Record<string, unknown>,
 ): ToolCallDetail {
-  if (toolName.trim().toLowerCase() === "task") {
+  if (isOpenCodeSubagentToolName(toolName)) {
     const taskDetail = deriveOpencodeTaskDetail(input, output, metadata);
     if (taskDetail) {
       return taskDetail;

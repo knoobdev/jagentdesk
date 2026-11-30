@@ -1,12 +1,13 @@
 # JAgentDesk docs
 
 Docs for people working on JAgentDesk. User-facing guides live in [`public-docs/`](../public-docs/index.md);
-release notes live in [`releases/`](releases/v0.12.5.md).
+release notes live in [`releases/`](releases/v0.12.6.md).
 
 ## Product
 
-- [product.md](product.md) — what JAgentDesk is, who it is for, what ships in v0.12.5.
+- [product.md](product.md) — what JAgentDesk is, who it is for, what ships in v0.12.6.
 - [glossary.md](glossary.md) — the terms to use; the UI label wins.
+- [releases/v0.12.6.md](releases/v0.12.6.md) — release notes for v0.12.6.
 - [releases/v0.12.5.md](releases/v0.12.5.md) — release notes for v0.12.5.
 - [releases/v0.12.4.md](releases/v0.12.4.md) — release notes for v0.12.4.
 - [releases/v0.12.3.md](releases/v0.12.3.md) — release notes for v0.12.3.
@@ -25,6 +26,7 @@ release notes live in [`releases/`](releases/v0.12.5.md).
 - [agent-lifecycle.md](agent-lifecycle.md) — agent states, parents and children, archive, idle release, background work and its detail and live output.
 - [orchestration.md](orchestration.md) — Supervisor → Lead → Peer (ORC).
 - [cross-provider-continuity.md](cross-provider-continuity.md) — session ledger, provider switches, usage-limit failover, children on other providers.
+- [agent-progress.md](agent-progress.md) — progress board: `report_progress`, inferred coders and waits, detached processes, sampling cadence, the update reminder.
 - [durable-context.md](durable-context.md) — compaction signals, re-grounding after compaction, recitation, ledger nudge, rollover, capture lessons.
 - [bots.md](bots.md) — Bots laid out like Orca's (sidebar section, bot page with Home Chat and its Home · Connectors · Chats · Files panel): storage, work flow, permissions, triggers, GitHub/GitLab/Telegram/Slack connectors, sharing by link.
 - [timeline-sync.md](timeline-sync.md) — how chat reaches clients and the replica cache.
@@ -61,6 +63,10 @@ release notes live in [`releases/`](releases/v0.12.5.md).
 - [databases.md](databases.md) — the Databases built-in.
 - [ssh.md](ssh.md) — the SSH servers built-in.
 - [remote-tasks.md](remote-tasks.md) — the Remote tasks built-in.
+- [remote-devices.md](remote-devices.md) — the Remote devices built-in: devices, lease, consent, `device_*` tools, RPCs.
+- [remote-devices-protocol.md](remote-devices-protocol.md) — wire protocol between a device agent and the daemon.
+- [device-agent.md](device-agent.md) — the desktop device agent in Go: layout, platform gotchas, Xvfb test, signing and updates.
+- [device-agent-android.md](device-agent-android.md) — the Android device agent APK: why not on Play, command mapping, owner side, tests, releases.
 - [simulators.md](simulators.md) — the Devices & simulators built-in.
 - [host-tools.md](host-tools.md) — host capabilities and the tool installer.
 - [agentic-browser.md](agentic-browser.md) — the Agentic browser built-in.

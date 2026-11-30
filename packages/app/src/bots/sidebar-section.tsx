@@ -524,6 +524,41 @@ function rowStyle(selected: boolean, chat = false) {
   ];
 }
 
+/**
+ * A row's fold chevron, laid over the row next to an equal spacer inside it. On web a row is a
+ * <button>, and a <button> inside a <button> is invalid DOM (React warns on every screen).
+ */
+function FoldToggle({
+  open,
+  label,
+  onPress,
+  side,
+  testID,
+}: {
+  open: boolean;
+  label: string;
+  onPress: () => void;
+  side: "start" | "end";
+  testID?: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={side === "start" ? styles.foldStart : styles.foldEnd}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      aria-expanded={open}
+      testID={testID}
+    >
+      {open ? (
+        <ThemedChevronDown size={14} uniProps={muted} />
+      ) : (
+        <ThemedChevronRight size={14} uniProps={muted} />
+      )}
+    </Pressable>
+  );
+}
+
 function BotSidebarEntry({
   serverId,
   bot,
@@ -594,91 +629,91 @@ function BotSidebarEntry({
   const compact = useIsCompactFormFactor();
   return (
     <View>
-      <ContextMenu>
-        <ContextMenuTrigger
-          enabledOnMobile
-          accessibilityRole="button"
-          accessibilityLabel={bot.name}
-          accessibilityState={selectedState}
-          onPress={open}
-          style={rowStyle(active)}
-          testID={`sidebar-bot-${bot.slug}`}
-        >
-          <Pressable
-            onPress={toggleFold}
-            style={styles.fold}
+      <View style={styles.rowWithFold}>
+        <ContextMenu>
+          <ContextMenuTrigger
+            enabledOnMobile
             accessibilityRole="button"
-            accessibilityLabel={foldLabel}
-            aria-expanded={unfolded}
-            testID={`sidebar-bot-fold-${bot.slug}`}
+            accessibilityLabel={bot.name}
+            accessibilityState={selectedState}
+            onPress={open}
+            style={rowStyle(active)}
+            testID={`sidebar-bot-${bot.slug}`}
           >
-            {unfolded ? (
-              <ThemedChevronDown size={14} uniProps={muted} />
-            ) : (
-              <ThemedChevronRight size={14} uniProps={muted} />
-            )}
-          </Pressable>
-          <View style={styles.avatarSlot}>
-            <BotAvatar
-              bot={bot}
-              serverId={serverId}
-              size={16}
-              radius={4}
-              style={bot.paused ? styles.dimmed : undefined}
-            />
-            <StatusDot mark={live.mark} />
-          </View>
-          <View style={styles.rowText}>
-            {renaming ? (
-              <TextInput
-                value={draftName}
-                onChangeText={setDraftName}
-                onSubmitEditing={commitRename}
-                onBlur={commitRename}
-                autoFocus
-                maxLength={64}
-                style={styles.renameInput}
-                accessibilityLabel={t("bots.row.rename")}
-                testID={`sidebar-bot-rename-${bot.slug}`}
+            <View style={styles.fold} />
+            <View style={styles.avatarSlot}>
+              <BotAvatar
+                bot={bot}
+                serverId={serverId}
+                size={16}
+                radius={4}
+                style={bot.paused ? styles.dimmed : undefined}
               />
-            ) : (
-              <Text style={styles.botName} numberOfLines={1}>
-                {bot.name}
+              <StatusDot mark={live.mark} />
+            </View>
+            <View style={styles.rowText}>
+              {renaming ? (
+                <TextInput
+                  value={draftName}
+                  onChangeText={setDraftName}
+                  onSubmitEditing={commitRename}
+                  onBlur={commitRename}
+                  autoFocus
+                  maxLength={64}
+                  style={styles.renameInput}
+                  accessibilityLabel={t("bots.row.rename")}
+                  testID={`sidebar-bot-rename-${bot.slug}`}
+                />
+              ) : (
+                <Text style={styles.botName} numberOfLines={1}>
+                  {bot.name}
+                </Text>
+              )}
+              <Text
+                style={styles.botLine}
+                numberOfLines={1}
+                testID={`sidebar-bot-line-${bot.slug}`}
+              >
+                {line}
               </Text>
-            )}
-            <Text style={styles.botLine} numberOfLines={1} testID={`sidebar-bot-line-${bot.slug}`}>
-              {line}
-            </Text>
-          </View>
-        </ContextMenuTrigger>
-        <ContextMenuContent
-          align="start"
-          width={220}
-          mobileMode={compact ? "sheet" : "dropdown"}
-          testID={`sidebar-bot-menu-${bot.slug}`}
-        >
-          <ContextMenuItem leading={SETTINGS_ICON} onSelect={openSettings}>
-            {t("bots.row.settings")}
-          </ContextMenuItem>
-          <ContextMenuItem leading={PENCIL_ICON} onSelect={startRename}>
-            {t("bots.row.rename")}
-          </ContextMenuItem>
-          <ContextMenuItem
-            leading={bot.paused ? PLAY_ICON : PAUSE_ICON}
-            onSelect={togglePause}
-            testID={`sidebar-bot-pause-${bot.slug}`}
+            </View>
+          </ContextMenuTrigger>
+          <ContextMenuContent
+            align="start"
+            width={220}
+            mobileMode={compact ? "sheet" : "dropdown"}
+            testID={`sidebar-bot-menu-${bot.slug}`}
           >
-            {bot.paused ? t("bots.row.resume") : t("bots.row.pause")}
-          </ContextMenuItem>
-          <ContextMenuItem leading={COPY_ICON} disabled={!bot.home} onSelect={copyPath}>
-            {t("bots.row.copyPath")}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem leading={TRASH_ICON} destructive onSelect={deleteBot}>
-            {t("bots.row.delete")}
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+            <ContextMenuItem leading={SETTINGS_ICON} onSelect={openSettings}>
+              {t("bots.row.settings")}
+            </ContextMenuItem>
+            <ContextMenuItem leading={PENCIL_ICON} onSelect={startRename}>
+              {t("bots.row.rename")}
+            </ContextMenuItem>
+            <ContextMenuItem
+              leading={bot.paused ? PLAY_ICON : PAUSE_ICON}
+              onSelect={togglePause}
+              testID={`sidebar-bot-pause-${bot.slug}`}
+            >
+              {bot.paused ? t("bots.row.resume") : t("bots.row.pause")}
+            </ContextMenuItem>
+            <ContextMenuItem leading={COPY_ICON} disabled={!bot.home} onSelect={copyPath}>
+              {t("bots.row.copyPath")}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem leading={TRASH_ICON} destructive onSelect={deleteBot}>
+              {t("bots.row.delete")}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+        <FoldToggle
+          open={unfolded}
+          label={foldLabel}
+          onPress={toggleFold}
+          side="start"
+          testID={`sidebar-bot-fold-${bot.slug}`}
+        />
+      </View>
       {unfolded ? <BotSidebarChats serverId={serverId} bot={bot} onNavigate={onNavigate} /> : null}
     </View>
   );
@@ -872,42 +907,39 @@ function BotSidebarChat({
   const summary = !open ? foldSummary(t, chat) : "";
   return (
     <View>
-      <Pressable
-        style={CHAT_ROW_STYLE}
-        onPress={pressChat}
-        accessibilityRole="button"
-        accessibilityLabel={[title, summary].filter(Boolean).join(" · ")}
-        testID={`sidebar-bot-chat-${chat.kind}`}
-      >
-        <View style={styles.chatDotSlot}>
-          {chat.live === "replying" ? (
-            <View style={[styles.workerDot, styles.badgeRunning]} />
-          ) : null}
-          {chat.live === "needs-you" ? (
-            <View style={[styles.workerDot, styles.badgeNeeds]} />
-          ) : null}
-        </View>
-        <Text style={styles.chatTitle} numberOfLines={1}>
-          {title}
-        </Text>
-        {summary ? <Text style={styles.chatSummary}>{summary}</Text> : null}
+      <View style={styles.rowWithFold}>
+        <Pressable
+          style={CHAT_ROW_STYLE}
+          onPress={pressChat}
+          accessibilityRole="button"
+          accessibilityLabel={[title, summary].filter(Boolean).join(" · ")}
+          testID={`sidebar-bot-chat-${chat.kind}`}
+        >
+          <View style={styles.chatDotSlot}>
+            {chat.live === "replying" ? (
+              <View style={[styles.workerDot, styles.badgeRunning]} />
+            ) : null}
+            {chat.live === "needs-you" ? (
+              <View style={[styles.workerDot, styles.badgeNeeds]} />
+            ) : null}
+          </View>
+          <Text style={styles.chatTitle} numberOfLines={1}>
+            {title}
+          </Text>
+          {summary ? <Text style={styles.chatSummary}>{summary}</Text> : null}
+          {foldable ? <View style={styles.fold} /> : null}
+        </Pressable>
         {foldable ? (
-          <Pressable
-            onPress={toggle}
-            style={styles.fold}
-            accessibilityRole="button"
-            accessibilityLabel={
+          <FoldToggle
+            open={open}
+            label={
               open ? t("bots.chats.fold", { name: title }) : t("bots.chats.unfold", { name: title })
             }
-          >
-            {open ? (
-              <ThemedChevronDown size={14} uniProps={muted} />
-            ) : (
-              <ThemedChevronRight size={14} uniProps={muted} />
-            )}
-          </Pressable>
+            onPress={toggle}
+            side="end"
+          />
         ) : null}
-      </Pressable>
+      </View>
       {open && foldable ? (
         <View style={styles.workers}>
           {shownWorkers.map((worker) => (
@@ -1052,7 +1084,28 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   selected: { backgroundColor: theme.chrome.selectedRow },
   hovered: { backgroundColor: theme.colors.surfaceSidebarHover },
-  fold: { width: 20, height: 28, alignItems: "center", justifyContent: "center" },
+  fold: { width: 20, height: 28 },
+  rowWithFold: { position: "relative" },
+  // Over the spacer `fold` leaves in the row: at the start of a bot row, before a chat row's
+  // 4 px right padding.
+  foldStart: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  foldEnd: {
+    position: "absolute",
+    right: 4,
+    top: 0,
+    bottom: 0,
+    width: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   avatarSlot: { width: 16, height: 16 },
   dimmed: { opacity: 0.6 },
   // 7 × 7 px with a 1 px surfaceSidebar ring, at the mascot's bottom right (spec 37.4.1, colors 09.5).

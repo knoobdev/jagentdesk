@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Logger } from "pino";
 import type {
@@ -32,6 +33,7 @@ import type {
   ToolCallTimelineItem,
 } from "../agent-sdk-types.js";
 import type { AgentBackgroundWorkInput } from "../background-work/index.js";
+import type { ProviderSubagentInputEvent } from "../provider-subagents/store.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
 import { getAgentProviderDefinition } from "@jagentdesk/protocol/provider-manifest";
 
@@ -311,6 +313,82 @@ function parseBackgroundWake(prompt: AgentPromptInput): BackgroundWakeRequest | 
     tasks: Math.min(Math.max(Number(tasks ?? 1), 1), 10),
   };
 }
+
+/**
+ * `run shell: <command>` lines (dev-only mock provider): the turn runs each command with `sh -c`
+ * in the agent's folder and reports it as a finished shell tool call, so features that read an
+ * agent's own shell commands (background work, Worktrees "Created by") can be driven end to end.
+ */
+function parseMockShellCommands(prompt: AgentPromptInput): string[] {
+  const commands: string[] = [];
+  for (const line of promptToText(prompt).split("\n")) {
+    const match = /^\s*run shell:\s*(.+)$/i.exec(line);
+    if (match?.[1]?.trim()) commands.push(match[1].trim());
+  }
+  return commands;
+}
+
+const MOCK_SHELL_TIMEOUT_MS = 60_000;
+
+function runMockShell(
+  command: string,
+  cwd: string,
+  launchEnv: Readonly<Record<string, string>>,
+): Promise<{ output: string; exitCode: number | null }> {
+  return new Promise((resolvePromise) => {
+    execFile(
+      "sh",
+      ["-c", command],
+      // Like a real provider's shell tool, the command inherits the agent's launch env
+      // (JAGENTDESK_AGENT_ID…), so detached processes it starts can be traced back (ADR-0073 §6).
+      {
+        cwd,
+        env: { ...process.env, ...launchEnv },
+        timeout: MOCK_SHELL_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+      },
+      (error, stdout, stderr) => {
+        let exitCode: number | null = 0;
+        if (error) exitCode = typeof error.code === "number" ? error.code : null;
+        resolvePromise({ output: `${stdout}${stderr}`, exitCode });
+      },
+    );
+  });
+}
+/** Whose subagent tool the mock imitates: Claude's `Agent` or OpenCode v2's `subagent`. */
+type SyntheticSubagentShape = "claude" | "opencode";
+
+interface SyntheticSubagentsRequest {
+  shape: SyntheticSubagentShape;
+  /** How long the children run before they report; the last one fails. */
+  finishAfterMs: number;
+  /** Also start one background task beside the children. */
+  background: boolean;
+}
+
+/**
+ * `emit synthetic subagents [opencode|claude] [finish after N ms] [with background work]`: the turn
+ * launches three subagents in parallel and ends; after the delay two finish and one fails.
+ */
+function parseSyntheticSubagents(prompt: AgentPromptInput): SyntheticSubagentsRequest | null {
+  const text = promptToText(prompt);
+  const match = /emit\s+synthetic\s+subagents(?:\s+(opencode|claude))?/i.exec(text);
+  if (!match) return null;
+  const finishAfter = /finish\s+after\s+(\d+)\s*ms/i.exec(text)?.[1];
+  return {
+    shape: match[1]?.toLowerCase() === "opencode" ? "opencode" : "claude",
+    finishAfterMs: Math.min(Number(finishAfter ?? 3_000), 10 * 60 * 1000),
+    background: /with\s+background\s+work/i.test(text),
+  };
+}
+
+const SYNTHETIC_SUBAGENTS = [
+  { key: "recon", description: "Recon the reference app", prompt: "Look at the reference app" },
+  { key: "design", description: "Design the UI", prompt: "Design the catalog and player" },
+  { key: "builder", description: "Build the video platform", prompt: "Build the MVP" },
+] as const;
+
+const SYNTHETIC_SUBAGENT_FAILURE = "401 Invalid credential: the model provider rejected the key";
 
 function parseSteeringReplayShape(prompt: AgentPromptInput): SteeringReplayShape | null {
   const match = /replay a (claude|codex)-shaped foreground shell tool call/i.exec(
@@ -758,6 +836,21 @@ function createToolCall(input: {
   };
 }
 
+function syntheticSubagentDetail(
+  shape: SyntheticSubagentShape,
+  child: { id: string; description: string },
+): ToolCallDetail {
+  return {
+    type: "sub_agent",
+    subAgentType: shape === "opencode" ? "general" : "general-purpose",
+    description: child.description,
+    ...(shape === "opencode" ? { childSessionId: child.id } : {}),
+    // COMPAT(subagent-log): remove after 2027-04-30.
+    log: "",
+    actions: [],
+  };
+}
+
 export class MockLoadTestAgentClient implements AgentClient {
   readonly provider: AgentProvider = MOCK_LOAD_TEST_PROVIDER_ID;
   readonly capabilities = CAPABILITIES;
@@ -767,7 +860,7 @@ export class MockLoadTestAgentClient implements AgentClient {
 
   async createSession(
     config: AgentSessionConfig,
-    _launchContext?: AgentLaunchContext,
+    launchContext?: AgentLaunchContext,
   ): Promise<AgentSession> {
     const sessionId = randomUUID();
     const history: AgentStreamEvent[] = [];
@@ -777,13 +870,14 @@ export class MockLoadTestAgentClient implements AgentClient {
       sessionId,
       history,
       logger: this.logger,
+      launchEnv: launchContext?.env,
     });
   }
 
   async resumeSession(
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
-    _launchContext?: AgentLaunchContext,
+    launchContext?: AgentLaunchContext,
   ): Promise<AgentSession> {
     const metadata = (handle.metadata ?? {}) as Partial<AgentSessionConfig>;
     let history = this.sessionHistories.get(handle.sessionId);
@@ -801,6 +895,7 @@ export class MockLoadTestAgentClient implements AgentClient {
       sessionId: handle.sessionId,
       history,
       logger: this.logger,
+      launchEnv: launchContext?.env,
     });
   }
 
@@ -851,6 +946,10 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly listeners = new Set<(event: AgentStreamEvent) => void>();
   private readonly history: AgentStreamEvent[];
   private readonly logger?: Logger;
+  /** The agent's folder; `run shell:` commands run here. */
+  private readonly cwd: string;
+  /** The agent's launch env; `run shell:` commands inherit it. */
+  private readonly launchEnv: Readonly<Record<string, string>>;
   private activeTurn: ActiveTurn | null = null;
   private pendingPermissions = new Map<string, AgentPermissionRequest>();
   private modeId: string | null;
@@ -868,10 +967,13 @@ export class MockLoadTestAgentSession implements AgentSession {
     sessionId: string;
     history?: AgentStreamEvent[];
     logger?: Logger;
+    launchEnv?: Readonly<Record<string, string>>;
   }) {
     this.id = options.sessionId;
+    this.launchEnv = { ...options.launchEnv };
     this.history = options.history ?? [];
     this.logger = options.logger;
+    this.cwd = options.config.cwd;
     this.modeId = options.config.modeId ?? MOCK_LOAD_TEST_MODE_ID;
     this.modelId = options.config.model ?? MOCK_LOAD_TEST_DEFAULT_MODEL_ID;
     this.assistantResponse =
@@ -971,10 +1073,16 @@ export class MockLoadTestAgentSession implements AgentSession {
     const settledAssistantImageMarkdown = parseSettledAssistantImageMarkdown(prompt);
     const steeringReplayShape = parseSteeringReplayShape(prompt);
     const backgroundWake = parseBackgroundWake(prompt);
+    const shellCommands = parseMockShellCommands(prompt);
+    const syntheticSubagents = parseSyntheticSubagents(prompt);
     const scheduleTurn = () => {
       const failure = requestedTurnFailure(prompt);
       if (failure) {
         this.scheduleFailedTurn(turn, failure);
+      } else if (shellCommands.length > 0) {
+        this.scheduleShellTurn(turn, shellCommands);
+      } else if (syntheticSubagents) {
+        this.scheduleSyntheticSubagentsTurn(turn, syntheticSubagents);
       } else if (backgroundWake) {
         this.scheduleBackgroundWakeTurn(turn, backgroundWake);
       } else if (steeringReplayShape) {
@@ -1290,6 +1398,41 @@ export class MockLoadTestAgentSession implements AgentSession {
     turn.timer.unref?.();
   }
 
+  private scheduleShellTurn(turn: ActiveTurn, commands: string[]): void {
+    turn.timer = setTimeout(async () => {
+      if (this.activeTurn !== turn) return;
+      this.clearTurnTimer(turn);
+      this.emitTurnStarted(turn);
+      for (const [index, command] of commands.entries()) {
+        const callId = `${turn.turnId}:mock-shell-${index + 1}`;
+        const detail: ToolCallDetail = { type: "shell", command, cwd: this.cwd };
+        this.emitTimeline(
+          turn.turnId,
+          createToolCall({ callId, name: "bash", status: "running", detail }),
+        );
+        const result = await runMockShell(command, this.cwd, this.launchEnv);
+        if (this.activeTurn !== turn) return;
+        this.emitTimeline(
+          turn.turnId,
+          createToolCall({
+            callId,
+            name: "bash",
+            status: result.exitCode === 0 ? "completed" : "failed",
+            detail: { ...detail, output: result.output, exitCode: result.exitCode },
+          }),
+        );
+      }
+      const text = `Ran ${commands.length} shell command${commands.length === 1 ? "" : "s"}.`;
+      this.emitTimeline(turn.turnId, {
+        type: "assistant_message",
+        text,
+        messageId: turn.assistantMessageId,
+      });
+      this.finishTurnWithText(turn, text);
+    }, 0);
+    turn.timer.unref?.();
+  }
+
   private scheduleSteeringReplayTurn(turn: ActiveTurn, shape: SteeringReplayShape): void {
     turn.timer = setTimeout(() => {
       if (this.activeTurn !== turn) return;
@@ -1355,6 +1498,118 @@ export class MockLoadTestAgentSession implements AgentSession {
       this.scheduleBackgroundWake(request, items, 1);
     }, 0);
     turn.timer.unref?.();
+  }
+
+  private scheduleSyntheticSubagentsTurn(
+    turn: ActiveTurn,
+    request: SyntheticSubagentsRequest,
+  ): void {
+    turn.timer = setTimeout(() => {
+      if (this.activeTurn !== turn) return;
+      this.clearTurnTimer(turn);
+      this.emitTurnStarted(turn);
+      const children = SYNTHETIC_SUBAGENTS.map((child) => ({
+        description: child.description,
+        prompt: child.prompt,
+        id: `${turn.turnId}:${child.key}`,
+        callId: `${turn.turnId}:call-${child.key}`,
+      }));
+      for (const child of children) {
+        // Claude's Agent call runs until its child ends; OpenCode v2's subagent call returns at once.
+        this.emitTimeline(turn.turnId, {
+          type: "tool_call",
+          callId: child.callId,
+          name: request.shape === "opencode" ? "subagent" : "Agent",
+          status: request.shape === "opencode" ? "completed" : "running",
+          error: null,
+          detail: syntheticSubagentDetail(request.shape, child),
+        });
+        this.emitProviderSubagent({
+          type: "upsert",
+          id: child.id,
+          title: request.shape === "opencode" ? "general" : "general-purpose",
+          description: child.description,
+          status: "running",
+          toolCallId: child.callId,
+        });
+        this.emitProviderSubagent({
+          type: "timeline",
+          id: child.id,
+          item: { type: "user_message", text: child.prompt, messageId: `${child.id}:prompt` },
+        });
+      }
+      if (request.background)
+        this.emit({
+          type: "background_work",
+          provider: this.provider,
+          items: [this.backgroundWakeTask(`${turn.turnId}:background-task`)],
+        });
+      const text = "Started 3 subagents in parallel. I will report back when they finish.";
+      this.emitTimeline(turn.turnId, {
+        type: "assistant_message",
+        text,
+        messageId: turn.assistantMessageId,
+      });
+      this.finishTurnWithText(turn, text);
+      const finish = setTimeout(
+        () => this.finishSyntheticSubagents(request, children),
+        request.finishAfterMs,
+      );
+      finish.unref?.();
+    }, 0);
+    turn.timer.unref?.();
+  }
+
+  private finishSyntheticSubagents(
+    request: SyntheticSubagentsRequest,
+    children: ReadonlyArray<{ id: string; callId: string; description: string; prompt: string }>,
+  ): void {
+    const turnId = randomUUID();
+    children.forEach((child, index) => {
+      const failed = index === children.length - 1;
+      this.emitProviderSubagent({
+        type: "timeline",
+        id: child.id,
+        item: failed
+          ? { type: "error", message: SYNTHETIC_SUBAGENT_FAILURE }
+          : {
+              type: "assistant_message",
+              text: `Done: ${child.description}.`,
+              messageId: `${child.id}:answer`,
+            },
+      });
+      this.emitProviderSubagent({
+        type: "upsert",
+        id: child.id,
+        status: failed ? "failed" : "completed",
+      });
+      if (request.shape !== "claude") return;
+      const detail = syntheticSubagentDetail(request.shape, child);
+      this.emitTimeline(
+        turnId,
+        failed
+          ? {
+              type: "tool_call",
+              callId: child.callId,
+              name: "Agent",
+              status: "failed",
+              error: SYNTHETIC_SUBAGENT_FAILURE,
+              detail,
+            }
+          : {
+              type: "tool_call",
+              callId: child.callId,
+              name: "Agent",
+              status: "completed",
+              error: null,
+              detail,
+            },
+      );
+    });
+  }
+
+  private emitProviderSubagent(event: ProviderSubagentInputEvent): void {
+    this.emit({ type: "provider_subagent", provider: this.provider, event });
   }
 
   private backgroundWakeTask(id: string): AgentBackgroundWorkInput {

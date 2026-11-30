@@ -10,6 +10,7 @@ import type {
   BrowserAutomationExecuteResponse,
   BrowserAutomationExecuteRequest,
   BrowserAutomationNetworkLogEntry,
+  BrowserViewInput,
 } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
 import { waitForActionableTarget, type ActionabilityResult } from "./actionability.js";
 import { BrowserSnapshotEngine } from "./snapshot-engine.js";
@@ -578,6 +579,18 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
     fail(requestId, "browser_unsupported", "browser_resize is handled by the app runtime."),
   close_tab: ({ requestId }) =>
     fail(requestId, "browser_unsupported", "browser_close_tab is handled by the app runtime."),
+  // Spec 04 §27f: the screencast needs the window that streams it, so ipc.ts runs it.
+  view_screencast: ({ requestId }) =>
+    fail(requestId, "browser_unsupported", "The live view is handled by the app window."),
+  view_input: ({ command, requestId, registry }) => {
+    const inputCommand = command as Extract<BrowserAutomationCommand, { command: "view_input" }>;
+    return executeViewInput(
+      requestId,
+      inputCommand.args.browserId,
+      inputCommand.args.input,
+      registry,
+    );
+  },
   dialog: ({ command, requestId, workspaceId, registry }) => {
     const dialogCommand = command as Extract<BrowserAutomationCommand, { command: "dialog" }>;
     return executeDialog(
@@ -1237,6 +1250,67 @@ async function executeType(
       },
     };
   });
+}
+
+/**
+ * Input from a client watching the tab (spec 04 §27f). Points and scroll distances arrive as
+ * fractions of the viewport, so they map onto the page whatever size the viewer shows it at.
+ */
+async function executeViewInput(
+  requestId: string,
+  browserId: string,
+  input: BrowserViewInput,
+  registry: BrowserRegistry,
+): Promise<AutomationCommandPayload> {
+  const target = resolveTabTarget({ requestId, workspaceId: undefined, browserId, registry });
+  if ("ok" in target) return target;
+  const { contents } = target;
+  const done: AutomationCommandPayload = {
+    requestId,
+    ok: true,
+    result: { command: "view_input", browserId },
+  };
+  switch (input.kind) {
+    case "back":
+      if (contents.canGoBack()) contents.goBack();
+      return done;
+    case "reload":
+      contents.reload();
+      return done;
+    case "text":
+      await contents.insertText(input.text);
+      return done;
+    case "key":
+      dispatchTrustedKey((event) => contents.sendInputEvent(event), input.key);
+      return done;
+    case "tap":
+    case "scroll": {
+      if (!contents.sendDebugCommand) {
+        return fail(requestId, "browser_unsupported", "This tab does not take trusted input.");
+      }
+      const viewport = await readViewportSize(contents);
+      const point = { x: input.x * viewport.width, y: input.y * viewport.height };
+      if (input.kind === "tap") {
+        await dispatchTrustedClick(cdpSender(contents), point);
+      } else {
+        await dispatchTrustedScroll(
+          cdpSender(contents),
+          point,
+          input.deltaX * viewport.width,
+          input.deltaY * viewport.height,
+        );
+      }
+      return done;
+    }
+  }
+}
+
+async function readViewportSize(contents: TabContents): Promise<{ width: number; height: number }> {
+  const size = await contents.executeJavaScript("[window.innerWidth, window.innerHeight]");
+  if (Array.isArray(size) && typeof size[0] === "number" && typeof size[1] === "number") {
+    return { width: size[0], height: size[1] };
+  }
+  throw new Error("Could not read the page viewport size.");
 }
 
 async function executeKeypress(

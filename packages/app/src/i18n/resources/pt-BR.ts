@@ -3,10 +3,13 @@ import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
 import { worktreesStrings } from "./worktrees";
+import { progressStrings } from "./progress";
+import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -14,10 +17,13 @@ export const ptBR: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
   worktrees: worktreesStrings.ptBR,
+  progress: progressStrings.ptBR,
+  detached: detachedStrings.ptBR,
   signoz: signozStrings.ptBR,
   sentry: sentryStrings.ptBR,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {
@@ -3334,6 +3340,20 @@ export const ptBR: TranslationResources = {
       tooltip: "Abas do navegador que este agente abriu",
       notResponding: "{{count}} sem resposta",
       crashed: "{{count}} travou",
+    },
+    remote: {
+      onDevice: "Em {{device}}",
+      openOnDesktop: "Abra em um computador para ver",
+      updateDesktop: "Atualize o app de desktop para ver esta aba aqui",
+      updateHost: "Atualize o host para ver as abas do navegador deste agente",
+      liveFrom: "Ao vivo de {{device}}",
+      connecting: "Conectando ao computador…",
+      closed: "A aba foi fechada",
+      back: "Voltar",
+      reload: "Recarregar",
+      typePlaceholder: "Digite na página",
+      send: "Enviar texto",
+      enter: "Pressionar Enter",
     },
   },
   hostStats: {

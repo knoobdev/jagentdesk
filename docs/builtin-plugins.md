@@ -30,10 +30,11 @@ do not rename them.
 | `worktrees`        | Worktrees ([ADR-0067 rules](#worktrees))      | on      |               |
 | `session-share`    | Session sharing                               | off     |               |
 | `browser-tools`    | Agentic browser ([guide](agentic-browser.md)) | off     |               |
+| `remote-devices`   | Remote devices ([guide](remote-devices.md))   | on      |               |
 
 The same Built-in list also holds `bots` ([Bots](bots.md)), `worktree-include`, the bundled
 provider plugins and the `*-usage-source` plugins. Those keep the SDK runtime described in
-[Plugins](plugins.md#bundled-plugins); this doc covers the 20 features above. The manifest in
+[Plugins](plugins.md#bundled-plugins); this doc covers the 21 features above. The manifest in
 `plugins/<id>/jagentdesk-plugin.json` is the source of truth for names, defaults and dependencies.
 
 ## Turning a built-in off
@@ -87,6 +88,14 @@ The Worktrees built-in reads core data through `BuiltinDaemonDeps.worktrees`
 Archive, focused agents, bot and schedule names, and git through the daemon's git scheduler. Turning
 it off hides the page and the inspector tab; agents still create worktrees, and the creator is
 still recorded on the workspace (`createdBy`), so the list is complete when it is turned back on.
+
+A project that is not a repository (a folder holding several) lists the worktrees of the
+repositories found inside it (`plugins/worktrees/server/discovery.ts`, cached 10 minutes, searched
+again on Refresh). A worktree an agent made with `git worktree add` in its own shell command is
+credited to that agent from its shell tool calls, read with the ADR-0064 shell reader
+(`parseShellCommands`). Those records live in `$JAGENTDESK_HOME/worktrees/created-by-agents.json`;
+while the built-in is off nothing records them, so on the next start it reads the stored timelines
+of agents that changed meanwhile.
 
 Removal archives the worktree's workspaces first, so teardown commands run while the folder exists.
 Core's archive then runs a repository-wide `git worktree prune`, which also drops the admin entry of

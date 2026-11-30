@@ -24,7 +24,10 @@ import {
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { DeleteWorktreeSheet, useWorktreeActions } from "./delete-sheet";
 import {
+  folderName,
   formatBytes,
+  groupByRepo,
+  inScope,
   isCleanupCandidate,
   projectKey,
   matchesFilter,
@@ -45,21 +48,38 @@ const NO_WORKTREES: WorktreeEntry[] = [];
 function ProjectPickerItem({
   serverId,
   projectId,
+  repoRoot = null,
   label,
 }: {
   serverId: string;
   projectId: string | null;
+  repoRoot?: string | null;
   label: string;
 }) {
   const selectProject = useWorktreesView((state) => state.selectProject);
   const select = useCallback(
-    () => selectProject(serverId, projectId),
-    [projectId, selectProject, serverId],
+    () => selectProject(serverId, projectId, repoRoot),
+    [projectId, repoRoot, selectProject, serverId],
   );
+  const testID = repoRoot
+    ? `worktrees-picker-repo-${folderName(repoRoot)}`
+    : `worktrees-picker-${projectId ?? "all"}`;
   return (
-    <DropdownMenuItem onSelect={select} testID={`worktrees-picker-${projectId ?? "all"}`}>
+    <DropdownMenuItem onSelect={select} testID={testID}>
       {label}
     </DropdownMenuItem>
+  );
+}
+
+/** A repository's heading inside a non-git project folder (spec 03 §18). */
+function SectionHeader({ title, count }: { title: string; count: number }) {
+  return (
+    <View style={styles.sectionHeader} testID={`worktrees-section-${title}`}>
+      <Text style={styles.sectionTitle} numberOfLines={1}>
+        {title}
+      </Text>
+      <Text style={styles.sectionCount}>{count}</Text>
+    </View>
   );
 }
 
@@ -72,6 +92,7 @@ export function WorktreesScreen({ serverId }: { serverId: string }) {
   const client = useHostRuntimeClient(serverId);
   const toast = useToast();
   const selectedProject = useWorktreesView((state) => state.projects[serverId] ?? null);
+  const selectedRepo = useWorktreesView((state) => state.repos[serverId] ?? null);
   const agentId = useWorktreesView((state) => state.agents[serverId] ?? null);
   const filterByAgent = useWorktreesView((state) => state.filterByAgent);
   const [filter, setFilter] = useState<WorktreeFilter>("all");
@@ -89,10 +110,8 @@ export function WorktreesScreen({ serverId }: { serverId: string }) {
   const projects = list.status === "ready" ? list.projects : NO_PROJECTS;
   const inProject = useMemo(
     () =>
-      selectedProject
-        ? all.filter((entry) => (entry.projectId ?? entry.repoRoot) === selectedProject)
-        : all,
-    [all, selectedProject],
+      all.filter((entry) => inScope(entry, { project: selectedProject, repoRoot: selectedRepo })),
+    [all, selectedProject, selectedRepo],
   );
   const shown = useMemo(
     () =>
@@ -102,10 +121,16 @@ export function WorktreesScreen({ serverId }: { serverId: string }) {
       ),
     [filter, inProject, sort],
   );
+  // Spec 03 §18: a project folder's rows are grouped by repository.
+  const sections = useMemo(
+    () =>
+      selectedRepo ? null : groupByRepo(shown, projects, { withProject: selectedProject === null }),
+    [projects, selectedProject, selectedRepo, shown],
+  );
   const cleanupCount = inProject.filter(isCleanupCandidate).length;
-  const projectName =
-    projects.find((project) => projectKey(project) === selectedProject)?.name ??
-    t("worktrees.allProjects");
+  const selectedSummary = projects.find((project) => projectKey(project) === selectedProject);
+  let projectName = selectedSummary?.name ?? t("worktrees.allProjects");
+  if (selectedSummary && selectedRepo) projectName += ` / ${folderName(selectedRepo)}`;
 
   const refresh = useCallback(() => {
     client
@@ -117,8 +142,8 @@ export function WorktreesScreen({ serverId }: { serverId: string }) {
   }, [client, inProject, list, selectedProject, toast]);
   const cleanup = useCallback(() => {
     const project = projects.find((entry) => projectKey(entry) === selectedProject);
-    cleanupIdle(cleanupCount, project?.projectId ?? null);
-  }, [cleanupCount, cleanupIdle, projects, selectedProject]);
+    cleanupIdle(cleanupCount, { projectId: project?.projectId ?? null, repoRoot: selectedRepo });
+  }, [cleanupCount, cleanupIdle, projects, selectedProject, selectedRepo]);
   const clearAgent = useCallback(() => filterByAgent(serverId, null), [filterByAgent, serverId]);
 
   const filterOptions = useMemo<SegmentedControlOption<WorktreeFilter>[]>(
@@ -185,14 +210,23 @@ export function WorktreesScreen({ serverId }: { serverId: string }) {
                 projectId={null}
                 label={`${t("worktrees.allProjects")} · ${all.length}`}
               />
-              {projects.map((project) => (
+              {projects.flatMap((project) => [
                 <ProjectPickerItem
                   key={projectKey(project)}
                   serverId={serverId}
                   projectId={projectKey(project)}
                   label={`${project.name} · ${project.count}`}
-                />
-              ))}
+                />,
+                ...(project.repos ?? []).map((repo) => (
+                  <ProjectPickerItem
+                    key={`${projectKey(project)}:${repo.repoRoot}`}
+                    serverId={serverId}
+                    projectId={projectKey(project)}
+                    repoRoot={repo.repoRoot}
+                    label={`${project.name} / ${repo.name} · ${repo.count}`}
+                  />
+                )),
+              ])}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
@@ -286,15 +320,30 @@ export function WorktreesScreen({ serverId }: { serverId: string }) {
             <View style={styles.actionsColumn} />
           </View>
         )}
-        {shown.map((entry) => (
-          <WorktreeRow
-            key={entry.path}
-            serverId={serverId}
-            entry={entry}
-            compact={compact}
-            actions={actions}
-          />
-        ))}
+        {sections
+          ? sections.map((section) => (
+              <View key={section.key}>
+                <SectionHeader title={section.title} count={section.entries.length} />
+                {section.entries.map((entry) => (
+                  <WorktreeRow
+                    key={entry.path}
+                    serverId={serverId}
+                    entry={entry}
+                    compact={compact}
+                    actions={actions}
+                  />
+                ))}
+              </View>
+            ))
+          : shown.map((entry) => (
+              <WorktreeRow
+                key={entry.path}
+                serverId={serverId}
+                entry={entry}
+                compact={compact}
+                actions={actions}
+              />
+            ))}
         {list.status === "ready" && shown.length === 0 ? (
           <Text style={styles.empty} testID="worktrees-empty">
             {inProject.length === 0 ? t("worktrees.empty") : t("worktrees.emptyFilter")}
@@ -368,6 +417,19 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderBottomColor: theme.colors.border,
   },
   columnHeader: { fontSize: 14, color: theme.colors.foregroundMuted },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    paddingTop: theme.spacing[4],
+    paddingBottom: theme.spacing[1],
+  },
+  sectionTitle: { fontSize: 13, fontWeight: "600", color: theme.colors.foreground, flexShrink: 1 },
+  sectionCount: {
+    fontSize: 13,
+    color: theme.colors.foregroundMuted,
+    fontVariant: ["tabular-nums"],
+  },
   flexColumn: { flex: 1 },
   branchColumn: { width: WORKTREE_COLUMNS.branch },
   createdByColumn: { width: WORKTREE_COLUMNS.createdBy },

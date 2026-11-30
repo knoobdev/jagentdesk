@@ -117,7 +117,7 @@ function NavRow({ item, onNavigate }: { item: AppNavItem; onNavigate: () => void
     else router.push(item.route);
   }, [item, onNavigate]);
   let label = item.label;
-  if (item.key === "simulators") label = "Devices";
+  // "Devices" is the Remote devices section (spec 45.1); simulators keep their own title.
   if (item.key === "databases") label = "Data";
   if (item.key === "marketplace") label = "Market";
   return (
