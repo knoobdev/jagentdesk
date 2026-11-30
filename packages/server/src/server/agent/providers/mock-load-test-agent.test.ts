@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -269,6 +269,40 @@ describe("MockLoadTestAgentClient", () => {
       reason: "Interrupted",
     });
     expect(events).toHaveLength(eventCountAfterInterrupt);
+  });
+
+  test("runs `run shell:` lines in the agent folder and reports them as shell tool calls", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "jad-mock-shell-"));
+    try {
+      const client = new MockLoadTestAgentClient();
+      const session = await client.createSession({
+        provider: "mock",
+        cwd,
+        model: "ten-second-stream",
+      });
+      const events: AgentStreamEvent[] = [];
+      const unsubscribe = session.subscribe((event) => events.push(event));
+      const result = await session.run("run shell: mkdir made && pwd\nrun shell: exit 3");
+      unsubscribe();
+      const finished = events.flatMap((event) =>
+        event.type === "timeline" &&
+        event.item.type === "tool_call" &&
+        event.item.status !== "running"
+          ? [event.item]
+          : [],
+      );
+      expect(finished).toMatchObject([
+        {
+          status: "completed",
+          detail: { type: "shell", command: "mkdir made && pwd", cwd, exitCode: 0 },
+        },
+        { status: "failed", detail: { type: "shell", command: "exit 3", exitCode: 3 } },
+      ]);
+      expect(existsSync(join(cwd, "made"))).toBe(true);
+      expect(result.finalText).toBe("Ran 2 shell commands.");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   test("emits a terminal failure without an assistant provider message", async () => {

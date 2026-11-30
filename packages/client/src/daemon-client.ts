@@ -9334,6 +9334,8 @@ export class DaemonClient {
 
   async cleanupIdleWorktrees(options?: {
     projectId?: string;
+    /** Only this repository of a non-git project folder. */
+    repoRoot?: string;
     requestId?: string;
   }): Promise<WorktreesCleanupIdlePayload> {
     this.requireWorktreeManagement();
@@ -9342,6 +9344,7 @@ export class DaemonClient {
       message: {
         type: "worktrees.cleanup_idle.request",
         ...(options?.projectId ? { projectId: options.projectId } : {}),
+        ...(options?.repoRoot ? { repoRoot: options.repoRoot } : {}),
       },
       timeout: 600_000,
     });

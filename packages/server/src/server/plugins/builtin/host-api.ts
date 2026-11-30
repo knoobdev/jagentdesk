@@ -18,6 +18,11 @@ export { createDaemonSlot } from "./host.js";
 export { FileSecretStore, type SecretStore } from "../../database/secret-store.js";
 export { ensurePrivateDirectory, writePrivateFileAtomicSync } from "../../private-files.js";
 export type { AgentPermissionResponse } from "../../agent/agent-sdk-types.js";
+// Worktrees: the `git worktree add` an agent ran, read with the ADR-0064 shell reader.
+export {
+  parseShellCommands,
+  type ShellSimpleCommand,
+} from "../../agent/background-work/command-parse.js";
 export type { JAgentDeskToolDefinition } from "../../agent/tools/types.js";
 export type { BotTrigger } from "../../bots/service.js";
 export { staticHostSupport, type StaticHostSupport } from "../../host-capabilities/service.js";

@@ -148,7 +148,10 @@ export function useWorktreeActions(serverId: string): {
   actions: WorktreeRowActions;
   deleting: WorktreeEntry | null;
   closeDelete: () => void;
-  cleanupIdle: (count: number, projectId: string | null) => void;
+  cleanupIdle: (
+    count: number,
+    scope: { projectId: string | null; repoRoot: string | null },
+  ) => void;
 } {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
@@ -173,7 +176,7 @@ export function useWorktreeActions(serverId: string): {
   );
   const closeDelete = useCallback(() => setDeleting(null), []);
   const cleanupIdle = useCallback(
-    (count: number, projectId: string | null) => {
+    (count: number, scope: { projectId: string | null; repoRoot: string | null }) => {
       void (async () => {
         const confirmed = await confirmDialog({
           title: t("worktrees.cleanupConfirm.title"),
@@ -183,7 +186,10 @@ export function useWorktreeActions(serverId: string): {
         });
         if (!confirmed || !client) return;
         try {
-          const result = await client.cleanupIdleWorktrees(projectId ? { projectId } : {});
+          const result = await client.cleanupIdleWorktrees({
+            ...(scope.projectId ? { projectId: scope.projectId } : {}),
+            ...(scope.repoRoot ? { repoRoot: scope.repoRoot } : {}),
+          });
           if (result.error) toast.error(result.error);
           else if (result.failed.length > 0) toast.error(result.failed[0]!.error);
           else toast.show(t("worktrees.cleanedUp", { count: result.removedPaths.length }));

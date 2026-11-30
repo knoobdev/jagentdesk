@@ -16,6 +16,7 @@ import type {
 import { PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
 import type {
   BuiltinWorktreeAccess,
+  BuiltinWorktreeProject,
   BuiltinWorktreeWorkspace,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import {
@@ -25,6 +26,8 @@ import {
   resolveRepoRoot,
   type RepoWorktree,
 } from "./git.js";
+import type { WorktreeCreations } from "./creations.js";
+import { discoverChildRepos } from "./discovery.js";
 import { measureDirectorySize } from "./size.js";
 
 /** Sizes stay valid this long (ADR-0067 §3); "Refresh sizes" drops them early. */
@@ -32,6 +35,13 @@ export const SIZE_CACHE_TTL_MS = 10 * 60 * 1000;
 /** One worktree's walk stops here and reports a lower bound. */
 export const SIZE_WALK_LIMIT_MS = 60 * 1000;
 const SIZE_BROADCAST_DELAY_MS = 300;
+/** Child repositories of a non-git project are searched again after this long, or on Refresh. */
+export const DISCOVERY_TTL_MS = 10 * 60 * 1000;
+/**
+ * A recorded command creation older than the worktree folder by more than this is stale: the
+ * worktree was removed and created again by someone else.
+ */
+const CREATION_CLOCK_SLACK_MS = 60 * 1000;
 
 /** An agent record as the service reads it; archived agents included. */
 export interface WorktreeAgentRecord {
@@ -43,6 +53,8 @@ export interface WorktreeAgentRecord {
   lastActivityAt?: string;
   archivedAt?: string | null;
   labels: Record<string, string>;
+  /** The agent's working folder; relative paths in its shell commands resolve against it. */
+  cwd?: string | null;
 }
 
 export interface WorktreeAgents {
@@ -62,6 +74,8 @@ export interface WorktreeServiceDeps {
   logger: WorktreeLogger;
   /** Pushes `worktrees.changed` to subscribed sessions. */
   publish(payload: { sizes?: { path: string; size: WorktreeSize }[]; listChanged?: boolean }): void;
+  /** Worktrees agents created with `git worktree add` in their own shell commands. */
+  creations?: WorktreeCreations;
   now?: () => number;
 }
 
@@ -76,6 +90,13 @@ interface RepoContext {
   repoRoot: string;
   projectId: string | null;
   projectName: string;
+  /** A repository found inside a non-git project folder (spec 03 §18). */
+  discovered: boolean;
+}
+
+interface Discovery {
+  repoRoots: string[];
+  atMs: number;
 }
 
 interface WorkspaceView extends BuiltinWorktreeWorkspace {
@@ -103,6 +124,8 @@ export class WorktreeService {
   private readonly sizeController = new AbortController();
   private pendingSizes = new Map<string, WorktreeSize>();
   private publishTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly discoveries = new Map<string, Discovery>();
+  private readonly discovering = new Map<string, Promise<Discovery>>();
 
   constructor(private readonly deps: WorktreeServiceDeps) {}
 
@@ -121,8 +144,11 @@ export class WorktreeService {
 
   /** Every linked worktree of every known repository, filtered; sizing continues in the background. */
   async list(filter: { projectId?: string; agentId?: string } = {}): Promise<WorktreesListPayload> {
-    const entries = await this.collect();
-    const projects = summarizeProjects(entries);
+    // An agent's list waits for its own timeline; the page's list reads timelines in the background.
+    if (filter.agentId) await this.backfillCreations(filter.agentId);
+    else void this.backfillCreations(null);
+    const { entries, discoveredRepos } = await this.collectWithRepos();
+    const projects = summarizeProjects(entries, discoveredRepos);
     let worktrees = entries;
     if (filter.projectId) {
       worktrees = worktrees.filter((entry) => entry.projectId === filter.projectId);
@@ -152,6 +178,8 @@ export class WorktreeService {
 
   /** Drops cached sizes and measures again; all known worktrees when `paths` is absent. */
   async refreshSizes(paths?: string[]): Promise<number> {
+    // Refresh also searches non-git project folders for repositories again.
+    this.discoveries.clear();
     const targets = paths
       ? await Promise.all(paths.map((path) => canonicalPath(path)))
       : (await this.collect())
@@ -205,10 +233,14 @@ export class WorktreeService {
    */
   async cleanupIdle(filter: {
     projectId?: string;
+    repoRoot?: string;
   }): Promise<Omit<WorktreesCleanupIdlePayload, "requestId">> {
+    const repoRoot = filter.repoRoot ? await canonicalPath(filter.repoRoot) : null;
     const candidates = (await this.collect()).filter(
       (entry) =>
-        isCleanupCandidate(entry) && (!filter.projectId || entry.projectId === filter.projectId),
+        isCleanupCandidate(entry) &&
+        (!filter.projectId || entry.projectId === filter.projectId) &&
+        (!repoRoot || entry.repoRoot === repoRoot),
     );
     const removedPaths: string[] = [];
     const failed: { path: string; error: string }[] = [];
@@ -224,7 +256,12 @@ export class WorktreeService {
       }
     }
     this.deps.logger.info(
-      { projectId: filter.projectId ?? null, removedPaths, failed: failed.map((f) => f.path) },
+      {
+        projectId: filter.projectId ?? null,
+        repoRoot,
+        removedPaths,
+        failed: failed.map((f) => f.path),
+      },
       "worktrees: cleaned up idle worktrees",
     );
     return { removedPaths, failed, error: null };
@@ -435,14 +472,56 @@ export class WorktreeService {
   }
 
   private async knownRepos(workspaces: WorkspaceView[]): Promise<RepoContext[]> {
-    const runGit = this.deps.access.runGit;
     const projects = (await this.deps.access.listProjects()).filter(
-      (project) => !project.archivedAt && project.kind === "git",
+      (project) => !project.archivedAt,
     );
+    const gitProjects = projects.filter((project) => project.kind === "git");
     const repos = new Map<string, RepoContext>();
+    await this.addGitProjectRepos(repos, gitProjects);
+    const live = workspaces.flatMap((workspace) =>
+      !workspace.archivedAt && workspace.mainRepoRoot
+        ? [{ projectId: workspace.projectId, mainRepoRoot: workspace.mainRepoRoot }]
+        : [],
+    );
+    for (const workspace of live) {
+      const project = gitProjects.find((candidate) => candidate.projectId === workspace.projectId);
+      if (!project) continue;
+      await addRepo(repos, workspace.mainRepoRoot, {
+        projectId: project.projectId,
+        projectName: project.name,
+        discovered: false,
+      });
+    }
+    // Spec 03 §18: a folder holding several repositories lists their worktrees under itself. A
+    // repository that is also a git project of its own stays under that project.
     for (const project of projects) {
+      if (project.kind !== "non_git" || !existsSync(project.rootPath)) continue;
+      for (const repoRoot of await this.childRepos(project.rootPath)) {
+        await addRepo(repos, repoRoot, {
+          projectId: project.projectId,
+          projectName: project.name,
+          discovered: true,
+        });
+      }
+    }
+    for (const workspace of live) {
+      const repoRoot = await canonicalPath(workspace.mainRepoRoot);
+      await addRepo(repos, repoRoot, {
+        projectId: null,
+        projectName: basename(repoRoot),
+        discovered: false,
+      });
+    }
+    return [...repos.values()];
+  }
+
+  private async addGitProjectRepos(
+    repos: Map<string, RepoContext>,
+    gitProjects: BuiltinWorktreeProject[],
+  ): Promise<void> {
+    for (const project of gitProjects) {
       if (!existsSync(project.rootPath)) continue;
-      const repoRoot = await resolveRepoRoot(runGit, project.rootPath);
+      const repoRoot = await resolveRepoRoot(this.deps.access.runGit, project.rootPath);
       if (!repoRoot) continue;
       const existing = repos.get(repoRoot);
       // The project rooted exactly at the repository names it; otherwise the first one found.
@@ -451,24 +530,64 @@ export class WorktreeService {
           repoRoot,
           projectId: project.projectId,
           projectName: project.name,
+          discovered: false,
         });
       }
     }
-    for (const workspace of workspaces) {
-      if (workspace.archivedAt || !workspace.mainRepoRoot) continue;
-      const repoRoot = await canonicalPath(workspace.mainRepoRoot);
-      if (repos.has(repoRoot) || !existsSync(repoRoot)) continue;
-      const project = projects.find((candidate) => candidate.projectId === workspace.projectId);
-      repos.set(repoRoot, {
-        repoRoot,
-        projectId: project?.projectId ?? null,
-        projectName: project?.name ?? basename(repoRoot),
-      });
+  }
+
+  /** Cached for `DISCOVERY_TTL_MS`; one search per folder at a time. */
+  private async childRepos(rootPath: string): Promise<string[]> {
+    const cached = this.discoveries.get(rootPath);
+    if (cached && this.now() - cached.atMs < DISCOVERY_TTL_MS) return cached.repoRoots;
+    let running = this.discovering.get(rootPath);
+    if (!running) {
+      running = discoverChildRepos(rootPath)
+        .then((found) => {
+          if (found.truncated)
+            this.deps.logger.warn(
+              { rootPath, repos: found.repoRoots.length },
+              "worktrees: repository search in a non-git project stopped at its cap",
+            );
+          const discovery = { repoRoots: found.repoRoots, atMs: this.now() };
+          this.discoveries.set(rootPath, discovery);
+          return discovery;
+        })
+        .finally(() => this.discovering.delete(rootPath));
+      this.discovering.set(rootPath, running);
     }
-    return [...repos.values()];
+    return (await running).repoRoots;
+  }
+
+  /**
+   * Reads stored timelines for `git worktree add` commands (spec 03 §18). With an agent, that
+   * agent and its descendants first; publishes a list change when it found a new creation.
+   */
+  private async backfillCreations(agentId: string | null): Promise<void> {
+    const creations = this.deps.creations;
+    if (!creations) return;
+    try {
+      const records = await this.deps.agents.list();
+      const lineage = agentId ? await this.agentLineage(agentId) : null;
+      const agents = records
+        .filter((record) => !lineage || lineage.has(record.id))
+        .map((record) => ({ id: record.id, updatedAt: record.updatedAt, cwd: record.cwd ?? null }));
+      const changed = await creations.backfill(agents);
+      if (changed && !this.stopped && !agentId) this.deps.publish({ listChanged: true });
+    } catch (error) {
+      this.deps.logger.warn({ err: error }, "worktrees: reading agent timelines failed");
+    }
   }
 
   private async collect(): Promise<WorktreeEntry[]> {
+    return (await this.collectWithRepos()).entries;
+  }
+
+  private async collectWithRepos(): Promise<{
+    entries: WorktreeEntry[];
+    /** Repositories found inside non-git project folders. */
+    discoveredRepos: ReadonlySet<string>;
+  }> {
     const workspaces = await this.workspaceViews();
     const agents = await this.deps.agents.list();
     const focused = new Set(this.deps.access.focusedAgentIds());
@@ -490,7 +609,12 @@ export class WorktreeService {
       );
       entries.push(...described);
     }
-    return entries.sort((left, right) => left.path.localeCompare(right.path));
+    return {
+      entries: entries.sort((left, right) => left.path.localeCompare(right.path)),
+      discoveredRepos: new Set(
+        repos.filter((repo) => repo.discovered).map((repo) => repo.repoRoot),
+      ),
+    };
   }
 
   private async describe(
@@ -523,9 +647,12 @@ export class WorktreeService {
       .filter((agent) => RUNNING_STATUSES.has(agent.status))
       .map((agent) => agent.agentId);
     const open = attached.some((agent) => focused.has(agent.id));
-    const createdByJAgentDesk =
-      workspaces.some((workspace) => workspace.isJAgentDeskOwnedWorktree) ||
-      (await access.isJAgentDeskOwnedPath(worktree.path));
+    const creator = await this.creatorOfWorktree(worktree.path, missing, workspaces, allAgents);
+    const createdByJAgentDesk = creator.createdByJAgentDesk;
+    // The row counts as in use while the agent whose command created it still runs.
+    if (creator.runningAgentId && !runningAgentIds.includes(creator.runningAgentId)) {
+      runningAgentIds.push(creator.runningAgentId);
+    }
     const git = missing
       ? { uncommittedFiles: 0, unpushedCommits: 0, branchSafeToDelete: false }
       : await inspectWorktreeGit(access.runGit, {
@@ -556,9 +683,10 @@ export class WorktreeService {
       branch: worktree.branch,
       head: worktree.head,
       createdByJAgentDesk,
-      createdBy: createdByJAgentDesk
-        ? await this.creatorOf(workspaces[0] ?? null, ownAgents)
-        : null,
+      createdBy:
+        creator.createdBy === undefined
+          ? await this.creatorOf(workspaces[0] ?? null, ownAgents)
+          : creator.createdBy,
       workspaceIds: activeWorkspaces.map((workspace) => workspace.workspaceId),
       agents: agentRefs,
       runningAgentIds,
@@ -570,6 +698,55 @@ export class WorktreeService {
       createdAtMs,
       lastUsedAtMs: timestamps.length > 0 ? Math.max(...timestamps) : createdAtMs,
     };
+  }
+
+  /**
+   * Whether JAgentDesk created the worktree: its own worktree, or (spec 03 §18) one an agent made
+   * with `git worktree add` in its own shell command. `createdBy` is set for the latter and null
+   * for a worktree made outside JAgentDesk; undefined leaves it to the workspace records.
+   */
+  private async creatorOfWorktree(
+    path: string,
+    missing: boolean,
+    workspaces: WorkspaceView[],
+    agents: WorktreeAgentRecord[],
+  ): Promise<{
+    createdByJAgentDesk: boolean;
+    createdBy?: WorktreeCreator | null;
+    runningAgentId: string | null;
+  }> {
+    const owned =
+      workspaces.some((workspace) => workspace.isJAgentDeskOwnedWorktree) ||
+      (await this.deps.access.isJAgentDeskOwnedPath(path));
+    if (owned) return { createdByJAgentDesk: true, runningAgentId: null };
+    const agent = await this.commandCreator(path, missing, agents);
+    if (!agent) return { createdByJAgentDesk: false, createdBy: null, runningAgentId: null };
+    const running = RUNNING_STATUSES.has(this.deps.agents.status(agent.id) ?? "");
+    return {
+      createdByJAgentDesk: true,
+      createdBy: { kind: "agent", agentId: agent.id, agentTitle: agent.title ?? null },
+      runningAgentId: running ? agent.id : null,
+    };
+  }
+
+  /**
+   * The agent whose shell command created this worktree, when it is still a stored agent and the
+   * record is not older than the folder (removed, then made again outside JAgentDesk).
+   */
+  private async commandCreator(
+    path: string,
+    missing: boolean,
+    agents: WorktreeAgentRecord[],
+  ): Promise<WorktreeAgentRecord | null> {
+    const record = await this.deps.creations?.creatorOf(path);
+    if (!record) return null;
+    const agent = agents.find((candidate) => candidate.id === record.agentId);
+    if (!agent) return null;
+    if (!missing && record.atMs > 0) {
+      const born = await birthTime(path);
+      if (born !== null && born > record.atMs + CREATION_CLOCK_SLACK_MS) return null;
+    }
+    return agent;
   }
 
   /**
@@ -611,19 +788,47 @@ export function isCleanupCandidate(entry: WorktreeEntry): boolean {
   );
 }
 
-function summarizeProjects(entries: WorktreeEntry[]): WorktreeProjectSummary[] {
+/** Adds a repository not known yet whose folder exists. */
+async function addRepo(
+  repos: Map<string, RepoContext>,
+  path: string,
+  context: Omit<RepoContext, "repoRoot">,
+): Promise<void> {
+  const repoRoot = await canonicalPath(path);
+  if (repos.has(repoRoot) || !existsSync(repoRoot)) return;
+  repos.set(repoRoot, { repoRoot, ...context });
+}
+
+/**
+ * One row per project for the left column. A project folder holding several repositories also
+ * lists them (spec 03 §18: project → repo).
+ */
+function summarizeProjects(
+  entries: WorktreeEntry[],
+  discoveredRepos: ReadonlySet<string>,
+): WorktreeProjectSummary[] {
   const projects = new Map<string, WorktreeProjectSummary>();
   for (const entry of entries) {
     const key = entry.projectId ?? entry.repoRoot;
-    const existing = projects.get(key);
-    if (existing) existing.count += 1;
-    else
-      projects.set(key, {
+    let project = projects.get(key);
+    if (project) project.count += 1;
+    else {
+      project = {
         projectId: entry.projectId,
         name: entry.projectName ?? basename(entry.repoRoot),
         repoRoot: entry.repoRoot,
         count: 1,
-      });
+      };
+      projects.set(key, project);
+    }
+    if (!discoveredRepos.has(entry.repoRoot)) continue;
+    project.repos ??= [];
+    const repo = project.repos.find((candidate) => candidate.repoRoot === entry.repoRoot);
+    if (repo) repo.count += 1;
+    else project.repos.push({ repoRoot: entry.repoRoot, name: basename(entry.repoRoot), count: 1 });
+  }
+  for (const project of projects.values()) {
+    project.repos?.sort((left, right) => left.name.localeCompare(right.name));
   }
   return [...projects.values()].sort((left, right) => left.name.localeCompare(right.name));
 }
