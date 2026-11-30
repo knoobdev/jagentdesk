@@ -96,7 +96,7 @@ var EdgeRungs = []float64{1, 5.0 / 6, 2.0 / 3, 0.5}
 // the requested area.
 var rungKbps = []float64{3000, 2100, 1300, 0}
 
-func (r *Rate) rung() int { return max(r.cpuRung, r.bwRung) }
+func (r *Rate) rung() int { return min(max(r.cpuRung, r.bwRung), len(EdgeRungs)-1) }
 
 // Edge is the longest edge to capture and encode now, for a requested edge.
 func (r *Rate) Edge(requested int) int {
@@ -138,8 +138,11 @@ func (r *Rate) AdviseEdge(requested int, now time.Time) bool {
 	since := now.Sub(r.rungAt)
 	if r.encSamples >= 10 {
 		switch {
-		case r.cpuRung < len(EdgeRungs)-1 && r.fps < r.MaxFPS*0.7 && r.encode > budget && r.encode >= r.capture && since >= 3*time.Second:
-			r.cpuRung = max(r.cpuRung, before) + 1
+		case before < len(EdgeRungs)-1 && r.fps < r.MaxFPS*0.7 && r.encode > budget && r.encode >= r.capture && since >= 3*time.Second:
+			// One rung below the size in use. Guarded on that size, not on cpuRung: with the
+			// bitrate already at the smallest rung, cpuRung+1 ran past the ladder and Edge
+			// panicked (a slow link on a busy machine).
+			r.cpuRung = before + 1
 		case r.cpuRung > 0 && r.encode < budget*4/10 && r.fps >= r.MaxFPS && since >= 10*time.Second:
 			r.cpuRung--
 		}

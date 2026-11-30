@@ -3,9 +3,11 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"log/slog"
 	"math"
+	"runtime/debug"
 	"time"
 
 	"jagentdesk/device-agent/internal/control"
@@ -137,6 +139,15 @@ func (l *Local) startVideo(session string, parent context.Context, id string, o 
 			ls.mu.Unlock()
 			_ = p.Encoder().Close()
 		}()
+		// A bug in the stream ends this stream, not the agent's connection: before this, a panic
+		// in the rate controller hung the stream with its lock held and the read loop with it,
+		// so no input or ack was read until the 45 s heartbeat dropped the link.
+		defer func() {
+			if p := recover(); p != nil {
+				LiveLog.Error("live view: H.264 stream stopped by a crash", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+				ls.cancel()
+			}
+		}()
 		l.runVideo(ctx, id, ls, sink)
 	}()
 	l.startExtras(ctx, id, d, o, sink)
@@ -177,23 +188,34 @@ func (l *Local) runVideo(ctx context.Context, id string, ls *liveStream, sink Si
 		pendingSize bool
 	)
 	for {
-		ls.mu.Lock()
-		v := ls.video
-		interval := v.rate.Interval()
-		windowFull := len(ls.flights) >= v.rate.Window()
-		if windowFull {
-			v.rate.Blocked(time.Now())
-		}
-		full := windowFull || ls.waiting
-		w, h := v.pkt.Size()
-		edge := v.rate.Edge(v.edge)
-		if v.rate.AdviseEdge(v.edge, time.Now()) {
-			// The encoder is what holds the frame rate down: a smaller picture (or a larger one
-			// again when encoding got cheap) with a fresh encoder.
+		var (
+			v        *videoState
+			interval time.Duration
+			full     bool
+			w, h     int
+			edge     int
+		)
+		// Unlocked by defer: this section runs the rate controller, and a panic in it must not
+		// leave ls.mu held (the connection's read loop takes it for every ack and feedback).
+		func() {
+			ls.mu.Lock()
+			defer ls.mu.Unlock()
+			v = ls.video
+			interval = v.rate.Interval()
+			windowFull := len(ls.flights) >= v.rate.Window()
+			if windowFull {
+				v.rate.Blocked(time.Now())
+			}
+			full = windowFull || ls.waiting
+			w, h = v.pkt.Size()
 			edge = v.rate.Edge(v.edge)
-			resolved = time.Time{}
-		}
-		ls.mu.Unlock()
+			if v.rate.AdviseEdge(v.edge, time.Now()) {
+				// The encoder is what holds the frame rate down: a smaller picture (or a larger
+				// one again when encoding got cheap) with a fresh encoder.
+				edge = v.rate.Edge(v.edge)
+				resolved = time.Time{}
+			}
+		}()
 		if full {
 			select {
 			case <-ctx.Done():

@@ -259,3 +259,28 @@ func TestRateStartsAtTheSizeTheStartingBitrateCallsFor(t *testing.T) {
 		t.Fatalf("1280 requested: edge %d", e)
 	}
 }
+
+// A slow link (the bitrate already asks for the smallest picture) on a busy machine (the encoder
+// cannot hold the frame rate): the CPU step ran past the last rung and Edge panicked, which hung
+// the agent's stream with its lock held and the connection's read loop behind it.
+func TestRateSlowEncoderOnTheSmallestBitrateRungStaysOnTheLadder(t *testing.T) {
+	now := time.Unix(0, 0)
+	r := NewRate(500, 8000, 30, now)
+	r.kbps = 700
+	r.AdviseEdge(1920, now)
+	now = now.Add(2 * time.Second)
+	if !r.AdviseEdge(1920, now) || r.Edge(1920) != 960 {
+		t.Fatalf("0.7 Mbit/s: edge %d", r.Edge(1920))
+	}
+	for step := 0; step < 3; step++ {
+		for i := 0; i < 40; i++ {
+			now = now.Add(100 * time.Millisecond)
+			r.kbps = 700
+			r.Produced(20*time.Millisecond, 90*time.Millisecond, now)
+		}
+		changed := r.AdviseEdge(1920, now)
+		if got := r.Edge(1920); got != 960 || changed {
+			t.Fatalf("step %d: edge %d changed %v", step, got, changed)
+		}
+	}
+}
