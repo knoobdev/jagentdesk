@@ -80,4 +80,41 @@ describe("quit-lifecycle", () => {
       "exit:0",
     ]);
   });
+
+  it("Quit and stop the daemon stops it even when keep-running is on (ADR-0075 §4)", async () => {
+    expect(shouldStopDesktopManagedDaemonOnQuit(SETTINGS_KEEP_RUNNING, "quit-and-stop")).toBe(true);
+    expect(shouldStopDesktopManagedDaemonOnQuit(SETTINGS_KEEP_RUNNING, "bundle-replaced")).toBe(
+      true,
+    );
+    const events: string[] = [];
+    const stopped = await stopDesktopManagedDaemonOnQuitIfNeeded(
+      {
+        settingsStore: { get: async () => SETTINGS_KEEP_RUNNING },
+        isDesktopManagedDaemonRunning: () => true,
+        stopDaemon: async () => events.push("stop"),
+        showShutdownFeedback: () => events.push("feedback"),
+      },
+      "quit-and-stop",
+    );
+    expect(stopped).toBe(true);
+    expect(events).toEqual(["feedback", "stop"]);
+  });
+
+  it("passes the mode chosen before the quit to the daemon stop", async () => {
+    const modes: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: () => undefined },
+      closeTransportSessions: () => undefined,
+      stopDesktopManagedDaemonIfNeeded: async (mode) => {
+        modes.push(mode);
+        return true;
+      },
+      onStopError: () => undefined,
+    });
+    lifecycle.setQuitMode("bundle-replaced");
+    lifecycle.handleBeforeQuit({ preventDefault: () => undefined });
+    lifecycle.setQuitMode("quit");
+    await waitForQuitLifecycle();
+    expect(modes).toEqual(["bundle-replaced"]);
+  });
 });
