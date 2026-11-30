@@ -1855,7 +1855,15 @@ export class RemoteDevicesService {
           feedback: new Map(),
         };
         this.live.set(streamId, stream);
-        await this.startLive(link, stream, session, target);
+        try {
+          await this.startLive(link, stream, session, target);
+        } catch (error) {
+          // A device that lost the session answers no_session and withSession runs this again
+          // with a new stream: a failed one must not stay behind (it was resumed next to the
+          // real one after every reconnect, two encoders on the device).
+          if (this.live.get(streamId) === stream) this.live.delete(streamId);
+          throw error;
+        }
         this.auditAction({ kind: "user" }, key, "live_start", true, stream.running.codec);
         return { ...stream.running };
       },
