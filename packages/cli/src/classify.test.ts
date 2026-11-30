@@ -150,6 +150,27 @@ describe("classifyInvocation", () => {
     });
   });
 
+  it("classifies 'open [path]' as an open-project invocation, the cwd by default", () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "jagentdesk-classify-open-"));
+    mkdirSync(path.join(cwd, "repo"));
+    expect(classifyInvocation({ argv: ["open"], knownCommands, cwd })).toEqual({
+      kind: "open-project",
+      resolvedPath: cwd,
+    });
+    expect(classifyInvocation({ argv: ["open", "."], knownCommands, cwd })).toEqual({
+      kind: "open-project",
+      resolvedPath: cwd,
+    });
+    expect(classifyInvocation({ argv: ["open", "repo"], knownCommands, cwd })).toEqual({
+      kind: "open-project",
+      resolvedPath: path.join(cwd, "repo"),
+    });
+    expect(classifyInvocation({ argv: ["open", "missing"], knownCommands, cwd })).toEqual({
+      kind: "cli",
+      argv: ["open", "missing"],
+    });
+  });
+
   it("classifies nonexistent args as CLI mode", () => {
     expect(
       classifyInvocation({
