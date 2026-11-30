@@ -1280,6 +1280,8 @@ export async function createJAgentDeskDaemon(
     launchHints: (ids) => builtinServerRegistry.launchHints(config.jagentdeskHome, ids),
   });
   agentManager.setHostToolSet(builtinHostToolSet.source);
+  // ADR-0073 §7: recount every agent's detached processes for the tracker pill every 60 s.
+  agentManager.startDetachedCounting();
   agentManager.setHideProviderConnectors(
     () => daemonConfigStore.get().jira?.hideProviderConnectors !== false,
   );

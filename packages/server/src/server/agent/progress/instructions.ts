@@ -9,4 +9,9 @@ export const PROGRESS_INSTRUCTION = [
     "before you wait for a long time (background coders, CI, a wait loop). Each call replaces the " +
     "whole board, so send every part each time. Use doing for what runs now, waitingOn for what you " +
     "wait for, and progress {current, total} for counted steps. Do not call it for one-step tasks.",
+  // ADR-0073 §8: detached work is found by the agent's id, but the user follows it best when the
+  // provider tracks it or the board names it.
+  "Prefer your own background task feature for long-running commands. When you start work with " +
+    "nohup, setsid or disown, the user only sees it as a detached process, so name it on the " +
+    "progress board.",
 ].join(" ");

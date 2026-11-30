@@ -106,6 +106,7 @@ import {
   AgentProgressResponseSchemas,
   AgentProgressSummarySchema,
 } from "./agent-progress.js";
+import { AgentDetachedRequestSchemas, AgentDetachedResponseSchemas } from "./agent-detached.js";
 import { WorktreesRequestSchemas, WorktreesResponseSchemas } from "./worktrees.js";
 import {
   UsageHistoryGetRequestSchema,
@@ -4972,6 +4973,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...BrowserTabsViewRequestSchemas,
   ...HostStatsRequestSchemas,
   ...AgentProgressRequestSchemas,
+  ...AgentDetachedRequestSchemas,
   ...WorktreesRequestSchemas,
   UsageHistoryGetRequestSchema,
   UsageHistoryResetRequestSchema,
@@ -5484,6 +5486,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(agentProgress): added in v0.12.6, remove gate after 2027-06-01.
         // agent.progress.* and the agent payload's `progress` summary (ADR-0073).
         agentProgress: z.boolean().optional(),
+        // COMPAT(agentDetached): added in v0.12.6, remove gate after 2027-06-01.
+        // agent.detached.* and the agent payload's `detached` summary (ADR-0073 §6–7).
+        agentDetached: z.boolean().optional(),
         // COMPAT(worktreeManagement): added in v0.12.4, remove gate after 2027-06-01.
         worktreeManagement: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.9.59, remove after 2027-05-24.
@@ -9916,39 +9921,6 @@ const SessionOutboundCoreOptions = [
 
   SessionEventsSetSubscriptionResponseSchema,
   SubscriptionReleaseResponseSchema,
-  ...SpecModeResponseSchemas,
-  ...DatabaseResponseSchemas,
-  ...ArgoCdResponseSchemas,
-  ...ArgoCdPushSchemas,
-  ...SignozResponseSchemas,
-  ...SignozPushSchemas,
-  ...RemoteDevicesResponseSchemas,
-  ...RemoteDevicesPushSchemas,
-  ...BotsResponseSchemas,
-  ...BotsPushSchemas,
-  ...JiraResponseSchemas,
-  ...JiraPushSchemas,
-  ...SshResponseSchemas,
-  ...SshPushSchemas,
-  ...RemoteExecResponseSchemas,
-  ...RemoteExecPushSchemas,
-  ...CustomProvidersResponseSchemas,
-  ...SideloadResponseSchemas,
-  ...SideloadPushSchemas,
-  ...SftpOutboundSchemas,
-  ...ForwardingOutboundSchemas,
-  ...SnippetsOutboundSchemas,
-  ...LogsImportOutboundSchemas,
-  ...SshEnvironmentOutboundSchemas,
-  ...SshRemoteDockerOutboundSchemas,
-  ...SshRemoteDbOutboundSchemas,
-  ...SshRemoteK8sOutboundSchemas,
-  ...DockerResponseSchemas,
-  ...DockerPushSchemas,
-  ...SimulatorResponseSchemas,
-  ...SimulatorPushSchemas,
-  ...ProxyResponseSchemas,
-  ...ProxyPushSchemas,
   HubExecutionAgentCreateResponseSchema,
   HubExecutionControlResponseSchema,
   HubExecutionAgentUpdateSchema,
@@ -10323,7 +10295,44 @@ const SessionOutboundCoreOptions = [
   WorkspaceLabelDeleteInspectResponseSchema,
 ] as const;
 
-const SessionOutboundPluginOptions = [...SentryResponseSchemas, ...SentryPushSchemas] as const;
+const SessionOutboundPluginOptions = [
+  ...SentryResponseSchemas,
+  ...SentryPushSchemas,
+  ...SpecModeResponseSchemas,
+  ...DatabaseResponseSchemas,
+  ...ArgoCdResponseSchemas,
+  ...ArgoCdPushSchemas,
+  ...SignozResponseSchemas,
+  ...SignozPushSchemas,
+  ...RemoteDevicesResponseSchemas,
+  ...RemoteDevicesPushSchemas,
+  ...BotsResponseSchemas,
+  ...BotsPushSchemas,
+  ...JiraResponseSchemas,
+  ...JiraPushSchemas,
+  ...SshResponseSchemas,
+  ...SshPushSchemas,
+  ...RemoteExecResponseSchemas,
+  ...RemoteExecPushSchemas,
+  ...CustomProvidersResponseSchemas,
+  ...SideloadResponseSchemas,
+  ...SideloadPushSchemas,
+  ...SftpOutboundSchemas,
+  ...ForwardingOutboundSchemas,
+  ...SnippetsOutboundSchemas,
+  ...LogsImportOutboundSchemas,
+  ...SshEnvironmentOutboundSchemas,
+  ...SshRemoteDockerOutboundSchemas,
+  ...SshRemoteDbOutboundSchemas,
+  ...SshRemoteK8sOutboundSchemas,
+  ...DockerResponseSchemas,
+  ...DockerPushSchemas,
+  ...SimulatorResponseSchemas,
+  ...SimulatorPushSchemas,
+  ...ProxyResponseSchemas,
+  ...ProxyPushSchemas,
+  ...AgentDetachedResponseSchemas,
+] as const;
 
 type SessionOutboundOptions = [
   ...typeof SessionOutboundCoreOptions,

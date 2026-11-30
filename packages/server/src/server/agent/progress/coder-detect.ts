@@ -561,3 +561,49 @@ function addRedirect(simple: Simple, operator: string, target: Word): boolean {
   else if (!/^\d*<>?$|^\d*>>?$/.test(operator)) return false;
   return true;
 }
+
+/** Interpreters a CLI's entry script runs under: `node …/codex.js exec`, `bash ./claude -p`. */
+const INTERPRETERS = new Set([
+  "node",
+  "bun",
+  "deno",
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "fish",
+  "python",
+  "python3",
+  "ruby",
+  "perl",
+]);
+const ENTRY_EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".sh", ".py", ".exe"]);
+
+/**
+ * ADR-0073 §7: the coder CLI a live process runs, from its command line as `ps` prints it
+ * (quotes are gone, so this reads words only), or null. Interpreters and their options before
+ * the entry script are skipped, and the script's extension is ignored.
+ */
+export function coderCliOfProcess(commandLine: string): string | null {
+  const words = commandLine.trim().split(/\s+/).filter(Boolean);
+  let index = 0;
+  while (index < words.length) {
+    const name = basename(words[index]);
+    if (PREFIX_COMMANDS.has(name)) {
+      index++;
+      continue;
+    }
+    if (!INTERPRETERS.has(name.replace(/[\d.]+$/, ""))) break;
+    index++;
+    while (index < words.length && words[index].startsWith("-")) index++;
+  }
+  const program = words[index];
+  if (!program) return null;
+  const file = basename(program);
+  const ext = extname(file);
+  const name = ENTRY_EXTENSIONS.has(ext) ? file.slice(0, file.length - ext.length) : file;
+  const rest: Word[] = words
+    .slice(index + 1)
+    .map((value) => ({ value, literal: true, substitutions: [] }));
+  return matchCli(name, rest)?.cli ?? null;
+}

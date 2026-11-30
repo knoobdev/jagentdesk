@@ -45,6 +45,56 @@ describe("AgentProgressService", () => {
 
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  test("detached coders join the inferred coders and the summary counts their groups", async () => {
+    const detachedCoder = {
+      id: "detached:4242:4243",
+      label: "launch.sh",
+      cli: "claude",
+      command: "node ~/fake/claude -p apply",
+      startedAt: new Date(START).toISOString(),
+      state: "running",
+      exitCode: null,
+      logFile: "coder.log",
+      lastLogLine: "step 3",
+      lastLogAt: null,
+      workdir: null,
+      branch: null,
+      commits: [],
+      detachedGroupId: "4242",
+    };
+    const samples: boolean[] = [];
+    const withDetached = new AgentProgressService({
+      store: new AgentProgressStore(
+        async (agentId) => join(dir, `${agentId}.progress.json`),
+        pino({ level: "silent" }),
+      ),
+      logger: pino({ level: "silent" }),
+      agentCwd: () => dir,
+      shellCalls: () => [],
+      backgroundItems: () => [],
+      ledger: async () => null,
+      onSummaryChange: () => undefined,
+      detached: {
+        count: () => 1,
+        coders: async (_agentId, sample) => {
+          samples.push(sample);
+          return [detachedCoder];
+        },
+      },
+      writers: async (paths) => new Map(paths.map((path) => [path, []])),
+      now: () => now,
+    });
+    expect(withDetached.summary("agent")).toEqual({
+      done: 0,
+      total: 0,
+      updatedAt: null,
+      detached: 1,
+    });
+    const progress = await withDetached.get("agent");
+    expect(progress.inferred.coders).toEqual([detachedCoder]);
+    expect(samples).toEqual([true]);
+  });
+
   test("a report replaces the board, keeps the old one in history and survives a restart", async () => {
     await service.report("agent", BOARD);
     expect(service.summary("agent")).toEqual({

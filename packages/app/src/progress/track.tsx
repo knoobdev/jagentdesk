@@ -41,7 +41,7 @@ export const ProgressTrack = memo(function ProgressTrack({
     ? t("progress.pillLabel", { done: summary?.done ?? 0, total: summary?.total ?? 0 })
     : label;
   const segments = useMemo(() => [{ bucket: null, text: label }], [label]);
-  if (!supported || !summary || (!hasBoard && !summary.inferred)) return null;
+  if (!supported || !summary || (!hasBoard && !summary.inferred && !summary.detached)) return null;
   if (!isCompact) {
     return (
       <InspectorPill
