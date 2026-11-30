@@ -2,6 +2,8 @@ package dev.jagentdesk.deviceagent
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -14,6 +16,8 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings as AndroidSettings
 import android.view.WindowManager
 import dev.jagentdesk.deviceagent.core.agent.DeviceBackend
@@ -21,6 +25,7 @@ import dev.jagentdesk.deviceagent.core.agent.DeviceInfo
 import dev.jagentdesk.deviceagent.core.agent.Rect
 import dev.jagentdesk.deviceagent.core.agent.Screen
 import dev.jagentdesk.deviceagent.core.agent.Shot
+import dev.jagentdesk.deviceagent.core.video.VideoEncoderSession
 import dev.jagentdesk.deviceagent.core.wire.ErrorCode
 import dev.jagentdesk.deviceagent.core.wire.WireException
 import dev.jagentdesk.deviceagent.core.wire.jsonOf
@@ -188,6 +193,63 @@ class AndroidBackend(private val context: Context, private val runtime: AgentRun
 
     override fun liveStopped(streamId: String) {
         projection.liveStopped(streamId)
+    }
+
+    // ── H.264 (ADR-0076) ──────────────────────────────────────────────────
+
+    private val encoders by lazy { MediaCodecVideo.probe() }
+
+    override fun videoEncoders(): List<JsonObject> = encoders
+
+    /**
+     * MediaCodec fed by the projection. The codec starts now (so the start response can say
+     * h264); frames flow once the owner has accepted the screen-capture prompt that liveStarted
+     * shows.
+     */
+    override suspend fun openVideo(streamId: String, maxEdge: Int, fps: Double, kbps: Int): VideoEncoderSession? {
+        if (encoders.isEmpty()) return null
+        val scr = screen() ?: return null
+        val session = withContext(Dispatchers.IO) {
+            MediaCodecVideo.open(scr.width, scr.height, maxEdge, fps, kbps) { s -> projection.detachEncoder(s.surface) }
+        }
+        projection.attachEncoder(session.surface, session.width, session.height)
+        return session
+    }
+
+    // ── clipboard (ADR-0076 §2) ───────────────────────────────────────────
+    // Android 10+ lets only the focused app or the default IME read the clipboard: reading from the
+    // background returns nothing and change listeners stay silent until JAgentDesk is in front (or
+    // its keyboard is the active one). Writing works from the background.
+
+    private val main = Handler(Looper.getMainLooper())
+    private val clipboard: ClipboardManager? get() = context.getSystemService(ClipboardManager::class.java)
+
+    override fun clipboardText(): Boolean = true
+
+    override suspend fun readClipboard(): String? = withContext(Dispatchers.Main) {
+        val cm = clipboard ?: wireError(ErrorCode.NOT_SUPPORTED, "the clipboard is not available")
+        val clip = cm.primaryClip ?: return@withContext null
+        if (clip.itemCount == 0) return@withContext null
+        clip.getItemAt(0).coerceToText(context)?.toString()
+    }
+
+    override suspend fun writeClipboard(text: String) = withContext(Dispatchers.Main) {
+        val cm = clipboard ?: wireError(ErrorCode.NOT_SUPPORTED, "the clipboard is not available")
+        cm.setPrimaryClip(ClipData.newPlainText("JAgentDesk", text))
+    }
+
+    override fun watchClipboard(onChange: (String) -> Unit): AutoCloseable? {
+        val cm = clipboard ?: return null
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            val text = try {
+                cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+            } catch (e: SecurityException) {
+                null
+            }
+            if (!text.isNullOrEmpty()) onChange(text)
+        }
+        main.post { cm.addPrimaryClipChangedListener(listener) }
+        return AutoCloseable { main.post { cm.removePrimaryClipChangedListener(listener) } }
     }
 
     // ── input ─────────────────────────────────────────────────────────────

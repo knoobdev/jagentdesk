@@ -57,6 +57,9 @@ interface HelloSource {
     fun capabilities(): List<String>
     fun fileRoots(): List<JsonObject>
     fun status(): JsonObject?
+
+    /** device.hello `features` (ADR-0076): video encoders, clipboard. null = none. */
+    fun features(): JsonObject? = null
 }
 
 /** Shows the 6-digit code; the owner confirms it matches the app. */
@@ -198,7 +201,7 @@ class Client(
             "type" to "device.hello", "protocolVersion" to Wire.PROTOCOL_VERSION, "deviceId" to p.deviceId,
             "publicKey" to id.publicKeyB64Url(), "signature" to B64.url(sig), "info" to source.info(),
             "screen" to source.screen(), "capabilities" to source.capabilities(), "policy" to agent.policy(),
-            "fileRoots" to source.fileRoots(), "status" to source.status(),
+            "fileRoots" to source.fileRoots(), "status" to source.status(), "features" to source.features(),
         ).let { o -> JsonObject(o.filterValues { it !is kotlinx.serialization.json.JsonNull }) }
     }
 
@@ -350,6 +353,7 @@ class Client(
         val update = jsonOf(
             "type" to "device.update", "info" to source.info(), "policy" to agent.policy(), "screen" to source.screen(),
             "capabilities" to source.capabilities(), "fileRoots" to source.fileRoots(), "status" to source.status(),
+            "features" to source.features(),
         ).let { o -> JsonObject(o.filterValues { it !is kotlinx.serialization.json.JsonNull }) }
         scope.launch {
             try {
@@ -437,6 +441,8 @@ class Client(
                 agent.commands.files?.pullAck(id, o.long("offset") ?: return)
             }
             "device.live.ack" -> agent.commands.liveAck(o.str("streamId") ?: return, o.long("seq") ?: return)
+            "device.live.keyframe" -> agent.commands.liveKeyframe(o.str("streamId") ?: return)
+            "device.live.feedback" -> agent.commands.liveFeedback(o.str("streamId") ?: return, o)
             else -> {
                 if (Agent.isRequest(type)) {
                     agent.handleRequest(type, o)

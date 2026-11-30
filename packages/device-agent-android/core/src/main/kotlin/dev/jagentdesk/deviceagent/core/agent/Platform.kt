@@ -1,6 +1,8 @@
 package dev.jagentdesk.deviceagent.core.agent
 
+import dev.jagentdesk.deviceagent.core.wire.ErrorCode
 import dev.jagentdesk.deviceagent.core.wire.jsonOf
+import dev.jagentdesk.deviceagent.core.wire.wireError
 import kotlinx.serialization.json.JsonObject
 
 /** Physical pixels of the controlled display; input coordinates use this space. */
@@ -73,6 +75,25 @@ interface DeviceBackend {
     suspend fun liveFrame(streamId: String, maxEdge: Int, quality: Int): Shot = screenshot(maxEdge, null, quality)
 
     fun liveStopped(streamId: String) {}
+
+    /** H.264 encoders for device.hello `features.videoEncoders` (DeviceVideoEncoderSchema JSON). */
+    fun videoEncoders(): List<JsonObject> = emptyList()
+
+    /**
+     * Starts an H.264 encoder fed by the screen for a live stream: coded size ≤ [maxEdge] (even),
+     * [fps] at most, starting at [kbps]. null = cannot encode here; the stream uses JPEG.
+     */
+    suspend fun openVideo(streamId: String, maxEdge: Int, fps: Double, kbps: Int): dev.jagentdesk.deviceagent.core.video.VideoEncoderSession? = null
+
+    /** Whether [readClipboard]/[writeClipboard]/[watchClipboard] work (features.clipboardText). */
+    fun clipboardText(): Boolean = false
+
+    suspend fun readClipboard(): String? = wireError(ErrorCode.NOT_SUPPORTED, "the clipboard is not available")
+
+    suspend fun writeClipboard(text: String): Unit = wireError(ErrorCode.NOT_SUPPORTED, "the clipboard is not available")
+
+    /** Calls [onChange] with the new text whenever the clipboard changes, until closed. */
+    fun watchClipboard(onChange: (String) -> Unit): AutoCloseable? = null
 }
 
 /** What the owner sees when a host asks for control. */

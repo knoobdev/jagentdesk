@@ -86,11 +86,15 @@ class MainActivity : Activity() {
                 addView(group)
                 val shell = Ui.toggle(this, "Allow shell (inside this app's storage)", s.allowShell) {}
                 val files = Ui.toggle(this, "Allow file transfer", s.allowFiles) {}
+                val clipboard = Ui.toggle(this, "Share clipboard with the host", s.allowClipboard) {}
                 Ui.text(this, "Relay server (empty = the hosted relay)", muted = true)
                 val relay = Ui.field(this, "desk-relay.jagents.workers.dev", s.relay)
                 Ui.button(this, "Save settings") {
                     val mode = if (group.checkedRadioButtonId == 2) "unattended" else "ask"
-                    val next = Settings(name.text.toString().trim().ifEmpty { s.name }, mode, shell.isChecked, files.isChecked, relay.text.toString().trim())
+                    val next = Settings(
+                        name = name.text.toString().trim().ifEmpty { s.name }, mode = mode, allowShell = shell.isChecked,
+                        allowFiles = files.isChecked, allowClipboard = clipboard.isChecked, relay = relay.text.toString().trim(),
+                    )
                     if (mode == "unattended" && s.mode != "unattended") {
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle("Allow unattended control?")
