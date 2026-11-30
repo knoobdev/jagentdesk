@@ -36,6 +36,20 @@ type HelloSource interface {
 	Status() *wire.Status
 }
 
+// FeatureSource is implemented by hello sources that announce ADR-0076 abilities (video
+// encoders, cursor, clipboard, displays).
+type FeatureSource interface {
+	Features(ctx context.Context) *wire.Features
+	Displays(ctx context.Context) []wire.Display
+}
+
+func (c *Client) features(ctx context.Context) (*wire.Features, []wire.Display) {
+	if fs, ok := c.Source.(FeatureSource); ok {
+		return fs.Features(ctx), fs.Displays(ctx)
+	}
+	return nil, nil
+}
+
 type Client struct {
 	Store  *state.Store
 	Agent  *agent.Agent
@@ -271,11 +285,13 @@ func (c *Client) hello(ctx context.Context, p *state.Pairing, nonce string) (*wi
 	if roots == nil {
 		roots = []wire.FileRoot{}
 	}
+	features, displays := c.features(ctx)
 	return &wire.Hello{
 		Type: "device.hello", ProtocolVersion: wire.ProtocolVersion, DeviceID: p.DeviceID,
 		PublicKey: wire.B64URL(key.Public().(ed25519.PublicKey)), Signature: wire.B64URL(sig),
 		Info: c.Source.Info(), Screen: c.Source.Screen(ctx), Capabilities: c.Source.Capabilities(),
 		Policy: c.Agent.Policy(), FileRoots: roots, Children: c.Source.Children(), Status: c.Source.Status(),
+		Features: features, Displays: displays,
 	}, nil
 }
 
@@ -393,8 +409,10 @@ func (c *Client) SendUpdate() {
 		return
 	}
 	pol := c.Agent.Policy()
+	features, displays := c.features(s.ctx)
 	_ = s.SendJSON(wire.Update{Type: "device.update", Policy: &pol, Screen: c.Source.Screen(s.ctx),
-		Capabilities: c.Source.Capabilities(), FileRoots: c.Source.FileRoots(), Children: c.Source.Children(), Status: c.Source.Status()})
+		Capabilities: c.Source.Capabilities(), FileRoots: c.Source.FileRoots(), Children: c.Source.Children(), Status: c.Source.Status(),
+		Features: features, Displays: displays})
 }
 
 func (c *Client) serve(ctx context.Context, ch *relay.Channel, w wire.Welcome) error {
@@ -529,6 +547,20 @@ func (c *Client) handleText(b []byte, s *sink) error {
 		}
 		if json.Unmarshal(b, &a) == nil && c.Agent.Local != nil {
 			c.Agent.Local.LiveAck(a.StreamID, a.Seq)
+		}
+	case "device.live.keyframe":
+		var k struct {
+			StreamID string `json:"streamId"`
+		}
+		if json.Unmarshal(b, &k) == nil && c.Agent.Local != nil {
+			c.Agent.Local.LiveKeyframe(k.StreamID)
+		}
+	case "device.live.feedback":
+		var f struct {
+			StreamID string `json:"streamId"`
+		}
+		if json.Unmarshal(b, &f) == nil && c.Agent.Local != nil {
+			c.Agent.Local.LiveFeedback(f.StreamID, b)
 		}
 	default:
 		if agent.IsRequest(env.Type) {

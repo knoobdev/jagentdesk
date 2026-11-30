@@ -23,6 +23,10 @@ import (
 // MaxLongSide is the spec 45.3 limit for screenshots sent to a model.
 const MaxLongSide = 1280
 
+// MaxVideoLongSide bounds the H.264 live view (DEVICE_VIDEO_MAX_EDGE); JPEG frames and
+// screenshots stay at MaxLongSide.
+const MaxVideoLongSide = 3840
+
 // Controller drives one backend.
 type Controller struct {
 	B platform.Backend
@@ -125,7 +129,11 @@ func (c *Controller) Screenshot(ctx context.Context, o ShotOptions) (*Shot, erro
 	}
 	if _, fast := s.(platform.ScaledScreen); fast && o.Region == nil {
 		// The whole display: grab it scaled the way the live view does (MIT-SHM, StretchBlt).
-		f, err := c.LiveFrame(ctx, d, o.MaxLongSide, nil)
+		maxLong := o.MaxLongSide
+		if maxLong <= 0 || maxLong > MaxLongSide {
+			maxLong = MaxLongSide
+		}
+		f, err := c.LiveFrame(ctx, d, maxLong, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -388,7 +396,7 @@ func (c *Controller) LiveFrame(ctx context.Context, d platform.Display, maxLong 
 	if err != nil {
 		return nil, err
 	}
-	if maxLong <= 0 || maxLong > MaxLongSide {
+	if maxLong <= 0 || maxLong > MaxVideoLongSide {
 		maxLong = MaxLongSide
 	}
 	w, h := ScaledSize(d.Bounds.W, d.Bounds.H, maxLong)
