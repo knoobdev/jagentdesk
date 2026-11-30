@@ -16,6 +16,8 @@ type Actions struct {
 	OpenSettings func()
 	OpenActivity func()
 	Quit         func()
+	// Codec is the OpenH264 switch (Linux); nil elsewhere.
+	Codec CodecMenu
 }
 
 // Tray implements agent.Indicator.
@@ -29,6 +31,12 @@ type Tray struct {
 	status     *systray.MenuItem
 	stop       *systray.MenuItem
 	pause      *systray.MenuItem
+	codec      CodecMenu
+	codecItems *codecItems
+}
+
+type codecItems struct {
+	toggle, attribution, problem, remove, licenses *systray.MenuItem
 }
 
 // Run blocks on the UI thread (macOS requires the main goroutine) until Quit.
@@ -45,6 +53,21 @@ func (t *Tray) Run(a Actions, onReady func()) {
 		t.pause = systray.AddMenuItemCheckbox("Pause control", "Refuse remote control until you resume", false)
 		settings := systray.AddMenuItem("Settings…", "")
 		activity := systray.AddMenuItem("Activity…", "")
+		var codecToggle, codecRemove, codecLicenses <-chan struct{}
+		if a.Codec != nil {
+			st := a.Codec.State()
+			systray.AddSeparator()
+			ci := &codecItems{toggle: systray.AddMenuItemCheckbox(st.Title, "", st.Checked)}
+			ci.attribution = systray.AddMenuItem(st.Attribution, "")
+			ci.attribution.Disable()
+			ci.problem = systray.AddMenuItem("", "")
+			ci.problem.Disable()
+			ci.problem.Hide()
+			ci.remove = systray.AddMenuItem(st.RemoveTitle, "")
+			ci.licenses = systray.AddMenuItem(st.LicensesTitle, "")
+			t.codec, t.codecItems = a.Codec, ci
+			codecToggle, codecRemove, codecLicenses = ci.toggle.ClickedCh, ci.remove.ClickedCh, ci.licenses.ClickedCh
+		}
 		systray.AddSeparator()
 		quit := systray.AddMenuItem("Quit", "")
 		t.ready = true
@@ -65,6 +88,12 @@ func (t *Tray) Run(a Actions, onReady func()) {
 					a.OpenSettings()
 				case <-activity.ClickedCh:
 					a.OpenActivity()
+				case <-codecToggle:
+					go a.Codec.Toggle()
+				case <-codecRemove:
+					go a.Codec.Remove()
+				case <-codecLicenses:
+					go a.Codec.Licenses()
 				case <-quit.ClickedCh:
 					a.Quit()
 					systray.Quit()
@@ -101,11 +130,39 @@ func (t *Tray) SetPaused(p bool) {
 	t.render()
 }
 
+// RefreshCodec redraws the OpenH264 items (progress, state, a failure).
+func (t *Tray) RefreshCodec() { t.render() }
+
 func (t *Tray) render() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.ready {
 		return
+	}
+	if ci := t.codecItems; ci != nil {
+		st := t.codec.State()
+		ci.toggle.SetTitle(st.Title)
+		if st.Checked {
+			ci.toggle.Check()
+		} else {
+			ci.toggle.Uncheck()
+		}
+		if st.Busy {
+			ci.toggle.Disable()
+		} else {
+			ci.toggle.Enable()
+		}
+		if st.Problem != "" {
+			ci.problem.SetTitle(st.Problem)
+			ci.problem.Show()
+		} else {
+			ci.problem.Hide()
+		}
+		if st.CanRemove {
+			ci.remove.Show()
+		} else {
+			ci.remove.Hide()
+		}
 	}
 	systray.SetIcon(icon(t.controlled))
 	switch {

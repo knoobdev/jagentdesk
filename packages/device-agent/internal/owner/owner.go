@@ -23,6 +23,7 @@ import (
 
 	"jagentdesk/device-agent/internal/agent"
 	"jagentdesk/device-agent/internal/conn"
+	"jagentdesk/device-agent/internal/openh264"
 	"jagentdesk/device-agent/internal/state"
 	"jagentdesk/device-agent/internal/wire"
 )
@@ -135,6 +136,8 @@ type Server struct {
 	PairStatus   func() any
 	PairAnswer   func(accept bool) bool
 	Unpair       func() error
+	// OpenH264 is the owner's H.264 codec switch (Linux only; nil elsewhere, ADR-0077).
+	OpenH264 *openh264.Manager
 
 	token string
 	ln    net.Listener
@@ -209,6 +212,9 @@ func (s *Server) routes() http.Handler {
 		}
 		if s.PairStatus != nil {
 			res["pairing"] = s.PairStatus()
+		}
+		if s.OpenH264 != nil {
+			res["openh264"] = s.OpenH264.Status()
 		}
 		writeJSON(w, 200, res)
 	})
@@ -323,6 +329,16 @@ func (s *Server) routes() http.Handler {
 		s.Client.Reconnect()
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
+	api.HandleFunc("GET /api/openh264", func(w http.ResponseWriter, r *http.Request) {
+		if s.OpenH264 == nil {
+			writeJSON(w, 404, map[string]any{"error": openh264.ErrUnsupported.Error()})
+			return
+		}
+		writeJSON(w, 200, s.OpenH264.Status())
+	})
+	api.HandleFunc("POST /api/openh264", func(w http.ResponseWriter, r *http.Request) {
+		s.openH264(w, r)
+	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		// DNS rebinding and cross-site requests: loopback Host only, token always.
 		host, _, _ := net.SplitHostPort(r.Host)
@@ -377,4 +393,42 @@ func Call(dir, method, path string, body any, out any) error {
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
 	return nil
+}
+
+// openH264 turns the codec on (downloading in the background; poll GET /api/openh264), off, or
+// removes it. A download needs "consent": true — the CLI asks the owner first, as the tray does.
+func (s *Server) openH264(w http.ResponseWriter, r *http.Request) {
+	m := s.OpenH264
+	if m == nil {
+		writeJSON(w, 404, map[string]any{"error": openh264.ErrUnsupported.Error()})
+		return
+	}
+	var body struct {
+		Action  string `json:"action"`
+		Consent bool   `json:"consent"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeJSON(w, 400, map[string]any{"error": "bad body"})
+		return
+	}
+	var err error
+	switch body.Action {
+	case "enable":
+		if err = m.EnableAsync(body.Consent); err == nil {
+			writeJSON(w, 202, m.Status())
+			return
+		}
+	case "disable":
+		err = m.Disable()
+	case "remove":
+		err = m.Remove()
+	default:
+		writeJSON(w, 400, map[string]any{"error": "action is enable, disable or remove"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, 409, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, m.Status())
 }

@@ -14,17 +14,20 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+
+	"jagentdesk/device-agent/internal/openh264"
 )
 
-// Cisco's OpenH264 binary, loaded at run time when the person installed it (ADR-0076 "Giấy phép":
-// only Cisco's own binary carries Cisco's patent license; the agent never ships or downloads it).
-// Looked up in this order: $JAGENTDESK_OPENH264_LIB, $XDG_DATA_HOME/jagentdesk/openh264/
-// (~/.local/share/...), then the system library path (libopenh264.so.7 / .8 / .6 / .so).
-// docs/device-agent.md tells the person where to get it.
+// Cisco's OpenH264 binary, loaded at run time once the owner turned it on (ADR-0077: only
+// Cisco's own binary, downloaded to this machine and under the owner's control, carries Cisco's
+// patent license; internal/openh264 downloads and verifies it and SetOpenH264 says whether it may
+// be used). Looked up in this order: the verified download, $JAGENTDESK_OPENH264_LIB, other
+// libopenh264*.so* the owner put in $XDG_DATA_HOME/jagentdesk/openh264/ (~/.local/share/...),
+// then the system library path (libopenh264.so.7 / .6 / .so). Only 2.0–2.5 fit the layouts in
+// openh264_abi.go: 2.6 and later (soname .8) are refused, not misread.
 
 type openH264Lib struct {
-	once    sync.Once
-	err     error
+	mu      sync.Mutex
 	path    string
 	version [4]uint32
 	create  uintptr
@@ -33,60 +36,80 @@ type openH264Lib struct {
 
 var oh264 openH264Lib
 
+var errOpenH264Off = errors.New("OpenH264 is turned off")
+
 func init() { Register(openH264Backend{}) }
 
-func openH264Candidates() []string {
-	if p := os.Getenv("JAGENTDESK_OPENH264_LIB"); p != "" {
-		return []string{p}
-	}
+func openH264Candidates(verified string) []string {
 	var out []string
-	data := os.Getenv("XDG_DATA_HOME")
-	if data == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			data = filepath.Join(home, ".local", "share")
+	if verified != "" {
+		out = append(out, verified)
+	}
+	if p := os.Getenv("JAGENTDESK_OPENH264_LIB"); p != "" {
+		return append(out, p)
+	}
+	matches, _ := filepath.Glob(filepath.Join(openh264.DataDir(), "libopenh264*.so*"))
+	for _, m := range matches {
+		if !openh264.IsManaged(filepath.Base(m)) {
+			out = append(out, m)
 		}
 	}
-	if data != "" {
-		matches, _ := filepath.Glob(filepath.Join(data, "jagentdesk", "openh264", "libopenh264*.so*"))
-		out = append(out, matches...)
-	}
-	return append(out, "libopenh264.so.7", "libopenh264.so.8", "libopenh264.so.6", "libopenh264.so")
+	return append(out, "libopenh264.so.7", "libopenh264.so.6", "libopenh264.so")
 }
 
+// load opens the library once it is allowed. A failure is not remembered: the owner may turn the
+// codec on (download) later without restarting the agent. A loaded library stays loaded.
 func (l *openH264Lib) load() error {
-	l.once.Do(func() {
-		var errs []error
-		for _, p := range openH264Candidates() {
-			h, err := purego.Dlopen(p, purego.RTLD_NOW|purego.RTLD_LOCAL)
+	allowed, verified := openH264Policy()
+	if !allowed {
+		return errOpenH264Off
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.create != 0 {
+		return nil
+	}
+	var errs []error
+	for _, p := range openH264Candidates(verified) {
+		h, err := purego.Dlopen(p, purego.RTLD_NOW|purego.RTLD_LOCAL)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		sym := func(name string) uintptr {
+			s, err := purego.Dlsym(h, name)
 			if err != nil {
 				errs = append(errs, err)
-				continue
+				return 0
 			}
-			sym := func(name string) uintptr {
-				s, err := purego.Dlsym(h, name)
-				if err != nil {
-					errs = append(errs, err)
-					return 0
-				}
-				return s
-			}
-			create, destroy, version := sym("WelsCreateSVCEncoder"), sym("WelsDestroySVCEncoder"), sym("WelsGetCodecVersionEx")
-			if create == 0 || destroy == 0 || version == 0 {
-				_ = purego.Dlclose(h)
-				continue
-			}
-			purego.SyscallN(version, uintptr(unsafe.Pointer(&l.version)))
-			if l.version[0] != 2 {
-				_ = purego.Dlclose(h)
-				errs = append(errs, fmt.Errorf("%s is OpenH264 %d.%d; need 2.x", p, l.version[0], l.version[1]))
-				continue
-			}
-			l.path, l.create, l.destroy = p, create, destroy
-			return
+			return s
 		}
-		l.err = errors.Join(append([]error{errors.New("OpenH264 is not installed")}, errs...)...)
-	})
-	return l.err
+		create, destroy, version := sym("WelsCreateSVCEncoder"), sym("WelsDestroySVCEncoder"), sym("WelsGetCodecVersionEx")
+		if create == 0 || destroy == 0 || version == 0 {
+			_ = purego.Dlclose(h)
+			continue
+		}
+		var v [4]uint32
+		purego.SyscallN(version, uintptr(unsafe.Pointer(&v)))
+		if v[0] != 2 || v[1] > oh264MaxMinor {
+			_ = purego.Dlclose(h)
+			errs = append(errs, fmt.Errorf("%s is OpenH264 %d.%d; need 2.0–2.%d", p, v[0], v[1], oh264MaxMinor))
+			continue
+		}
+		l.path, l.version, l.create, l.destroy = p, v, create, destroy
+		return nil
+	}
+	return errors.Join(append([]error{errors.New("OpenH264 is not installed")}, errs...)...)
+}
+
+// OpenH264Library is the library the encoder uses or can load now ("" when none, or turned off).
+func OpenH264Library() string {
+	if oh264.load() != nil {
+		return ""
+	}
+	oh264.mu.Lock()
+	defer oh264.mu.Unlock()
+	return oh264.path
 }
 
 type openH264Backend struct{}

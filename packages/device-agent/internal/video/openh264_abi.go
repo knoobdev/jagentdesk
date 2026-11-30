@@ -9,11 +9,13 @@ import (
 )
 
 // OpenH264 C ABI (codec_api.h / codec_app_def.h of Cisco's OpenH264 2.x, LP64). The struct
-// layouts were taken from the 2.5.0 headers with offsetof (they are unchanged across 2.x); the
-// encoder refuses any other major version. Kept free of build tags so the layout tests run on
-// every OS.
+// layouts were taken from the 2.5.0 headers with offsetof; 2.5.1 has the same headers. 2.6.0 and
+// 2.7.0 append rPsnr[3] to SLayerBSInfo and bPsnrY/U/V to SSourcePicture and SEncParamExt, so the
+// loader refuses minor versions above oh264MaxMinor. Kept free of build tags so the layout tests
+// run on every OS.
 
 const (
+	oh264MaxMinor             = 5
 	oh264VideoFormatI420      = 23
 	oh264FrameTypeSkip        = 4
 	oh264UsageScreenRealTime  = 1
