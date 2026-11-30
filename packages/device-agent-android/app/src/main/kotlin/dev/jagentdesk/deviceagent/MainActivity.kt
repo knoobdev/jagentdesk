@@ -64,7 +64,7 @@ class MainActivity : Activity() {
                     Ui.text(this, statusLine(), size = 16f)
                     st.detail?.takeIf { st.phase != "online" }?.let { Ui.text(this, it, muted = true) }
                     if (rt.agent.paused) Ui.button(this, "Resume control") { rt.agent.setPaused(false) }
-                    if (st.phase == "offline" || st.phase == "rejected" || st.phase == "disabled") Ui.button(this, "Reconnect") { rt.client.reconnectNow() }
+                    if (st.phase == "offline" || st.phase == "rejected" || st.phase == "disabled" || st.phase == "host_disconnected") Ui.button(this, "Reconnect") { rt.client.reconnectNow() }
                 }
                 if (rt.store.pairing() == null) {
                     Ui.button(this, "Pair with a host") { startActivity(Intent(this@MainActivity, PairActivity::class.java)) }
@@ -158,6 +158,7 @@ class MainActivity : Activity() {
             "removed" -> "This device was removed in the app"
             "disabled" -> "Remote devices is turned off on the host"
             "rejected" -> "The host refused this device"
+            "host_disconnected" -> st.detail ?: "Disconnected by ${st.hostName ?: "your host"}"
             else -> st.phase
         }
     }

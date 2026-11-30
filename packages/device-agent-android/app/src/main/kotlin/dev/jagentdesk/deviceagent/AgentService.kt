@@ -152,6 +152,7 @@ object Notifications {
                 "removed" -> "Removed in the app. Pair again."
                 "disabled" -> "Remote devices is turned off on the host"
                 "rejected" -> st.detail ?: "The host refused this device"
+                "host_disconnected" -> (st.detail ?: "Disconnected by ${st.hostName ?: "your host"}") + " · open the app to reconnect"
                 else -> st.phase
             }
             b.setContentTitle("JAgentDesk Device Agent").setContentText(text)

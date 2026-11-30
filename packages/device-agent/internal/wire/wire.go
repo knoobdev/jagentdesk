@@ -40,6 +40,10 @@ const (
 	CloseHeartbeatTimeout = 4004
 	CloseProtocolError    = 4005
 	CloseDisabled         = 4006
+
+	// ReasonHostDisconnected is the device.rejected reason after Disconnect in the app (ADR-0074 §5):
+	// the socket stays open without service until device.welcome.
+	ReasonHostDisconnected = "host_disconnected"
 )
 
 // Error codes (DeviceErrorCodeSchema).

@@ -54,7 +54,7 @@ type Client struct {
 
 // State is what the owner sees in the tray.
 type State struct {
-	Phase    string `json:"phase"` // unpaired | connecting | online | offline | removed | rejected | disabled
+	Phase    string `json:"phase"` // unpaired | connecting | online | offline | removed | rejected | disabled | host_disconnected
 	HostName string `json:"hostName,omitempty"`
 	Detail   string `json:"detail,omitempty"`
 	SinceMs  int64  `json:"sinceMs"`
@@ -97,7 +97,8 @@ func NewConnectionID() string {
 	return wire.ConnectionIDPrefix + base64.RawURLEncoding.EncodeToString(b)
 }
 
-// Reconnect asks a sleeping Run loop to try now (owner pressed "Reconnect").
+// Reconnect asks a sleeping Run loop to try now (owner pressed "Reconnect"). While the host
+// disconnected this device it asks the host to let it back in (`device.reconnect`).
 func (c *Client) Reconnect() {
 	c.mu.Lock()
 	w := c.wake
@@ -144,6 +145,10 @@ func (c *Client) Run(ctx context.Context) error {
 			_ = c.Store.SavePairing(nil)
 			c.setState("removed", p.HostName, "Removed in the app. Pair this device again.")
 			return ErrRemoved
+		case errors.As(err, &rej) && rej.reason == wire.ReasonHostDisconnected:
+			// The host closed a live session; the redial is parked until Reconnect (ADR-0074 §5).
+			c.setState("host_disconnected", p.HostName, rej.message)
+			backoff = 1500 * time.Millisecond
 		case code == wire.CloseDisabled || (errors.As(err, &rej) && rej.reason == "disabled"):
 			c.setState("disabled", p.HostName, "Remote devices is turned off on the host")
 			backoff = 5 * time.Minute
@@ -300,6 +305,10 @@ func (c *Client) admitAndServe(ctx context.Context, ch *relay.Channel, p *state.
 	actx, cancel = context.WithTimeout(ctx, 30*time.Second)
 	_, raw, err = readJSON(actx, ch, "device.welcome")
 	cancel()
+	var rej *rejectedError
+	if errors.As(err, &rej) && rej.reason == wire.ReasonHostDisconnected {
+		raw, err = c.waitParked(ctx, ch, p, rej.message)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -311,6 +320,68 @@ func (c *Client) admitAndServe(ctx context.Context, ch *relay.Channel, p *state.
 	}
 	c.setState("online", p.HostName, "")
 	return true, c.serve(ctx, ch, w)
+}
+
+// waitParked runs while the host refuses this device after Disconnect (ADR-0074 §5): the socket
+// stays open without service, nothing redials, and the owner sees "Disconnected by {{host}}". It
+// returns the welcome once the host lets the device back in; the owner's Reconnect asks for that
+// with `device.reconnect`. A dead socket returns the host_disconnected rejection so Run keeps the
+// state and redials into the same wait.
+func (c *Client) waitParked(ctx context.Context, ch *relay.Channel, p *state.Pairing, message string) (json.RawMessage, error) {
+	c.setState("host_disconnected", p.HostName, message)
+	c.logger().Info("the host disconnected this device; waiting for Reconnect", "host", p.HostName)
+	c.mu.Lock()
+	wake := c.wake
+	c.mu.Unlock()
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for {
+			select {
+			case <-wctx.Done():
+				return
+			case <-wake:
+				c.logger().Info("owner pressed Reconnect; asking the host")
+				_ = ch.SendJSON(wctx, map[string]any{"type": "device.reconnect"})
+			}
+		}
+	}()
+	gone := &rejectedError{wire.ReasonHostDisconnected, message}
+	for {
+		// The daemon pings every 15 s; 45 s without a frame means the socket is gone.
+		rctx, rcancel := context.WithTimeout(wctx, time.Duration(wire.HeartbeatTimeoutMs)*time.Millisecond)
+		m, err := ch.Recv(rctx)
+		rcancel()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, gone
+		}
+		if m.Binary {
+			continue
+		}
+		var in inbound
+		if json.Unmarshal(m.Data, &in) != nil {
+			continue
+		}
+		switch in.Type {
+		case "device.welcome":
+			return json.RawMessage(m.Data), nil
+		case "device.ping":
+			var ping struct {
+				Ts float64 `json:"ts"`
+			}
+			_ = json.Unmarshal(m.Data, &ping)
+			_ = ch.SendJSON(wctx, map[string]any{"type": "device.pong", "ts": ping.Ts})
+		case "device.rejected":
+			var r wire.Rejected
+			_ = json.Unmarshal(m.Data, &r)
+			if r.Reason != wire.ReasonHostDisconnected {
+				return nil, &rejectedError{r.Reason, r.Message}
+			}
+		}
+	}
 }
 
 type sink struct {
