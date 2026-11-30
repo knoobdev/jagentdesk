@@ -8,7 +8,10 @@ const keyPair = generateKeyPair();
 const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
 wss.on("listening", () => {
   process.stdout.write(
-    JSON.stringify({ port: wss.address().port, daemonPublicKeyB64: exportPublicKey(keyPair.publicKey) }) + "\n",
+    JSON.stringify({
+      port: wss.address().port,
+      daemonPublicKeyB64: exportPublicKey(keyPair.publicKey),
+    }) + "\n",
   );
 });
 wss.on("connection", (ws) => {
@@ -35,5 +38,6 @@ wss.on("connection", (ws) => {
     },
   }).then((c) => {
     channel = c;
+    return c;
   });
 });
