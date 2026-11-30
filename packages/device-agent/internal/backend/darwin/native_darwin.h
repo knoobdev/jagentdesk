@@ -21,3 +21,12 @@ bool jad_accessibility_permission(void);
 void jad_request_permissions(void);
 // JSON array of window trees; caller frees.
 char *jad_ax_tree(int maxNodes, int focusedOnly);
+// Pointer location in global points (top-left origin).
+void jad_cursor_pos(double *x, double *y);
+// Current system cursor as straight-alpha RGBA (caller frees *out), hotspot in image pixels and
+// image pixels per point. Returns 0 on success. *hash identifies the image.
+int jad_cursor_image(unsigned char **out, int *w, int *h, double *hotX, double *hotY, double *scale, uint64_t *hash);
+long jad_clip_count(void);
+// UTF-8 text on the general pasteboard; caller frees; NULL = no text.
+char *jad_clip_read(void);
+int jad_clip_write(const char *utf8);
