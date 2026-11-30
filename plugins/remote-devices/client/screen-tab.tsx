@@ -20,7 +20,7 @@ import {
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { errorMessage, type RemoteDevicesApi } from "./api";
-import { frameUri, SCREEN_FPS, useLiveFrames } from "./live";
+import { frameUri, SCREEN_FPS, useLiveFrames, useLiveRate } from "./live";
 import { useLiveStageWebInput } from "./live-input";
 import {
   deviceStatusKind,
@@ -91,9 +91,12 @@ export function LiveStage({
   touch,
   keyboard,
   onAction,
+  showRate,
   testID,
 }: {
   frame: RemoteDeviceLiveFrame | null;
+  /** The frame rate and latency in the corner (device page, ADR-0074 §2). */
+  showRate?: boolean;
   interactive: boolean;
   touch: boolean;
   keyboard: boolean;
@@ -172,7 +175,20 @@ export function LiveStage({
       ) : (
         <ThemedSpinner uniProps={spinnerTint} />
       )}
+      {showRate && frame ? <LiveRateBadge frame={frame} /> : null}
     </View>
+  );
+}
+
+function LiveRateBadge({ frame }: { frame: RemoteDeviceLiveFrame }) {
+  const { t } = useTranslation();
+  const rate = useLiveRate(frame);
+  return (
+    <Text style={styles.rateBadge} testID="remote-device-live-rate">
+      {rate.rttMs === null
+        ? t("remoteDevices.screen.fps", { fps: rate.fps })
+        : t("remoteDevices.screen.liveRate", { fps: rate.fps, ms: rate.rttMs })}
+    </Text>
   );
 }
 
@@ -393,6 +409,7 @@ function LiveScreen({
         touch={touch}
         keyboard={keyboard && interactive}
         onAction={send}
+        showRate
         testID="remote-device-live"
       />
       {device.capabilities.includes("input") ? (
@@ -426,6 +443,19 @@ const styles = StyleSheet.create((theme: Theme) => ({
     overflow: "hidden",
   },
   frame: { width: "100%", height: "100%" },
+  rateBadge: {
+    position: "absolute",
+    top: theme.spacing[2],
+    right: theme.spacing[2],
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: 2,
+    borderRadius: 6,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+    color: theme.colors.foregroundMuted,
+    backgroundColor: theme.colors.surface1,
+    pointerEvents: "none",
+  },
   // The gesture layer is the stage; the picture never takes the press.
   frameLayer: { width: "100%", height: "100%", pointerEvents: "none" },
   typeRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },

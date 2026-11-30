@@ -27,14 +27,14 @@ minimumMode: "protected" })` from `@jagentdesk/relay/e2ee` (Noise NK 25519/ChaCh
 
 Limits inside the channel:
 
-| Limit                                   | Value                                     |
-| --------------------------------------- | ----------------------------------------- |
-| One message (text or binary, plaintext) | 8 MiB (`DEVICE_MAX_MESSAGE_BYTES`)        |
-| File chunk payload                      | 1 MiB (`DEVICE_FILE_CHUNK_BYTES`)         |
-| Unacknowledged file bytes in flight     | 8 MiB (`DEVICE_FILE_WINDOW_BYTES`)        |
-| Screenshot / live frame longest edge    | 1280 px                                   |
-| Live frames                             | ≤ 4 fps, ≤ 2 unacknowledged               |
-| Heartbeat                               | ping every 15 s; no frame for 45 s = dead |
+| Limit                                   | Value                                          |
+| --------------------------------------- | ---------------------------------------------- |
+| One message (text or binary, plaintext) | 8 MiB (`DEVICE_MAX_MESSAGE_BYTES`)             |
+| File chunk payload                      | 1 MiB (`DEVICE_FILE_CHUNK_BYTES`)              |
+| Unacknowledged file bytes in flight     | 8 MiB (`DEVICE_FILE_WINDOW_BYTES`)             |
+| Screenshot / live frame longest edge    | 1280 px                                        |
+| Live frames                             | ≤ 20 fps (`DEVICE_LIVE_MAX_FPS`), window below |
+| Heartbeat                               | ping every 15 s; no frame for 45 s = dead      |
 
 Reconnect after any close with backoff (1.5 s doubling to 30 s, ±20 % jitter), then pairing-free admission again. Close
 codes on the device socket after the handshake: `4001` rejected, `4002` replaced by a newer socket of the same device,
@@ -215,7 +215,7 @@ scaled screenshot coordinates the model sees back to device pixels; the device n
 | `device.file.push.commit` | `transferId`                                                           | `size`, `sha256`                                                                                                                                                            |
 | `device.file.pull.begin`  | `transferId`, `path`, `offset`                                         | `size`, `sha256`, `mtimeMs`                                                                                                                                                 |
 | `device.file.cancel`      | `transferId`                                                           | —                                                                                                                                                                           |
-| `device.live.start`       | `streamId`, `maxFps ≤ 4`, `maxEdge ≤ 1280`, `quality`                  | —                                                                                                                                                                           |
+| `device.live.start`       | `streamId`, `maxFps ≤ 20`, `maxEdge ≤ 1280`, `quality`                 | —                                                                                                                                                                           |
 | `device.live.stop`        | `streamId`                                                             | —                                                                                                                                                                           |
 
 ### Input actions
@@ -275,11 +275,29 @@ offset }` the daemon sent, and ends with `device.file.pull.done { transferId, si
 ### Live view
 
 `device.live.start { streamId, maxFps, maxEdge, quality }` → the device sends `device.live.frame` binary frames at most
-`maxFps`, skipping frames when two are unacknowledged; the daemon answers each with `device.live.ack { streamId, seq }`.
-Send a frame only when the screen changed or every 2 s. `device.live.stop`, session end and Stop end the stream; a
-`device.live.start` with a known `streamId` on another session replaces it (the daemon does this when the person's first
-input upgrades their session). The
-daemon only runs a stream while someone in the app is watching.
+`maxFps`; the daemon answers each with `device.live.ack { streamId, seq }`. `maxEdge` and `quality` are the best the
+device may use. `device.live.stop`, session end and Stop end the stream; a `device.live.start` with a known `streamId`
+replaces it (the daemon does this when the person's first input upgrades their session, and when it changes the rate).
+The daemon only runs a stream while someone in the app is watching. Agent screenshots are separate and unchanged.
+
+The device page asks for 15 fps (ADR-0074 §2). Agents from v0.12.7 adapt to what they measure (agents up to v0.12.6 cap
+at 4 fps with two frames in flight, and daemons up to v0.12.6 ask for ≤ 4):
+
+- **Window.** Frames in flight cover one quietest round trip at the target rate (`ceil(minRtt × fps) + 1`, 2 to 8). It
+  follows the minimum round trip, not the smoothed one: queued frames raise the smoothed round trip, and a window that
+  grew with it would queue still more.
+- **Quality before rate.** When frames queue (smoothed round trip > minimum + max(150 ms, minimum / 2), or above 1 s),
+  or acks come back well below the target rate while the window is full, the device drops to the quality rung whose
+  frames fit the delivered bytes per second (1280 px q70 … 480 px q30), and lowers the frame rate only at the bottom.
+  It probes back up every 2 s while the link is quiet: rate first, then quality.
+- **CPU.** Capture and JPEG encode run as two stages. Encoding slower than the interval lowers the rung; a full-screen
+  grab slower than the interval (a smaller frame does not make it cheaper) caps the rate.
+- **Newest wins.** A frame is captured only when the previous one left; it waits behind every other message, so
+  responses, acks and pings never queue behind frames.
+- **Unchanged screens** are not encoded or sent, except one frame every 2 s.
+
+Frames from v0.12.7 agents carry `capturedAtMs` (device clock) and `stats { fps, targetFps, quality, maxEdge, rttMs,
+captureMs, kbps }`; the daemon forwards both to the app for the corner overlay.
 
 ## iOS host
 

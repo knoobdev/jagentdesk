@@ -28,6 +28,13 @@ import java.util.concurrent.ConcurrentHashMap
 interface Sink {
     suspend fun sendJson(o: JsonObject)
     suspend fun sendBinary(header: JsonObject, payload: ByteArray, offset: Int = 0, length: Int = payload.size)
+
+    /**
+     * A live view frame (ADR-0074 §2): written only when nothing else waits and the socket queue is
+     * short, so responses, acks and pings never queue behind frames. Returns when it was handed to
+     * the socket.
+     */
+    suspend fun sendLiveFrame(header: JsonObject, payload: ByteArray) = sendBinary(header, payload)
 }
 
 /** Answered with a binary frame (screenshot, shell read) or streamed (pull): no JSON response follows. */

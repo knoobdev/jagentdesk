@@ -46,6 +46,17 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
   build loses its grants on every update.
 - **macOS 15 SDK has no `CGDisplayCreateImage`.** It is resolved with `dlsym` for macOS 13; 14+ uses
   `SCScreenshotManager`.
+- **Windows: register Win32 callbacks once.** `syscall.NewCallback` keeps every distinct function value for the life
+  of the process and the runtime aborts after 2000 (`too many callback functions`). A closure made per call registers
+  a new one each time: v0.12.6 did that in `Displays()`, which the live view called three times per frame, so a
+  watched Windows device crashed after 2–4 minutes and came back when the service restarted it (the relay shows the
+  daemon's data socket closing with 1001 "Client disconnected"). Keep callbacks package-level.
+- **One writer per connection** (`internal/conn/sink.go`). Responses, acks and pings leave in order; live frames wait
+  behind them and a newer frame replaces a waiting one. Writes carry no context deadline: cancelling a context in the
+  middle of a coder/websocket write closes the socket. The heartbeat (45 s without a message) catches a dead link.
+- **The live view grabs through MIT-SHM on X11** (`internal/backend/x11/shm_linux.go`) and StretchBlt on Windows,
+  scaled during the copy. A core `GetImage` of a 1600 × 1000 desktop moves 6.4 MB through the X socket (100–180 ms
+  in the Xvfb test, 30 ms with MIT-SHM). A remote X server or another IPC namespace falls back to `GetImage`.
 - **Windows: the agent must run in the user's session.** The installer registers a service (`install --system`) whose
   only job is to start `run` in the active console session; session 0 sees no desktop. `SendInput` cannot reach
   elevated windows or UAC prompts (UIPI).

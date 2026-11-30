@@ -313,34 +313,6 @@ func (c *Client) admitAndServe(ctx context.Context, ch *relay.Channel, p *state.
 	return true, c.serve(ctx, ch, w)
 }
 
-type sink struct {
-	ch       *relay.Channel
-	ctx      context.Context
-	lastSent atomic.Int64
-}
-
-func (s *sink) SendJSON(v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(s.ctx, 60*time.Second)
-	defer cancel()
-	s.lastSent.Store(time.Now().UnixMilli())
-	return s.ch.Send(ctx, relay.Message{Data: b})
-}
-
-func (s *sink) SendBinary(header any, payload []byte) error {
-	b, err := wire.EncodeBinary(header, payload)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(s.ctx, 60*time.Second)
-	defer cancel()
-	s.lastSent.Store(time.Now().UnixMilli())
-	return s.ch.Send(ctx, relay.Message{Binary: true, Data: b})
-}
-
 // SendUpdate sends device.update with the current policy and hello fields.
 func (c *Client) SendUpdate() {
 	c.mu.Lock()
@@ -357,8 +329,7 @@ func (c *Client) SendUpdate() {
 func (c *Client) serve(ctx context.Context, ch *relay.Channel, w wire.Welcome) error {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &sink{ch: ch, ctx: sctx}
-	s.lastSent.Store(time.Now().UnixMilli())
+	s := newSink(sctx, ch)
 	c.mu.Lock()
 	c.sinkCur = s
 	c.mu.Unlock()
@@ -395,7 +366,7 @@ func (c *Client) serve(ctx context.Context, ch *relay.Channel, w wire.Welcome) e
 				return
 			}
 			if now-s.lastSent.Load() >= interval.Milliseconds() {
-				_ = s.SendJSON(map[string]any{"type": "device.ping", "ts": now})
+				s.post(map[string]any{"type": "device.ping", "ts": now})
 			}
 			if time.Since(screenCheck) > 10*time.Second {
 				screenCheck = time.Now()
@@ -454,7 +425,8 @@ func (c *Client) handleText(b []byte, s *sink) error {
 			Ts float64 `json:"ts"`
 		}
 		_ = json.Unmarshal(b, &p)
-		return s.SendJSON(map[string]any{"type": "device.pong", "ts": p.Ts})
+		s.post(map[string]any{"type": "device.pong", "ts": p.Ts})
+		return nil
 	case "device.pong":
 		return nil
 	case "device.rejected":
@@ -495,7 +467,7 @@ func (c *Client) handleText(b []byte, s *sink) error {
 			c.Agent.HandleRequest(env, json.RawMessage(b))
 		} else if len(env.Type) > 8 && env.Type[len(env.Type)-8:] == ".request" && env.RequestID != "" {
 			// A newer daemon's request this agent does not know.
-			return s.SendJSON(wire.Response(env.Type, env.RequestID, nil, wire.Errorf(wire.ErrNotSupported, "%s is not supported by this agent version", env.Type)))
+			s.post(wire.Response(env.Type, env.RequestID, nil, wire.Errorf(wire.ErrNotSupported, "%s is not supported by this agent version", env.Type)))
 		}
 	}
 	return nil

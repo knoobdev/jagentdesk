@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteDevicesApi, RemoteDevicesPush } from "./api";
-import { staleAfterMs, watchDevice } from "./live";
+import { countRecent, hostFps, staleAfterMs, watchDevice } from "./live";
 import type { RemoteDeviceLiveFrame } from "./types";
 
-function fakeApi() {
+function fakeApi(live15 = true) {
   const calls: Array<{ type: string; params: Record<string, unknown> }> = [];
   const handlers = new Set<(message: RemoteDevicesPush) => void>();
   const api = {
-    client: null,
+    client: { getLastServerInfoMessage: () => ({ features: { remoteDevicesLive15: live15 } }) },
     call: async (type: string, params: Record<string, unknown>) => {
       calls.push({ type, params });
       return { requestId: "r", error: null, streamId: "s" };
@@ -33,7 +33,41 @@ function fakeApi() {
   return { api, calls, frame };
 }
 
+describe("live rate", () => {
+  it("asks hosts without the adaptive live view for at most 4 fps", () => {
+    expect(hostFps(15, true)).toBe(15);
+    expect(hostFps(15, false)).toBe(4);
+    expect(hostFps(0.5, false)).toBe(0.5);
+  });
+
+  it("counts the frames of the last second", () => {
+    const arrivals = [0, 100, 900, 1_050, 1_500];
+    expect(countRecent(arrivals, 1_600)).toBe(3);
+    expect(arrivals).toEqual([900, 1_050, 1_500]);
+    expect(countRecent(arrivals, 5_000)).toBe(0);
+  });
+});
+
 describe("watchDevice", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("asks an older host for 4 fps when the device page wants 15", () => {
+    const { api, calls } = fakeApi(false);
+    const stop = watchDevice(
+      api,
+      "d1",
+      15,
+      () => {},
+      () => {},
+    );
+    expect(calls[0]).toEqual({
+      type: "remote_devices.live.start.request",
+      params: { key: "d1", maxFps: 4 },
+    });
+    stop();
+  });
+
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 

@@ -7,7 +7,8 @@ import type {
   SessionInboundMessage,
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import type { RemoteDevicesService } from "./service.js";
+import { LiveFramePusher } from "./live-push.js";
+import type { LiveFrame, RemoteDevicesService } from "./service.js";
 import type { DeviceActor } from "./sessions.js";
 
 export const REMOTE_DEVICES_RPC_METHODS = [
@@ -49,12 +50,33 @@ export function createRemoteDevicesSession(params: {
   service: RemoteDevicesService | null;
   home: string;
   push(message: SessionOutboundMessage): void;
+  /** Bytes queued on the session's transport, or null when unknown. */
+  transportBufferedAmount?: () => number | null;
 }): BuiltinSessionContribution {
   const subscriberId = `app_${randomBytes(6).toString("base64url")}`;
   const liveKeys = new Set<string>();
   const shells = new Set<string>();
   let unsubscribeShells: (() => void) | null = null;
   const push = (message: unknown) => params.push(message as SessionOutboundMessage);
+  const frames = new LiveFramePusher({
+    bufferedAmount: () => params.transportBufferedAmount?.() ?? null,
+    push: (frame: LiveFrame) =>
+      push({
+        type: "remote_devices.live.frame",
+        payload: {
+          key: frame.deviceKey,
+          streamId: frame.streamId,
+          seq: frame.seq,
+          width: frame.width,
+          height: frame.height,
+          sourceWidth: frame.sourceWidth,
+          sourceHeight: frame.sourceHeight,
+          jpegBase64: Buffer.from(frame.jpeg).toString("base64"),
+          ...(frame.capturedAtMs !== undefined ? { capturedAtMs: frame.capturedAtMs } : {}),
+          ...(frame.stats ? { stats: frame.stats } : {}),
+        },
+      }),
+  });
 
   // oxlint-disable-next-line complexity -- one case per RPC
   const handle = async (message: RemoteDevicesRequest): Promise<Record<string, unknown>> => {
@@ -83,20 +105,7 @@ export function createRemoteDevicesSession(params: {
         const streamId = await service.liveSubscribe(
           message.key,
           subscriberId,
-          (frame) =>
-            push({
-              type: "remote_devices.live.frame",
-              payload: {
-                key: frame.deviceKey,
-                streamId: frame.streamId,
-                seq: frame.seq,
-                width: frame.width,
-                height: frame.height,
-                sourceWidth: frame.sourceWidth,
-                sourceHeight: frame.sourceHeight,
-                jpegBase64: Buffer.from(frame.jpeg).toString("base64"),
-              },
-            }),
+          (frame) => frames.offer(frame),
           message.maxFps ?? 4,
         );
         liveKeys.add(message.key);
@@ -104,6 +113,7 @@ export function createRemoteDevicesSession(params: {
       }
       case "remote_devices.live.stop.request":
         liveKeys.delete(message.key);
+        frames.forget(message.key);
         await service.liveUnsubscribe(message.key, subscriberId);
         return {};
       case "remote_devices.control.take.request":
@@ -229,6 +239,7 @@ export function createRemoteDevicesSession(params: {
       }
     },
     stop() {
+      frames.stop();
       unsubscribeShells?.();
       unsubscribeShells = null;
       const service = params.service;

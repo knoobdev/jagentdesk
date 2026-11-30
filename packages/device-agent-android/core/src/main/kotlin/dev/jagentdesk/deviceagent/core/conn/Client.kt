@@ -31,6 +31,7 @@ import dev.jagentdesk.deviceagent.core.wire.parseJsonObject
 import dev.jagentdesk.deviceagent.core.wire.response
 import dev.jagentdesk.deviceagent.core.wire.str
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -41,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -215,19 +217,75 @@ class Client(
         }
     }
 
-    private inner class ChannelSink(val ch: SecureChannel) : Sink {
+    /**
+     * The connection's only writer (ADR-0074 §2/§4). Messages leave in the order they were sent;
+     * live frames wait until nothing else is queued and the socket holds less than
+     * [LIVE_SOCKET_QUEUE_BYTES], so a busy live view never delays a response, an ack or a ping by
+     * more than one frame. OkHttp reports a frame as sent once it is in its own queue (up to 4 MiB
+     * here), which is why the socket queue is checked and not only this one.
+     */
+    private inner class ChannelSink(val ch: SecureChannel, scope: CoroutineScope) : Sink {
         @Volatile
         var lastSentMs = System.currentTimeMillis()
 
-        override suspend fun sendJson(o: JsonObject) {
-            lastSentMs = System.currentTimeMillis()
-            ch.sendText(o.toString())
+        private inner class Out(val binary: Boolean, val data: ByteArray, val live: Boolean, val done: CompletableDeferred<Unit>)
+
+        private val ordered = Channel<Out>(Channel.UNLIMITED)
+        private val live = Channel<Out>(Channel.UNLIMITED)
+
+        val writer = scope.launch {
+            try {
+                while (true) {
+                    // select is biased to its first clause: ordered messages win over live frames.
+                    val next = ordered.tryReceive().getOrNull() ?: select {
+                        ordered.onReceive { it }
+                        live.onReceive { it }
+                    }
+                    write(next)
+                }
+            } catch (e: Throwable) {
+                val failure = e as? Exception ?: TransportClosedException(-1, "writer stopped")
+                for (q in listOf(ordered, live)) {
+                    q.close(failure)
+                    while (true) q.tryReceive().getOrNull()?.done?.completeExceptionally(failure) ?: break
+                }
+                // A failed write ends only the writer: the read loop sees the close and its code
+                // (4003 removed, 4006 disabled…), which a rethrow here would hide.
+                if (e is CancellationException) throw e
+            }
         }
 
-        override suspend fun sendBinary(header: JsonObject, payload: ByteArray, offset: Int, length: Int) {
+        private suspend fun write(m: Out) {
+            if (m.live) {
+                // A live frame waits for a short socket queue; ordered messages go in front of it.
+                while (ch.queuedBytes() > LIVE_SOCKET_QUEUE_BYTES) {
+                    val first = ordered.tryReceive().getOrNull()
+                    if (first != null) write(first) else delay(5)
+                }
+            }
             lastSentMs = System.currentTimeMillis()
-            ch.send(true, BinaryFrame.encode(header, payload, offset, length))
+            try {
+                ch.send(m.binary, m.data)
+                m.done.complete(Unit)
+            } catch (e: Exception) {
+                m.done.completeExceptionally(e)
+                throw e
+            }
         }
+
+        private suspend fun enqueue(q: Channel<Out>, binary: Boolean, data: ByteArray, isLive: Boolean = false) {
+            val out = Out(binary, data, isLive, CompletableDeferred())
+            q.send(out)
+            out.done.await()
+        }
+
+        override suspend fun sendJson(o: JsonObject) = enqueue(ordered, false, o.toString().toByteArray(Charsets.UTF_8))
+
+        override suspend fun sendBinary(header: JsonObject, payload: ByteArray, offset: Int, length: Int) =
+            enqueue(ordered, true, BinaryFrame.encode(header, payload, offset, length))
+
+        override suspend fun sendLiveFrame(header: JsonObject, payload: ByteArray) =
+            enqueue(live, true, BinaryFrame.encode(header, payload, 0, payload.size), isLive = true)
     }
 
     /** device.update with the current policy and hello fields (owner changed a setting). */
@@ -246,7 +304,7 @@ class Client(
     }
 
     private suspend fun serve(ch: SecureChannel, welcome: JsonObject) = coroutineScope {
-        val sink = ChannelSink(ch)
+        val sink = ChannelSink(ch, this)
         current = sink
         agent.attach(sink)
         val lastRecv = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
@@ -292,6 +350,7 @@ class Client(
             }
         } finally {
             heart.cancel()
+            sink.writer.cancel()
             current = null
             agent.attach(null)
         }
@@ -394,6 +453,9 @@ class Client(
 
     companion object {
         private val random = SecureRandom()
+
+        /** A live frame is handed to the socket only while it holds less than this (≈ 2 frames). */
+        const val LIVE_SOCKET_QUEUE_BYTES = 256L * 1024
 
         /** "dev_" + 22 base64url chars (16 random bytes). */
         fun newConnectionId(): String = Wire.CONNECTION_ID_PREFIX + B64.url(ByteArray(16).also { random.nextBytes(it) })

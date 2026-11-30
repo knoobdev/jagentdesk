@@ -17,16 +17,22 @@ import (
 )
 
 const (
-	ProtocolVersion          = 1
-	ConnectionIDPrefix       = "dev_"
-	MaxMessageBytes          = 8 * 1024 * 1024
-	FileChunkBytes           = 1024 * 1024
-	FileWindowBytes          = 8 * 1024 * 1024
-	HeartbeatIntervalMs      = 15_000
-	HeartbeatTimeoutMs       = 45_000
-	ScreenshotMaxEdge        = 1280
-	LiveMaxFPS               = 4
+	ProtocolVersion     = 1
+	ConnectionIDPrefix  = "dev_"
+	MaxMessageBytes     = 8 * 1024 * 1024
+	FileChunkBytes      = 1024 * 1024
+	FileWindowBytes     = 8 * 1024 * 1024
+	HeartbeatIntervalMs = 15_000
+	HeartbeatTimeoutMs  = 45_000
+	ScreenshotMaxEdge   = 1280
+	// LiveMaxFPS is the highest maxFps a live.start may ask for (ADR-0074 §2); daemons up to
+	// v0.12.6 ask for ≤ 4. LiveTargetFPS is what the device page asks for.
+	LiveMaxFPS    = 20
+	LiveTargetFPS = 15
+	// LiveMaxUnackedFrames is the protocol v1 window; the adaptive window starts here and grows
+	// with the measured round trip up to LiveMaxInFlightFrames.
 	LiveMaxUnackedFrames     = 2
+	LiveMaxInFlightFrames    = 8
 	ConsentTimeoutMs         = 120_000
 	PairingOfferTTLMs        = 10 * 60_000
 	ShellOutputRetainedBytes = 4 * 1024 * 1024

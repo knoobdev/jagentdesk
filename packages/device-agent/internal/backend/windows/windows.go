@@ -40,6 +40,9 @@ var (
 	pCreateDIBSection              = gdi32.NewProc("CreateDIBSection")
 	pSelectObject                  = gdi32.NewProc("SelectObject")
 	pBitBlt                        = gdi32.NewProc("BitBlt")
+	pStretchBlt                    = gdi32.NewProc("StretchBlt")
+	pSetStretchBltMode             = gdi32.NewProc("SetStretchBltMode")
+	pSetBrushOrgEx                 = gdi32.NewProc("SetBrushOrgEx")
 	pDeleteObject                  = gdi32.NewProc("DeleteObject")
 	pDeleteDC                      = gdi32.NewProc("DeleteDC")
 	pGetDpiForMonitor              = shcore.NewProc("GetDpiForMonitor")
@@ -80,29 +83,47 @@ type monitorInfoEx struct {
 	Device  [32]uint16
 }
 
-func (w *Win) Displays(context.Context) ([]platform.Display, error) {
-	var out []platform.Display
-	cb := syscall.NewCallback(func(hm, hdc, lprc, data uintptr) uintptr {
-		mi := monitorInfoEx{Size: uint32(unsafe.Sizeof(monitorInfoEx{}))}
-		if r, _, _ := pGetMonitorInfoW.Call(hm, uintptr(unsafe.Pointer(&mi))); r == 0 {
-			return 1
-		}
-		scale := 1.0
-		var dx, dy uint32
-		if pGetDpiForMonitor.Find() == nil {
-			if r, _, _ := pGetDpiForMonitor.Call(hm, 0, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); r == 0 && dx > 0 {
-				scale = float64(dx) / 96
-			}
-		}
-		out = append(out, platform.Display{
-			ID: strconv.Itoa(len(out)), Name: windows.UTF16ToString(mi.Device[:]), Scale: scale, Primary: mi.Flags&1 != 0,
-			Bounds: platform.Rect{X: int(mi.Monitor.Left), Y: int(mi.Monitor.Top), W: int(mi.Monitor.Right - mi.Monitor.Left), H: int(mi.Monitor.Bottom - mi.Monitor.Top)},
-		})
+// The EnumDisplayMonitors callback is registered once for the process. syscall.NewCallback keeps
+// every distinct function value forever and the runtime aborts the process after 2000 of them
+// ("too many callback functions"); a closure made per call registered a new one each time, and the
+// live view, which enumerates displays for every frame, crashed the agent after 2–4 minutes
+// (the device then dropped off the relay until the service restarted it).
+var (
+	enumOnce sync.Once
+	enumCB   uintptr
+	enumMu   sync.Mutex
+	enumOut  []platform.Display
+)
+
+func enumMonitor(hm, hdc, lprc, data uintptr) uintptr {
+	mi := monitorInfoEx{Size: uint32(unsafe.Sizeof(monitorInfoEx{}))}
+	if r, _, _ := pGetMonitorInfoW.Call(hm, uintptr(unsafe.Pointer(&mi))); r == 0 {
 		return 1
+	}
+	scale := 1.0
+	var dx, dy uint32
+	if pGetDpiForMonitor.Find() == nil {
+		if r, _, _ := pGetDpiForMonitor.Call(hm, 0, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); r == 0 && dx > 0 {
+			scale = float64(dx) / 96
+		}
+	}
+	enumOut = append(enumOut, platform.Display{
+		ID: strconv.Itoa(len(enumOut)), Name: windows.UTF16ToString(mi.Device[:]), Scale: scale, Primary: mi.Flags&1 != 0,
+		Bounds: platform.Rect{X: int(mi.Monitor.Left), Y: int(mi.Monitor.Top), W: int(mi.Monitor.Right - mi.Monitor.Left), H: int(mi.Monitor.Bottom - mi.Monitor.Top)},
 	})
-	if r, _, err := pEnumDisplayMonitors.Call(0, 0, cb, 0); r == 0 {
+	return 1
+}
+
+func (w *Win) Displays(context.Context) ([]platform.Display, error) {
+	enumOnce.Do(func() { enumCB = syscall.NewCallback(enumMonitor) })
+	enumMu.Lock()
+	defer enumMu.Unlock()
+	enumOut = nil
+	if r, _, err := pEnumDisplayMonitors.Call(0, 0, enumCB, 0); r == 0 {
 		return nil, fmt.Errorf("windows: EnumDisplayMonitors: %v", err)
 	}
+	out := enumOut
+	enumOut = nil
 	if len(out) == 0 {
 		return nil, errors.New("windows: no display (is the agent running in the user's session?)")
 	}
@@ -160,12 +181,43 @@ func (w *Win) Capture(ctx context.Context, displayID string, region *platform.Re
 	if ok, _, err := pBitBlt.Call(mem, 0, 0, uintptr(r.W), uintptr(r.H), screen, uintptr(d.Bounds.X+r.X), uintptr(d.Bounds.Y+r.Y), srcCopy|captureBlt); ok == 0 {
 		return nil, fmt.Errorf("windows: BitBlt: %v", err)
 	}
-	src := unsafe.Slice((*byte)(bits), r.W*r.H*4)
 	img := image.NewRGBA(image.Rect(0, 0, r.W, r.H))
-	for i := 0; i < len(src); i += 4 {
-		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = src[i+2], src[i+1], src[i], 0xff
-	}
+	BGRAToRGBA(img.Pix, unsafe.Slice((*byte)(bits), r.W*r.H*4))
 	return img, nil
+}
+
+// CaptureScaled copies a whole display straight into dst's size with StretchBlt (HALFTONE), so
+// the live view never copies or converts the full-resolution desktop (platform.ScaledScreen).
+func (w *Win) CaptureScaled(_ context.Context, d platform.Display, dst *image.RGBA) error {
+	dw, dh := dst.Rect.Dx(), dst.Rect.Dy()
+	if dw <= 0 || dh <= 0 {
+		return errors.New("windows: empty target")
+	}
+	screen, _, _ := pGetDC.Call(0)
+	if screen == 0 {
+		return fmt.Errorf("%w: no desktop DC (secure desktop or locked screen)", platform.ErrPermission)
+	}
+	defer pReleaseDC.Call(0, screen)
+	mem, _, _ := pCreateCompatibleDC.Call(screen)
+	defer pDeleteDC.Call(mem)
+	bi := bitmapInfoHeader{Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), Width: int32(dw), Height: -int32(dh), Planes: 1, BitCount: 32}
+	var bits unsafe.Pointer
+	bmp, _, _ := pCreateDIBSection.Call(mem, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 {
+		return errors.New("windows: CreateDIBSection failed")
+	}
+	defer pDeleteObject.Call(bmp)
+	old, _, _ := pSelectObject.Call(mem, bmp)
+	defer pSelectObject.Call(mem, old)
+	const srcCopy, captureBlt, halftone = 0x00CC0020, 0x40000000, 4
+	_, _, _ = pSetStretchBltMode.Call(mem, halftone)
+	_, _, _ = pSetBrushOrgEx.Call(mem, 0, 0, 0)
+	if ok, _, err := pStretchBlt.Call(mem, 0, 0, uintptr(dw), uintptr(dh), screen, uintptr(d.Bounds.X), uintptr(d.Bounds.Y),
+		uintptr(d.Bounds.W), uintptr(d.Bounds.H), srcCopy|captureBlt); ok == 0 {
+		return fmt.Errorf("windows: StretchBlt: %v", err)
+	}
+	BGRAToRGBA(dst.Pix, unsafe.Slice((*byte)(bits), dw*dh*4))
+	return nil
 }
 
 // ---------------------------------------------------------------- input

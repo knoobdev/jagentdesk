@@ -88,7 +88,7 @@ with `error: string | null`. Gate the surface on `server_info.features.remoteDev
 | `remote_devices.pairing.list`                       | —                                                                                                   | `offers[]`                                        | read       |
 | `remote_devices.pairing.approve`                    | `offerId`, `accepted`                                                                               | `offer`                                           | manage     |
 | `remote_devices.pairing.cancel`                     | `offerId`                                                                                           | —                                                 | manage     |
-| `remote_devices.live.start`                         | `key`, `maxFps?` (≤ 4; grid 0.5)                                                                    | `streamId`                                        | manage     |
+| `remote_devices.live.start`                         | `key`, `maxFps?` (≤ 20, older hosts ≤ 4; page 15, grid 0.5)                                         | `streamId`                                        | manage     |
 | `remote_devices.live.stop`                          | `key`                                                                                               | —                                                 | manage     |
 | `remote_devices.control.take` / `.give_back`        | `key`                                                                                               | —                                                 | manage     |
 | `remote_devices.input`                              | `key`, `action` (device pixels)                                                                     | —                                                 | manage     |
@@ -106,7 +106,7 @@ Pushes: `remote_devices.device.changed { key, device | null }`, `remote_devices.
 `offer.state` is `comparing`, show `offer.code` next to the device's 6 digits and an Approve button),
 `remote_devices.transfer.changed { transfer }` (`state`: `running`, `waiting` while the device is offline, `done`,
 `failed`, `cancelled`), `remote_devices.activity.appended { entry }`. Only to the session that asked:
-`remote_devices.live.frame { key, seq, width, height, sourceWidth, sourceHeight, jpegBase64 }`,
+`remote_devices.live.frame { key, seq, width, height, sourceWidth, sourceHeight, jpegBase64, capturedAtMs?, stats? }`,
 `remote_devices.shell.output { shellId, offset, data }`, `remote_devices.shell.exited`.
 
 A finished download is fetched like any daemon file: `file_download_token_request { cwd: dirname(localPath), path:
@@ -117,11 +117,21 @@ localPath }`. Live view and terminals end when the app session closes.
 Tools → **Devices** (`/h/:serverId/remote-devices?device=<key>&tab=<tab>`). The Gumloop sidebar used to label
 Simulators "Devices"; that name belongs to this section now and Simulators keep their own title.
 
-- **One live stream per device per session.** The device page (4 fps) and the grid (0.5 fps) share it in `live.ts`;
-  it runs at the highest rate asked for and stops with the last viewer. The first input upgrades the person's session
-  from `screen` to `screen,input`; the device ends the old session's stream and the daemon restarts it on the new
-  session under the same `streamId`. A device reconnect still ends the stream, so the client starts one again once it
-  has been quiet for three frame intervals (at least 6 s).
+- **One live stream per device per session.** The device page (15 fps) and the grid (0.5 fps) share it in `live.ts`;
+  it runs at the highest rate asked for and stops with the last viewer. Ask for more than 4 fps only when
+  `server_info.features.remoteDevicesLive15` is set: older hosts refuse it. The first input upgrades the person's
+  session from `screen` to `screen,input`; the device ends the old session's stream and the daemon restarts it on the
+  new session under the same `streamId`.
+- **A device reconnect keeps the stream.** The daemon keeps the person's streams and their granted session when the
+  device drops, and restarts them under the same `streamId` once the device is back (`remote_device_live_resumed`);
+  devices keep granted sessions for 2 minutes, so nobody is asked again (ADR-0074 §4). The client still starts a
+  stream again after it has been quiet for three frame intervals (at least 6 s). `remote_device_offline` logs the
+  close `code`, `reason`, how long the link was up and how long the device had been silent.
+- **Frames to the app are newest-wins** (`server/live-push.ts`). While the session's transport holds more than
+  512 KB, the newest frame per device waits and replaces the one before it, so a slow phone or relay path never
+  builds a backlog in the daemon or the relay.
+- **FPS / latency overlay.** The device page shows the frames received in the last second and the device's ack round
+  trip (`stats.rttMs`) in the corner of the view.
 - **Input is in device pixels** of the latest frame (`sourceWidth × sourceHeight`). A press that moves less than 6 px
   is a click or tap; a held touch is a long press. On web, keyboard capture types printable keys as text, so any layout
   or IME reaches the device, and sends the rest as chords. `type` needs the `input` capability; touch-only devices get

@@ -140,8 +140,11 @@ export const RemoteDevicesRequestSchemas = [
   request("remote_devices.pairing.cancel.request", { offerId: z.string().min(1) }),
   request("remote_devices.live.start.request", {
     key,
-    /** ≤ 4; the grid view uses 0.5. */
-    maxFps: z.number().positive().max(4).optional(),
+    /**
+     * The grid view uses 0.5; the device page 15. Daemons up to v0.12.6 refuse more than 4: ask for
+     * more only when `server_info.features.remoteDevicesLive15` is set.
+     */
+    maxFps: z.number().positive().max(20).optional(),
   }),
   request("remote_devices.live.stop.request", { key }),
   request("remote_devices.control.take.request", { key }),
@@ -262,6 +265,23 @@ export const RemoteDevicesPushSchemas = [
       sourceWidth: z.number(),
       sourceHeight: z.number(),
       jpegBase64: z.string(),
+      /** Device clock at capture (daemons and agents from v0.12.7). */
+      capturedAtMs: z.number().optional(),
+      /**
+       * Device rate control (fps sent in the last second, target fps, JPEG quality, longest edge,
+       * ack round trip, kbps) for the corner overlay (ADR-0074 §2).
+       */
+      stats: z
+        .object({
+          fps: z.number().optional(),
+          targetFps: z.number().optional(),
+          quality: z.number().optional(),
+          maxEdge: z.number().optional(),
+          rttMs: z.number().optional(),
+          captureMs: z.number().optional(),
+          kbps: z.number().optional(),
+        })
+        .optional(),
     }),
   }),
   /** Only to the session that opened the shell. `data` is UTF-8 terminal output. */

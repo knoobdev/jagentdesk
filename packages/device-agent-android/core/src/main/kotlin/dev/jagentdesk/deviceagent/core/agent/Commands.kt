@@ -34,8 +34,14 @@ class Commands(
     val shells: ShellManager?,
     private val scope: CoroutineScope,
 ) {
-    private class Live(val sessionId: String, val job: Job) {
+    private class Live(val sessionId: String, val job: Job, val rate: LiveRate) {
         val sendLock = Mutex()
+
+        /** Sent and not yet acked: seq → (sent at ms, bytes). Guarded by itself. */
+        val flights = LinkedHashMap<Long, LongArray>()
+
+        /** Wakes the loop when an ack frees the window. */
+        val acks = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
         @Volatile
         var acked = -1L
@@ -145,41 +151,72 @@ class Commands(
 
     // ── live view ─────────────────────────────────────────────────────────
 
+    /**
+     * Live view (ADR-0074 §2): aims at the requested rate (15 on the device page, 20 at most) and
+     * adapts to the acks: quality and size go down first, the frame rate after that. A new frame
+     * is captured only when the window has room and the previous one left; an unchanged screen is
+     * sent once every 2 s.
+     */
     private fun startLive(sessionJob: Job, sessionId: String, streamId: String, fps: Double, maxEdge: Int, quality: Int, sink: Sink) {
         live.remove(streamId)?.job?.cancel()
         val job = Job(sessionJob)
-        val l = Live(sessionId, job)
+        val l = Live(sessionId, job, LiveRate(fps, maxEdge, quality, System.currentTimeMillis()))
         live[streamId] = l
         scope.launch(job) {
             try {
                 backend.liveStarted(streamId)
-                val interval = (1000.0 / fps).toLong()
                 var lastSum: ByteArray? = null
                 var lastSent = 0L
                 var seq = 0L
+                var next = System.currentTimeMillis()
+                val recent = ArrayDeque<LongArray>() // (sent at, bytes) of the last second
                 while (true) {
-                    delay(interval)
-                    if (seq - 1 - l.acked >= Wire.LIVE_MAX_UNACKED_FRAMES) continue
+                    val (window, inFlight) = synchronized(l.flights) {
+                        val now = System.currentTimeMillis()
+                        l.flights.entries.removeIf { now - it.value[0] > 5_000 } // a lost ack must not stall
+                        l.rate.window() to l.flights.size
+                    }
+                    if (inFlight >= window) {
+                        synchronized(l.flights) { l.rate.blocked(System.currentTimeMillis()) }
+                        kotlinx.coroutines.withTimeoutOrNull(1_000) { l.acks.receive() }
+                        continue
+                    }
+                    val wait = next - System.currentTimeMillis()
+                    if (wait > 0) delay(wait)
+                    val (level, interval) = synchronized(l.flights) { l.rate.current() to l.rate.intervalMs() }
+                    next = System.currentTimeMillis() + interval.toLong()
+                    val started = System.currentTimeMillis()
                     val shot = try {
-                        backend.liveFrame(streamId, maxEdge, quality)
+                        backend.liveFrame(streamId, level.edge, level.quality)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         continue
                     }
+                    val capturedAt = System.currentTimeMillis()
+                    // The backend grabs and encodes in one call; both scale with the frame size.
+                    synchronized(l.flights) { l.rate.produced(0.0, (capturedAt - started).toDouble(), capturedAt) }
                     val sum = MessageDigest.getInstance("SHA-256").digest(shot.jpeg)
-                    if (lastSum != null && sum.contentEquals(lastSum) && System.currentTimeMillis() - lastSent < 2000) continue
+                    if (lastSum != null && sum.contentEquals(lastSum) && capturedAt - lastSent < LiveRate.KEYFRAME_EVERY_MS) continue
+                    while (recent.isNotEmpty() && capturedAt - recent.first()[0] > 1_000) recent.removeFirst()
+                    val stats = synchronized(l.flights) { l.rate.stats(recent.size, recent.sumOf { it[1] } * 8 / 1000) }
                     val header = jsonOf(
                         "type" to "device.live.frame", "streamId" to streamId, "seq" to seq, "mime" to "image/jpeg",
                         "width" to shot.width, "height" to shot.height, "sourceWidth" to shot.sourceWidth, "sourceHeight" to shot.sourceHeight,
-                        "sourceX" to shot.sourceX, "sourceY" to shot.sourceY,
+                        "sourceX" to shot.sourceX, "sourceY" to shot.sourceY, "capturedAtMs" to capturedAt, "stats" to stats,
                     )
                     l.sendLock.withLock {
                         coroutineContext.ensureActive()
-                        sink.sendBinary(header, shot.jpeg)
+                        sink.sendLiveFrame(header, shot.jpeg)
                     }
+                    val sentAt = System.currentTimeMillis()
+                    synchronized(l.flights) {
+                        l.rate.sent(shot.jpeg.size)
+                        if (seq > l.acked) l.flights[seq] = longArrayOf(sentAt, shot.jpeg.size.toLong())
+                    }
+                    recent.addLast(longArrayOf(sentAt, shot.jpeg.size.toLong()))
                     lastSum = sum
-                    lastSent = System.currentTimeMillis()
+                    lastSent = capturedAt
                     seq++
                 }
             } finally {
@@ -190,7 +227,14 @@ class Commands(
     }
 
     fun liveAck(streamId: String, seq: Long) {
-        live[streamId]?.let { if (seq > it.acked) it.acked = seq }
+        val l = live[streamId] ?: return
+        val now = System.currentTimeMillis()
+        synchronized(l.flights) {
+            if (seq > l.acked) l.acked = seq
+            l.flights[seq]?.let { l.rate.ack((now - it[0]).toDouble(), it[1], now) }
+            l.flights.keys.removeIf { it <= seq }
+        }
+        l.acks.trySend(Unit)
     }
 
     private fun stopLive(streamId: String) {

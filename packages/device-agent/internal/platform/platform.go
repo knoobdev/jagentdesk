@@ -45,6 +45,14 @@ type Screen interface {
 	Capture(ctx context.Context, displayID string, region *Rect) (image.Image, error)
 }
 
+// ScaledScreen is implemented by backends with a faster whole-display grab for the live view
+// (X11 MIT-SHM, Windows StretchBlt). dst's size is the scaled size; d is the display as the caller
+// resolved it (a stream resolves displays about once a second, not per frame). Answer
+// ErrUnsupported to make the caller fall back to Capture.
+type ScaledScreen interface {
+	CaptureScaled(ctx context.Context, d Display, dst *image.RGBA) error
+}
+
 type Button string
 
 const (

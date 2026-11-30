@@ -66,6 +66,7 @@ export function register(host: BuiltinServerHost) {
       service: remoteDevicesEngines.get(services) ?? null,
       home: services.home,
       push: services.push,
+      transportBufferedAmount: () => services.transportBufferedAmount(),
     }),
   );
   host.agentTools((registerTool, context) => {
