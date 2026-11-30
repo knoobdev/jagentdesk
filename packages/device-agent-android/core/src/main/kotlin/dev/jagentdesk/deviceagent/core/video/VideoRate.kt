@@ -69,6 +69,8 @@ class VideoRate(minKbps: Int, maxKbps: Int, maxFps: Double, now: Long) {
     private var lastDown = Long.MIN_VALUE / 2
     private var viewerCap = 0
     private var trouble = false
+    /** A keyframe is still draining through the bottleneck; its queue is not congestion. */
+    private var graceUntil = Long.MIN_VALUE / 2
     var captureMs = 0.0
         private set
     var encodeMs = 0.0
@@ -133,6 +135,12 @@ class VideoRate(minKbps: Int, maxKbps: Int, maxFps: Double, now: Long) {
     }
 
     /** Acked kbit/s over the last span; 0 with too few samples. */
+    /** Gives a keyframe of [bytes] time to drain before the queue it builds counts as congestion. */
+    fun keyframeSent(bytes: Long, now: Long) {
+        val rate = maxOf(delivered(), kbps, minKbps.toDouble()) * 1000 / 8
+        graceUntil = now + (bytes / rate * 1000).toLong() + minRtt.toLong()
+    }
+
     fun delivered(): Double {
         if (acks.size < 4) return 0.0
         val span = (acks.last()[0] - acks.first()[0]) / 1000.0
@@ -157,16 +165,21 @@ class VideoRate(minKbps: Int, maxKbps: Int, maxFps: Double, now: Long) {
             lastChange = now
             return true
         }
-        val q = queueDelay()
-        val congested = trouble || q > maxOf(QUEUE_HIGH, minRtt / 2) || srtt > MAX_RTT || starved(now)
-        if (congested && now - lastDown >= maxOf(minOf(srtt, MAX_RTT), 250.0)) {
+        val grace = now < graceUntil
+        val q = if (grace) 0.0 else queueDelay()
+        val congested = trouble || q > maxOf(QUEUE_HIGH, minRtt / 2) || (srtt > MAX_RTT && !grace) || starved(now)
+        // After a cut the smoothed round trip still shows the draining queue; cutting on it again
+        // takes the bitrate far below the link. Viewer drop reports act at once.
+        val hold = if (trouble) 250.0 else maxOf(2 * minOf(srtt, MAX_RTT), 1000.0)
+        if (congested && now - lastDown >= hold) {
             trouble = false
             lastDown = now
             lastChange = now
             if (kbps > minKbps) {
-                var next = kbps * 0.7
+                // To what the link delivered, a little under it, never below half in one step.
+                var next = kbps * 0.85
                 val d = delivered()
-                if (d > 0) next = minOf(next, d * 0.85)
+                if (d > 0) next = minOf(next, maxOf(d * 0.9, kbps * 0.5))
                 kbps = maxOf(minKbps.toDouble(), next)
                 return true
             }
@@ -177,7 +190,9 @@ class VideoRate(minKbps: Int, maxKbps: Int, maxFps: Double, now: Long) {
             return false
         }
         val cpuRoom = stage < interval * 0.6
-        if (!congested && q < maxOf(QUEUE_LOW, minRtt / 4) && srtt < MAX_RTT / 2 && since >= PROBE_IDLE) {
+        // Ramp every second once the link has been calm for 5 s; right after a cut, wait longer.
+        val probe = if (now - lastDown > 5_000) 1_000L else PROBE_IDLE
+        if (!congested && q < maxOf(QUEUE_LOW, minRtt / 4) && srtt < MAX_RTT / 2 && since >= probe) {
             when {
                 fps < maxFps && cpuRoom -> fps = minOf(maxFps, fps + 5)
                 kbps < ceiling() -> kbps = minOf(ceiling(), kbps * 1.15 + 100)

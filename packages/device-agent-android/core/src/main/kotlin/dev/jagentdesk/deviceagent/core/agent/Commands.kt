@@ -395,6 +395,7 @@ class Commands(
             val sentAt = System.currentTimeMillis()
             synchronized(v.flights) {
                 if (pkt.seq > v.acked) v.flights[pkt.seq] = longArrayOf(sentAt, pkt.data.size.toLong())
+                if (pkt.keyframe) v.rate.keyframeSent(pkt.data.size.toLong(), sentAt)
             }
             recent.addLast(longArrayOf(sentAt, pkt.data.size.toLong()))
             val (kbps, fps) = synchronized(v.flights) { v.rate.kbps.toInt() to v.rate.fps }

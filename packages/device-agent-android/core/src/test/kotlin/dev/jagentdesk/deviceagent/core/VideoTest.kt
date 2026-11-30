@@ -221,12 +221,34 @@ class VideoRateTest {
         val low = VideoRate(500, 8000, 30.0, 0)
         low.kbps = 1000.0
         low.fps = 15.0
-        var now = feed(low, 0, 70, 15.0, 20.0, 4000)
-        assertTrue("fps ${low.fps}", low.fps > 15)
-        assertEquals(1000, low.kbps.toInt())
-        repeat(10) { now = feed(low, now, 60, 30.0, 20.0, 4000) }
+        var now = 0L
+        repeat(600) {
+            now += 50
+            low.ack(20.0, 4000, now)
+            assertTrue("bitrate ${low.kbps} rose at fps ${low.fps}", low.kbps <= 1000 || low.fps >= 30)
+        }
         assertEquals(30.0, low.fps, 0.0)
         assertTrue(low.kbps > 1000 && low.kbps <= 8000)
+    }
+
+    @Test
+    fun cutsOnceToTheDeliveredRate() {
+        val r = VideoRate(500, 8000, 30.0, 0)
+        var now = feed(r, 0, 60, 30.0, 30.0, 10_000)
+        now = feed(r, now, 30, 30.0, 600.0, 8000)
+        assertTrue("cut to ${r.kbps} on a 1.9 Mbit/s link", r.kbps >= 1400)
+    }
+
+    @Test
+    fun keyframeQueueIsNotCongestion() {
+        val r = VideoRate(500, 8000, 30.0, 0)
+        var now = feed(r, 0, 60, 30.0, 30.0, 8000)
+        val before = r.kbps
+        r.keyframeSent(150_000, now)
+        now = feed(r, now, 10, 30.0, 400.0, 8000)
+        assertTrue("keyframe queue cut ${r.kbps}", r.kbps >= before)
+        feed(r, now, 60, 30.0, 600.0, 8000)
+        assertTrue("persistent queue ignored ${r.kbps}", r.kbps < before)
     }
 
     @Test
