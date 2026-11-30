@@ -10,16 +10,18 @@ import {
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { Hand, Keyboard, Undo2 } from "lucide-react-native";
+import { Hand, Keyboard, Pause, Play, TextCursorInput, Undo2 } from "lucide-react-native";
 import {
   Alert,
   Button,
   isWeb,
+  useHostFeature,
   useIsCompactFormFactor,
   useToast,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { errorMessage, type RemoteDevicesApi } from "./api";
+import { DeviceChatPanel, DeviceComposer, useDeviceChat } from "./device-chat";
 import { frameUri, SCREEN_FPS, useLiveFrames } from "./live";
 import { useLiveStageWebInput } from "./live-input";
 import {
@@ -33,9 +35,11 @@ import {
 } from "./model";
 import type { DeviceInputAction, RemoteDeviceLiveFrame, RemoteDeviceView } from "./types";
 
-// Screen tab (spec 45.2): the live view (≤ 4 fps, only while open) with mouse/touch/keyboard
-// mapped to device pixels, "Take control" / "Give back to agent", keyboard capture on desktop web
-// and the OS buttons (Ctrl+Alt+Del on Windows, Home/Back/Recents on phones).
+// Screen tab (spec 45.2): the live view (only while open) with mouse/touch/keyboard mapped to
+// device pixels, "Take control" / "Give back to agent" (the person's input next to the agent's,
+// ADR-0074 §1), "Pause agent" / "Resume agent", keyboard capture on desktop web, "Type text…" and
+// the OS buttons (Ctrl+Alt+Del on Windows, Home/Back/Recents on phones). Below the live view is the
+// agent composer, and the chosen agent's chat sits next to it (device-chat.tsx, ADR-0074 §3).
 
 const ThemedSpinner = withUnistyles(ActivityIndicator);
 const ThemedTextInput = withUnistyles(TextInput);
@@ -178,10 +182,12 @@ export function LiveStage({
 
 export function ScreenTab({
   api,
+  serverId,
   device,
   active,
 }: {
   api: RemoteDevicesApi | null;
+  serverId: string;
   device: RemoteDeviceView;
   active: boolean;
 }) {
@@ -196,10 +202,10 @@ export function ScreenTab({
   if (!device.capabilities.includes("live") && !device.capabilities.includes("screen")) {
     return <Text style={styles.muted}>{t("remoteDevices.screen.noLive")}</Text>;
   }
-  return <LiveScreen api={api} device={device} active={active} />;
+  return <LiveScreen api={api} serverId={serverId} device={device} active={active} />;
 }
 
-/** "Type text": sends a whole string at once (phones, IME, pasting). */
+/** "Type text…": sends a whole string at once (phones, IME, pasting). */
 function TypeTextRow({
   interactive,
   onSend,
@@ -217,6 +223,7 @@ function TypeTextRow({
   return (
     <View style={styles.typeRow}>
       <ThemedTextInput
+        autoFocus
         value={text}
         onChangeText={setText}
         onSubmitEditing={send}
@@ -242,23 +249,35 @@ function TypeTextRow({
 
 function ScreenToolbar({
   controlledByMe,
+  agentPaused,
+  showPause,
   showKeyboard,
+  showTypeText,
   keyboard,
+  typing,
   interactive,
   keys,
   frame,
   onControl,
+  onPause,
   onToggleKeyboard,
+  onToggleTyping,
   onKey,
 }: {
   controlledByMe: boolean;
+  agentPaused: boolean;
+  showPause: boolean;
   showKeyboard: boolean;
+  showTypeText: boolean;
   keyboard: boolean;
+  typing: boolean;
   interactive: boolean;
   keys: OsKey[];
   frame: RemoteDeviceLiveFrame | null;
   onControl: () => void;
+  onPause: () => void;
   onToggleKeyboard: () => void;
+  onToggleTyping: () => void;
   onKey: (entry: OsKey) => void;
 }) {
   const { t } = useTranslation();
@@ -275,6 +294,19 @@ function ScreenToolbar({
           ? t("remoteDevices.screen.giveBack")
           : t("remoteDevices.screen.takeControl")}
       </Button>
+      {showPause ? (
+        <Button
+          size="sm"
+          variant={agentPaused ? "default" : "outline"}
+          leftIcon={agentPaused ? Play : Pause}
+          onPress={onPause}
+          testID="remote-device-pause-agent"
+        >
+          {agentPaused
+            ? t("remoteDevices.screen.resumeAgent")
+            : t("remoteDevices.screen.pauseAgent")}
+        </Button>
+      ) : null}
       {showKeyboard ? (
         <Button
           size="sm"
@@ -285,6 +317,18 @@ function ScreenToolbar({
           testID="remote-device-keyboard"
         >
           {t("remoteDevices.screen.keyboard")}
+        </Button>
+      ) : null}
+      {showTypeText ? (
+        <Button
+          size="sm"
+          variant={typing ? "default" : "outline"}
+          leftIcon={TextCursorInput}
+          onPress={onToggleTyping}
+          disabled={!interactive}
+          testID="remote-device-type-text"
+        >
+          {t("remoteDevices.screen.typeText")}
         </Button>
       ) : null}
       {keys.map((entry) => (
@@ -299,12 +343,15 @@ function ScreenToolbar({
   );
 }
 
+// oxlint-disable-next-line complexity -- the screen's toolbar state in one place
 function LiveScreen({
   api,
+  serverId,
   device,
   active,
 }: {
   api: RemoteDevicesApi | null;
+  serverId: string;
   device: RemoteDeviceView;
   active: boolean;
 }) {
@@ -312,10 +359,16 @@ function LiveScreen({
   const toast = useToast();
   const kind = deviceStatusKind(device);
   const live = useLiveFrames(api, device.key, SCREEN_FPS, active && device.online);
+  const chat = useDeviceChat(serverId, device);
+  const coControl = useHostFeature(serverId, "remoteDevicesCoControl");
   const [keyboard, setKeyboard] = useState(false);
-  const controlledByMe = kind === "controlled";
+  const [typing, setTyping] = useState(false);
+  // COMPAT(remoteDevicesCoControl): an older host reports Take control as `inUseBy: user` only.
+  const controlledByMe = device.userControl ?? kind === "controlled";
+  const agentPaused = device.agentPaused === true;
   const agentHolds = kind === "in_use" || kind === "waiting";
-  const interactive = device.online && !agentHolds;
+  // Take control turns the person's input on next to the agent (ADR-0074 §1).
+  const interactive = device.online && (controlledByMe || !agentHolds);
   const touch = isTouchDevice(device);
   // A phone browser has no hardware keyboard to capture; it uses "Type text".
   const compact = useIsCompactFormFactor();
@@ -356,54 +409,78 @@ function LiveScreen({
       .call(type, { key: device.key })
       .catch((error: unknown) => toast.error(errorMessage(error)));
   }, [api, controlledByMe, device.key, toast]);
+  const pause = useCallback(() => {
+    if (!api) return;
+    const type = agentPaused
+      ? "remote_devices.agent.resume.request"
+      : "remote_devices.agent.pause.request";
+    void api
+      .call(type, { key: device.key })
+      .catch((error: unknown) => toast.error(errorMessage(error)));
+  }, [agentPaused, api, device.key, toast]);
   const toggleKeyboard = useCallback(() => setKeyboard((value) => !value), []);
+  const toggleTyping = useCallback(() => setTyping((value) => !value), []);
   const sendText = useCallback((text: string) => send({ kind: "type", text }), [send]);
+  const agentTitle = device.inUseBy?.kind === "agent" ? device.inUseBy.agentTitle : undefined;
   let holderNotice: string | null = null;
-  if (agentHolds)
-    holderNotice = device.inUseBy?.agentTitle
-      ? t("remoteDevices.screen.agentInControl", { agent: device.inUseBy.agentTitle })
+  if (agentPaused) holderNotice = t("remoteDevices.screen.agentPaused");
+  else if (agentHolds && controlledByMe && agentTitle)
+    holderNotice = t("remoteDevices.screen.sharedControl", { agent: agentTitle });
+  else if (agentHolds && !controlledByMe)
+    holderNotice = agentTitle
+      ? t("remoteDevices.screen.agentInControl", { agent: agentTitle })
       : t("remoteDevices.screen.viewOnly");
+  const canType = device.capabilities.includes("input");
   return (
-    <View style={styles.root} testID="remote-device-screen-tab">
-      <ScreenToolbar
-        controlledByMe={controlledByMe}
-        showKeyboard={isWeb && !touch && !compact}
-        keyboard={keyboard}
-        interactive={interactive}
-        keys={keys}
-        frame={live.frame}
-        onControl={control}
-        onToggleKeyboard={toggleKeyboard}
-        onKey={runKey}
-      />
-      {holderNotice ? (
-        <Text style={styles.muted} testID="remote-device-view-only">
-          {holderNotice}
-        </Text>
-      ) : null}
-      {keyboard && interactive ? (
-        <Text style={styles.keyboardOn} testID="remote-device-keyboard-on">
-          {t("remoteDevices.screen.keyboardOn")}
-        </Text>
-      ) : null}
-      {live.error ? <Alert variant="error" title={live.error} /> : null}
-      <LiveStage
-        frame={live.frame}
-        interactive={interactive}
-        touch={touch}
-        keyboard={keyboard && interactive}
-        onAction={send}
-        testID="remote-device-live"
-      />
-      {device.capabilities.includes("input") ? (
-        <TypeTextRow interactive={interactive} onSend={sendText} />
-      ) : null}
+    <View style={styles.row} testID="remote-device-screen-tab">
+      <View style={styles.root}>
+        <ScreenToolbar
+          controlledByMe={controlledByMe}
+          agentPaused={agentPaused}
+          showPause={coControl}
+          showKeyboard={isWeb && !touch && !compact}
+          showTypeText={canType}
+          keyboard={keyboard}
+          typing={typing}
+          interactive={interactive}
+          keys={keys}
+          frame={live.frame}
+          onControl={control}
+          onPause={pause}
+          onToggleKeyboard={toggleKeyboard}
+          onToggleTyping={toggleTyping}
+          onKey={runKey}
+        />
+        {holderNotice ? (
+          <Text style={styles.muted} testID="remote-device-view-only">
+            {holderNotice}
+          </Text>
+        ) : null}
+        {keyboard && interactive ? (
+          <Text style={styles.keyboardOn} testID="remote-device-keyboard-on">
+            {t("remoteDevices.screen.keyboardOn")}
+          </Text>
+        ) : null}
+        {canType && typing ? <TypeTextRow interactive={interactive} onSend={sendText} /> : null}
+        {live.error ? <Alert variant="error" title={live.error} /> : null}
+        <LiveStage
+          frame={live.frame}
+          interactive={interactive}
+          touch={touch}
+          keyboard={keyboard && interactive}
+          onAction={send}
+          testID="remote-device-live"
+        />
+        <DeviceComposer serverId={serverId} device={device} chat={chat} focused={active} />
+      </View>
+      <DeviceChatPanel serverId={serverId} device={device} chat={chat} />
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  root: { flex: 1, minHeight: 0, gap: theme.spacing[2] },
+  row: { flex: 1, minHeight: 0, flexDirection: "row", gap: theme.spacing[3] },
+  root: { flex: 1, minWidth: 0, minHeight: 0, gap: theme.spacing[2] },
   toolbar: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: theme.spacing[2] },
   meta: {
     marginLeft: "auto",

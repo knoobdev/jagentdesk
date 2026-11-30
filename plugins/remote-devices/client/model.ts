@@ -16,7 +16,9 @@ export type DeviceStatusKind = "online" | "offline" | "in_use" | "controlled" | 
 
 export function deviceStatusKind(device: RemoteDeviceView): DeviceStatusKind {
   if (!device.online || device.state === "offline") return "offline";
-  if (device.inUseBy?.kind === "user") return "controlled";
+  // An agent working next to the person's Take control still shows as "In use by {{agent}}".
+  if (device.inUseBy?.kind === "agent" && device.state !== "waiting_for_owner") return "in_use";
+  if (device.userControl || device.inUseBy?.kind === "user") return "controlled";
   if (device.state === "waiting_for_owner") return "waiting";
   if (device.state === "in_use" || device.inUseBy) return "in_use";
   return "online";

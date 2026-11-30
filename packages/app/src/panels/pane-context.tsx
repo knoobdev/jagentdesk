@@ -10,6 +10,8 @@ export interface PaneContextValue {
   tabId: string;
   target: WorkspaceTabTarget;
   host?: PaneHost;
+  /** The screen around an embedded pane has its own composer for this agent (device page). */
+  hideComposer?: boolean;
   fileNavigationRevision?: number;
   openTab: (target: WorkspaceTabTarget) => void;
   closeCurrentTab: () => void;

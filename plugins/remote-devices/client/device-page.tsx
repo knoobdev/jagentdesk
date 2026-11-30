@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Power, Trash2 } from "lucide-react-native";
+import { ArrowLeft, Plug, Power, Trash2 } from "lucide-react-native";
 import {
   Button,
   PageHeader,
@@ -88,7 +88,7 @@ function TabBody({
 }) {
   switch (id) {
     case "screen":
-      return <ScreenTab api={api} device={device} active={active} />;
+      return <ScreenTab api={api} serverId={serverId} device={device} active={active} />;
     case "files":
       return <FilesTab api={api} serverId={serverId} device={device} />;
     case "shell":
@@ -144,6 +144,13 @@ export function DevicePage({
       .then(() => toast.show(t("remoteDevices.disconnected", { name: device.name })))
       .catch((error: unknown) => toast.error(errorMessage(error)));
   }, [api, device.deviceId, device.name, t, toast]);
+  const reconnect = useCallback(() => {
+    if (!api) return;
+    void api
+      .call("remote_devices.reconnect.request", { deviceId: device.deviceId })
+      .then(() => toast.show(t("remoteDevices.reconnected", { name: device.name })))
+      .catch((error: unknown) => toast.error(errorMessage(error)));
+  }, [api, device.deviceId, device.name, t, toast]);
   const remove = useCallback(async () => {
     if (!api) return;
     const confirmed = await confirmDialog({
@@ -172,16 +179,28 @@ export function DevicePage({
     () =>
       isChild ? null : (
         <>
-          <Button
-            size="sm"
-            variant="outline"
-            leftIcon={Power}
-            onPress={disconnect}
-            disabled={!device.online}
-            testID="remote-device-disconnect"
-          >
-            {t("remoteDevices.actions.disconnect")}
-          </Button>
+          {device.disconnectedByHost ? (
+            <Button
+              size="sm"
+              variant="default"
+              leftIcon={Plug}
+              onPress={reconnect}
+              testID="remote-device-reconnect"
+            >
+              {t("remoteDevices.actions.reconnect")}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              leftIcon={Power}
+              onPress={disconnect}
+              disabled={!device.online}
+              testID="remote-device-disconnect"
+            >
+              {t("remoteDevices.actions.disconnect")}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="destructive"
@@ -193,7 +212,7 @@ export function DevicePage({
           </Button>
         </>
       ),
-    [device.online, disconnect, isChild, pressRemove, t],
+    [device.disconnectedByHost, device.online, disconnect, isChild, pressRemove, reconnect, t],
   );
   const tabRow = useMemo(
     () => (

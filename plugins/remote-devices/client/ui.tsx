@@ -71,6 +71,7 @@ export function statusLabel(
     case "online":
       return t("remoteDevices.status.online");
     case "offline":
+      if (device.disconnectedByHost) return t("remoteDevices.status.disconnected");
       return device.lastSeenMs > 0
         ? t("remoteDevices.status.offline", { time: formatTimeAgo(new Date(device.lastSeenMs)) })
         : t("remoteDevices.status.offlineNever");
