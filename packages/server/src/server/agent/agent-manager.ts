@@ -2258,8 +2258,13 @@ export class AgentManager {
   private createDetachedService(options: AgentManagerOptions): AgentDetachedService {
     return new AgentDetachedService({
       logger: options.logger,
-      agentIds: () =>
-        [...this.agents.values()].filter((agent) => !agent.internal).map((agent) => agent.id),
+      // A stored agent counts too: its detached processes outlive a daemon restart.
+      isCountable: async (agentId) => {
+        const live = this.agents.get(agentId);
+        if (live) return !live.internal;
+        const record = await this.registry?.get(agentId).catch(() => null);
+        return Boolean(record && !record.internal && !record.archivedAt);
+      },
       attachedRoots: () => {
         const roots: number[] = [];
         for (const agent of this.agents.values()) {
@@ -2271,9 +2276,11 @@ export class AgentManager {
         }
         return roots;
       },
-      agentCwd: (agentId) => {
+      agentCwd: async (agentId) => {
         const agent = this.agents.get(agentId);
-        return agent ? agent.cwd : undefined;
+        if (agent) return agent.cwd;
+        const record = await this.registry?.get(agentId).catch(() => null);
+        return record?.cwd ?? null;
       },
       shellCalls: (agentId) =>
         this.progressShellCalls(agentId).map((call) => ({ command: call.command, cwd: call.cwd })),

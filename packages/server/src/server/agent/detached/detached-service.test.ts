@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentDetachedService, parseProcessList } from "./detached-service.js";
+import { AgentDetachedService, parseProcessList, withScriptFolder } from "./detached-service.js";
 import { AGENT_ID_ENV_KEY } from "./agent-env-reader.js";
 
 const logger = pino({ level: "silent" });
@@ -39,11 +39,14 @@ describe.runIf(process.platform === "darwin" || process.platform === "linux")(
   "AgentDetachedService with a real detached launcher",
   () => {
     let dir: string;
-    const agentId = `agent-detached-test-${process.pid}-${Date.now()}`;
+    let agentId: string;
+    let run = 0;
     let service: AgentDetachedService | null = null;
 
     beforeEach(async () => {
       dir = await realpath(await mkdtemp(join(tmpdir(), "jad-detached-")));
+      run += 1;
+      agentId = `agent-detached-test-${process.pid}-${run}`;
       // A coder CLI named like Claude Code; node, so macOS shows its environment.
       await writeFile(
         join(dir, "claude"),
@@ -55,7 +58,8 @@ describe.runIf(process.platform === "darwin" || process.platform === "linux")(
       await chmod(join(dir, "claude"), 0o755);
       await writeFile(
         join(dir, "launch.sh"),
-        `cd "${dir}"\n./claude -p "apply the plan" > ./coder.log 2>&1\n`,
+        // `cd "$(dirname "$0")"`: the usual first line, so relative paths are the script's folder.
+        'cd "$(dirname "$0")"\n./claude -p "apply the plan" > ./coder.log 2>&1\n',
       );
     });
 
@@ -75,7 +79,8 @@ describe.runIf(process.platform === "darwin" || process.platform === "linux")(
 
     it("finds the launcher, the coder inside, its log line, and stops the group", async () => {
       // As an agent would: the shell call returns at once and the launcher is reparented.
-      spawn("/bin/sh", ["-c", "nohup zsh launch.sh > /dev/null 2>&1 &"], {
+      // By absolute path, so the cleanup below can find the launcher by its arguments.
+      spawn("/bin/sh", ["-c", `nohup zsh ${join(dir, "launch.sh")} > /dev/null 2>&1 &`], {
         cwd: dir,
         env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME, [AGENT_ID_ENV_KEY]: agentId },
         stdio: "ignore",
@@ -83,9 +88,9 @@ describe.runIf(process.platform === "darwin" || process.platform === "linux")(
       const changes: string[] = [];
       service = new AgentDetachedService({
         logger,
-        agentIds: () => [agentId],
+        isCountable: async (id) => id === agentId,
         attachedRoots: () => [],
-        agentCwd: () => dir,
+        agentCwd: async () => dir,
         shellCalls: () => [{ command: "nohup zsh launch.sh > /dev/null 2>&1 & disown", cwd: dir }],
         onSummaryChange: (id) => changes.push(id),
       });
@@ -105,8 +110,12 @@ describe.runIf(process.platform === "darwin" || process.platform === "linux")(
       expect(group?.processes[0]?.pid).toBe(group?.pid);
       expect(service.summary(agentId)).toMatchObject({ count: 1, coders: 1 });
       expect(changes).toContain(agentId);
+      // The 60 s recount finds the same group from the process table alone.
+      service.forget(agentId);
+      await service.recount();
+      expect(service.summary(agentId)).toMatchObject({ count: 1, coders: 1 });
 
-      const coders = await service.coders(agentId, false);
+      const coders = await service.coders(agentId, true);
       expect(coders).toMatchObject([
         { cli: "claude", label: "launch.sh", state: "running", detachedGroupId: group?.id },
       ]);
@@ -132,9 +141,9 @@ describe.runIf(process.platform === "darwin" || process.platform === "linux")(
       try {
         service = new AgentDetachedService({
           logger,
-          agentIds: () => [agentId],
+          isCountable: async (id) => id === agentId,
           attachedRoots: () => [],
-          agentCwd: () => dir,
+          agentCwd: async () => dir,
           shellCalls: () => [],
           onSummaryChange: () => undefined,
         });
@@ -147,3 +156,11 @@ describe.runIf(process.platform === "darwin" || process.platform === "linux")(
     });
   },
 );
+
+describe("withScriptFolder", () => {
+  it("writes out the script-folder idioms so relative redirects resolve", () => {
+    expect(withScriptFolder('cd "$(dirname "$0")"\n', "/w/runs")).toBe("cd '/w/runs'\n");
+    expect(withScriptFolder('cd "$(cd "$(dirname "$0")" && pwd)"', "/w/runs")).toBe("cd '/w/runs'");
+    expect(withScriptFolder('cd "${0:a:h}" && x', "/w/it's")).toBe("cd '/w/it'\\''s' && x");
+  });
+});

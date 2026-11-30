@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 import { promisify } from "node:util";
 import type { Logger } from "pino";
 import {
@@ -59,11 +59,12 @@ export interface ProcessLister {
 
 export interface AgentDetachedServiceOptions {
   logger: Logger;
-  /** Agents to count for; internal and archived agents are left out by the caller. */
-  agentIds(): string[];
+  /** Whether to count an agent id found in a process: live or stored, not internal or archived. */
+  isCountable(agentId: string): Promise<boolean>;
   /** Pids whose trees the daemon already shows: providers and background work of every agent. */
   attachedRoots(): number[];
-  agentCwd(agentId: string): string | null | undefined;
+  /** The agent's folder, from the live agent or its stored record. */
+  agentCwd(agentId: string): Promise<string | null>;
   shellCalls(agentId: string): DetachedShellCall[];
   onSummaryChange(agentId: string): void;
   env?: AgentEnvReader;
@@ -153,13 +154,11 @@ export class AgentDetachedService {
 
   async recount(): Promise<void> {
     try {
-      const agentIds = new Set(this.options.agentIds());
-      if (agentIds.size === 0 && this.summaries.size === 0) return;
       const scan = await this.scan({ fresh: true });
       if (!scan) return;
       const seen = new Set<string>();
       for (const agentId of new Set(scan.values.values())) {
-        if (!agentIds.has(agentId)) continue;
+        if (!(await this.options.isCountable(agentId))) continue;
         seen.add(agentId);
         this.setSummary(agentId, this.groupsOf(scan, agentId));
       }
@@ -393,7 +392,7 @@ export class AgentDetachedService {
     for (const sample of await this.table.sample(all).catch(() => [] as ProcessSample[])) {
       if (!sample.state.startsWith("Z")) samples.set(sample.pid, sample);
     }
-    const agentCwd = this.options.agentCwd(agentId) ?? null;
+    const agentCwd = await this.options.agentCwd(agentId);
     const calls = this.options.shellCalls(agentId);
     const described: AgentDetachedGroup[] = [];
     for (const group of groups) {
@@ -465,12 +464,13 @@ export class AgentDetachedService {
     if (plan.script) {
       const script = await readScript(plan.script);
       if (script) {
-        const found = detectCoders({ command: script.content, cwd: launcherCwd, home: this.home });
+        const content = withScriptFolder(script.content, dirname(plan.script.path));
+        const found = detectCoders({ command: content, cwd: launcherCwd, home: this.home });
         const logged = found.filter((coder) => coder.logPath);
         const match = logged.find((coder) => input.clis.includes(coder.cli)) ?? logged[0];
         if (match?.logPath) return match.logPath;
         const redirect = planExtraSources({
-          command: script.content,
+          command: content,
           workCwd: launcherCwd,
           agentCwd,
         }).redirects[0];
@@ -493,6 +493,24 @@ export class AgentDetachedService {
     }
     return plan.redirects[0]?.path ?? null;
   }
+}
+
+/**
+ * `cd "$(dirname "$0")"` and its variants mean the script's own folder; written out, the coder
+ * detector can resolve the script's relative redirects (`> ./coder.log`).
+ */
+const SCRIPT_FOLDER_IDIOMS = [
+  // `"$(cd "$(dirname "$0")" && pwd)"` first: it contains the plain form.
+  /"\$\(cd\s+"\$\(dirname\s+"?\$0"?\)"\s*&&\s*pwd\)"/g,
+  /"\$\(dirname\s+"?\$0"?\)"/g,
+  /\$\(dirname\s+"?\$0"?\)/g,
+  /"\$\{0%\/\*\}"/g,
+  /"\$\{0:a:h\}"/g,
+];
+
+export function withScriptFolder(content: string, folder: string): string {
+  const quoted = `'${folder.replaceAll("'", "'\\''")}'`;
+  return SCRIPT_FOLDER_IDIOMS.reduce((text, idiom) => text.replace(idiom, quoted), content);
 }
 
 export function groupIdOf(group: DetachedProcessGroup): string {
