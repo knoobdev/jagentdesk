@@ -40,6 +40,12 @@ const DAEMON_PORT = Number(process.env.JAGENTDESK_LIVE_DAEMON_PORT ?? 6993);
 const FPS = Number(process.env.JAGENTDESK_LIVE_FPS ?? 30);
 const PHASE_MS = Number(process.env.JAGENTDESK_LIVE_PHASE_MS ?? 30_000);
 const METRICS = process.env.JAGENTDESK_LIVE_METRICS;
+/** Throttled phases to run back to back (each: 8 s unthrottled, switch, 5 s, measured phase). */
+const THROTTLE_CYCLES = Number(process.env.JAGENTDESK_LIVE_THROTTLE_CYCLES ?? 1);
+/** Per-direction proxy byte counts (1/s) and every relay→device chunk, as JSON lines. */
+const PROXY_TRACE = process.env.JAGENTDESK_LIVE_PROXY_TRACE;
+/** Dump the agent's goroutines (SIGQUIT, ends the agent) on the first input timeout. */
+const SIGQUIT_ON_TIMEOUT = process.env.JAGENTDESK_LIVE_SIGQUIT === "1";
 const STREAM_OUT = process.env.JAGENTDESK_LIVE_STREAM_OUT;
 const HOME_IN_BOX = "/home/owner/.config/jagentdesk-device-agent";
 const AGENT_IN_BOX = "/opt/agent/jagentdesk-device-agent";
@@ -141,17 +147,45 @@ interface Shape {
 
 const shape: Shape = { bitsPerSecond: 0, delayMs: 0 };
 
+/** Bytes through the proxy per direction since the last trace line. */
+const proxyBytes = { toDevice: 0, toRelay: 0, queuedToDevice: 0, queuedToRelay: 0 };
+const proxyTrace: string[] = [];
+function traceProxy(entry: Record<string, unknown>): void {
+  if (PROXY_TRACE) proxyTrace.push(JSON.stringify({ at: Date.now(), ...entry }));
+}
+
 /** One direction of a link: a token bucket draining a bounded queue, then a fixed delay. */
-function pipeShaped(from: net.Socket, to: net.Socket): void {
+function pipeShaped(from: net.Socket, to: net.Socket, direction: "toDevice" | "toRelay"): void {
   const queue: Buffer[] = [];
   let queued = 0;
   let tokens = 0;
   let last = Date.now();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const QUEUE_LIMIT = 256 * 1024;
+  // The delay is a FIFO line: when the delay drops (40 ms → 0) a later chunk must still wait
+  // for the earlier ones. Per-chunk timers let it overtake them, which corrupted the stream
+  // (Noise "authentication failed", "RSV bits set") at every throttled → unthrottled switch.
+  const line: Array<{ at: number; chunk: Buffer }> = [];
+  let lineTimer: ReturnType<typeof setTimeout> | null = null;
+  const drain = () => {
+    lineTimer = null;
+    const now = Date.now();
+    while (line.length && line[0]!.at <= now) {
+      const { chunk } = line.shift()!;
+      if (to.writable) to.write(chunk);
+    }
+    if (line.length) lineTimer = setTimeout(drain, Math.max(1, line[0]!.at - now));
+  };
   const deliver = (chunk: Buffer) => {
-    if (shape.delayMs > 0) setTimeout(() => to.writable && to.write(chunk), shape.delayMs);
-    else if (to.writable) to.write(chunk);
+    proxyBytes[direction] += chunk.length;
+    if (direction === "toDevice")
+      traceProxy({ dir: direction, bytes: chunk.length, queued: queued - chunk.length });
+    if (shape.delayMs <= 0 && line.length === 0) {
+      if (to.writable) to.write(chunk);
+      return;
+    }
+    line.push({ at: Date.now() + shape.delayMs, chunk });
+    if (!lineTimer) lineTimer = setTimeout(drain, Math.max(0, line[0]!.at - Date.now()));
   };
   const pump = () => {
     timer = null;
@@ -174,6 +208,7 @@ function pipeShaped(from: net.Socket, to: net.Socket): void {
       }
     }
     last = now;
+    proxyBytes[direction === "toDevice" ? "queuedToDevice" : "queuedToRelay"] = queued;
     if (queued < QUEUE_LIMIT / 2 && from.isPaused()) from.resume();
     if (queue.length && !timer) timer = setTimeout(pump, 5);
   };
@@ -195,10 +230,16 @@ function startProxy(): net.Server {
     const outbound = net.connect(RELAY_PORT, "127.0.0.1");
     inbound.on("error", () => outbound.destroy());
     outbound.on("error", () => inbound.destroy());
-    pipeShaped(inbound, outbound);
-    pipeShaped(outbound, inbound);
+    pipeShaped(inbound, outbound, "toRelay");
+    pipeShaped(outbound, inbound, "toDevice");
   });
   server.listen(PROXY_PORT, "127.0.0.1");
+  const timer = setInterval(() => {
+    traceProxy({ second: true, shape: { ...shape }, ...proxyBytes });
+    proxyBytes.toDevice = 0;
+    proxyBytes.toRelay = 0;
+  }, 1000);
+  server.on("close", () => clearInterval(timer));
   return server;
 }
 
@@ -268,6 +309,7 @@ interface PhaseResult {
   maxGapMs: number;
   inputMedianMs: number | null;
   inputMaxMs: number | null;
+  inputErrors: number;
   offline: number;
   widths: number[];
   trace: string[];
@@ -305,6 +347,8 @@ function onPush(message: { type: string }): void {
 }
 
 /** The person moves the pointer once a second and the app reports how it plays (feedback). */
+const inputErrors: string[] = [];
+
 async function personAndViewer(stop: () => boolean, samples: Sample[]): Promise<number[]> {
   const times: number[] = [];
   let x = 100;
@@ -315,7 +359,14 @@ async function personAndViewer(stop: () => boolean, samples: Sample[]): Promise<
       key: deviceId,
       action: { kind: "move", x, y: 300 },
     });
-    expect(moved.error).toBeNull();
+    if (moved.error) {
+      const note = `${new Date(started).toISOString()} after ${Date.now() - started} ms: ${JSON.stringify(moved.error)}`;
+      inputErrors.push(note);
+      logLines.push(`input error ${note}`);
+      traceProxy({ inputError: note });
+      if (SIGQUIT_ON_TIMEOUT && inputErrors.length === 1)
+        await docker("exec", box, "pkill", "-QUIT", "-f", `${AGENT_IN_BOX} --home`).catch(() => "");
+    }
     times.push(Date.now() - started);
     x = x === 100 ? 900 : 100;
     const recent = samples.slice(seen);
@@ -356,6 +407,7 @@ async function measure(phase: string, durationMs: number): Promise<PhaseResult> 
   clockOffsetMs = await measureClockOffset();
   const samples: Sample[] = [];
   const offlineBefore = offlineCount();
+  const inputErrorsBefore = inputErrors.length;
   sink = (sample) => samples.push(sample);
   const started = Date.now();
   let done = false;
@@ -392,6 +444,7 @@ async function measure(phase: string, durationMs: number): Promise<PhaseResult> 
     maxGapMs,
     inputMedianMs: median(inputMs),
     inputMaxMs: inputMs.length ? Math.max(...inputMs) : null,
+    inputErrors: inputErrors.length - inputErrorsBefore,
     offline: offlineCount() - offlineBefore,
     widths: [...new Set(samples.map((s) => s.width))],
     trace: samples
@@ -421,7 +474,7 @@ async function startAgent(): Promise<void> {
     box,
     "sh",
     "-c",
-    `exec ${AGENT_IN_BOX} --home ${HOME_IN_BOX} run --headless --backend x11 >>/tmp/agent.out 2>&1`,
+    `exec env JAGENTDESK_DEVICE_LOG_LEVEL=debug ${AGENT_IN_BOX} --home ${HOME_IN_BOX} run --headless --backend x11 >>/tmp/agent.out 2>&1`,
   );
 }
 
@@ -567,6 +620,7 @@ describe.skipIf(!BIN_DIR)(
     }, 300_000);
 
     afterAll(async () => {
+      if (PROXY_TRACE) await writeFile(PROXY_TRACE, `${proxyTrace.join("\n")}\n`);
       if (process.env.JAGENTDESK_GO_AGENT_LOG) {
         await writeFile(process.env.JAGENTDESK_GO_AGENT_LOG, logLines.join("\n"));
         await writeFile(
@@ -598,56 +652,75 @@ describe.skipIf(!BIN_DIR)(
       await client.remoteDevices("remote_devices.live.stop.request", { key: deviceId });
     }, 120_000);
 
-    test("with OpenH264: ≥ 25 fps, ≤ 150 ms, input ≤ 200 ms unthrottled; ≥ 15 fps at 2 Mbit/s", async () => {
-      const lib = await docker("exec", box, "/usr/local/bin/get-openh264.sh");
-      logLines.push(`openh264 ${lib.trim()}`);
-      const onlineBefore = logLines.filter((line) =>
-        line.includes('"remote_device_online"'),
-      ).length;
-      await stopAgent();
-      await startAgent();
-      // After Take control the device's state is in_use, not online: wait for the new socket.
-      await until(() => onlineCount() > onlineBefore, 60_000, "device online again");
-      await until(
-        async () => {
-          const got = await client.remoteDevices("remote_devices.get.request", { key: deviceId });
-          return (got as { device?: { online?: boolean } | null }).device?.online === true;
-        },
-        30_000,
-        "device view online",
-      );
-      await client.remoteDevices("remote_devices.control.take.request", { key: deviceId });
-      const started = await startLive();
-      expect(started.error).toBeNull();
-      expect(started.codec).toBe("h264");
-      await sleep(3_000);
-      const fast = await measure("h264-unthrottled", PHASE_MS);
-      shape.bitsPerSecond = 2_000_000;
-      shape.delayMs = 40;
-      await sleep(5_000);
-      const slow = await measure("h264-2mbit-40ms", PHASE_MS);
-      shape.bitsPerSecond = 0;
-      shape.delayMs = 0;
-      await client.remoteDevices("remote_devices.live.stop.request", { key: deviceId });
-      if (STREAM_OUT) {
-        await writeFile(STREAM_OUT, Buffer.concat(received));
-        await docker("cp", STREAM_OUT, `${box}:/tmp/received.h264`);
-        const decoded = await docker(
-          "exec",
-          box,
-          "sh",
-          "-c",
-          "ffmpeg -v error -i /tmp/received.h264 -f null - 2>&1 | tail -5; ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=profile,width,height,nb_read_frames -of compact /tmp/received.h264",
+    test(
+      "with OpenH264: ≥ 25 fps, ≤ 150 ms, input ≤ 200 ms unthrottled; ≥ 15 fps at 2 Mbit/s",
+      async () => {
+        const lib = await docker("exec", box, "/usr/local/bin/get-openh264.sh");
+        logLines.push(`openh264 ${lib.trim()}`);
+        const onlineBefore = logLines.filter((line) =>
+          line.includes('"remote_device_online"'),
+        ).length;
+        await stopAgent();
+        await startAgent();
+        // After Take control the device's state is in_use, not online: wait for the new socket.
+        await until(() => onlineCount() > onlineBefore, 60_000, "device online again");
+        await until(
+          async () => {
+            const got = await client.remoteDevices("remote_devices.get.request", { key: deviceId });
+            return (got as { device?: { online?: boolean } | null }).device?.online === true;
+          },
+          30_000,
+          "device view online",
         );
-        console.log(`A45.15 decode of ${received.length} received access units: ${decoded}`);
-      }
-      expect(fast.codec).toEqual(["h264"]);
-      expect(fast.offline + slow.offline).toBe(0);
-      expect(fast.fps).toBeGreaterThanOrEqual(25);
-      expect(fast.medianLatencyMs ?? Infinity).toBeLessThanOrEqual(150);
-      expect(fast.inputMaxMs ?? Infinity).toBeLessThanOrEqual(200);
-      expect(slow.fps).toBeGreaterThanOrEqual(15);
-      expect(slow.inputMedianMs ?? Infinity).toBeLessThanOrEqual(200);
-    }, 240_000);
+        await client.remoteDevices("remote_devices.control.take.request", { key: deviceId });
+        const started = await startLive();
+        expect(started.error).toBeNull();
+        expect(started.codec).toBe("h264");
+        await sleep(3_000);
+        const fast = await measure("h264-unthrottled", PHASE_MS);
+        const slowPhases: PhaseResult[] = [];
+        for (let cycle = 0; cycle < THROTTLE_CYCLES; cycle += 1) {
+          if (cycle > 0) {
+            shape.bitsPerSecond = 0;
+            shape.delayMs = 0;
+            traceProxy({ switch: "unthrottled", cycle });
+            await sleep(8_000);
+          }
+          shape.bitsPerSecond = 2_000_000;
+          shape.delayMs = 40;
+          traceProxy({ switch: "2mbit-40ms", cycle });
+          await sleep(5_000);
+          slowPhases.push(await measure(`h264-2mbit-40ms#${cycle + 1}`, PHASE_MS));
+        }
+        const slow = slowPhases[0]!;
+        shape.bitsPerSecond = 0;
+        shape.delayMs = 0;
+        console.log(
+          `A45.15 throttled phases: ${slowPhases.length}, with input errors: ${slowPhases.filter((p) => p.inputErrors > 0).length}; errors: ${JSON.stringify(inputErrors)}`,
+        );
+        await client.remoteDevices("remote_devices.live.stop.request", { key: deviceId });
+        if (STREAM_OUT) {
+          await writeFile(STREAM_OUT, Buffer.concat(received));
+          await docker("cp", STREAM_OUT, `${box}:/tmp/received.h264`);
+          const decoded = await docker(
+            "exec",
+            box,
+            "sh",
+            "-c",
+            "ffmpeg -v error -i /tmp/received.h264 -f null - 2>&1 | tail -5; ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=profile,width,height,nb_read_frames -of compact /tmp/received.h264",
+          );
+          console.log(`A45.15 decode of ${received.length} received access units: ${decoded}`);
+        }
+        expect(inputErrors).toEqual([]);
+        expect(fast.codec).toEqual(["h264"]);
+        expect(fast.offline + slow.offline).toBe(0);
+        expect(fast.fps).toBeGreaterThanOrEqual(25);
+        expect(fast.medianLatencyMs ?? Infinity).toBeLessThanOrEqual(150);
+        expect(fast.inputMaxMs ?? Infinity).toBeLessThanOrEqual(200);
+        for (const phase of slowPhases) expect(phase.fps).toBeGreaterThanOrEqual(15);
+        expect(slow.inputMedianMs ?? Infinity).toBeLessThanOrEqual(200);
+      },
+      240_000 + THROTTLE_CYCLES * (PHASE_MS + 30_000),
+    );
   },
 );
