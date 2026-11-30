@@ -31,6 +31,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { WebSocket } from "ws";
+import type { z } from "zod";
 import {
   createPairingEphemeral,
   derivePairingSas,
@@ -62,6 +63,7 @@ import {
   type DevicePairingOffer,
   type DevicePlatform,
   type DevicePolicy,
+  type DeviceUpdateSchema,
   type DeviceRequest,
   type DeviceScope,
 } from "@jagentdesk/protocol/remote-devices/wire";
@@ -147,6 +149,7 @@ interface PullState {
 
 interface LiveState {
   streamId: string;
+  sessionId: string;
   timer: ReturnType<typeof setInterval>;
   seq: number;
   unacked: number;
@@ -368,6 +371,11 @@ export class SimDeviceAgent {
     this.sessions.clear();
     this.send({ type: "device.session.stopped", sessionId: null, reason: "owner_stop" });
     this.audit("owner_stop", true);
+  }
+
+  /** Any hello field changed (an iPhone plugged into an iOS host, battery…): `device.update`. */
+  update(patch: Omit<z.infer<typeof DeviceUpdateSchema>, "type">): void {
+    this.send({ type: "device.update", ...patch });
   }
 
   /** The owner changed a setting; the daemon learns it through `device.update`. */
@@ -642,6 +650,12 @@ export class SimDeviceAgent {
         return void this.sessionRequest(message);
       case "device.session.end":
         this.sessions.delete(message.sessionId);
+        // Protocol: a session's end ends its live streams.
+        for (const live of this.lives.values())
+          if (live.sessionId === message.sessionId) {
+            clearInterval(live.timer);
+            this.lives.delete(live.streamId);
+          }
         this.audit("session_end", true, message.reason);
         return;
       case "device.file.pull.ack": {
@@ -985,7 +999,7 @@ export class SimDeviceAgent {
         return this.respond(message.type, requestId);
       }
       case "device.live.start.request":
-        this.startLive(message.streamId, message.maxFps, message.maxEdge, message.quality);
+        this.startLive(message.sessionId, message);
         return this.respond(message.type, requestId);
       case "device.live.stop.request": {
         const live = this.lives.get(message.streamId);
@@ -1219,11 +1233,20 @@ export class SimDeviceAgent {
 
   // ── Live view ─────────────────────────────────────────────────────────
 
-  private startLive(streamId: string, maxFps: number, maxEdge: number, quality: number): void {
+  private startLive(
+    sessionId: string,
+    {
+      streamId,
+      maxFps,
+      maxEdge,
+      quality,
+    }: { streamId: string; maxFps: number; maxEdge: number; quality: number },
+  ): void {
     const previous = this.lives.get(streamId);
     if (previous) clearInterval(previous.timer);
     const live: LiveState = {
       streamId,
+      sessionId,
       seq: 0,
       unacked: 0,
       lastVersion: 0,

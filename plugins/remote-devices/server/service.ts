@@ -44,6 +44,7 @@ import { wakeableSleep } from "./wake.js";
 import {
   DEVICE_MESSAGES,
   DeviceToolError,
+  isChildUsable,
   parseTargetKey,
   type DeviceRecord,
   type DeviceTarget,
@@ -112,7 +113,9 @@ const INPUT_SCOPES: DeviceScope[] = ["screen", "input"];
 interface LiveStream {
   streamId: string;
   key: string;
-  session: DeviceSession;
+  /** Null while the person's session is being upgraded (screen → screen,input). */
+  session: DeviceSession | null;
+  maxFps: number;
   subscribers: Map<string, (frame: LiveFrame) => void>;
 }
 
@@ -137,6 +140,18 @@ function verifyDeviceSignature(publicKey: string, text: string, signature: strin
   } catch {
     return false;
   }
+}
+
+function liveStartRequest(stream: LiveStream, session: DeviceSession, target: DeviceTarget) {
+  return {
+    type: "device.live.start.request" as const,
+    sessionId: session.sessionId,
+    ...(target.childId ? { target: target.childId } : {}),
+    streamId: stream.streamId,
+    maxFps: stream.maxFps,
+    maxEdge: DEVICE_SCREENSHOT_MAX_EDGE,
+    quality: 60,
+  };
 }
 
 function requireCapability(
@@ -469,8 +484,6 @@ export class RemoteDevicesService {
         ok: true,
         detail: event.reason,
       });
-      for (const stream of this.live.values())
-        if (stream.session === event.session) this.live.delete(stream.streamId);
     } else {
       this.audit.append({
         device_id: event.target.key,
@@ -478,9 +491,8 @@ export class RemoteDevicesService {
         action: event.reason,
         ok: true,
       });
-      for (const stream of this.live.values())
-        if (stream.key === event.target.key) this.live.delete(stream.streamId);
     }
+    this.liveSessionChanged(event);
     const deviceId =
       event.kind === "granted" || event.kind === "ended"
         ? event.session.target.deviceId
@@ -524,7 +536,7 @@ export class RemoteDevicesService {
   private view(record: DeviceRecord, childId: string | null): DeviceView {
     const key = childId ? `${record.deviceId}/${childId}` : record.deviceId;
     const child = childId ? record.children?.find((entry) => entry.childId === childId) : undefined;
-    const online = this.isOnline(record.deviceId) && (!child || child.state === "ready");
+    const online = this.isOnline(record.deviceId) && (!child || isChildUsable(child));
     const lease = this.sessions.holder(key);
     let inUseBy: DeviceView["inUseBy"] = null;
     if (this.sessions.isTakenOver(key)) inUseBy = { kind: "user" };
@@ -615,7 +627,7 @@ export class RemoteDevicesService {
       return { record, capabilities: record.capabilities, screen: record.screen };
     const child = record.children?.find((entry) => entry.childId === target.childId);
     if (!child) throw new DeviceToolError("not_found", `Unknown device ${target.key}`);
-    if (child.state !== "ready")
+    if (!isChildUsable(child))
       throw new DeviceToolError(
         "offline",
         `${child.name} is not ready (${child.state.replace(/_/g, " ")})`,
@@ -1367,18 +1379,11 @@ export class RemoteDevicesService {
           streamId,
           key,
           session,
+          maxFps: Math.min(Math.max(maxFps, 0.1), 4),
           subscribers: new Map([[subscriberId, onFrame]]),
         };
         this.live.set(streamId, stream);
-        await link.request({
-          type: "device.live.start.request",
-          sessionId: session.sessionId,
-          ...(target.childId ? { target: target.childId } : {}),
-          streamId,
-          maxFps: Math.min(Math.max(maxFps, 0.1), 4),
-          maxEdge: DEVICE_SCREENSHOT_MAX_EDGE,
-          quality: 60,
-        });
+        await link.request(liveStartRequest(stream, session, target));
         this.auditAction({ kind: "user" }, key, "live_start", true);
         return streamId;
       },
@@ -1392,7 +1397,7 @@ export class RemoteDevicesService {
       if (stream.subscribers.size > 0) continue;
       this.live.delete(stream.streamId);
       const link = this.links.get(parseTargetKey(key).deviceId);
-      if (link?.isOpen && stream.session.state === "granted")
+      if (link?.isOpen && stream.session?.state === "granted")
         await link
           .request({
             type: "device.live.stop.request",
@@ -1402,6 +1407,45 @@ export class RemoteDevicesService {
           .catch(() => {});
       if (!this.sessions.isTakenOver(key))
         this.sessions.release(parseTargetKey(key), { kind: "user" });
+    }
+  }
+
+  /**
+   * The person's first input upgrades their session (screen → screen,input): the old session ends
+   * `superseded` and the device ends its stream; the new session restarts the stream under the
+   * same id, so the live view keeps running. Other ends, refusals and Stop drop the streams.
+   */
+  private liveSessionChanged(event: SessionEvent): void {
+    if (event.kind === "granted") {
+      if (event.session.actor.kind === "user") this.resumeLive(event.session);
+      return;
+    }
+    for (const stream of this.live.values()) {
+      if (event.kind === "ended") {
+        if (stream.session !== event.session) continue;
+        if (event.reason === "superseded" && event.session.actor.kind === "user")
+          stream.session = null;
+        else this.live.delete(stream.streamId);
+      } else if (event.kind === "refused") {
+        if (event.actor.kind === "user" && stream.key === event.target.key && !stream.session)
+          this.live.delete(stream.streamId);
+      } else if (stream.key === event.target.key) this.live.delete(stream.streamId);
+    }
+  }
+
+  /** Restarts the person's live streams of `session.target` that lost their session to an upgrade. */
+  private resumeLive(session: DeviceSession): void {
+    const link = this.links.get(session.target.deviceId);
+    for (const stream of this.live.values()) {
+      if (stream.key !== session.target.key || stream.session) continue;
+      stream.session = session;
+      if (!link?.isOpen) continue;
+      void link
+        .request(liveStartRequest(stream, session, session.target))
+        .catch((error: unknown) => {
+          if (this.live.get(stream.streamId) === stream) this.live.delete(stream.streamId);
+          this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_resume_failed");
+        });
     }
   }
 

@@ -316,7 +316,7 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
           command: input.command,
           timeoutMs,
           agentId: deps.callerAgentId,
-          agentTitle: deps.callerAgentTitle?.() ?? deps.callerAgentId ?? "agent",
+          agentTitle: deps.callerAgentTitle?.()?.trim() || "Agent",
           files: deviceFiles(plan),
           excludedSecrets: preview.excludedSecrets,
           skipped: preview.skipped,

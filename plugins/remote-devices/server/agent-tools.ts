@@ -10,7 +10,7 @@ import type {
 import { toImagePoint } from "./coords.js";
 import type { RemoteDevicesService } from "./service.js";
 import type { DeviceActor } from "./sessions.js";
-import { DeviceToolError } from "./types.js";
+import { agentDisplayTitle, DeviceToolError } from "./types.js";
 
 export interface DeviceToolDeps {
   service: RemoteDevicesService;
@@ -66,7 +66,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
     return {
       kind: "agent",
       agentId: deps.callerAgentId,
-      agentTitle: deps.callerAgentTitle() ?? deps.callerAgentId,
+      agentTitle: agentDisplayTitle(deps.callerAgentTitle()),
     };
   };
 

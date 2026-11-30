@@ -40,6 +40,20 @@ export function parseTargetKey(key: string): DeviceTarget {
   return { key, deviceId: key.slice(0, slash), childId: key.slice(slash + 1) };
 }
 
+/**
+ * An iOS host child the device can drive. `resign_due` only warns ("Re-sign due in n days",
+ * spec 45.4); `passcode_needed` and `unavailable` block it.
+ */
+export function isChildUsable(child: Pick<DeviceChild, "state">): boolean {
+  return child.state === "ready" || child.state === "resign_due";
+}
+
+/** What an agent is called in "Device in use by …" and the owner's consent dialog. */
+export function agentDisplayTitle(title: string | null | undefined): string {
+  const trimmed = title?.trim();
+  return trimmed ? trimmed : "Agent";
+}
+
 /** A tool- or RPC-facing failure whose message is shown to the agent or the person as is. */
 export class DeviceToolError extends Error {
   constructor(

@@ -99,6 +99,11 @@ function comparingOffer(offerId: string) {
   );
 }
 
+async function listedDevice(key: string) {
+  const listed = await client.remoteDevices("remote_devices.list.request", {});
+  return listed.devices?.find((entry) => entry.key === key);
+}
+
 function logged(fragment: string): boolean {
   return logLines.some((line) => line.includes(fragment));
 }
@@ -480,6 +485,107 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
     ]);
     expect((await allowed).isError).toBe(false);
     expect(sim.screen.paid).toBe(1);
+  }, 60_000);
+
+  test("live view keeps streaming across the person's first input (session upgrade)", async () => {
+    const sim = await pairSim({ name: "Live box" });
+    const key = sim.identity!.deviceId;
+    const frames = () =>
+      pushes.filter((push) => push.type === "remote_devices.live.frame" && push.payload.key === key)
+        .length;
+    const started = await client.remoteDevices("remote_devices.live.start.request", {
+      key,
+      maxFps: 4,
+    });
+    expect(started.error).toBeNull();
+    await until(() => frames() > 0, 10_000, "first live frame");
+
+    // The first input upgrades the session (screen → screen,input); the device ends the old
+    // session's stream.
+    const input = await client.remoteDevices("remote_devices.input.request", {
+      key,
+      action: {
+        kind: "click",
+        x: sim.screen.textArea.x + 5,
+        y: sim.screen.textArea.y + 5,
+        button: "left",
+        count: 1,
+      },
+    });
+    expect(input.error).toBeNull();
+    const audit = (
+      await readFile(path.join(daemon.jagentdeskHome, "remote-devices", "audit.jsonl"), "utf8")
+    )
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { device_id: string; action: string; detail?: string });
+    const mine = audit.filter((entry) => entry.device_id === key);
+    expect(mine.some((e) => e.action === "session_ended" && e.detail === "superseded")).toBe(true);
+    expect(mine.some((e) => e.action === "session_granted" && e.detail === "screen,input")).toBe(
+      true,
+    );
+
+    // Frames keep coming on the upgraded session without the app restarting the stream.
+    const afterUpgrade = frames();
+    sim.screen.apply({ kind: "type", text: "still live" });
+    await until(() => frames() > afterUpgrade + 1, 8_000, "live frames after the upgrade");
+    await client.remoteDevices("remote_devices.live.stop.request", { key });
+  }, 60_000);
+
+  test("an iOS host child due for re-signing is online and usable", async () => {
+    const host = await pairSim({ name: "iOS host" });
+    const deviceId = host.identity!.deviceId;
+    host.update({
+      capabilities: [
+        "screen",
+        "live",
+        "input",
+        "a11y_tree",
+        "open",
+        "wait_for",
+        "shell",
+        "files",
+        "ios_host",
+      ],
+      children: [
+        {
+          childId: "ipad-test",
+          name: "Test iPad",
+          platform: "ios",
+          formFactor: "tablet",
+          osVersion: "18.1",
+          state: "resign_due",
+          resignDueInDays: 3,
+          screen: { width: 1640, height: 2360 },
+          capabilities: ["screen", "touch", "a11y_tree", "buttons", "open", "wait_for"],
+        },
+        {
+          childId: "iphone-locked",
+          name: "Locked iPhone",
+          platform: "ios",
+          formFactor: "phone",
+          osVersion: "18.1",
+          state: "passcode_needed",
+          screen: { width: 1179, height: 2556 },
+          capabilities: ["screen", "touch"],
+        },
+      ],
+    });
+    const child = await until(
+      () => listedDevice(`${deviceId}/ipad-test`),
+      10_000,
+      "the iPad child",
+    );
+    expect(child).toMatchObject({
+      online: true,
+      state: "online",
+      childState: "resign_due",
+      resignDueInDays: 3,
+    });
+    const listed = await client.remoteDevices("remote_devices.list.request", {});
+    expect(
+      listed.devices?.find((entry) => entry.key === `${deviceId}/iphone-locked`),
+    ).toMatchObject({ online: false, childState: "passcode_needed" });
   }, 60_000);
 
   test("A45.3: 200 MB push with 2 forced disconnects resumes and matches; download likewise", async () => {
