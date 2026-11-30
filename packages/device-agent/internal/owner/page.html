@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JAgentDesk Device Agent</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1d1d1f; --muted:#6e6e73; --bg:#fff; --card:#f5f5f7; --line:#d2d2d7; --red:#d70015; --accent:#0a66ff; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#f5f5f7; --muted:#a1a1a6; --bg:#1c1c1e; --card:#2c2c2e; --line:#3a3a3c; } }
+  body { font: 14px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 0; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 20px 48px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 28px 0 8px; }
+  .muted { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .row { display: flex; gap: 10px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+  label { display: flex; gap: 8px; align-items: center; }
+  input[type=text] { flex: 1; min-width: 200px; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; }
+  button { font: inherit; padding: 7px 14px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: var(--red); border-color: var(--red); color: #fff; }
+  .controlled { border-color: var(--red); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--muted); }
+  .dot.on { background: #28a745; } .dot.red { background: var(--red); }
+  .code { font: 600 34px ui-monospace, monospace; letter-spacing: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .error { color: var(--red); }
+</style>
+</head>
+<body>
+<main>
+  <h1>JAgentDesk Device Agent</h1>
+  <div class="muted" id="version"></div>
+
+  <div id="controlled" class="card controlled" hidden>
+    <div class="row"><span class="dot red"></span><strong id="controlledBy"></strong></div>
+    <div class="row"><button class="danger" id="stop">Stop</button><button id="pause">Pause control</button></div>
+  </div>
+
+  <div id="consents"></div>
+
+  <h2>Connection</h2>
+  <div class="card">
+    <div class="row"><span class="dot" id="dot"></span><span id="conn"></span></div>
+    <div class="row" id="pausedRow" hidden><span>Control is paused.</span><button id="resume">Resume</button></div>
+    <div class="row" id="unpairRow" hidden><button id="unpair">Forget this host</button></div>
+  </div>
+
+  <div id="pairBox">
+    <h2>Pair with JAgentDesk</h2>
+    <div class="card">
+      <p class="muted">In the JAgentDesk app open Devices → Add device, then paste the link or type the setup code.</p>
+      <div class="row"><input type="text" id="pairInput" placeholder="ABCD-EFGH or jagentdesk://device-pair#…"><button class="primary" id="pairGo">Pair</button></div>
+      <div id="sas" hidden>
+        <p>Check that the app shows the same code:</p>
+        <div class="code" id="sasCode"></div>
+        <div class="row"><button class="primary" id="sasYes">The codes match</button><button id="sasNo">Cancel</button></div>
+      </div>
+      <div class="muted" id="pairState"></div>
+    </div>
+  </div>
+
+  <h2>Settings</h2>
+  <div class="card">
+    <div class="row"><label>Device name <input type="text" id="name" maxlength="64"></label></div>
+    <div class="row"><label><input type="radio" name="mode" value="ask"> Ask me each time</label></div>
+    <div class="row"><label><input type="radio" name="mode" value="unattended"> Allow unattended</label></div>
+    <div class="row"><label><input type="checkbox" id="shell"> Allow shell</label></div>
+    <div class="row"><label><input type="checkbox" id="files"> Allow file transfer</label></div>
+    <div class="row"><label>Folders (one absolute path per line; empty = home)</label></div>
+    <textarea id="roots" rows="3" style="width:100%;font:inherit"></textarea>
+    <div class="row"><label><input type="checkbox" id="autoUpdate"> Install updates automatically</label></div>
+    <div class="row"><button class="primary" id="save">Save</button><span id="saved" class="muted"></span></div>
+  </div>
+
+  <div id="permBox" hidden>
+    <h2>Permissions</h2>
+    <div class="card" id="perms"></div>
+  </div>
+
+  <h2>Activity</h2>
+  <div class="card"><table id="activity"></table></div>
+</main>
+<script>
+const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+history.replaceState(null, "", "/");
+const $ = (id) => document.getElementById(id);
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let settingsLoaded = false;
+async function refresh() {
+  let s;
+  try { s = await api("GET", "/api/status"); } catch (e) { $("conn").textContent = "The agent is not answering."; return; }
+  $("version").textContent = "Version " + s.version;
+  const c = s.connection || {};
+  const labels = { online: "Online", connecting: "Connecting…", offline: "Offline", unpaired: "Not paired", removed: "Removed in the app", rejected: "Refused by the host", disabled: "Remote devices is off on the host" };
+  $("conn").textContent = (labels[c.phase] || c.phase || "") + (s.paired ? " — " + (s.paired.hostName || s.paired.serverId) : "") + (c.detail ? " (" + c.detail + ")" : "");
+  $("dot").className = "dot" + (c.phase === "online" ? " on" : "");
+  $("pausedRow").hidden = !s.paused;
+  $("unpairRow").hidden = !s.paired;
+  $("pairBox").hidden = !!s.paired && !(s.pairing && s.pairing.state && s.pairing.state !== "idle");
+  const sessions = s.sessions || [];
+  $("controlled").hidden = sessions.length === 0;
+  if (sessions.length) {
+    const r = sessions[0].requester || {};
+    $("controlledBy").textContent = "Being controlled by " + (r.agentTitle ? r.agentTitle + " on " : "") + (r.host || "JAgentDesk");
+  }
+  $("consents").innerHTML = (s.consents || []).map((q) => `<div class="card controlled" style="margin-top:12px">
+    <strong>${esc(q.Host)}${q.AgentTitle ? " — " + esc(q.AgentTitle) : ""}</strong> wants to ${esc((q.Scopes || []).join(", "))}${q.Target ? " on " + esc(q.Target) : ""}.
+    <div class="row"><button class="primary" data-allow="${esc(q.SessionID)}">Allow</button><button data-deny="${esc(q.SessionID)}">Deny</button></div></div>`).join("");
+  const p = s.pairing || {};
+  $("sas").hidden = p.state !== "comparing";
+  $("sasCode").textContent = p.code || "";
+  $("pairState").textContent = p.error ? "" : (p.state === "waiting" ? "Waiting for Approve in the app…" : p.state === "connecting" ? "Connecting…" : "");
+  if (p.error) $("pairState").innerHTML = `<span class="error">${esc(p.error)}</span>`;
+  if (!settingsLoaded) {
+    const st = s.settings;
+    $("name").value = st.deviceName;
+    document.querySelector(`input[name=mode][value=${st.accessMode === "unattended" ? "unattended" : "ask"}]`).checked = true;
+    $("shell").checked = st.allowShell; $("files").checked = st.allowFileTransfer; $("autoUpdate").checked = st.autoUpdate;
+    $("roots").value = (st.fileRoots || []).join("\n");
+    settingsLoaded = true;
+  }
+  const perms = s.permissions || [];
+  $("permBox").hidden = perms.length === 0;
+  $("perms").innerHTML = perms.map((x) => `<div class="row"><span class="dot ${x.granted ? "on" : "red"}"></span>${esc(x.name)}${x.granted ? "" : " — " + esc(x.hint)}</div>`).join("");
+  const a = await api("GET", "/api/activity?limit=50").catch(() => ({ entries: [] }));
+  $("activity").innerHTML = (a.entries || []).slice().reverse().map((e) => `<tr><td>${new Date(e.ts_ms).toLocaleString()}</td><td>${esc(e.agent || e.host || "owner")}</td><td>${esc(e.op)}</td><td>${esc(e.result)}${e.error ? " (" + esc(e.error) + ")" : ""}</td></tr>`).join("");
+}
+document.addEventListener("click", async (ev) => {
+  const t = ev.target;
+  try {
+    if (t.dataset.allow) await api("POST", "/api/consents/" + encodeURIComponent(t.dataset.allow), { allow: true });
+    if (t.dataset.deny) await api("POST", "/api/consents/" + encodeURIComponent(t.dataset.deny), { allow: false });
+    if (t.id === "stop") await api("POST", "/api/stop");
+    if (t.id === "pause") await api("POST", "/api/pause");
+    if (t.id === "resume") await api("POST", "/api/resume");
+    if (t.id === "unpair" && confirm("Forget this host? You will need to pair again.")) await api("POST", "/api/unpair");
+    if (t.id === "pairGo") {
+      const v = $("pairInput").value.trim();
+      await api("POST", "/api/pair", v.startsWith("jagentdesk://") ? { link: v } : { code: v });
+    }
+    if (t.id === "sasYes") await api("POST", "/api/pair/answer", { accept: true });
+    if (t.id === "sasNo") await api("POST", "/api/pair/answer", { accept: false });
+    if (t.id === "save") {
+      await api("POST", "/api/settings", { deviceName: $("name").value.trim(), accessMode: document.querySelector("input[name=mode]:checked").value,
+        allowShell: $("shell").checked, allowFileTransfer: $("files").checked, autoUpdate: $("autoUpdate").checked,
+        fileRoots: $("roots").value.split("\n").map((x) => x.trim()).filter(Boolean) });
+      $("saved").textContent = "Saved";
+      setTimeout(() => ($("saved").textContent = ""), 2000);
+    }
+  } catch (e) { alert(e.message); }
+  refresh();
+});
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

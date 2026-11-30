@@ -62,6 +62,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/remote-tasks.md](docs/remote-tasks.md)                           | Remote tasks built-in — `remote_run` jobs on another machine, sources, tools                                                           |
 | [docs/remote-devices.md](docs/remote-devices.md)                       | Remote devices built-in — device registry, lease, consent, `device_*` tools, file transfer, RPCs for the app                           |
 | [docs/remote-devices-protocol.md](docs/remote-devices-protocol.md)     | Device agent wire protocol — relay role `device`, pairing, admission, sessions, commands, files, live view                             |
+| [docs/device-agent.md](docs/device-agent.md)                           | Desktop device agent (Go) — layout, loopback-only owner API, session resume, platform gotchas, Xvfb test, signing and updates          |
 | [docs/host-tools.md](docs/host-tools.md)                               | Per-host capabilities and the host tool installer                                                                                      |
 | [docs/agentic-browser.md](docs/agentic-browser.md)                     | Agentic browser built-in — identity profiles, dialogs, broker vs plugin code, tabs of remote hosts                                     |
 | [docs/simulators.md](docs/simulators.md)                               | Devices & simulators built-in — iOS simulator fleet, Android, physical devices, input backends (idb/Maestro), frame sizing             |
