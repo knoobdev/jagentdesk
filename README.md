@@ -62,6 +62,14 @@ Jira, Argo CD, forges and devices, Bots, and connected hosts.
 
 ---
 
+## ✨ New in v0.12.6
+
+Remote devices: install a small device agent on a Windows, macOS, Linux or Android machine (or plug an iPhone into a Mac or
+Linux host) and your AI agents can see the screen, click, type, run a shell and move files both ways — through the relay,
+with the device owner's consent and a Stop button on the device. Also a progress board for agents, detached coders made
+visible, bot chats with subagents, and the agent's browser tabs on your phone.
+Details: **[docs/releases/v0.12.6.md](docs/releases/v0.12.6.md)**.
+
 ## ✨ New in v0.12.5
 
 A Sentry plugin: agents search issues, read stack traces, traces, releases and crons, and triage behind your approval;
@@ -380,7 +388,7 @@ GitHub release. To cut one:
 ```bash
 # set "version" in the root package.json, then sync every workspace:
 npm run version:sync-internal
-git tag v0.12.5
+git tag v0.12.6
 git push origin main --tags
 ```
 
