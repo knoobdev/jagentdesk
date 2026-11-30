@@ -662,6 +662,8 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
   test(`A45.7: ${SCALE} simulated devices, p95 screenshot ≤ 2 s, lease contention`, async () => {
     // Devices run in their own processes (DEVICES_PER_PROCESS each) so their screen encoding does not share
     // the daemon's event loop, as on real hardware.
+    // Earlier tests force disconnects (A45.3); only this fleet's lines count.
+    const firstLogLine = logLines.length;
     const processes = Array.from(
       { length: Math.ceil(SCALE / DEVICES_PER_PROCESS) },
       () => new FleetProcess(root),
@@ -717,7 +719,9 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
           flag: "a",
         });
       // The relay dropped nobody: no device went offline during the run.
-      expect(logLines.filter((line) => line.includes("remote_device_offline"))).toEqual([]);
+      expect(
+        logLines.slice(firstLogLine).filter((line) => line.includes("remote_device_offline")),
+      ).toEqual([]);
       for (const owner of processes) {
         owner.send({ cmd: "status" });
         const status = await owner.next("status");
