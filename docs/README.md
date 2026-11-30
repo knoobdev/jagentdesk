@@ -25,7 +25,7 @@ release notes live in [`releases/`](releases/v0.12.5.md).
 - [agent-lifecycle.md](agent-lifecycle.md) — agent states, parents and children, archive, idle release, background work and its detail and live output.
 - [orchestration.md](orchestration.md) — Supervisor → Lead → Peer (ORC).
 - [cross-provider-continuity.md](cross-provider-continuity.md) — session ledger, provider switches, usage-limit failover, children on other providers.
-- [agent-progress.md](agent-progress.md) — progress board: `report_progress`, inferred coders and waits, sampling cadence, the update reminder.
+- [agent-progress.md](agent-progress.md) — progress board: `report_progress`, inferred coders and waits, detached processes, sampling cadence, the update reminder.
 - [durable-context.md](durable-context.md) — compaction signals, re-grounding after compaction, recitation, ledger nudge, rollover, capture lessons.
 - [bots.md](bots.md) — Bots laid out like Orca's (sidebar section, bot page with Home Chat and its Home · Connectors · Chats · Files panel): storage, work flow, permissions, triggers, GitHub/GitLab/Telegram/Slack connectors, sharing by link.
 - [timeline-sync.md](timeline-sync.md) — how chat reaches clients and the replica cache.
