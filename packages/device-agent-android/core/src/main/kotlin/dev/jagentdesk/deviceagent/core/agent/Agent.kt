@@ -79,6 +79,7 @@ class Agent(
     private val inputQueue = Channel<suspend () -> Unit>(256)
 
     init {
+        commands.clipboardAllowed = { settings.allowClipboard }
         scope.launch {
             for (f in inputQueue) {
                 try {
@@ -96,7 +97,10 @@ class Agent(
     private fun firePolicy() = synchronized(policyListeners) { policyListeners.toList() }.forEach { it() }
 
     /** The wire view of the owner's settings. */
-    fun policy(): JsonObject = jsonOf("mode" to settings.mode, "allowShell" to settings.allowShell, "allowFiles" to settings.allowFiles, "paused" to paused)
+    fun policy(): JsonObject = jsonOf(
+        "mode" to settings.mode, "allowShell" to settings.allowShell, "allowFiles" to settings.allowFiles, "paused" to paused,
+        "allowClipboard" to settings.allowClipboard,
+    )
 
     /** Owner edits. Turning off shell or files ends that scope for running sessions immediately. */
     fun updateSettings(s: Settings) {
@@ -110,8 +114,9 @@ class Agent(
             }
         }
         if (!s.allowFiles) commands.files?.stopAll()
-        if (old.mode != s.mode || old.allowShell != s.allowShell || old.allowFiles != s.allowFiles) {
-            ownerAudit("policy_changed", "mode=${s.mode} shell=${s.allowShell} files=${s.allowFiles}")
+        if (!s.allowClipboard) commands.stopClipboardWatches()
+        if (old.mode != s.mode || old.allowShell != s.allowShell || old.allowFiles != s.allowFiles || old.allowClipboard != s.allowClipboard) {
+            ownerAudit("policy_changed", "mode=${s.mode} shell=${s.allowShell} files=${s.allowFiles} clipboard=${s.allowClipboard}")
         }
         firePolicy()
     }
@@ -390,6 +395,10 @@ class Agent(
             fail(WireException(ErrorCode.NOT_PERMITTED, "the device owner turned $scopeName off"))
             return
         }
+        if (type.startsWith("device.clipboard.") && !st.allowClipboard) {
+            fail(WireException(ErrorCode.NOT_PERMITTED, "the device owner does not share the clipboard"))
+            return
+        }
         if (synchronized(lock) { scopeName !in s.scopes }) {
             fail(WireException(ErrorCode.NOT_PERMITTED, "the session was not granted $scopeName"))
             return
@@ -446,6 +455,8 @@ class Agent(
             "device.file.list.request" to "files", "device.file.stat.request" to "files", "device.file.mkdir.request" to "files",
             "device.file.push.begin.request" to "files", "device.file.push.commit.request" to "files",
             "device.file.pull.begin.request" to "files", "device.file.cancel.request" to "files",
+            // ADR-0076 §2: writing the clipboard is input, reading it shows what is on the device.
+            "device.clipboard.set.request" to "input", "device.clipboard.get.request" to "screen",
         )
 
         fun isRequest(type: String) = SCOPE_OF.containsKey(type)

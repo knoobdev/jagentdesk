@@ -56,6 +56,11 @@ var uiaScript string
 // service launches it there); session 0 cannot see the desktop.
 type Win struct {
 	mu sync.Mutex
+	// dx is the DXGI Desktop Duplication path of CaptureScaled (dxgi.go).
+	dx dxgiCapture
+	// Smooth-scroll remainders (ScrollPixels).
+	wheelMu        sync.Mutex
+	wheelX, wheelY WheelAccumulator
 }
 
 var dpiOnce sync.Once
@@ -70,7 +75,7 @@ func New() *Win {
 }
 
 func (w *Win) Backend() platform.Backend {
-	return platform.Backend{Name: "windows", Screen: w, Input: w, A11y: w, Opener: w, Close: func() error { return nil }}
+	return platform.Backend{Name: "windows", Screen: w, Input: w, A11y: w, Opener: w, Cursor: w, Clipboard: w, Close: func() error { return nil }}
 }
 
 type rect struct{ Left, Top, Right, Bottom int32 }
@@ -186,9 +191,13 @@ func (w *Win) Capture(ctx context.Context, displayID string, region *platform.Re
 	return img, nil
 }
 
-// CaptureScaled copies a whole display straight into dst's size with StretchBlt (HALFTONE), so
-// the live view never copies or converts the full-resolution desktop (platform.ScaledScreen).
+// CaptureScaled fills dst with a whole display for the live view (platform.ScaledScreen): DXGI
+// Desktop Duplication first (dxgi.go has the fallback rules), else GDI StretchBlt (HALFTONE)
+// straight into dst's size, so the full-resolution desktop is never copied on the CPU.
 func (w *Win) CaptureScaled(_ context.Context, d platform.Display, dst *image.RGBA) error {
+	if w.dx.capture(d, dst) == nil {
+		return nil
+	}
 	dw, dh := dst.Rect.Dx(), dst.Rect.Dy()
 	if dw <= 0 || dh <= 0 {
 		return errors.New("windows: empty target")

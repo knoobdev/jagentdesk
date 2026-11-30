@@ -47,6 +47,11 @@ type X struct {
 	keysyms      []xproto.Keysym // (maxKC-minKC+1)*perKC
 	scratch      xproto.Keycode  // spare keycode remapped for unmapped characters
 	scratchSym   xproto.Keysym
+
+	// display is what Open connected to; desktop.go opens its own connections to it.
+	display string
+	cursor  cursorConn
+	clip    clipConn
 }
 
 // Open connects to display ("" = $DISPLAY) and checks XTEST.
@@ -61,7 +66,7 @@ func Open(display string) (*X, error) {
 		conn.Close()
 		return nil, fmt.Errorf("x11: XTEST extension missing: %w", err)
 	}
-	x := &X{conn: conn, screen: xproto.Setup(conn).DefaultScreen(conn)}
+	x := &X{conn: conn, screen: xproto.Setup(conn).DefaultScreen(conn), display: display}
 	x.randr = randr.Init(conn) == nil
 	if err := x.loadKeymap(); err != nil {
 		conn.Close()
@@ -72,7 +77,7 @@ func Open(display string) (*X, error) {
 
 // Backend returns the platform backend for this connection.
 func (x *X) Backend() platform.Backend {
-	return platform.Backend{Name: "x11", Screen: x, Input: x, Close: x.Close}
+	return platform.Backend{Name: "x11", Screen: x, Input: x, Cursor: x, Clipboard: x, Close: x.Close}
 }
 
 func (x *X) Close() error {
@@ -80,6 +85,7 @@ func (x *X) Close() error {
 	defer x.mu.Unlock()
 	x.restoreScratch()
 	x.releaseShm()
+	x.closeDesktop()
 	x.conn.Close()
 	return nil
 }

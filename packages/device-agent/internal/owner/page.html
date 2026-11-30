@@ -201,6 +201,9 @@
         <div class="row">
           <label><input type="checkbox" id="files" /> Allow file transfer</label>
         </div>
+        <div class="row">
+          <label><input type="checkbox" id="clipboard" /> Share clipboard with the host</label>
+        </div>
         <div class="row"><label>Folders (one absolute path per line; empty = home)</label></div>
         <textarea id="roots" rows="3" style="width: 100%; font: inherit"></textarea>
         <div class="row">
@@ -306,6 +309,7 @@
           ).checked = true;
           $("shell").checked = st.allowShell;
           $("files").checked = st.allowFileTransfer;
+          $("clipboard").checked = !!st.allowClipboard;
           $("autoUpdate").checked = st.autoUpdate;
           $("roots").value = (st.fileRoots || []).join("\n");
           settingsLoaded = true;
@@ -361,6 +365,7 @@
               accessMode: document.querySelector("input[name=mode]:checked").value,
               allowShell: $("shell").checked,
               allowFileTransfer: $("files").checked,
+              allowClipboard: $("clipboard").checked,
               autoUpdate: $("autoUpdate").checked,
               fileRoots: $("roots")
                 .value.split("\n")

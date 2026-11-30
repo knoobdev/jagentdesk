@@ -29,6 +29,9 @@ type Settings struct {
 	AccessMode        AccessMode `json:"accessMode"`
 	AllowShell        bool       `json:"allowShell"`
 	AllowFileTransfer bool       `json:"allowFileTransfer"`
+	// AllowClipboard shares the clipboard with the host while it watches (ADR-0076 §2). Off by
+	// default.
+	AllowClipboard bool `json:"allowClipboard"`
 	// FileRoots limits file transfer; empty means the owner's home directory.
 	FileRoots []string `json:"fileRoots,omitempty"`
 	// AutoUpdate installs verified releases announced by the paired daemon.

@@ -18,10 +18,15 @@ data class Settings(
     val mode: String = "ask",
     val allowShell: Boolean = false,
     val allowFiles: Boolean = true,
+    /** "Share clipboard with the host" (ADR-0076 §2); off unless the owner turns it on. */
+    val allowClipboard: Boolean = false,
     /** "" = the hosted relay; "host[:port]", "https://…" or "http://…" otherwise. */
     val relay: String = "",
 ) {
-    fun toJson() = jsonOf("name" to name, "mode" to mode, "allowShell" to allowShell, "allowFiles" to allowFiles, "relay" to relay)
+    fun toJson() = jsonOf(
+        "name" to name, "mode" to mode, "allowShell" to allowShell, "allowFiles" to allowFiles,
+        "allowClipboard" to allowClipboard, "relay" to relay,
+    )
 
     companion object {
         fun fromJson(text: String?, defaultName: String): Settings {
@@ -31,6 +36,7 @@ data class Settings(
                 mode = if (o.str("mode") == "unattended") "unattended" else "ask",
                 allowShell = o.bool("allowShell") ?: false,
                 allowFiles = o.bool("allowFiles") ?: true,
+                allowClipboard = o.bool("allowClipboard") ?: false,
                 relay = o.str("relay") ?: "",
             )
         }

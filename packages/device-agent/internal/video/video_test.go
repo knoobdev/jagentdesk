@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // bitWriter builds test SPS NAL units.
@@ -376,5 +377,53 @@ func TestOpenFallsBackThroughBackendsAndReportsNone(t *testing.T) {
 	defer func() { Disabled = false }()
 	if len(Available(nil)) != 0 {
 		t.Fatal("Disabled still lists encoders")
+	}
+}
+
+// The OpenH264 structs must match the C layout measured with offsetof on the 2.5.0 headers.
+func TestOpenH264StructLayout(t *testing.T) {
+	if s := unsafe.Sizeof(oh264LayerBSInfo{}); s != 40 {
+		t.Fatalf("SLayerBSInfo %d", s)
+	}
+	if s := unsafe.Sizeof(oh264FrameBSInfo{}); s != 5144 {
+		t.Fatalf("SFrameBSInfo %d", s)
+	}
+	if s := unsafe.Sizeof(oh264SourcePicture{}); s != 72 {
+		t.Fatalf("SSourcePicture %d", s)
+	}
+	if o := unsafe.Offsetof(oh264FrameBSInfo{}.frameType); o != 5128 {
+		t.Fatalf("SFrameBSInfo.eFrameType at %d", o)
+	}
+	if o := unsafe.Offsetof(oh264SourcePicture{}.data); o != 24 {
+		t.Fatalf("SSourcePicture.pData at %d", o)
+	}
+	buf := make([]byte, oh264ParamBufferSize)
+	if err := oh264Params(buf, Config{Width: 1920, Height: 1080, FPS: 30, Kbps: 2500}, 16); err != nil {
+		t.Fatal(err)
+	}
+	le := func(off int) uint32 {
+		return uint32(buf[off]) | uint32(buf[off+1])<<8 | uint32(buf[off+2])<<16 | uint32(buf[off+3])<<24
+	}
+	if le(4) != 1920 || le(8) != 1080 || le(12) != 2_500_000 || le(32+20) != 66 || le(32+36) != 4 || buf[892] != 4 || buf[860] != 1 {
+		t.Fatalf("params %v", buf[:64])
+	}
+}
+
+func TestOpenH264CollectChecksLengths(t *testing.T) {
+	nal := []byte{0, 0, 0, 1, 0x65, 0x88, 0, 0, 0, 1, 0x41, 0x9a}
+	lens := []int32{6, 6}
+	bs := &oh264FrameBSInfo{layerNum: 1, frameSize: 12}
+	bs.layers[0] = oh264LayerBSInfo{nalCount: 2, nalLengths: unsafe.Pointer(&lens[0]), bsBuf: unsafe.Pointer(&nal[0])}
+	out, err := oh264Collect(bs)
+	if err != nil || !bytes.Equal(out, nal) {
+		t.Fatalf("%x %v", out, err)
+	}
+	bs.frameSize = 13
+	if _, err := oh264Collect(bs); err == nil {
+		t.Fatal("size mismatch accepted")
+	}
+	bs.frameType = oh264FrameTypeSkip
+	if out, err := oh264Collect(bs); out != nil || err != nil {
+		t.Fatal("skipped frame produced output")
 	}
 }

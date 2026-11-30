@@ -383,8 +383,11 @@ type DeviceConn struct {
 	Events   chan map[string]any // pushes: acks, stopped, audit, exits, pull.done
 	chunks   chan chunk
 	Frames   chan Reply
-	done     chan struct{}
-	seq      int
+	// Video gets every device.live.video and device.live.cursor frame (H.264 must not lose one;
+	// a reader that falls 4096 behind loses the rest).
+	Video chan Reply
+	done  chan struct{}
+	seq   int
 }
 
 type chunk struct {
@@ -395,7 +398,7 @@ type chunk struct {
 
 func newDeviceConn(ch *relay.Channel, h *wire.Hello) *DeviceConn {
 	return &DeviceConn{ch: ch, Hello: h, waiters: map[string]chan Reply{}, sessions: map[string]chan wire.SessionResponse{},
-		Events: make(chan map[string]any, 4096), chunks: make(chan chunk, 64), Frames: make(chan Reply, 16), done: make(chan struct{})}
+		Events: make(chan map[string]any, 4096), chunks: make(chan chunk, 64), Frames: make(chan Reply, 16), Video: make(chan Reply, 4096), done: make(chan struct{})}
 }
 
 // Done closes when the socket ends.
@@ -425,6 +428,11 @@ func (c *DeviceConn) loop(ctx context.Context) {
 			case "device.live.frame":
 				select {
 				case c.Frames <- Reply{Type: "device.live.frame", Payload: h, Binary: append([]byte(nil), payload...)}:
+				default:
+				}
+			case "device.live.video", "device.live.cursor":
+				select {
+				case c.Video <- Reply{Type: fmt.Sprint(h["type"]), Payload: h, Binary: append([]byte(nil), payload...)}:
 				default:
 				}
 			case "device.shell.output":

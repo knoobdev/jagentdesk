@@ -82,7 +82,37 @@ func Register(b Backend) {
 	probeAt = time.Time{}
 }
 
-// Unregister removes every backend (tests).
+// Unregister removes one backend (tests, a backend that keeps crashing).
+func Unregister(b Backend) {
+	regMu.Lock()
+	defer regMu.Unlock()
+	for i, r := range registry {
+		if r == b {
+			registry = append(registry[:i:i], registry[i+1:]...)
+			break
+		}
+	}
+	probeAt = time.Time{}
+}
+
+// ReplaceBackends swaps the whole registry and returns the previous one (tests that must not
+// reach the OS encoders).
+func ReplaceBackends(bs ...Backend) []Backend {
+	regMu.Lock()
+	defer regMu.Unlock()
+	prev := registry
+	registry, probed, probeAt = append([]Backend(nil), bs...), nil, time.Time{}
+	return prev
+}
+
+// Backends lists the registered backends, best first.
+func Backends() []Backend {
+	regMu.Lock()
+	defer regMu.Unlock()
+	return append([]Backend(nil), registry...)
+}
+
+// resetRegistry removes every backend (tests).
 func resetRegistry() {
 	regMu.Lock()
 	defer regMu.Unlock()

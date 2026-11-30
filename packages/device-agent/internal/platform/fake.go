@@ -19,12 +19,64 @@ type Fake struct {
 	Opened   []string
 	X, Y     int
 	FailNext error
+	// Clip is the clipboard text; ClipCount changes with every write.
+	Clip      string
+	ClipCount uint64
+	// CursorShape is the pointer's shape id ("" = default arrow).
+	CursorShape string
+}
+
+// Cursor reports the last MoveTo position; the image is a 2×2 square with its hotspot at 1,1.
+func (f *Fake) Cursor(_ context.Context, withImage bool) (Cursor, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	shape := f.CursorShape
+	if shape == "" {
+		shape = "arrow"
+	}
+	c := Cursor{X: f.X, Y: f.Y, Visible: true, Shape: shape}
+	if withImage {
+		c.Image = image.NewRGBA(image.Rect(0, 0, 2, 2))
+		for i := range c.Image.Pix {
+			c.Image.Pix[i] = 0xff
+		}
+		c.HotX, c.HotY = 1, 1
+	}
+	return c, nil
+}
+
+func (f *Fake) ReadText(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Clip, nil
+}
+
+func (f *Fake) WriteText(_ context.Context, text string) error {
+	f.mu.Lock()
+	f.Clip = text
+	f.ClipCount++
+	f.mu.Unlock()
+	return f.record("clipboard-set")
+}
+
+func (f *Fake) ChangeCount(context.Context) (uint64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ClipCount, true, nil
+}
+
+// SetClipboard is the owner copying something on the device.
+func (f *Fake) SetClipboard(text string) {
+	f.mu.Lock()
+	f.Clip = text
+	f.ClipCount++
+	f.mu.Unlock()
 }
 
 func NewFake(w, h int) *Fake { return &Fake{W: w, H: h} }
 
 func (f *Fake) Backend() Backend {
-	return Backend{Name: "fake", Screen: f, Input: f, A11y: f, Opener: f, Close: func() error { return nil }}
+	return Backend{Name: "fake", Screen: f, Input: f, A11y: f, Opener: f, Cursor: f, Clipboard: f, Close: func() error { return nil }}
 }
 
 func (f *Fake) record(e string) error {

@@ -99,6 +99,7 @@ class AgentRuntime(val context: Context) {
         override fun capabilities(): List<String> = commands.capabilities()
         override fun fileRoots(): List<JsonObject> = files.rootsJson()
         override fun status(): JsonObject? = backend.status()
+        override fun features(): JsonObject? = commands.features()
     }
 
     val client = Client(store, agent, hello, { st ->
