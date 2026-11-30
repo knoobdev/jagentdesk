@@ -21,8 +21,8 @@ import {
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { errorMessage, type RemoteDevicesApi } from "./api";
-import { DeviceChatPanel, useDeviceChat } from "./device-chat";
-import { frameUri, SCREEN_FPS, useLiveFrames, useLiveRate } from "./live";
+import { useDeviceChat } from "./device-chat";
+import { frameUri, liveRateLabel, SCREEN_FPS, useLiveFrames, useLiveRate } from "./live";
 import { KeyboardSink, type KeyboardSinkHandle } from "./keyboard-sink";
 import { useLiveStageWebInput } from "./live-input";
 import {
@@ -41,7 +41,7 @@ import type { DeviceInputAction, RemoteDeviceLiveFrame, RemoteDeviceView } from 
 // Home/Back/Recents/Lock on phones). Typing goes straight into the view (ADR-0074 §3): a click or
 // tap focuses it, then every key, IME text and paste reaches the device until focus leaves it
 // (keyboard-sink). The live view takes the full height; the device agent's chat with its composer
-// sits next to it (device-chat.tsx), "Chat" reopens it once closed.
+// is on the right of the device page (device-chat.tsx, device-page.tsx), "Chat" reopens it.
 
 const ThemedSpinner = withUnistyles(ActivityIndicator);
 const ThemedKeyboard = withUnistyles(Keyboard);
@@ -175,13 +175,7 @@ export function LiveStage({
   const uri = frame ? frameUri(frame) : null;
   const imageSource = useMemo(() => (uri ? { uri } : null), [uri]);
   return (
-    <View
-      ref={stageRef}
-      style={typing && canType ? [styles.stage, styles.stageTyping] : styles.stage}
-      onLayout={onLayout}
-      testID={testID}
-      {...responder}
-    >
+    <View ref={stageRef} style={styles.stage} onLayout={onLayout} testID={testID} {...responder}>
       {imageSource ? (
         // The gesture layer is the stage; the image must not take the press (web drag ghost).
         <View style={styles.frameLayer}>
@@ -225,12 +219,16 @@ export function LiveStage({
 
 function LiveRateBadge({ frame }: { frame: RemoteDeviceLiveFrame }) {
   const { t } = useTranslation();
-  const rate = useLiveRate(frame);
+  const label = liveRateLabel(useLiveRate(frame));
+  let text = t("remoteDevices.screen.idle");
+  if (label.kind === "fps")
+    text =
+      label.rttMs === null
+        ? t("remoteDevices.screen.fps", { fps: label.fps })
+        : t("remoteDevices.screen.liveRate", { fps: label.fps, ms: label.rttMs });
   return (
     <Text style={styles.rateBadge} testID="remote-device-live-rate">
-      {rate.rttMs === null
-        ? t("remoteDevices.screen.fps", { fps: rate.fps })
-        : t("remoteDevices.screen.liveRate", { fps: rate.fps, ms: rate.rttMs })}
+      {text}
     </Text>
   );
 }
@@ -447,7 +445,6 @@ function LiveScreen({
           testID="remote-device-live"
         />
       </View>
-      <DeviceChatPanel serverId={serverId} device={device} chat={chat} focused={active} />
     </View>
   );
 }
@@ -475,8 +472,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     backgroundColor: theme.colors.surface2,
     overflow: "hidden",
   },
-  // Typing goes to the device while the view has focus (ADR-0074 §3).
-  stageTyping: { borderWidth: 2, borderColor: theme.colors.accent },
   // Clear of the corner keyboard toggle on phones.
   typingNoticeRow: {
     position: "absolute",
@@ -491,8 +486,8 @@ const styles = StyleSheet.create((theme: Theme) => ({
     paddingHorizontal: theme.spacing[2],
     paddingVertical: 2,
     borderRadius: 6,
-    fontSize: 12,
-    color: theme.colors.foreground,
+    fontSize: 11,
+    color: theme.colors.foregroundMuted,
     backgroundColor: theme.colors.surface1,
   },
   keyboardToggle: {
@@ -508,7 +503,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface1,
   },
-  keyboardToggleOn: { borderColor: theme.colors.accent },
+  keyboardToggleOn: { backgroundColor: theme.colors.surface2 },
   frame: { width: "100%", height: "100%" },
   rateBadge: {
     position: "absolute",

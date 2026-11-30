@@ -2,30 +2,32 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { MessageSquare, X } from "lucide-react-native";
+import { X } from "lucide-react-native";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { create } from "zustand";
 import type { AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import type { CreateAgentRequestOptions } from "@jagentdesk/client/internal/daemon-client";
 import {
   AgentConversationPanel,
+  COMPACT_CONTENT_WIDTH,
   Composer,
+  ComposerDock,
   EmbeddedAgentPaneProvider,
   Gesture,
   SidebarResizeHandle,
   buildDraftStoreKey,
   createDockWorkspace,
-  createMessageSubmissionWriter,
-  dispatchComposerAgentMessage,
   encodeImages,
   generateDraftId,
+  HEADER_INNER_HEIGHT,
   isWeb,
   navigateToAgent,
-  prepareBuiltinTurn,
   useAgentInputDraft,
+  useContainerWidthBelow,
   useDraftAgentCreateFlow,
   useHostRuntimeClient,
   useIsCompactFormFactor,
+  useIsGumloopTheme,
   useProvidersSnapshot,
   useSessionStore,
   type Agent,
@@ -41,15 +43,14 @@ import {
 } from "./chat-model";
 import type { RemoteDeviceView } from "./types";
 
-// The device page's agent chat (ADR-0074 §3, spec 45.2 / A45.13). A panel next to the live view
-// (desktop; closable and resizable) or a sheet over it (phone) holds the device's own agent: its
-// name in the header (opens the full chat), the conversation, and the app's real agent composer at
-// the bottom. There is no agent picker: the page belongs to one device, and its agent is created on
+// The device page's agent chat (ADR-0074 §3, spec 45.2 / A45.13). A full-height column on the
+// right of the device page (desktop; closable and resizable) or a sheet (phone) holds the device's
+// own agent as the app's agent pane: its name in the header (opens the full chat), the
+// conversation, and the pane's own composer docked at the bottom. There is no agent picker: the page belongs to one device, and its agent is created on
 // the first send as "{{device}} agent" in the user's first project (else home) with the device in
 // its system prompt. Every message carries the device context as a hidden text attachment, so the
 // user's bubble shows only what they typed. Model and provider come from the composer's controls.
 
-const ThemedMessage = withUnistyles(MessageSquare);
 const ThemedX = withUnistyles(X);
 const mutedTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
@@ -168,10 +169,12 @@ function NewDeviceAgentComposer({
   serverId,
   device,
   focused,
+  isCompactLayout,
 }: {
   serverId: string;
   device: RemoteDeviceView;
   focused: boolean;
+  isCompactLayout: boolean;
 }) {
   const client = useHostRuntimeClient(serverId);
   const project = useDefaultProjectDir(serverId);
@@ -260,105 +263,9 @@ function NewDeviceAgentComposer({
       autoFocusKey={String(draftInput.attachmentFocusRequestId)}
       commandDraft={composerState.commandDraft}
       agentControls={agentControls}
+      isCompactLayout={isCompactLayout}
     />
   );
-}
-
-/** The device's agent: the real composer for it; each message carries the hidden device context. */
-function AgentComposer({
-  serverId,
-  device,
-  agent,
-  focused,
-}: {
-  serverId: string;
-  device: RemoteDeviceView;
-  agent: Agent;
-  focused: boolean;
-}) {
-  const client = useHostRuntimeClient(serverId);
-  const draftInput = useAgentInputDraft({
-    draftKey: buildDraftStoreKey({ serverId, agentId: agent.id }),
-  });
-  const submit = useCallback(
-    async ({
-      text,
-      attachments,
-    }: {
-      text: string;
-      attachments: Parameters<typeof dispatchComposerAgentMessage>[0]["attachments"];
-    }) => {
-      if (!client) throw new Error("Host disconnected");
-      const turn = prepareBuiltinTurn({ serverId, agentId: agent.id, text });
-      await dispatchComposerAgentMessage({
-        client,
-        agentId: agent.id,
-        text,
-        attachments,
-        hiddenAttachments: [deviceContextAttachment(device)],
-        encodeImages,
-        submission: createMessageSubmissionWriter(serverId),
-        skillIds: turn.skillIds,
-      });
-      turn.commit();
-    },
-    [agent.id, client, device, serverId],
-  );
-  return (
-    <Composer
-      agentId={agent.id}
-      serverId={serverId}
-      workspaceId={agent.workspaceId}
-      isPaneFocused={focused}
-      onSubmitMessage={submit}
-      textSource={draftInput.textSource}
-      textReplacement={draftInput.textReplacement}
-      onChangeText={draftInput.editText}
-      attachments={draftInput.attachments}
-      onChangeAttachments={draftInput.setAttachments}
-      cwd={agent.cwd}
-      clearDraft={draftInput.clear}
-      autoFocus={false}
-      autoFocusKey={String(draftInput.attachmentFocusRequestId)}
-    />
-  );
-}
-
-/** The panel's composer: the device's agent, or the draft composer whose send creates it. */
-function DeviceChatComposer({
-  serverId,
-  device,
-  agent,
-  focused,
-}: {
-  serverId: string;
-  device: RemoteDeviceView;
-  agent: Agent | null;
-  focused: boolean;
-}) {
-  const { t } = useTranslation();
-  const { entries } = useProvidersSnapshot(serverId);
-  const hasProvider = Boolean(entries?.some((entry) => entry.enabled));
-  if (agent)
-    return (
-      <AgentComposer
-        key={agent.id}
-        serverId={serverId}
-        device={device}
-        agent={agent}
-        focused={focused}
-      />
-    );
-  if (hasProvider)
-    return (
-      <NewDeviceAgentComposer
-        key={device.key}
-        serverId={serverId}
-        device={device}
-        focused={focused}
-      />
-    );
-  return <Text style={styles.hint}>{t("remoteDevices.chat.needProvider")}</Text>;
 }
 
 /** Keeps the shown agent's timeline synced while the panel is open (it is not a workspace tab). */
@@ -403,9 +310,51 @@ function usePanelResize() {
   return { gesture, style };
 }
 
+/** Before the first send: the app's composer dock with an empty conversation above it. */
+function DraftDeviceChat({
+  serverId,
+  device,
+  focused,
+}: {
+  serverId: string;
+  device: RemoteDeviceView;
+  focused: boolean;
+}) {
+  const { t } = useTranslation();
+  const { entries } = useProvidersSnapshot(serverId);
+  const hasProvider = Boolean(entries?.some((entry) => entry.enabled));
+  // The agent pane's rule: a narrow column gets the compact composer (agent-panel.tsx).
+  const { onLayout, isBelow: isCompactLayout } = useContainerWidthBelow(COMPACT_CONTENT_WIDTH, {
+    initialIsBelow: true,
+  });
+  const empty = (
+    <View style={styles.empty}>
+      <Text style={styles.emptyText}>
+        {hasProvider
+          ? t("remoteDevices.chat.empty", { agent: deviceAgentTitle(device) })
+          : t("remoteDevices.chat.needProvider")}
+      </Text>
+    </View>
+  );
+  const composer = hasProvider ? (
+    <View style={styles.inputArea} onLayout={onLayout}>
+      <NewDeviceAgentComposer
+        key={device.key}
+        serverId={serverId}
+        device={device}
+        focused={focused}
+        isCompactLayout={isCompactLayout}
+      />
+    </View>
+  ) : null;
+  return <ComposerDock>{[empty, composer]}</ComposerDock>;
+}
+
 /**
- * The device's agent chat: header (agent name, close), conversation, composer at the bottom. A
- * resizable column next to the live view on desktop, a sheet over it on phones.
+ * The device's agent chat, built like the app's agent pane: a header row like the inspector's (the
+ * agent's name opens its full chat; close), then the app's own conversation pane with its composer
+ * docked at the bottom. The device context rides on every message as a hidden attachment. A
+ * resizable full-height column on desktop, a sheet on phones.
  */
 export function DeviceChatPanel({
   serverId,
@@ -420,19 +369,24 @@ export function DeviceChatPanel({
 }) {
   const { t } = useTranslation();
   const compact = useIsCompactFormFactor();
+  const gumloop = useIsGumloopTheme();
   const resize = usePanelResize();
   const { agent, open, setOpen } = chat;
   const close = useCallback(() => setOpen(false), [setOpen]);
   const openFull = useCallback(() => {
     if (agent) navigateToAgent({ serverId, agentId: agent.id });
   }, [agent, serverId]);
+  const { key, name, platform, osVersion, model } = device;
+  const hidden = useMemo(
+    () => [deviceContextAttachment({ key, name, platform, osVersion, model })],
+    [key, name, platform, osVersion, model],
+  );
   useVisibleAgentTimeline(serverId, device.key, open ? (agent?.id ?? null) : null);
   if (!open) return null;
   const title = agent?.title || deviceAgentTitle(device);
   const body = (
     <>
-      <View style={styles.panelHeader}>
-        <ThemedMessage size={15} uniProps={mutedTint} />
+      <View style={gumloop && !compact ? [styles.header, styles.gumloopHeader] : styles.header}>
         <Pressable
           style={styles.titleButton}
           onPress={openFull}
@@ -441,22 +395,25 @@ export function DeviceChatPanel({
           accessibilityLabel={agent ? t("remoteDevices.chat.openFull", { agent: title }) : title}
           testID="remote-device-chat-title"
         >
-          <Text style={agent ? styles.panelTitleLink : styles.panelTitle} numberOfLines={1}>
+          <Text
+            style={gumloop && !compact ? [styles.title, styles.gumloopTitle] : styles.title}
+            numberOfLines={1}
+          >
             {title}
           </Text>
         </Pressable>
         <Pressable
-          style={styles.iconButton}
+          style={styles.closeButton}
           onPress={close}
           accessibilityRole="button"
           accessibilityLabel={t("remoteDevices.chat.close")}
           hitSlop={8}
           testID="remote-device-chat-close"
         >
-          <ThemedX size={16} uniProps={mutedTint} />
+          <ThemedX size={18} uniProps={mutedTint} />
         </Pressable>
       </View>
-      <View style={styles.panelBody}>
+      <View style={styles.body} testID="remote-device-composer">
         {agent ? (
           <EmbeddedAgentPaneProvider
             serverId={serverId}
@@ -464,16 +421,13 @@ export function DeviceChatPanel({
             agentId={agent.id}
             tabId={`remote-device-chat-${device.key}-${agent.id}`}
             onClose={close}
-            hideComposer
+            composerHiddenAttachments={hidden}
           >
             <AgentConversationPanel />
           </EmbeddedAgentPaneProvider>
         ) : (
-          <Text style={styles.empty}>{t("remoteDevices.chat.empty", { agent: title })}</Text>
+          <DraftDeviceChat serverId={serverId} device={device} focused={focused} />
         )}
-      </View>
-      <View style={styles.panelComposer} testID="remote-device-composer">
-        <DeviceChatComposer serverId={serverId} device={device} agent={agent} focused={focused} />
       </View>
     </>
   );
@@ -496,12 +450,14 @@ export function DeviceChatPanel({
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  hint: { fontSize: 13, color: theme.colors.foregroundMuted, padding: theme.spacing[2] },
-  empty: {
-    fontSize: 13,
-    color: theme.colors.foregroundMuted,
-    padding: theme.spacing[4],
+  // The app's agent panel wraps its composer the same way (agent-panel.tsx inputAreaWrapper).
+  inputArea: { width: "100%", flexShrink: 1, flexGrow: 1 },
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: theme.spacing[6] },
+  emptyText: {
+    maxWidth: 320,
     textAlign: "center",
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
   },
   panel: {
     position: "relative",
@@ -519,44 +475,37 @@ const styles = StyleSheet.create((theme: Theme) => ({
     top: "12%",
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
-    borderWidth: 1,
+    // Top edge only: the composer keeps the phone agent chat's full width.
+    borderTopWidth: 1,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface0,
     overflow: "hidden",
     zIndex: 20,
     elevation: 8,
   },
-  panelHeader: {
+  // Same row as the workspace inspector's header (explorer-sidebar.tsx).
+  header: {
+    height: HEADER_INNER_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[2],
+    paddingHorizontal: theme.spacing[2],
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
   },
-  titleButton: { flex: 1, minWidth: 0 },
-  panelTitle: {
+  gumloopHeader: { height: 64, backgroundColor: theme.colors.surface0 },
+  titleButton: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
+  },
+  title: {
     fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
+    fontWeight: theme.fontWeight.normal,
     color: theme.colors.foreground,
   },
-  panelTitleLink: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.accent,
-  },
-  iconButton: {
-    width: 28,
-    height: 28,
-    borderRadius: theme.borderRadius.md,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  panelBody: { flex: 1, minHeight: 0 },
-  panelComposer: {
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-    paddingTop: theme.spacing[1],
-  },
+  gumloopTitle: { fontSize: 16 },
+  closeButton: { padding: theme.spacing[2], borderRadius: theme.borderRadius.md },
+  body: { flex: 1, minHeight: 0 },
 }));

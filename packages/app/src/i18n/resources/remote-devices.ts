@@ -110,6 +110,7 @@ export const remoteDevicesStrings = {
     },
     inputFailed: "The device did not take that input: {{error}}",
     fps: "{{fps}} fps",
+    idle: "Idle",
     liveRate: "{{fps}} fps · {{ms}} ms",
   },
   chat: {

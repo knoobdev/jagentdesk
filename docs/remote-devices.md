@@ -145,19 +145,23 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   512 KB, the newest frame per device waits and replaces the one before it, so a slow phone or relay path never
   builds a backlog in the daemon or the relay.
 - **FPS / latency overlay.** The device page shows the frames received in the last second and the device's ack round
-  trip (`stats.rttMs`) in the corner of the view.
-- **The device's agent chat sits next to the live view** (`client/device-chat.tsx`): a resizable panel on desktop
-  (open by default, "Chat" reopens it) and a sheet on phones, both with the app's agent composer at the bottom. The
-  live view keeps the full height. There is no agent picker: the page talks to the device's own agent, created on the
-  first send as `"<device> agent"` with the label `jagentdesk.remote-device.key = <device key>`, in its own workspace
-  of the first project (else `~`), with the device in its system prompt. The header shows its name and opens the full
-  chat. Every message carries the device context line (`client/chat-model.ts`) as a text attachment: the agent gets
-  it, the user's bubble does not show it (the daemon leaves attachment text out of `user_message`). The embedded
-  conversation hides its own composer (`EmbeddedAgentPaneProvider hideComposer`), so the panel's composer is the one
-  place to type.
+  trip (`stats.rttMs`) in the corner of the view. A device sends nothing while its screen is unchanged, so a second
+  without frames reads "Idle", not "0 fps".
+- **The device's agent chat is the app's agent pane** (`client/device-chat.tsx`): on desktop a full-height, resizable
+  column on the right of the device page while the Screen tab is open (open by default, "Chat" reopens it), on phones
+  a sheet. Its header row is the workspace inspector's (64 px in the Gumloop shell, `HEADER_INNER_HEIGHT` otherwise);
+  below it is `EmbeddedAgentPaneProvider` + `AgentConversationPanel` with the pane's own composer, and before the
+  first send the app's `ComposerDock` with the draft composer. Do not build a composer card of its own here: the user
+  checks that its bottom edge lines up with the normal agent chat (850 px at 1440×900, 830 px at 390×844). There is
+  no agent picker: the page talks to the device's own agent, created on the first send as `"<device> agent"` with the
+  label `jagentdesk.remote-device.key = <device key>`, in its own workspace of the first project (else `~`), with the
+  device in its system prompt; the header shows its name and opens the full chat. Every message carries the device
+  context line (`client/chat-model.ts`) as a text attachment through the pane's `composerHiddenAttachments`: the
+  agent gets it, the user's bubble does not show it (the daemon leaves attachment text out of `user_message`).
+  Messages queued while the agent runs are sent later without it; the system prompt still names the device.
 - **Typing goes straight into the live view** (`client/keyboard-sink*.tsx`, ADR-0074 §3). A click or tap on the view
-  focuses a hidden text field inside it (accent ring, "Typing goes to <device> — click outside to stop"); focus
-  anywhere else ends it. There is no type box and no capture button. On web, named keys and chords leave from keydown
+  focuses a hidden text field inside it; a muted chip "Typing goes to <device> — click outside to stop" at the bottom
+  edge of the view is the only sign (no colored border); focus anywhere else ends it. There is no type box and no capture button. On web, named keys and chords leave from keydown
   (`liveKeyDown`, so Tab, Esc and Enter stay out of the page); printable keys, IME composition and paste land in the
   field and are typed once committed, which is how Vietnamese Telex/VNI arrives as finished letters. Cmd/Ctrl+V is
   never sent as a chord: the browser's paste event delivers the clipboard text. On native the field keeps one space

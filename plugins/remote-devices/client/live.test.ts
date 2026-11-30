@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteDevicesApi, RemoteDevicesPush } from "./api";
-import { countRecent, hostFps, staleAfterMs, watchDevice } from "./live";
+import { countRecent, hostFps, liveRateLabel, staleAfterMs, watchDevice } from "./live";
 import type { RemoteDeviceLiveFrame } from "./types";
 
 function fakeApi(live15 = true) {
@@ -45,6 +45,14 @@ describe("live rate", () => {
     expect(countRecent(arrivals, 1_600)).toBe(3);
     expect(arrivals).toEqual([900, 1_050, 1_500]);
     expect(countRecent(arrivals, 5_000)).toBe(0);
+  });
+});
+
+describe("live rate label", () => {
+  it("says Idle while an unchanged screen sends no frames", () => {
+    expect(liveRateLabel({ fps: 0, rttMs: 40 })).toEqual({ kind: "idle" });
+    expect(liveRateLabel({ fps: 12, rttMs: 40 })).toEqual({ kind: "fps", fps: 12, rttMs: 40 });
+    expect(liveRateLabel({ fps: 3, rttMs: null })).toEqual({ kind: "fps", fps: 3, rttMs: null });
   });
 });
 

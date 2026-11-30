@@ -181,6 +181,16 @@ export interface LiveRateView {
   rttMs: number | null;
 }
 
+/**
+ * What the corner badge says. The device sends nothing while its screen is unchanged, so a second
+ * without frames is "Idle", not "0 fps".
+ */
+export function liveRateLabel(
+  rate: LiveRateView,
+): { kind: "idle" } | { kind: "fps"; fps: number; rttMs: number | null } {
+  return rate.fps === 0 ? { kind: "idle" } : { kind: "fps", fps: rate.fps, rttMs: rate.rttMs };
+}
+
 /** Received frame rate (updated every second, so it falls to 0 when frames stop) and latency. */
 export function useLiveRate(frame: RemoteDeviceLiveFrame | null): LiveRateView {
   const arrivals = useRef<number[]>([]);
