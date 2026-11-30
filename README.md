@@ -24,6 +24,16 @@ Jira, Argo CD, forges and devices, Bots, and connected hosts.
 
 ![JAgentDesk home on desktop](docs/images/home.png)
 
+## ☕ Support JAgentDesk
+
+JAgentDesk is free and open source. If it saves you time, buy me a coffee — it keeps new features and fixes coming.
+
+<p align="center">
+  <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=kcode54119%40gmail.com&item_name=Coffee+for+JAgentDesk&currency_code=USD&no_shipping=1"><img alt="Pay with PayPal" src="https://www.paypalobjects.com/en_US/i/btn/btn_buynowCC_LG.gif" width="220"></a>
+</p>
+
+<p align="center">Or send any amount with PayPal to <b>kcode54119@gmail.com</b> (Send → “Friends and family”) — thank you! 🙏</p>
+
 ---
 
 ## What can it do?
@@ -409,16 +419,6 @@ Contributions are welcome — please read [CONTRIBUTING.md](CONTRIBUTING.md) fir
 - **DeepSeek** — engineering support.
 
 ---
-
-## ☕ Support JAgentDesk
-
-JAgentDesk is free and open source. If it saves you time, buy me a coffee — it keeps new features and fixes coming.
-
-<p align="center">
-  <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=kcode54119%40gmail.com&item_name=Coffee+for+JAgentDesk&currency_code=USD&no_shipping=1"><img alt="Pay with PayPal" src="https://www.paypalobjects.com/en_US/i/btn/btn_buynowCC_LG.gif" width="220"></a>
-</p>
-
-<p align="center">Or send any amount with PayPal to <b>kcode54119@gmail.com</b> (Send → “Friends and family”) — thank you! 🙏</p>
 
 ## Acknowledgements
 
