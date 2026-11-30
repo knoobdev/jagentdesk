@@ -118,6 +118,14 @@ func (r *Rate) bwFor(requested int, up bool) int {
 	return len(rungKbps) - 1
 }
 
+// StartEdge sets the size rung the starting bitrate calls for and returns that edge, so a stream
+// does not open at a size it would leave 2 s later (each change costs a keyframe).
+func (r *Rate) StartEdge(requested int) int {
+	r.bwRung = r.bwFor(requested, false)
+	r.bwWant = r.bwRung
+	return r.Edge(requested)
+}
+
 // AdviseEdge moves the size rung and reports whether the picture size changed; the caller then
 // opens an encoder of the new size (which starts with a keyframe).
 //   - CPU: down when encoding holds the frame rate under 70 % of the target, up after 10 s of

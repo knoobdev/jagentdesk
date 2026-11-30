@@ -107,7 +107,7 @@ func (l *Local) startVideo(session string, parent context.Context, id string, o 
 		firstSeq = old.video.pkt.NextSeq()
 	}
 	l.liveMu.Unlock()
-	pkt, info, err := l.openVideo(parent, d, edge, rate, firstSeq)
+	pkt, info, err := l.openVideo(parent, d, rate.StartEdge(edge), rate, firstSeq)
 	if err != nil {
 		LiveLog.Warn("live view: H.264 unavailable, streaming JPEG", "err", err)
 		return nil, false
