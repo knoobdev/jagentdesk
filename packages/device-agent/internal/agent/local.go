@@ -55,6 +55,8 @@ type Local struct {
 	// session's end releases them. wheel keeps sub-notch scroll remainders. Both under inputMu.
 	held  map[platform.Button]bool
 	wheel wheelAccumulator
+	// jpegRestarts restart an H.264 stream as JPEG under the same id (live_codec.go). Under liveMu.
+	jpegRestarts map[string]jpegRestart
 }
 
 // Features are the ADR-0076 abilities for device.hello / device.update.
@@ -305,22 +307,26 @@ func (l *Local) Handle(ctx context.Context, typ string, raw json.RawMessage, sin
 			return nil, bad("streamId is required")
 		}
 		_ = json.Unmarshal(raw, &o)
-		if o.Codec == "h264" && !video.Disabled {
-			if result, ok := l.startVideo(SessionOf(ctx), ctx, p.StreamID, o, sink); ok {
-				return result, nil
-			}
-		}
-		l.startLive(SessionOf(ctx), ctx, p.StreamID, min(p.MaxFps, wire.LiveMaxFPS), p.MaxEdge, p.Quality, sink)
-		if o.Cursor || o.Clipboard {
-			if d, werr := l.origin(ctx); werr == nil {
-				l.liveMu.Lock()
-				ls := l.live[p.StreamID]
-				l.liveMu.Unlock()
-				if ls != nil {
-					l.startExtras(ls.ctx, p.StreamID, d, o, sink)
+		startJPEG := func() {
+			l.startLive(SessionOf(ctx), ctx, p.StreamID, min(p.MaxFps, wire.LiveMaxFPS), p.MaxEdge, p.Quality, sink)
+			if o.Cursor || o.Clipboard {
+				if d, werr := l.origin(ctx); werr == nil {
+					l.liveMu.Lock()
+					ls := l.live[p.StreamID]
+					l.liveMu.Unlock()
+					if ls != nil {
+						l.startExtras(ls.ctx, p.StreamID, d, o, sink)
+					}
 				}
 			}
 		}
+		if o.Codec == "h264" && !video.Disabled {
+			if result, ok := l.startVideo(SessionOf(ctx), ctx, p.StreamID, o, sink); ok {
+				l.rememberJPEG(ctx, p.StreamID, startJPEG)
+				return result, nil
+			}
+		}
+		startJPEG()
 		return map[string]any{"codec": "jpeg"}, nil
 	case "device.clipboard.set.request", "device.clipboard.get.request":
 		return l.handleClipboard(ctx, typ, raw)

@@ -130,6 +130,7 @@ export const remoteDevicesStrings = {
       clipboard: "Sync clipboard",
       clipboardOff: "The device owner has not allowed clipboard sharing",
       display: "Display: {{name}}",
+      jpegOnly: "This device streams JPEG. Turn on H.264 video in the device agent's tray menu.",
     },
     clipboardFromDevice: "Copied from {{device}}",
     inputFailed: "The device did not take that input: {{error}}",

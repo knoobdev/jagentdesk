@@ -154,6 +154,23 @@ export function isTouchDevice(device: Pick<RemoteDeviceView, "capabilities">): b
   return device.capabilities.includes("touch") && !device.capabilities.includes("input");
 }
 
+/**
+ * A Linux device streams JPEG because its agent has no H.264 encoder: the owner can turn on
+ * OpenH264 in the device agent's tray (ADR-0077). The app only says so; it cannot turn it on for
+ * them. An agent that reports no features predates H.264 and has no such switch.
+ */
+export function showsOpenH264Hint(
+  device: Pick<RemoteDeviceView, "platform" | "features">,
+  codec: "h264" | "jpeg" | null,
+): boolean {
+  return (
+    device.platform === "linux" &&
+    codec === "jpeg" &&
+    device.features !== undefined &&
+    (device.features.videoEncoders ?? []).length === 0
+  );
+}
+
 // ── Pairing ─────────────────────────────────────────────────────────────
 
 export function formatCountdown(remainingMs: number): string {
