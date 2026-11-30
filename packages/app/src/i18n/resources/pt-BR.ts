@@ -2913,6 +2913,11 @@ export const ptBR: TranslationResources = {
           hint: "Libera memória após uma hora de inatividade.",
           info: "Encerra o processo do agente e mantém a conversa. Envie uma mensagem para retomar.\n\nTrabalho ativo, notificações pendentes e verificações de segurança do provedor impedem a limpeza.",
         },
+        stopDetachedOnStop: {
+          title: "Parar os processos desanexados de um agente quando ele parar",
+          hint: "Pergunta se deve pará-los ao parar ou arquivar o agente.",
+          info: "Processos que um agente iniciou com nohup ou disown continuam em execução depois que o agente para. Ativado, parar ou arquivar um agente pergunta se deve pará-los também, com Parar como padrão. Desativado, eles continuam até você pará-los pela pílula de processos desanexados.",
+        },
       },
       workspaces: {
         unavailable: "Conecte-se a este host para gerenciar workspaces",

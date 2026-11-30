@@ -1,4 +1,5 @@
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
+import { offerToStopDetached } from "@/detached/stop-with-agent";
 import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { type AutocompleteOption } from "@/components/ui/autocomplete";
 import { ComposerRecall } from "@/composer/recall";
@@ -2109,6 +2110,8 @@ function ComposerContentImpl({
     if (!cancellation) return;
     const requestId = useSessionStore.getState().beginAgentCancellation(serverId, targetAgentId);
     void cancellation
+      // ADR-0075 §3: the agent's detached processes do not stop with it unless the user says so.
+      .then(() => offerToStopDetached({ serverId, agentId: targetAgentId }))
       .catch((error) => {
         const message = resolveErrorMessage(error);
         if (message && message.trim().length > 0) {

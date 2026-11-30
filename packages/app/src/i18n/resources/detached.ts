@@ -30,6 +30,13 @@ const en = {
   loading: "Loading…",
   sampled: "Checked {{time}}",
   tag: "Detached",
+  stopAll: "Stop all",
+  stopAllTitle: "Stop all detached processes?",
+  stopAllMessage: "JAgentDesk sends SIGTERM to every process this agent left running.",
+  alsoStopTitle: "Also stop {{count}} detached processes this agent started?",
+  alsoStopMessage: "They keep running after the agent stops unless you stop them.",
+  alsoStopConfirm: "Stop them",
+  alsoStopKeep: "Keep running",
 };
 
 const es = {
@@ -60,6 +67,14 @@ const es = {
   loading: "Cargando…",
   sampled: "Comprobado {{time}}",
   tag: "Desacoplado",
+  stopAll: "Detener todo",
+  stopAllTitle: "¿Detener todos los procesos desacoplados?",
+  stopAllMessage: "JAgentDesk envía SIGTERM a cada proceso que este agente dejó en ejecución.",
+  alsoStopTitle: "¿Detener también los {{count}} procesos desacoplados que inició este agente?",
+  alsoStopMessage:
+    "Siguen en ejecución después de que el agente se detenga, a menos que los detengas.",
+  alsoStopConfirm: "Detenerlos",
+  alsoStopKeep: "Dejar en ejecución",
 };
 
 const fr = {
@@ -90,6 +105,13 @@ const fr = {
   loading: "Chargement…",
   sampled: "Vérifié {{time}}",
   tag: "Détaché",
+  stopAll: "Tout arrêter",
+  stopAllTitle: "Arrêter tous les processus détachés ?",
+  stopAllMessage: "JAgentDesk envoie SIGTERM à chaque processus que cet agent a laissé en cours.",
+  alsoStopTitle: "Arrêter aussi les {{count}} processus détachés lancés par cet agent ?",
+  alsoStopMessage: "Ils continuent après l'arrêt de l'agent, sauf si vous les arrêtez.",
+  alsoStopConfirm: "Les arrêter",
+  alsoStopKeep: "Les laisser tourner",
 };
 
 const ja = {
@@ -120,6 +142,13 @@ const ja = {
   loading: "読み込み中…",
   sampled: "{{time}} に確認",
   tag: "切り離し",
+  stopAll: "すべて停止",
+  stopAllTitle: "切り離されたプロセスをすべて停止しますか？",
+  stopAllMessage: "このエージェントが実行したまま残したすべてのプロセスに SIGTERM を送ります。",
+  alsoStopTitle: "このエージェントが開始した切り離されたプロセス {{count}} 件も停止しますか？",
+  alsoStopMessage: "停止しない限り、エージェントが停止した後も実行され続けます。",
+  alsoStopConfirm: "停止する",
+  alsoStopKeep: "実行したままにする",
 };
 
 const ptBR = {
@@ -150,6 +179,13 @@ const ptBR = {
   loading: "Carregando…",
   sampled: "Verificado {{time}}",
   tag: "Desanexado",
+  stopAll: "Parar tudo",
+  stopAllTitle: "Parar todos os processos desanexados?",
+  stopAllMessage: "O JAgentDesk envia SIGTERM a cada processo que este agente deixou em execução.",
+  alsoStopTitle: "Parar também os {{count}} processos desanexados que este agente iniciou?",
+  alsoStopMessage: "Eles continuam em execução depois que o agente para, a menos que você os pare.",
+  alsoStopConfirm: "Parar",
+  alsoStopKeep: "Manter em execução",
 };
 
 const ru = {
@@ -180,6 +216,13 @@ const ru = {
   loading: "Загрузка…",
   sampled: "Проверено {{time}}",
   tag: "Отсоединён",
+  stopAll: "Остановить все",
+  stopAllTitle: "Остановить все отсоединённые процессы?",
+  stopAllMessage: "JAgentDesk отправит SIGTERM каждому процессу, который агент оставил запущенным.",
+  alsoStopTitle: "Остановить и {{count}} отсоединённых процессов, запущенных этим агентом?",
+  alsoStopMessage: "Если их не остановить, они продолжат работать после остановки агента.",
+  alsoStopConfirm: "Остановить их",
+  alsoStopKeep: "Оставить работать",
 };
 
 const zhCN = {
@@ -209,6 +252,13 @@ const zhCN = {
   loading: "加载中…",
   sampled: "{{time}}检查",
   tag: "已分离",
+  stopAll: "全部停止",
+  stopAllTitle: "停止所有已分离的进程？",
+  stopAllMessage: "JAgentDesk 会向此代理留下运行的每个进程发送 SIGTERM。",
+  alsoStopTitle: "同时停止此代理启动的 {{count}} 个已分离进程？",
+  alsoStopMessage: "除非你停止它们，否则代理停止后它们仍会继续运行。",
+  alsoStopConfirm: "停止它们",
+  alsoStopKeep: "保持运行",
 };
 
 const vi = {
@@ -239,6 +289,13 @@ const vi = {
   loading: "Đang tải…",
   sampled: "Kiểm tra {{time}}",
   tag: "Tách rời",
+  stopAll: "Dừng tất cả",
+  stopAllTitle: "Dừng tất cả tiến trình tách rời?",
+  stopAllMessage: "JAgentDesk gửi SIGTERM tới mọi tiến trình agent này để lại đang chạy.",
+  alsoStopTitle: "Dừng luôn {{count}} tiến trình tách rời mà agent này đã khởi chạy?",
+  alsoStopMessage: "Chúng vẫn chạy sau khi agent dừng nếu bạn không dừng chúng.",
+  alsoStopConfirm: "Dừng chúng",
+  alsoStopKeep: "Để chúng chạy",
 };
 
 const ar = {
@@ -269,6 +326,13 @@ const ar = {
   loading: "جارٍ التحميل…",
   sampled: "فُحصت {{time}}",
   tag: "منفصلة",
+  stopAll: "إيقاف الكل",
+  stopAllTitle: "إيقاف كل العمليات المنفصلة؟",
+  stopAllMessage: "يرسل JAgentDesk إشارة SIGTERM إلى كل عملية تركها هذا الوكيل قيد التشغيل.",
+  alsoStopTitle: "هل توقف أيضًا {{count}} من العمليات المنفصلة التي بدأها هذا الوكيل؟",
+  alsoStopMessage: "تستمر في العمل بعد توقف الوكيل ما لم توقفها.",
+  alsoStopConfirm: "أوقفها",
+  alsoStopKeep: "أبقها تعمل",
 };
 
 export const detachedStrings = { en, es, fr, ja, ptBR, ru, zhCN, vi, ar };

@@ -59,6 +59,17 @@ export function classifyInvocation(input: {
     return { kind: "cli", argv: input.argv };
   }
 
+  // `jagentdesk open [path]` is the same as `jagentdesk [path]`, the current folder by default.
+  if (firstArg === "open" && input.argv.length <= 2) {
+    const pathArg = input.argv[1] ?? ".";
+    if (isExistingDirectory({ pathArg, cwd: input.cwd })) {
+      return {
+        kind: "open-project",
+        resolvedPath: path.resolve(input.cwd, expandUserPath(pathArg)),
+      };
+    }
+  }
+
   if (isExistingDirectory({ pathArg: firstArg, cwd: input.cwd })) {
     return {
       kind: "open-project",

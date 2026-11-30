@@ -1,12 +1,8 @@
 /**
- * The agent browser shim (spec 04 §27b item 3b): one file that is both a POSIX shell script and a
- * CommonJS program. Installed as `open`, `xdg-open` and `jagentdesk-browser.js` in a directory the
- * daemon puts first on every agent's PATH, with BROWSER pointing at the `.js` copy.
- *
- * - Run by a shell (`open x`, Python's webbrowser, `$BROWSER url`): line 2 re-executes the file
- *   with the daemon's own Node.
- * - Run by Node (Vite, Create React App and webpack-dev-server run a `.js` BROWSER with
- *   `node <script> ...argv <url>`): line 2 is a string statement and a comment.
+ * The Windows agent browser shim (spec 04 §27b item 3b): one file that is both a POSIX shell script
+ * and a CommonJS program, installed as `explorer.js` and `jagentdesk-browser.js` and run by
+ * `explorer.cmd` with the daemon's own Node. macOS and Linux get the /bin/sh shim in
+ * `posix-shim.ts` instead (ADR-0075 §1).
  *
  * Web targets (http(s) URLs, local .html/.htm/.svg/.pdf files) go to the daemon, which opens them
  * as an in-app tab of the agent's workspace. Anything else runs the real system command with the
@@ -16,6 +12,9 @@
 export const NO_BROWSER_HOST_MESSAGE =
   "No JAgentDesk browser is connected; tell the user the path instead";
 export const OPENED_IN_APP_PREFIX = "Opened in the JAgentDesk browser:";
+/** ADR-0075 §1: an agent's `open` never starts the JAgentDesk app. */
+export const APP_LAUNCH_REFUSED_MESSAGE =
+  "An agent cannot start the JAgentDesk app; ask the user to open it. Refused:";
 /** Present in every shim directory; a shim never passes through to another shim. */
 export const SHIM_MARKER_FILE = ".jagentdesk-agent-shim";
 export const SHIM_ENDPOINT_FILE = ".endpoint.json";
@@ -24,8 +23,14 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-/** The shim source. `nodePath` is the daemon's Node (or Electron binary run as Node). */
-export function renderAgentBrowserShim(input: { nodePath: string; electron: boolean }): string {
+/**
+ * The Windows shim source (`explorer.js` and the `.js` BROWSER): a CommonJS program run by
+ * `explorer.cmd` with the daemon's Node. `nodePath` is the daemon's Node (or Electron run as Node).
+ */
+export function renderWindowsAgentBrowserShim(input: {
+  nodePath: string;
+  electron: boolean;
+}): string {
   const electronEnv = input.electron ? "ELECTRON_RUN_AS_NODE=1 JAGENTDESK_SHIM_ELECTRON=1 " : "";
   return `#!/bin/sh
 ":" //; ${electronEnv}exec ${shellQuote(input.nodePath)} "$0" "$@"

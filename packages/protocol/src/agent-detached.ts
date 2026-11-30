@@ -146,10 +146,33 @@ export const AgentDetachedStopResponseSchema = z.object({
   }),
 });
 
+/**
+ * ADR-0075 §3: Stop all on the pill, and the "Also stop N detached processes?" answer when the user
+ * stops or archives the agent. Every group of the agent, as `agent.detached.stop.request` does one.
+ * Gated on `server_info.features.agentDetachedStopAll`.
+ */
+export const AgentDetachedStopAllRequestSchema = z.object({
+  type: z.literal("agent.detached.stop_all.request"),
+  agentId: z.string(),
+  requestId: z.string(),
+});
+
+export const AgentDetachedStopAllResponseSchema = z.object({
+  type: z.literal("agent.detached.stop_all.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    /** Processes signalled across every group. */
+    signalled: z.number().int().nonnegative(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const AgentDetachedRequestSchemas = [
   AgentDetachedSubscribeRequestSchema,
   AgentDetachedUnsubscribeRequestSchema,
   AgentDetachedStopRequestSchema,
+  AgentDetachedStopAllRequestSchema,
 ] as const;
 
 export const AgentDetachedResponseSchemas = [
@@ -157,4 +180,5 @@ export const AgentDetachedResponseSchemas = [
   AgentDetachedUnsubscribeResponseSchema,
   AgentDetachedChangedSchema,
   AgentDetachedStopResponseSchema,
+  AgentDetachedStopAllResponseSchema,
 ] as const;

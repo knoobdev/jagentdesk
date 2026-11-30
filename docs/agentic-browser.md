@@ -36,25 +36,38 @@ agent launch, with or without browser tools, also gets shims (spec 04 §27b item
 `packages/server/src/server/agent-browser-shim/`):
 
 - `$JAGENTDESK_HOME/agent-bin` first on `PATH`, holding `open` and `xdg-open`, and `BROWSER`
-  pointing at `jagentdesk-browser.js` in the same directory. One file is both a shell script and a
-  CommonJS program, so a shell, Python's `webbrowser` and Node all run it.
+  pointing at `jagentdesk-browser.js` in the same directory. On macOS and Linux one file is a
+  `/bin/sh` program inside a CommonJS file, so a shell, Python's `webbrowser` and Node all run it;
+  Node only hands the arguments back to `/bin/sh`. Keep the shell part POSIX (Debian's `/bin/sh` is
+  dash; the shim test also runs it under `/bin/dash`) and free of the `*/` comment terminator.
+- The shim never runs the daemon's runtime (ADR-0075 §1). The packaged daemon runs on the Electron
+  helper inside `JAgentDesk.app`; an old shim exec'd that path, so after the user deleted the app
+  and copied in a new one, a detached coder's `open <url>` started the new, unapproved build and
+  macOS asked for permissions. The shell talks to the daemon with `curl` (part of macOS); the
+  daemon's Node is used instead only when the daemon is a plain Node, never Electron.
+- The shim refuses anything that would start JAgentDesk itself: `open -a JAgentDesk`, `-b` with a
+  JAgentDesk bundle id, a `JAgentDesk.app` or AppImage path, a `jagentdesk:` link. A folder that is
+  only named `jagentdesk` still opens.
 - `BROWSER` must end in `.js`. Vite (and Create React App) run such a file with Node and the URL as
   the last argument. With `BROWSER` unset, Vite on macOS drives an already-open Chrome through
   `osascript` and never calls `open`, so a PATH shim alone misses it.
 - http(s) URLs and local `.html`/`.htm`/`.svg`/`.pdf` files go to `POST /api/agent-browser/open`
   (loopback, per-run agent token from `agent-bin/.endpoint.json`), which runs the same broker
-  `new_tab` as `browser_new_tab` in the agent's workspace. A local file is served from
+  `new_tab` as `browser_new_tab` in the agent's workspace. `file:` URLs go as `fileUrl` and the
+  daemon decodes them; percent-decoding in POSIX sh is not portable. A local file is served from
   `/api/agent-files/<token>/…` with its directory, so its relative CSS and images load. Any other
   argument (`open -a Preview x.png`, `open data.xlsx`) runs the real command unchanged. With no
-  browser host the shim exits 1 with "No JAgentDesk browser is connected; tell the user the path
-  instead" and never falls back to the system browser.
+  daemon or no browser host the shim exits 1 ("Could not reach JAgentDesk…" or "No JAgentDesk
+  browser is connected; tell the user the path instead") and never falls back to the system
+  browser.
 - Codex rebuilds each command's shell from a snapshot of the user's login shell, which replaced
   `PATH` and dropped the shim. Codex starts with `-c shell_environment_policy.set.PATH/BROWSER`,
   which it applies on top of the snapshot. Claude Code's shell snapshot and OpenCode's session
   environment keep the shim first as is.
 - OpenCode applies `PATH` and `BROWSER` per session, so they do not force a dedicated server.
-- Windows: `explorer.cmd` and `BROWSER` only. `start` and `Start-Process` are shell built-ins that
-  no PATH entry replaces; the instructions cover them.
+- Windows: `explorer.cmd` and `BROWSER` only, still the Node program run with the daemon's runtime.
+  `start` and `Start-Process` are shell built-ins that no PATH entry replaces; the instructions
+  cover them.
 
 ## Pane layout
 

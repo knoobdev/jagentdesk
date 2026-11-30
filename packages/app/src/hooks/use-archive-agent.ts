@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { askCaptureLessonsBeforeArchive } from "@/continuity/archive-capture-lessons";
+import { offerToStopDetached } from "@/detached/stop-with-agent";
 import { useSessionStore } from "@/stores/session-store";
 import { agentHistoryQueryKey, allAgentHistoryQueryRootKey } from "./agent-history-query-key";
 
@@ -491,6 +492,10 @@ export function useArchiveAgent() {
     async (input: ArchiveAgentInput): Promise<void> => {
       // Spec 42 §7: a long-running agent may capture lessons first; it stays until archived again.
       if ((await askCaptureLessonsBeforeArchive(input)) !== "archive") return;
+      // ADR-0075 §3: asked before archiving, while the agent and its detached count are still here.
+      await offerToStopDetached(input).catch((error: unknown) => {
+        console.warn("[archive] could not stop detached processes", error);
+      });
       await archiveMutateAsync(input);
     },
     [archiveMutateAsync],

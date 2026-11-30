@@ -508,6 +508,9 @@ export const MutableDaemonConfigSchema = z
     // COMPAT(idleRuntimeCleanupSetting): added in v0.9.59, keep optional while old daemons are supported.
     // Persisted host-wide value, applied live by the daemon.
     idleRuntimeCleanup: z.boolean().optional(),
+    // COMPAT(agentDetachedStopAll): added in v0.12.7. ADR-0075 §3: ask to stop an agent's detached
+    // processes when the user stops or archives it. Absent means on.
+    stopDetachedOnStop: z.boolean().optional(),
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
     appendSystemPrompt: z.string().default(""),
@@ -575,6 +578,7 @@ export const MutableDaemonConfigPatchSchema = z
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),
+    stopDetachedOnStop: z.boolean().optional(),
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
     appendSystemPrompt: z.string().optional(),
@@ -5489,6 +5493,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(agentDetached): added in v0.12.6, remove gate after 2027-06-01.
         // agent.detached.* and the agent payload's `detached` summary (ADR-0073 §6–7).
         agentDetached: z.boolean().optional(),
+        // COMPAT(agentDetachedStopAll): added in v0.12.7, remove gate after 2027-06-01.
+        // agent.detached.stop_all.* and the `stopDetachedOnStop` config field (ADR-0075 §3).
+        agentDetachedStopAll: z.boolean().optional(),
         // COMPAT(worktreeManagement): added in v0.12.4, remove gate after 2027-06-01.
         worktreeManagement: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.9.59, remove after 2027-05-24.
