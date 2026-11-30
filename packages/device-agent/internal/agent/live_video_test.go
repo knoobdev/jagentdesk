@@ -99,8 +99,8 @@ func startRequest(t *testing.T, l *Local, sink Sink, extra map[string]any) map[s
 
 func TestLiveStartStreamsH264WhenAnEncoderWorks(t *testing.T) {
 	fb := &video.FakeBackend{}
-	video.Register(fb)
-	t.Cleanup(func() { video.Unregister(fb) })
+	prev := video.ReplaceBackends(fb)
+	t.Cleanup(func() { video.ReplaceBackends(prev...) })
 	// 322×182: an odd-free but not 16-aligned size, and small enough that the fake's per-pixel
 	// capture stays fast under -race. The fake screen never changes, so after the first second
 	// the stream sends one frame a second (the idle rule): wait for packets, not for a rate.
@@ -179,8 +179,8 @@ func TestLiveStartStreamsH264WhenAnEncoderWorks(t *testing.T) {
 
 func TestLiveStartFallsBackToJPEGWithoutAnEncoder(t *testing.T) {
 	broken := &brokenBackend{}
-	video.Register(broken)
-	t.Cleanup(func() { video.Unregister(broken) })
+	prev := video.ReplaceBackends(broken)
+	t.Cleanup(func() { video.ReplaceBackends(prev...) })
 	fake := platform.NewFake(640, 480)
 	l := NewLocal(control.New(fake.Backend()), nil, nil)
 	sink := &frameSink{}
@@ -207,8 +207,8 @@ func (brokenBackend) Open(video.Config) (video.Encoder, error) {
 
 func TestCursorGoesOutWithItsImageOncePerShape(t *testing.T) {
 	fb := &video.FakeBackend{}
-	video.Register(fb)
-	t.Cleanup(func() { video.Unregister(fb) })
+	prev := video.ReplaceBackends(fb)
+	t.Cleanup(func() { video.ReplaceBackends(prev...) })
 	fake := platform.NewFake(800, 600)
 	l := NewLocal(control.New(fake.Backend()), nil, nil)
 	sink := &frameSink{}

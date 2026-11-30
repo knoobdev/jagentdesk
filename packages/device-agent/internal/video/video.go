@@ -95,6 +95,16 @@ func Unregister(b Backend) {
 	probeAt = time.Time{}
 }
 
+// ReplaceBackends swaps the whole registry and returns the previous one (tests that must not
+// reach the OS encoders).
+func ReplaceBackends(bs ...Backend) []Backend {
+	regMu.Lock()
+	defer regMu.Unlock()
+	prev := registry
+	registry, probed, probeAt = append([]Backend(nil), bs...), nil, time.Time{}
+	return prev
+}
+
 // Backends lists the registered backends, best first.
 func Backends() []Backend {
 	regMu.Lock()
