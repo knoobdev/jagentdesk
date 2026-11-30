@@ -68,6 +68,11 @@ async function until<T>(
   }
 }
 
+/** Later tests need the paired device; fail them at once when pairing did not happen. */
+function requirePaired(): void {
+  if (!deviceId) throw new Error("Not run: pairing failed earlier in this file");
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -575,6 +580,7 @@ describe.skipIf(!SERIAL || !APK)(
     test(
       "consent declined on the phone → no screenshot",
       async () => {
+        requirePaired();
         const agent = await newAgent(path.join(root, "workspace-decline"));
         const shot = callTool(agent.id, "device_screenshot", { device: deviceId });
         await answerConsent(agent.id, "Deny", "04-consent").catch(async (error: unknown) => {
@@ -592,6 +598,7 @@ describe.skipIf(!SERIAL || !APK)(
     test(
       "A45.5: screenshot, ui_tree, tap_element, swipe, type, file push/pull",
       async () => {
+        requirePaired();
         const workspace = path.join(root, "workspace-a455");
         const agent = await newAgent(workspace);
         // Settings reopens on the page an earlier run left it on; start it fresh.
@@ -773,6 +780,7 @@ describe.skipIf(!SERIAL || !APK)(
     test(
       "Stop in the notification mid-session → refused within 1 s",
       async () => {
+        requirePaired();
         const agent = await newAgent(path.join(root, "workspace-stop"));
         const first = callTool(agent.id, "device_screenshot", { device: deviceId });
         await answerConsent(agent.id, "Allow");
