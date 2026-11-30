@@ -50,6 +50,12 @@ export const RemoteDeviceViewSchema = z.object({
       agentTitle: z.string().optional(),
     })
     .nullable(),
+  /** Disconnect in the app: offline and refused until Reconnect (ADR-0074 §5). */
+  disconnectedByHost: z.boolean().optional(),
+  /** The person took control: their input is on, next to any agent (ADR-0074 §1). */
+  userControl: z.boolean().optional(),
+  /** Pause agent: every `device_*` call of an agent on this target fails with "Paused by the user". */
+  agentPaused: z.boolean().optional(),
   lastSeenMs: z.number(),
   pairedAtMs: z.number(),
   policy: DevicePolicySchema,
@@ -131,6 +137,8 @@ export const RemoteDevicesRequestSchemas = [
   request("remote_devices.get.request", { key }),
   request("remote_devices.remove.request", { deviceId: z.string().min(1) }),
   request("remote_devices.disconnect.request", { deviceId: z.string().min(1) }),
+  /** Lets a device disconnected by the host back in (ADR-0074 §5). Offered when `disconnectedByHost`. */
+  request("remote_devices.reconnect.request", { deviceId: z.string().min(1) }),
   request("remote_devices.pairing.begin.request", {}),
   request("remote_devices.pairing.list.request", {}),
   request("remote_devices.pairing.approve.request", {
@@ -149,6 +157,9 @@ export const RemoteDevicesRequestSchemas = [
   request("remote_devices.live.stop.request", { key }),
   request("remote_devices.control.take.request", { key }),
   request("remote_devices.control.give_back.request", { key }),
+  /** Pause agent / Resume agent (ADR-0074 §1). Gate on `server_info.features.remoteDevicesCoControl`. */
+  request("remote_devices.agent.pause.request", { key }),
+  request("remote_devices.agent.resume.request", { key }),
   /** Coordinates in device pixels (`sourceWidth × sourceHeight` of the live frames). */
   request("remote_devices.input.request", { key, action: DeviceInputActionSchema }),
   /** System button (Home, Back, Recents, Lock, …) on phones and iOS host children. */
@@ -193,6 +204,7 @@ export const RemoteDevicesResponseSchemas = [
   response("remote_devices.get.response", { device: RemoteDeviceViewSchema.nullable() }),
   response("remote_devices.remove.response", { removed: z.boolean() }),
   response("remote_devices.disconnect.response", {}),
+  response("remote_devices.reconnect.response", {}),
   response("remote_devices.pairing.begin.response", {
     offer: RemoteDevicePairingOfferSchema.nullable(),
   }),
@@ -207,6 +219,8 @@ export const RemoteDevicesResponseSchemas = [
   response("remote_devices.live.stop.response", {}),
   response("remote_devices.control.take.response", {}),
   response("remote_devices.control.give_back.response", {}),
+  response("remote_devices.agent.pause.response", {}),
+  response("remote_devices.agent.resume.response", {}),
   response("remote_devices.input.response", {}),
   response("remote_devices.button.response", {}),
   response("remote_devices.files.list.response", {

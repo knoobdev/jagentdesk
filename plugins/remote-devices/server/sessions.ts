@@ -1,7 +1,9 @@
 // Control sessions, the agent lease and owner consent (spec 45.3, docs/remote-devices-protocol.md
 // § Control sessions). One agent holds a target at a time; the lease ends after 2 minutes without
-// a device tool call. "Ask me each time" devices answer `device.session.request` after the owner
-// decides; Stop on the device ends every session at once.
+// a device tool call. The person in the app has their own session next to it: Take control only
+// turns their input on and never blocks the agent (ADR-0074 §1); Pause agent does. "Ask me each
+// time" devices answer `device.session.request` after the owner decides; Stop on the device ends
+// every session at once.
 import { randomBytes } from "node:crypto";
 import {
   DEVICE_CONSENT_TIMEOUT_MS,
@@ -66,8 +68,10 @@ export class DeviceSessions {
   private readonly leases = new Map<string, DeviceSession>();
   /** Target key → the person's session (live view / Take control). */
   private readonly userSessions = new Map<string, DeviceSession>();
-  /** Target keys the person took control of; agents get "in use". */
+  /** Target keys the person took control of (their input is on; agents keep working). */
   private readonly takenOver = new Set<string>();
+  /** Target keys where the person paused agents: every agent call fails with "Paused by the user". */
+  private readonly pausedTargets = new Set<string>();
   /** Target key → agent told about the owner's Stop on its next call. */
   private readonly stoppedNotice = new Map<string, string>();
   private readonly consents = new Map<string, ConsentWaiter>();
@@ -87,6 +91,16 @@ export class DeviceSessions {
     return this.takenOver.has(key);
   }
 
+  isAgentPaused(key: string): boolean {
+    return this.pausedTargets.has(key);
+  }
+
+  /** Throws "Paused by the user" for an agent while the person paused agents on `key`. */
+  assertNotPaused(key: string, actor: DeviceActor): void {
+    if (actor.kind === "agent" && this.pausedTargets.has(key))
+      throw new DeviceToolError("paused_by_user", DEVICE_MESSAGES.pausedByUser);
+  }
+
   sessionsOf(deviceId: string): DeviceSession[] {
     return [...this.leases.values(), ...this.userSessions.values()].filter(
       (session) => session.target.deviceId === deviceId,
@@ -95,7 +109,8 @@ export class DeviceSessions {
 
   /**
    * A granted session of `actor` on `target` covering `scopes`, asking the owner when needed.
-   * Throws `Device in use by …`, the owner's refusal, or `Device offline`.
+   * Throws `Device in use by …` (another agent), `Paused by the user`, the owner's refusal, or
+   * `Device offline`.
    */
   async acquire(
     target: DeviceTarget,
@@ -108,8 +123,7 @@ export class DeviceSessions {
         this.stoppedNotice.delete(target.key);
         throw new DeviceToolError("stopped", DEVICE_MESSAGES.stopped);
       }
-      if (this.takenOver.has(target.key))
-        throw new DeviceToolError("in_use", "Device in use by you (Take control)");
+      this.assertNotPaused(target.key, actor);
     }
     const table = actor.kind === "agent" ? this.leases : this.userSessions;
     const existing = table.get(target.key);
@@ -145,15 +159,22 @@ export class DeviceSessions {
     return true;
   }
 
-  /** The person takes control: the agent's lease ends, agents get "in use" until given back. */
+  /** The person turns their input on. The agent keeps its lease; both drive the device. */
   takeControl(target: DeviceTarget): void {
     this.takenOver.add(target.key);
-    const lease = this.leases.get(target.key);
-    if (lease) this.end(lease, "superseded");
   }
 
   giveBack(target: DeviceTarget): void {
     this.takenOver.delete(target.key);
+  }
+
+  /** Pause agent: agent calls on `target` fail with "Paused by the user" until resumed. */
+  pauseAgents(target: DeviceTarget): void {
+    this.pausedTargets.add(target.key);
+  }
+
+  resumeAgents(target: DeviceTarget): void {
+    this.pausedTargets.delete(target.key);
   }
 
   /** `device.session.response` from the device. */

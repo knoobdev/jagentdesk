@@ -17,6 +17,8 @@ export interface EmbeddedAgentPaneProps {
   /** Unique per embedding, e.g. `sim-chat-<agentId>`. Keys the pane's attention and drafts. */
   tabId: string;
   onClose: () => void;
+  /** Hide the pane's composer when the screen sends to this agent from its own composer. */
+  hideComposer?: boolean;
   children: ReactNode;
 }
 
@@ -34,6 +36,7 @@ export function EmbeddedAgentPaneProvider({
   agentId,
   tabId,
   onClose,
+  hideComposer,
   children,
 }: EmbeddedAgentPaneProps) {
   const pane = useMemo<PaneContextValue>(
@@ -47,8 +50,9 @@ export function EmbeddedAgentPaneProvider({
       retargetCurrentTab: noop,
       openFileInWorkspace: noop,
       openImportSheet: noop,
+      ...(hideComposer ? { hideComposer } : {}),
     }),
-    [serverId, workspaceId, tabId, agentId, onClose],
+    [serverId, workspaceId, tabId, agentId, onClose, hideComposer],
   );
   const focus = useMemo(
     () => createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true }),

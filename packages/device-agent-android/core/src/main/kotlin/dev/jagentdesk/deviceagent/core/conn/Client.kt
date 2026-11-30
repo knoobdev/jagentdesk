@@ -64,7 +64,7 @@ fun interface PairUi {
     suspend fun compare(code: String, hostName: String?): Boolean
 }
 
-class RejectedException(val reason: String, message: String) : Exception("rejected: $reason: $message")
+class RejectedException(val reason: String, val detail: String) : Exception("rejected: $reason: $detail")
 
 class PairingException(message: String) : Exception(message)
 
@@ -94,7 +94,10 @@ class Client(
         onState(state)
     }
 
-    /** Wakes a sleeping [run] loop (owner pressed "Reconnect", network came back). */
+    /**
+     * Wakes a sleeping [run] loop (owner pressed "Reconnect", network came back). While the host
+     * disconnected this device it asks the host to let it back in (`device.reconnect`).
+     */
     fun reconnectNow() {
         wake.trySend(Unit)
     }
@@ -126,6 +129,11 @@ class Client(
                     store.savePairing(null)
                     setState("removed", p.hostName, "Removed in the app. Pair this device again.")
                     throw RemovedException()
+                }
+                rej?.reason == Wire.REASON_HOST_DISCONNECTED -> {
+                    // The host closed a live session; the redial is parked until Reconnect.
+                    setState("host_disconnected", p.hostName, rej.detail)
+                    backoff = 1500L
                 }
                 closeCode == Wire.CLOSE_DISABLED || rej?.reason == "disabled" -> {
                     setState("disabled", p.hostName, "Remote devices is turned off on the host")
@@ -202,7 +210,12 @@ class Client(
             val sid = chal.str("serverId")
             if (!sid.isNullOrEmpty() && sid != p.serverId) throw WireException(ErrorCode.BAD_REQUEST, "challenge for server $sid, paired with ${p.serverId}")
             ch.sendText(hello(p, nonce).toString())
-            val welcome = withTimeout(30_000) { readJson(ch, "device.welcome") }
+            val welcome = try {
+                withTimeout(30_000) { readJson(ch, "device.welcome") }
+            } catch (e: RejectedException) {
+                if (e.reason != Wire.REASON_HOST_DISCONNECTED) throw e
+                waitParked(ch, p, e.detail)
+            }
             var pairing = p
             val host = welcome.str("hostName")
             if (!host.isNullOrEmpty() && host != p.hostName) {
@@ -214,6 +227,49 @@ class Client(
             return true
         } finally {
             ch.close(1000, "bye")
+        }
+    }
+
+    /**
+     * Disconnect in the app (ADR-0074 §5): the host keeps this socket without serving it. Nothing
+     * redials; the owner sees "Disconnected by {{host}}" and Reconnect sends `device.reconnect`.
+     * Returns the welcome once the host lets the device back in; a dead socket throws the
+     * host_disconnected rejection so [run] keeps the state and redials into the same wait.
+     */
+    private suspend fun waitParked(ch: SecureChannel, p: Pairing, message: String): JsonObject = coroutineScope {
+        setState("host_disconnected", p.hostName, message)
+        log("the host disconnected this device; waiting for Reconnect")
+        val asker = launch {
+            for (unit in wake) {
+                log("owner pressed Reconnect; asking the host")
+                ch.sendText(jsonOf("type" to "device.reconnect").toString())
+            }
+        }
+        try {
+            while (true) {
+                // The host pings every 15 s; 45 s without a frame means the socket is gone.
+                val m = try {
+                    withTimeoutOrNull(Wire.HEARTBEAT_TIMEOUT_MS) { ch.receive() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                } ?: throw RejectedException(Wire.REASON_HOST_DISCONNECTED, message)
+                if (m.binary) continue
+                val o = parseJsonObject(m.text()) ?: continue
+                when (o.str("type")) {
+                    "device.welcome" -> return@coroutineScope o
+                    "device.ping" -> ch.sendText(jsonOf("type" to "device.pong", "ts" to o["ts"]).toString())
+                    "device.rejected" -> {
+                        val reason = o.str("reason") ?: ""
+                        if (reason != Wire.REASON_HOST_DISCONNECTED) throw RejectedException(reason, o.str("message") ?: "")
+                    }
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            throw IllegalStateException()
+        } finally {
+            asker.cancel()
         }
     }
 

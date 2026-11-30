@@ -43,6 +43,76 @@ type Daemon struct {
 	LastSAS   string
 	LastHello *wire.Hello
 	Connects  int
+	// HostDisconnected mirrors Disconnect in the app (ADR-0074 §5): admission answers
+	// device.rejected host_disconnected and holds the socket until the device sends device.reconnect.
+	HostDisconnected bool
+	parkedCh         *relay.Channel
+	OwnerReconnects  int
+}
+
+// Disconnect refuses the device until Reconnect: the live socket gets device.rejected
+// host_disconnected and closes; the redial is parked.
+func (d *Daemon) Disconnect(ctx context.Context) {
+	d.mu.Lock()
+	d.HostDisconnected = true
+	c := d.conn
+	d.conn = nil
+	d.mu.Unlock()
+	if c != nil {
+		_ = c.ch.SendJSON(ctx, map[string]any{"type": "device.rejected", "reason": wire.ReasonHostDisconnected, "message": "Disconnected by " + d.HostName})
+		_ = c.ch.Close(wire.CloseRejected, wire.ReasonHostDisconnected)
+	}
+}
+
+// Reconnect lets the device back in. This daemon drops the parked socket and lets the redial in;
+// the TypeScript daemon welcomes the parked socket in place.
+func (d *Daemon) Reconnect() {
+	d.mu.Lock()
+	d.HostDisconnected = false
+	ch := d.parkedCh
+	d.parkedCh = nil
+	d.mu.Unlock()
+	if ch != nil {
+		_ = ch.Close(1000, "reconnect")
+	}
+}
+
+// ConnectCount is the number of device sockets so far.
+func (d *Daemon) ConnectCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.Connects
+}
+
+// OwnerReconnectCount counts device.reconnect messages on parked sockets.
+func (d *Daemon) OwnerReconnectCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.OwnerReconnects
+}
+
+// park holds an admitted-but-refused socket until the owner's device.reconnect.
+func (d *Daemon) park(ctx context.Context, ch *relay.Channel) error {
+	if err := ch.SendJSON(ctx, map[string]any{"type": "device.rejected", "reason": wire.ReasonHostDisconnected, "message": "Disconnected by " + d.HostName}); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.parkedCh = ch
+	d.mu.Unlock()
+	for {
+		typ, _, err := recvJSON(ctx, ch)
+		if err != nil {
+			return err
+		}
+		if typ == "device.reconnect" {
+			d.mu.Lock()
+			d.HostDisconnected = false
+			d.OwnerReconnects++
+			d.parkedCh = nil
+			d.mu.Unlock()
+			return nil
+		}
+	}
 }
 
 type offer struct {
@@ -194,6 +264,14 @@ func (d *Daemon) session(ctx context.Context, ch *relay.Channel) error {
 	if !ed25519.Verify(key, []byte(wire.AuthSignedText(d.ServerID, nonce)), sig) {
 		_ = ch.SendJSON(ctx, map[string]any{"type": "device.rejected", "reason": "bad_signature", "message": "bad signature"})
 		return errors.New("bad signature")
+	}
+	d.mu.Lock()
+	parked := d.HostDisconnected
+	d.mu.Unlock()
+	if parked {
+		if err := d.park(ctx, ch); err != nil {
+			return err
+		}
 	}
 	if err := ch.SendJSON(ctx, map[string]any{"type": "device.welcome", "deviceId": h.DeviceID, "serverId": d.ServerID, "hostName": d.HostName,
 		"heartbeatIntervalMs": wire.HeartbeatIntervalMs, "limits": map[string]any{"maxMessageBytes": wire.MaxMessageBytes, "fileChunkBytes": wire.FileChunkBytes, "fileWindowBytes": wire.FileWindowBytes}}); err != nil {

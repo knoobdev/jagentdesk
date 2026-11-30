@@ -49,6 +49,9 @@ object Wire {
     const val CLOSE_PROTOCOL_ERROR = 4005
     const val CLOSE_DISABLED = 4006
 
+    /** device.rejected reason after Disconnect in the app (ADR-0074 §5): the socket stays parked. */
+    const val REASON_HOST_DISCONNECTED = "host_disconnected"
+
     val json = Json { ignoreUnknownKeys = true; explicitNulls = true; encodeDefaults = true }
 
     fun authSignedText(serverId: String, nonce: String) = "$AUTH_SIGNATURE_CONTEXT:$serverId:$nonce"

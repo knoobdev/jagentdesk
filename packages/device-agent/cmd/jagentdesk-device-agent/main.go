@@ -642,6 +642,8 @@ func connLabel(s conn.State) string {
 		return "Remote devices is off on the host"
 	case "rejected":
 		return "Refused: " + s.Detail
+	case "host_disconnected":
+		return s.Detail + " — Reconnect in Settings"
 	}
 	return "Offline — retrying"
 }

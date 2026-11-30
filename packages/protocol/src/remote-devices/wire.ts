@@ -273,10 +273,18 @@ export const DeviceWelcomeSchema = z.object({
 });
 export const DeviceRejectedSchema = z.object({
   type: z.literal("device.rejected"),
-  /** `not_paired`, `removed`, `bad_signature`, `protocol_version`, `disabled`. */
+  /**
+   * `not_paired`, `removed`, `bad_signature`, `protocol_version`, `disabled`, `host_disconnected`.
+   * `host_disconnected` (ADR-0074 §5): the person pressed Disconnect. During admission the daemon
+   * keeps the socket open without serving it; the device stops reconnecting, shows "Disconnected by
+   * {{host}}", and waits for `device.welcome` (host pressed Reconnect) or sends `device.reconnect`
+   * (owner pressed Reconnect).
+   */
   reason: z.string(),
   message: z.string(),
 });
+/** Device → daemon on a socket parked with `host_disconnected`: the owner pressed Reconnect. */
+export const DeviceReconnectSchema = z.object({ type: z.literal("device.reconnect") });
 export const DevicePingSchema = z.object({ type: z.literal("device.ping"), ts: z.number() });
 export const DevicePongSchema = z.object({ type: z.literal("device.pong"), ts: z.number() });
 /** Device → daemon: any hello field changed (owner edited policy, screen resized, iPhone plugged in). */
@@ -691,6 +699,7 @@ export const DeviceToDaemonMessageSchema = z.discriminatedUnion("type", [
   DevicePairHelloSchema,
   DevicePairConfirmSchema,
   DeviceHelloSchema,
+  DeviceReconnectSchema,
   DevicePingSchema,
   DevicePongSchema,
   DeviceUpdateSchema,

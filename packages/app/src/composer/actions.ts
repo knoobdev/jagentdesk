@@ -1,6 +1,10 @@
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import type { SelectedFile } from "@/attachments/selected-file";
-import type { ActiveTurnBehavior, ForgeSearchItem } from "@jagentdesk/protocol/messages";
+import type {
+  ActiveTurnBehavior,
+  AgentAttachment,
+  ForgeSearchItem,
+} from "@jagentdesk/protocol/messages";
 import type {
   AttachmentMetadata,
   ComposerAttachment,
@@ -200,6 +204,11 @@ export interface DispatchComposerAgentMessageInput {
   activeTurnBehavior?: ActiveTurnBehavior;
   /** Native skills to invoke on this turn (spec 22.7); see prepareTurnSkills. */
   skillIds?: string[];
+  /**
+   * Context the agent receives but the user's bubble does not show (text attachments stay out of
+   * the bubble on the daemon too), e.g. the device page's device line (ADR-0074 §3).
+   */
+  hiddenAttachments?: AgentAttachment[];
 }
 
 export async function dispatchComposerAgentMessage(
@@ -222,7 +231,7 @@ export async function dispatchComposerAgentMessage(
     await input.client.sendAgentMessage(input.agentId, input.text, {
       messageId: clientMessageId,
       images: imagesData ?? [],
-      attachments: wirePayload.attachments,
+      attachments: [...wirePayload.attachments, ...(input.hiddenAttachments ?? [])],
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
       ...(input.skillIds?.length ? { skillIds: input.skillIds } : {}),
     });

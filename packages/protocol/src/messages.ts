@@ -5697,6 +5697,10 @@ export const ServerInfoStatusPayloadSchema = z
         // live frames carry `stats`/`capturedAtMs`. Older daemons refuse maxFps > 4.
         // COMPAT(remoteDevicesLive15): added in v0.12.7, remove gate after 2027-06-01.
         remoteDevicesLive15: z.boolean().optional(),
+        // Remote devices co-control (ADR-0074 §1): Take control no longer blocks agents and
+        // remote_devices.agent.pause/resume exist. The app shows Pause agent only with it.
+        // COMPAT(remoteDevicesCoControl): added in v0.12.7, remove gate after 2027-06-01.
+        remoteDevicesCoControl: z.boolean().optional(),
         // Sideload (spec 26 / ADR-0032): the Sims "Sideload" tab and sideload.* / android.* RPCs.
         sideload: z.boolean().optional(),
         // Sideload "Browse host…" (26.9 / ADR-0032 §9): sideload.host.browse. The app shows the

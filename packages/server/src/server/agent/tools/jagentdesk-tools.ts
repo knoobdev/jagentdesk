@@ -1836,9 +1836,9 @@ function createToolCatalog(
     callerAgentId: callerAgentId ?? null,
     callerLabels: () => (callerAgentId ? agentManager.getAgent(callerAgentId)?.labels : undefined),
     callerAgentTitle: () => {
-      const title = callerAgentId
-        ? (agentManager.getAgent(callerAgentId) as { title?: unknown } | null)?.title
-        : null;
+      // A managed agent keeps its title in its config (the device header, the owner's consent
+      // dialog and "Device in use by …" showed every agent as "Agent").
+      const title = callerAgentId ? agentManager.getAgent(callerAgentId)?.config.title : null;
       return typeof title === "string" && title.trim() ? title : null;
     },
     requestPermission: (agentId: string, request: BuiltinHostToolPermissionRequest) =>

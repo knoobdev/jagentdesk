@@ -129,7 +129,12 @@ device answers `device.hello`:
 
 The daemon answers `device.welcome { deviceId, serverId, hostName, heartbeatIntervalMs, limits }` or
 `device.rejected { reason, message }` and closes (`not_paired`, `removed`, `bad_signature`, `protocol_version`,
-`disabled`). A newer socket of the same device replaces the older one (`4002`). A device that sends `device.pair.hello`
+`disabled`). The exception is `host_disconnected` (the person pressed Disconnect): the daemon keeps the socket open
+without serving it. Stop reconnecting, show the message (`Disconnected by <host>`) with a Reconnect action, keep
+answering pings, and wait for `device.welcome` (the host pressed Reconnect). The owner's Reconnect sends
+`device.reconnect` on the same socket; the daemon answers with the welcome. If the socket dies while parked, redial
+once; the daemon parks the new socket the same way. A live device that is disconnected gets the same rejection and
+then a `4001` close, so its one redial lands on the parked path. A newer socket of the same device replaces the older one (`4002`). A device that sends `device.pair.hello`
 while paired is treated as a new pairing.
 
 After the welcome, the device sends `device.update` whenever a hello field changes (owner toggles a setting, display

@@ -3036,6 +3036,8 @@ export class VoiceAssistantWebSocketServer {
         remoteDevices: true,
         // Adaptive live view up to 20 fps (ADR-0074 §2).
         remoteDevicesLive15: true,
+        // Device co-control (ADR-0074 §1): Pause agent / Resume agent; masked with the plugin.
+        remoteDevicesCoControl: true,
         // Advertise the plugin management surface only when a PluginService is
         // wired; without it the plugin.* RPCs return empty/disabled results.
         ...(this.pluginRuntime

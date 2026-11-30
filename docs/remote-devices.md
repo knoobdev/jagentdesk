@@ -25,8 +25,9 @@ the ingress, which refuses them (`4006`) while the built-in is off.
 
 `$JAGENTDESK_HOME/remote-devices/`:
 
-- `devices.json` (0600) — paired devices: id, Ed25519 public key, info, owner policy, capabilities, file roots. Removing
-  a device deletes its record; its key stops passing admission and its socket closes with `4003`.
+- `devices.json` (0600) — paired devices: id, Ed25519 public key, info, owner policy, capabilities, file roots, and
+  `disconnectedByHost` after Disconnect. Removing a device deletes its record; its key stops passing admission and its
+  socket closes with `4003`.
 - `audit.jsonl` — append-only, one line per action: `ts_ms`, `device_id`, `actor` (`agent` / `user` / `owner` /
   `daemon`), `agent_id`, `action`, `ok`, `detail`. Details are paths, button names, sizes, first word of a command —
   never screenshots, typed text, file contents or shell output.
@@ -44,8 +45,19 @@ title>` (`Agent` when the agent has no title). The lease ends after 2 idle minut
   the agent gets `The device owner declined` or `No answer from the device owner` and no command is sent.
 - Owner Stop fails every in-flight request of that device's sessions at once and the agent's next call with `The device
 owner stopped control`; the call after that asks for consent again.
-- The person in the app has a separate session (live view, Take control). Take control ends the agent's lease and keeps
-  agents out until Give back.
+- The person in the app has a separate session (live view, Take control). Take control only turns their input on; the
+  agent keeps its lease and both drive the device (`ADR-0074` §1). Every input step of the person and of the agents
+  goes through one queue per target in arrival order (`enqueueInput` in `service.ts`), so a click never lands inside
+  someone else's typing. Consent and the sensitive-label card happen before a step joins the queue, so a pending card
+  never blocks the person. While the person sent input in the last 5 s, each `device_*` result ends with
+  `The user is also controlling this device.`
+- Pause agent refuses every agent call on the target with `Paused by the user`, including a step already queued; the
+  lease stays. Resume agent lifts it. Only another agent gets `Device in use by <agent title>`.
+- Disconnect (`ADR-0074` §5) ends the device's sessions, sets `disconnectedByHost`, and answers the device's admission
+  with `device.rejected { reason: "host_disconnected" }` without closing the socket. The device waits on that parked
+  socket and does not redial; Reconnect in the app welcomes the parked socket at once, and the owner's Reconnect on
+  the device sends `device.reconnect`. An agent from before this answers the rejection by retrying every 30 s, so it
+  also stays offline and comes back within 30 s of Reconnect. The pairing stays; Remove forgets the device.
 - Presses on controls labelled Send, Pay, Buy, Delete, Transfer, Confirm payment… or the Vietnamese equivalents
   (`plugins/remote-devices/server/sensitive.ts`) raise the JAgentDesk permission card first. Detection needs the UI tree;
   a device without `a11y_tree` cannot be checked by label. `device_shell` and `device_file_push` always ask.
@@ -83,14 +95,16 @@ with `error: string | null`. Gate the surface on `server_info.features.remoteDev
 | `remote_devices.list`                               | `query?`, `platform?`, `state?`                                                                     | `devices[]`                                       | read       |
 | `remote_devices.get`                                | `key`                                                                                               | `device`                                          | read       |
 | `remote_devices.remove`                             | `deviceId`                                                                                          | `removed`                                         | manage     |
-| `remote_devices.disconnect`                         | `deviceId` (ends all sessions; stays paired)                                                        | —                                                 | manage     |
+| `remote_devices.disconnect`                         | `deviceId` (ends all sessions, refused until Reconnect; stays paired)                               | —                                                 | manage     |
+| `remote_devices.reconnect`                          | `deviceId` (lets a disconnected device back in)                                                     | —                                                 | manage     |
 | `remote_devices.pairing.begin`                      | —                                                                                                   | `offer` (`link` for QR, `setupCode`, `expiresAt`) | manage     |
 | `remote_devices.pairing.list`                       | —                                                                                                   | `offers[]`                                        | read       |
 | `remote_devices.pairing.approve`                    | `offerId`, `accepted`                                                                               | `offer`                                           | manage     |
 | `remote_devices.pairing.cancel`                     | `offerId`                                                                                           | —                                                 | manage     |
 | `remote_devices.live.start`                         | `key`, `maxFps?` (≤ 20, older hosts ≤ 4; page 15, grid 0.5)                                         | `streamId`                                        | manage     |
 | `remote_devices.live.stop`                          | `key`                                                                                               | —                                                 | manage     |
-| `remote_devices.control.take` / `.give_back`        | `key`                                                                                               | —                                                 | manage     |
+| `remote_devices.control.take` / `.give_back`        | `key` (the person's input on/off; agents keep working)                                              | —                                                 | manage     |
+| `remote_devices.agent.pause` / `.resume`            | `key` (gate on `features.remoteDevicesCoControl`)                                                   | —                                                 | manage     |
 | `remote_devices.input`                              | `key`, `action` (device pixels)                                                                     | —                                                 | manage     |
 | `remote_devices.button`                             | `key`, `button`                                                                                     | —                                                 | manage     |
 | `remote_devices.files.list` / `.mkdir`              | `key`, `path`                                                                                       | `entries[]`, `truncated`                          | manage     |
@@ -132,6 +146,15 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   builds a backlog in the daemon or the relay.
 - **FPS / latency overlay.** The device page shows the frames received in the last second and the device's ack round
   trip (`stats.rttMs`) in the corner of the view.
+- **The device's agent chat sits next to the live view** (`client/device-chat.tsx`): a resizable panel on desktop
+  (open by default, "Chat" reopens it) and a sheet on phones, both with the app's agent composer at the bottom. The
+  live view keeps the full height. There is no agent picker: the page talks to the device's own agent, created on the
+  first send as `"<device> agent"` with the label `jagentdesk.remote-device.key = <device key>`, in its own workspace
+  of the first project (else `~`), with the device in its system prompt. The header shows its name and opens the full
+  chat. Every message carries the device context line (`client/chat-model.ts`) as a text attachment: the agent gets
+  it, the user's bubble does not show it (the daemon leaves attachment text out of `user_message`). The embedded
+  conversation hides its own composer (`EmbeddedAgentPaneProvider hideComposer`), so the panel's composer is the one
+  place to type. Typing straight into the device is Capture keyboard or Type text….
 - **Input is in device pixels** of the latest frame (`sourceWidth × sourceHeight`). A press that moves less than 6 px
   is a click or tap; a held touch is a long press. On web, keyboard capture types printable keys as text, so any layout
   or IME reaches the device, and sends the rest as chords. `type` needs the `input` capability; touch-only devices get
@@ -168,6 +191,11 @@ cd packages/server
 npx tsx scripts/remote-devices-sim.ts --dir /abs/sims --link 'jagentdesk://device-pair#…'      # or --code ABCD-EFGH --relay host:port
 npx tsx scripts/remote-devices-sim.ts --dir /abs/sims                                           # reconnect the paired ones
 ```
+
+`sim/fake-acp-device-agent.mjs` is an ACP agent with no model: configured as a custom ACP provider (`extends: "acp"`,
+`command: [node, <abs path>]`) it reads the device context line, then calls `device_screenshot` and `device_open` for
+"open <App>" through the daemon's real MCP server, each shown as a tool call. `remote-devices.devcompose.e2e.test.ts`
+runs A45.11, A45.13 and A45.14 with it and the simulated device (`JAGENTDESK_A45_14_HOLD_MS` sets the offline hold).
 
 `--ask` answers consent dialogs from the terminal, `--phone` makes a touch device, `--count N` pairs N devices; type
 `stop` to press Stop on all of them.
