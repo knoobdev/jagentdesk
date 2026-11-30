@@ -290,6 +290,10 @@ type liveStream struct {
 	wake    chan struct{}
 	// last second of sent frames, for the stats in the frame header
 	recent []liveFlight
+	// video is set for an H.264 stream (live_video.go); rate then only serves as a placeholder.
+	video *videoState
+	// cursor is set when the stream sends the pointer separately.
+	cursor *cursorStream
 }
 
 func (ls *liveStream) poke() {
@@ -586,7 +590,11 @@ func (l *Local) LiveAck(id string, seq int64) {
 		ls.acked = seq
 	}
 	if f, ok := ls.flights[seq]; ok {
-		ls.rate.ack(now.Sub(f.sentAt), f.bytes, now)
+		if ls.video != nil {
+			ls.video.rate.Ack(now.Sub(f.sentAt), f.bytes, now)
+		} else {
+			ls.rate.ack(now.Sub(f.sentAt), f.bytes, now)
+		}
 	}
 	for s := range ls.flights {
 		if s <= seq {

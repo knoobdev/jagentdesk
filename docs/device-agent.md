@@ -19,6 +19,8 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
 | `internal/wire`      | Go side of `wire.ts`; when they disagree, `wire.ts` wins                                      |
 | `internal/conn`      | Pairing, admission, heartbeats, reconnect, dispatch                                           |
 | `internal/agent`     | Sessions, consent, Stop/Pause, the command target for this computer                           |
+| `internal/video`     | H.264 for the live view: packetizer, bitrate control, the OS encoders (below)                 |
+| `internal/wincom`    | COM calls through vtables without cgo (Media Foundation, DXGI)                                |
 | `internal/backend/*` | `x11`, `wayland`, `atspi`, `darwin`, `windows`; everything above talks to `internal/platform` |
 | `internal/owner`     | Loopback owner API, settings page, consent prompter                                           |
 | `internal/ioshost`   | iPhone/iPad host mode around iphone-control                                                   |
@@ -54,7 +56,8 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
 - **One writer per connection** (`internal/conn/sink.go`). Responses, acks and pings leave in order; live frames wait
   behind them and a newer frame replaces a waiting one. Writes carry no context deadline: cancelling a context in the
   middle of a coder/websocket write closes the socket. The heartbeat (45 s without a message) catches a dead link.
-- **The live view grabs through MIT-SHM on X11** (`internal/backend/x11/shm_linux.go`) and StretchBlt on Windows,
+- **The live view grabs through MIT-SHM on X11** (`internal/backend/x11/shm_linux.go`) and DXGI Desktop Duplication
+  on Windows (`dxgi.go`; GDI StretchBlt when duplication is unavailable: RDP, secure desktop, three failures in a row),
   scaled during the copy. A core `GetImage` of a 1600 × 1000 desktop moves 6.4 MB through the X socket (100–180 ms
   in the Xvfb test, 30 ms with MIT-SHM). A remote X server or another IPC namespace falls back to `GetImage`.
 - **Windows: the agent must run in the user's session.** The installer registers a service (`install --system`) whose
@@ -62,6 +65,33 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
   elevated windows or UAC prompts (UIPI).
 - **Updates install only when the build carries `update.PublicKey`** and the release's checksums file has a matching
   `.sig`. Unsigned builds log that an update exists and do nothing else.
+
+## H.264 live view
+
+The protocol side is in [remote-devices-protocol.md](remote-devices-protocol.md#h264-video-adr-0076). Encoders come
+from the OS only; `internal/video` tries them in this order and the stream falls back to JPEG when none opens.
+
+| OS      | Encoder                                                                             | Notes                                                                  |
+| ------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Windows | Media Foundation H.264 MFT, hardware first, then Microsoft's software MFT           | Sync and async MFTs; Windows N without the Media Feature Pack has none |
+| macOS   | VideoToolbox, hardware with low-latency rate control, then Apple's software encoder | The software encoder ignores constrained baseline and emits Main       |
+| Linux   | Cisco's OpenH264 2.x, loaded at run time if the owner installed it                  | No VAAPI encoder yet: a Linux machine without OpenH264 streams JPEG    |
+
+- **OpenH264 is the owner's download.** Only Cisco's own binary carries Cisco's patent license, so the agent never
+  ships or fetches it. The owner downloads `libopenh264-2.x.x-linux64.7.so.bz2` (or `-linux-arm64`) from
+  `http://ciscobinary.openh264.org/`, unpacks it into `~/.local/share/jagentdesk/openh264/` and restarts the agent;
+  `$JAGENTDESK_OPENH264_LIB` and the system path (`libopenh264.so.7`) also work. The load goes through purego, so the
+  Linux build stays `CGO_ENABLED=0`; the struct layouts in `openh264_abi.go` come from `offsetof` on the 2.5.0 headers
+  and every output length is checked against the frame size.
+- **OpenH264 settings that matter:** frame skipping on (it cannot hold a bitrate without it and says so on stderr),
+  scene-change detection and long-term references off (both insert IDRs: a window switch would become a burst, and LTR
+  waits for feedback the stream never sends).
+- **VideoToolbox hardware sessions in low-latency mode do not report `UsingHardwareAcceleratedVideoEncoder`**; the
+  session was created with `RequireHardwareAcceleratedVideoEncoder`, so the agent reports hardware from that. They
+  drop frames to hold the bitrate.
+- **A packet is never dropped on the device.** The next frame depends on it; the stream captures only when the last
+  packet left and the window has room. A packet that fails to leave makes the next one an IDR.
+- `JAGENTDESK_DEVICE_VIDEO=off` keeps a machine on JPEG.
 
 ## Testing
 
@@ -87,6 +117,12 @@ frame leaves after it. A `no_session` that arrives first reads to the daemon as 
 GTK's save dialog swallows Enter after a typed path (autocompletion); click **Save** from `device.ui_tree` the way a
 model would. `jagentdesk-device-agent diag --tree` dumps displays, one capture and the UI tree on the machine it runs
 on, which is the first thing to ask an owner for when capture or the tree misbehaves.
+
+H.264 (A45.15): `test/video` is an Xvfb image with a scrolling xterm and ffmpeg (a test-only decoder);
+`get-openh264.sh` downloads Cisco's binary inside the container. `go test -c ./internal/video` run in it exercises the
+real encoder and writes the stream for ffmpeg; `remote-devices.video.go-agent.e2e.test.ts` measures fps, latency,
+bitrate and input round trip through `wrangler dev`. `go test -run VideoToolbox ./internal/video` on a Mac encodes
+synthetic frames (no screen access).
 
 `JAGENTDESK_INTEROP=1 go test ./internal/relay -run Interop` drives the TypeScript daemon side of the relay handshake
 from `packages/relay/dist`; build that package first.

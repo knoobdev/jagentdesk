@@ -79,12 +79,12 @@ class PairActivity : Activity() {
 
                 fun saveSettings() {
                     rt.agent.updateSettings(
-                        Settings(
-                            name.text.toString().trim().ifEmpty { s.name },
-                            if (group.checkedRadioButtonId == 2) "unattended" else "ask",
-                            shell.isChecked,
-                            files.isChecked,
-                            relay.text.toString().trim(),
+                        s.copy(
+                            name = name.text.toString().trim().ifEmpty { s.name },
+                            mode = if (group.checkedRadioButtonId == 2) "unattended" else "ask",
+                            allowShell = shell.isChecked,
+                            allowFiles = files.isChecked,
+                            relay = relay.text.toString().trim(),
                         ),
                     )
                 }

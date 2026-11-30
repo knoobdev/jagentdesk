@@ -34,6 +34,7 @@ import (
 	"jagentdesk/device-agent/internal/sysinfo"
 	"jagentdesk/device-agent/internal/tray"
 	"jagentdesk/device-agent/internal/update"
+	"jagentdesk/device-agent/internal/video"
 	"jagentdesk/device-agent/internal/wire"
 )
 
@@ -187,6 +188,7 @@ func settingsCmd(home string, args []string) error {
 	sh := fs.String("shell", "", "on | off")
 	fl := fs.String("files", "", "on | off")
 	au := fs.String("auto-update", "", "on | off")
+	cb := fs.String("clipboard", "", "on | off (share the clipboard with the host)")
 	var folders multi
 	fs.Var(&folders, "folder", "allowed folder (repeatable)")
 	_ = fs.Parse(args)
@@ -215,7 +217,7 @@ func settingsCmd(home string, args []string) error {
 	for _, kv := range []struct {
 		v   string
 		dst *bool
-	}{{*sh, &st.AllowShell}, {*fl, &st.AllowFileTransfer}, {*au, &st.AutoUpdate}} {
+	}{{*sh, &st.AllowShell}, {*fl, &st.AllowFileTransfer}, {*au, &st.AutoUpdate}, {*cb, &st.AllowClipboard}} {
 		if kv.v != "" {
 			b, err := onOff(kv.v)
 			if err != nil {
@@ -479,6 +481,10 @@ func (h helloSource) Children() []wire.Child {
 	return h.ios()
 }
 func (h helloSource) Status() *wire.Status { return nil }
+func (h helloSource) Features(ctx context.Context) *wire.Features {
+	return h.local.Features(ctx)
+}
+func (h helloSource) Displays(ctx context.Context) []wire.Display { return h.local.Displays(ctx) }
 
 func runAgent(home string, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
@@ -487,6 +493,8 @@ func runAgent(home string, args []string) error {
 	display := fs.String("display", "", "X11 display (default $DISPLAY)")
 	noDialog := fs.Bool("no-dialog", false, "answer consent only from the tray/settings page/CLI")
 	_ = fs.Parse(args)
+	// JAGENTDESK_DEVICE_VIDEO=off: live view in JPEG only (an encoder that misbehaves on this machine).
+	video.Disabled = os.Getenv("JAGENTDESK_DEVICE_VIDEO") == "off"
 
 	store, err := state.Open(home)
 	if err != nil {

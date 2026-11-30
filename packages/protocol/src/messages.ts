@@ -5708,6 +5708,11 @@ export const ServerInfoStatusPayloadSchema = z
         // remote_devices.agent.pause/resume exist. The app shows Pause agent only with it.
         // COMPAT(remoteDevicesCoControl): added in v0.12.7, remove gate after 2027-06-01.
         remoteDevicesCoControl: z.boolean().optional(),
+        // H.264 live view, cursor and clipboard (ADR-0076): remote_devices.live.start takes
+        // `codecs`/maxFps ≤ 60, remote_devices.live.video/cursor pushes, live.keyframe/feedback and
+        // clipboard.* RPCs. Older daemons stream JPEG only and refuse the new RPCs.
+        // COMPAT(remoteDevicesVideo): added in v0.12.7, remove gate after 2027-06-01.
+        remoteDevicesVideo: z.boolean().optional(),
         // Sideload (spec 26 / ADR-0032): the Sims "Sideload" tab and sideload.* / android.* RPCs.
         sideload: z.boolean().optional(),
         // Sideload "Browse host…" (26.9 / ADR-0032 §9): sideload.host.browse. The app shows the
