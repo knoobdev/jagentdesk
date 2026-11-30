@@ -26,8 +26,17 @@ export const DEVICE_HEARTBEAT_INTERVAL_MS = 15_000;
 export const DEVICE_HEARTBEAT_TIMEOUT_MS = 45_000;
 /** Longest edge of a screenshot or live frame. */
 export const DEVICE_SCREENSHOT_MAX_EDGE = 1280;
-export const DEVICE_LIVE_MAX_FPS = 4;
-/** Unacknowledged live frames the device may have in flight. */
+/**
+ * Highest `maxFps` of `device.live.start` (ADR-0074 §2). Daemons up to v0.12.6 ask for ≤ 4 and
+ * agents up to v0.12.6 cap any request at 4.
+ */
+export const DEVICE_LIVE_MAX_FPS = 20;
+/** What the device page asks for while a person watches (ADR-0074 §2). */
+export const DEVICE_LIVE_TARGET_FPS = 15;
+/**
+ * Unacknowledged live frames every agent may have in flight. Agents from v0.12.7 widen the window
+ * with the measured round trip (up to 8) and shrink quality and size before the frame rate.
+ */
 export const DEVICE_LIVE_MAX_UNACKED_FRAMES = 2;
 /** How long the daemon waits for the owner's answer to `device.session.request`. */
 export const DEVICE_CONSENT_TIMEOUT_MS = 120_000;
@@ -597,6 +606,22 @@ export const DeviceLiveAckSchema = z.object({
 
 // ── Binary frame headers ────────────────────────────────────────────────
 
+/**
+ * Live view rate control on the device (ADR-0074 §2): frames sent in the last second, the rate it
+ * aims at now, the JPEG quality and longest edge in use, the smoothed ack round trip, the smoothed
+ * time to capture and encode one frame, and the kilobits sent in the last second.
+ */
+export const DeviceLiveStatsSchema = z.object({
+  fps: z.number().optional(),
+  targetFps: z.number().optional(),
+  quality: z.number().optional(),
+  maxEdge: z.number().optional(),
+  rttMs: z.number().optional(),
+  captureMs: z.number().optional(),
+  kbps: z.number().optional(),
+});
+export type DeviceLiveStats = z.infer<typeof DeviceLiveStatsSchema>;
+
 const screenshotMeta = {
   /** JPEG pixel size. */
   width: z.number().int().positive(),
@@ -624,6 +649,10 @@ export const DeviceBinaryHeaderSchema = z.discriminatedUnion("type", [
     seq: z.number().int().nonnegative(),
     mime: z.literal("image/jpeg"),
     ...screenshotMeta,
+    /** Device clock when the screen was captured (agents from v0.12.7). */
+    capturedAtMs: z.number().optional(),
+    /** How the device's rate control sees the link (agents from v0.12.7). */
+    stats: DeviceLiveStatsSchema.optional(),
   }),
   /** Either direction; `offset` = byte position of the payload in the file. */
   z.object({

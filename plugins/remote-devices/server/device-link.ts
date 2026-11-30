@@ -49,11 +49,17 @@ export function toBytes(data: unknown): Uint8Array | string | null {
   return null;
 }
 
+function closeReason(reason: unknown): string {
+  if (typeof reason === "string") return reason;
+  if (Buffer.isBuffer(reason)) return reason.toString("utf8");
+  return "";
+}
+
 /** Wraps a raw device socket. Used before admission (pairing) and after it. */
 export class DeviceLink {
   private readonly pending = new Map<string, PendingRequest>();
   private readonly handlers = new Set<(inbound: DeviceInbound) => void>();
-  private readonly closeHandlers = new Set<(code: number) => void>();
+  private readonly closeHandlers = new Set<(code: number, reason: string) => void>();
   private lastInboundMs = Date.now();
   private lastOutboundMs = Date.now();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -66,12 +72,19 @@ export class DeviceLink {
     private readonly log: Logger,
   ) {
     socket.on("message", (data: unknown) => this.receive(data));
-    socket.on("close", (code: unknown) => this.markClosed(typeof code === "number" ? code : 1006));
+    socket.on("close", (code: unknown, reason: unknown) =>
+      this.markClosed(typeof code === "number" ? code : 1006, closeReason(reason)),
+    );
     socket.on("error", (error: unknown) => {
       this.log.debug({ err: error, connectionId }, "remote_device_socket_error");
     });
     this.heartbeat = setInterval(() => this.tick(), 5_000);
     this.heartbeat.unref?.();
+  }
+
+  /** When the device last sent anything (logged when the link drops). */
+  get lastInboundAtMs(): number {
+    return this.lastInboundMs;
   }
 
   get isOpen(): boolean {
@@ -88,7 +101,7 @@ export class DeviceLink {
     return () => this.handlers.delete(handler);
   }
 
-  onClose(handler: (code: number) => void): () => void {
+  onClose(handler: (code: number, reason: string) => void): () => void {
     this.closeHandlers.add(handler);
     return () => this.closeHandlers.delete(handler);
   }
@@ -148,7 +161,7 @@ export class DeviceLink {
     } catch {
       // already closed
     }
-    this.markClosed(code);
+    this.markClosed(code, `daemon: ${reason}`);
   }
 
   private async write(data: string | Uint8Array): Promise<void> {
@@ -174,7 +187,7 @@ export class DeviceLink {
       } catch {
         // already gone
       }
-      this.markClosed(1006);
+      this.markClosed(1006, "daemon: send failed");
       throw new DeviceToolError("offline", DEVICE_MESSAGES.offline);
     }
   }
@@ -252,7 +265,7 @@ export class DeviceLink {
       void this.sendJson({ type: "device.ping", ts: now }).catch(() => {});
   }
 
-  private markClosed(code: number): void {
+  private markClosed(code: number, reason: string): void {
     if (this.closed) return;
     this.closed = true;
     if (this.heartbeat) clearInterval(this.heartbeat);
@@ -263,6 +276,6 @@ export class DeviceLink {
       entry.reject(offline);
     }
     this.pending.clear();
-    for (const handler of this.closeHandlers) handler(code);
+    for (const handler of this.closeHandlers) handler(code, reason);
   }
 }

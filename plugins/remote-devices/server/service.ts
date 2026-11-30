@@ -10,8 +10,10 @@ import {
   DEVICE_HEARTBEAT_INTERVAL_MS,
   DEVICE_MAX_MESSAGE_BYTES,
   DEVICE_PROTOCOL_VERSION,
+  DEVICE_LIVE_MAX_FPS,
   DEVICE_SCREENSHOT_MAX_EDGE,
   deviceAuthSignedText,
+  type DeviceBinaryHeader,
   type DeviceCapability,
   type DeviceHello,
   type DeviceInputAction,
@@ -117,7 +119,14 @@ interface LiveStream {
   session: DeviceSession | null;
   maxFps: number;
   subscribers: Map<string, (frame: LiveFrame) => void>;
+  /** Rate each subscriber asked for; the stream runs at the highest. */
+  rates: Map<string, number>;
 }
+
+/** Device rate control as the agent reports it in each frame (ADR-0074 §2). */
+export type LiveFrameStats = NonNullable<
+  Extract<DeviceBinaryHeader, { type: "device.live.frame" }>["stats"]
+>;
 
 export interface LiveFrame {
   deviceKey: string;
@@ -128,6 +137,8 @@ export interface LiveFrame {
   sourceWidth: number;
   sourceHeight: number;
   jpeg: Uint8Array;
+  capturedAtMs?: number;
+  stats?: LiveFrameStats;
 }
 
 function verifyDeviceSignature(publicKey: string, text: string, signature: string): boolean {
@@ -150,6 +161,7 @@ function liveStartRequest(stream: LiveStream, session: DeviceSession, target: De
     streamId: stream.streamId,
     maxFps: stream.maxFps,
     maxEdge: DEVICE_SCREENSHOT_MAX_EDGE,
+    // The starting (and best) quality; agents from v0.12.7 lower it while the link is congested.
     quality: 60,
   };
 }
@@ -355,15 +367,24 @@ export class RemoteDevicesService {
       },
     });
     link.onInbound((inbound) => this.dispatch(record.deviceId, link, inbound));
-    link.onClose((code) => {
+    const onlineAtMs = Date.now();
+    link.onClose((code, reason) => {
       if (this.links.get(record.deviceId) !== link) return;
       this.links.delete(record.deviceId);
       this.registry.update(record.deviceId, { lastSeenMs: Date.now() });
       this.sessions.deviceOffline(record.deviceId);
-      for (const stream of this.live.values())
-        if (parseTargetKey(stream.key).deviceId === record.deviceId)
-          this.live.delete(stream.streamId);
-      this.log.info({ deviceId: record.deviceId, code }, "remote_device_offline");
+      // The person's live streams stay: granted sessions outlive a relay drop on the device for
+      // 2 minutes, so the stream resumes when the device is back (ADR-0074 §4).
+      this.log.info(
+        {
+          deviceId: record.deviceId,
+          code,
+          reason,
+          connectedMs: Date.now() - onlineAtMs,
+          lastInboundAgoMs: Date.now() - link.lastInboundAtMs,
+        },
+        "remote_device_offline",
+      );
       this.audit.append({
         device_id: record.deviceId,
         actor: "daemon",
@@ -381,6 +402,7 @@ export class RemoteDevicesService {
     for (const wake of this.onlineWaiters.get(record.deviceId) ?? []) wake();
     this.onlineWaiters.delete(record.deviceId);
     this.catchUpShells(record.deviceId);
+    this.resumeLiveAfterReconnect(record.deviceId);
     this.emitDevice(record.deviceId);
   }
 
@@ -407,6 +429,8 @@ export class RemoteDevicesService {
           sourceWidth: header.sourceWidth,
           sourceHeight: header.sourceHeight,
           jpeg: inbound.payload,
+          ...(header.capturedAtMs !== undefined ? { capturedAtMs: header.capturedAtMs } : {}),
+          ...(header.stats ? { stats: header.stats } : {}),
         };
         for (const subscriber of stream.subscribers.values()) subscriber(frame);
       }
@@ -1385,9 +1409,12 @@ export class RemoteDevicesService {
     onFrame: (frame: LiveFrame) => void,
     maxFps: number,
   ): Promise<string> {
+    const fps = Math.min(Math.max(maxFps, 0.1), DEVICE_LIVE_MAX_FPS);
     const existing = [...this.live.values()].find((stream) => stream.key === key);
     if (existing) {
       existing.subscribers.set(subscriberId, onFrame);
+      existing.rates.set(subscriberId, fps);
+      this.retuneLive(existing);
       return existing.streamId;
     }
     return this.withSession(
@@ -1401,8 +1428,9 @@ export class RemoteDevicesService {
           streamId,
           key,
           session,
-          maxFps: Math.min(Math.max(maxFps, 0.1), 4),
+          maxFps: fps,
           subscribers: new Map([[subscriberId, onFrame]]),
+          rates: new Map([[subscriberId, fps]]),
         };
         this.live.set(streamId, stream);
         await link.request(liveStartRequest(stream, session, target));
@@ -1416,7 +1444,11 @@ export class RemoteDevicesService {
     for (const stream of this.live.values()) {
       if (stream.key !== key) continue;
       stream.subscribers.delete(subscriberId);
-      if (stream.subscribers.size > 0) continue;
+      stream.rates.delete(subscriberId);
+      if (stream.subscribers.size > 0) {
+        this.retuneLive(stream);
+        continue;
+      }
       this.live.delete(stream.streamId);
       const link = this.links.get(parseTargetKey(key).deviceId);
       if (link?.isOpen && stream.session?.state === "granted")
@@ -1452,6 +1484,47 @@ export class RemoteDevicesService {
         if (event.actor.kind === "user" && stream.key === event.target.key && !stream.session)
           this.live.delete(stream.streamId);
       } else if (stream.key === event.target.key) this.live.delete(stream.streamId);
+    }
+  }
+
+  /** Restarts a running stream at the highest rate its subscribers ask for (same id, same session). */
+  private retuneLive(stream: LiveStream): void {
+    const fps = Math.max(...stream.rates.values());
+    if (fps === stream.maxFps) return;
+    stream.maxFps = fps;
+    const session = stream.session;
+    const link = this.links.get(parseTargetKey(stream.key).deviceId);
+    if (!session || session.state !== "granted" || !link?.isOpen) return;
+    void link
+      .request(liveStartRequest(stream, session, session.target))
+      .catch((error: unknown) =>
+        this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_retune_failed"),
+      );
+  }
+
+  /**
+   * The device is back after a drop: restart the person's streams under the same id and session
+   * (the device keeps granted sessions for 2 minutes, so no new consent). A device that lost the
+   * session (it restarted) is asked once more by `withSession`.
+   */
+  private resumeLiveAfterReconnect(deviceId: string): void {
+    for (const stream of this.live.values()) {
+      if (parseTargetKey(stream.key).deviceId !== deviceId || !stream.session) continue;
+      const scopes = stream.session.scopes;
+      void this.withSession(
+        stream.key,
+        { kind: "user" },
+        scopes,
+        async ({ link, session, target }) => {
+          if (this.live.get(stream.streamId) !== stream) return;
+          stream.session = session;
+          await link.request(liveStartRequest(stream, session, target));
+          this.log.info({ deviceId, streamId: stream.streamId }, "remote_device_live_resumed");
+        },
+      ).catch((error: unknown) => {
+        if (this.live.get(stream.streamId) === stream) this.live.delete(stream.streamId);
+        this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_resume_failed");
+      });
     }
   }
 
