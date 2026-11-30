@@ -536,6 +536,45 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
     await client.remoteDevices("remote_devices.live.stop.request", { key });
   }, 60_000);
 
+  test("ADR-0074 §4: live view resumes by itself after the device reconnects, without a new consent", async () => {
+    let asked = 0;
+    const sim = await pairSim({
+      name: "Resume box",
+      mode: "ask",
+      consent: () => {
+        asked += 1;
+        return { granted: true };
+      },
+    });
+    const key = sim.identity!.deviceId;
+    const frames = () =>
+      pushes.filter((push) => push.type === "remote_devices.live.frame" && push.payload.key === key)
+        .length;
+    const started = await client.remoteDevices("remote_devices.live.start.request", {
+      key,
+      maxFps: 4,
+    });
+    expect(started.error).toBeNull();
+    await until(() => frames() > 0, 10_000, "first live frame");
+    expect(asked).toBe(1);
+
+    sim.dropConnection();
+    await until(() => !sim.isOnline, 5_000, "the device dropped");
+    const beforeDrop = frames();
+    const droppedAt = Date.now();
+    // Nobody calls live.start again: the daemon restarts the stream once the device is back.
+    await until(() => frames() > beforeDrop + 1, 10_000, "live frames after the reconnect");
+    const resumedMs = Date.now() - droppedAt;
+    expect(asked).toBe(1);
+    expect(logLines.some((line) => line.includes("remote_device_live_resumed"))).toBe(true);
+    const offline = logLines.find(
+      (line) => line.includes('"remote_device_offline"') && line.includes(key),
+    );
+    expect(offline).toContain('"reason"');
+    console.log(`ADR-0074 §4 live view back ${resumedMs} ms after the drop, consent asked once`);
+    await client.remoteDevices("remote_devices.live.stop.request", { key });
+  }, 60_000);
+
   test("an iOS host child due for re-signing is online and usable", async () => {
     const host = await pairSim({ name: "iOS host" });
     const deviceId = host.identity!.deviceId;
