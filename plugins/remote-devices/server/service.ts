@@ -358,6 +358,23 @@ function liveStartRequest(stream: LiveStream, session: DeviceSession, target: De
   };
 }
 
+/**
+ * Input the device can take: held buttons need `features.pointerButtons`; pixel scrolling becomes
+ * wheel notches (100 px each) on devices without `features.pixelScroll`.
+ */
+export function forDevice(
+  action: DeviceInputAction,
+  features: DeviceFeatures | undefined,
+): DeviceInputAction {
+  if ((action.kind === "button_down" || action.kind === "button_up") && !features?.pointerButtons)
+    throw new DeviceToolError("not_supported", "This device cannot hold a mouse button");
+  if (action.kind === "scroll" && action.unit === "pixel" && !features?.pixelScroll) {
+    const { unit: _unit, ...rest } = action;
+    return { ...rest, dx: action.dx / 100, dy: action.dy / 100 };
+  }
+  return action;
+}
+
 function requireCapability(
   record: { capabilities: DeviceCapability[] },
   capability: DeviceCapability,
@@ -1199,7 +1216,13 @@ export class RemoteDevicesService {
       async ({ link, session, target, capabilities }) => {
         const touch = ["tap", "long_press", "swipe"].includes(action.kind);
         requireCapability({ capabilities }, touch ? "touch" : "input");
-        const mapped = options.space === "image" ? this.mapAction(actor, key, action) : action;
+        const features = this.featuresOf(target);
+        const mapped = forDevice(
+          options.space === "image" ? this.mapAction(actor, key, action) : action,
+          features,
+        );
+        // The person's input goes to the display they watch (ADR-0076 §2).
+        const display = actor.kind === "user" ? this.liveDisplay(key) : undefined;
         if (
           actor.kind === "agent" &&
           capabilities.includes("a11y_tree") &&
@@ -1223,8 +1246,12 @@ export class RemoteDevicesService {
             sessionId: session.sessionId,
             ...(target.childId ? { target: target.childId } : {}),
             action: mapped,
+            ...(display ? { display } : {}),
           }),
         );
+        // A person's pointer moves arrive up to 60 times a second; the audit keeps the clicks,
+        // drags, keys and scrolls around them.
+        if (actor.kind === "user" && action.kind === "move") return;
         this.auditAction(
           actor,
           key,
@@ -1855,14 +1882,14 @@ export class RemoteDevicesService {
     session: DeviceSession,
     target: DeviceTarget,
   ): Promise<void> {
-    const response = await link.request(liveStartRequest(stream, session, target));
-    const codec: LiveCodec = response.codec === "h264" ? "h264" : "jpeg";
+    const { payload } = await link.request(liveStartRequest(stream, session, target));
+    const codec: LiveCodec = payload.codec === "h264" ? "h264" : "jpeg";
     stream.running = {
       streamId: stream.streamId,
       codec,
-      ...(response.codecString ? { codecString: response.codecString } : {}),
-      ...(response.width ? { width: response.width } : {}),
-      ...(response.height ? { height: response.height } : {}),
+      ...(typeof payload.codecString === "string" ? { codecString: payload.codecString } : {}),
+      ...(typeof payload.width === "number" ? { width: payload.width } : {}),
+      ...(typeof payload.height === "number" ? { height: payload.height } : {}),
     };
     if (stream.want.codec === "h264" && codec !== "h264")
       this.log.info(
@@ -1929,6 +1956,12 @@ export class RemoteDevicesService {
       .catch(() => {});
   }
 
+  /** A pointer image this stream already received (for a viewer that missed it). */
+  cursorShape(key: string, shapeId: string): Uint8Array | undefined {
+    return [...this.live.values()].find((entry) => entry.key === key)?.cursorShapes.get(shapeId)
+      ?.png;
+  }
+
   /** The display the person watches; their input goes there too. */
   private liveDisplay(key: string): string | undefined {
     return [...this.live.values()].find((entry) => entry.key === key)?.want.display;
@@ -1967,14 +2000,14 @@ export class RemoteDevicesService {
       SCREEN_SCOPES,
       async ({ link, session, target }) => {
         this.requireClipboard(target, false);
-        const response = await link.request({
+        const { payload } = await link.request({
           type: "device.clipboard.get.request",
           sessionId: session.sessionId,
         });
         return {
-          ...(response.text !== undefined ? { text: response.text } : {}),
-          ...(response.imagePngBase64 !== undefined
-            ? { imagePngBase64: response.imagePngBase64 }
+          ...(typeof payload.text === "string" ? { text: payload.text } : {}),
+          ...(typeof payload.imagePngBase64 === "string"
+            ? { imagePngBase64: payload.imagePngBase64 }
             : {}),
         };
       },
