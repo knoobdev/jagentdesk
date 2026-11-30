@@ -34,6 +34,7 @@ import (
 	"jagentdesk/device-agent/internal/sysinfo"
 	"jagentdesk/device-agent/internal/tray"
 	"jagentdesk/device-agent/internal/update"
+	"jagentdesk/device-agent/internal/video"
 	"jagentdesk/device-agent/internal/wire"
 )
 
@@ -492,6 +493,8 @@ func runAgent(home string, args []string) error {
 	display := fs.String("display", "", "X11 display (default $DISPLAY)")
 	noDialog := fs.Bool("no-dialog", false, "answer consent only from the tray/settings page/CLI")
 	_ = fs.Parse(args)
+	// JAGENTDESK_DEVICE_VIDEO=off: live view in JPEG only (an encoder that misbehaves on this machine).
+	video.Disabled = os.Getenv("JAGENTDESK_DEVICE_VIDEO") == "off"
 
 	store, err := state.Open(home)
 	if err != nil {
