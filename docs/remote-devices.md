@@ -143,8 +143,10 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   sessions the same way (`mergeLiveOptions` in `server/service.ts`).
 - **H.264 first, JPEG when it has to** (ADR-0076). The page lists `codecs: ["h264", "jpeg"]` when the app decodes
   H.264; the daemon asks the device for H.264 only when its `features.videoEncoders` has one, and the device answers
-  `codec: "jpeg"` when its encoder does not start. A device whose encoder dies sends JPEG frames in the same stream;
-  the app follows whichever arrives. Electron and browsers decode with WebCodecs onto a canvas
+  `codec: "jpeg"` when its encoder does not start. A device whose encoder dies, or whose owner turns OpenH264 off,
+  sends JPEG frames in the same stream; the app follows whichever arrives. A Linux device that streams JPEG for lack
+  of an encoder gets a muted line in the View menu pointing at the agent's tray (`showsOpenH264Hint` in
+  `client/model.ts`); the app cannot turn the codec on ([device-agent.md](device-agent.md#h264-live-view)). Electron and browsers decode with WebCodecs onto a canvas
   (`client/video-surface.web.tsx`, `optimizeForLatency`, each frame drawn as it leaves the decoder). The phone app
   has no decoder of its own, so it hosts the same decoder in a WebView page (`client/video-surface.tsx`): iOS 17+
   WKWebView and Android's WebView have WebCodecs, the page says so at load, and without it the view goes back to

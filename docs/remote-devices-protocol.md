@@ -355,7 +355,7 @@ kbps?, dropped?, queuedBytes?, maxKbps? }` from the daemon (about once a second,
   sends a frame at least once a second, so the overlay's `Idle` shows.
 - **Stats** add `codec`, `targetKbps`, `encodeMs`, `encoder`, `hardware` to the JPEG `stats`.
 - **Encoders** come from the OS only (no x264/FFmpeg): Media Foundation on Windows, VideoToolbox on macOS, MediaCodec
-  on Android, Cisco's OpenH264 on Linux when the owner installed it. [device-agent.md](device-agent.md#h264-live-view)
+  on Android, Cisco's OpenH264 on Linux once the owner turned it on. [device-agent.md](device-agent.md#h264-live-view)
   has the per-OS details.
 
 ### Cursor and clipboard
