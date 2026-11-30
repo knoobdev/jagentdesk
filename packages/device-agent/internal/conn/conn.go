@@ -567,6 +567,7 @@ func (c *Client) handleText(b []byte, s *sink) error {
 			if env.RequestID == "" {
 				return nil
 			}
+			c.logger().Debug("device request received", "type", env.Type, "requestId", env.RequestID)
 			c.Agent.HandleRequest(env, json.RawMessage(b))
 		} else if len(env.Type) > 8 && env.Type[len(env.Type)-8:] == ".request" && env.RequestID != "" {
 			// A newer daemon's request this agent does not know.

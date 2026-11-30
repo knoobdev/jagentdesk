@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -606,9 +607,13 @@ func (a *Agent) HandleRequest(env wire.Envelope, raw json.RawMessage) {
 		}
 		_ = a.Audit.Append(entry)
 		if result != nil && result[BinarySent] == true {
+			slog.Debug("device request answered", "type", env.Type, "requestId", env.RequestID, "ms", a.now().Sub(start).Milliseconds(), "binary", true)
 			return // the binary response already answered the request
 		}
-		_ = sink.SendJSON(wire.Response(env.Type, env.RequestID, result, werr))
+		handled := a.now()
+		err := sink.SendJSON(wire.Response(env.Type, env.RequestID, result, werr))
+		slog.Debug("device request answered", "type", env.Type, "requestId", env.RequestID,
+			"ms", handled.Sub(start).Milliseconds(), "writeMs", a.now().Sub(handled).Milliseconds(), "err", err)
 	}
 	if scope == "input" {
 		// Mouse/keyboard actions run in arrival order: "type" then "ctrl+s"

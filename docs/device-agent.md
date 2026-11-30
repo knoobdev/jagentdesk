@@ -91,7 +91,10 @@ from the OS only; `internal/video` tries them in this order and the stream falls
   drop frames to hold the bitrate.
 - **A packet is never dropped on the device.** The next frame depends on it; the stream captures only when the last
   packet left and the window has room. A packet that fails to leave makes the next one an IDR.
-- `JAGENTDESK_DEVICE_VIDEO=off` keeps a machine on JPEG.
+- `JAGENTDESK_DEVICE_VIDEO=off` keeps a machine on JPEG. `JAGENTDESK_DEVICE_LOG_LEVEL=debug` logs every daemon
+  request the agent receives and answers (type, requestId, ms) and relay writes slower than 500 ms; the daemon logs
+  the same requestId (`remote_device_request_sent`, `remote_device_request_timeout`), so a missing answer shows which
+  side held it.
 
 ## Testing
 

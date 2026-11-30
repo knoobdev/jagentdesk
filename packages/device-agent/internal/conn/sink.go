@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -206,6 +207,9 @@ func (s *sink) run() {
 		at := time.Now()
 		s.lastSent.Store(at.UnixMilli())
 		err := s.ch.Send(s.ctx, m.msg)
+		if took := time.Since(at); took > 500*time.Millisecond {
+			slog.Debug("slow relay write", "ms", took.Milliseconds(), "bytes", len(m.msg.Data), "binary", m.msg.Binary, "live", m.sent != nil)
+		}
 		if m.done != nil {
 			m.done <- err
 		}

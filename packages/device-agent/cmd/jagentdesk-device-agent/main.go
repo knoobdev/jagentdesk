@@ -506,8 +506,14 @@ func runAgent(home string, args []string) error {
 		return err
 	}
 	defer logf.Close()
-	log := slog.New(slog.NewTextHandler(multiWriter{logf, os.Stderr}, nil))
+	// JAGENTDESK_DEVICE_LOG_LEVEL=debug traces every daemon request (type, requestId, timings).
+	level := slog.LevelInfo
+	if os.Getenv("JAGENTDESK_DEVICE_LOG_LEVEL") == "debug" {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(multiWriter{logf, os.Stderr}, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(log)
+	agent.LiveLog = log
 	if err := lockSingleInstance(home); err != nil {
 		return err
 	}

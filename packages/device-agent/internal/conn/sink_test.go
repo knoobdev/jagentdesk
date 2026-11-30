@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,4 +122,106 @@ func openPair(t *testing.T) (*relay.Channel, *relay.Channel) {
 		t.Fatal(d.err)
 	}
 	return client, d.ch
+}
+
+// slowConn writes at a fixed byte rate, like a 2 Mbit/s uplink whose buffers are full.
+type slowConn struct {
+	relay.Conn
+	bytesPerSecond int
+}
+
+func (c slowConn) Write(ctx context.Context, f relay.Frame) error {
+	time.Sleep(time.Duration(len(f.Data)) * time.Second / time.Duration(c.bytesPerSecond))
+	return c.Conn.Write(ctx, f)
+}
+
+// ADR-0074 §2/§4, A45.15: a live view that saturates the device's uplink never holds a response
+// for longer than the one frame already on the wire, and responses keep their order.
+func TestSinkResponsesOvertakeSaturatingVideo(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	const rate = 250_000 // bytes/s = 2 Mbit/s
+	const frameBytes = 50_000
+	frameTime := time.Duration(frameBytes) * time.Second / rate // 200 ms per frame
+	a, b := relay.Pipe()
+	static, _ := noise.GenerateKeyPair()
+	dc := make(chan *relay.Channel, 1)
+	go func() {
+		ch, err := relay.AcceptDaemon(ctx, b, static)
+		if err != nil {
+			t.Error(err)
+		}
+		dc <- ch
+	}()
+	client, err := relay.OpenClient(ctx, slowConn{Conn: a, bytesPerSecond: rate}, static.Public[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := <-dc
+	s := newSink(ctx, client)
+
+	// The daemon side reads everything and notes when each response arrives.
+	type arrival struct {
+		seq int
+		at  time.Time
+	}
+	responses := make(chan arrival, 64)
+	var frames atomic.Int64
+	go func() {
+		for {
+			m, err := daemon.Recv(ctx)
+			if err != nil {
+				close(responses)
+				return
+			}
+			if m.Binary {
+				frames.Add(1)
+				continue
+			}
+			var r struct {
+				Type string `json:"type"`
+				Seq  int    `json:"seq"`
+			}
+			if json.Unmarshal(m.Data, &r) == nil && r.Type == "device.input.response" {
+				responses <- arrival{r.Seq, time.Now()}
+			}
+		}
+	}()
+
+	// Video as fast as the encoder can make it: always a frame waiting.
+	stop := make(chan struct{})
+	payload := make([]byte, frameBytes)
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			s.SendLiveFrame("lv1", map[string]any{"type": "device.live.video", "streamId": "lv1", "seq": i}, payload, nil,
+				func(time.Time, error) {})
+		}
+	}()
+	time.Sleep(3 * frameTime) // the link is busy with video
+
+	const inputs = 15
+	for i := 0; i < inputs; i++ {
+		sent := time.Now()
+		if err := s.SendJSON(map[string]any{"type": "device.input.response", "seq": i}); err != nil {
+			t.Fatal(err)
+		}
+		got := <-responses
+		if got.seq != i {
+			t.Fatalf("response %d arrived as %d", i, got.seq)
+		}
+		// At most the frame being written, plus slack for a loaded machine.
+		if waited := got.at.Sub(sent); waited > frameTime+300*time.Millisecond {
+			t.Fatalf("response %d waited %v behind video (one frame is %v)", i, waited, frameTime)
+		}
+		time.Sleep(time.Duration(50+i*20) * time.Millisecond)
+	}
+	close(stop)
+	if n := frames.Load(); n < 5 {
+		t.Fatalf("the link was not saturated with video: %d frames", n)
+	}
 }
