@@ -3,7 +3,13 @@
 // permission card (04.21). Availability is evaluated at listing time and per call: the tools
 // exist only while at least one SSH server has remote tasks enabled.
 import { z } from "zod";
-import type { AgentPermissionResponse } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import path from "node:path";
+import type {
+  AgentPermissionResponse,
+  DeviceExecFile,
+  DeviceExecPort,
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import type { RunPlan } from "./run-plan.js";
 import type {
   JAgentDeskToolConfig,
   JAgentDeskToolDefinition,
@@ -43,6 +49,40 @@ export interface RemoteExecAgentToolDependencies {
   /** The agent using this catalog; permission cards are raised on its behalf. */
   callerAgentId: string | null;
   requestPermission: RequestToolPermission;
+  /** Paired desktop devices (spec 45.3); absent or null while Remote devices is off. */
+  devices?: () => DeviceExecPort | null;
+  callerAgentTitle?: () => string | null;
+  /** The run's code snapshot, for device targets (the SSH engine plans its own). */
+  planRun?: (input: {
+    cwd: string;
+    source?: string | string[];
+    noCode?: boolean;
+  }) => Promise<RunPlan>;
+}
+
+const DEVICE_TARGET_PREFIX = "device:";
+
+/** The snapshot's files as the device archive lists them (spec 33.4 rules already applied). */
+function deviceFiles(plan: RunPlan): DeviceExecFile[] | null {
+  const toFile =
+    (root: string, prefix: string) =>
+    (entry: { path: string; executable: boolean; symlink: boolean }) => ({
+      absolutePath: path.join(root, entry.path),
+      relativePath: `${prefix}${entry.path}`,
+      executable: entry.executable,
+      symlink: entry.symlink,
+    });
+  if (plan.kind === "noCode") return null;
+  if (plan.kind === "default") return plan.snapshot.files.map(toFile(plan.cwd, ""));
+  return plan.snapshots.flatMap((entry) =>
+    entry.snapshot.files.map(toFile(entry.path, `${entry.name}/`)),
+  );
+}
+
+function deviceJobs(deps: RemoteExecAgentToolDependencies, jobId?: string): DeviceExecPort | null {
+  const port = deps.devices?.() ?? null;
+  if (!port) return null;
+  return jobId === undefined || port.owns(jobId) ? port : null;
 }
 
 export interface RemoteExecAgentTool extends JAgentDeskToolDefinition {
@@ -134,7 +174,10 @@ async function resolveTarget(
   deps: RemoteExecAgentToolDependencies,
   requested: string | undefined,
 ): Promise<{ serverId: string; label: string }> {
-  const targets = await deps.service.listTargets();
+  const targets: Array<{ serverId: string; label: string }> = [
+    ...(await deps.service.listTargets()),
+    ...(deviceJobs(deps)?.targets() ?? []),
+  ];
   if (requested !== undefined) {
     const target = targets.find((candidate) => candidate.serverId === requested);
     if (!target) {
@@ -182,7 +225,14 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
     requiresPermission: false,
     async run() {
       requireEnabledTarget(deps);
-      return jsonResult({ targets: await deps.service.listTargets() });
+      const devices = (deviceJobs(deps)?.targets() ?? []).map((target) => ({
+        serverId: target.serverId,
+        label: target.label,
+        platform: target.platform,
+        online: target.online,
+        kind: "device",
+      }));
+      return jsonResult({ targets: [...(await deps.service.listTargets()), ...devices] });
     },
   }),
   defineTool({
@@ -245,25 +295,44 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
         description: input.command,
         input: cardInput,
       });
+      const timeoutMs = clampMs(
+        input.timeoutMs,
+        REMOTE_RUN_DEFAULT_TIMEOUT_MS,
+        REMOTE_RUN_MAX_TIMEOUT_MS,
+      );
+      const waitMs = clampMs(input.waitMs, REMOTE_RUN_DEFAULT_WAIT_MS, REMOTE_RUN_MAX_WAIT_MS);
+      const devices = deviceJobs(deps);
+      if (serverId.startsWith(DEVICE_TARGET_PREFIX) && devices && deps.planRun) {
+        // A device target (spec 45.3): same snapshot rules, sent as one archive over the relay.
+        const plan = await deps.planRun({
+          cwd: workspacePath,
+          ...(input.source !== undefined ? { source: input.source } : {}),
+          ...(input.sendCode === false ? { noCode: true } : {}),
+        });
+        const job = await devices.run({
+          serverId,
+          workspacePath,
+          workspaceKey: plan.workspaceKey,
+          command: input.command,
+          timeoutMs,
+          agentId: deps.callerAgentId,
+          agentTitle: deps.callerAgentTitle?.()?.trim() || "Agent",
+          files: deviceFiles(plan),
+          excludedSecrets: preview.excludedSecrets,
+          skipped: preview.skipped,
+        });
+        return jsonResult(await devices.wait(job.id, waitMs));
+      }
       const job = await deps.service.startJob({
         serverId,
         workspacePath,
         command: input.command,
-        timeoutMs: clampMs(
-          input.timeoutMs,
-          REMOTE_RUN_DEFAULT_TIMEOUT_MS,
-          REMOTE_RUN_MAX_TIMEOUT_MS,
-        ),
+        timeoutMs,
         agentId: deps.callerAgentId,
         ...(input.source !== undefined ? { source: input.source } : {}),
         ...(input.sendCode === false ? { noCode: true } : {}),
       });
-      return jsonResult(
-        await deps.service.waitForJob(
-          job.id,
-          clampMs(input.waitMs, REMOTE_RUN_DEFAULT_WAIT_MS, REMOTE_RUN_MAX_WAIT_MS),
-        ),
-      );
+      return jsonResult(await deps.service.waitForJob(job.id, waitMs));
     },
   }),
   defineTool({
@@ -278,6 +347,14 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
     requiresPermission: false,
     async run(input) {
       requireEnabledTarget(deps);
+      const devices = deviceJobs(deps, input.jobId);
+      if (devices)
+        return jsonResult(
+          await devices.wait(
+            input.jobId,
+            clampMs(input.waitMs, REMOTE_RUN_DEFAULT_WAIT_MS, REMOTE_RUN_MAX_WAIT_MS),
+          ),
+        );
       return jsonResult(
         await deps.service.waitForJob(
           input.jobId,
@@ -298,6 +375,15 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
     requiresPermission: false,
     async run(input) {
       requireEnabledTarget(deps);
+      const devices = deviceJobs(deps, input.jobId);
+      if (devices)
+        return jsonResult(
+          await devices.output(
+            input.jobId,
+            input.offset ?? 0,
+            clampMs(input.limit, REMOTE_OUTPUT_READ_MAX_BYTES, REMOTE_OUTPUT_READ_MAX_BYTES),
+          ),
+        );
       return jsonResult(
         await deps.service.readOutput(
           input.jobId,
@@ -322,6 +408,8 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
         description: input.jobId,
         input: { jobId: input.jobId },
       });
+      const devices = deviceJobs(deps, input.jobId);
+      if (devices) return jsonResult(await devices.stop(input.jobId));
       return jsonResult(await deps.service.stopJob(input.jobId));
     },
   }),
@@ -335,7 +423,13 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
     async run() {
       requireEnabledTarget(deps);
       const workspacePath = requireCwd(deps);
-      return jsonResult({ jobs: deps.service.listJobs({ workspacePath, limit: 20 }) });
+      const jobs = [
+        ...deps.service.listJobs({ workspacePath, limit: 20 }),
+        ...(deviceJobs(deps)?.jobs(workspacePath, 20) ?? []),
+      ]
+        .sort((a, b) => b.createdAtMs - a.createdAtMs)
+        .slice(0, 20);
+      return jsonResult({ jobs });
     },
   }),
 ];

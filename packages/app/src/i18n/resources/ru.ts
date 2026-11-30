@@ -8,6 +8,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -20,6 +21,7 @@ export const ru: TranslationResources = {
   sentry: sentryStrings.ru,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
   pluginCombobox: {

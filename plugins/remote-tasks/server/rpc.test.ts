@@ -4,6 +4,7 @@
 // payload values that still parse against the C0 response schemas, a null service (engine not
 // merged) still answers instead of timing out, and non-remote_exec messages claim nothing.
 import { describe, expect, it, vi } from "vitest";
+import type { DeviceExecPort } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 
 import {
   RemoteExecCheckTargetResponseSchema,
@@ -347,6 +348,80 @@ describe("handleRemoteExecMessage", () => {
       () => {},
     );
     expect(handled).toBe(false);
+  });
+});
+
+describe("device jobs in remote_exec.* (spec 33.8, 45.3)", () => {
+  const deviceJob: RemoteJob = {
+    ...job,
+    id: "djb_device000001",
+    serverId: "device:dev_mac",
+    serverLabel: "Build Mac (sim)",
+    status: "running",
+    exitCode: null,
+    createdAtMs: 2_000,
+    finishedAtMs: null,
+  };
+  function fakeDevices(): DeviceExecPort {
+    return {
+      targets: () => [],
+      owns: (jobId) => jobId === deviceJob.id,
+      run: vi.fn(),
+      wait: vi.fn(),
+      output: vi.fn(async (_jobId: string, offset: number) => ({
+        chunk: "from device",
+        offset,
+        nextOffset: offset + 11,
+        totalBytes: offset + 11,
+        complete: false,
+      })),
+      stop: vi.fn(async () => ({ ...deviceJob, status: "stopped" as const })),
+      jobs: () => [deviceJob],
+      get: (jobId) => (jobId === deviceJob.id ? deviceJob : null),
+    };
+  }
+  async function emitWithDevices(message: Record<string, unknown>) {
+    const emitted: RemoteExecOutboundMessage[] = [];
+    await handleRemoteExecMessage(
+      createFakeService(),
+      message,
+      (out) => emitted.push(out),
+      fakeDevices(),
+    );
+    return emitted[0]!;
+  }
+
+  it("lists device jobs with SSH jobs, newest first", async () => {
+    const out = await emitWithDevices({ type: "remote_exec.list_jobs.request", requestId: "d1" });
+    expect(
+      RemoteExecListJobsResponseSchema.parse(out).payload.jobs.map((entry) => entry.id),
+    ).toEqual([deviceJob.id, job.id]);
+  });
+
+  it("answers get_job, read_job_output and stop_job for a device job", async () => {
+    const got = await emitWithDevices({
+      type: "remote_exec.get_job.request",
+      requestId: "d2",
+      jobId: deviceJob.id,
+    });
+    expect(RemoteExecGetJobResponseSchema.parse(got).payload.job?.serverId).toBe("device:dev_mac");
+    const read = await emitWithDevices({
+      type: "remote_exec.read_job_output.request",
+      requestId: "d3",
+      jobId: deviceJob.id,
+      offset: 4,
+    });
+    expect(RemoteExecReadJobOutputResponseSchema.parse(read).payload).toMatchObject({
+      error: null,
+      chunk: "from device",
+      offset: 4,
+    });
+    const stopped = await emitWithDevices({
+      type: "remote_exec.stop_job.request",
+      requestId: "d4",
+      jobId: deviceJob.id,
+    });
+    expect(RemoteExecStopJobResponseSchema.parse(stopped).payload.job?.status).toBe("stopped");
   });
 });
 

@@ -168,3 +168,7 @@ export type { BrowserToolsBroker } from "../../browser-tools/broker.js";
 export type { BrowserHostTarget, BrowserToolsResponsePayload } from "../../browser-tools/errors.js";
 export { expandUserPath } from "../../path-utils.js";
 export { JAgentDeskToolInputError } from "../../agent/tools/types.js";
+export type { DeviceSocket, DeviceSocketMetadata } from "../../remote-devices/device-ingress.js";
+export type { RemoteDevicesHost } from "./services.js";
+export { getHostName } from "../../host-name.js";
+export type { DeviceExecFile, DeviceExecPort, DeviceExecTarget } from "./host.js";

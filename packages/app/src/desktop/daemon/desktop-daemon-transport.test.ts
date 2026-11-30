@@ -5,26 +5,38 @@ import { createFakeLocalDaemonTransportRpc } from "./test-local-daemon-transport
 const LOCAL_URL = "jagentdesk+local://socket?path=%2Ftmp%2Fjagentdesk.sock";
 
 describe("desktop-daemon-transport", () => {
-  it("emits open after the session resolves even if the rust open event raced earlier", async () => {
+  it("names the session, opens it with the target and is ready on main's open event", async () => {
     const rpc = createFakeLocalDaemonTransportRpc();
     const transportFactory = createDesktopLocalDaemonTransportFactory(rpc);
     expect(transportFactory).not.toBeNull();
 
     const transport = transportFactory!({ url: LOCAL_URL });
-
     const onOpen = vi.fn();
     transport.onOpen(onOpen);
 
-    rpc.emitEvent({ sessionId: "local-session-1", kind: "open" });
-    expect(onOpen).not.toHaveBeenCalled();
-
-    rpc.resolveOpen("local-session-1");
+    rpc.resolveListen(vi.fn());
     await Promise.resolve();
 
+    const sessionId = rpc.openCalls[0]?.sessionId ?? "";
+    expect(sessionId).toMatch(/^local-session-/);
+    expect(rpc.openCalls[0]?.target).toEqual({
+      transportType: "socket",
+      transportPath: "/tmp/jagentdesk.sock",
+    });
+    // Main resolves the open request before its socket to the daemon is open.
+    rpc.resolveRegistration();
+    await Promise.resolve();
+    expect(onOpen).not.toHaveBeenCalled();
+    transport.send("ignored before open");
+    expect(rpc.recordedSends).toEqual([]);
+
+    rpc.emitEvent({ sessionId, kind: "open" });
     expect(onOpen).toHaveBeenCalledTimes(1);
+    transport.send(new Uint8Array([1, 2, 3]));
+    expect(rpc.recordedSends).toEqual([{ sessionId, binaryBase64: "AQID" }]);
   });
 
-  it("cleans up late async setup after the transport is closed", async () => {
+  it("does not start a session when listener setup finishes after close", async () => {
     const rpc = createFakeLocalDaemonTransportRpc();
     const cleanup = vi.fn();
 
@@ -35,12 +47,29 @@ describe("desktop-daemon-transport", () => {
 
     transport.close();
 
-    rpc.resolveOpen("local-session-2");
     rpc.resolveListen(cleanup);
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(rpc.closedSessions).toEqual(["local-session-2"]);
+    expect(rpc.openCalls).toHaveLength(0);
+    expect(rpc.closedSessions).toHaveLength(1);
     expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes a session opened while readiness is pending", async () => {
+    const rpc = createFakeLocalDaemonTransportRpc();
+    const transportFactory = createDesktopLocalDaemonTransportFactory(rpc);
+    expect(transportFactory).not.toBeNull();
+
+    const transport = transportFactory!({ url: LOCAL_URL });
+    rpc.resolveListen(vi.fn());
+    await Promise.resolve();
+
+    const sessionId = rpc.openCalls[0]?.sessionId ?? "";
+    expect(sessionId).not.toBe("");
+
+    transport.close();
+
+    expect(rpc.closedSessions).toEqual([sessionId]);
   });
 });

@@ -1,0 +1,1497 @@
+// The Remote devices engine (spec 45, ADR-0072): device admission and pairing, the registry,
+// sessions and lease, commands, transfers, shells, live view and the audit log. Agent tools
+// (agent-tools.ts) and app RPCs (rpc.ts) are thin layers over this class.
+import { createPublicKey, randomBytes, verify } from "node:crypto";
+import {
+  DEVICE_CLOSE_REMOVED,
+  DEVICE_CLOSE_REPLACED,
+  DEVICE_FILE_CHUNK_BYTES,
+  DEVICE_FILE_WINDOW_BYTES,
+  DEVICE_HEARTBEAT_INTERVAL_MS,
+  DEVICE_MAX_MESSAGE_BYTES,
+  DEVICE_PROTOCOL_VERSION,
+  DEVICE_SCREENSHOT_MAX_EDGE,
+  deviceAuthSignedText,
+  type DeviceCapability,
+  type DeviceHello,
+  type DeviceInputAction,
+  type DeviceRect,
+  type DeviceScope,
+  type DeviceScreen,
+  type DeviceUiNode,
+} from "@jagentdesk/protocol/remote-devices/wire";
+import type { Logger } from "pino";
+import type {
+  DeviceSocket,
+  DeviceSocketMetadata,
+  RemoteDevicesHost,
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { AuditLog, type AuditEntry } from "./audit.js";
+import { fullScreenMapping, toDevicePoint, type ScreenshotMapping } from "./coords.js";
+import { DeviceLink, DeviceRequestError, type DeviceInbound } from "./device-link.js";
+import { DevicePairing, type PairingDeps, type PairingView } from "./pairing.js";
+import { DeviceRegistry } from "./registry.js";
+import { sensitiveAtPoint, sensitiveNode } from "./sensitive.js";
+import {
+  DeviceSessions,
+  type DeviceActor,
+  type DeviceSession,
+  type SessionEvent,
+} from "./sessions.js";
+import { ShellTable, type ShellOutputSlice } from "./shells.js";
+import { TransferEngine, type TransferView } from "./transfers.js";
+import { wakeableSleep } from "./wake.js";
+import {
+  DEVICE_MESSAGES,
+  DeviceToolError,
+  isChildUsable,
+  parseTargetKey,
+  type DeviceRecord,
+  type DeviceTarget,
+} from "./types.js";
+
+/** What the app lists (`remote_devices.list`), one entry per device and per iOS host child. */
+export interface DeviceView {
+  key: string;
+  deviceId: string;
+  childId: string | null;
+  name: string;
+  platform: string;
+  formFactor: string;
+  osVersion: string;
+  model: string | null;
+  agentVersion: string;
+  online: boolean;
+  /** `online`, `offline`, `in_use`, `waiting_for_owner`. */
+  state: "online" | "offline" | "in_use" | "waiting_for_owner";
+  inUseBy: { kind: "agent"; agentId: string; agentTitle: string } | { kind: "user" } | null;
+  lastSeenMs: number;
+  pairedAtMs: number;
+  policy: DeviceRecord["policy"];
+  capabilities: DeviceCapability[];
+  fileRoots: DeviceRecord["fileRoots"];
+  screen: DeviceScreen | null;
+  status: DeviceRecord["status"] | null;
+  /** iOS host child state (`ready`, `passcode_needed`, …). */
+  childState: string | null;
+  resignDueInDays: number | null;
+}
+
+export interface ScreenshotResult {
+  jpeg: Uint8Array;
+  mapping: ScreenshotMapping;
+}
+
+export interface PermissionAsk {
+  name: string;
+  title: string;
+  description: string;
+  input: Record<string, unknown>;
+}
+
+export interface RemoteDevicesDeps {
+  home: string;
+  logger: Logger;
+  host: RemoteDevicesHost;
+  /** Push to every trusted app session. */
+  broadcast(message: { type: string; payload: unknown }): void;
+  /** The JAgentDesk permission card for `agentId` (spec 04.21); resolves true when allowed. */
+  requestPermission(agentId: string, ask: PermissionAsk): Promise<boolean>;
+  /** Overrides for tests. */
+  consentTimeoutMs?: number;
+  leaseIdleMs?: number;
+  maxWaitForDeviceMs?: number;
+  publishCode?: PairingDeps["publishCode"];
+}
+
+const ADMISSION_TIMEOUT_MS = 30_000;
+/** A device may sit on the pairing screen while the owner reads it. */
+const PAIRING_TIMEOUT_MS = 15 * 60_000;
+const SCREEN_SCOPES: DeviceScope[] = ["screen"];
+const INPUT_SCOPES: DeviceScope[] = ["screen", "input"];
+
+interface LiveStream {
+  streamId: string;
+  key: string;
+  /** Null while the person's session is being upgraded (screen → screen,input). */
+  session: DeviceSession | null;
+  maxFps: number;
+  subscribers: Map<string, (frame: LiveFrame) => void>;
+}
+
+export interface LiveFrame {
+  deviceKey: string;
+  streamId: string;
+  seq: number;
+  width: number;
+  height: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  jpeg: Uint8Array;
+}
+
+function verifyDeviceSignature(publicKey: string, text: string, signature: string): boolean {
+  try {
+    const key = createPublicKey({
+      format: "jwk",
+      key: { kty: "OKP", crv: "Ed25519", x: publicKey },
+    });
+    return verify(null, Buffer.from(text, "utf8"), key, Buffer.from(signature, "base64url"));
+  } catch {
+    return false;
+  }
+}
+
+function liveStartRequest(stream: LiveStream, session: DeviceSession, target: DeviceTarget) {
+  return {
+    type: "device.live.start.request" as const,
+    sessionId: session.sessionId,
+    ...(target.childId ? { target: target.childId } : {}),
+    streamId: stream.streamId,
+    maxFps: stream.maxFps,
+    maxEdge: DEVICE_SCREENSHOT_MAX_EDGE,
+    quality: 60,
+  };
+}
+
+function requireCapability(
+  record: { capabilities: DeviceCapability[] },
+  capability: DeviceCapability,
+) {
+  if (!record.capabilities.includes(capability))
+    throw new DeviceToolError("not_supported", `This device does not support ${capability}`);
+}
+
+export class RemoteDevicesService {
+  readonly registry: DeviceRegistry;
+  readonly audit: AuditLog;
+  readonly pairing: DevicePairing;
+  readonly sessions: DeviceSessions;
+  readonly transfers: TransferEngine;
+  readonly shells = new ShellTable();
+  private readonly links = new Map<string, DeviceLink>();
+  private readonly onlineWaiters = new Map<string, Set<() => void>>();
+  /** `${actorKey}|${deviceKey}` → mapping of that actor's last screenshot. */
+  private readonly mappings = new Map<string, ScreenshotMapping>();
+  private readonly live = new Map<string, LiveStream>();
+  private readonly unattached = new Set<DeviceLink>();
+  private removeHandler: (() => void) | null = null;
+  private readonly log: Logger;
+
+  constructor(private readonly deps: RemoteDevicesDeps) {
+    this.log = deps.logger;
+    this.registry = new DeviceRegistry(deps.home);
+    this.audit = new AuditLog(deps.home);
+    this.audit.onAppend((entry) =>
+      deps.broadcast({ type: "remote_devices.activity.appended", payload: { entry } }),
+    );
+    this.pairing = new DevicePairing({
+      context: () => deps.host.offerContext(),
+      logger: deps.logger,
+      changed: (offer) =>
+        deps.broadcast({ type: "remote_devices.pairing.changed", payload: { offer } }),
+      completed: (pairing) => this.completePairing(pairing),
+      publishCode: deps.publishCode,
+    });
+    this.sessions = new DeviceSessions({
+      link: (deviceId) => this.links.get(deviceId) ?? null,
+      hostName: () => deps.host.offerContext().hostName,
+      changed: (event) => this.sessionChanged(event),
+      consentTimeoutMs: deps.consentTimeoutMs,
+      idleMs: deps.leaseIdleMs,
+    });
+    this.transfers = new TransferEngine({
+      logger: deps.logger,
+      waitForLink: (deviceId, timeoutMs) => this.waitForLink(deviceId, timeoutMs),
+      changed: (transfer) =>
+        deps.broadcast({ type: "remote_devices.transfer.changed", payload: { transfer } }),
+      maxWaitForDeviceMs: deps.maxWaitForDeviceMs,
+    });
+  }
+
+  start(): void {
+    this.removeHandler ??= this.deps.host.ingress.setHandler((socket, metadata) =>
+      this.attach(socket, metadata),
+    );
+  }
+
+  stop(): void {
+    this.removeHandler?.();
+    this.removeHandler = null;
+    this.pairing.stop();
+    this.sessions.stop();
+    for (const link of [...this.links.values(), ...this.unattached])
+      link.close(1001, "Daemon stopping");
+    this.links.clear();
+    this.unattached.clear();
+  }
+
+  // ── Admission ─────────────────────────────────────────────────────────
+
+  attach(socket: DeviceSocket, metadata: DeviceSocketMetadata): void {
+    const link = new DeviceLink(socket, metadata.connectionId, this.log);
+    this.log.info({ connectionId: metadata.connectionId }, "remote_device_socket_attached");
+    this.unattached.add(link);
+    let nonce = "";
+    let pairing = false;
+    const challenge = () => {
+      nonce = randomBytes(32).toString("base64url");
+      void link
+        .sendJson({
+          type: "device.challenge",
+          protocolVersion: DEVICE_PROTOCOL_VERSION,
+          serverId: this.deps.host.offerContext().serverId,
+          nonce,
+        })
+        .catch(() => {});
+    };
+    let deadline = setTimeout(() => link.close(4001, "Admission timeout"), ADMISSION_TIMEOUT_MS);
+    deadline.unref?.();
+    const stopListening = link.onInbound((inbound) => {
+      if (inbound.kind !== "json") return;
+      const message = inbound.message;
+      if (message.type === "device.pair.hello") {
+        pairing = true;
+        clearTimeout(deadline);
+        deadline = setTimeout(() => link.close(4001, "Pairing timeout"), PAIRING_TIMEOUT_MS);
+        deadline.unref?.();
+        this.pairing.hello(link, message);
+        return;
+      }
+      if (message.type === "device.pair.confirm") {
+        if (pairing) this.pairing.deviceConfirm(link, message.pk, message.accepted);
+        return;
+      }
+      if (message.type === "device.hello") {
+        clearTimeout(deadline);
+        stopListening();
+        this.unattached.delete(link);
+        this.admit(link, message, nonce);
+      }
+    });
+    link.onClose(() => {
+      clearTimeout(deadline);
+      this.unattached.delete(link);
+    });
+    (link as DeviceLink & { reissueChallenge?: () => void }).reissueChallenge = challenge;
+    challenge();
+  }
+
+  private completePairing(pairing: Parameters<PairingDeps["completed"]>[0]): void {
+    const deviceId = `dvc_${randomBytes(12).toString("base64url")}`;
+    const now = Date.now();
+    this.registry.put({
+      deviceId,
+      publicKey: pairing.publicKey,
+      info: pairing.info,
+      pairedAtMs: now,
+      lastSeenMs: now,
+      policy: pairing.policy,
+      capabilities: [],
+      fileRoots: [],
+    });
+    this.audit.append({
+      device_id: deviceId,
+      actor: "user",
+      action: "paired",
+      ok: true,
+      detail: pairing.info.platform,
+    });
+    pairing.finish(deviceId);
+    // The same socket continues with admission (docs/remote-devices-protocol.md § Pairing).
+    (pairing.link as DeviceLink & { reissueChallenge?: () => void }).reissueChallenge?.();
+    this.emitDevice(deviceId);
+  }
+
+  private admit(link: DeviceLink, hello: DeviceHello, nonce: string): void {
+    const reject = (reason: string, message: string) => {
+      this.log.warn({ connectionId: link.connectionId, reason }, "remote_device_rejected");
+      void link
+        .sendJson({ type: "device.rejected", reason, message })
+        .finally(() => link.close(reason === "removed" ? DEVICE_CLOSE_REMOVED : 4001, reason));
+    };
+    if (hello.protocolVersion !== DEVICE_PROTOCOL_VERSION)
+      return reject("protocol_version", "Update the device agent");
+    const record = this.registry.get(hello.deviceId);
+    if (!record || record.publicKey !== hello.publicKey)
+      return reject(
+        record ? "bad_signature" : "removed",
+        "This device is not paired with this host",
+      );
+    const serverId = this.deps.host.offerContext().serverId;
+    if (
+      !nonce ||
+      !verifyDeviceSignature(
+        record.publicKey,
+        deviceAuthSignedText(serverId, nonce),
+        hello.signature,
+      )
+    )
+      return reject("bad_signature", "Signature check failed");
+    const previous = this.links.get(record.deviceId);
+    if (previous && previous !== link)
+      previous.close(DEVICE_CLOSE_REPLACED, "Replaced by a newer connection");
+    this.links.set(record.deviceId, link);
+    this.registry.update(record.deviceId, {
+      info: hello.info,
+      policy: hello.policy,
+      capabilities: hello.capabilities,
+      fileRoots: hello.fileRoots,
+      lastSeenMs: Date.now(),
+      ...(hello.screen ? { screen: hello.screen } : {}),
+      ...(hello.children ? { children: hello.children } : {}),
+      ...(hello.status ? { status: hello.status } : {}),
+    });
+    void link.sendJson({
+      type: "device.welcome",
+      deviceId: record.deviceId,
+      serverId,
+      hostName: this.deps.host.offerContext().hostName,
+      heartbeatIntervalMs: DEVICE_HEARTBEAT_INTERVAL_MS,
+      limits: {
+        maxMessageBytes: DEVICE_MAX_MESSAGE_BYTES,
+        fileChunkBytes: DEVICE_FILE_CHUNK_BYTES,
+        fileWindowBytes: DEVICE_FILE_WINDOW_BYTES,
+      },
+    });
+    link.onInbound((inbound) => this.dispatch(record.deviceId, link, inbound));
+    link.onClose((code) => {
+      if (this.links.get(record.deviceId) !== link) return;
+      this.links.delete(record.deviceId);
+      this.registry.update(record.deviceId, { lastSeenMs: Date.now() });
+      this.sessions.deviceOffline(record.deviceId);
+      for (const stream of this.live.values())
+        if (parseTargetKey(stream.key).deviceId === record.deviceId)
+          this.live.delete(stream.streamId);
+      this.log.info({ deviceId: record.deviceId, code }, "remote_device_offline");
+      this.audit.append({
+        device_id: record.deviceId,
+        actor: "daemon",
+        action: "offline",
+        ok: true,
+        detail: String(code),
+      });
+      this.emitDevice(record.deviceId);
+    });
+    this.log.info(
+      { deviceId: record.deviceId, platform: hello.info.platform },
+      "remote_device_online",
+    );
+    this.audit.append({ device_id: record.deviceId, actor: "daemon", action: "online", ok: true });
+    for (const wake of this.onlineWaiters.get(record.deviceId) ?? []) wake();
+    this.onlineWaiters.delete(record.deviceId);
+    this.catchUpShells(record.deviceId);
+    this.emitDevice(record.deviceId);
+  }
+
+  private dispatch(deviceId: string, link: DeviceLink, inbound: DeviceInbound): void {
+    if (inbound.kind === "binary") {
+      const header = inbound.header;
+      if (header.type === "device.file.chunk")
+        this.transfers.pullChunk(header.transferId, header.offset, inbound.payload);
+      else if (header.type === "device.shell.output") {
+        if (!this.shells.append(header.shellId, header.offset, inbound.payload))
+          this.catchUpShell(header.shellId);
+      } else if (header.type === "device.live.frame") {
+        void link
+          .sendJson({ type: "device.live.ack", streamId: header.streamId, seq: header.seq })
+          .catch(() => {});
+        const stream = this.live.get(header.streamId);
+        if (!stream) return;
+        const frame: LiveFrame = {
+          deviceKey: stream.key,
+          streamId: header.streamId,
+          seq: header.seq,
+          width: header.width,
+          height: header.height,
+          sourceWidth: header.sourceWidth,
+          sourceHeight: header.sourceHeight,
+          jpeg: inbound.payload,
+        };
+        for (const subscriber of stream.subscribers.values()) subscriber(frame);
+      }
+      return;
+    }
+    const message = inbound.message;
+    switch (message.type) {
+      case "device.update": {
+        const { type: _type, ...patch } = message;
+        this.registry.update(deviceId, patch);
+        this.emitDevice(deviceId);
+        return;
+      }
+      case "device.session.response":
+        this.sessions.answer(message.sessionId, message);
+        return;
+      case "device.session.stopped":
+        this.sessions.ownerStopped(deviceId, message.sessionId, message.reason);
+        return;
+      case "device.audit":
+        this.audit.append({
+          ts_ms: message.tsMs,
+          device_id: deviceId,
+          actor: "owner",
+          action: message.action,
+          ok: true,
+          ...(message.detail ? { detail: message.detail } : {}),
+        });
+        return;
+      case "device.file.push.ack":
+        this.transfers.pushAck(message.transferId, message.offset);
+        return;
+      case "device.file.pull.done":
+        this.transfers.pullDone(message.transferId);
+        return;
+      case "device.shell.exited":
+        // Output still in flight is read before the exit is recorded.
+        void this.finishShell(
+          message.shellId,
+          message.exitCode,
+          message.signal,
+          message.outputBytes,
+        );
+        return;
+      default:
+        return;
+    }
+  }
+
+  private sessionChanged(event: SessionEvent): void {
+    if (event.kind === "granted") {
+      this.audit.append({
+        device_id: event.session.target.key,
+        actor: event.session.actor.kind === "agent" ? "agent" : "user",
+        ...(event.session.actor.kind === "agent" ? { agent_id: event.session.actor.agentId } : {}),
+        action: "session_granted",
+        ok: true,
+        detail: event.session.scopes.join(","),
+      });
+    } else if (event.kind === "refused") {
+      this.audit.append({
+        device_id: event.target.key,
+        actor: event.actor.kind === "agent" ? "agent" : "user",
+        ...(event.actor.kind === "agent" ? { agent_id: event.actor.agentId } : {}),
+        action: "session_refused",
+        ok: false,
+        detail: event.reason,
+      });
+    } else if (event.kind === "ended") {
+      this.audit.append({
+        device_id: event.session.target.key,
+        actor: event.session.actor.kind === "agent" ? "agent" : "user",
+        ...(event.session.actor.kind === "agent" ? { agent_id: event.session.actor.agentId } : {}),
+        action: "session_ended",
+        ok: true,
+        detail: event.reason,
+      });
+    } else {
+      this.audit.append({
+        device_id: event.target.key,
+        actor: "owner",
+        action: event.reason,
+        ok: true,
+      });
+    }
+    this.liveSessionChanged(event);
+    const deviceId =
+      event.kind === "granted" || event.kind === "ended"
+        ? event.session.target.deviceId
+        : event.target.deviceId;
+    this.emitDevice(deviceId);
+  }
+
+  // ── Views ─────────────────────────────────────────────────────────────
+
+  isOnline(deviceId: string): boolean {
+    return this.links.get(deviceId)?.isOpen === true;
+  }
+
+  list(filter: { query?: string; platform?: string; state?: string } = {}): DeviceView[] {
+    const views: DeviceView[] = [];
+    for (const record of this.registry.list()) {
+      views.push(this.view(record, null));
+      for (const child of record.children ?? []) views.push(this.view(record, child.childId));
+    }
+    const query = filter.query?.toLowerCase();
+    return views.filter(
+      (view) =>
+        (!query || view.name.toLowerCase().includes(query) || view.key === filter.query) &&
+        (!filter.platform || view.platform === filter.platform) &&
+        (!filter.state ||
+          view.state === filter.state ||
+          (filter.state === "online" && view.online)),
+    );
+  }
+
+  get(key: string): DeviceView | null {
+    const target = parseTargetKey(key);
+    const record = this.registry.get(target.deviceId);
+    if (!record) return null;
+    if (target.childId && !record.children?.some((child) => child.childId === target.childId))
+      return null;
+    return this.view(record, target.childId ?? null);
+  }
+
+  // oxlint-disable-next-line complexity -- field-by-field view with child fallbacks
+  private view(record: DeviceRecord, childId: string | null): DeviceView {
+    const key = childId ? `${record.deviceId}/${childId}` : record.deviceId;
+    const child = childId ? record.children?.find((entry) => entry.childId === childId) : undefined;
+    const online = this.isOnline(record.deviceId) && (!child || isChildUsable(child));
+    const lease = this.sessions.holder(key);
+    let inUseBy: DeviceView["inUseBy"] = null;
+    if (this.sessions.isTakenOver(key)) inUseBy = { kind: "user" };
+    else if (lease?.actor.kind === "agent")
+      inUseBy = { kind: "agent", agentId: lease.actor.agentId, agentTitle: lease.actor.agentTitle };
+    let state: DeviceView["state"] = "online";
+    if (!online) state = "offline";
+    else if (lease?.state === "pending") state = "waiting_for_owner";
+    else if (inUseBy) state = "in_use";
+    return {
+      key,
+      deviceId: record.deviceId,
+      childId,
+      name: child?.name ?? record.info.name,
+      platform: child?.platform ?? record.info.platform,
+      formFactor: child?.formFactor ?? record.info.formFactor,
+      osVersion: child?.osVersion ?? record.info.osVersion,
+      model: child?.model ?? record.info.model ?? null,
+      agentVersion: record.info.agentVersion,
+      online,
+      state,
+      inUseBy,
+      lastSeenMs: online ? Date.now() : record.lastSeenMs,
+      pairedAtMs: record.pairedAtMs,
+      policy: record.policy,
+      capabilities: child?.capabilities ?? record.capabilities,
+      fileRoots: child ? [] : record.fileRoots,
+      screen: child?.screen ?? record.screen ?? null,
+      status: child ? null : (record.status ?? null),
+      childState: child?.state ?? null,
+      resignDueInDays: child?.resignDueInDays ?? null,
+    };
+  }
+
+  private emitDevice(deviceId: string): void {
+    const record = this.registry.get(deviceId);
+    const keys = record
+      ? [deviceId, ...(record.children ?? []).map((child) => `${deviceId}/${child.childId}`)]
+      : [deviceId];
+    for (const key of keys)
+      this.deps.broadcast({
+        type: "remote_devices.device.changed",
+        payload: { key, device: record ? this.get(key) : null },
+      });
+  }
+
+  // ── Management (app) ──────────────────────────────────────────────────
+
+  remove(deviceId: string): boolean {
+    const record = this.registry.get(deviceId);
+    if (!record) return false;
+    this.sessions.endAll("removed", deviceId);
+    const link = this.links.get(deviceId);
+    this.registry.remove(deviceId);
+    if (link) {
+      void link
+        .sendJson({
+          type: "device.rejected",
+          reason: "removed",
+          message: "This device was removed on the host",
+        })
+        .finally(() => link.close(DEVICE_CLOSE_REMOVED, "Removed"));
+    }
+    this.audit.append({ device_id: deviceId, actor: "user", action: "removed", ok: true });
+    this.emitDevice(deviceId);
+    return true;
+  }
+
+  /** Ends every session of the device (agents lose the lease); the device stays paired. */
+  disconnect(deviceId: string): boolean {
+    if (!this.registry.get(deviceId)) return false;
+    this.sessions.endAll("released", deviceId);
+    this.audit.append({ device_id: deviceId, actor: "user", action: "disconnected", ok: true });
+    this.emitDevice(deviceId);
+    return true;
+  }
+
+  // ── Sessions ──────────────────────────────────────────────────────────
+
+  private record(target: DeviceTarget): {
+    record: DeviceRecord;
+    capabilities: DeviceCapability[];
+    screen?: DeviceScreen;
+  } {
+    const record = this.registry.get(target.deviceId);
+    if (!record) throw new DeviceToolError("not_found", `Unknown device ${target.key}`);
+    if (!target.childId)
+      return { record, capabilities: record.capabilities, screen: record.screen };
+    const child = record.children?.find((entry) => entry.childId === target.childId);
+    if (!child) throw new DeviceToolError("not_found", `Unknown device ${target.key}`);
+    if (!isChildUsable(child))
+      throw new DeviceToolError(
+        "offline",
+        `${child.name} is not ready (${child.state.replace(/_/g, " ")})`,
+      );
+    return { record, capabilities: child.capabilities, screen: child.screen };
+  }
+
+  /**
+   * Runs `fn` inside a granted session of `actor`. A device that lost the session (restarted) is
+   * asked once more.
+   */
+  async withSession<T>(
+    key: string,
+    actor: DeviceActor,
+    scopes: DeviceScope[],
+    fn: (ctx: {
+      link: DeviceLink;
+      session: DeviceSession;
+      target: DeviceTarget;
+      capabilities: DeviceCapability[];
+      screen?: DeviceScreen;
+    }) => Promise<T>,
+  ): Promise<T> {
+    const target = parseTargetKey(key);
+    const { capabilities, screen } = this.record(target);
+    for (let attempt = 0; ; attempt++) {
+      const session = await this.sessions.acquire(target, actor, scopes);
+      const link = this.links.get(target.deviceId);
+      if (!link?.isOpen) throw new DeviceToolError("offline", DEVICE_MESSAGES.offline);
+      try {
+        return await fn({ link, session, target, capabilities, screen });
+      } catch (error) {
+        if (attempt === 0 && error instanceof DeviceRequestError && error.code === "no_session") {
+          this.sessions.forget(session);
+          continue;
+        }
+        throw error;
+      } finally {
+        this.sessions.touch(session);
+      }
+    }
+  }
+
+  release(key: string, actor: DeviceActor): boolean {
+    const released = this.sessions.release(parseTargetKey(key), actor);
+    if (released) this.emitDevice(parseTargetKey(key).deviceId);
+    return released;
+  }
+
+  async waitForLink(deviceId: string, timeoutMs: number): Promise<DeviceLink> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (!this.registry.get(deviceId))
+        throw new DeviceToolError("not_found", "The device was removed");
+      const link = this.links.get(deviceId);
+      if (link?.isOpen) return link;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new DeviceToolError("offline_timeout", DEVICE_MESSAGES.offline);
+      const sleep = wakeableSleep(Math.min(remaining, 5_000));
+      const waiters = this.onlineWaiters.get(deviceId) ?? new Set();
+      waiters.add(sleep.wake);
+      this.onlineWaiters.set(deviceId, waiters);
+      await sleep.promise;
+      waiters.delete(sleep.wake);
+    }
+  }
+
+  // ── Screen and input ──────────────────────────────────────────────────
+
+  private actorKey(actor: DeviceActor): string {
+    return actor.kind === "agent" ? `agent:${actor.agentId}` : "user";
+  }
+
+  mappingFor(actor: DeviceActor, key: string): ScreenshotMapping | null {
+    const saved = this.mappings.get(`${this.actorKey(actor)}|${key}`);
+    if (saved) return saved;
+    const target = parseTargetKey(key);
+    const { screen } = this.record(target);
+    return screen ? fullScreenMapping(screen) : null;
+  }
+
+  /** `region` is in pixels of a full-screen screenshot (the model's frame of reference). */
+  async screenshot(
+    actor: DeviceActor,
+    key: string,
+    options: { region?: DeviceRect; maxEdge?: number; quality?: number } = {},
+  ): Promise<ScreenshotResult> {
+    const startedMs = Date.now();
+    return this.withSession(
+      key,
+      actor,
+      SCREEN_SCOPES,
+      async ({ link, session, target, capabilities, screen }) => {
+        const sessionMs = Date.now() - startedMs;
+        requireCapability({ capabilities }, "screen");
+        let region: DeviceRect | undefined;
+        if (options.region && screen) {
+          const full = fullScreenMapping(screen);
+          const topLeft = toDevicePoint(full, options.region.x, options.region.y);
+          const bottomRight = toDevicePoint(
+            full,
+            options.region.x + options.region.width,
+            options.region.y + options.region.height,
+          );
+          region = {
+            x: topLeft.x,
+            y: topLeft.y,
+            width: Math.max(1, bottomRight.x - topLeft.x),
+            height: Math.max(1, bottomRight.y - topLeft.y),
+          };
+        }
+        const result = await link.request({
+          type: "device.screenshot.request",
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+          maxEdge: Math.min(
+            options.maxEdge ?? DEVICE_SCREENSHOT_MAX_EDGE,
+            DEVICE_SCREENSHOT_MAX_EDGE,
+          ),
+          ...(region ? { region } : {}),
+          quality: options.quality ?? 70,
+        });
+        const meta = result.payload as unknown as ScreenshotMapping;
+        const mapping: ScreenshotMapping = {
+          width: meta.width,
+          height: meta.height,
+          sourceX: meta.sourceX,
+          sourceY: meta.sourceY,
+          sourceWidth: meta.sourceWidth,
+          sourceHeight: meta.sourceHeight,
+        };
+        this.mappings.set(`${this.actorKey(actor)}|${key}`, mapping);
+        this.audit.append({
+          device_id: key,
+          actor: actor.kind,
+          ...(actor.kind === "agent" ? { agent_id: actor.agentId } : {}),
+          action: "screenshot",
+          ok: true,
+          detail: `${mapping.width}x${mapping.height}`,
+        });
+        this.log.debug(
+          {
+            deviceId: target.deviceId,
+            sessionMs,
+            totalMs: Date.now() - startedMs,
+            bytes: result.bytes?.length ?? 0,
+          },
+          "remote_device_screenshot_timing",
+        );
+        return { jpeg: result.bytes ?? new Uint8Array(), mapping };
+      },
+    );
+  }
+
+  async uiTree(
+    actor: DeviceActor,
+    key: string,
+    filter?: string,
+    maxNodes = 1500,
+  ): Promise<{ nodes: DeviceUiNode[]; truncated: boolean }> {
+    return this.withSession(
+      key,
+      actor,
+      SCREEN_SCOPES,
+      async ({ link, session, target, capabilities }) => {
+        requireCapability({ capabilities }, "a11y_tree");
+        const result = await link.request({
+          type: "device.ui_tree.request",
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+          ...(filter ? { filter } : {}),
+          maxNodes,
+        });
+        this.auditAction(actor, key, "ui_tree", true);
+        return {
+          nodes: (result.payload.nodes as DeviceUiNode[] | undefined) ?? [],
+          truncated: result.payload.truncated === true,
+        };
+      },
+    );
+  }
+
+  /**
+   * One input action. Points are image pixels of the actor's last screenshot when `space` is
+   * `image` (agents), or device pixels (the person's Take control). Presses on sensitive labels
+   * ask the permission card first (agents only).
+   */
+  async input(
+    actor: DeviceActor,
+    key: string,
+    action: DeviceInputAction,
+    options: { space: "image" | "device"; toolName?: string } = { space: "image" },
+  ): Promise<void> {
+    await this.withSession(
+      key,
+      actor,
+      INPUT_SCOPES,
+      async ({ link, session, target, capabilities }) => {
+        const touch = ["tap", "long_press", "swipe"].includes(action.kind);
+        requireCapability({ capabilities }, touch ? "touch" : "input");
+        const mapped = options.space === "image" ? this.mapAction(actor, key, action) : action;
+        if (
+          actor.kind === "agent" &&
+          capabilities.includes("a11y_tree") &&
+          "x" in mapped &&
+          ["click", "tap", "long_press"].includes(mapped.kind)
+        ) {
+          await this.guardSensitivePoint({
+            actor,
+            key,
+            link,
+            session,
+            target,
+            x: mapped.x,
+            y: mapped.y,
+            toolName: options.toolName ?? `device_${action.kind}`,
+          });
+        }
+        await link.request({
+          type: "device.input.request",
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+          action: mapped,
+        });
+        this.auditAction(
+          actor,
+          key,
+          `input.${action.kind}`,
+          true,
+          action.kind === "key" ? action.keys.join(" ") : undefined,
+        );
+      },
+    );
+  }
+
+  /** Taps (or clicks) the element whose text matches; sensitive labels ask first. */
+  async tapElement(
+    actor: DeviceActor & { kind: "agent" },
+    key: string,
+    text: string,
+  ): Promise<DeviceUiNode> {
+    return this.withSession(
+      key,
+      actor,
+      INPUT_SCOPES,
+      async ({ link, session, target, capabilities }) => {
+        requireCapability({ capabilities }, "a11y_tree");
+        const tree = await link.request({
+          type: "device.ui_tree.request",
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+          filter: text,
+          maxNodes: 500,
+        });
+        const nodes = (tree.payload.nodes as DeviceUiNode[] | undefined) ?? [];
+        const wanted = text.trim().toLowerCase();
+        const score = (node: DeviceUiNode) => {
+          const values = [node.text, node.label, node.value].map((value) =>
+            value?.trim().toLowerCase(),
+          );
+          const exact = values.includes(wanted) ? 4 : 0;
+          return (
+            exact +
+            (node.clickable ? 2 : 0) +
+            (node.enabled === false ? -5 : 0) +
+            (node.bounds.width > 0 ? 1 : 0)
+          );
+        };
+        const node = [...nodes].sort((a, b) => score(b) - score(a))[0];
+        if (!node || node.bounds.width <= 0 || node.bounds.height <= 0)
+          throw new DeviceToolError("not_found", `No element with text "${text}" on screen`);
+        const sensitive = sensitiveNode(node);
+        if (sensitive)
+          await this.askSensitive(
+            actor,
+            key,
+            "device_tap_element",
+            sensitive.label,
+            sensitive.text,
+          );
+        const x = Math.round(node.bounds.x + node.bounds.width / 2);
+        const y = Math.round(node.bounds.y + node.bounds.height / 2);
+        const action: DeviceInputAction = capabilities.includes("touch")
+          ? { kind: "tap", x, y }
+          : { kind: "click", x, y, button: "left", count: 1 };
+        await link.request({
+          type: "device.input.request",
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+          action,
+        });
+        this.auditAction(actor, key, "tap_element", true);
+        return node;
+      },
+    );
+  }
+
+  async open(actor: DeviceActor, key: string, what: { app?: string; url?: string }): Promise<void> {
+    await this.simple(
+      actor,
+      key,
+      INPUT_SCOPES,
+      "open",
+      { type: "device.open.request", ...what },
+      what.url ? "url" : "app",
+    );
+  }
+
+  async button(actor: DeviceActor, key: string, button: string): Promise<void> {
+    await this.simple(
+      actor,
+      key,
+      INPUT_SCOPES,
+      "buttons",
+      { type: "device.button.request", button },
+      button,
+    );
+  }
+
+  async waitFor(
+    actor: DeviceActor,
+    key: string,
+    text: string,
+    timeoutMs: number,
+  ): Promise<DeviceUiNode | null> {
+    return this.withSession(
+      key,
+      actor,
+      SCREEN_SCOPES,
+      async ({ link, session, target, capabilities }) => {
+        const base = {
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+        };
+        if (capabilities.includes("wait_for")) {
+          const result = await link.request(
+            { type: "device.wait_for.request", ...base, text, timeoutMs },
+            timeoutMs + 15_000,
+          );
+          this.auditAction(actor, key, "wait_for", result.payload.found === true);
+          return result.payload.found === true
+            ? ((result.payload.node as DeviceUiNode | undefined) ?? null)
+            : null;
+        }
+        requireCapability({ capabilities }, "a11y_tree");
+        const deadline = Date.now() + timeoutMs;
+        for (;;) {
+          const tree = await link.request({
+            type: "device.ui_tree.request",
+            ...base,
+            filter: text,
+            maxNodes: 50,
+          });
+          const node = ((tree.payload.nodes as DeviceUiNode[] | undefined) ?? [])[0];
+          if (node || Date.now() >= deadline) {
+            this.auditAction(actor, key, "wait_for", Boolean(node));
+            return node ?? null;
+          }
+          this.sessions.touch(session);
+          await new Promise((resolve) => setTimeout(resolve, 1_000));
+        }
+      },
+    );
+  }
+
+  private async simple(
+    actor: DeviceActor,
+    key: string,
+    scopes: DeviceScope[],
+    capability: DeviceCapability,
+    request: Record<string, unknown> & { type: string },
+    detail?: string,
+  ): Promise<void> {
+    await this.withSession(key, actor, scopes, async ({ link, session, target, capabilities }) => {
+      requireCapability({ capabilities }, capability);
+      await link.request({
+        ...request,
+        sessionId: session.sessionId,
+        ...(target.childId ? { target: target.childId } : {}),
+      } as never);
+      this.auditAction(actor, key, request.type.replace(/^device\.|\.request$/g, ""), true, detail);
+    });
+  }
+
+  private mapAction(actor: DeviceActor, key: string, action: DeviceInputAction): DeviceInputAction {
+    const mapping = this.mappingFor(actor, key);
+    if (!mapping) return action;
+    const map = (point: { x: number; y: number }) => toDevicePoint(mapping, point.x, point.y);
+    switch (action.kind) {
+      case "click":
+      case "move":
+      case "scroll":
+      case "tap":
+      case "long_press":
+        return { ...action, ...map(action) };
+      case "drag":
+      case "swipe":
+        return { ...action, from: map(action.from), to: map(action.to) };
+      default:
+        return action;
+    }
+  }
+
+  private async guardSensitivePoint(params: {
+    actor: DeviceActor & { kind: "agent" };
+    key: string;
+    link: DeviceLink;
+    session: DeviceSession;
+    target: DeviceTarget;
+    x: number;
+    y: number;
+    toolName: string;
+  }): Promise<void> {
+    const tree = await params.link.request({
+      type: "device.ui_tree.request",
+      sessionId: params.session.sessionId,
+      ...(params.target.childId ? { target: params.target.childId } : {}),
+      maxNodes: 3000,
+    });
+    const sensitive = sensitiveAtPoint(
+      (tree.payload.nodes as DeviceUiNode[] | undefined) ?? [],
+      params.x,
+      params.y,
+    );
+    if (sensitive)
+      await this.askSensitive(
+        params.actor,
+        params.key,
+        params.toolName,
+        sensitive.label,
+        sensitive.text,
+      );
+  }
+
+  private async askSensitive(
+    actor: DeviceActor & { kind: "agent" },
+    key: string,
+    toolName: string,
+    label: string,
+    shown: string,
+  ): Promise<void> {
+    const device = this.get(key);
+    const allowed = await this.deps.requestPermission(actor.agentId, {
+      name: toolName,
+      title: `Press "${shown}" on ${device?.name ?? key}`,
+      description: `The agent wants to press a control labelled "${shown}" on ${device?.name ?? key}. Actions like send, pay, buy, delete and transfer need your approval.`,
+      input: { device: key, label },
+    });
+    this.audit.append({
+      device_id: key,
+      actor: "user",
+      agent_id: actor.agentId,
+      action: "sensitive_action",
+      ok: allowed,
+      detail: label,
+    });
+    if (!allowed) throw new DeviceToolError("declined", DEVICE_MESSAGES.userDeclined);
+  }
+
+  private auditAction(
+    actor: DeviceActor,
+    key: string,
+    action: string,
+    ok: boolean,
+    detail?: string,
+  ): void {
+    this.audit.append({
+      device_id: key,
+      actor: actor.kind,
+      ...(actor.kind === "agent" ? { agent_id: actor.agentId } : {}),
+      action,
+      ok,
+      ...(detail ? { detail } : {}),
+    });
+  }
+
+  // ── Shell ─────────────────────────────────────────────────────────────
+
+  async shellStart(
+    actor: DeviceActor,
+    key: string,
+    params: {
+      command: string;
+      cwd?: string;
+      env?: Record<string, string>;
+      pty?: { cols: number; rows: number };
+    },
+  ): Promise<string> {
+    return this.withSession(
+      key,
+      actor,
+      ["shell"],
+      async ({ link, session, target, capabilities }) => {
+        requireCapability({ capabilities }, "shell");
+        const shell = this.shells.create({
+          deviceKey: key,
+          deviceId: target.deviceId,
+          command: params.command,
+          agentId: actor.kind === "agent" ? actor.agentId : null,
+          pty: Boolean(params.pty),
+        });
+        await link.request({
+          type: "device.shell.start.request",
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+          shellId: shell.shellId,
+          command: params.command,
+          ...(params.cwd ? { cwd: params.cwd } : {}),
+          ...(params.env ? { env: params.env } : {}),
+          ...(params.pty ? { pty: params.pty } : {}),
+        });
+        // The command line can carry secrets; the audit line keeps its first word only.
+        this.auditAction(
+          actor,
+          key,
+          params.pty ? "terminal_open" : "shell_start",
+          true,
+          params.command.trim().split(/\s+/)[0],
+        );
+        return shell.shellId;
+      },
+    );
+  }
+
+  async shellControl(
+    actor: DeviceActor,
+    shellId: string,
+    request:
+      | { kind: "input"; data: string }
+      | { kind: "resize"; cols: number; rows: number }
+      | { kind: "kill"; signal: "SIGINT" | "SIGTERM" | "SIGKILL" },
+  ): Promise<void> {
+    const shell = this.shells.get(shellId);
+    if (!shell) throw new DeviceToolError("not_found", `Unknown shell ${shellId}`);
+    await this.withSession(shell.deviceKey, actor, ["shell"], async ({ link, session }) => {
+      const base = { sessionId: session.sessionId, shellId };
+      if (request.kind === "input")
+        await link.request({ type: "device.shell.input.request", ...base, data: request.data });
+      else if (request.kind === "resize")
+        await link.request({
+          type: "device.shell.resize.request",
+          ...base,
+          cols: request.cols,
+          rows: request.rows,
+        });
+      else {
+        await link.request({ type: "device.shell.kill.request", ...base, signal: request.signal });
+        this.auditAction(actor, shell.deviceKey, "shell_kill", true, request.signal);
+      }
+    });
+  }
+
+  /** Output from the daemon mirror; asks the device for missed bytes when it is behind. */
+  async shellOutput(
+    shellId: string,
+    offset: number | undefined,
+    limit: number,
+  ): Promise<ShellOutputSlice> {
+    const shell = this.shells.get(shellId);
+    if (!shell) throw new DeviceToolError("not_found", `Unknown shell ${shellId}`);
+    return offset === undefined
+      ? this.shells.tail(shellId, limit)!
+      : this.shells.read(shellId, offset, limit)!;
+  }
+
+  private async finishShell(
+    shellId: string,
+    exitCode: number | null,
+    signal: string | null,
+    outputBytes: number,
+  ) {
+    const shell = this.shells.get(shellId);
+    if (!shell) return;
+    if (shell.totalBytes < outputBytes) await this.catchUpShell(shellId).catch(() => {});
+    this.shells.exited(shellId, exitCode, signal);
+    this.audit.append({
+      device_id: shell.deviceKey,
+      actor: "daemon",
+      ...(shell.agentId ? { agent_id: shell.agentId } : {}),
+      action: "shell_exited",
+      ok: exitCode === 0,
+      detail: signal ? signal : `exit ${exitCode}`,
+    });
+  }
+
+  /**
+   * Catches the mirror of `shellId` up under `actor`'s session: a device job restored after a
+   * daemon restart has no session, and `device.shell.read` needs one.
+   */
+  async syncShell(actor: DeviceActor, shellId: string): Promise<void> {
+    const shell = this.shells.get(shellId);
+    if (!shell) throw new DeviceToolError("not_found", `Unknown shell ${shellId}`);
+    await this.withSession(shell.deviceKey, actor, ["shell"], ({ link, session }) =>
+      this.readMissingOutput(shellId, link, session),
+    );
+  }
+
+  /** Reads output the daemon missed (reconnect or dropped frames) with the owning lease. */
+  private async catchUpShell(shellId: string): Promise<void> {
+    const shell = this.shells.get(shellId);
+    if (!shell) return;
+    const link = this.links.get(shell.deviceId);
+    const session = this.sessions
+      .sessionsOf(shell.deviceId)
+      .find((entry) => entry.state === "granted");
+    if (!link?.isOpen || !session) return;
+    await this.readMissingOutput(shellId, link, session);
+  }
+
+  private async readMissingOutput(
+    shellId: string,
+    link: DeviceLink,
+    session: DeviceSession,
+  ): Promise<void> {
+    const shell = this.shells.get(shellId);
+    if (!shell) return;
+    for (let guard = 0; guard < 64; guard++) {
+      const result = await link.request({
+        type: "device.shell.read.request",
+        sessionId: session.sessionId,
+        shellId,
+        offset: shell.totalBytes,
+        limit: DEVICE_FILE_CHUNK_BYTES,
+      });
+      const header = result.payload as {
+        offset: number;
+        totalBytes: number;
+        firstRetainedOffset: number;
+        running: boolean;
+        exitCode: number | null;
+      };
+      const bytes = result.bytes ?? new Uint8Array();
+      if (header.offset > shell.totalBytes) {
+        // Output older than the device's window is gone; continue from what it still has.
+        shell.firstOffset = header.offset;
+        shell.chunks = [];
+        shell.retainedBytes = 0;
+        shell.totalBytes = header.offset;
+      }
+      this.shells.append(shellId, header.offset, bytes);
+      if (!header.running && shell.running) this.shells.exited(shellId, header.exitCode, null);
+      if (bytes.length === 0 || shell.totalBytes >= header.totalBytes) return;
+    }
+  }
+
+  private catchUpShells(deviceId: string): void {
+    for (const shell of this.shells.list()) {
+      if (shell.deviceId !== deviceId || !shell.running) continue;
+      void this.catchUpShell(shell.shellId).catch(() => {});
+    }
+  }
+
+  // ── Files ─────────────────────────────────────────────────────────────
+
+  async fileList(actor: DeviceActor, key: string, remotePath: string) {
+    return this.withSession(
+      key,
+      actor,
+      ["files"],
+      async ({ link, session, target, capabilities }) => {
+        requireCapability({ capabilities }, "files");
+        const result = await link.request({
+          type: "device.file.list.request",
+          sessionId: session.sessionId,
+          ...(target.childId ? { target: target.childId } : {}),
+          path: remotePath,
+        });
+        this.auditAction(actor, key, "file_list", true, remotePath);
+        return {
+          entries:
+            (result.payload.entries as
+              | { name: string; type: string; size: number; mtimeMs: number }[]
+              | undefined) ?? [],
+          truncated: result.payload.truncated === true,
+        };
+      },
+    );
+  }
+
+  async fileMkdir(actor: DeviceActor, key: string, remotePath: string): Promise<void> {
+    await this.simple(
+      actor,
+      key,
+      ["files"],
+      "files",
+      { type: "device.file.mkdir.request", path: remotePath },
+      remotePath,
+    );
+  }
+
+  private transferSession(key: string, actor: DeviceActor) {
+    const target = parseTargetKey(key);
+    let current: DeviceSession | null = null;
+    return {
+      sessionId: async () => {
+        if (!current || current.state !== "granted")
+          current = await this.sessions.acquire(target, actor, ["files"]);
+        this.sessions.touch(current);
+        return current.sessionId;
+      },
+      invalidate: () => {
+        if (current) this.sessions.forget(current);
+        current = null;
+      },
+    };
+  }
+
+  async filePush(
+    actor: DeviceActor,
+    key: string,
+    localPath: string,
+    remotePath: string,
+    overwrite = true,
+  ): Promise<TransferView> {
+    const target = parseTargetKey(key);
+    requireCapability(this.record(target), "files");
+    const view = await this.transfers.push({
+      deviceId: target.deviceId,
+      deviceKey: key,
+      ...(target.childId ? { target: target.childId } : {}),
+      localPath,
+      remotePath,
+      overwrite,
+      session: this.transferSession(key, actor),
+    });
+    this.auditAction(actor, key, "file_push", view.state === "done", `${remotePath} ${view.size}B`);
+    return view;
+  }
+
+  async filePull(
+    actor: DeviceActor,
+    key: string,
+    remotePath: string,
+    localPath: string,
+  ): Promise<TransferView> {
+    const target = parseTargetKey(key);
+    requireCapability(this.record(target), "files");
+    const view = await this.transfers.pull({
+      deviceId: target.deviceId,
+      deviceKey: key,
+      ...(target.childId ? { target: target.childId } : {}),
+      remotePath,
+      localPath,
+      session: this.transferSession(key, actor),
+    });
+    this.auditAction(actor, key, "file_pull", view.state === "done", `${remotePath} ${view.size}B`);
+    return view;
+  }
+
+  // ── Live view (the person in the app) ─────────────────────────────────
+
+  async liveSubscribe(
+    key: string,
+    subscriberId: string,
+    onFrame: (frame: LiveFrame) => void,
+    maxFps: number,
+  ): Promise<string> {
+    const existing = [...this.live.values()].find((stream) => stream.key === key);
+    if (existing) {
+      existing.subscribers.set(subscriberId, onFrame);
+      return existing.streamId;
+    }
+    return this.withSession(
+      key,
+      { kind: "user" },
+      SCREEN_SCOPES,
+      async ({ link, session, target, capabilities }) => {
+        requireCapability({ capabilities }, "live");
+        const streamId = `lv_${randomBytes(9).toString("base64url")}`;
+        const stream: LiveStream = {
+          streamId,
+          key,
+          session,
+          maxFps: Math.min(Math.max(maxFps, 0.1), 4),
+          subscribers: new Map([[subscriberId, onFrame]]),
+        };
+        this.live.set(streamId, stream);
+        await link.request(liveStartRequest(stream, session, target));
+        this.auditAction({ kind: "user" }, key, "live_start", true);
+        return streamId;
+      },
+    );
+  }
+
+  async liveUnsubscribe(key: string, subscriberId: string): Promise<void> {
+    for (const stream of this.live.values()) {
+      if (stream.key !== key) continue;
+      stream.subscribers.delete(subscriberId);
+      if (stream.subscribers.size > 0) continue;
+      this.live.delete(stream.streamId);
+      const link = this.links.get(parseTargetKey(key).deviceId);
+      if (link?.isOpen && stream.session?.state === "granted")
+        await link
+          .request({
+            type: "device.live.stop.request",
+            sessionId: stream.session.sessionId,
+            streamId: stream.streamId,
+          })
+          .catch(() => {});
+      if (!this.sessions.isTakenOver(key))
+        this.sessions.release(parseTargetKey(key), { kind: "user" });
+    }
+  }
+
+  /**
+   * The person's first input upgrades their session (screen → screen,input): the old session ends
+   * `superseded` and the device ends its stream; the new session restarts the stream under the
+   * same id, so the live view keeps running. Other ends, refusals and Stop drop the streams.
+   */
+  private liveSessionChanged(event: SessionEvent): void {
+    if (event.kind === "granted") {
+      if (event.session.actor.kind === "user") this.resumeLive(event.session);
+      return;
+    }
+    for (const stream of this.live.values()) {
+      if (event.kind === "ended") {
+        if (stream.session !== event.session) continue;
+        if (event.reason === "superseded" && event.session.actor.kind === "user")
+          stream.session = null;
+        else this.live.delete(stream.streamId);
+      } else if (event.kind === "refused") {
+        if (event.actor.kind === "user" && stream.key === event.target.key && !stream.session)
+          this.live.delete(stream.streamId);
+      } else if (stream.key === event.target.key) this.live.delete(stream.streamId);
+    }
+  }
+
+  /** Restarts the person's live streams of `session.target` that lost their session to an upgrade. */
+  private resumeLive(session: DeviceSession): void {
+    const link = this.links.get(session.target.deviceId);
+    for (const stream of this.live.values()) {
+      if (stream.key !== session.target.key || stream.session) continue;
+      stream.session = session;
+      if (!link?.isOpen) continue;
+      void link
+        .request(liveStartRequest(stream, session, session.target))
+        .catch((error: unknown) => {
+          if (this.live.get(stream.streamId) === stream) this.live.delete(stream.streamId);
+          this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_resume_failed");
+        });
+    }
+  }
+
+  takeControl(key: string): void {
+    this.sessions.takeControl(parseTargetKey(key));
+    this.auditAction({ kind: "user" }, key, "take_control", true);
+    this.emitDevice(parseTargetKey(key).deviceId);
+  }
+
+  giveBack(key: string): void {
+    this.sessions.giveBack(parseTargetKey(key));
+    this.auditAction({ kind: "user" }, key, "give_back", true);
+    this.emitDevice(parseTargetKey(key).deviceId);
+  }
+
+  activity(filter: { deviceKey?: string; agentId?: string; limit: number }): AuditEntry[] {
+    return this.audit.read({
+      deviceId: filter.deviceKey,
+      agentId: filter.agentId,
+      limit: filter.limit,
+    });
+  }
+
+  offers(): PairingView[] {
+    return this.pairing.list();
+  }
+}

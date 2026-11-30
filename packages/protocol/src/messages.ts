@@ -280,6 +280,11 @@ import {
   SignozPushSchemas,
 } from "./signoz/rpc-schemas.js";
 import {
+  RemoteDevicesRequestSchemas,
+  RemoteDevicesResponseSchemas,
+  RemoteDevicesPushSchemas,
+} from "./remote-devices/rpc-schemas.js";
+import {
   SentryRequestSchemas,
   SentryResponseSchemas,
   SentryPushSchemas,
@@ -4875,6 +4880,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...DatabaseRequestSchemas,
   ...ArgoCdRequestSchemas,
   ...SignozRequestSchemas,
+  ...RemoteDevicesRequestSchemas,
   ...SentryRequestSchemas,
   ...BotsRequestSchemas,
   ...JiraRequestSchemas,
@@ -5678,6 +5684,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Sentry settings and cockpit on it.
         // COMPAT(sentry): added in v0.12.5, remove gate after 2027-06-01.
         sentry: z.boolean().optional(),
+        // Remote devices built-in (spec 45 / ADR-0072); follows the plugin switch. The app gates
+        // the Devices section and remote_devices.* RPCs on it.
+        // COMPAT(remoteDevices): added in v0.12.6, remove gate after 2027-06-01.
+        remoteDevices: z.boolean().optional(),
         // Sideload (spec 26 / ADR-0032): the Sims "Sideload" tab and sideload.* / android.* RPCs.
         sideload: z.boolean().optional(),
         // Sideload "Browse host…" (26.9 / ADR-0032 §9): sideload.host.browse. The app shows the
@@ -9912,6 +9922,8 @@ const SessionOutboundCoreOptions = [
   ...ArgoCdPushSchemas,
   ...SignozResponseSchemas,
   ...SignozPushSchemas,
+  ...RemoteDevicesResponseSchemas,
+  ...RemoteDevicesPushSchemas,
   ...BotsResponseSchemas,
   ...BotsPushSchemas,
   ...JiraResponseSchemas,

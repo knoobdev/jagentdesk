@@ -40,6 +40,11 @@ import {
 import {
   MAX_RELAY_WEBSOCKET_MESSAGE_BYTES,
   MAX_RELAY_CLIENTS_PER_SERVER,
+  MAX_RELAY_DEVICES_PER_SERVER,
+  MAX_RELAY_DEVICE_FRAME_BYTES,
+  MAX_RELAY_DEVICE_CONNECTS_PER_IP_PER_MINUTE,
+  RELAY_CLOSE_TOO_MANY_DEVICES,
+  RELAY_DEVICE_CONNECTION_ID_PREFIX,
   MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE,
   MAX_RELAY_BUFFERED_FRAMES_PER_CONNECTION,
   MAX_RELAY_BUFFERED_BYTES_PER_CONNECTION,
@@ -157,6 +162,49 @@ function resolveRelayVersion(rawValue: string | null): "2" | null {
   return rawValue.trim() === CURRENT_RELAY_VERSION ? CURRENT_RELAY_VERSION : null;
 }
 
+function parseRelayRole(raw: string | null): ConnectionRole | null {
+  return raw === "server" || raw === "client" || raw === "device" ? raw : null;
+}
+
+/** App clients and device agents share the client side of the data path. */
+function isClientSide(role: unknown): boolean {
+  return role === "client" || role === "device";
+}
+
+/** Device sockets name their own `dev_` connection id; app clients never use that prefix. */
+function deviceConnectionIdError(role: ConnectionRole, connectionId: string): string | null {
+  const isDeviceId = connectionId.startsWith(RELAY_DEVICE_CONNECTION_ID_PREFIX);
+  if (role === "device") {
+    if (!isDeviceId || !/^dev_[A-Za-z0-9_-]{16,64}$/.test(connectionId))
+      return "Device sockets need connectionId dev_<16-64 base64url chars>";
+    return null;
+  }
+  // The daemon's data socket for a device carries the device's id; only app clients are refused.
+  if (role === "client" && isDeviceId)
+    return "connectionId prefix dev_ is reserved for role=device";
+  return null;
+}
+
+/** `/device-pair/<CODE>`: 8 characters of the setup-code alphabet (docs/remote-devices-protocol.md). */
+function devicePairCodePath(pathname: string): string | null {
+  const match = /^\/device-pair\/([0-9A-HJKMNP-TV-Z]{8})$/.exec(pathname);
+  return match ? match[1]! : null;
+}
+
+const MAX_DEVICE_PAIR_BODY_BYTES = 8 * 1024;
+const DEVICE_PAIR_STORAGE_KEY = "device-pair:offer";
+/** Offer lifetime cap (spec 45.1: 10 minutes) plus clock slack. */
+const DEVICE_PAIR_MAX_TTL_MS = 11 * 60_000;
+
+async function readDevicePairBody(request: Request): Promise<string | Response> {
+  if (Number(request.headers.get("content-length")) > MAX_DEVICE_PAIR_BODY_BYTES)
+    return new Response("Offer too large", { status: 413 });
+  const text = await request.text();
+  if (text.length > MAX_DEVICE_PAIR_BODY_BYTES)
+    return new Response("Offer too large", { status: 413 });
+  return text;
+}
+
 interface Env {
   RELAY: DurableObjectNamespace;
   /** R2 bucket `desk-relay-shares` (spec 37.13.2); absent, bot sharing answers 503. */
@@ -233,6 +281,8 @@ async function verifyEd25519Signature(
  * - role=server (no connectionId): daemon control socket (one per serverId)
  * - role=server&connectionId=...: daemon per-connection data socket (one per connectionId)
  * - role=client&connectionId=...: app/client socket (many per connectionId)
+ * - role=device&connectionId=dev_...: device agent socket (spec 45); routed like a client, counted
+ *   separately (MAX_RELAY_DEVICES_PER_SERVER) and capped at MAX_RELAY_DEVICE_FRAME_BYTES per frame
  *
  * Every server socket must pass the ownership challenge (see ownership.ts)
  * before any of its frames are forwarded and before buffered client frames
@@ -309,6 +359,14 @@ export class RelayDurableObject {
   private countClientSockets(): number {
     try {
       return this.state.getWebSockets("client").length;
+    } catch {
+      return 0;
+    }
+  }
+
+  private countDeviceSockets(): number {
+    try {
+      return this.state.getWebSockets("device").length;
     } catch {
       return 0;
     }
@@ -453,13 +511,16 @@ export class RelayDurableObject {
 
   private listConnectedConnectionIds(): string[] {
     const out = new Set<string>();
-    for (const ws of this.state.getWebSockets("client")) {
+    for (const ws of [
+      ...this.state.getWebSockets("client"),
+      ...this.state.getWebSockets("device"),
+    ]) {
       try {
         const attachmentRaw = deserializeAttachment(ws);
         const attachment = isRecord(attachmentRaw) ? attachmentRaw : null;
         if (
-          attachment?.role === "client" &&
-          typeof attachment.connectionId === "string" &&
+          isClientSide(attachment?.role) &&
+          typeof attachment?.connectionId === "string" &&
           attachment.connectionId
         ) {
           out.add(attachment.connectionId);
@@ -648,6 +709,7 @@ export class RelayDurableObject {
     }
   }
 
+  // oxlint-disable-next-line complexity -- one branch per socket role and limit
   private fetchV2(
     request: Request,
     role: ConnectionRole,
@@ -674,6 +736,16 @@ export class RelayDurableObject {
     if (!reset)
       this.closeExistingServerSockets({ isServerControl, isServerData, resolvedConnectionId });
 
+    if (role === "device" && this.countDeviceSockets() >= MAX_RELAY_DEVICES_PER_SERVER) {
+      const [client, server] = this.createWebSocketPair();
+      this.state.acceptWebSocket(server, ["device-rejected"]);
+      this.closeSocket(server, RELAY_CLOSE_TOO_MANY_DEVICES, "Too many devices for this server");
+      console.log(
+        `[Relay DO] rejected device over ${MAX_RELAY_DEVICES_PER_SERVER} limit for session ${serverId}`,
+      );
+      return this.asSwitchingProtocolsResponse(client);
+    }
+
     if (role === "client" && this.countClientSockets() >= MAX_RELAY_CLIENTS_PER_SERVER) {
       const [client, server] = this.createWebSocketPair();
       this.state.acceptWebSocket(server, ["client"]);
@@ -698,6 +770,9 @@ export class RelayDurableObject {
     const tags: string[] = [];
     if (role === "client") {
       tags.push("client", `client:${resolvedConnectionId}`);
+    } else if (role === "device") {
+      // Same data path as an app client (`client:<id>`), its own count tag.
+      tags.push("device", `client:${resolvedConnectionId}`);
     } else if (reset) {
       tags.push("server-reset");
     } else if (isServerControl) {
@@ -725,12 +800,12 @@ export class RelayDurableObject {
       roleSuffix = "(control)";
     } else if (isServerData) {
       roleSuffix = `(data:${resolvedConnectionId})`;
-    } else if (role === "client") {
+    } else if (isClientSide(role)) {
       roleSuffix = `(${resolvedConnectionId})`;
     }
     console.log(`[Relay DO] v2:${role}${roleSuffix} connected to session ${serverId}`);
 
-    if (role === "client") {
+    if (isClientSide(role)) {
       this.notifyControls({ type: "connected", connectionId: resolvedConnectionId });
       this.nudgeOrResetControlForConnection(resolvedConnectionId);
     }
@@ -745,6 +820,48 @@ export class RelayDurableObject {
     return this.asSwitchingProtocolsResponse(client);
   }
 
+  /**
+   * One DO per setup code (`device-pair:<CODE>`). Holds a public pairing link until it expires;
+   * the first writer keeps the code. Never logs the code or the link.
+   */
+  private async fetchDevicePairCode(request: Request, _code: string): Promise<Response> {
+    const now = Date.now();
+    const stored = await this.state.storage.get<{ link: string; expiresAt: number }>(
+      DEVICE_PAIR_STORAGE_KEY,
+    );
+    const live = stored && stored.expiresAt > now ? stored : null;
+    if (stored && !live) await this.state.storage.delete(DEVICE_PAIR_STORAGE_KEY);
+    if (request.method === "GET") {
+      if (!live) return new Response("Unknown code", { status: 404 });
+      return new Response(JSON.stringify({ link: live.link }), {
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+      });
+    }
+    if (request.method !== "PUT") return new Response("Method not allowed", { status: 405 });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await request.text());
+    } catch {
+      return new Response("Invalid offer", { status: 400 });
+    }
+    if (
+      !isRecord(parsed) ||
+      typeof parsed.link !== "string" ||
+      !parsed.link.startsWith("jagentdesk://device-pair#") ||
+      parsed.link.length > 4096 ||
+      typeof parsed.expiresAt !== "number" ||
+      parsed.expiresAt <= now ||
+      parsed.expiresAt > now + DEVICE_PAIR_MAX_TTL_MS
+    )
+      return new Response("Invalid offer", { status: 400 });
+    if (live && live.link !== parsed.link) return new Response("Code taken", { status: 409 });
+    await this.state.storage.put(DEVICE_PAIR_STORAGE_KEY, {
+      link: parsed.link,
+      expiresAt: parsed.expiresAt,
+    });
+    return new Response(null, { status: 204 });
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const hook = hookPath(url.pathname);
@@ -757,8 +874,9 @@ export class RelayDurableObject {
       return this.shares.fetch(request, shareId, serverId, body);
     }
     if (url.pathname.startsWith("/hooks/")) return new Response("Unknown hook", { status: 404 });
-    const roleRaw = url.searchParams.get("role");
-    const role = roleRaw === "server" || roleRaw === "client" ? roleRaw : null;
+    const pairCode = devicePairCodePath(url.pathname);
+    if (pairCode) return this.fetchDevicePairCode(request, pairCode);
+    const role = parseRelayRole(url.searchParams.get("role"));
     const serverId = url.searchParams.get("serverId");
     const connectionIdRaw = url.searchParams.get("connectionId");
     const connectionId = typeof connectionIdRaw === "string" ? connectionIdRaw.trim() : "";
@@ -767,6 +885,8 @@ export class RelayDurableObject {
     if (!role) {
       return new Response("Missing or invalid role parameter", { status: 400 });
     }
+    const connectionIdError = deviceConnectionIdError(role, connectionId);
+    if (connectionIdError) return new Response(connectionIdError, { status: 400 });
 
     if (!serverId) {
       return new Response("Missing serverId parameter", { status: 400 });
@@ -821,6 +941,15 @@ export class RelayDurableObject {
     const role = getString(attachment, "role");
     const connectionId = getString(attachment, "connectionId");
 
+    if (
+      connectionId?.startsWith(RELAY_DEVICE_CONNECTION_ID_PREFIX) &&
+      byteLength > MAX_RELAY_DEVICE_FRAME_BYTES
+    ) {
+      console.log(`[Relay DO] device frame too large (${byteLength} bytes), closing socket`);
+      this.closeSocket(ws, RELAY_CLOSE_FRAME_TOO_LARGE, "Frame too large");
+      return;
+    }
+
     if (role === "server" && attachment.authState !== "ok") {
       await this.handleOwnershipMessage(ws, attachment, message);
       return;
@@ -833,7 +962,7 @@ export class RelayDurableObject {
       return;
     }
 
-    if (role === "client") {
+    if (isClientSide(role)) {
       const servers = this.state.getWebSockets(`server:${connectionId}`).filter((socket) => {
         const raw = deserializeAttachment(socket);
         return isRecord(raw) && this.isServerSocketAuthenticated(raw);
@@ -890,7 +1019,7 @@ export class RelayDurableObject {
       `[Relay DO] v${CURRENT_RELAY_VERSION}:${role ?? "unknown"}${connectionId ? `(${connectionId})` : ""} disconnected from session ${serverId ?? "unknown"} (${code}: ${reason})`,
     );
 
-    if (role === "client" && connectionId) {
+    if (isClientSide(role) && connectionId) {
       const remainingClientSockets = this.state
         .getWebSockets(`client:${connectionId}`)
         .some((socket) => socket !== ws);
@@ -940,22 +1069,39 @@ export class RelayDurableObject {
 const MAX_CONNECT_IP_BUCKETS = 4096;
 const connectTimestampsByIp = new Map<string, number[]>();
 
-function checkIpConnectRateLimit(request: Request): Response | null {
+/**
+ * Device sockets (role=device, and the daemon's data socket for a `dev_` connection) use their own,
+ * larger per-IP budget: one daemon serves hundreds of devices and re-opens a data socket for each
+ * after a relay restart; a fleet behind one NAT reconnects together.
+ */
+function isDeviceConnect(url: URL): boolean {
+  return (
+    url.searchParams.get("role") === "device" ||
+    (url.searchParams.get("connectionId") ?? "").startsWith(RELAY_DEVICE_CONNECTION_ID_PREFIX)
+  );
+}
+
+function checkIpConnectRateLimit(request: Request, url?: URL): Response | null {
   const ip = request.headers.get("CF-Connecting-IP");
   // No CF-Connecting-IP: wrangler dev / local harnesses. Best effort: skip.
   if (!ip) return null;
 
+  const device = url ? isDeviceConnect(url) : false;
+  const bucket = device ? `${ip}#device` : ip;
+  const limit = device
+    ? MAX_RELAY_DEVICE_CONNECTS_PER_IP_PER_MINUTE
+    : MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE;
   const now = Date.now();
   const windowStart = now - 60_000;
-  const timestamps = (connectTimestampsByIp.get(ip) ?? []).filter((t) => t > windowStart);
-  if (timestamps.length >= MAX_RELAY_CONNECTS_PER_IP_PER_MINUTE) {
-    connectTimestampsByIp.set(ip, timestamps);
-    return new Response("Too many relay connections from this IP (limit 60/min)", {
+  const timestamps = (connectTimestampsByIp.get(bucket) ?? []).filter((t) => t > windowStart);
+  if (timestamps.length >= limit) {
+    connectTimestampsByIp.set(bucket, timestamps);
+    return new Response(`Too many relay connections from this IP (limit ${limit}/min)`, {
       status: 429,
     });
   }
   timestamps.push(now);
-  connectTimestampsByIp.set(ip, timestamps);
+  connectTimestampsByIp.set(bucket, timestamps);
   if (connectTimestampsByIp.size > MAX_CONNECT_IP_BUCKETS) {
     for (const [key, list] of connectTimestampsByIp) {
       const fresh = list.filter((t) => t > windowStart);
@@ -1031,14 +1177,35 @@ export default {
     }
     if (url.pathname.startsWith("/hooks/")) return new Response("Unknown hook", { status: 404 });
     if (url.pathname.startsWith("/s/")) return routeShare(request, env, sharePath(url.pathname));
+    if (url.pathname.startsWith("/device-pair/")) {
+      const code = devicePairCodePath(url.pathname);
+      if (!code) return new Response("Unknown code", { status: 404 });
+      const rateLimited = checkIpConnectRateLimit(request);
+      if (rateLimited) return rateLimited;
+      if (request.method === "PUT") {
+        const body = await readDevicePairBody(request);
+        if (body instanceof Response) return body;
+        return env.RELAY.get(env.RELAY.idFromName(`device-pair:${code}`)).fetch(
+          new Request(request.url, { method: "PUT", body }),
+        );
+      }
+      if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+      return env.RELAY.get(env.RELAY.idFromName(`device-pair:${code}`)).fetch(
+        new Request(request.url, { method: "GET" }),
+      );
+    }
 
     // Every other path is a relay connection attempt; validate before
     // waking a Durable Object so abusive requests stay in the free tier.
-    const roleRaw = url.searchParams.get("role");
-    const role = roleRaw === "server" || roleRaw === "client" ? roleRaw : null;
+    const role = parseRelayRole(url.searchParams.get("role"));
     if (!role) {
       return new Response("Missing or invalid role parameter", { status: 400 });
     }
+    const connectionIdError = deviceConnectionIdError(
+      role,
+      url.searchParams.get("connectionId")?.trim() ?? "",
+    );
+    if (connectionIdError) return new Response(connectionIdError, { status: 400 });
 
     const serverId = url.searchParams.get("serverId");
     if (!serverId) {
@@ -1049,7 +1216,7 @@ export default {
       return new Response("Invalid v parameter (expected 2)", { status: 400 });
     }
 
-    const rateLimited = checkIpConnectRateLimit(request);
+    const rateLimited = checkIpConnectRateLimit(request, url);
     if (rateLimited) return rateLimited;
 
     const id = env.RELAY.idFromName(serverId);

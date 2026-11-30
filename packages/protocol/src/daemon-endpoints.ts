@@ -144,7 +144,8 @@ export function buildDaemonWebSocketUrl(endpoint: string, opts: WebSocketUrlOpti
   return new URL(`${protocol}://${hostPart}:${port}/ws`).toString();
 }
 
-export type RelayRole = "server" | "client";
+/** `device` = a device agent socket (spec 45, docs/remote-devices-protocol.md). */
+export type RelayRole = "server" | "client" | "device";
 export type RelayProtocolVersion = "1" | "2";
 
 export const CURRENT_RELAY_PROTOCOL_VERSION: RelayProtocolVersion = "2";

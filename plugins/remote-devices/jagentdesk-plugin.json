@@ -1,0 +1,13 @@
+{
+  "kind": "builtin",
+  "id": "remote-devices",
+  "name": "Remote devices",
+  "description": "Let agents control computers and phones through a device agent over the relay.",
+  "defaultEnabled": true,
+  "requires": [],
+  "builtinOrder": 36,
+  "builtinEntrypoints": {
+    "server": "server/index.ts",
+    "client": "client/index.tsx"
+  }
+}

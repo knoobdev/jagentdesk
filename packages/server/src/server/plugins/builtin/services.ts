@@ -15,6 +15,19 @@ import type { DatabaseRegistry } from "../../database/database-registry.js";
 import type { AgentManager } from "../../agent/agent-manager.js";
 import type { SshService } from "../../ssh/ssh-service.js";
 import type { CustomProviderService } from "../../custom-providers/types.js";
+import type { DeviceIngress } from "../../remote-devices/device-ingress.js";
+
+/** What the Remote devices built-in needs from core (spec 45): device sockets and offer facts. */
+export interface RemoteDevicesHost {
+  ingress: DeviceIngress;
+  /** Facts a pairing offer carries; `relay` is null while the relay is turned off. */
+  offerContext(): {
+    serverId: string;
+    daemonPublicKeyB64: string;
+    hostName: string;
+    relay: { endpoint: string; useTls: boolean } | null;
+  };
+}
 
 /** Daemon-wide registries shared with core consumers (SSH remote access, agent tools). */
 export interface BuiltinSharedRegistries {
@@ -46,6 +59,8 @@ export interface BuiltinPlatformServices {
   daemonId?: string;
   /** Pushes to every trusted session; each session's emit gate still applies its scopes. */
   broadcastToTrustedSessions?: (message: SessionOutboundMessage) => void;
+  /** Device agent sockets and pairing-offer facts (Remote devices, spec 45). */
+  remoteDevices?: RemoteDevicesHost;
 }
 
 const secretStores = new WeakMap<DaemonConfigStore, FileSecretStore>();

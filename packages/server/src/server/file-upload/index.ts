@@ -27,12 +27,32 @@ interface PendingUpload {
   queue: Promise<void>;
 }
 
+/**
+ * Frames that arrived before their `file.upload.request`. `ws` emits every frame of one TCP read
+ * synchronously, and a binary frame reaches this store at once while the JSON request still waits
+ * on the session's async dispatch, so on a fast local socket (the desktop app) the file begin and
+ * first chunks beat the request. They wait here, bounded in time and bytes.
+ */
+interface EarlyFrames {
+  frames: {
+    frame: FileTransferFrame;
+    resolve: (result: Promise<FileUploadResponse | null> | null) => void;
+  }[];
+  bytes: number;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
+const EARLY_FRAME_WAIT_MS = 10_000;
+const EARLY_FRAME_MAX_BYTES = 64 * 1024 * 1024;
+
 export class FileUploadStore {
   private static readonly defaultStaleUploadTimeoutMs = 10 * 60 * 1000;
 
   private readonly jagentdeskHome: string;
   private readonly staleUploadTimeoutMs: number;
   private readonly pending = new Map<string, PendingUpload>();
+  private readonly early = new Map<string, EarlyFrames>();
+  private earlyBytes = 0;
 
   constructor(options: FileUploadStoreOptions) {
     this.jagentdeskHome = options.jagentdeskHome;
@@ -65,13 +85,21 @@ export class FileUploadStore {
       queue: Promise.resolve(),
     };
     this.pending.set(request.requestId, upload);
+    this.releaseEarlyFrames(request.requestId, upload);
   }
 
-  async receiveFrame(frame: FileTransferFrame): Promise<FileUploadResponse | null> {
+  receiveFrame(frame: FileTransferFrame): Promise<FileUploadResponse | null> {
     const upload = this.pending.get(frame.requestId);
     if (!upload) {
-      return null;
+      return this.holdEarlyFrame(frame);
     }
+    return this.enqueueFrame(upload, frame);
+  }
+
+  private enqueueFrame(
+    upload: PendingUpload,
+    frame: FileTransferFrame,
+  ): Promise<FileUploadResponse | null> {
     this.refreshStaleUploadTimeout(upload);
 
     const operation = upload.queue.then(() => this.applyFrame(upload, frame));
@@ -80,6 +108,44 @@ export class FileUploadStore {
       () => undefined,
     );
     return operation;
+  }
+
+  private holdEarlyFrame(frame: FileTransferFrame): Promise<FileUploadResponse | null> {
+    const bytes = frame.opcode === FileTransferOpcode.FileChunk ? frame.payload.byteLength : 0;
+    if (this.earlyBytes + bytes > EARLY_FRAME_MAX_BYTES) {
+      return Promise.resolve(null);
+    }
+    let entry = this.early.get(frame.requestId);
+    if (!entry) {
+      const requestId = frame.requestId;
+      const timeout = setTimeout(
+        () => this.releaseEarlyFrames(requestId, null),
+        EARLY_FRAME_WAIT_MS,
+      );
+      timeout.unref?.();
+      entry = { frames: [], bytes: 0, timeout };
+      this.early.set(requestId, entry);
+    }
+    entry.bytes += bytes;
+    this.earlyBytes += bytes;
+    const held = entry;
+    return new Promise((resolve) => {
+      held.frames.push({ frame, resolve });
+    });
+  }
+
+  /** Queues held frames behind the new upload in arrival order, or drops them (no request came). */
+  private releaseEarlyFrames(requestId: string, upload: PendingUpload | null): void {
+    const entry = this.early.get(requestId);
+    if (!entry) {
+      return;
+    }
+    this.early.delete(requestId);
+    clearTimeout(entry.timeout);
+    this.earlyBytes -= entry.bytes;
+    for (const { frame, resolve } of entry.frames) {
+      resolve(upload ? this.enqueueFrame(upload, frame) : null);
+    }
   }
 
   private async applyFrame(

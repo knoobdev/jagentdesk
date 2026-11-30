@@ -40,6 +40,7 @@ const ROUTE_PLUGINS: Readonly<Record<string, BuiltinPluginId>> = {
   worktrees: "worktrees",
   signoz: "signoz",
   sentry: "sentry",
+  "remote-devices": "remote-devices",
 };
 export function builtinPluginForRoute(pathname: string): BuiltinPluginId | null {
   const hostLeaf = /^\/h\/[^/]+\/([^/?]+)/.exec(pathname)?.[1];

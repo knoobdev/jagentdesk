@@ -249,12 +249,19 @@ export async function listenToLocalTransportEvents(
   return typeof unlisten === "function" ? unlisten : () => {};
 }
 
-export async function openLocalTransportSession(target: LocalTransportTarget): Promise<string> {
-  const raw = await invokeDesktopCommand<unknown>("open_local_daemon_transport", target);
-  if (typeof raw !== "string" || raw.trim().length === 0) {
-    throw new Error("Unexpected local transport session response.");
-  }
-  return raw;
+export interface OpenLocalTransportSessionInput {
+  sessionId: string;
+  target: LocalTransportTarget;
+}
+
+/** The renderer names the session; main opens it and reports readiness with an `open` event. */
+export async function openLocalTransportSession(
+  input: OpenLocalTransportSessionInput,
+): Promise<void> {
+  await invokeDesktopCommand("open_local_daemon_transport", {
+    sessionId: input.sessionId,
+    target: input.target,
+  });
 }
 
 export async function sendLocalTransportMessage(input: {
