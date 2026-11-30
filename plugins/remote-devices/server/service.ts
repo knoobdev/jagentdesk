@@ -24,6 +24,7 @@ import {
   type DeviceRect,
   type DeviceScope,
   type DeviceScreen,
+  type DeviceToDaemonMessage,
   type DeviceUiNode,
 } from "@jagentdesk/protocol/remote-devices/wire";
 import type { Logger } from "pino";
@@ -280,7 +281,8 @@ export function mergeLiveOptions(
   const fps = Math.max(0.1, ...list.map((option) => option.maxFps));
   const ceilings = list.flatMap((option) => (option.maxKbps ? [option.maxKbps] : []));
   const edges = list.flatMap((option) => (option.videoMaxEdge ? [option.videoMaxEdge] : []));
-  const display = [...list].reverse().find((option) => option.display)?.display;
+  let display: string | undefined;
+  for (const option of list) if (option.display) display = option.display;
   return {
     codec,
     maxFps: Math.min(fps, codec === "h264" ? DEVICE_VIDEO_MAX_FPS : DEVICE_LIVE_MAX_FPS),
@@ -668,6 +670,76 @@ export class RemoteDevicesService {
     this.emitDevice(record.deviceId);
   }
 
+  /** Live view packets: JPEG frames, H.264 access units and the pointer (ADR-0074 §2, ADR-0076). */
+  private dispatchLive(link: DeviceLink, header: DeviceBinaryHeader, payload: Uint8Array): void {
+    if (header.type === "device.live.frame" || header.type === "device.live.video")
+      // Both are acked: the device's window follows the daemon's acks (ADR-0074 §2, ADR-0076).
+      void link
+        .sendJson({ type: "device.live.ack", streamId: header.streamId, seq: header.seq })
+        .catch(() => {});
+    const stream =
+      "streamId" in header && typeof header.streamId === "string"
+        ? this.live.get(header.streamId)
+        : undefined;
+    if (!stream) return;
+    if (header.type === "device.live.frame") {
+      // A device whose encoder died keeps the same stream on JPEG.
+      stream.running.codec = "jpeg";
+      const { type: _type, mime: _mime, sourceX: _x, sourceY: _y, ...fields } = header;
+      const frame: LiveFrame = { deviceKey: stream.key, ...fields, jpeg: payload };
+      for (const viewer of stream.subscribers.values()) viewer.frame(frame);
+    } else if (header.type === "device.live.video") {
+      stream.running.codec = "h264";
+      if (header.codecString) stream.running.codecString = header.codecString;
+      const { type: _type, sourceX: _x, sourceY: _y, ...fields } = header;
+      const packet: LiveVideoPacket = { deviceKey: stream.key, ...fields, data: payload };
+      for (const viewer of stream.subscribers.values()) viewer.video(packet);
+    } else if (header.type === "device.live.cursor") this.dispatchCursor(stream, header, payload);
+  }
+
+  private dispatchCursor(
+    stream: LiveStream,
+    header: Extract<DeviceBinaryHeader, { type: "device.live.cursor" }>,
+    payload: Uint8Array,
+  ): void {
+    const { type: _type, ...fields } = header;
+    const cursor: LiveCursor = {
+      deviceKey: stream.key,
+      ...fields,
+      ...(payload.length > 0 ? { png: payload } : {}),
+    };
+    if (cursor.png && cursor.shapeId) {
+      stream.cursorShapes.set(cursor.shapeId, cursor);
+      // A handful of shapes per session (arrow, I-beam, hand, resize…); keep the newest.
+      if (stream.cursorShapes.size > 32)
+        stream.cursorShapes.delete(stream.cursorShapes.keys().next().value!);
+    }
+    stream.lastCursor = cursor;
+    for (const viewer of stream.subscribers.values()) viewer.cursor(cursor);
+  }
+
+  /** The device clipboard changed while a stream with `clipboard: true` runs. */
+  private deliverClipboard(
+    message: Extract<DeviceToDaemonMessage, { type: "device.clipboard.changed" }>,
+  ): void {
+    const stream = this.live.get(message.streamId);
+    if (!stream) return;
+    const change: LiveClipboard = {
+      deviceKey: stream.key,
+      ...(message.text !== undefined ? { text: message.text } : {}),
+      ...(message.imagePngBase64 !== undefined ? { imagePngBase64: message.imagePngBase64 } : {}),
+    };
+    for (const [subscriberId, viewer] of stream.subscribers)
+      if (stream.options.get(subscriberId)?.clipboard) viewer.clipboard(change);
+    this.auditAction(
+      { kind: "user" },
+      stream.key,
+      "clipboard_from_device",
+      true,
+      change.text !== undefined ? `${change.text.length} chars` : "image",
+    );
+  }
+
   private dispatch(deviceId: string, link: DeviceLink, inbound: DeviceInbound): void {
     if (inbound.kind === "binary") {
       const header = inbound.header;
@@ -676,96 +748,14 @@ export class RemoteDevicesService {
       else if (header.type === "device.shell.output") {
         if (!this.shells.append(header.shellId, header.offset, inbound.payload))
           this.catchUpShell(header.shellId);
-      } else if (header.type === "device.live.frame") {
-        void link
-          .sendJson({ type: "device.live.ack", streamId: header.streamId, seq: header.seq })
-          .catch(() => {});
-        const stream = this.live.get(header.streamId);
-        if (!stream) return;
-        const frame: LiveFrame = {
-          deviceKey: stream.key,
-          streamId: header.streamId,
-          seq: header.seq,
-          width: header.width,
-          height: header.height,
-          sourceWidth: header.sourceWidth,
-          sourceHeight: header.sourceHeight,
-          jpeg: inbound.payload,
-          ...(header.capturedAtMs !== undefined ? { capturedAtMs: header.capturedAtMs } : {}),
-          ...(header.stats ? { stats: header.stats } : {}),
-        };
-        for (const viewer of stream.subscribers.values()) viewer.frame(frame);
-      } else if (header.type === "device.live.video") {
-        // Acked like JPEG frames: the device's window follows the daemon's acks (ADR-0076).
-        void link
-          .sendJson({ type: "device.live.ack", streamId: header.streamId, seq: header.seq })
-          .catch(() => {});
-        const stream = this.live.get(header.streamId);
-        if (!stream) return;
-        stream.running.codec = "h264";
-        if (header.codecString) stream.running.codecString = header.codecString;
-        const packet: LiveVideoPacket = {
-          deviceKey: stream.key,
-          streamId: header.streamId,
-          seq: header.seq,
-          codec: header.codec,
-          keyframe: header.keyframe,
-          tsUs: header.tsUs,
-          width: header.width,
-          height: header.height,
-          sourceWidth: header.sourceWidth,
-          sourceHeight: header.sourceHeight,
-          data: inbound.payload,
-          ...(header.codecString ? { codecString: header.codecString } : {}),
-          ...(header.avcC ? { avcC: header.avcC } : {}),
-          ...(header.capturedAtMs !== undefined ? { capturedAtMs: header.capturedAtMs } : {}),
-          ...(header.stats ? { stats: header.stats } : {}),
-        };
-        for (const viewer of stream.subscribers.values()) viewer.video(packet);
-      } else if (header.type === "device.live.cursor") {
-        const stream = this.live.get(header.streamId);
-        if (!stream) return;
-        const { type: _type, streamId, ...fields } = header;
-        const cursor: LiveCursor = {
-          deviceKey: stream.key,
-          streamId,
-          ...fields,
-          ...(inbound.payload.length > 0 ? { png: inbound.payload } : {}),
-        };
-        if (cursor.png && cursor.shapeId) {
-          stream.cursorShapes.set(cursor.shapeId, cursor);
-          // A handful of shapes per session (arrow, I-beam, hand, resize…); keep the newest.
-          if (stream.cursorShapes.size > 32)
-            stream.cursorShapes.delete(stream.cursorShapes.keys().next().value!);
-        }
-        stream.lastCursor = cursor;
-        for (const viewer of stream.subscribers.values()) viewer.cursor(cursor);
-      }
+      } else this.dispatchLive(link, header, inbound.payload);
       return;
     }
     const message = inbound.message;
     switch (message.type) {
-      case "device.clipboard.changed": {
-        const stream = this.live.get(message.streamId);
-        if (!stream) return;
-        const change: LiveClipboard = {
-          deviceKey: stream.key,
-          ...(message.text !== undefined ? { text: message.text } : {}),
-          ...(message.imagePngBase64 !== undefined
-            ? { imagePngBase64: message.imagePngBase64 }
-            : {}),
-        };
-        for (const [subscriberId, viewer] of stream.subscribers)
-          if (stream.options.get(subscriberId)?.clipboard) viewer.clipboard(change);
-        this.auditAction(
-          { kind: "user" },
-          stream.key,
-          "clipboard_from_device",
-          true,
-          change.text !== undefined ? `${change.text.length} chars` : "image",
-        );
+      case "device.clipboard.changed":
+        this.deliverClipboard(message);
         return;
-      }
       case "device.update": {
         const { type: _type, ...patch } = message;
         this.registry.update(deviceId, patch);
@@ -1838,7 +1828,9 @@ export class RemoteDevicesService {
         const shape = existing.lastCursor.shapeId
           ? existing.cursorShapes.get(existing.lastCursor.shapeId)
           : undefined;
-        viewer.cursor(shape?.png ? { ...existing.lastCursor, png: shape.png } : existing.lastCursor);
+        viewer.cursor(
+          shape?.png ? { ...existing.lastCursor, png: shape.png } : existing.lastCursor,
+        );
       }
       return { ...existing.running };
     }
@@ -2097,9 +2089,9 @@ export class RemoteDevicesService {
       stream.session = session;
       if (!link?.isOpen) continue;
       void this.startLive(link, stream, session, session.target).catch((error: unknown) => {
-          if (this.live.get(stream.streamId) === stream) this.live.delete(stream.streamId);
-          this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_resume_failed");
-        });
+        if (this.live.get(stream.streamId) === stream) this.live.delete(stream.streamId);
+        this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_resume_failed");
+      });
     }
   }
 

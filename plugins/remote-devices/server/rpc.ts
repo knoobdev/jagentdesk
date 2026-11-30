@@ -174,7 +174,16 @@ export function createRemoteDevicesSession(params: {
             video: (packet) => video.offer(packet),
             cursor: (cursor) => cursors.offer(cursor),
             clipboard: (change) =>
-              push({ type: "remote_devices.clipboard.changed", payload: { key: change.deviceKey, ...(change.text !== undefined ? { text: change.text } : {}), ...(change.imagePngBase64 !== undefined ? { imagePngBase64: change.imagePngBase64 } : {}) } }),
+              push({
+                type: "remote_devices.clipboard.changed",
+                payload: {
+                  key: change.deviceKey,
+                  ...(change.text !== undefined ? { text: change.text } : {}),
+                  ...(change.imagePngBase64 !== undefined
+                    ? { imagePngBase64: change.imagePngBase64 }
+                    : {}),
+                },
+              }),
           },
           {
             maxFps: message.maxFps ?? 4,

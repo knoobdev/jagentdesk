@@ -16,6 +16,10 @@ interface Rect {
   height: number;
 }
 
+function capital(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 function inside(rect: Rect, x: number, y: number): boolean {
   return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
 }
@@ -37,6 +41,18 @@ export class SimScreen {
   focused = false;
   paid = 0;
   status = "Ready";
+  /** Device pointer (input coordinates); moves do not redraw the picture (ADR-0076 cursor). */
+  pointer = { x: 0, y: 0 };
+  /** Selected range of `text` (drag-select, double-click, Ctrl+A). */
+  selection: { start: number; end: number } | null = null;
+  /** The device clipboard (text only). */
+  clipboard = "";
+  /** Called when Ctrl/Cmd+C puts text on the clipboard. */
+  onClipboard: ((text: string) => void) | null = null;
+  /** Frames of the moving block (`tick`), for a screen that changes all the time. */
+  animationFrame = 0;
+  private held: { button: string; anchor: number | null } | null = null;
+  private scrolled = 0;
   private readonly frame: Uint8Array;
   private renderedVersion = 0;
   private readonly jpegCache = new Map<
@@ -84,15 +100,54 @@ export class SimScreen {
   }
 
   /** Applies one input action in device pixels. */
+  // oxlint-disable-next-line complexity -- one case per input kind
   apply(action: DeviceInputAction): void {
+    if ("x" in action) this.pointer = { x: action.x, y: action.y };
     switch (action.kind) {
+      case "move":
+        if (!this.held || this.held.anchor === null) return;
+        this.extendSelection(this.held.anchor, action.x, action.y);
+        break;
+      case "button_down":
+        this.held = {
+          button: action.button,
+          anchor: action.button === "left" ? this.indexAt(action.x, action.y) : null,
+        };
+        if (action.button === "left") {
+          this.press(action.x, action.y);
+          this.selection = null;
+        }
+        break;
+      case "button_up":
+        if (this.held?.anchor != null) this.extendSelection(this.held.anchor, action.x, action.y);
+        this.held = null;
+        if (action.button !== "left") this.status = `${capital(action.button)} click`;
+        break;
       case "click":
+        if (action.button !== "left") {
+          this.status = `${capital(action.button)} click at ${Math.round(action.x)},${Math.round(action.y)}`;
+          break;
+        }
+        this.press(action.x, action.y);
+        if (action.count >= 2) this.selectWordAt(action.x, action.y);
+        else this.selection = null;
+        break;
+      case "drag": {
+        const anchor = this.indexAt(action.from.x, action.from.y);
+        this.press(action.from.x, action.from.y);
+        if (anchor !== null) this.extendSelection(anchor, action.to.x, action.to.y);
+        break;
+      }
+      case "scroll":
+        this.scrolled += action.dy;
+        this.status = `Scrolled ${Math.round(this.scrolled * 10) / 10}`;
+        break;
       case "tap":
       case "long_press":
         this.press(action.x, action.y);
         break;
       case "type":
-        if (this.focused) this.text += action.text;
+        if (this.focused) this.insert(action.text);
         break;
       case "key":
         for (const chord of action.keys) this.key(chord.toLowerCase());
@@ -101,6 +156,71 @@ export class SimScreen {
         break;
     }
     this.version++;
+  }
+
+  /** Puts text on the clipboard as the host's clipboard sync does (no `onClipboard` echo). */
+  setClipboard(text: string): void {
+    this.clipboard = text;
+  }
+
+  /** One step of the moving block. */
+  tick(): void {
+    this.animationFrame++;
+    this.version++;
+  }
+
+  private insert(text: string): void {
+    if (this.selection && this.selection.end > this.selection.start) {
+      this.text =
+        this.text.slice(0, this.selection.start) + text + this.text.slice(this.selection.end);
+      this.selection = null;
+    } else this.text += text;
+  }
+
+  private lineLayout(): { lines: string[]; first: number; starts: number[] } {
+    const lines = this.text.split("\n");
+    const visible = Math.floor(this.textArea.height / lineHeight(2)) - 1;
+    const first = Math.max(0, lines.length - visible);
+    const starts: number[] = [];
+    let offset = 0;
+    for (const line of lines) {
+      starts.push(offset);
+      offset += line.length + 1;
+    }
+    return { lines, first, starts };
+  }
+
+  /** Character index of `text` under a point of the editor, or null outside it. */
+  indexAt(x: number, y: number): number | null {
+    if (!inside(this.textArea, x, y)) return null;
+    const { lines, first, starts } = this.lineLayout();
+    const row = Math.floor((y - this.textArea.y - 10) / lineHeight(2));
+    const line = Math.min(lines.length - 1, Math.max(0, first + row));
+    const col = Math.max(0, Math.round((x - this.textArea.x - 10) / charWidth(2)));
+    return starts[line]! + Math.min(col, lines[line]!.length);
+  }
+
+  private extendSelection(anchor: number, x: number, y: number): void {
+    const clamped = {
+      x: Math.min(Math.max(x, this.textArea.x), this.textArea.x + this.textArea.width - 1),
+      y: Math.min(Math.max(y, this.textArea.y), this.textArea.y + this.textArea.height - 1),
+    };
+    const head = this.indexAt(clamped.x, clamped.y) ?? anchor;
+    this.selection = { start: Math.min(anchor, head), end: Math.max(anchor, head) };
+  }
+
+  private selectWordAt(x: number, y: number): void {
+    const index = this.indexAt(x, y);
+    if (index === null) return;
+    let start = index;
+    let end = index;
+    while (start > 0 && /\S/.test(this.text[start - 1]!)) start--;
+    while (end < this.text.length && /\S/.test(this.text[end]!)) end++;
+    this.selection = { start, end };
+  }
+
+  get selectedText(): string {
+    return this.selection ? this.text.slice(this.selection.start, this.selection.end) : "";
   }
 
   open(what: { app?: string; url?: string }): void {
@@ -123,12 +243,29 @@ export class SimScreen {
     } else this.focused = inside(this.textArea, x, y);
   }
 
+  // oxlint-disable-next-line complexity -- one branch per shortcut
   private key(chord: string): void {
     if (chord === "ctrl+s" || chord === "cmd+s") {
       this.save();
       return;
     }
+    if (chord === "ctrl+c" || chord === "cmd+c") {
+      const copied = this.selectedText;
+      if (!copied) return;
+      this.clipboard = copied;
+      this.status = `Copied ${copied.length} chars`;
+      this.onClipboard?.(copied);
+      return;
+    }
     if (!this.focused) return;
+    if (chord === "ctrl+v" || chord === "cmd+v") {
+      this.insert(this.clipboard);
+      return;
+    }
+    if (chord === "ctrl+a" || chord === "cmd+a") {
+      this.selection = { start: 0, end: this.text.length };
+      return;
+    }
     if (chord === "enter") this.text += "\n";
     else if (chord === "backspace") this.text = this.text.slice(0, -1);
     else if (chord === "tab") this.text += "  ";
@@ -234,6 +371,26 @@ export class SimScreen {
     return { jpeg, width, height, region };
   }
 
+  /**
+   * The whole screen as 8-bit gray pixels scaled so its longest edge ≤ maxEdge, both sides even
+   * (H.264 4:2:0 needs even sizes). The video encoder's input.
+   */
+  grayFrame(maxEdge: number): { pixels: Uint8Array; width: number; height: number } {
+    this.render();
+    const scale = Math.min(1, maxEdge / Math.max(this.width, this.height));
+    const width = Math.max(2, Math.floor((this.width * scale) / 2) * 2);
+    const height = Math.max(2, Math.floor((this.height * scale) / 2) * 2);
+    const pixels = new Uint8Array(width * height);
+    const sx = this.width / width;
+    const sy = this.height / height;
+    for (let y = 0; y < height; y++) {
+      const row = Math.min(this.height - 1, Math.floor(y * sy)) * this.width;
+      for (let x = 0; x < width; x++)
+        pixels[y * width + x] = this.frame[row + Math.min(this.width - 1, Math.floor(x * sx))]!;
+    }
+    return { pixels, width, height };
+  }
+
   private clampRegion(region?: Rect): Rect {
     if (!region) return { x: 0, y: 0, width: this.width, height: this.height };
     const x = Math.max(0, Math.min(this.width - 1, Math.round(region.x)));
@@ -283,6 +440,15 @@ export class SimScreen {
     this.renderedVersion = this.version;
     this.frame.fill(170);
     this.fill({ x: 0, y: this.height - 40, width: this.width, height: 40 }, 50);
+    if (this.animationFrame > 0) {
+      // A block sweeping the desktop strip under the window, and a frame counter: every frame differs.
+      const strip = { y: this.window.y + this.window.height + 16, height: 48 };
+      const travel = Math.max(1, this.width - 96);
+      const step = (this.animationFrame * 12) % (2 * travel);
+      const x = step < travel ? step : 2 * travel - step;
+      this.fill({ x: Math.round(x), y: strip.y, width: 96, height: strip.height }, 20);
+      this.drawText(`FRAME ${this.animationFrame}`, 16, strip.y + strip.height + 8, 30, 2, 400);
+    }
     this.drawText(
       `SIM DESKTOP ${this.options.name}`,
       16,
@@ -320,8 +486,26 @@ export class SimScreen {
       this.saveButton.width,
     );
     this.fill(this.textArea, this.focused ? 255 : 245);
-    const lines = this.text.split("\n");
+    const layout = this.lineLayout();
+    const lines = layout.lines;
     const visible = Math.floor(this.textArea.height / lineHeight(2)) - 1;
+    if (this.selection && this.selection.end > this.selection.start) {
+      for (let row = 0; row < Math.min(visible, lines.length - layout.first); row++) {
+        const line = layout.first + row;
+        const from = Math.max(this.selection.start - layout.starts[line]!, 0);
+        const to = Math.min(this.selection.end - layout.starts[line]!, lines[line]!.length);
+        if (to <= from) continue;
+        this.fill(
+          {
+            x: this.textArea.x + 10 + from * charWidth(2),
+            y: this.textArea.y + 8 + row * lineHeight(2),
+            width: (to - from) * charWidth(2),
+            height: lineHeight(2),
+          },
+          190,
+        );
+      }
+    }
     lines.slice(-visible).forEach((line, index) => {
       this.drawText(
         line,

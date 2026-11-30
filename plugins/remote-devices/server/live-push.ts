@@ -5,7 +5,6 @@
 // session's transport holds more than the high-water mark, the newest frame per device waits
 // and replaces the one waiting before it.
 
-
 /** Bytes queued on the app transport above which live frames wait (about 2–4 frames). */
 export const LIVE_PUSH_HIGH_WATER_BYTES = 512 * 1024;
 const RETRY_MS = 25;
