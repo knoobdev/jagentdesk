@@ -135,7 +135,10 @@ async function isolatedHome(): Promise<string> {
       usage: { enabled: false },
       agents: {
         providers: Object.fromEntries(
-          ["claude", "copilot", "opencode", "pi", "omp"].map((id) => [id, { enabled: false }]),
+          ["claude", "codex", "copilot", "opencode", "pi", "omp"].map((id) => [
+            id,
+            { enabled: false },
+          ]),
         ),
       },
     }),
