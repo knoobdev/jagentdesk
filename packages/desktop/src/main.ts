@@ -112,7 +112,16 @@ import { clampWindowStateToWorkAreas, createWindowStateStore } from "./settings/
 import {
   isDesktopManagedDaemonRunningSync,
   stopDesktopDaemonViaCli,
+  stopManagedDaemonWithoutCli,
 } from "./daemon/daemon-manager.js";
+import { describeLaunch, readParentCommand } from "./diagnostics/launch-cause.js";
+import {
+  startDesktopHandoffServer,
+  type DesktopHandoffOutcome,
+  type DesktopHandoffServer,
+} from "./features/desktop-handoff-server.js";
+import { startBundleWatch } from "./system/bundle-watch.js";
+import type { DesktopHandoffRequest } from "@jagentdesk/server";
 import {
   createQuitLifecycle,
   stopDesktopManagedDaemonOnQuitIfNeeded,
@@ -521,6 +530,19 @@ let pendingOpenProjectPath = parseOpenProjectPathFromArgv({
   isDefaultApp: process.defaultApp,
 });
 let pendingAgentNavigation = parseAgentDeepLinkFromArgv(process.argv);
+
+// ADR-0075 §5: who opened the app. Logged on every start, debug or not.
+log.info(
+  "[launch]",
+  describeLaunch({
+    argv: process.argv,
+    cwd: process.cwd(),
+    ppid: process.ppid,
+    openProjectPath: pendingOpenProjectPath,
+    agentLink: process.argv.find((arg) => arg.startsWith("jagentdesk:")) ?? null,
+    parentCommand: readParentCommand(process.ppid),
+  }),
+);
 
 // Each window pulls its own pending open-project path on mount, keyed by
 // webContents id, so deep-linked windows (second-instance launches, the
@@ -1422,6 +1444,7 @@ function receiveAgentDeepLink(input: string): void {
 
 app.on("open-url", (event, url) => {
   event.preventDefault();
+  log.info("[launch] open-url", { url });
   receiveAgentDeepLink(url);
 });
 
@@ -1561,6 +1584,10 @@ async function bootstrap(): Promise<void> {
 
   applyAppIcon();
   setupApplicationMenu({
+    onQuitAndStopDaemon: () => {
+      quitLifecycle.setQuitMode("quit-and-stop");
+      app.quit();
+    },
     onNewWindow: () => {
       void createWindow().catch((error) => {
         log.error("[window] failed to create window from menu", error);
@@ -1611,6 +1638,9 @@ async function bootstrap(): Promise<void> {
     focusExistingWindowOnAgent(target);
   }
 
+  startDesktopHandoff();
+  startOwnBundleWatch();
+
   app.on("activate", async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       await createWindow({ restoreWindowState: true });
@@ -1634,6 +1664,62 @@ void runDesktopStartup({
   process.exit(1);
 });
 
+// ADR-0075 §2: `jagentdesk open` reaches this running app here instead of launching a copy.
+let desktopHandoff: DesktopHandoffServer | null = null;
+
+async function handleDesktopHandoff(
+  request: DesktopHandoffRequest,
+): Promise<DesktopHandoffOutcome> {
+  log.info("[launch] hand-off", request);
+  if (request.kind === "agent") {
+    const target = parseAgentDeepLinkFromArgv([request.link]);
+    if (!target) return { ok: false, message: `Not a JAgentDesk agent link: ${request.link}` };
+    focusExistingWindowOnAgent(target);
+    return { ok: true };
+  }
+  const projectPath = parseOpenProjectPathFromArgv({
+    argv: ["JAgentDesk", request.path],
+    isDefaultApp: false,
+  });
+  if (!projectPath) return { ok: false, message: `Not a folder: ${request.path}` };
+  await createWindow({ pendingOpenProjectPath: projectPath });
+  return { ok: true };
+}
+
+function startDesktopHandoff(): void {
+  const home = process.env.JAGENTDESK_HOME;
+  if (!home) return;
+  void startDesktopHandoffServer({ home, onRequest: handleDesktopHandoff })
+    .then((server) => {
+      desktopHandoff = server;
+      log.info("[launch] hand-off listening", { url: server.url });
+      return undefined;
+    })
+    .catch((error: unknown) => {
+      log.warn("[launch] hand-off server failed to start", error);
+    });
+}
+
+// ADR-0075 §4: a packaged app whose own bundle is removed or replaced stops its daemon and quits.
+// JAGENTDESK_DEV_BUNDLE_WATCH_EXE points an unpackaged run at a stand-in executable for testing.
+function startOwnBundleWatch(): void {
+  const exePath = app.isPackaged
+    ? process.execPath
+    : (process.env.JAGENTDESK_DEV_BUNDLE_WATCH_EXE ?? null);
+  if (!exePath) return;
+  startBundleWatch({
+    exePath,
+    onChange: (reason) => {
+      log.warn("[bundle-watch] app bundle changed while running; stopping daemon and quitting", {
+        exePath,
+        reason,
+      });
+      quitLifecycle.setQuitMode("bundle-replaced");
+      app.quit();
+    },
+  });
+}
+
 function showDaemonShutdownDialog(): void {
   for (const win of BrowserWindow.getAllWindows()) {
     win.webContents.send("jagentdesk:event:quitting", {});
@@ -1643,18 +1729,27 @@ function showDaemonShutdownDialog(): void {
 const quitLifecycle = createQuitLifecycle({
   app,
   closeTransportSessions: () => {
+    desktopHandoff?.close();
+    desktopHandoff = null;
     closeAllTransportSessions();
     void browserProxy.dispose().catch((error: unknown) => {
       log.warn("[browser-proxy] failed to dispose browser proxies on quit", error);
     });
   },
-  stopDesktopManagedDaemonIfNeeded: () =>
-    stopDesktopManagedDaemonOnQuitIfNeeded({
-      settingsStore: getDesktopSettingsStore(),
-      isDesktopManagedDaemonRunning: isDesktopManagedDaemonRunningSync,
-      stopDaemon: () => stopDesktopDaemonViaCli("quit"),
-      showShutdownFeedback: showDaemonShutdownDialog,
-    }),
+  stopDesktopManagedDaemonIfNeeded: (mode) =>
+    stopDesktopManagedDaemonOnQuitIfNeeded(
+      {
+        settingsStore: getDesktopSettingsStore(),
+        isDesktopManagedDaemonRunning: isDesktopManagedDaemonRunningSync,
+        // The bundled CLI may be the replacement build; signal the daemon directly.
+        stopDaemon: () =>
+          mode === "bundle-replaced"
+            ? stopManagedDaemonWithoutCli("bundle_replaced")
+            : stopDesktopDaemonViaCli(mode === "quit-and-stop" ? "quit_and_stop" : "quit"),
+        showShutdownFeedback: showDaemonShutdownDialog,
+      },
+      mode,
+    ),
   onStopError: (error) => {
     log.error("[desktop daemon] failed to stop managed daemon on quit", error);
   },

@@ -70,6 +70,8 @@ const DESKTOP_DAEMON_STOP_REASON_VALUES = [
   "quit",
   "version_mismatch",
   "restart",
+  "quit_and_stop",
+  "bundle_replaced",
 ] as const;
 export type DesktopDaemonStopReason = (typeof DESKTOP_DAEMON_STOP_REASON_VALUES)[number];
 
@@ -489,6 +491,17 @@ async function runDesktopDaemonStopViaCli({
   });
 
   return { cliResult, statusAfter };
+}
+
+/**
+ * ADR-0075 §4: stops the app-owned daemon by signalling its owner PID only. Used when the app's
+ * bundle was replaced while it ran: the bundled CLI at that path is now the new build, and running
+ * it is what made macOS ask for permissions.
+ */
+export async function stopManagedDaemonWithoutCli(reason: DesktopDaemonStopReason): Promise<void> {
+  logDesktopDaemonLifecycle("desktop daemon stop requested", { reason });
+  const result = await stopManagedDaemonByOwnerPid(reason);
+  logDesktopDaemonLifecycle("desktop daemon stop completed", { reason, result });
 }
 
 export async function stopDesktopDaemonViaCli(

@@ -11,11 +11,14 @@ import {
   gestureToAction,
   groupDevices,
   keyEventToAction,
+  liveKeyDown,
   mergeActivity,
   normalizeReleaseVersion,
   parentDevicePath,
+  textEditToActions,
   pathCrumbs,
   joinDevicePath,
+  showsOpenH264Hint,
   stageToDevice,
   visibleTransfers,
   wheelToNotches,
@@ -257,6 +260,61 @@ describe("keyboard", () => {
     expect(key("Dead")).toBeNull();
   });
 
+  it("sends named keys and chords from the focused live view, passes text and paste", () => {
+    const down = (
+      k: string,
+      mods: Partial<Record<"ctrl" | "alt" | "shift" | "meta", boolean>> = {},
+    ) =>
+      liveKeyDown({
+        key: k,
+        ctrlKey: mods.ctrl ?? false,
+        altKey: mods.alt ?? false,
+        shiftKey: mods.shift ?? false,
+        metaKey: mods.meta ?? false,
+      });
+    expect(down("a")).toEqual({ kind: "pass" });
+    expect(down("ế")).toEqual({ kind: "pass" });
+    expect(down("v", { meta: true })).toEqual({ kind: "pass" });
+    expect(down("V", { ctrl: true, shift: true })).toEqual({ kind: "pass" });
+    expect(down("Process")).toEqual({ kind: "pass" });
+    expect(down("Escape")).toEqual({ kind: "send", action: { kind: "key", keys: ["escape"] } });
+    expect(down("Backspace")).toEqual({
+      kind: "send",
+      action: { kind: "key", keys: ["backspace"] },
+    });
+    expect(down("ArrowLeft")).toEqual({ kind: "send", action: { kind: "key", keys: ["left"] } });
+    expect(down("c", { meta: true })).toEqual({
+      kind: "send",
+      action: { kind: "key", keys: ["cmd+c"] },
+    });
+    expect(
+      liveKeyDown({
+        key: "a",
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        metaKey: false,
+        isComposing: true,
+      }),
+    ).toEqual({ kind: "pass" });
+  });
+
+  it("turns hidden-input edits into typing, including Vietnamese IME rewrites", () => {
+    expect(textEditToActions(" ", " Xin chào")).toEqual([{ kind: "type", text: "Xin chào" }]);
+    // Telex: "a" then "a" → "â" rewrites the last letter.
+    expect(textEditToActions(" Vi", " Vie")).toEqual([{ kind: "type", text: "e" }]);
+    expect(textEditToActions(" Vie", " Viê")).toEqual([
+      { kind: "key", keys: ["backspace"] },
+      { kind: "type", text: "ê" },
+    ]);
+    expect(textEditToActions(" ab", " ")).toEqual([
+      { kind: "key", keys: ["backspace"] },
+      { kind: "key", keys: ["backspace"] },
+    ]);
+    expect(textEditToActions(" ", "")).toEqual([{ kind: "key", keys: ["backspace"] }]);
+    expect(textEditToActions(" x", " x")).toEqual([]);
+  });
+
   it("converts wheel pixels to notches", () => {
     expect(wheelToNotches(0, 120)).toEqual({ dx: 0, dy: 1 });
     expect(wheelToNotches(-250, 0)).toEqual({ dx: -3, dy: 0 });
@@ -334,5 +392,58 @@ describe("activity", () => {
         (entry) => entry.ts_ms,
       ),
     ).toEqual([3, 2, 1]);
+  });
+});
+
+describe("gestureToAction from a finger on a computer (ADR-0076 §2)", () => {
+  it("a held press is a right click, a quick one a left click", () => {
+    const base = {
+      from: { x: 50, y: 50 },
+      to: { x: 51, y: 50 },
+      stage: { width: 100, height: 100 },
+      source: { width: 1000, height: 1000 },
+      touch: false,
+      fromTouch: true,
+    };
+    expect(gestureToAction({ ...base, durationMs: 700 })).toEqual({
+      kind: "click",
+      x: 500,
+      y: 500,
+      button: "right",
+      count: 1,
+    });
+    expect(gestureToAction({ ...base, durationMs: 100 })).toMatchObject({ button: "left" });
+  });
+});
+
+describe("showsOpenH264Hint", () => {
+  const linuxWith = (features: RemoteDeviceView["features"]) => ({
+    platform: "linux" as const,
+    features,
+  });
+  const openh264 = {
+    codec: "h264",
+    api: "openh264",
+    hardware: false,
+  } as NonNullable<NonNullable<RemoteDeviceView["features"]>["videoEncoders"]>[number];
+
+  it("shows on a Linux device streaming JPEG because it has no encoder", () => {
+    expect(showsOpenH264Hint(linuxWith({ videoEncoders: [] }), "jpeg")).toBe(true);
+    expect(showsOpenH264Hint(linuxWith({ cursor: true }), "jpeg")).toBe(true);
+  });
+
+  it("stays hidden when the device has an encoder, streams H.264 or has not started", () => {
+    expect(showsOpenH264Hint(linuxWith({ videoEncoders: [openh264] }), "jpeg")).toBe(false);
+    expect(showsOpenH264Hint(linuxWith({ videoEncoders: [openh264] }), "h264")).toBe(false);
+    expect(showsOpenH264Hint(linuxWith({ videoEncoders: [] }), null)).toBe(false);
+  });
+
+  it("is only for Linux agents that report features", () => {
+    expect(
+      showsOpenH264Hint({ platform: "windows", features: { videoEncoders: [] } }, "jpeg"),
+    ).toBe(false);
+    expect(showsOpenH264Hint({ platform: "macos", features: {} }, "jpeg")).toBe(false);
+    expect(showsOpenH264Hint({ platform: "android", features: {} }, "jpeg")).toBe(false);
+    expect(showsOpenH264Hint(linuxWith(undefined), "jpeg")).toBe(false);
   });
 });

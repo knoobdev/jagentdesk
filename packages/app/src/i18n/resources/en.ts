@@ -2932,6 +2932,11 @@ export const en = {
           hint: "Free up memory after an hour of inactivity.",
           info: "Stops the agent's process while keeping its conversation. Send a message to resume.\n\nActive work, pending notifications, and provider safety checks prevent cleanup.",
         },
+        stopDetachedOnStop: {
+          title: "Stop an agent's detached processes when it stops",
+          hint: "Ask to stop them when you stop or archive the agent.",
+          info: "Processes an agent started with nohup or disown keep running after the agent stops. When this is on, stopping or archiving an agent asks whether to stop them too, with Stop them as the default. When it is off, they keep running until you stop them from the detached pill.",
+        },
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",

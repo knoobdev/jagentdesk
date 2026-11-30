@@ -40,7 +40,8 @@ Labels come from the background item's description, then the prompt file's name,
 ## Where it shows
 
 - The pill (`app/src/progress/track.tsx`) sits in the agent chat's tracker rail (`panels/agent-tracks.tsx`). Wide screens open the inspector's Progress tab (a core explorer tab like Ledger); phones open a sheet.
-- The `{{n}} detached` pill (`app/src/detached/track.tsx`) sits next to it: a popover on wide screens, a sheet on phones, with Stop behind a confirmation.
+- The `{{n}} detached` pill (`app/src/detached/track.tsx`) sits next to it: a popover on wide screens, a sheet on phones, with Stop per group and Stop all, each behind a confirmation.
+- Stopping an agent (its Stop button) or archiving it from the app asks "Also stop {{n}} detached processes this agent started?", Stop them by default (ADR-0075 §3). Settings → host → Agents "Stop an agent's detached processes when it stops" (`stopDetachedOnStop`, on by default) turns the question off; the processes then keep running. Detached coders left running after the user told agents to stop are how the app once started by itself.
 - A running background task whose command or script is a `sleep` loop gets a Progress tab in its detail, selected first.
 - TODO(bot chats): spec 04 §27g also wants the pill on bot chats. Bot chats have no tracker rail on main yet; when they get one, mount `ProgressTrack` there with the bot's agent id.
 

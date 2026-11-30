@@ -10,7 +10,9 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Handler
+import android.view.Surface
 import android.os.HandlerThread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -31,6 +33,17 @@ class Projection(private val context: Context, private val runtime: AgentRuntime
     private var thread: HandlerThread? = null
     private var pending: CompletableDeferred<Boolean>? = null
     private val viewers = ConcurrentHashMap.newKeySet<String>()
+    private var handler: Handler? = null
+    private var fullW = 0
+    private var fullH = 0
+    private var dpi = 0
+
+    /** The H.264 encoder's input while video runs (ADR-0076); its own display below Android 14. */
+    private class EncoderTarget(val surface: Surface, val w: Int, val h: Int) {
+        var display: VirtualDisplay? = null
+    }
+
+    private var encoder: EncoderTarget? = null
 
     val active: Boolean get() = synchronized(lock) { projection != null }
 
@@ -86,6 +99,11 @@ class Projection(private val context: Context, private val runtime: AgentRuntime
             reader = r
             display = vd
             thread = t
+            this.handler = handler
+            fullW = w
+            fullH = h
+            dpi = metrics.densityDpi
+            applyEncoderLocked()
         }
         runtime.agent.ownerAudit("screen_capture_started", "")
         d?.complete(true)
@@ -115,6 +133,51 @@ class Projection(private val context: Context, private val runtime: AgentRuntime
     @Volatile
     private var lastFrame: Bitmap? = null
 
+    /**
+     * Mirrors the screen into an encoder's input Surface at [w]×[h]. Works before the owner has
+     * granted capture: the surface is connected when the projection starts.
+     */
+    fun attachEncoder(surface: Surface, w: Int, h: Int) {
+        synchronized(lock) {
+            encoder?.let { detachLocked(it) }
+            encoder = EncoderTarget(surface, w, h)
+            applyEncoderLocked()
+        }
+    }
+
+    fun detachEncoder(surface: Surface) {
+        synchronized(lock) {
+            val e = encoder ?: return
+            if (e.surface !== surface) return
+            detachLocked(e)
+            encoder = null
+        }
+    }
+
+    private fun applyEncoderLocked() {
+        val e = encoder ?: return
+        val mp = projection ?: return
+        if (Build.VERSION.SDK_INT >= 34) {
+            // Android 14+ allows one VirtualDisplay per MediaProjection: point it at the encoder.
+            // Screenshots there come from the accessibility service, not from this display.
+            display?.resize(e.w, e.h, dpi)
+            display?.surface = e.surface
+        } else if (e.display == null) {
+            e.display = mp.createVirtualDisplay("jagentdesk-video", e.w, e.h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, e.surface, null, handler)
+        }
+    }
+
+    private fun detachLocked(e: EncoderTarget) {
+        val own = e.display
+        if (own != null) {
+            own.release()
+            e.display = null
+        } else if (Build.VERSION.SDK_INT >= 34 && projection != null) {
+            display?.resize(fullW, fullH, dpi)
+            display?.surface = reader?.surface
+        }
+    }
+
     fun liveStarted(streamId: String) {
         viewers.add(streamId)
         if (!active) runtime.scope.launch { request(waitMs = 120_000) }
@@ -127,6 +190,8 @@ class Projection(private val context: Context, private val runtime: AgentRuntime
 
     fun release(fromCallback: Boolean) {
         val (mp, vd, r, t) = synchronized(lock) {
+            encoder?.display?.release()
+            encoder?.display = null
             val x = listOf(projection, display, reader, thread)
             projection = null
             display = null

@@ -26,9 +26,40 @@ export const DEVICE_HEARTBEAT_INTERVAL_MS = 15_000;
 export const DEVICE_HEARTBEAT_TIMEOUT_MS = 45_000;
 /** Longest edge of a screenshot or live frame. */
 export const DEVICE_SCREENSHOT_MAX_EDGE = 1280;
-export const DEVICE_LIVE_MAX_FPS = 4;
-/** Unacknowledged live frames the device may have in flight. */
+/**
+ * Highest `maxFps` of `device.live.start` (ADR-0074 §2). Daemons up to v0.12.6 ask for ≤ 4 and
+ * agents up to v0.12.6 cap any request at 4.
+ */
+export const DEVICE_LIVE_MAX_FPS = 20;
+/** What the device page asks for while a person watches (ADR-0074 §2). */
+export const DEVICE_LIVE_TARGET_FPS = 15;
+/**
+ * Unacknowledged live frames every agent may have in flight. Agents from v0.12.7 widen the window
+ * with the measured round trip (up to 8) and shrink quality and size before the frame rate.
+ */
 export const DEVICE_LIVE_MAX_UNACKED_FRAMES = 2;
+/**
+ * Highest `maxFps` of a `device.live.start` with `codec: "h264"` (ADR-0076 §1). JPEG streams stay
+ * at `DEVICE_LIVE_MAX_FPS` even when the daemon asks for more.
+ */
+export const DEVICE_VIDEO_MAX_FPS = 60;
+/** What the device page asks for in H.264 (ADR-0076 §1). */
+export const DEVICE_VIDEO_TARGET_FPS = 30;
+/** Longest coded edge of an H.264 stream (`videoMaxEdge`). */
+export const DEVICE_VIDEO_MAX_EDGE = 3840;
+/** Longest coded edge the device uses when `videoMaxEdge` is absent. */
+export const DEVICE_VIDEO_DEFAULT_MAX_EDGE = 1920;
+/** Bitrate range of an H.264 stream in kbit/s (ADR-0076 §1); the device adapts inside it. */
+export const DEVICE_VIDEO_MIN_KBPS = 500;
+export const DEVICE_VIDEO_MAX_KBPS = 8000;
+/** Hard ceiling for `maxKbps` on the wire (a LAN viewer may allow more than the default range). */
+export const DEVICE_VIDEO_KBPS_LIMIT = 50_000;
+/** The device sends an IDR at least this often, besides subscribe and `device.live.keyframe`. */
+export const DEVICE_VIDEO_KEYFRAME_INTERVAL_MS = 4000;
+/** Largest clipboard text either side sends, in UTF-16 code units. */
+export const DEVICE_CLIPBOARD_MAX_TEXT = 1_000_000;
+/** Largest clipboard image (PNG bytes before base64) either side sends. */
+export const DEVICE_CLIPBOARD_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 /** How long the daemon waits for the owner's answer to `device.session.request`. */
 export const DEVICE_CONSENT_TIMEOUT_MS = 120_000;
 /** A lease with no device tool call for this long is released. */
@@ -128,6 +159,11 @@ export const DevicePolicySchema = z.object({
   allowFiles: z.boolean(),
   /** "Pause control": every session request is refused with `paused`. */
   paused: z.boolean(),
+  /**
+   * Clipboard sharing with the host (ADR-0076 §2). Absent = off. Reading needs a `screen` session,
+   * writing an `input` session; older agents never share the clipboard.
+   */
+  allowClipboard: z.boolean().optional(),
 });
 export type DevicePolicy = z.infer<typeof DevicePolicySchema>;
 
@@ -167,6 +203,60 @@ export const DeviceChildSchema = z.object({
   capabilities: z.array(DeviceCapabilitySchema),
 });
 export type DeviceChild = z.infer<typeof DeviceChildSchema>;
+
+/**
+ * One H.264 (or later) encoder the device can run for live view (ADR-0076). `codec` and `api` are
+ * plain strings so a newer agent can announce more without breaking older daemons.
+ */
+export const DeviceVideoEncoderSchema = z.object({
+  /** `h264`. */
+  codec: z.string().max(32),
+  /** `mediafoundation`, `videotoolbox`, `vaapi`, `openh264`, `mediacodec`. */
+  api: z.string().max(32),
+  /** Runs on a hardware encoder (GPU / SoC), as far as the OS says. */
+  hardware: z.boolean(),
+  /** Profiles it emits: `baseline`, `constrained_baseline`, `main`, `high`. */
+  profiles: z.array(z.string().max(32)).max(8).optional(),
+  maxWidth: z.number().int().positive().optional(),
+  maxHeight: z.number().int().positive().optional(),
+  maxFps: z.number().positive().optional(),
+});
+export type DeviceVideoEncoder = z.infer<typeof DeviceVideoEncoderSchema>;
+
+/**
+ * Optional abilities beyond `capabilities` (ADR-0076). They live here and not in `capabilities`
+ * because daemons up to v0.12.6 refuse a hello whose `capabilities` holds an unknown value.
+ */
+export const DeviceFeaturesSchema = z.object({
+  /** H.264 encoders, best first. Absent or empty: live view is JPEG only. */
+  videoEncoders: z.array(DeviceVideoEncoderSchema).max(8).optional(),
+  /** Sends `device.live.cursor` (position + image) and leaves the pointer out of video frames. */
+  cursor: z.boolean().optional(),
+  /** Reads and writes text on the clipboard (`device.clipboard.*`). */
+  clipboardText: z.boolean().optional(),
+  /** Reads and writes PNG images on the clipboard. */
+  clipboardImage: z.boolean().optional(),
+  /** `device.input` kinds `button_down` / `button_up` (hold a button while moving: drag-select). */
+  pointerButtons: z.boolean().optional(),
+  /** `scroll` with `unit: "pixel"` (smooth trackpad scrolling). */
+  pixelScroll: z.boolean().optional(),
+  /** `display` on `device.live.start`, `device.screenshot` and `device.input`. */
+  displays: z.boolean().optional(),
+});
+export type DeviceFeatures = z.infer<typeof DeviceFeaturesSchema>;
+
+/** One monitor of a multi-display desktop. Pixels; `x`/`y` place it on the virtual desktop. */
+export const DeviceDisplaySchema = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().max(128).optional(),
+  x: z.number().int(),
+  y: z.number().int(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  scale: z.number().positive().optional(),
+  primary: z.boolean().optional(),
+});
+export type DeviceDisplay = z.infer<typeof DeviceDisplaySchema>;
 
 export const DeviceRectSchema = z.object({
   x: z.number(),
@@ -248,6 +338,10 @@ export const DeviceHelloSchema = z.object({
   fileRoots: z.array(DeviceFileRootSchema),
   children: z.array(DeviceChildSchema).optional(),
   status: DeviceStatusSchema.optional(),
+  /** Video encoders, cursor, clipboard, pointer and display abilities (agents from v0.12.7). */
+  features: DeviceFeaturesSchema.optional(),
+  /** Monitors when there is more than one; `screen` stays the one input goes to by default. */
+  displays: z.array(DeviceDisplaySchema).max(16).optional(),
 });
 export type DeviceHello = z.infer<typeof DeviceHelloSchema>;
 export const DeviceWelcomeSchema = z.object({
@@ -264,10 +358,18 @@ export const DeviceWelcomeSchema = z.object({
 });
 export const DeviceRejectedSchema = z.object({
   type: z.literal("device.rejected"),
-  /** `not_paired`, `removed`, `bad_signature`, `protocol_version`, `disabled`. */
+  /**
+   * `not_paired`, `removed`, `bad_signature`, `protocol_version`, `disabled`, `host_disconnected`.
+   * `host_disconnected` (ADR-0074 §5): the person pressed Disconnect. During admission the daemon
+   * keeps the socket open without serving it; the device stops reconnecting, shows "Disconnected by
+   * {{host}}", and waits for `device.welcome` (host pressed Reconnect) or sends `device.reconnect`
+   * (owner pressed Reconnect).
+   */
   reason: z.string(),
   message: z.string(),
 });
+/** Device → daemon on a socket parked with `host_disconnected`: the owner pressed Reconnect. */
+export const DeviceReconnectSchema = z.object({ type: z.literal("device.reconnect") });
 export const DevicePingSchema = z.object({ type: z.literal("device.ping"), ts: z.number() });
 export const DevicePongSchema = z.object({ type: z.literal("device.pong"), ts: z.number() });
 /** Device → daemon: any hello field changed (owner edited policy, screen resized, iPhone plugged in). */
@@ -280,6 +382,8 @@ export const DeviceUpdateSchema = z.object({
   fileRoots: z.array(DeviceFileRootSchema).optional(),
   children: z.array(DeviceChildSchema).optional(),
   status: DeviceStatusSchema.optional(),
+  features: DeviceFeaturesSchema.optional(),
+  displays: z.array(DeviceDisplaySchema).max(16).optional(),
 });
 
 // ── Control sessions (consent, owner Stop) ──────────────────────────────
@@ -346,7 +450,10 @@ function resp<T extends string, S extends z.ZodRawShape>(type: T, extra: S) {
 }
 
 export const DeviceMouseButtonSchema = z.enum(["left", "right", "middle"]);
-/** Coordinates are device screen pixels (`DeviceScreen`); the daemon maps from scaled screenshots. */
+/**
+ * Coordinates are device screen pixels (`DeviceScreen`, or the chosen display's pixels when the
+ * request has `display`); the daemon maps from scaled screenshots.
+ */
 export const DeviceInputActionSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("click"),
@@ -363,13 +470,17 @@ export const DeviceInputActionSchema = z.discriminatedUnion("kind", [
     button: DeviceMouseButtonSchema,
     durationMs: z.number().int().min(0).max(10_000),
   }),
-  /** Wheel notches; positive dy scrolls down, positive dx scrolls right. */
+  /**
+   * Positive dy scrolls down, positive dx scrolls right. Wheel notches (fractions allowed), or
+   * pixels with `unit: "pixel"` when the device has `features.pixelScroll`.
+   */
   z.object({
     kind: z.literal("scroll"),
     x: z.number(),
     y: z.number(),
     dx: z.number(),
     dy: z.number(),
+    unit: z.enum(["notch", "pixel"]).optional(),
   }),
   z.object({ kind: z.literal("type"), text: z.string().max(10_000) }),
   /** Each entry is one chord, keys joined by "+": `ctrl+s`, `cmd+shift+t`, `enter`. */
@@ -386,6 +497,22 @@ export const DeviceInputActionSchema = z.discriminatedUnion("kind", [
     from: point,
     to: point,
     durationMs: z.number().int().min(0).max(10_000),
+  }),
+  /**
+   * Press / release one mouse button at a point, for a person dragging (ADR-0076 §2). Only to
+   * devices with `features.pointerButtons`. A device releases held buttons when the session ends.
+   */
+  z.object({
+    kind: z.literal("button_down"),
+    x: z.number(),
+    y: z.number(),
+    button: DeviceMouseButtonSchema,
+  }),
+  z.object({
+    kind: z.literal("button_up"),
+    x: z.number(),
+    y: z.number(),
+    button: DeviceMouseButtonSchema,
   }),
 ]);
 export type DeviceInputAction = z.infer<typeof DeviceInputActionSchema>;
@@ -447,8 +574,13 @@ export const DeviceRequestSchemas = [
     /** Crop in device pixels before scaling. */
     region: DeviceRectSchema.optional(),
     quality: z.number().int().min(10).max(95),
+    /** `DeviceDisplay.id`; absent = `screen`. Only with `features.displays`. */
+    display: z.string().min(1).max(128).optional(),
   }),
-  req("device.input.request", { action: DeviceInputActionSchema }),
+  req("device.input.request", {
+    action: DeviceInputActionSchema,
+    display: z.string().min(1).max(128).optional(),
+  }),
   req("device.ui_tree.request", {
     /** Case-insensitive substring over text/label/value; absent = whole tree. */
     filter: z.string().max(200).optional(),
@@ -507,13 +639,42 @@ export const DeviceRequestSchemas = [
     offset: z.number().int().nonnegative(),
   }),
   req("device.file.cancel.request", { transferId: id }),
+  /**
+   * Starts (or with a known `streamId`, retunes) a live stream. The daemon asks for `codec: "h264"`
+   * only when the device lists an H.264 encoder in `features.videoEncoders`; the device may still
+   * answer `codec: "jpeg"` (encoder failed to start) and then streams JPEG with `maxEdge`/`quality`.
+   */
   req("device.live.start.request", {
     streamId: id,
-    maxFps: z.number().min(0.1).max(DEVICE_LIVE_MAX_FPS),
+    /** JPEG: ≤ DEVICE_LIVE_MAX_FPS. H.264: ≤ DEVICE_VIDEO_MAX_FPS. */
+    maxFps: z.number().min(0.1).max(DEVICE_VIDEO_MAX_FPS),
+    /** JPEG longest edge. */
     maxEdge: z.number().int().min(64).max(DEVICE_SCREENSHOT_MAX_EDGE),
+    /** JPEG quality. */
     quality: z.number().int().min(10).max(95),
+    /** Absent = `jpeg` (agents without `features.videoEncoders`). */
+    codec: z.enum(["h264", "jpeg"]).optional(),
+    /** H.264 bitrate bounds in kbit/s; the device adapts inside them. */
+    minKbps: z.number().int().min(100).max(DEVICE_VIDEO_KBPS_LIMIT).optional(),
+    maxKbps: z.number().int().min(100).max(DEVICE_VIDEO_KBPS_LIMIT).optional(),
+    /** H.264 longest coded edge; absent = DEVICE_VIDEO_DEFAULT_MAX_EDGE (native if smaller). */
+    videoMaxEdge: z.number().int().min(64).max(DEVICE_VIDEO_MAX_EDGE).optional(),
+    /** Send `device.live.cursor` and leave the pointer out of frames (`features.cursor`). */
+    cursor: z.boolean().optional(),
+    /** Send `device.clipboard.changed` while this stream runs (`policy.allowClipboard`). */
+    clipboard: z.boolean().optional(),
+    /** `DeviceDisplay.id`; absent = `screen`. */
+    display: z.string().min(1).max(128).optional(),
   }),
   req("device.live.stop.request", { streamId: id }),
+  /** Owner must allow it (`policy.allowClipboard`) and the session must have `input`. */
+  req("device.clipboard.set.request", {
+    text: z.string().max(DEVICE_CLIPBOARD_MAX_TEXT).optional(),
+    /** PNG, base64; only with `features.clipboardImage`. */
+    imagePngBase64: z.string().optional(),
+  }),
+  /** Owner must allow it (`policy.allowClipboard`) and the session must have `screen`. */
+  req("device.clipboard.get.request", {}),
 ] as const;
 
 export const DeviceResponseSchemas = [
@@ -557,8 +718,24 @@ export const DeviceResponseSchemas = [
     mtimeMs: z.number().optional(),
   }),
   resp("device.file.cancel.response", {}),
-  resp("device.live.start.response", {}),
+  resp("device.live.start.response", {
+    /** What the device streams (agents from v0.12.7; absent = `jpeg`). */
+    codec: z.string().optional(),
+    /** RFC 6381 codec string of the first keyframe, e.g. `avc1.42E01F`. */
+    codecString: z.string().max(64).optional(),
+    /** `DeviceVideoEncoder.api` in use, and whether it runs on hardware. */
+    encoder: z.string().max(32).optional(),
+    hardware: z.boolean().optional(),
+    /** Coded size of the video. */
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+  }),
   resp("device.live.stop.response", {}),
+  resp("device.clipboard.set.response", {}),
+  resp("device.clipboard.get.response", {
+    text: z.string().max(DEVICE_CLIPBOARD_MAX_TEXT).optional(),
+    imagePngBase64: z.string().optional(),
+  }),
 ] as const;
 
 // ── Pushes ──────────────────────────────────────────────────────────────
@@ -595,7 +772,77 @@ export const DeviceLiveAckSchema = z.object({
   seq: z.number().int().nonnegative(),
 });
 
+/**
+ * Daemon → device: send an IDR as soon as possible (a viewer joined, a decoder failed, or a hop
+ * dropped a packet). The device coalesces requests that arrive within one frame interval.
+ */
+export const DeviceLiveKeyframeSchema = z.object({
+  type: z.literal("device.live.keyframe"),
+  streamId: id,
+  /** `subscribe`, `decode_error`, `dropped`, `resize`. Informational. */
+  reason: z.string().max(64).optional(),
+});
+/**
+ * Daemon → device: how the viewer is doing, about once a second (ADR-0076 §1). The device folds it
+ * into its bitrate / frame-rate control; every field is optional.
+ */
+export const DeviceLiveFeedbackSchema = z.object({
+  type: z.literal("device.live.feedback"),
+  streamId: id,
+  /** Device capture → app render, as the app measures it (device clock skew removed). */
+  latencyMs: z.number().nonnegative().optional(),
+  /** App ↔ daemon round trip. */
+  rttMs: z.number().nonnegative().optional(),
+  /** Mean decode time per frame in the app. */
+  decodeMs: z.number().nonnegative().optional(),
+  /** Frames the app rendered in the last second. */
+  fps: z.number().nonnegative().optional(),
+  /** Kilobits the app received in the last second. */
+  kbps: z.number().nonnegative().optional(),
+  /** Frames dropped (late, decoder queue full, skipped until a keyframe) since the last feedback. */
+  dropped: z.number().int().nonnegative().optional(),
+  /** Bytes waiting to reach the app on the daemon's side. */
+  queuedBytes: z.number().int().nonnegative().optional(),
+  /** The viewer's own bitrate ceiling (e.g. the person picked "Low bandwidth"). */
+  maxKbps: z.number().int().min(100).max(DEVICE_VIDEO_KBPS_LIMIT).optional(),
+});
+/**
+ * Device → daemon: the clipboard changed on the device while a stream with `clipboard: true` runs.
+ * Never sent when the owner has not allowed clipboard sharing.
+ */
+export const DeviceClipboardChangedSchema = z.object({
+  type: z.literal("device.clipboard.changed"),
+  streamId: id,
+  text: z.string().max(DEVICE_CLIPBOARD_MAX_TEXT).optional(),
+  imagePngBase64: z.string().optional(),
+});
+
 // ── Binary frame headers ────────────────────────────────────────────────
+
+/**
+ * Live view rate control on the device (ADR-0074 §2): frames sent in the last second, the rate it
+ * aims at now, the JPEG quality and longest edge in use, the smoothed ack round trip, the smoothed
+ * time to capture and encode one frame, and the kilobits sent in the last second.
+ */
+export const DeviceLiveStatsSchema = z.object({
+  fps: z.number().optional(),
+  targetFps: z.number().optional(),
+  quality: z.number().optional(),
+  maxEdge: z.number().optional(),
+  rttMs: z.number().optional(),
+  captureMs: z.number().optional(),
+  kbps: z.number().optional(),
+  /** `h264` / `jpeg` (agents from v0.12.7). */
+  codec: z.string().optional(),
+  /** Bitrate the encoder aims at now, kbit/s. */
+  targetKbps: z.number().optional(),
+  /** Smoothed encode time per frame. */
+  encodeMs: z.number().optional(),
+  /** Encoder in use (`DeviceVideoEncoder.api`) and whether it runs on hardware. */
+  encoder: z.string().optional(),
+  hardware: z.boolean().optional(),
+});
+export type DeviceLiveStats = z.infer<typeof DeviceLiveStatsSchema>;
 
 const screenshotMeta = {
   /** JPEG pixel size. */
@@ -624,6 +871,66 @@ export const DeviceBinaryHeaderSchema = z.discriminatedUnion("type", [
     seq: z.number().int().nonnegative(),
     mime: z.literal("image/jpeg"),
     ...screenshotMeta,
+    /** Device clock when the screen was captured (agents from v0.12.7). */
+    capturedAtMs: z.number().optional(),
+    /** How the device's rate control sees the link (agents from v0.12.7). */
+    stats: DeviceLiveStatsSchema.optional(),
+  }),
+  /**
+   * One H.264 access unit (ADR-0076): Annex-B NAL units with start codes, in decode order (no
+   * B-frames, so also presentation order). Every keyframe is an IDR preceded by SPS and PPS in the
+   * same payload. A hop that drops a packet must drop every later one up to the next keyframe and
+   * ask for one (`device.live.keyframe`).
+   */
+  z.object({
+    type: z.literal("device.live.video"),
+    streamId: id,
+    seq: z.number().int().nonnegative(),
+    /** `h264`. */
+    codec: z.string(),
+    keyframe: z.boolean(),
+    /** Presentation time in microseconds since the stream (re)started; increases. */
+    tsUs: z.number().int().nonnegative(),
+    /** Coded size of the picture. */
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    /** Device pixels the picture covers (input space); the device may crop/scale. */
+    sourceWidth: z.number().int().positive(),
+    sourceHeight: z.number().int().positive(),
+    sourceX: z.number().int(),
+    sourceY: z.number().int(),
+    /** Keyframes: RFC 6381 codec string (`avc1.42E01F`) for WebCodecs `configure`. */
+    codecString: z.string().max(64).optional(),
+    /**
+     * Keyframes: AVCDecoderConfigurationRecord (avcC) of this SPS/PPS, base64, for decoders that
+     * take a description (then convert NAL start codes to 4-byte lengths).
+     */
+    avcC: z.string().max(4096).optional(),
+    /** Device clock at capture. */
+    capturedAtMs: z.number().optional(),
+    stats: DeviceLiveStatsSchema.optional(),
+  }),
+  /**
+   * The device pointer while a stream with `cursor: true` runs (ADR-0076 §2): sent when it moves
+   * (≤ 60 Hz) or changes shape. Payload: PNG of the shape (straight alpha) the first time a
+   * `shapeId` is sent in this stream and after every `device.live.keyframe`; empty otherwise.
+   */
+  z.object({
+    type: z.literal("device.live.cursor"),
+    streamId: id,
+    /** Device pixels, same space as input. */
+    x: z.number(),
+    y: z.number(),
+    visible: z.boolean(),
+    /** Stable for one shape during the stream; the app caches images by it. */
+    shapeId: z.string().max(64).optional(),
+    /** Image size and hotspot in image pixels (with a PNG payload). */
+    width: z.number().int().nonnegative().optional(),
+    height: z.number().int().nonnegative().optional(),
+    hotX: z.number().int().optional(),
+    hotY: z.number().int().optional(),
+    /** Image pixels per device pixel (2 on a Retina display). */
+    scale: z.number().positive().optional(),
   }),
   /** Either direction; `offset` = byte position of the payload in the file. */
   z.object({
@@ -662,6 +969,7 @@ export const DeviceToDaemonMessageSchema = z.discriminatedUnion("type", [
   DevicePairHelloSchema,
   DevicePairConfirmSchema,
   DeviceHelloSchema,
+  DeviceReconnectSchema,
   DevicePingSchema,
   DevicePongSchema,
   DeviceUpdateSchema,
@@ -671,6 +979,7 @@ export const DeviceToDaemonMessageSchema = z.discriminatedUnion("type", [
   DeviceFilePushAckSchema,
   DeviceFilePullDoneSchema,
   DeviceShellExitedSchema,
+  DeviceClipboardChangedSchema,
   ...DeviceResponseSchemas,
 ]);
 export type DeviceToDaemonMessage = z.infer<typeof DeviceToDaemonMessageSchema>;
@@ -688,6 +997,8 @@ export const DaemonToDeviceMessageSchema = z.discriminatedUnion("type", [
   DeviceSessionEndSchema,
   DeviceFilePullAckSchema,
   DeviceLiveAckSchema,
+  DeviceLiveKeyframeSchema,
+  DeviceLiveFeedbackSchema,
   ...DeviceRequestSchemas,
 ]);
 export type DaemonToDeviceMessage = z.infer<typeof DaemonToDeviceMessageSchema>;

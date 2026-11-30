@@ -67,7 +67,9 @@ import {
   type DeviceRequest,
   type DeviceScope,
 } from "@jagentdesk/protocol/remote-devices/wire";
+import { SimVideoStream } from "./live-video.js";
 import { SimScreen } from "./screen.js";
+import { simH264Available } from "./video.js";
 import { wakeableSleep } from "./wake.js";
 
 export interface SimConsentRequest {
@@ -91,6 +93,10 @@ export interface SimDeviceOptions {
   consent?: (request: SimConsentRequest) => Promise<SimConsentAnswer> | SimConsentAnswer;
   /** Fixed reconnect delay (tests); default is the protocol's backoff. */
   reconnectDelayMs?: number;
+  /** Announce an H.264 encoder (ffmpeg + OpenH264 on PATH) and stream video when asked. */
+  video?: boolean;
+  /** Redraw a moving block 30 times a second (a screen that changes all the time). */
+  animate?: boolean;
   log?: (line: string) => void;
 }
 
@@ -150,7 +156,9 @@ interface PullState {
 interface LiveState {
   streamId: string;
   sessionId: string;
-  timer: ReturnType<typeof setInterval>;
+  timer: ReturnType<typeof setInterval> | null;
+  /** H.264 stream (ADR-0076); null while streaming JPEG. */
+  video: SimVideoStream | null;
   seq: number;
   unacked: number;
   lastVersion: number;
@@ -246,6 +254,8 @@ export class SimDeviceAgent {
   private readonly pulls = new Map<string, PullState>();
   private readonly lives = new Map<string, LiveState>();
   private connection: Connection | null = null;
+  /** `animate`: the screen's moving block (rendering is lazy, so it costs nothing unwatched). */
+  private animation: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
   private stopped = true;
   private attempt = 0;
@@ -253,6 +263,13 @@ export class SimDeviceAgent {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private onlineWaiters = new Set<() => void>();
   private online = false;
+  /** Connection attempts so far (tests check that a disconnected device does not redial). */
+  connects = 0;
+  /**
+   * `"Disconnected by {{host}}"` while the host refuses this device (ADR-0074 §5). The agent waits
+   * on the parked socket for `device.welcome` instead of redialing.
+   */
+  hostDisconnected: string | null = null;
   private pairing: {
     offer: DevicePairingOffer;
     secretKey: Uint8Array;
@@ -279,6 +296,7 @@ export class SimDeviceAgent {
     };
     const size = options.screen ?? { width: 1920, height: 1080 };
     this.screen = new SimScreen({ ...size, name: options.name, saveDir: this.filesRoot });
+    if (options.animate) this.animation = setInterval(() => this.screen.tick(), 33);
     const identityFile = path.join(options.dataDir, "identity.json");
     if (existsSync(identityFile))
       this.identity = JSON.parse(readFileSync(identityFile, "utf8")) as SimIdentity;
@@ -332,9 +350,11 @@ export class SimDeviceAgent {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    if (this.animation) clearInterval(this.animation);
+    this.animation = null;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
-    for (const live of this.lives.values()) clearInterval(live.timer);
+    for (const live of this.lives.values()) this.endLive(live);
     this.lives.clear();
     for (const shell of this.shells.values()) if (shell.running) shell.process.kill("SIGKILL");
     this.connection?.ws.terminate();
@@ -355,6 +375,11 @@ export class SimDeviceAgent {
     if (!this.online) throw new Error(`${this.options.name} did not come online`);
   }
 
+  /** The owner pressed Reconnect after the host disconnected this device. */
+  ownerReconnect(): void {
+    this.send({ type: "device.reconnect" });
+  }
+
   /** Cuts the relay connection without a close handshake; the agent reconnects. */
   dropConnection(): void {
     this.connection?.ws.terminate();
@@ -362,7 +387,7 @@ export class SimDeviceAgent {
 
   /** The owner pressed Stop. */
   ownerStop(): void {
-    for (const live of this.lives.values()) clearInterval(live.timer);
+    for (const live of this.lives.values()) this.endLive(live);
     this.lives.clear();
     for (const pull of this.pulls.values()) {
       pull.cancelled = true;
@@ -401,6 +426,7 @@ export class SimDeviceAgent {
     relay: { endpoint: string; useTls: boolean };
   }) {
     if (this.stopped) return;
+    this.connects++;
     const generation = ++this.generation;
     const connectionId = `${DEVICE_CONNECTION_ID_PREFIX}${randomBytes(16).toString("base64url")}`;
     const url = buildRelayWebSocketUrl({
@@ -477,7 +503,7 @@ export class SimDeviceAgent {
     if (this.connection !== connection) return;
     this.connection = null;
     this.online = false;
-    for (const live of this.lives.values()) clearInterval(live.timer);
+    for (const live of this.lives.values()) this.endLive(live);
     this.lives.clear();
     for (const pull of this.pulls.values()) {
       pull.cancelled = true;
@@ -604,6 +630,7 @@ export class SimDeviceAgent {
       policy: this.policy,
       fileRoots: [{ id: "files", path: this.filesRoot, label: "Files" }],
       status: { network: "ethernet" },
+      ...(this.options.formFactor === "phone" ? {} : { features: this.features() }),
     });
   }
 
@@ -629,6 +656,7 @@ export class SimDeviceAgent {
       case "device.pair.result":
         return this.pairResult(message);
       case "device.welcome":
+        this.hostDisconnected = null;
         this.online = true;
         this.attempt = 0;
         this.startHeartbeat();
@@ -640,6 +668,13 @@ export class SimDeviceAgent {
       case "device.rejected":
         this.log(`rejected: ${message.reason}`);
         if (message.reason === "removed") this.stopped = true;
+        if (message.reason === "host_disconnected") {
+          // Mid-session the daemon closes the socket next and the redial is parked; during
+          // admission this socket stays open and the next frame is the welcome.
+          this.hostDisconnected = message.message;
+          this.online = false;
+          this.attempt = 0;
+        }
         return;
       case "device.ping":
         this.send({ type: "device.pong", ts: message.ts });
@@ -653,7 +688,7 @@ export class SimDeviceAgent {
         // Protocol: a session's end ends its live streams.
         for (const live of this.lives.values())
           if (live.sessionId === message.sessionId) {
-            clearInterval(live.timer);
+            this.endLive(live);
             this.lives.delete(live.streamId);
           }
         this.audit("session_end", true, message.reason);
@@ -668,9 +703,16 @@ export class SimDeviceAgent {
       }
       case "device.live.ack": {
         const live = this.lives.get(message.streamId);
-        if (live) live.unacked = Math.max(0, live.unacked - 1);
+        if (live?.video) live.video.ack(message.seq);
+        else if (live) live.unacked = Math.max(0, live.unacked - 1);
         return;
       }
+      case "device.live.keyframe":
+        this.lives.get(message.streamId)?.video?.keyframe();
+        return;
+      case "device.live.feedback":
+        this.lives.get(message.streamId)?.video?.feedback(message);
+        return;
       default:
         return void this.request(connection, message as DeviceRequest);
     }
@@ -778,6 +820,7 @@ export class SimDeviceAgent {
     if (type.startsWith("device.file.")) return "files";
     if (
       type === "device.input.request" ||
+      type === "device.clipboard.set.request" ||
       type === "device.open.request" ||
       type === "device.button.request"
     )
@@ -999,11 +1042,18 @@ export class SimDeviceAgent {
         return this.respond(message.type, requestId);
       }
       case "device.live.start.request":
-        this.startLive(message.sessionId, message);
+        return this.respond(message.type, requestId, this.startLive(message.sessionId, message));
+      case "device.clipboard.set.request":
+        this.requireClipboard();
+        if (message.text !== undefined) this.screen.setClipboard(message.text);
+        this.audit("clipboard_set", true);
         return this.respond(message.type, requestId);
+      case "device.clipboard.get.request":
+        this.requireClipboard();
+        return this.respond(message.type, requestId, { text: this.screen.clipboard });
       case "device.live.stop.request": {
         const live = this.lives.get(message.streamId);
-        if (live) clearInterval(live.timer);
+        if (live) this.endLive(live);
         this.lives.delete(message.streamId);
         return this.respond(message.type, requestId);
       }
@@ -1233,55 +1283,119 @@ export class SimDeviceAgent {
 
   // ── Live view ─────────────────────────────────────────────────────────
 
+  private features() {
+    return {
+      cursor: true,
+      clipboardText: true,
+      pointerButtons: true,
+      pixelScroll: true,
+      ...(this.options.video && simH264Available()
+        ? {
+            videoEncoders: [
+              {
+                codec: "h264",
+                api: "openh264",
+                hardware: false,
+                profiles: ["constrained_baseline"],
+                maxFps: 60,
+              },
+            ],
+          }
+        : {}),
+    };
+  }
+
+  private requireClipboard(): void {
+    if (this.policy.allowClipboard !== true)
+      throw Object.assign(new Error("Clipboard sharing is turned off on this device"), {
+        wireCode: "not_permitted",
+      });
+  }
+
+  private endLive(live: LiveState): void {
+    if (live.timer) clearInterval(live.timer);
+    live.timer = null;
+    live.video?.stop();
+    live.video = null;
+  }
+
+  /** Starts (or retunes) a stream; H.264 when asked and available, else JPEG. */
   private startLive(
     sessionId: string,
-    {
-      streamId,
-      maxFps,
-      maxEdge,
-      quality,
-    }: { streamId: string; maxFps: number; maxEdge: number; quality: number },
-  ): void {
+    request: Extract<DeviceRequest, { type: "device.live.start.request" }>,
+  ): Record<string, unknown> {
+    const { streamId, maxFps, maxEdge, quality } = request;
     const previous = this.lives.get(streamId);
-    if (previous) clearInterval(previous.timer);
+    if (previous) this.endLive(previous);
     const live: LiveState = {
       streamId,
       sessionId,
+      timer: null,
+      video: null,
       seq: 0,
       unacked: 0,
       lastVersion: 0,
       lastSentMs: 0,
       maxEdge,
       quality,
-      timer: setInterval(
-        () => {
-          const now = Date.now();
-          if (live.unacked >= DEVICE_LIVE_MAX_UNACKED_FRAMES) return;
-          if (live.lastVersion === this.screen.version && now - live.lastSentMs < 2_000) return;
-          const shot = this.screen.screenshot({ maxEdge: live.maxEdge, quality: live.quality });
-          live.lastVersion = this.screen.version;
-          live.lastSentMs = now;
-          live.unacked++;
-          void this.sendBinary(
-            {
-              type: "device.live.frame",
-              streamId,
-              seq: live.seq++,
-              mime: "image/jpeg",
-              width: shot.width,
-              height: shot.height,
-              sourceX: 0,
-              sourceY: 0,
-              sourceWidth: shot.region.width,
-              sourceHeight: shot.region.height,
-            },
-            shot.jpeg,
-          ).catch(() => {});
-        },
-        Math.max(250, Math.round(1000 / maxFps)),
-      ),
     };
     this.lives.set(streamId, live);
+    if (request.codec === "h264" && this.options.video && simH264Available()) {
+      live.video = new SimVideoStream({
+        streamId,
+        fps: maxFps,
+        minKbps: request.minKbps ?? 500,
+        maxKbps: request.maxKbps ?? 8_000,
+        maxEdge: Math.min(request.videoMaxEdge ?? 1920, 1280),
+        cursor: request.cursor === true,
+        clipboard: request.clipboard === true && this.policy.allowClipboard === true,
+        screen: this.screen,
+        sendBinary: (header, payload) => this.sendBinary(header, payload),
+        sendJson: (message) => this.send(message),
+        onFailed: (reason) => {
+          // The encoder died: the same stream goes on as JPEG (protocol § H.264 video).
+          this.log(`h264 encoder failed, streaming JPEG: ${reason}`);
+          if (this.lives.get(streamId) !== live) return;
+          live.video?.stop();
+          live.video = null;
+          this.startJpeg(live, Math.min(maxFps, 20));
+        },
+      });
+      return live.video.info;
+    }
+    this.startJpeg(live, maxFps);
+    return { codec: "jpeg" };
+  }
+
+  private startJpeg(live: LiveState, maxFps: number): void {
+    live.timer = setInterval(
+      () => {
+        const now = Date.now();
+        if (live.unacked >= DEVICE_LIVE_MAX_UNACKED_FRAMES) return;
+        if (live.lastVersion === this.screen.version && now - live.lastSentMs < 2_000) return;
+        const shot = this.screen.screenshot({ maxEdge: live.maxEdge, quality: live.quality });
+        live.lastVersion = this.screen.version;
+        live.lastSentMs = now;
+        live.unacked++;
+        void this.sendBinary(
+          {
+            type: "device.live.frame",
+            streamId: live.streamId,
+            seq: live.seq++,
+            mime: "image/jpeg",
+            width: shot.width,
+            height: shot.height,
+            sourceX: 0,
+            sourceY: 0,
+            sourceWidth: shot.region.width,
+            sourceHeight: shot.region.height,
+            capturedAtMs: now,
+          },
+          shot.jpeg,
+        ).catch(() => {});
+      },
+      Math.max(250, Math.round(1000 / maxFps)),
+    );
   }
 
   // ── Audit ─────────────────────────────────────────────────────────────

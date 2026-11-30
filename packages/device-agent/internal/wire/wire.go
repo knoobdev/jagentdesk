@@ -17,16 +17,22 @@ import (
 )
 
 const (
-	ProtocolVersion          = 1
-	ConnectionIDPrefix       = "dev_"
-	MaxMessageBytes          = 8 * 1024 * 1024
-	FileChunkBytes           = 1024 * 1024
-	FileWindowBytes          = 8 * 1024 * 1024
-	HeartbeatIntervalMs      = 15_000
-	HeartbeatTimeoutMs       = 45_000
-	ScreenshotMaxEdge        = 1280
-	LiveMaxFPS               = 4
+	ProtocolVersion     = 1
+	ConnectionIDPrefix  = "dev_"
+	MaxMessageBytes     = 8 * 1024 * 1024
+	FileChunkBytes      = 1024 * 1024
+	FileWindowBytes     = 8 * 1024 * 1024
+	HeartbeatIntervalMs = 15_000
+	HeartbeatTimeoutMs  = 45_000
+	ScreenshotMaxEdge   = 1280
+	// LiveMaxFPS is the highest maxFps a live.start may ask for (ADR-0074 §2); daemons up to
+	// v0.12.6 ask for ≤ 4. LiveTargetFPS is what the device page asks for.
+	LiveMaxFPS    = 20
+	LiveTargetFPS = 15
+	// LiveMaxUnackedFrames is the protocol v1 window; the adaptive window starts here and grows
+	// with the measured round trip up to LiveMaxInFlightFrames.
 	LiveMaxUnackedFrames     = 2
+	LiveMaxInFlightFrames    = 8
 	ConsentTimeoutMs         = 120_000
 	PairingOfferTTLMs        = 10 * 60_000
 	ShellOutputRetainedBytes = 4 * 1024 * 1024
@@ -40,6 +46,10 @@ const (
 	CloseHeartbeatTimeout = 4004
 	CloseProtocolError    = 4005
 	CloseDisabled         = 4006
+
+	// ReasonHostDisconnected is the device.rejected reason after Disconnect in the app (ADR-0074 §5):
+	// the socket stays open without service until device.welcome.
+	ReasonHostDisconnected = "host_disconnected"
 )
 
 // Error codes (DeviceErrorCodeSchema).
@@ -92,6 +102,43 @@ type Policy struct {
 	AllowShell bool   `json:"allowShell"`
 	AllowFiles bool   `json:"allowFiles"`
 	Paused     bool   `json:"paused"`
+	// AllowClipboard: the owner shares the clipboard (ADR-0076 §2).
+	AllowClipboard bool `json:"allowClipboard"`
+}
+
+// VideoEncoder is one entry of features.videoEncoders.
+type VideoEncoder struct {
+	Codec     string   `json:"codec"`
+	API       string   `json:"api"`
+	Hardware  bool     `json:"hardware"`
+	Profiles  []string `json:"profiles,omitempty"`
+	MaxWidth  int      `json:"maxWidth,omitempty"`
+	MaxHeight int      `json:"maxHeight,omitempty"`
+	MaxFPS    float64  `json:"maxFps,omitempty"`
+}
+
+// Features are abilities announced outside `capabilities` (ADR-0076): daemons up to v0.12.6
+// refuse a hello with an unknown capability, but ignore unknown fields.
+type Features struct {
+	VideoEncoders  []VideoEncoder `json:"videoEncoders,omitempty"`
+	Cursor         bool           `json:"cursor,omitempty"`
+	ClipboardText  bool           `json:"clipboardText,omitempty"`
+	ClipboardImage bool           `json:"clipboardImage,omitempty"`
+	PointerButtons bool           `json:"pointerButtons,omitempty"`
+	PixelScroll    bool           `json:"pixelScroll,omitempty"`
+	Displays       bool           `json:"displays,omitempty"`
+}
+
+// Display is one monitor in hello `displays`.
+type Display struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name,omitempty"`
+	X       int     `json:"x"`
+	Y       int     `json:"y"`
+	Width   int     `json:"width"`
+	Height  int     `json:"height"`
+	Scale   float64 `json:"scale,omitempty"`
+	Primary bool    `json:"primary,omitempty"`
 }
 
 type FileRoot struct {
@@ -303,6 +350,8 @@ type Hello struct {
 	FileRoots       []FileRoot `json:"fileRoots"`
 	Children        []Child    `json:"children,omitempty"`
 	Status          *Status    `json:"status,omitempty"`
+	Features        *Features  `json:"features,omitempty"`
+	Displays        []Display  `json:"displays,omitempty"`
 }
 
 type Welcome struct {
@@ -331,6 +380,8 @@ type Update struct {
 	FileRoots    []FileRoot `json:"fileRoots,omitempty"`
 	Children     []Child    `json:"children,omitempty"`
 	Status       *Status    `json:"status,omitempty"`
+	Features     *Features  `json:"features,omitempty"`
+	Displays     []Display  `json:"displays,omitempty"`
 }
 
 // ---------------------------------------------------------------- sessions
@@ -415,6 +466,8 @@ type InputAction struct {
 	DY         float64  `json:"dy,omitempty"`
 	Text       string   `json:"text,omitempty"`
 	Keys       []string `json:"keys,omitempty"`
+	// Unit of a scroll: "notch" (default) or "pixel".
+	Unit string `json:"unit,omitempty"`
 }
 
 type UINode struct {

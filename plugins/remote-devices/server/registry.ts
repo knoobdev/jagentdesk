@@ -27,6 +27,7 @@ const RecordSchema = z.object({
   screen: DeviceScreenSchema.optional(),
   children: z.array(DeviceChildSchema).optional(),
   status: DeviceStatusSchema.optional(),
+  disconnectedByHost: z.boolean().optional(),
 });
 const FileSchema = z.object({ v: z.literal(1), devices: z.array(RecordSchema) });
 

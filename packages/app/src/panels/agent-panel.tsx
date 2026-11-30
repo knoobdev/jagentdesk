@@ -1677,6 +1677,7 @@ function ActiveAgentComposer({
       onComposerHeightChange={onComposerHeightChange}
       onMessageSent={onMessageSent}
       onClientSlashCommand={handleClientSlashCommand}
+      hiddenAttachments={paneContext.composerHiddenAttachments}
       isCompactLayout={isCompactComposerLayout}
       topContent={specModeDock}
     />

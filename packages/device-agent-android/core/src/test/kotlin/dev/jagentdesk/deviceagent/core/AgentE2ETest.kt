@@ -103,6 +103,11 @@ class FakeDaemon(val scope: CoroutineScope) {
     var channel: SecureChannel? = null
     val hellos = Channel<JsonObject>(Channel.UNLIMITED)
 
+    /** Disconnect in the app (ADR-0074 §5): admission parks the socket until device.reconnect. */
+    @Volatile
+    var hostDisconnected = false
+    val ownerReconnects = Channel<Unit>(Channel.UNLIMITED)
+
     fun offer() = PairingOffer(serverId, B64.std(static.publicKey), "relay.invalid:443", false, offerPk, System.currentTimeMillis() + 600_000, "Test host")
 
     fun accept(t: Transport) = scope.launch {
@@ -137,6 +142,15 @@ class FakeDaemon(val scope: CoroutineScope) {
         v.update(msg, 0, msg.size)
         assertTrue("signature", v.verifySignature(B64.decode(hello.str("signature")!!)))
         hellos.send(hello)
+        if (hostDisconnected) {
+            ch.sendText(jsonOf("type" to "device.rejected", "reason" to Wire.REASON_HOST_DISCONNECTED, "message" to "Disconnected by Test host").toString())
+            while (true) {
+                val o = parseJsonObject(ch.receive().text())!!
+                if (o.str("type") == "device.reconnect") break
+            }
+            hostDisconnected = false
+            ownerReconnects.send(Unit)
+        }
         // Set before the welcome: once the agent is online the test may send at once.
         channel = ch
         ch.sendText(
@@ -449,5 +463,42 @@ class AgentE2ETest {
             assertEquals("Pairing was declined in the app.", e.message)
         }
         assertEquals(null, FileStateStore(File(dir, "state")).pairing())
+    }
+
+    @Test
+    fun hostDisconnectStaysOfflineUntilOwnerReconnects() = runBlocking {
+        val daemon = FakeDaemon(scope)
+        var pairing = true
+        val dials = java.util.concurrent.atomic.AtomicInteger()
+        val h = harness(daemon, "unattended") { _ ->
+            val p = Pipe()
+            if (pairing) daemon.accept(p.daemon) else { dials.incrementAndGet(); daemon.admit(p.daemon) }
+            p.device
+        }
+        h.client.pair(daemon.offer()) { _, _ -> true }
+        pairing = false
+        val runJob = scope.launch { h.client.run() }
+        withTimeout(FakeDaemon.WAIT_MS) { while (h.client.state.phase != "online") kotlinx.coroutines.delay(20) }
+
+        // The person presses Disconnect: the live socket gets the rejection and closes.
+        daemon.hostDisconnected = true
+        daemon.send(jsonOf("type" to "device.rejected", "reason" to Wire.REASON_HOST_DISCONNECTED, "message" to "Disconnected by Test host"))
+        withTimeout(FakeDaemon.WAIT_MS) { while (h.client.state.phase != "host_disconnected") kotlinx.coroutines.delay(20) }
+        assertEquals("Disconnected by Test host", h.client.state.detail)
+        // One redial lands on the parked socket; after that nothing redials.
+        kotlinx.coroutines.delay(3_000)
+        val parkedDials = dials.get()
+        kotlinx.coroutines.delay(5_000)
+        assertEquals(parkedDials, dials.get())
+        assertEquals("host_disconnected", h.client.state.phase)
+
+        // The owner presses Reconnect on the phone.
+        val started = System.currentTimeMillis()
+        h.client.reconnectNow()
+        withTimeout(5_000) { daemon.ownerReconnects.receive() }
+        withTimeout(5_000) { while (h.client.state.phase != "online") kotlinx.coroutines.delay(20) }
+        assertTrue("reconnect within 5 s", System.currentTimeMillis() - started <= 5_000)
+        assertNotNull(FileStateStore(File(dir, "state")).pairing())
+        runJob.cancel()
     }
 }

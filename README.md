@@ -72,6 +72,13 @@ JAgentDesk is free and open source. If it saves you time, buy me a coffee — it
 
 ---
 
+## ✨ New in v0.12.7
+
+Remote devices now feel like remote desktop software: H.264 live view at up to 30–60 fps with the OS's own encoder, a
+pointer with no lag, clipboard both ways, and typing straight into the device. Each device page has its own agent chat, you
+and the agent can control the device together, and Disconnect really disconnects. Linux devices get H.264 with one click.
+Details: **[docs/releases/v0.12.7.md](docs/releases/v0.12.7.md)**.
+
 ## ✨ New in v0.12.6
 
 Remote devices: install a small device agent on a Windows, macOS, Linux or Android machine (or plug an iPhone into a Mac or
@@ -398,7 +405,7 @@ GitHub release. To cut one:
 ```bash
 # set "version" in the root package.json, then sync every workspace:
 npm run version:sync-internal
-git tag v0.12.6
+git tag v0.12.7
 git push origin main --tags
 ```
 

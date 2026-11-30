@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import express from "express";
 import pino from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -190,5 +191,21 @@ describe("agent browser open and file routes", () => {
     });
     expect(response.status).toBe(400);
     expect(executed).toEqual([]);
+  });
+
+  it("opens a file: URL from the shell shim, decoded, and refuses one that is not a file", async () => {
+    const report = path.join(root, "site", "report.html");
+    const response = await post({
+      agentId: AGENT_ID,
+      target: { fileUrl: pathToFileURL(report).href },
+    });
+    expect(response.status).toBe(200);
+    const { url } = (await response.json()) as { url: string };
+    expect(await shares.resolveUrl(url)).toBe(realpathSync(report));
+    const missing = await post({
+      agentId: AGENT_ID,
+      target: { fileUrl: pathToFileURL(path.join(root, "site", "gone.html")).href },
+    });
+    expect(missing.status).toBe(400);
   });
 });

@@ -79,6 +79,7 @@ import { getProviderIcon } from "@/components/provider-icons";
 import { getTailnetMode } from "@/tailscale";
 import { IdleRuntimeCleanupCard } from "./idle-runtime-cleanup-card";
 import { RestartRecoveryCard } from "./restart-recovery-card";
+import { StopDetachedOnStopCard } from "./stop-detached-on-stop-card";
 import { BuiltinAgentSettingsCards } from "@/plugins/builtin/surfaces";
 import { hasDaemonReconnectedAfter, type DaemonConnectionMarker } from "./daemon-reconnect";
 import { restartDaemonFromSettings } from "./daemon-restart";
@@ -425,6 +426,7 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
         <SettingsSection title={t("settings.host.daemon.runtimeTitle")}>
           <RestartRecoveryCard serverId={serverId} />
           <IdleRuntimeCleanupCard serverId={serverId} />
+          <StopDetachedOnStopCard serverId={serverId} />
         </SettingsSection>
       ) : null}
 

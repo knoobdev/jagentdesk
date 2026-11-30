@@ -527,6 +527,37 @@ describe("dispatchComposerAgentMessage", () => {
     expect(userMessage.messageId).toBeUndefined();
   });
 
+  it("sends hidden attachments to the agent but keeps them out of the user's bubble", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    const hidden = {
+      type: "text" as const,
+      mimeType: "text/plain" as const,
+      title: "Device",
+      text: '[Device: "Office PC" · id dev_office · Windows 11]',
+    };
+
+    await dispatchComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "open Chrome",
+      attachments: [],
+      hiddenAttachments: [hidden],
+      encodeImages: passthroughEncodeImages,
+      submission: stream,
+    });
+
+    const [call] = client.calls;
+    expect(call.text).toBe("open Chrome");
+    expect(call.options.attachments).toEqual([hidden]);
+    const userMessage = stream.tail.get("agent")?.[0] as Extract<
+      StreamItem,
+      { kind: "user_message" }
+    >;
+    expect(userMessage.text).toBe("open Chrome");
+    expect(userMessage.attachments ?? []).toEqual([]);
+  });
+
   it("can send legacy GitHub attachment payloads for old daemons", async () => {
     const client = createFakeSendClient();
     const stream = createFakeStream();

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,20 @@ type HelloSource interface {
 	Status() *wire.Status
 }
 
+// FeatureSource is implemented by hello sources that announce ADR-0076 abilities (video
+// encoders, cursor, clipboard, displays).
+type FeatureSource interface {
+	Features(ctx context.Context) *wire.Features
+	Displays(ctx context.Context) []wire.Display
+}
+
+func (c *Client) features(ctx context.Context) (*wire.Features, []wire.Display) {
+	if fs, ok := c.Source.(FeatureSource); ok {
+		return fs.Features(ctx), fs.Displays(ctx)
+	}
+	return nil, nil
+}
+
 type Client struct {
 	Store  *state.Store
 	Agent  *agent.Agent
@@ -54,7 +69,7 @@ type Client struct {
 
 // State is what the owner sees in the tray.
 type State struct {
-	Phase    string `json:"phase"` // unpaired | connecting | online | offline | removed | rejected | disabled
+	Phase    string `json:"phase"` // unpaired | connecting | online | offline | removed | rejected | disabled | host_disconnected
 	HostName string `json:"hostName,omitempty"`
 	Detail   string `json:"detail,omitempty"`
 	SinceMs  int64  `json:"sinceMs"`
@@ -97,7 +112,8 @@ func NewConnectionID() string {
 	return wire.ConnectionIDPrefix + base64.RawURLEncoding.EncodeToString(b)
 }
 
-// Reconnect asks a sleeping Run loop to try now (owner pressed "Reconnect").
+// Reconnect asks a sleeping Run loop to try now (owner pressed "Reconnect"). While the host
+// disconnected this device it asks the host to let it back in (`device.reconnect`).
 func (c *Client) Reconnect() {
 	c.mu.Lock()
 	w := c.wake
@@ -144,6 +160,10 @@ func (c *Client) Run(ctx context.Context) error {
 			_ = c.Store.SavePairing(nil)
 			c.setState("removed", p.HostName, "Removed in the app. Pair this device again.")
 			return ErrRemoved
+		case errors.As(err, &rej) && rej.reason == wire.ReasonHostDisconnected:
+			// The host closed a live session; the redial is parked until Reconnect (ADR-0074 §5).
+			c.setState("host_disconnected", p.HostName, rej.message)
+			backoff = 1500 * time.Millisecond
 		case code == wire.CloseDisabled || (errors.As(err, &rej) && rej.reason == "disabled"):
 			c.setState("disabled", p.HostName, "Remote devices is turned off on the host")
 			backoff = 5 * time.Minute
@@ -266,11 +286,13 @@ func (c *Client) hello(ctx context.Context, p *state.Pairing, nonce string) (*wi
 	if roots == nil {
 		roots = []wire.FileRoot{}
 	}
+	features, displays := c.features(ctx)
 	return &wire.Hello{
 		Type: "device.hello", ProtocolVersion: wire.ProtocolVersion, DeviceID: p.DeviceID,
 		PublicKey: wire.B64URL(key.Public().(ed25519.PublicKey)), Signature: wire.B64URL(sig),
 		Info: c.Source.Info(), Screen: c.Source.Screen(ctx), Capabilities: c.Source.Capabilities(),
 		Policy: c.Agent.Policy(), FileRoots: roots, Children: c.Source.Children(), Status: c.Source.Status(),
+		Features: features, Displays: displays,
 	}, nil
 }
 
@@ -300,6 +322,10 @@ func (c *Client) admitAndServe(ctx context.Context, ch *relay.Channel, p *state.
 	actx, cancel = context.WithTimeout(ctx, 30*time.Second)
 	_, raw, err = readJSON(actx, ch, "device.welcome")
 	cancel()
+	var rej *rejectedError
+	if errors.As(err, &rej) && rej.reason == wire.ReasonHostDisconnected {
+		raw, err = c.waitParked(ctx, ch, p, rej.message)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -313,32 +339,66 @@ func (c *Client) admitAndServe(ctx context.Context, ch *relay.Channel, p *state.
 	return true, c.serve(ctx, ch, w)
 }
 
-type sink struct {
-	ch       *relay.Channel
-	ctx      context.Context
-	lastSent atomic.Int64
-}
-
-func (s *sink) SendJSON(v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(s.ctx, 60*time.Second)
+// waitParked runs while the host refuses this device after Disconnect (ADR-0074 §5): the socket
+// stays open without service, nothing redials, and the owner sees "Disconnected by {{host}}". It
+// returns the welcome once the host lets the device back in; the owner's Reconnect asks for that
+// with `device.reconnect`. A dead socket returns the host_disconnected rejection so Run keeps the
+// state and redials into the same wait.
+func (c *Client) waitParked(ctx context.Context, ch *relay.Channel, p *state.Pairing, message string) (json.RawMessage, error) {
+	c.setState("host_disconnected", p.HostName, message)
+	c.logger().Info("the host disconnected this device; waiting for Reconnect", "host", p.HostName)
+	c.mu.Lock()
+	wake := c.wake
+	c.mu.Unlock()
+	wctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s.lastSent.Store(time.Now().UnixMilli())
-	return s.ch.Send(ctx, relay.Message{Data: b})
-}
-
-func (s *sink) SendBinary(header any, payload []byte) error {
-	b, err := wire.EncodeBinary(header, payload)
-	if err != nil {
-		return err
+	go func() {
+		for {
+			select {
+			case <-wctx.Done():
+				return
+			case <-wake:
+				c.logger().Info("owner pressed Reconnect; asking the host")
+				_ = ch.SendJSON(wctx, map[string]any{"type": "device.reconnect"})
+			}
+		}
+	}()
+	gone := &rejectedError{wire.ReasonHostDisconnected, message}
+	for {
+		// The daemon pings every 15 s; 45 s without a frame means the socket is gone.
+		rctx, rcancel := context.WithTimeout(wctx, time.Duration(wire.HeartbeatTimeoutMs)*time.Millisecond)
+		m, err := ch.Recv(rctx)
+		rcancel()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, gone
+		}
+		if m.Binary {
+			continue
+		}
+		var in inbound
+		if json.Unmarshal(m.Data, &in) != nil {
+			continue
+		}
+		switch in.Type {
+		case "device.welcome":
+			return json.RawMessage(m.Data), nil
+		case "device.ping":
+			var ping struct {
+				Ts float64 `json:"ts"`
+			}
+			_ = json.Unmarshal(m.Data, &ping)
+			_ = ch.SendJSON(wctx, map[string]any{"type": "device.pong", "ts": ping.Ts})
+		case "device.rejected":
+			var r wire.Rejected
+			_ = json.Unmarshal(m.Data, &r)
+			if r.Reason != wire.ReasonHostDisconnected {
+				return nil, &rejectedError{r.Reason, r.Message}
+			}
+		}
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 60*time.Second)
-	defer cancel()
-	s.lastSent.Store(time.Now().UnixMilli())
-	return s.ch.Send(ctx, relay.Message{Binary: true, Data: b})
 }
 
 // SendUpdate sends device.update with the current policy and hello fields.
@@ -350,15 +410,16 @@ func (c *Client) SendUpdate() {
 		return
 	}
 	pol := c.Agent.Policy()
+	features, displays := c.features(s.ctx)
 	_ = s.SendJSON(wire.Update{Type: "device.update", Policy: &pol, Screen: c.Source.Screen(s.ctx),
-		Capabilities: c.Source.Capabilities(), FileRoots: c.Source.FileRoots(), Children: c.Source.Children(), Status: c.Source.Status()})
+		Capabilities: c.Source.Capabilities(), FileRoots: c.Source.FileRoots(), Children: c.Source.Children(), Status: c.Source.Status(),
+		Features: features, Displays: displays})
 }
 
 func (c *Client) serve(ctx context.Context, ch *relay.Channel, w wire.Welcome) error {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &sink{ch: ch, ctx: sctx}
-	s.lastSent.Store(time.Now().UnixMilli())
+	s := newSink(sctx, ch)
 	c.mu.Lock()
 	c.sinkCur = s
 	c.mu.Unlock()
@@ -382,6 +443,7 @@ func (c *Client) serve(ctx context.Context, ch *relay.Channel, w wire.Welcome) e
 		defer t.Stop()
 		var lastScreen *wire.Screen
 		screenCheck := time.Now()
+		dumped := false
 		for {
 			select {
 			case <-sctx.Done():
@@ -389,13 +451,23 @@ func (c *Client) serve(ctx context.Context, ch *relay.Channel, w wire.Welcome) e
 			case <-t.C:
 			}
 			now := time.Now().UnixMilli()
+			// Debug: the daemon pings every 15 s, so 20 s of silence is a stall; the stacks show
+			// whether the reader waits on the network or on a lock.
+			if silent := now - lastRecv.Load(); silent >= 20_000 && !dumped && c.logger().Enabled(sctx, slog.LevelDebug) {
+				dumped = true
+				buf := make([]byte, 1<<20)
+				buf = buf[:runtime.Stack(buf, true)]
+				c.logger().Debug("nothing received from the host for 20 s", "goroutines", string(buf))
+			} else if silent < 20_000 {
+				dumped = false
+			}
 			if now-lastRecv.Load() >= wire.HeartbeatTimeoutMs {
 				close(dead)
 				_ = ch.Close(wire.CloseHeartbeatTimeout, "heartbeat timeout")
 				return
 			}
 			if now-s.lastSent.Load() >= interval.Milliseconds() {
-				_ = s.SendJSON(map[string]any{"type": "device.ping", "ts": now})
+				s.post(map[string]any{"type": "device.ping", "ts": now})
 			}
 			if time.Since(screenCheck) > 10*time.Second {
 				screenCheck = time.Now()
@@ -454,7 +526,8 @@ func (c *Client) handleText(b []byte, s *sink) error {
 			Ts float64 `json:"ts"`
 		}
 		_ = json.Unmarshal(b, &p)
-		return s.SendJSON(map[string]any{"type": "device.pong", "ts": p.Ts})
+		s.post(map[string]any{"type": "device.pong", "ts": p.Ts})
+		return nil
 	case "device.pong":
 		return nil
 	case "device.rejected":
@@ -487,15 +560,30 @@ func (c *Client) handleText(b []byte, s *sink) error {
 		if json.Unmarshal(b, &a) == nil && c.Agent.Local != nil {
 			c.Agent.Local.LiveAck(a.StreamID, a.Seq)
 		}
+	case "device.live.keyframe":
+		var k struct {
+			StreamID string `json:"streamId"`
+		}
+		if json.Unmarshal(b, &k) == nil && c.Agent.Local != nil {
+			c.Agent.Local.LiveKeyframe(k.StreamID)
+		}
+	case "device.live.feedback":
+		var f struct {
+			StreamID string `json:"streamId"`
+		}
+		if json.Unmarshal(b, &f) == nil && c.Agent.Local != nil {
+			c.Agent.Local.LiveFeedback(f.StreamID, b)
+		}
 	default:
 		if agent.IsRequest(env.Type) {
 			if env.RequestID == "" {
 				return nil
 			}
+			c.logger().Debug("device request received", "type", env.Type, "requestId", env.RequestID)
 			c.Agent.HandleRequest(env, json.RawMessage(b))
 		} else if len(env.Type) > 8 && env.Type[len(env.Type)-8:] == ".request" && env.RequestID != "" {
 			// A newer daemon's request this agent does not know.
-			return s.SendJSON(wire.Response(env.Type, env.RequestID, nil, wire.Errorf(wire.ErrNotSupported, "%s is not supported by this agent version", env.Type)))
+			s.post(wire.Response(env.Type, env.RequestID, nil, wire.Errorf(wire.ErrNotSupported, "%s is not supported by this agent version", env.Type)))
 		}
 	}
 	return nil

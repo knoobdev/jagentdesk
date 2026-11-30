@@ -580,6 +580,7 @@ export interface JAgentDeskDaemonConfig {
   downloadTokenTtlMs?: number;
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
   idleRuntimeCleanup?: boolean;
+  stopDetachedOnStop?: boolean;
   agentFailover?: FailoverConfig;
   crossProviderChildren?: CrossProviderChildrenConfig;
   metadataGeneration?: {
@@ -726,6 +727,7 @@ function createInitialMutableDaemonConfig(config: JAgentDeskDaemonConfig): Mutab
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: config.idleRuntimeCleanup !== false,
+    stopDetachedOnStop: config.stopDetachedOnStop !== false,
     appendSystemPrompt: config.appendSystemPrompt ?? "",
     resumeOnStartup: config.resumeOnStartup === true,
     resumePrompt: config.resumePrompt ?? "Resume working.",

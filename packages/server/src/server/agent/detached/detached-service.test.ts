@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
@@ -26,6 +26,10 @@ async function waitFor<T>(read: () => Promise<T | null>, timeoutMs = 8000): Prom
     if (Date.now() > deadline) throw new Error("timed out");
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
+}
+
+function pidsOf(groups: { processes: { pid: number }[] }[]): number[] {
+  return groups.flatMap((group) => group.processes.map((entry) => entry.pid));
 }
 
 describe("parseProcessList", () => {
@@ -131,6 +135,33 @@ describe.runIf(process.platform === "darwin" || process.platform === "linux")(
       });
       expect(after.groups).toEqual([]);
       expect(service.summary(agentId)).toBeUndefined();
+    });
+
+    it("Stop all signals every group of the agent (ADR-0075 §3)", async () => {
+      await writeFile(join(dir, "launch2.sh"), await readFile(join(dir, "launch.sh"), "utf8"));
+      for (const script of ["launch.sh", "launch2.sh"]) {
+        spawn("/bin/sh", ["-c", `nohup zsh ${join(dir, script)} > /dev/null 2>&1 &`], {
+          cwd: dir,
+          env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME, [AGENT_ID_ENV_KEY]: agentId },
+          stdio: "ignore",
+        });
+      }
+      service = new AgentDetachedService({
+        logger,
+        isCountable: async (id) => id === agentId,
+        attachedRoots: () => [],
+        agentCwd: async () => dir,
+        shellCalls: () => [],
+        onSummaryChange: () => undefined,
+      });
+      const detached = await waitFor(async () => {
+        const read = await service?.get(agentId);
+        return read && read.groups.length === 2 ? read : null;
+      });
+      const pids = pidsOf(detached.groups);
+      expect(await service.stopAll(agentId)).toBeGreaterThanOrEqual(4);
+      await waitFor(async () => (pids.some(alive) ? null : true));
+      expect(await service.stopAll(agentId)).toBe(0);
     });
 
     it("leaves out processes under an attached root", async () => {

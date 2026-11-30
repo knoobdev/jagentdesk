@@ -9,7 +9,13 @@ export {
 } from "@/components/gumloop-shell/list-styles";
 export { useWorkspaceDirectory, useWorkspaceKeys } from "@/stores/session-store-hooks";
 export { getDesktopHost } from "@/desktop/host";
-export { useIsCompactFormFactor } from "@/constants/layout";
+export {
+  COMPACT_CONTENT_WIDTH,
+  HEADER_INNER_HEIGHT,
+  useIsCompactFormFactor,
+} from "@/constants/layout";
+export { useContainerWidthBelow } from "@/hooks/use-container-width";
+export { ComposerDock } from "@/composer/dock";
 export { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 export { Skeleton, useSkeletonPulse } from "@/components/ui/skeleton";
 export { TerminalPane } from "@/components/terminal-pane";

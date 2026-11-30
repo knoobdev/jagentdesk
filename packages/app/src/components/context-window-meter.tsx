@@ -92,6 +92,15 @@ function getMeterGeometry(showPercentage: boolean, glyphSize?: number) {
   };
 }
 
+// react-native-svg hands unknown props to the DOM <svg> on web, where React warns about
+// `importantForAccessibility` (a dev toast). The ring is decoration inside a labelled button.
+const RING_HIDDEN_PROPS = isNative
+  ? ({
+      accessibilityElementsHidden: true,
+      importantForAccessibility: "no-hide-descendants",
+    } as const)
+  : ({ "aria-hidden": true } as const);
+
 // Wrap the whole SVG: withUnistyles adds a div on web, which cannot sit inside an SVG.
 const ContextWindowRing = withUnistyles(function ContextWindowRing({
   size,
@@ -111,13 +120,7 @@ const ContextWindowRing = withUnistyles(function ContextWindowRing({
   const center = size / 2;
   const circumference = 2 * Math.PI * radius;
   return (
-    <Svg
-      width={size}
-      height={size}
-      viewBox={`0 0 ${size} ${size}`}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
+    <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} {...RING_HIDDEN_PROPS}>
       <Circle
         cx={center}
         cy={center}

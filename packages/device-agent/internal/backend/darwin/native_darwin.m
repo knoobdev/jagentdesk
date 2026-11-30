@@ -234,3 +234,61 @@ char *jad_ax_tree(int maxNodes, int focusedOnly) {
 		return out;
 	}
 }
+
+void jad_cursor_pos(double *x, double *y) {
+	CGEventRef e = CGEventCreate(NULL);
+	CGPoint p = CGEventGetLocation(e);
+	CFRelease(e);
+	*x = p.x; *y = p.y;
+}
+
+int jad_cursor_image(unsigned char **out, int *w, int *h, double *hotX, double *hotY, double *scale, uint64_t *hash) {
+	@autoreleasepool {
+		NSCursor *c = [NSCursor currentSystemCursor];
+		if (c == nil) return 1;
+		NSImage *img = c.image;
+		NSSize pts = img.size;
+		CGImageRef cg = [img CGImageForProposedRect:NULL context:nil hints:nil];
+		if (cg == NULL || pts.width <= 0) return 1;
+		size_t pw = CGImageGetWidth(cg), ph = CGImageGetHeight(cg);
+		if (pw == 0 || ph == 0 || pw > 256 || ph > 256) return 1;
+		unsigned char *buf = calloc(pw * ph, 4);
+		CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+		CGContextRef ctx = CGBitmapContextCreate(buf, pw, ph, 8, pw * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+		CGColorSpaceRelease(cs);
+		if (ctx == NULL) { free(buf); return 1; }
+		CGContextDrawImage(ctx, CGRectMake(0, 0, pw, ph), cg);
+		CGContextRelease(ctx);
+		uint64_t hsh = 1469598103934665603ULL;
+		for (size_t i = 0; i < pw * ph * 4; i++) {
+			unsigned char a = buf[(i / 4) * 4 + 3];
+			if (i % 4 != 3 && a != 0 && a != 255) buf[i] = (unsigned char)(buf[i] * 255 / a);
+			hsh = (hsh ^ buf[i]) * 1099511628211ULL;
+		}
+		*out = buf; *w = (int)pw; *h = (int)ph;
+		*scale = (double)pw / pts.width;
+		*hotX = c.hotSpot.x * *scale; *hotY = c.hotSpot.y * *scale;
+		*hash = hsh;
+		return 0;
+	}
+}
+
+long jad_clip_count(void) {
+	@autoreleasepool { return (long)[NSPasteboard generalPasteboard].changeCount; }
+}
+
+char *jad_clip_read(void) {
+	@autoreleasepool {
+		NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+		if (s == nil) return NULL;
+		return strdup(s.UTF8String);
+	}
+}
+
+int jad_clip_write(const char *utf8) {
+	@autoreleasepool {
+		NSPasteboard *pb = [NSPasteboard generalPasteboard];
+		[pb clearContents];
+		return [pb setString:[NSString stringWithUTF8String:utf8] forType:NSPasteboardTypeString] ? 0 : 1;
+	}
+}

@@ -2931,6 +2931,8 @@ export class VoiceAssistantWebSocketServer {
         resumeOnStartupSetting: true,
         // COMPAT(idleRuntimeCleanupSetting): added in v0.9.59, remove gate after 2027-05-24.
         idleRuntimeCleanupSetting: true,
+        // COMPAT(agentDetachedStopAll): added in v0.12.7, remove gate after 2027-06-01.
+        agentDetachedStopAll: true,
         // COMPAT(metadataGenerationInstructions): added in v0.12.3, remove gate after 2027-06-01.
         metadataGenerationInstructions: true,
         // COMPAT(crossProviderContinuity): added in v0.10.2, remove gate after 2027-05-26.
@@ -3034,6 +3036,12 @@ export class VoiceAssistantWebSocketServer {
         sentry: true,
         // Remote devices (spec 45 / ADR-0072): the built-in plugin state masks this (default on).
         remoteDevices: true,
+        // Adaptive live view up to 20 fps (ADR-0074 §2).
+        remoteDevicesLive15: true,
+        // H.264 live view, cursor, clipboard (ADR-0076); masked with the plugin.
+        remoteDevicesVideo: true,
+        // Device co-control (ADR-0074 §1): Pause agent / Resume agent; masked with the plugin.
+        remoteDevicesCoControl: true,
         // Advertise the plugin management surface only when a PluginService is
         // wired; without it the plugin.* RPCs return empty/disabled results.
         ...(this.pluginRuntime

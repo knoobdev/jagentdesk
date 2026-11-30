@@ -16,7 +16,9 @@ export type DeviceStatusKind = "online" | "offline" | "in_use" | "controlled" | 
 
 export function deviceStatusKind(device: RemoteDeviceView): DeviceStatusKind {
   if (!device.online || device.state === "offline") return "offline";
-  if (device.inUseBy?.kind === "user") return "controlled";
+  // An agent working next to the person's Take control still shows as "In use by {{agent}}".
+  if (device.inUseBy?.kind === "agent" && device.state !== "waiting_for_owner") return "in_use";
+  if (device.userControl || device.inUseBy?.kind === "user") return "controlled";
   if (device.state === "waiting_for_owner") return "waiting";
   if (device.state === "in_use" || device.inUseBy) return "in_use";
   return "online";
@@ -150,6 +152,23 @@ export function deviceTabs(device: RemoteDeviceView): DeviceTab[] {
 
 export function isTouchDevice(device: Pick<RemoteDeviceView, "capabilities">): boolean {
   return device.capabilities.includes("touch") && !device.capabilities.includes("input");
+}
+
+/**
+ * A Linux device streams JPEG because its agent has no H.264 encoder: the owner can turn on
+ * OpenH264 in the device agent's tray (ADR-0077). The app only says so; it cannot turn it on for
+ * them. An agent that reports no features predates H.264 and has no such switch.
+ */
+export function showsOpenH264Hint(
+  device: Pick<RemoteDeviceView, "platform" | "features">,
+  codec: "h264" | "jpeg" | null,
+): boolean {
+  return (
+    device.platform === "linux" &&
+    codec === "jpeg" &&
+    device.features !== undefined &&
+    (device.features.videoEncoders ?? []).length === 0
+  );
 }
 
 // ── Pairing ─────────────────────────────────────────────────────────────
@@ -295,6 +314,8 @@ export function gestureToAction(input: {
   touch: boolean;
   button?: "left" | "right" | "middle";
   clickCount?: number;
+  /** The press came from a finger (phone app): a held press on a computer is a right click. */
+  fromTouch?: boolean;
 }): DeviceInputAction | null {
   const start = stageToDevice(input.from, input.stage, input.source);
   if (!start) return null;
@@ -305,6 +326,8 @@ export function gestureToAction(input: {
         ? { kind: "long_press", ...start, durationMs: Math.min(10_000, input.durationMs) }
         : { kind: "tap", ...start };
     }
+    if (input.fromTouch && input.durationMs >= LONG_PRESS_MS)
+      return { kind: "click", ...start, button: "right", count: 1 };
     return {
       kind: "click",
       ...start,
@@ -377,6 +400,45 @@ export function keyEventToAction(event: {
   if (event.metaKey) parts.push("cmd");
   parts.push(base);
   return { kind: "key", keys: [parts.join("+")] };
+}
+
+/**
+ * A keydown while the live view has focus (ADR-0074 §3): named keys and chords go to the device
+ * as keys; printable characters, IME composition and paste (Cmd/Ctrl+V) pass to the hidden input,
+ * whose committed text is typed (see [textEditToActions]).
+ */
+export function liveKeyDown(event: {
+  key: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+  isComposing?: boolean;
+}): { kind: "pass" } | { kind: "send"; action: DeviceInputAction } {
+  if (event.isComposing || event.key === "Process") return { kind: "pass" };
+  const paste =
+    (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "v";
+  if (paste) return { kind: "pass" };
+  const action = keyEventToAction(event);
+  if (!action || action.kind === "type") return { kind: "pass" };
+  return { kind: "send", action };
+}
+
+/**
+ * What changed in the hidden input → device actions: one Backspace per removed character after
+ * the common prefix, then the new text. An IME that rewrites the last letter ("a" → "â") becomes
+ * Backspace + "â"; a paste becomes its text.
+ */
+export function textEditToActions(previous: string, next: string): DeviceInputAction[] {
+  const before = [...previous];
+  const after = [...next];
+  let same = 0;
+  while (same < before.length && same < after.length && before[same] === after[same]) same += 1;
+  const actions: DeviceInputAction[] = [];
+  for (let i = same; i < before.length; i += 1) actions.push({ kind: "key", keys: ["backspace"] });
+  const text = after.slice(same).join("");
+  if (text) actions.push({ kind: "type", text });
+  return actions;
 }
 
 /** Wheel pixels → notches (positive = down/right), at most 10 per event. */

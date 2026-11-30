@@ -2,6 +2,8 @@
 import type {
   DeviceCapability,
   DeviceChild,
+  DeviceDisplay,
+  DeviceFeatures,
   DeviceFileRoot,
   DeviceInfo,
   DevicePolicy,
@@ -23,6 +25,12 @@ export interface DeviceRecord {
   screen?: DeviceScreen;
   children?: DeviceChild[];
   status?: DeviceStatus;
+  /** Video encoders, cursor, clipboard, pointer and display abilities (ADR-0076). */
+  features?: DeviceFeatures;
+  /** Monitors of a multi-display desktop. */
+  displays?: DeviceDisplay[];
+  /** Disconnect in the app (ADR-0074 §5): admission parks the socket until Reconnect. */
+  disconnectedByHost?: boolean;
 }
 
 /**
@@ -72,4 +80,8 @@ export const DEVICE_MESSAGES = {
   paused: "The device owner paused control",
   offline: "Device offline",
   userDeclined: "The user declined",
+  /** Pause agent on the device page (ADR-0074 §1). */
+  pausedByUser: "Paused by the user",
+  /** Added to an agent's tool result while the person sent input in the last 5 s. */
+  userAlsoControlling: "The user is also controlling this device.",
 } as const;

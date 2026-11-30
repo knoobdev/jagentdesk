@@ -1,46 +1,42 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Image,
-  Text,
-  TextInput,
-  View,
-  type GestureResponderEvent,
-  type LayoutChangeEvent,
-} from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { Hand, Keyboard, Undo2 } from "lucide-react-native";
+import { Hand, Keyboard, MessageSquare, Monitor, Pause, Play, Undo2 } from "lucide-react-native";
 import {
   Alert,
   Button,
+  Clipboard,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownTrigger,
   isWeb,
-  useIsCompactFormFactor,
+  useHostFeature,
   useToast,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { errorMessage, type RemoteDevicesApi } from "./api";
-import { frameUri, SCREEN_FPS, useLiveFrames } from "./live";
-import { useLiveStageWebInput } from "./live-input";
-import {
-  deviceStatusKind,
-  gestureToAction,
-  isTouchDevice,
-  keyEventToAction,
-  stageToDevice,
-  wheelToNotches,
-  type Size,
-} from "./model";
-import type { DeviceInputAction, RemoteDeviceLiveFrame, RemoteDeviceView } from "./types";
+import { useDeviceChat } from "./device-chat";
+import { useLiveFullscreen } from "./fullscreen";
+import { LiveStage } from "./live-stage";
+import { deviceStatusKind, isTouchDevice, showsOpenH264Hint } from "./model";
+import type { LiveZoom } from "./pointer";
+import type { DeviceInputAction, RemoteDeviceView } from "./types";
+import { useLiveScreen } from "./use-live-screen";
 
-// Screen tab (spec 45.2): the live view (≤ 4 fps, only while open) with mouse/touch/keyboard
-// mapped to device pixels, "Take control" / "Give back to agent", keyboard capture on desktop web
-// and the OS buttons (Ctrl+Alt+Del on Windows, Home/Back/Recents on phones).
+// Screen tab (spec 45.2): the live view (only while open) — H.264 when this app and the device can
+// (ADR-0076), else JPEG — driven like a remote desktop, "Take control" / "Give back to agent" (the
+// person's input next to the agent's, ADR-0074 §1), "Pause agent" / "Resume agent", a Keys menu
+// for chords the app cannot capture (Ctrl+Alt+Del, Cmd+Tab…) and the phone buttons, and a View
+// menu (fit / 100 %, full screen, pointer lock, clipboard sync, display). Typing goes straight into
+// the view (ADR-0074 §3). The live view takes the full height; the device agent's chat is on the
+// right of the device page (device-chat.tsx, device-page.tsx), "Chat" reopens it.
 
-const ThemedSpinner = withUnistyles(ActivityIndicator);
-const ThemedTextInput = withUnistyles(TextInput);
-const spinnerTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const placeholderTint = (theme: Theme) => ({ placeholderTextColor: theme.colors.foregroundMuted });
+const ThemedKeyboard = withUnistyles(Keyboard);
+const ThemedMonitor = withUnistyles(Monitor);
+const iconTint = (theme: Theme) => ({ color: theme.colors.foreground });
 
 type ButtonName = "home" | "back" | "recents" | "lock";
 
@@ -50,14 +46,38 @@ interface OsKey {
   run: { kind: "key"; keys: string[] } | { kind: "button"; button: ButtonName };
 }
 
-function osKeys(device: RemoteDeviceView): OsKey[] {
+const key = (id: string, labelKey: string, chord: string): OsKey => ({
+  id,
+  labelKey,
+  run: { kind: "key", keys: [chord] },
+});
+
+/** Chords the app cannot capture itself (the local OS takes them first) and the phone buttons. */
+export function osKeys(device: Pick<RemoteDeviceView, "platform" | "capabilities">): OsKey[] {
   const keys: OsKey[] = [];
   if (device.platform === "windows")
-    keys.push({
-      id: "cad",
-      labelKey: "ctrlAltDel",
-      run: { kind: "key", keys: ["ctrl+alt+delete"] },
-    });
+    keys.push(
+      key("cad", "ctrlAltDel", "ctrl+alt+delete"),
+      key("alt-tab", "altTab", "alt+tab"),
+      key("alt-f4", "altF4", "alt+f4"),
+      key("win", "win", "cmd"),
+      key("win-r", "winR", "cmd+r"),
+      key("print", "printScreen", "printscreen"),
+    );
+  else if (device.platform === "macos")
+    keys.push(
+      key("cmd-tab", "cmdTab", "cmd+tab"),
+      key("cmd-space", "cmdSpace", "cmd+space"),
+      key("cmd-q", "cmdQ", "cmd+q"),
+    );
+  else if (device.platform === "linux")
+    keys.push(
+      key("alt-tab", "altTab", "alt+tab"),
+      key("ctrl-alt-t", "ctrlAltT", "ctrl+alt+t"),
+      key("print", "printScreen", "printscreen"),
+    );
+  if (device.capabilities.includes("input") && !device.capabilities.includes("buttons"))
+    keys.push(key("esc", "escape", "escape"));
   if (device.capabilities.includes("buttons")) {
     keys.push({ id: "home", labelKey: "home", run: { kind: "button", button: "home" } });
     if (device.platform === "android") {
@@ -66,122 +86,184 @@ function osKeys(device: RemoteDeviceView): OsKey[] {
     }
     keys.push({ id: "lock", labelKey: "lock", run: { kind: "button", button: "lock" } });
   }
-  if (!isTouchDevice(device)) {
-    keys.push({ id: "esc", labelKey: "escape", run: { kind: "key", keys: ["escape"] } });
-    keys.push({ id: "tab", labelKey: "tab", run: { kind: "key", keys: ["tab"] } });
-    keys.push({ id: "enter", labelKey: "enter", run: { kind: "key", keys: ["enter"] } });
-  }
   return keys;
 }
 
-function KeyButton({ entry, onRun }: { entry: OsKey; onRun: (entry: OsKey) => void }) {
+function KeyItem({ entry, onRun }: { entry: OsKey; onRun: (entry: OsKey) => void }) {
   const { t } = useTranslation();
-  const press = useCallback(() => onRun(entry), [entry, onRun]);
+  const select = useCallback(() => onRun(entry), [entry, onRun]);
   return (
-    <Button size="sm" variant="outline" onPress={press} testID={`remote-device-key-${entry.id}`}>
+    <DropdownMenuItem onSelect={select} testID={`remote-device-key-${entry.id}`}>
       {t(`remoteDevices.screen.keys.${entry.labelKey}`)}
-    </Button>
+    </DropdownMenuItem>
   );
 }
 
-/** The frame plus the gesture layer. Exported for the grid tile (non-interactive). */
-export function LiveStage({
-  frame,
-  interactive,
-  touch,
-  keyboard,
-  onAction,
+/** One checkable entry of the View menu. */
+function ChoiceItem({
+  value,
+  selected,
+  onChoose,
+  label,
   testID,
 }: {
-  frame: RemoteDeviceLiveFrame | null;
-  interactive: boolean;
-  touch: boolean;
-  keyboard: boolean;
-  onAction: (action: DeviceInputAction) => void;
-  testID?: string;
+  value: string;
+  selected: boolean;
+  onChoose: (value: string) => void;
+  label: string;
+  testID: string;
 }) {
-  const stageRef = useRef<View>(null);
-  const [stage, setStage] = useState<Size>({ width: 0, height: 0 });
-  const press = useRef<{ x: number; y: number; t: number } | null>(null);
-  const source = useMemo<Size | null>(
-    () => (frame ? { width: frame.sourceWidth, height: frame.sourceHeight } : null),
-    [frame],
-  );
-  const onLayout = useCallback((event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
-    setStage({ width, height });
-  }, []);
-
-  const web = useLiveStageWebInput(stageRef, {
-    enabled: interactive && source !== null,
-    keyboard,
-    onWheel: (point, deltaX, deltaY) => {
-      if (!source) return;
-      const at = stageToDevice(point, stage, source);
-      const notches = wheelToNotches(deltaX, deltaY);
-      if (at && (notches.dx || notches.dy)) onAction({ kind: "scroll", ...at, ...notches });
-    },
-    onKey: (event) => {
-      const action = keyEventToAction(event);
-      if (action) onAction(action);
-    },
-  });
-
-  const responder = useMemo(
-    () => ({
-      onStartShouldSetResponder: () => interactive && source !== null,
-      onMoveShouldSetResponder: () => interactive && source !== null,
-      onResponderGrant: (event: GestureResponderEvent) => {
-        press.current = {
-          x: event.nativeEvent.locationX,
-          y: event.nativeEvent.locationY,
-          t: Date.now(),
-        };
-      },
-      onResponderRelease: (event: GestureResponderEvent) => {
-        const start = press.current;
-        press.current = null;
-        if (!start || !source) return;
-        const action = gestureToAction({
-          from: start,
-          to: { x: event.nativeEvent.locationX, y: event.nativeEvent.locationY },
-          durationMs: Date.now() - start.t,
-          stage,
-          source,
-          touch,
-          button: web.button.current ?? "left",
-        });
-        if (action) onAction(action);
-      },
-      onResponderTerminate: () => {
-        press.current = null;
-      },
-    }),
-    [interactive, onAction, source, stage, touch, web.button],
-  );
-
-  const uri = frame ? frameUri(frame) : null;
-  const imageSource = useMemo(() => (uri ? { uri } : null), [uri]);
+  const select = useCallback(() => onChoose(value), [onChoose, value]);
   return (
-    <View ref={stageRef} style={styles.stage} onLayout={onLayout} testID={testID} {...responder}>
-      {imageSource ? (
-        // The gesture layer is the stage; the image must not take the press (web drag ghost).
-        <View style={styles.frameLayer}>
-          <Image source={imageSource} style={styles.frame} resizeMode="contain" fadeDuration={0} />
-        </View>
-      ) : (
-        <ThemedSpinner uniProps={spinnerTint} />
-      )}
-    </View>
+    <DropdownMenuItem selected={selected} showSelectedCheck onSelect={select} testID={testID}>
+      {label}
+    </DropdownMenuItem>
+  );
+}
+
+function KeysMenu({ keys, onRun }: { keys: OsKey[]; onRun: (entry: OsKey) => void }) {
+  const { t } = useTranslation();
+  if (keys.length === 0) return null;
+  return (
+    <DropdownMenu>
+      <DropdownTrigger
+        style={styles.menuTrigger}
+        accessibilityRole="button"
+        accessibilityLabel={t("remoteDevices.screen.keys.menu")}
+        testID="remote-device-keys"
+      >
+        <ThemedKeyboard size={14} uniProps={iconTint} />
+        <Text style={styles.menuTriggerText}>{t("remoteDevices.screen.keys.menu")}</Text>
+      </DropdownTrigger>
+      <DropdownMenuContent align="start">
+        {keys.map((entry) => (
+          <KeyItem key={entry.id} entry={entry} onRun={onRun} />
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Fit / 100 %: web only (the phone app's stage does not scroll). */
+function ZoomChoices({ zoom, onChoose }: { zoom: LiveZoom; onChoose: (value: string) => void }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <ChoiceItem
+        value="fit"
+        selected={zoom === "fit"}
+        onChoose={onChoose}
+        label={t("remoteDevices.screen.view.fit")}
+        testID="remote-device-zoom-fit"
+      />
+      <ChoiceItem
+        value="actual"
+        selected={zoom === "actual"}
+        onChoose={onChoose}
+        label={t("remoteDevices.screen.view.actual")}
+        testID="remote-device-zoom-actual"
+      />
+    </>
+  );
+}
+
+interface ViewMenuProps {
+  zoom: LiveZoom;
+  onZoom: (zoom: LiveZoom) => void;
+  fullscreen: { toggle: (() => void) | null; active: boolean };
+  lockPointer: (() => void) | null;
+  clipboard: { available: boolean; allowed: boolean; on: boolean; toggle: () => void };
+  displays: Array<{ id: string; name: string }>;
+  display: string | undefined;
+  onDisplay: (id: string) => void;
+  /** The device could stream H.264 if its owner turned OpenH264 on (Linux, ADR-0077). */
+  openH264Hint: boolean;
+}
+
+function ViewMenu(props: ViewMenuProps) {
+  const { t } = useTranslation();
+  const { clipboard, onZoom } = props;
+  const chooseZoom = useCallback((value: string) => onZoom(value as LiveZoom), [onZoom]);
+  return (
+    <DropdownMenu>
+      <DropdownTrigger
+        style={styles.menuTrigger}
+        accessibilityRole="button"
+        accessibilityLabel={t("remoteDevices.screen.view.menu")}
+        testID="remote-device-view"
+      >
+        <ThemedMonitor size={14} uniProps={iconTint} />
+        <Text style={styles.menuTriggerText}>{t("remoteDevices.screen.view.menu")}</Text>
+      </DropdownTrigger>
+      <DropdownMenuContent align="start">
+        {isWeb ? <ZoomChoices zoom={props.zoom} onChoose={chooseZoom} /> : null}
+        {props.displays.length > 1 ? <DropdownMenuSeparator /> : null}
+        {props.displays.length > 1
+          ? props.displays.map((entry) => (
+              <ChoiceItem
+                key={entry.id}
+                value={entry.id}
+                selected={(props.display ?? props.displays[0]?.id) === entry.id}
+                onChoose={props.onDisplay}
+                label={t("remoteDevices.screen.view.display", { name: entry.name })}
+                testID={`remote-device-display-${entry.id}`}
+              />
+            ))
+          : null}
+        <DropdownMenuSeparator />
+        {props.fullscreen.toggle ? (
+          <DropdownMenuItem onSelect={props.fullscreen.toggle} testID="remote-device-fullscreen">
+            {props.fullscreen.active
+              ? t("remoteDevices.screen.view.exitFullscreen")
+              : t("remoteDevices.screen.view.fullscreen")}
+          </DropdownMenuItem>
+        ) : null}
+        {props.lockPointer ? (
+          <DropdownMenuItem
+            description={t("remoteDevices.screen.view.lockPointerHint")}
+            onSelect={props.lockPointer}
+            testID="remote-device-pointer-lock"
+          >
+            {t("remoteDevices.screen.view.lockPointer")}
+          </DropdownMenuItem>
+        ) : null}
+        {clipboard.available ? (
+          <DropdownMenuItem
+            accessibilityRole="checkbox"
+            selected={clipboard.on && clipboard.allowed}
+            showSelectedCheck
+            disabled={!clipboard.allowed}
+            {...(clipboard.allowed
+              ? {}
+              : { description: t("remoteDevices.screen.view.clipboardOff") })}
+            onSelect={clipboard.toggle}
+            closeOnSelect={false}
+            testID="remote-device-clipboard-sync"
+          >
+            {t("remoteDevices.screen.view.clipboard")}
+          </DropdownMenuItem>
+        ) : null}
+        {props.openH264Hint ? (
+          <>
+            <DropdownMenuSeparator />
+            <View style={styles.menuHint} testID="remote-device-openh264-hint">
+              <Text style={styles.menuHintText}>{t("remoteDevices.screen.view.jpegOnly")}</Text>
+            </View>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
 export function ScreenTab({
   api,
+  serverId,
   device,
   active,
 }: {
   api: RemoteDevicesApi | null;
+  serverId: string;
   device: RemoteDeviceView;
   active: boolean;
 }) {
@@ -196,70 +278,33 @@ export function ScreenTab({
   if (!device.capabilities.includes("live") && !device.capabilities.includes("screen")) {
     return <Text style={styles.muted}>{t("remoteDevices.screen.noLive")}</Text>;
   }
-  return <LiveScreen api={api} device={device} active={active} />;
-}
-
-/** "Type text": sends a whole string at once (phones, IME, pasting). */
-function TypeTextRow({
-  interactive,
-  onSend,
-}: {
-  interactive: boolean;
-  onSend: (text: string) => void;
-}) {
-  const { t } = useTranslation();
-  const [text, setText] = useState("");
-  const send = useCallback(() => {
-    if (!text) return;
-    onSend(text);
-    setText("");
-  }, [onSend, text]);
-  return (
-    <View style={styles.typeRow}>
-      <ThemedTextInput
-        value={text}
-        onChangeText={setText}
-        onSubmitEditing={send}
-        placeholder={t("remoteDevices.screen.typePlaceholder")}
-        uniProps={placeholderTint}
-        editable={interactive}
-        style={styles.typeInput}
-        accessibilityLabel={t("remoteDevices.screen.typeText")}
-        testID="remote-device-type-input"
-      />
-      <Button
-        size="sm"
-        variant="outline"
-        onPress={send}
-        disabled={!interactive || !text}
-        testID="remote-device-type-send"
-      >
-        {t("remoteDevices.screen.send")}
-      </Button>
-    </View>
-  );
+  return <LiveScreen api={api} serverId={serverId} device={device} active={active} />;
 }
 
 function ScreenToolbar({
   controlledByMe,
-  showKeyboard,
-  keyboard,
-  interactive,
+  agentPaused,
+  showPause,
   keys,
-  frame,
+  view,
+  frameSize,
+  showChat,
   onControl,
-  onToggleKeyboard,
+  onPause,
   onKey,
+  onOpenChat,
 }: {
   controlledByMe: boolean;
-  showKeyboard: boolean;
-  keyboard: boolean;
-  interactive: boolean;
+  agentPaused: boolean;
+  showPause: boolean;
   keys: OsKey[];
-  frame: RemoteDeviceLiveFrame | null;
+  view: ViewMenuProps;
+  frameSize: string | null;
+  showChat: boolean;
   onControl: () => void;
-  onToggleKeyboard: () => void;
+  onPause: () => void;
   onKey: (entry: OsKey) => void;
+  onOpenChat: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -275,68 +320,155 @@ function ScreenToolbar({
           ? t("remoteDevices.screen.giveBack")
           : t("remoteDevices.screen.takeControl")}
       </Button>
-      {showKeyboard ? (
+      {showPause ? (
         <Button
           size="sm"
-          variant={keyboard ? "default" : "outline"}
-          leftIcon={Keyboard}
-          onPress={onToggleKeyboard}
-          disabled={!interactive}
-          testID="remote-device-keyboard"
+          variant={agentPaused ? "default" : "outline"}
+          leftIcon={agentPaused ? Play : Pause}
+          onPress={onPause}
+          testID="remote-device-pause-agent"
         >
-          {t("remoteDevices.screen.keyboard")}
+          {agentPaused
+            ? t("remoteDevices.screen.resumeAgent")
+            : t("remoteDevices.screen.pauseAgent")}
         </Button>
       ) : null}
-      {keys.map((entry) => (
-        <KeyButton key={entry.id} entry={entry} onRun={onKey} />
-      ))}
-      {frame ? (
+      <KeysMenu keys={keys} onRun={onKey} />
+      <ViewMenu {...view} />
+      {showChat ? (
+        <Button
+          size="sm"
+          variant="outline"
+          leftIcon={MessageSquare}
+          onPress={onOpenChat}
+          testID="remote-device-chat-open"
+        >
+          {t("remoteDevices.chat.open")}
+        </Button>
+      ) : null}
+      {frameSize ? (
         <Text style={styles.meta} testID="remote-device-frame-size">
-          {`${frame.sourceWidth} × ${frame.sourceHeight}`}
+          {frameSize}
         </Text>
       ) : null}
     </View>
   );
 }
 
+/** The device's paste chord: Cmd+V on a Mac, Ctrl+V elsewhere. */
+function pasteChord(platform: string): string {
+  return platform === "macos" || platform === "ios" ? "cmd+v" : "ctrl+v";
+}
+
+// oxlint-disable-next-line max-lines-per-function, complexity -- the screen's toolbar state in one place
 function LiveScreen({
   api,
+  serverId,
   device,
   active,
 }: {
   api: RemoteDevicesApi | null;
+  serverId: string;
   device: RemoteDeviceView;
   active: boolean;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
   const kind = deviceStatusKind(device);
-  const live = useLiveFrames(api, device.key, SCREEN_FPS, active && device.online);
-  const [keyboard, setKeyboard] = useState(false);
-  const controlledByMe = kind === "controlled";
+  const [zoom, setZoom] = useState<LiveZoom>("fit");
+  const [scale, setScale] = useState(1);
+  const [display, setDisplay] = useState<string | undefined>(undefined);
+  const clipboardAllowed =
+    device.features?.clipboardText === true && device.policy.allowClipboard === true;
+  // The owner allowed sharing on the device; the person can still turn it off here.
+  const [clipboardOn, setClipboardOn] = useState(true);
+  const clipboardSync = clipboardAllowed && clipboardOn;
+  const lastClipboard = useRef<string | null>(null);
+  const onDeviceClipboard = useCallback(
+    (text: string) => {
+      lastClipboard.current = text;
+      void Clipboard.setStringAsync(text).then(() =>
+        toast.show(t("remoteDevices.screen.clipboardFromDevice", { device: device.name })),
+      );
+    },
+    [device.name, t, toast],
+  );
+  const live = useLiveScreen({
+    api,
+    device,
+    active: active && device.online,
+    clipboard: clipboardSync,
+    display,
+    onDeviceClipboard,
+  });
+  const chat = useDeviceChat(serverId, device);
+  const coControl = useHostFeature(serverId, "remoteDevicesCoControl");
+  // COMPAT(remoteDevicesCoControl): an older host reports Take control as `inUseBy: user` only.
+  const controlledByMe = device.userControl ?? kind === "controlled";
+  const agentPaused = device.agentPaused === true;
   const agentHolds = kind === "in_use" || kind === "waiting";
-  const interactive = device.online && !agentHolds;
+  // Take control turns the person's input on next to the agent (ADR-0074 §1).
+  const interactive = device.online && (controlledByMe || !agentHolds);
   const touch = isTouchDevice(device);
-  // A phone browser has no hardware keyboard to capture; it uses "Type text".
-  const compact = useIsCompactFormFactor();
   const keys = useMemo(() => osKeys(device), [device]);
+  const stageRef = useRef<View>(null);
+  const fullscreen = useLiveFullscreen(stageRef);
+  const [lockPointer, setLockPointer] = useState<(() => void) | null>(null);
+  const onLockAvailable = useCallback(
+    (lock: (() => void) | null) => setLockPointer(() => lock),
+    [],
+  );
 
   const send = useCallback(
-    (action: DeviceInputAction) => {
+    async (action: DeviceInputAction) => {
       if (!api) return;
-      void api
+      await api
         .call("remote_devices.input.request", { key: device.key, action })
+        .then(() => undefined)
+        .catch((error: unknown) => {
+          // A lost pointer move is replaced by the next one; do not flood the toasts with it.
+          if (action.kind === "move") return;
+          toast.error(t("remoteDevices.screen.inputFailed", { error: errorMessage(error) }));
+        });
+    },
+    [api, device.key, t, toast],
+  );
+  const setDeviceClipboard = useCallback(
+    async (text: string) => {
+      if (!api) return;
+      lastClipboard.current = text;
+      await api.call("remote_devices.clipboard.set.request", { key: device.key, text });
+    },
+    [api, device.key],
+  );
+  // Clipboard sync (ADR-0076 §2): the local clipboard goes to the device when the view takes the
+  // keyboard, and a paste puts its text on the device clipboard before the device's paste keys.
+  const onTypingStart = useCallback(() => {
+    if (!clipboardSync) return;
+    void Clipboard.getStringAsync()
+      .then((text) => {
+        if (text && text !== lastClipboard.current) return setDeviceClipboard(text);
+        return undefined;
+      })
+      .catch(() => {});
+  }, [clipboardSync, setDeviceClipboard]);
+  const onPaste = useCallback(
+    (text: string) => {
+      if (!clipboardSync) return false;
+      void setDeviceClipboard(text)
+        .then(() => send({ kind: "key", keys: [pasteChord(device.platform)] }))
         .catch((error: unknown) =>
           toast.error(t("remoteDevices.screen.inputFailed", { error: errorMessage(error) })),
         );
+      return true;
     },
-    [api, device.key, t, toast],
+    [clipboardSync, device.platform, send, setDeviceClipboard, t, toast],
   );
   const runKey = useCallback(
     (entry: OsKey) => {
       if (!api) return;
       if (entry.run.kind === "key") {
-        send({ kind: "key", keys: entry.run.keys });
+        void send({ kind: "key", keys: entry.run.keys });
         return;
       }
       void api
@@ -356,54 +488,125 @@ function LiveScreen({
       .call(type, { key: device.key })
       .catch((error: unknown) => toast.error(errorMessage(error)));
   }, [api, controlledByMe, device.key, toast]);
-  const toggleKeyboard = useCallback(() => setKeyboard((value) => !value), []);
-  const sendText = useCallback((text: string) => send({ kind: "type", text }), [send]);
+  const pause = useCallback(() => {
+    if (!api) return;
+    const type = agentPaused
+      ? "remote_devices.agent.resume.request"
+      : "remote_devices.agent.pause.request";
+    void api
+      .call(type, { key: device.key })
+      .catch((error: unknown) => toast.error(errorMessage(error)));
+  }, [agentPaused, api, device.key, toast]);
+  const { setOpen: setChatOpen } = chat;
+  const openChat = useCallback(() => setChatOpen(true), [setChatOpen]);
+  const onZoom = useCallback((next: LiveZoom) => {
+    setZoom(next);
+    setScale(1);
+  }, []);
+  const toggleClipboard = useCallback(() => setClipboardOn((on) => !on), []);
+  const displays = useMemo(
+    () =>
+      (device.displays ?? []).map((entry, index) => ({
+        id: entry.id,
+        name: entry.name ?? String(index + 1),
+      })),
+    [device.displays],
+  );
+  const clipboardAvailable = device.features?.clipboardText === true;
+  const openH264Hint = showsOpenH264Hint(device, live.codec);
+  const view = useMemo<ViewMenuProps>(
+    () => ({
+      zoom,
+      onZoom,
+      fullscreen,
+      lockPointer: interactive ? lockPointer : null,
+      clipboard: {
+        available: clipboardAvailable,
+        allowed: clipboardAllowed,
+        on: clipboardOn,
+        toggle: toggleClipboard,
+      },
+      displays,
+      display,
+      onDisplay: setDisplay,
+      openH264Hint,
+    }),
+    [
+      clipboardAllowed,
+      clipboardAvailable,
+      clipboardOn,
+      display,
+      displays,
+      fullscreen,
+      interactive,
+      lockPointer,
+      onZoom,
+      openH264Hint,
+      toggleClipboard,
+      zoom,
+    ],
+  );
+  const agentTitle = device.inUseBy?.kind === "agent" ? device.inUseBy.agentTitle : undefined;
   let holderNotice: string | null = null;
-  if (agentHolds)
-    holderNotice = device.inUseBy?.agentTitle
-      ? t("remoteDevices.screen.agentInControl", { agent: device.inUseBy.agentTitle })
+  if (agentPaused) holderNotice = t("remoteDevices.screen.agentPaused");
+  else if (agentHolds && controlledByMe && agentTitle)
+    holderNotice = t("remoteDevices.screen.sharedControl", { agent: agentTitle });
+  else if (agentHolds && !controlledByMe)
+    holderNotice = agentTitle
+      ? t("remoteDevices.screen.agentInControl", { agent: agentTitle })
       : t("remoteDevices.screen.viewOnly");
+  const canType = device.capabilities.includes("input");
+  const frame = live.frame;
   return (
-    <View style={styles.root} testID="remote-device-screen-tab">
-      <ScreenToolbar
-        controlledByMe={controlledByMe}
-        showKeyboard={isWeb && !touch && !compact}
-        keyboard={keyboard}
-        interactive={interactive}
-        keys={keys}
-        frame={live.frame}
-        onControl={control}
-        onToggleKeyboard={toggleKeyboard}
-        onKey={runKey}
-      />
-      {holderNotice ? (
-        <Text style={styles.muted} testID="remote-device-view-only">
-          {holderNotice}
-        </Text>
-      ) : null}
-      {keyboard && interactive ? (
-        <Text style={styles.keyboardOn} testID="remote-device-keyboard-on">
-          {t("remoteDevices.screen.keyboardOn")}
-        </Text>
-      ) : null}
-      {live.error ? <Alert variant="error" title={live.error} /> : null}
-      <LiveStage
-        frame={live.frame}
-        interactive={interactive}
-        touch={touch}
-        keyboard={keyboard && interactive}
-        onAction={send}
-        testID="remote-device-live"
-      />
-      {device.capabilities.includes("input") ? (
-        <TypeTextRow interactive={interactive} onSend={sendText} />
-      ) : null}
+    <View style={styles.row} testID="remote-device-screen-tab">
+      <View style={styles.root}>
+        <ScreenToolbar
+          controlledByMe={controlledByMe}
+          agentPaused={agentPaused}
+          showPause={coControl}
+          keys={keys}
+          view={view}
+          frameSize={frame ? `${frame.sourceWidth} × ${frame.sourceHeight}` : null}
+          showChat={!chat.open}
+          onControl={control}
+          onPause={pause}
+          onKey={runKey}
+          onOpenChat={openChat}
+        />
+        {holderNotice ? (
+          <Text style={styles.muted} testID="remote-device-view-only">
+            {holderNotice}
+          </Text>
+        ) : null}
+        {live.error ? <Alert variant="error" title={live.error} /> : null}
+        <LiveStage
+          frame={frame}
+          codec={live.codec}
+          live={live}
+          interactive={interactive}
+          touch={touch}
+          pointerButtons={device.features?.pointerButtons === true}
+          pixelScroll={device.features?.pixelScroll === true}
+          drawsPointer={device.features?.cursor === true}
+          zoom={zoom}
+          scale={scale}
+          onScale={setScale}
+          send={send}
+          typeInto={canType ? device.name : undefined}
+          onPaste={onPaste}
+          onTypingStart={onTypingStart}
+          onLockAvailable={onLockAvailable}
+          stageRef={stageRef}
+          testID="remote-device-live"
+        />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  root: { flex: 1, minHeight: 0, gap: theme.spacing[2] },
+  row: { flex: 1, minHeight: 0, flexDirection: "row", gap: theme.spacing[3] },
+  root: { flex: 1, minWidth: 0, minHeight: 0, gap: theme.spacing[2] },
   toolbar: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: theme.spacing[2] },
   meta: {
     marginLeft: "auto",
@@ -412,33 +615,27 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontVariant: ["tabular-nums"],
   },
   muted: { fontSize: 14, color: theme.colors.foregroundMuted },
-  keyboardOn: { fontSize: 13, color: theme.colors.accent },
   notice: { paddingTop: theme.spacing[2] },
-  stage: {
-    flex: 1,
-    minHeight: 240,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface2,
-    overflow: "hidden",
-  },
-  frame: { width: "100%", height: "100%" },
-  // The gesture layer is the stage; the picture never takes the press.
-  frameLayer: { width: "100%", height: "100%", pointerEvents: "none" },
-  typeRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
-  typeInput: {
-    flex: 1,
-    minWidth: 0,
-    height: 32,
+  // Same height, outline and radius as the toolbar's small outline buttons.
+  menuTrigger: {
+    minHeight: 32,
     paddingHorizontal: theme.spacing[3],
-    borderRadius: 10,
+    borderRadius: theme.chrome.controlRadius,
     borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-    fontSize: 14,
-    color: theme.colors.foreground,
+    borderColor: theme.chrome.outlineBorder,
+    backgroundColor: theme.chrome.outlineBackground,
+    justifyContent: "center",
   },
+  menuTriggerText: {
+    fontSize: 13,
+    color: theme.colors.foreground,
+    fontWeight: theme.chrome.buttonTextWeight,
+  },
+  // A menu hint that wraps: the sentence is longer than a row.
+  menuHint: {
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+    maxWidth: 280,
+  },
+  menuHintText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
 }));

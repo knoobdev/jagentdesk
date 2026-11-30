@@ -31,6 +31,7 @@ import dev.jagentdesk.deviceagent.core.wire.parseJsonObject
 import dev.jagentdesk.deviceagent.core.wire.response
 import dev.jagentdesk.deviceagent.core.wire.str
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -41,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -55,6 +57,9 @@ interface HelloSource {
     fun capabilities(): List<String>
     fun fileRoots(): List<JsonObject>
     fun status(): JsonObject?
+
+    /** device.hello `features` (ADR-0076): video encoders, clipboard. null = none. */
+    fun features(): JsonObject? = null
 }
 
 /** Shows the 6-digit code; the owner confirms it matches the app. */
@@ -62,7 +67,7 @@ fun interface PairUi {
     suspend fun compare(code: String, hostName: String?): Boolean
 }
 
-class RejectedException(val reason: String, message: String) : Exception("rejected: $reason: $message")
+class RejectedException(val reason: String, val detail: String) : Exception("rejected: $reason: $detail")
 
 class PairingException(message: String) : Exception(message)
 
@@ -92,7 +97,10 @@ class Client(
         onState(state)
     }
 
-    /** Wakes a sleeping [run] loop (owner pressed "Reconnect", network came back). */
+    /**
+     * Wakes a sleeping [run] loop (owner pressed "Reconnect", network came back). While the host
+     * disconnected this device it asks the host to let it back in (`device.reconnect`).
+     */
     fun reconnectNow() {
         wake.trySend(Unit)
     }
@@ -124,6 +132,11 @@ class Client(
                     store.savePairing(null)
                     setState("removed", p.hostName, "Removed in the app. Pair this device again.")
                     throw RemovedException()
+                }
+                rej?.reason == Wire.REASON_HOST_DISCONNECTED -> {
+                    // The host closed a live session; the redial is parked until Reconnect.
+                    setState("host_disconnected", p.hostName, rej.detail)
+                    backoff = 1500L
                 }
                 closeCode == Wire.CLOSE_DISABLED || rej?.reason == "disabled" -> {
                     setState("disabled", p.hostName, "Remote devices is turned off on the host")
@@ -188,7 +201,7 @@ class Client(
             "type" to "device.hello", "protocolVersion" to Wire.PROTOCOL_VERSION, "deviceId" to p.deviceId,
             "publicKey" to id.publicKeyB64Url(), "signature" to B64.url(sig), "info" to source.info(),
             "screen" to source.screen(), "capabilities" to source.capabilities(), "policy" to agent.policy(),
-            "fileRoots" to source.fileRoots(), "status" to source.status(),
+            "fileRoots" to source.fileRoots(), "status" to source.status(), "features" to source.features(),
         ).let { o -> JsonObject(o.filterValues { it !is kotlinx.serialization.json.JsonNull }) }
     }
 
@@ -200,7 +213,12 @@ class Client(
             val sid = chal.str("serverId")
             if (!sid.isNullOrEmpty() && sid != p.serverId) throw WireException(ErrorCode.BAD_REQUEST, "challenge for server $sid, paired with ${p.serverId}")
             ch.sendText(hello(p, nonce).toString())
-            val welcome = withTimeout(30_000) { readJson(ch, "device.welcome") }
+            val welcome = try {
+                withTimeout(30_000) { readJson(ch, "device.welcome") }
+            } catch (e: RejectedException) {
+                if (e.reason != Wire.REASON_HOST_DISCONNECTED) throw e
+                waitParked(ch, p, e.detail)
+            }
             var pairing = p
             val host = welcome.str("hostName")
             if (!host.isNullOrEmpty() && host != p.hostName) {
@@ -215,19 +233,118 @@ class Client(
         }
     }
 
-    private inner class ChannelSink(val ch: SecureChannel) : Sink {
+    /**
+     * Disconnect in the app (ADR-0074 §5): the host keeps this socket without serving it. Nothing
+     * redials; the owner sees "Disconnected by {{host}}" and Reconnect sends `device.reconnect`.
+     * Returns the welcome once the host lets the device back in; a dead socket throws the
+     * host_disconnected rejection so [run] keeps the state and redials into the same wait.
+     */
+    private suspend fun waitParked(ch: SecureChannel, p: Pairing, message: String): JsonObject = coroutineScope {
+        setState("host_disconnected", p.hostName, message)
+        log("the host disconnected this device; waiting for Reconnect")
+        val asker = launch {
+            for (unit in wake) {
+                log("owner pressed Reconnect; asking the host")
+                ch.sendText(jsonOf("type" to "device.reconnect").toString())
+            }
+        }
+        try {
+            while (true) {
+                // The host pings every 15 s; 45 s without a frame means the socket is gone.
+                val m = try {
+                    withTimeoutOrNull(Wire.HEARTBEAT_TIMEOUT_MS) { ch.receive() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                } ?: throw RejectedException(Wire.REASON_HOST_DISCONNECTED, message)
+                if (m.binary) continue
+                val o = parseJsonObject(m.text()) ?: continue
+                when (o.str("type")) {
+                    "device.welcome" -> return@coroutineScope o
+                    "device.ping" -> ch.sendText(jsonOf("type" to "device.pong", "ts" to o["ts"]).toString())
+                    "device.rejected" -> {
+                        val reason = o.str("reason") ?: ""
+                        if (reason != Wire.REASON_HOST_DISCONNECTED) throw RejectedException(reason, o.str("message") ?: "")
+                    }
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            throw IllegalStateException()
+        } finally {
+            asker.cancel()
+        }
+    }
+
+    /**
+     * The connection's only writer (ADR-0074 §2/§4). Messages leave in the order they were sent;
+     * live frames wait until nothing else is queued and the socket holds less than
+     * [LIVE_SOCKET_QUEUE_BYTES], so a busy live view never delays a response, an ack or a ping by
+     * more than one frame. OkHttp reports a frame as sent once it is in its own queue (up to 4 MiB
+     * here), which is why the socket queue is checked and not only this one.
+     */
+    private inner class ChannelSink(val ch: SecureChannel, scope: CoroutineScope) : Sink {
         @Volatile
         var lastSentMs = System.currentTimeMillis()
 
-        override suspend fun sendJson(o: JsonObject) {
-            lastSentMs = System.currentTimeMillis()
-            ch.sendText(o.toString())
+        private inner class Out(val binary: Boolean, val data: ByteArray, val live: Boolean, val done: CompletableDeferred<Unit>)
+
+        private val ordered = Channel<Out>(Channel.UNLIMITED)
+        private val live = Channel<Out>(Channel.UNLIMITED)
+
+        val writer = scope.launch {
+            try {
+                while (true) {
+                    // select is biased to its first clause: ordered messages win over live frames.
+                    val next = ordered.tryReceive().getOrNull() ?: select {
+                        ordered.onReceive { it }
+                        live.onReceive { it }
+                    }
+                    write(next)
+                }
+            } catch (e: Throwable) {
+                val failure = e as? Exception ?: TransportClosedException(-1, "writer stopped")
+                for (q in listOf(ordered, live)) {
+                    q.close(failure)
+                    while (true) q.tryReceive().getOrNull()?.done?.completeExceptionally(failure) ?: break
+                }
+                // A failed write ends only the writer: the read loop sees the close and its code
+                // (4003 removed, 4006 disabled…), which a rethrow here would hide.
+                if (e is CancellationException) throw e
+            }
         }
 
-        override suspend fun sendBinary(header: JsonObject, payload: ByteArray, offset: Int, length: Int) {
+        private suspend fun write(m: Out) {
+            if (m.live) {
+                // A live frame waits for a short socket queue; ordered messages go in front of it.
+                while (ch.queuedBytes() > LIVE_SOCKET_QUEUE_BYTES) {
+                    val first = ordered.tryReceive().getOrNull()
+                    if (first != null) write(first) else delay(5)
+                }
+            }
             lastSentMs = System.currentTimeMillis()
-            ch.send(true, BinaryFrame.encode(header, payload, offset, length))
+            try {
+                ch.send(m.binary, m.data)
+                m.done.complete(Unit)
+            } catch (e: Exception) {
+                m.done.completeExceptionally(e)
+                throw e
+            }
         }
+
+        private suspend fun enqueue(q: Channel<Out>, binary: Boolean, data: ByteArray, isLive: Boolean = false) {
+            val out = Out(binary, data, isLive, CompletableDeferred())
+            q.send(out)
+            out.done.await()
+        }
+
+        override suspend fun sendJson(o: JsonObject) = enqueue(ordered, false, o.toString().toByteArray(Charsets.UTF_8))
+
+        override suspend fun sendBinary(header: JsonObject, payload: ByteArray, offset: Int, length: Int) =
+            enqueue(ordered, true, BinaryFrame.encode(header, payload, offset, length))
+
+        override suspend fun sendLiveFrame(header: JsonObject, payload: ByteArray) =
+            enqueue(live, true, BinaryFrame.encode(header, payload, 0, payload.size), isLive = true)
     }
 
     /** device.update with the current policy and hello fields (owner changed a setting). */
@@ -236,6 +353,7 @@ class Client(
         val update = jsonOf(
             "type" to "device.update", "info" to source.info(), "policy" to agent.policy(), "screen" to source.screen(),
             "capabilities" to source.capabilities(), "fileRoots" to source.fileRoots(), "status" to source.status(),
+            "features" to source.features(),
         ).let { o -> JsonObject(o.filterValues { it !is kotlinx.serialization.json.JsonNull }) }
         scope.launch {
             try {
@@ -246,7 +364,7 @@ class Client(
     }
 
     private suspend fun serve(ch: SecureChannel, welcome: JsonObject) = coroutineScope {
-        val sink = ChannelSink(ch)
+        val sink = ChannelSink(ch, this)
         current = sink
         agent.attach(sink)
         val lastRecv = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
@@ -292,6 +410,7 @@ class Client(
             }
         } finally {
             heart.cancel()
+            sink.writer.cancel()
             current = null
             agent.attach(null)
         }
@@ -322,6 +441,8 @@ class Client(
                 agent.commands.files?.pullAck(id, o.long("offset") ?: return)
             }
             "device.live.ack" -> agent.commands.liveAck(o.str("streamId") ?: return, o.long("seq") ?: return)
+            "device.live.keyframe" -> agent.commands.liveKeyframe(o.str("streamId") ?: return)
+            "device.live.feedback" -> agent.commands.liveFeedback(o.str("streamId") ?: return, o)
             else -> {
                 if (Agent.isRequest(type)) {
                     agent.handleRequest(type, o)
@@ -394,6 +515,9 @@ class Client(
 
     companion object {
         private val random = SecureRandom()
+
+        /** A live frame is handed to the socket only while it holds less than this (≈ 2 frames). */
+        const val LIVE_SOCKET_QUEUE_BYTES = 256L * 1024
 
         /** "dev_" + 22 base64url chars (16 random bytes). */
         fun newConnectionId(): String = Wire.CONNECTION_ID_PREFIX + B64.url(ByteArray(16).also { random.nextBytes(it) })

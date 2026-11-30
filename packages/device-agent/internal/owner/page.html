@@ -154,6 +154,7 @@
         <div class="row" id="pausedRow" hidden>
           <span>Control is paused.</span><button id="resume">Resume</button>
         </div>
+        <div class="row" id="reconnectRow" hidden><button id="reconnect">Reconnect</button></div>
         <div class="row" id="unpairRow" hidden><button id="unpair">Forget this host</button></div>
       </div>
 
@@ -199,6 +200,9 @@
         </div>
         <div class="row">
           <label><input type="checkbox" id="files" /> Allow file transfer</label>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="clipboard" /> Share clipboard with the host</label>
         </div>
         <div class="row"><label>Folders (one absolute path per line; empty = home)</label></div>
         <textarea id="roots" rows="3" style="width: 100%; font: inherit"></textarea>
@@ -257,10 +261,14 @@
           rejected: "Refused by the host",
           disabled: "Remote devices is off on the host",
         };
+        // After Disconnect in the app the detail is "Disconnected by {{host}}" (ADR-0074 §5).
         $("conn").textContent =
-          (labels[c.phase] || c.phase || "") +
-          (s.paired ? " — " + (s.paired.hostName || s.paired.serverId) : "") +
-          (c.detail ? " (" + c.detail + ")" : "");
+          c.phase === "host_disconnected"
+            ? c.detail || "Disconnected by the host"
+            : (labels[c.phase] || c.phase || "") +
+              (s.paired ? " — " + (s.paired.hostName || s.paired.serverId) : "") +
+              (c.detail ? " (" + c.detail + ")" : "");
+        $("reconnectRow").hidden = c.phase !== "host_disconnected";
         $("dot").className = "dot" + (c.phase === "online" ? " on" : "");
         $("pausedRow").hidden = !s.paused;
         $("unpairRow").hidden = !s.paired;
@@ -301,6 +309,7 @@
           ).checked = true;
           $("shell").checked = st.allowShell;
           $("files").checked = st.allowFileTransfer;
+          $("clipboard").checked = !!st.allowClipboard;
           $("autoUpdate").checked = st.autoUpdate;
           $("roots").value = (st.fileRoots || []).join("\n");
           settingsLoaded = true;
@@ -337,6 +346,7 @@
           if (t.id === "stop") await api("POST", "/api/stop");
           if (t.id === "pause") await api("POST", "/api/pause");
           if (t.id === "resume") await api("POST", "/api/resume");
+          if (t.id === "reconnect") await api("POST", "/api/reconnect");
           if (t.id === "unpair" && confirm("Forget this host? You will need to pair again."))
             await api("POST", "/api/unpair");
           if (t.id === "pairGo") {
@@ -355,6 +365,7 @@
               accessMode: document.querySelector("input[name=mode]:checked").value,
               allowShell: $("shell").checked,
               allowFileTransfer: $("files").checked,
+              allowClipboard: $("clipboard").checked,
               autoUpdate: $("autoUpdate").checked,
               fileRoots: $("roots")
                 .value.split("\n")

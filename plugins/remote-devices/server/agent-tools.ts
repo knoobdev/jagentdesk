@@ -10,7 +10,7 @@ import type {
 import { toImagePoint } from "./coords.js";
 import type { RemoteDevicesService } from "./service.js";
 import type { DeviceActor } from "./sessions.js";
-import { agentDisplayTitle, DeviceToolError } from "./types.js";
+import { agentDisplayTitle, DEVICE_MESSAGES, DeviceToolError } from "./types.js";
 
 export interface DeviceToolDeps {
   service: RemoteDevicesService;
@@ -45,9 +45,9 @@ const point = {
   y: z.number().describe("Y in pixels of your last device_screenshot"),
 };
 
+/** Only another agent blocks a device; the person's Take control shares it (ADR-0074 §1). */
 function inUseLabel(inUseBy: { kind: "agent"; agentTitle: string } | { kind: "user" } | null) {
-  if (!inUseBy) return null;
-  return inUseBy.kind === "agent" ? inUseBy.agentTitle : "the user";
+  return inUseBy?.kind === "agent" ? inUseBy.agentTitle : null;
 }
 
 function text(value: string): Content[number] {
@@ -151,6 +151,20 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
     return path.resolve(cwd, value);
   };
 
+  /** ADR-0074 §1: say so when the person drove the same device in the last 5 s. */
+  const withUserNote = (args: unknown, result: JAgentDeskToolResult): JAgentDeskToolResult => {
+    const ref = (args as { device?: unknown }).device;
+    if (result.isError || typeof ref !== "string") return result;
+    let key: string;
+    try {
+      key = resolve(ref);
+    } catch {
+      return result;
+    }
+    if (!service.userActiveRecently(key)) return result;
+    return { ...result, content: [...result.content, text(DEVICE_MESSAGES.userAlsoControlling)] };
+  };
+
   function tool<Shape extends z.ZodRawShape>(
     name: string,
     title: string,
@@ -166,7 +180,8 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
       inputSchema: shape,
       async handler(input: unknown) {
         try {
-          return await run(schema.parse(input));
+          const args = schema.parse(input);
+          return withUserNote(args, await run(args));
         } catch (error) {
           if (error instanceof DeviceToolError) return errorResult(error.message);
           return errorResult(error instanceof Error ? error.message : String(error));
@@ -204,6 +219,9 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
           osVersion: entry.osVersion,
           state: entry.state,
           inUseBy: inUseLabel(entry.inUseBy),
+          // Omitted from the JSON unless set.
+          userAlsoControlling: entry.userControl || undefined,
+          pausedByUser: entry.agentPaused || undefined,
           capabilities: entry.capabilities,
           screen: entry.screen,
           fileRoots: entry.fileRoots.map((root) => root.path),

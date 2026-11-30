@@ -7,7 +7,15 @@ import type {
   SessionInboundMessage,
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import type { RemoteDevicesService } from "./service.js";
+import { LiveFramePusher } from "./live-push.js";
+import { LiveVideoPusher } from "./live-video-push.js";
+import type {
+  LiveCodec,
+  LiveCursor,
+  LiveFrame,
+  LiveVideoPacket,
+  RemoteDevicesService,
+} from "./service.js";
 import type { DeviceActor } from "./sessions.js";
 
 export const REMOTE_DEVICES_RPC_METHODS = [
@@ -15,14 +23,21 @@ export const REMOTE_DEVICES_RPC_METHODS = [
   "remote_devices.get.request",
   "remote_devices.remove.request",
   "remote_devices.disconnect.request",
+  "remote_devices.reconnect.request",
   "remote_devices.pairing.begin.request",
   "remote_devices.pairing.list.request",
   "remote_devices.pairing.approve.request",
   "remote_devices.pairing.cancel.request",
   "remote_devices.live.start.request",
   "remote_devices.live.stop.request",
+  "remote_devices.live.keyframe.request",
+  "remote_devices.live.feedback.request",
+  "remote_devices.clipboard.set.request",
+  "remote_devices.clipboard.get.request",
   "remote_devices.control.take.request",
   "remote_devices.control.give_back.request",
+  "remote_devices.agent.pause.request",
+  "remote_devices.agent.resume.request",
   "remote_devices.input.request",
   "remote_devices.button.request",
   "remote_devices.files.list.request",
@@ -49,12 +64,75 @@ export function createRemoteDevicesSession(params: {
   service: RemoteDevicesService | null;
   home: string;
   push(message: SessionOutboundMessage): void;
+  /** Bytes queued on the session's transport, or null when unknown. */
+  transportBufferedAmount?: () => number | null;
 }): BuiltinSessionContribution {
   const subscriberId = `app_${randomBytes(6).toString("base64url")}`;
   const liveKeys = new Set<string>();
   const shells = new Set<string>();
   let unsubscribeShells: (() => void) | null = null;
   const push = (message: unknown) => params.push(message as SessionOutboundMessage);
+  const bufferedAmount = () => params.transportBufferedAmount?.() ?? null;
+  const frames = new LiveFramePusher<LiveFrame>({
+    bufferedAmount,
+    push: (frame) =>
+      push({
+        type: "remote_devices.live.frame",
+        payload: {
+          key: frame.deviceKey,
+          streamId: frame.streamId,
+          seq: frame.seq,
+          width: frame.width,
+          height: frame.height,
+          sourceWidth: frame.sourceWidth,
+          sourceHeight: frame.sourceHeight,
+          jpegBase64: Buffer.from(frame.jpeg).toString("base64"),
+          ...(frame.capturedAtMs !== undefined ? { capturedAtMs: frame.capturedAtMs } : {}),
+          ...(frame.stats ? { stats: frame.stats } : {}),
+        },
+      }),
+  });
+  // H.264 never drops a single packet: under backpressure it skips to the next keyframe.
+  const video = new LiveVideoPusher<LiveVideoPacket>({
+    bufferedAmount,
+    requestKeyframe: (key, reason) => params.service?.liveKeyframe(key, reason),
+    push: (packet) => {
+      const { deviceKey, data, ...fields } = packet;
+      push({
+        type: "remote_devices.live.video",
+        payload: { key: deviceKey, ...fields, dataBase64: Buffer.from(data).toString("base64") },
+      });
+    },
+  });
+  // Pointer positions are newest-wins; a shape image this session missed (replaced while it
+  // waited) is taken from the stream's cache.
+  const shapesSent = new Map<string, Set<string>>();
+  const cursors = new LiveFramePusher<LiveCursor>({
+    bufferedAmount,
+    push: (cursor) => {
+      const { deviceKey, png, ...fields } = cursor;
+      const sent = shapesSent.get(deviceKey) ?? new Set<string>();
+      shapesSent.set(deviceKey, sent);
+      let image = png;
+      if (!image && cursor.shapeId && !sent.has(cursor.shapeId))
+        image = params.service?.cursorShape(deviceKey, cursor.shapeId);
+      if (image && cursor.shapeId) sent.add(cursor.shapeId);
+      push({
+        type: "remote_devices.live.cursor",
+        payload: {
+          key: deviceKey,
+          ...fields,
+          ...(image ? { imagePngBase64: Buffer.from(image).toString("base64") } : {}),
+        },
+      });
+    },
+  });
+  const forgetLive = (key: string) => {
+    frames.forget(key);
+    video.forget(key);
+    cursors.forget(key);
+    shapesSent.delete(key);
+  };
 
   // oxlint-disable-next-line complexity -- one case per RPC
   const handle = async (message: RemoteDevicesRequest): Promise<Record<string, unknown>> => {
@@ -70,6 +148,9 @@ export function createRemoteDevicesSession(params: {
       case "remote_devices.disconnect.request":
         service.disconnect(message.deviceId);
         return {};
+      case "remote_devices.reconnect.request":
+        service.reconnect(message.deviceId);
+        return {};
       case "remote_devices.pairing.begin.request":
         return { offer: await service.pairing.createOffer() };
       case "remote_devices.pairing.list.request":
@@ -80,37 +161,83 @@ export function createRemoteDevicesSession(params: {
         service.pairing.cancel(message.offerId);
         return {};
       case "remote_devices.live.start.request": {
-        const streamId = await service.liveSubscribe(
+        // A restart of this session's view decodes from scratch: forget what it half-received.
+        forgetLive(message.key);
+        const codecs = message.codecs?.filter((codec): codec is LiveCodec =>
+          ["h264", "jpeg"].includes(codec),
+        );
+        const started = await service.liveSubscribe(
           message.key,
           subscriberId,
-          (frame) =>
-            push({
-              type: "remote_devices.live.frame",
-              payload: {
-                key: frame.deviceKey,
-                streamId: frame.streamId,
-                seq: frame.seq,
-                width: frame.width,
-                height: frame.height,
-                sourceWidth: frame.sourceWidth,
-                sourceHeight: frame.sourceHeight,
-                jpegBase64: Buffer.from(frame.jpeg).toString("base64"),
-              },
-            }),
-          message.maxFps ?? 4,
+          {
+            frame: (frame) => frames.offer(frame),
+            video: (packet) => video.offer(packet),
+            cursor: (cursor) => cursors.offer(cursor),
+            clipboard: (change) =>
+              push({
+                type: "remote_devices.clipboard.changed",
+                payload: {
+                  key: change.deviceKey,
+                  ...(change.text !== undefined ? { text: change.text } : {}),
+                  ...(change.imagePngBase64 !== undefined
+                    ? { imagePngBase64: change.imagePngBase64 }
+                    : {}),
+                },
+              }),
+          },
+          {
+            maxFps: message.maxFps ?? 4,
+            ...(codecs ? { codecs } : {}),
+            ...(message.maxKbps ? { maxKbps: message.maxKbps } : {}),
+            ...(message.videoMaxEdge ? { videoMaxEdge: message.videoMaxEdge } : {}),
+            ...(message.cursor ? { cursor: true } : {}),
+            ...(message.clipboard ? { clipboard: true } : {}),
+            ...(message.display ? { display: message.display } : {}),
+          },
         );
         liveKeys.add(message.key);
-        return { streamId };
+        return { ...started };
       }
       case "remote_devices.live.stop.request":
         liveKeys.delete(message.key);
+        forgetLive(message.key);
         await service.liveUnsubscribe(message.key, subscriberId);
         return {};
+      case "remote_devices.live.keyframe.request":
+        service.liveKeyframe(message.key, message.reason ?? "viewer");
+        return {};
+      case "remote_devices.live.feedback.request": {
+        const { type: _type, requestId: _requestId, key, ...feedback } = message;
+        const queued = bufferedAmount();
+        video.congestion(key, feedback.latencyMs);
+        service.liveFeedback(key, subscriberId, {
+          ...feedback,
+          dropped: (feedback.dropped ?? 0) + video.takeDropped(key),
+          ...(queued !== null ? { queuedBytes: queued } : {}),
+        });
+        return {};
+      }
+      case "remote_devices.clipboard.set.request":
+        await service.clipboardSet(message.key, {
+          ...(message.text !== undefined ? { text: message.text } : {}),
+          ...(message.imagePngBase64 !== undefined
+            ? { imagePngBase64: message.imagePngBase64 }
+            : {}),
+        });
+        return {};
+      case "remote_devices.clipboard.get.request":
+        return await service.clipboardGet(message.key);
       case "remote_devices.control.take.request":
         service.takeControl(message.key);
         return {};
       case "remote_devices.control.give_back.request":
         service.giveBack(message.key);
+        return {};
+      case "remote_devices.agent.pause.request":
+        service.pauseAgents(message.key);
+        return {};
+      case "remote_devices.agent.resume.request":
+        service.resumeAgents(message.key);
         return {};
       case "remote_devices.input.request":
         await service.input(USER, message.key, message.action, { space: "device" });
@@ -229,6 +356,9 @@ export function createRemoteDevicesSession(params: {
       }
     },
     stop() {
+      frames.stop();
+      video.stop();
+      cursors.stop();
       unsubscribeShells?.();
       unsubscribeShells = null;
       const service = params.service;

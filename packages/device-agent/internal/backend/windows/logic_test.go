@@ -38,3 +38,15 @@ func TestVKAndUnicode(t *testing.T) {
 		t.Fatalf("%x", u)
 	}
 }
+
+func TestBGRAToRGBA(t *testing.T) {
+	src := []byte{10, 20, 30, 0, 1, 2, 3, 99}
+	dst := make([]byte, 8)
+	BGRAToRGBA(dst, src)
+	want := []byte{30, 20, 10, 0xff, 3, 2, 1, 0xff}
+	for i := range want {
+		if dst[i] != want[i] {
+			t.Fatalf("got %v, want %v", dst, want)
+		}
+	}
+}

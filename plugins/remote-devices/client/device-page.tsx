@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Power, Trash2 } from "lucide-react-native";
+import { ArrowLeft, Plug, Power, Trash2 } from "lucide-react-native";
 import {
   Button,
   PageHeader,
@@ -18,6 +18,7 @@ import { ActivityTab } from "./activity-tab";
 import { FilesTab } from "./files-tab";
 import { deviceTabs, osLine, type DeviceTab } from "./model";
 import { closeDevice, openDeviceTab } from "./nav";
+import { DeviceChatPanel, useDeviceChat } from "./device-chat";
 import { ScreenTab } from "./screen-tab";
 import { ShellTab } from "./shell-tab";
 import { useDevice } from "./store";
@@ -88,7 +89,7 @@ function TabBody({
 }) {
   switch (id) {
     case "screen":
-      return <ScreenTab api={api} device={device} active={active} />;
+      return <ScreenTab api={api} serverId={serverId} device={device} active={active} />;
     case "files":
       return <FilesTab api={api} serverId={serverId} device={device} />;
     case "shell":
@@ -118,6 +119,7 @@ export function DevicePage({
   const host = useDevice(serverId, device.childId ? device.deviceId : null);
   const tabs = useMemo(() => deviceTabs(device), [device]);
   const current: DeviceTab = tab && tabs.includes(tab) ? tab : (tabs[0] ?? "activity");
+  const chat = useDeviceChat(serverId, device);
   // Tabs visited on this device; a different device starts again from its first tab.
   const [visitedState, setVisitedState] = useState<{ key: string; tabs: DeviceTab[] }>({
     key: device.key,
@@ -142,6 +144,13 @@ export function DevicePage({
     void api
       .call("remote_devices.disconnect.request", { deviceId: device.deviceId })
       .then(() => toast.show(t("remoteDevices.disconnected", { name: device.name })))
+      .catch((error: unknown) => toast.error(errorMessage(error)));
+  }, [api, device.deviceId, device.name, t, toast]);
+  const reconnect = useCallback(() => {
+    if (!api) return;
+    void api
+      .call("remote_devices.reconnect.request", { deviceId: device.deviceId })
+      .then(() => toast.show(t("remoteDevices.reconnected", { name: device.name })))
       .catch((error: unknown) => toast.error(errorMessage(error)));
   }, [api, device.deviceId, device.name, t, toast]);
   const remove = useCallback(async () => {
@@ -172,16 +181,28 @@ export function DevicePage({
     () =>
       isChild ? null : (
         <>
-          <Button
-            size="sm"
-            variant="outline"
-            leftIcon={Power}
-            onPress={disconnect}
-            disabled={!device.online}
-            testID="remote-device-disconnect"
-          >
-            {t("remoteDevices.actions.disconnect")}
-          </Button>
+          {device.disconnectedByHost ? (
+            <Button
+              size="sm"
+              variant="default"
+              leftIcon={Plug}
+              onPress={reconnect}
+              testID="remote-device-reconnect"
+            >
+              {t("remoteDevices.actions.reconnect")}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              leftIcon={Power}
+              onPress={disconnect}
+              disabled={!device.online}
+              testID="remote-device-disconnect"
+            >
+              {t("remoteDevices.actions.disconnect")}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="destructive"
@@ -193,7 +214,7 @@ export function DevicePage({
           </Button>
         </>
       ),
-    [device.online, disconnect, isChild, pressRemove, t],
+    [device.disconnectedByHost, device.online, disconnect, isChild, pressRemove, reconnect, t],
   );
   const tabRow = useMemo(
     () => (
@@ -216,61 +237,70 @@ export function DevicePage({
     [device, host, tabRow],
   );
 
+  // The device agent's chat belongs to the Screen tab (ADR-0074 §3).
+  const chatPanel =
+    current === "screen" ? (
+      <DeviceChatPanel serverId={serverId} device={device} chat={chat} focused={focused} />
+    ) : null;
   return (
-    <View style={styles.root} testID="remote-device-page">
-      {compact ? (
-        <View style={styles.phoneHeader}>
-          <View style={styles.phoneTitleRow}>
-            <Pressable
-              onPress={closeDevice}
-              style={styles.back}
-              accessibilityRole="button"
-              accessibilityLabel={t("remoteDevices.actions.back")}
-              testID="remote-device-back"
-            >
-              <BackGlyph size={18} uniProps={fgTint} />
-            </Pressable>
-            <DeviceGlyph device={device} size={18} />
-            <Text style={styles.phoneTitle} numberOfLines={1} testID="remote-device-name">
-              {device.name}
+    <View style={compact ? styles.root : styles.row}>
+      <View style={styles.root} testID="remote-device-page">
+        {compact ? (
+          <View style={styles.phoneHeader}>
+            <View style={styles.phoneTitleRow}>
+              <Pressable
+                onPress={closeDevice}
+                style={styles.back}
+                accessibilityRole="button"
+                accessibilityLabel={t("remoteDevices.actions.back")}
+                testID="remote-device-back"
+              >
+                <BackGlyph size={18} uniProps={fgTint} />
+              </Pressable>
+              <DeviceGlyph device={device} size={18} />
+              <Text style={styles.phoneTitle} numberOfLines={1} testID="remote-device-name">
+                {device.name}
+              </Text>
+            </View>
+            <Text style={styles.osLine} numberOfLines={1}>
+              {`${osLine(device)} · ${t("remoteDevices.agentLine", { version: device.agentVersion })}`}
             </Text>
+            <DeviceChips device={device} host={host} />
+            {actions ? <View style={styles.phoneActions}>{actions}</View> : null}
+            {tabRow}
           </View>
-          <Text style={styles.osLine} numberOfLines={1}>
-            {`${osLine(device)} · ${t("remoteDevices.agentLine", { version: device.agentVersion })}`}
-          </Text>
-          <DeviceChips device={device} host={host} />
-          {actions ? <View style={styles.phoneActions}>{actions}</View> : null}
-          {tabRow}
+        ) : (
+          <PageHeader
+            icon={deviceIcon(device)}
+            title={device.name}
+            description={`${osLine(device)} · ${t("remoteDevices.agentLine", { version: device.agentVersion })}`}
+            actions={actions}
+            tabs={desktopTabs}
+            testID="remote-device-header"
+          />
+        )}
+        <View style={[styles.body, gutter ?? styles.compactGutter]}>
+          {visited.map((id) => (
+            <View key={id} style={id === current ? styles.tab : styles.hidden}>
+              <TabBody
+                id={id}
+                api={api}
+                serverId={serverId}
+                device={device}
+                active={focused && current === id}
+              />
+            </View>
+          ))}
         </View>
-      ) : (
-        <PageHeader
-          icon={deviceIcon(device)}
-          title={device.name}
-          description={`${osLine(device)} · ${t("remoteDevices.agentLine", { version: device.agentVersion })}`}
-          actions={actions}
-          tabs={desktopTabs}
-          testID="remote-device-header"
-        />
-      )}
-      <View style={[styles.body, gutter ?? styles.compactGutter]}>
-        {visited.map((id) => (
-          <View key={id} style={id === current ? styles.tab : styles.hidden}>
-            <TabBody
-              id={id}
-              api={api}
-              serverId={serverId}
-              device={device}
-              active={focused && current === id}
-            />
-          </View>
-        ))}
       </View>
+      {chatPanel}
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  root: { flex: 1, minHeight: 0 },
+  root: { flex: 1, minHeight: 0, minWidth: 0 },
+  row: { flex: 1, minHeight: 0, flexDirection: "row" },
   chips: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: theme.spacing[2] },
   desktopTabs: { gap: theme.spacing[3] },
   phoneHeader: {

@@ -43,6 +43,76 @@ type Daemon struct {
 	LastSAS   string
 	LastHello *wire.Hello
 	Connects  int
+	// HostDisconnected mirrors Disconnect in the app (ADR-0074 §5): admission answers
+	// device.rejected host_disconnected and holds the socket until the device sends device.reconnect.
+	HostDisconnected bool
+	parkedCh         *relay.Channel
+	OwnerReconnects  int
+}
+
+// Disconnect refuses the device until Reconnect: the live socket gets device.rejected
+// host_disconnected and closes; the redial is parked.
+func (d *Daemon) Disconnect(ctx context.Context) {
+	d.mu.Lock()
+	d.HostDisconnected = true
+	c := d.conn
+	d.conn = nil
+	d.mu.Unlock()
+	if c != nil {
+		_ = c.ch.SendJSON(ctx, map[string]any{"type": "device.rejected", "reason": wire.ReasonHostDisconnected, "message": "Disconnected by " + d.HostName})
+		_ = c.ch.Close(wire.CloseRejected, wire.ReasonHostDisconnected)
+	}
+}
+
+// Reconnect lets the device back in. This daemon drops the parked socket and lets the redial in;
+// the TypeScript daemon welcomes the parked socket in place.
+func (d *Daemon) Reconnect() {
+	d.mu.Lock()
+	d.HostDisconnected = false
+	ch := d.parkedCh
+	d.parkedCh = nil
+	d.mu.Unlock()
+	if ch != nil {
+		_ = ch.Close(1000, "reconnect")
+	}
+}
+
+// ConnectCount is the number of device sockets so far.
+func (d *Daemon) ConnectCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.Connects
+}
+
+// OwnerReconnectCount counts device.reconnect messages on parked sockets.
+func (d *Daemon) OwnerReconnectCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.OwnerReconnects
+}
+
+// park holds an admitted-but-refused socket until the owner's device.reconnect.
+func (d *Daemon) park(ctx context.Context, ch *relay.Channel) error {
+	if err := ch.SendJSON(ctx, map[string]any{"type": "device.rejected", "reason": wire.ReasonHostDisconnected, "message": "Disconnected by " + d.HostName}); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.parkedCh = ch
+	d.mu.Unlock()
+	for {
+		typ, _, err := recvJSON(ctx, ch)
+		if err != nil {
+			return err
+		}
+		if typ == "device.reconnect" {
+			d.mu.Lock()
+			d.HostDisconnected = false
+			d.OwnerReconnects++
+			d.parkedCh = nil
+			d.mu.Unlock()
+			return nil
+		}
+	}
 }
 
 type offer struct {
@@ -195,6 +265,14 @@ func (d *Daemon) session(ctx context.Context, ch *relay.Channel) error {
 		_ = ch.SendJSON(ctx, map[string]any{"type": "device.rejected", "reason": "bad_signature", "message": "bad signature"})
 		return errors.New("bad signature")
 	}
+	d.mu.Lock()
+	parked := d.HostDisconnected
+	d.mu.Unlock()
+	if parked {
+		if err := d.park(ctx, ch); err != nil {
+			return err
+		}
+	}
 	if err := ch.SendJSON(ctx, map[string]any{"type": "device.welcome", "deviceId": h.DeviceID, "serverId": d.ServerID, "hostName": d.HostName,
 		"heartbeatIntervalMs": wire.HeartbeatIntervalMs, "limits": map[string]any{"maxMessageBytes": wire.MaxMessageBytes, "fileChunkBytes": wire.FileChunkBytes, "fileWindowBytes": wire.FileWindowBytes}}); err != nil {
 		return err
@@ -305,8 +383,11 @@ type DeviceConn struct {
 	Events   chan map[string]any // pushes: acks, stopped, audit, exits, pull.done
 	chunks   chan chunk
 	Frames   chan Reply
-	done     chan struct{}
-	seq      int
+	// Video gets every device.live.video and device.live.cursor frame (H.264 must not lose one;
+	// a reader that falls 4096 behind loses the rest).
+	Video chan Reply
+	done  chan struct{}
+	seq   int
 }
 
 type chunk struct {
@@ -317,7 +398,7 @@ type chunk struct {
 
 func newDeviceConn(ch *relay.Channel, h *wire.Hello) *DeviceConn {
 	return &DeviceConn{ch: ch, Hello: h, waiters: map[string]chan Reply{}, sessions: map[string]chan wire.SessionResponse{},
-		Events: make(chan map[string]any, 4096), chunks: make(chan chunk, 64), Frames: make(chan Reply, 16), done: make(chan struct{})}
+		Events: make(chan map[string]any, 4096), chunks: make(chan chunk, 64), Frames: make(chan Reply, 16), Video: make(chan Reply, 4096), done: make(chan struct{})}
 }
 
 // Done closes when the socket ends.
@@ -347,6 +428,11 @@ func (c *DeviceConn) loop(ctx context.Context) {
 			case "device.live.frame":
 				select {
 				case c.Frames <- Reply{Type: "device.live.frame", Payload: h, Binary: append([]byte(nil), payload...)}:
+				default:
+				}
+			case "device.live.video", "device.live.cursor":
+				select {
+				case c.Video <- Reply{Type: fmt.Sprint(h["type"]), Payload: h, Binary: append([]byte(nil), payload...)}:
 				default:
 				}
 			case "device.shell.output":

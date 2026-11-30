@@ -8,7 +8,11 @@ interface ShowContextMenuInput {
 
 interface ApplicationMenuOptions {
   onNewWindow: () => void;
+  /** ADR-0075 §4: quits and stops the managed daemon whatever the keep-running setting says. */
+  onQuitAndStopDaemon: () => void;
 }
+
+export const QUIT_AND_STOP_DAEMON_LABEL = "Quit and stop the daemon";
 
 function withBrowserWindow(
   callback: (win: BrowserWindow) => void,
@@ -64,7 +68,7 @@ export function reloadActiveBrowserOrWindow({
   win.webContents.reload();
 }
 
-function buildApplicationMenuTemplate(
+export function buildApplicationMenuTemplate(
   options: ApplicationMenuOptions,
   capturing: boolean,
 ): Electron.MenuItemConstructorOptions[] {
@@ -85,6 +89,7 @@ function buildApplicationMenuTemplate(
               { role: "unhide" as const },
               { type: "separator" as const },
               { role: "quit" as const },
+              { label: QUIT_AND_STOP_DAEMON_LABEL, click: () => options.onQuitAndStopDaemon() },
             ],
           },
         ]
@@ -99,6 +104,13 @@ function buildApplicationMenuTemplate(
             options.onNewWindow();
           },
         },
+        ...(isMac
+          ? []
+          : [
+              { type: "separator" as const },
+              { role: "quit" as const },
+              { label: QUIT_AND_STOP_DAEMON_LABEL, click: () => options.onQuitAndStopDaemon() },
+            ]),
       ],
     },
     {
@@ -147,7 +159,8 @@ function buildApplicationMenuTemplate(
           click: withBrowserWindow((win) => {
             reloadActiveBrowserOrWindow({
               win,
-              getActiveBrowserContentsForHostWindow: getActiveJAgentDeskBrowserWebContentsForHostWindow,
+              getActiveBrowserContentsForHostWindow:
+                getActiveJAgentDeskBrowserWebContentsForHostWindow,
             });
           }),
         },
@@ -157,7 +170,8 @@ function buildApplicationMenuTemplate(
           click: withBrowserWindow((win) => {
             reloadActiveBrowserOrWindow({
               win,
-              getActiveBrowserContentsForHostWindow: getActiveJAgentDeskBrowserWebContentsForHostWindow,
+              getActiveBrowserContentsForHostWindow:
+                getActiveJAgentDeskBrowserWebContentsForHostWindow,
               ignoreCache: true,
             });
           }),

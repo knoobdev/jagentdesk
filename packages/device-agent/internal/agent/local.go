@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +13,29 @@ import (
 	"jagentdesk/device-agent/internal/files"
 	"jagentdesk/device-agent/internal/platform"
 	"jagentdesk/device-agent/internal/shell"
+	"jagentdesk/device-agent/internal/video"
 	"jagentdesk/device-agent/internal/wire"
 )
+
+// pixelsPerNotch converts `scroll` with `unit: "pixel"` to wheel notches on backends that only
+// scroll by notches (X11 buttons 4–7): browsers scroll about 100 px per notch.
+const pixelsPerNotch = 100
+
+// wheelAccumulator keeps the fraction of a notch that was not sent yet, so a trackpad's many
+// small deltas add up instead of being truncated to zero.
+type wheelAccumulator struct{ x, y float64 }
+
+func (w *wheelAccumulator) add(dx, dy float64, pixels bool) (int, int) {
+	if pixels {
+		dx, dy = dx/pixelsPerNotch, dy/pixelsPerNotch
+	}
+	w.x += dx
+	w.y += dy
+	ix, iy := int(w.x), int(w.y)
+	w.x -= float64(ix)
+	w.y -= float64(iy)
+	return ix, iy
+}
 
 // Local executes commands on this computer. Wire coordinates are pixels of
 // the controlled (primary) display; desktop coordinates add its origin.
@@ -27,6 +47,82 @@ type Local struct {
 	inputMu sync.Mutex // one input action at a time, never interleaved
 	liveMu  sync.Mutex
 	live    map[string]*liveStream
+
+	// ClipboardAllowed reports the owner's clipboard setting (set by the Agent).
+	ClipboardAllowed func() bool
+	clip             clipboardState
+	// held are mouse buttons a person pressed with button_down and has not released; the
+	// session's end releases them. wheel keeps sub-notch scroll remainders. Both under inputMu.
+	held  map[platform.Button]bool
+	wheel wheelAccumulator
+	// jpegRestarts restart an H.264 stream as JPEG under the same id (live_codec.go). Under liveMu.
+	jpegRestarts map[string]jpegRestart
+}
+
+// Features are the ADR-0076 abilities for device.hello / device.update.
+func (l *Local) Features(ctx context.Context) *wire.Features {
+	b := l.Ctl.B
+	f := &wire.Features{}
+	if b.Screen != nil {
+		for _, c := range video.Available(LiveLog) {
+			f.VideoEncoders = append(f.VideoEncoders, wire.VideoEncoder{Codec: c.Codec, API: c.API, Hardware: c.Hardware,
+				Profiles: c.Profiles, MaxWidth: c.MaxWidth, MaxHeight: c.MaxHeight, MaxFPS: c.MaxFPS})
+		}
+		f.Displays = true
+	}
+	f.Cursor = b.Cursor != nil
+	if b.Clipboard != nil {
+		f.ClipboardText = true
+		_, f.ClipboardImage = b.Clipboard.(platform.ClipboardImages)
+	}
+	f.PointerButtons = b.Input != nil
+	f.PixelScroll = b.Input != nil
+	return f
+}
+
+// Displays lists monitors when there is more than one.
+func (l *Local) Displays(ctx context.Context) []wire.Display {
+	if l.Ctl.B.Screen == nil {
+		return nil
+	}
+	ds, err := l.Ctl.B.Screen.Displays(ctx)
+	if err != nil || len(ds) < 2 {
+		return nil
+	}
+	out := make([]wire.Display, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, wire.Display{ID: d.ID, Name: d.Name, X: d.Bounds.X, Y: d.Bounds.Y, Width: d.Bounds.W, Height: d.Bounds.H, Scale: d.Scale, Primary: d.Primary})
+	}
+	return out
+}
+
+type displayKey struct{}
+
+// withDisplay makes every capture and input of this request (and a live stream it starts) use
+// the given display; "" = the primary one.
+func withDisplay(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, displayKey{}, id)
+}
+
+func displayOf(ctx context.Context) string {
+	id, _ := ctx.Value(displayKey{}).(string)
+	return id
+}
+
+// ReleaseButtons lets go of buttons held with button_down (session end, owner Stop).
+func (l *Local) ReleaseButtons(ctx context.Context) {
+	l.inputMu.Lock()
+	defer l.inputMu.Unlock()
+	if l.Ctl.B.Input == nil {
+		return
+	}
+	for b := range l.held {
+		_ = l.Ctl.B.Input.Button(ctx, b, false)
+	}
+	l.held = nil
 }
 
 func NewLocal(ctl *control.Controller, fm *files.Manager, sm *shell.Manager) *Local {
@@ -90,7 +186,7 @@ func platformErr(err error) *wire.Error {
 }
 
 func (l *Local) origin(ctx context.Context) (platform.Display, *wire.Error) {
-	d, err := l.Ctl.ResolveDisplay(ctx, "")
+	d, err := l.Ctl.ResolveDisplay(ctx, displayOf(ctx))
 	if err != nil {
 		return d, wire.Errorf(wire.ErrScreenUnavailable, "%v", err)
 	}
@@ -100,6 +196,11 @@ func (l *Local) origin(ctx context.Context) (platform.Display, *wire.Error) {
 func (l *Local) Handle(ctx context.Context, typ string, raw json.RawMessage, sink Sink) (map[string]any, *wire.Error) {
 	var env wire.Envelope
 	_ = json.Unmarshal(raw, &env)
+	var sel struct {
+		Display string `json:"display"`
+	}
+	_ = json.Unmarshal(raw, &sel)
+	ctx = withDisplay(ctx, sel.Display)
 	switch typ {
 	case "device.screenshot.request":
 		var p struct {
@@ -201,11 +302,34 @@ func (l *Local) Handle(ctx context.Context, typ string, raw json.RawMessage, sin
 			MaxEdge  int     `json:"maxEdge"`
 			Quality  int     `json:"quality"`
 		}
+		var o liveVideoOptions
 		if err := json.Unmarshal(raw, &p); err != nil || p.StreamID == "" {
 			return nil, bad("streamId is required")
 		}
-		l.startLive(SessionOf(ctx), ctx, p.StreamID, p.MaxFps, p.MaxEdge, p.Quality, sink)
-		return nil, nil
+		_ = json.Unmarshal(raw, &o)
+		startJPEG := func() {
+			l.startLive(SessionOf(ctx), ctx, p.StreamID, min(p.MaxFps, wire.LiveMaxFPS), p.MaxEdge, p.Quality, sink)
+			if o.Cursor || o.Clipboard {
+				if d, werr := l.origin(ctx); werr == nil {
+					l.liveMu.Lock()
+					ls := l.live[p.StreamID]
+					l.liveMu.Unlock()
+					if ls != nil {
+						l.startExtras(ls.ctx, p.StreamID, d, o, sink)
+					}
+				}
+			}
+		}
+		if o.Codec == "h264" && !video.Disabled {
+			if result, ok := l.startVideo(SessionOf(ctx), ctx, p.StreamID, o, sink); ok {
+				l.rememberJPEG(ctx, p.StreamID, startJPEG)
+				return result, nil
+			}
+		}
+		startJPEG()
+		return map[string]any{"codec": "jpeg"}, nil
+	case "device.clipboard.set.request", "device.clipboard.get.request":
+		return l.handleClipboard(ctx, typ, raw)
 	case "device.live.stop.request":
 		var p struct {
 			StreamID string `json:"streamId"`
@@ -298,7 +422,51 @@ func (l *Local) input(ctx context.Context, a wire.InputAction) *wire.Error {
 		if werr != nil {
 			return werr
 		}
-		return platformErr(l.Ctl.Scroll(ctx, &control.Point{X: x, Y: y}, int(a.DX), int(a.DY)))
+		if a.Unit == "pixel" {
+			if ps, ok := l.Ctl.B.Input.(platform.PixelScroller); ok {
+				if err := l.Ctl.B.Input.MoveTo(ctx, x, y); err != nil {
+					return platformErr(err)
+				}
+				return platformErr(ps.ScrollPixels(ctx, a.DX, a.DY))
+			}
+		}
+		dx, dy := l.wheel.add(a.DX, a.DY, a.Unit == "pixel")
+		if dx == 0 && dy == 0 {
+			if l.Ctl.B.Input == nil {
+				return wire.Errorf(wire.ErrNotSupported, "input is not available")
+			}
+			return platformErr(l.Ctl.B.Input.MoveTo(ctx, x, y))
+		}
+		return platformErr(l.Ctl.Scroll(ctx, &control.Point{X: x, Y: y}, dx, dy))
+	case "button_down", "button_up":
+		x, y, werr := inside(a.X, a.Y)
+		if werr != nil {
+			return werr
+		}
+		in := l.Ctl.B.Input
+		if in == nil {
+			return wire.Errorf(wire.ErrNotSupported, "input is not available")
+		}
+		b := platform.Button(a.Button)
+		if b != platform.ButtonLeft && b != platform.ButtonRight && b != platform.ButtonMiddle {
+			return bad("unknown button %q", a.Button)
+		}
+		if err := in.MoveTo(ctx, x, y); err != nil {
+			return platformErr(err)
+		}
+		down := a.Kind == "button_down"
+		if err := in.Button(ctx, b, down); err != nil {
+			return platformErr(err)
+		}
+		if down {
+			if l.held == nil {
+				l.held = map[platform.Button]bool{}
+			}
+			l.held[b] = true
+		} else {
+			delete(l.held, b)
+		}
+		return nil
 	case "type":
 		return platformErr(l.Ctl.Type(ctx, a.Text))
 	case "key":
@@ -565,142 +733,4 @@ func (l *Local) HandleFileChunk(transferID string, offset int64, data []byte, si
 		return
 	}
 	_ = sink.SendJSON(map[string]any{"type": "device.file.push.ack", "transferId": transferID, "offset": ack})
-}
-
-// ---------------------------------------------------------------- live view
-
-type liveStream struct {
-	session string
-	cancel  context.CancelFunc
-	// sendMu is held while a frame is being sent; stopLive takes it after
-	// cancelling so no frame leaves once stopLive returns.
-	sendMu sync.Mutex
-	mu     sync.Mutex
-	cond   *sync.Cond
-	sent   int64
-	acked  int64
-}
-
-func (l *Local) startLive(session string, parent context.Context, id string, fps float64, maxEdge, quality int, sink Sink) {
-	if fps <= 0 || fps > wire.LiveMaxFPS {
-		fps = wire.LiveMaxFPS
-	}
-	if maxEdge <= 0 || maxEdge > wire.ScreenshotMaxEdge {
-		maxEdge = wire.ScreenshotMaxEdge
-	}
-	// The stream outlives the start request's goroutine but not the session.
-	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
-	go func() {
-		select {
-		case <-parent.Done():
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	ls := &liveStream{session: session, cancel: cancel, acked: -1}
-	ls.cond = sync.NewCond(&ls.mu)
-	l.liveMu.Lock()
-	if old := l.live[id]; old != nil {
-		old.cancel()
-	}
-	l.live[id] = ls
-	l.liveMu.Unlock()
-	go func() {
-		defer l.stopLive(id)
-		interval := time.Duration(float64(time.Second) / fps)
-		var lastSum [32]byte
-		var lastSent time.Time
-		var seq int64
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
-			ls.mu.Lock()
-			unacked := seq - 1 - ls.acked
-			ls.mu.Unlock()
-			if unacked >= wire.LiveMaxUnackedFrames {
-				continue
-			}
-			shot, werr := l.capture(ctx, maxEdge, nil, quality)
-			if werr != nil {
-				continue
-			}
-			sum := sha256.Sum256(shot.JPEG)
-			if sum == lastSum && time.Since(lastSent) < 2*time.Second {
-				continue
-			}
-			header := map[string]any{"type": "device.live.frame", "streamId": id, "seq": seq, "mime": "image/jpeg",
-				"width": shot.Width, "height": shot.Height, "sourceWidth": shot.SourceWidth, "sourceHeight": shot.SourceHeight,
-				"sourceX": shot.sourceX, "sourceY": shot.sourceY}
-			ls.sendMu.Lock()
-			if ctx.Err() != nil {
-				ls.sendMu.Unlock()
-				return
-			}
-			err := sink.SendBinary(header, shot.JPEG)
-			ls.sendMu.Unlock()
-			if err != nil {
-				return
-			}
-			lastSum, lastSent = sum, time.Now()
-			seq++
-		}
-	}()
-}
-
-// LiveAck handles device.live.ack.
-func (l *Local) LiveAck(id string, seq int64) {
-	l.liveMu.Lock()
-	ls := l.live[id]
-	l.liveMu.Unlock()
-	if ls == nil {
-		return
-	}
-	ls.mu.Lock()
-	if seq > ls.acked {
-		ls.acked = seq
-	}
-	ls.mu.Unlock()
-}
-
-func (l *Local) stopLive(id string) {
-	l.liveMu.Lock()
-	ls := l.live[id]
-	delete(l.live, id)
-	l.liveMu.Unlock()
-	if ls != nil {
-		ls.cancel()
-		ls.sendMu.Lock() // wait out a frame already being sent
-		ls.sendMu.Unlock()
-	}
-}
-
-func (l *Local) StopLiveForSession(session string) {
-	l.liveMu.Lock()
-	var ids []string
-	for id, ls := range l.live {
-		if ls.session == session {
-			ids = append(ids, id)
-		}
-	}
-	l.liveMu.Unlock()
-	for _, id := range ids {
-		l.stopLive(id)
-	}
-}
-
-func (l *Local) StopAllLive() {
-	l.liveMu.Lock()
-	var ids []string
-	for id := range l.live {
-		ids = append(ids, id)
-	}
-	l.liveMu.Unlock()
-	for _, id := range ids {
-		l.stopLive(id)
-	}
 }

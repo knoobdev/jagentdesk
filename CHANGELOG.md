@@ -1,9 +1,38 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.6`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.7`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.7 — 2026-12-01
+
+Remote devices like remote desktop software: H.264 live view with OS encoders (30–60 fps, adaptive, JPEG fallback), pointer
+drawn in the app, two-way clipboard, typing straight into the device, Keys/View menus; a per-device agent chat; co-control
+with Pause agent; real Disconnect; one-click OpenH264 on Linux; Windows agent crash and 30 s input stall fixed; the app no
+longer starts by itself. Full notes: [docs/releases/v0.12.7.md](docs/releases/v0.12.7.md).
+
+### Changes
+
+- H.264 device video (ADR-0076): Windows Media Foundation + DXGI, macOS VideoToolbox, Android MediaCodec, Linux OpenH264;
+  WebCodecs decoding (WebView on phones); bitrate/picture-size control; keyframe requests; cursor and clipboard channels.
+- Remote-desktop input: app-drawn pointer, button down/up, pixel scroll, Keys menu, fullscreen, fit/100 %, pointer lock,
+  phone gestures; type straight into the focused live view (ADR-0074 §3).
+- Device page: the device's own agent pane with its composer docked; no Send-to picker; co-control with Pause/Resume agent;
+  Disconnect keeps the device offline until Reconnect (ADR-0074).
+- Linux device agent: "H.264 video (OpenH264)" tray switch / `openh264` CLI downloads Cisco's pinned, hash-checked binary
+  (ADR-0077); app hint in the View menu.
+- Prioritized writer per relay connection; adaptive 15 fps JPEG live view; resume after a device drop (ADR-0074 §2, §4).
+- No silent app launch (ADR-0075): shims never run the bundle, `jagentdesk open` never starts the app from an agent, Stop all
+  detached processes, Quit and stop the daemon, quit when the bundle is replaced, launch-cause log.
+
+### Fixes
+
+- Windows device agent crashed every 3–4 min while its screen was watched (system callback limit).
+- Input froze for 30 s on a slow link with a busy device (bitrate control index panic hung the stream and read loop); the
+  daemon no longer waits > 1 s behind an unanswered input, lost answers fail at once, the app no longer holds pointer moves.
+- A failed live start no longer leaves a stale stream that resumed twice after every reconnect.
+- H.264 encoder no longer closed while encoding (silent agent exit on a picture-size change).
 
 ## v0.12.6 — 2026-11-30
 

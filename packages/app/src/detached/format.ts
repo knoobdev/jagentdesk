@@ -34,3 +34,16 @@ export function describeCoders(group: AgentDetachedGroup): string {
     .map((cli) => i18n.t("detached.coder", { cli }))
     .join(" · ");
 }
+
+/**
+ * How many detached process groups to offer to stop with the agent, or 0 to ask nothing: the host
+ * can stop them all, the setting is on (its default), and the agent left some running.
+ */
+export function detachedToOfferStop(input: {
+  count: number | null | undefined;
+  supported: boolean;
+  setting: boolean | undefined;
+}): number {
+  if (!input.supported || input.setting === false) return 0;
+  return input.count && input.count > 0 ? input.count : 0;
+}

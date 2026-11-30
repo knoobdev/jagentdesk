@@ -8,8 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/jpeg"
+	"runtime"
+	"sync"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -19,6 +22,10 @@ import (
 
 // MaxLongSide is the spec 45.3 limit for screenshots sent to a model.
 const MaxLongSide = 1280
+
+// MaxVideoLongSide bounds the H.264 live view (DEVICE_VIDEO_MAX_EDGE); JPEG frames and
+// screenshots stay at MaxLongSide.
+const MaxVideoLongSide = 3840
 
 // Controller drives one backend.
 type Controller struct {
@@ -119,6 +126,29 @@ func (c *Controller) Screenshot(ctx context.Context, o ShotOptions) (*Shot, erro
 		if region.Empty() {
 			return nil, errors.New("region is outside the display")
 		}
+	}
+	if _, fast := s.(platform.ScaledScreen); fast && o.Region == nil {
+		// The whole display: grab it scaled the way the live view does (MIT-SHM, StretchBlt).
+		maxLong := o.MaxLongSide
+		if maxLong <= 0 || maxLong > MaxLongSide {
+			maxLong = MaxLongSide
+		}
+		f, err := c.LiveFrame(ctx, d, maxLong, nil)
+		if err != nil {
+			return nil, err
+		}
+		quality := o.Quality
+		var buf bytes.Buffer
+		jpegBytes, err := EncodeJPEG(f.Image, quality, &buf)
+		if err != nil {
+			return nil, err
+		}
+		b := f.Image.Rect
+		return &Shot{
+			JPEG: jpegBytes, Width: b.Dx(), Height: b.Dy(), Scale: float64(f.SourceWidth) / float64(b.Dx()),
+			OriginX: f.OriginX, OriginY: f.OriginY, DisplayID: d.ID,
+			SourceWidth: f.SourceWidth, SourceHeight: f.SourceHeight,
+		}, nil
 	}
 	img, err := s.Capture(ctx, d.ID, &region)
 	if err != nil {
@@ -342,4 +372,109 @@ func (c *Controller) Type(ctx context.Context, text string) error {
 		}
 	}
 	return nil
+}
+
+// Frame is one live-view capture before encoding: the display scaled so its long side is ≤ the
+// requested edge, and the physical area it covers.
+type Frame struct {
+	Image        *image.RGBA
+	OriginX      int
+	OriginY      int
+	SourceWidth  int
+	SourceHeight int
+}
+
+// LiveFrame captures a display for the live view (ADR-0074 §2). reuse, when it has the right
+// size, receives the scaled pixels so a running stream does not allocate a frame per tick. A
+// backend that implements platform.ScaledScreen scales during the copy (Windows StretchBlt),
+// which avoids copying the full-resolution desktop first.
+//
+// d is the display as resolved by the caller: a stream resolves it about once a second, not per
+// frame (enumerating displays costs more than a frame on some systems).
+func (c *Controller) LiveFrame(ctx context.Context, d platform.Display, maxLong int, reuse *image.RGBA) (*Frame, error) {
+	s, err := c.screen()
+	if err != nil {
+		return nil, err
+	}
+	if maxLong <= 0 || maxLong > MaxVideoLongSide {
+		maxLong = MaxLongSide
+	}
+	w, h := ScaledSize(d.Bounds.W, d.Bounds.H, maxLong)
+	dst := reuse
+	if dst == nil || dst.Rect.Dx() != w || dst.Rect.Dy() != h {
+		dst = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	f := &Frame{Image: dst, OriginX: d.Bounds.X, OriginY: d.Bounds.Y, SourceWidth: d.Bounds.W, SourceHeight: d.Bounds.H}
+	if scaled, ok := s.(platform.ScaledScreen); ok {
+		err := scaled.CaptureScaled(ctx, d, dst)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, platform.ErrUnsupported) {
+			return nil, err
+		}
+	}
+	img, err := s.Capture(ctx, d.ID, nil)
+	if err != nil {
+		return nil, err
+	}
+	b := img.Bounds()
+	f.SourceWidth, f.SourceHeight = b.Dx(), b.Dy()
+	if b.Dx() == w && b.Dy() == h {
+		draw.Copy(dst, image.Point{}, img, b, draw.Src, nil)
+	} else {
+		scaleBands(dst, img)
+	}
+	return f, nil
+}
+
+// scaleBands scales src into dst in horizontal bands on several cores: scaling is about as costly
+// as the JPEG encode and splits cleanly by rows.
+func scaleBands(dst *image.RGBA, src image.Image) {
+	sb := src.Bounds()
+	h := dst.Rect.Dy()
+	n := min(max(runtime.GOMAXPROCS(0)/2, 1), 4, max(h/64, 1))
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		y0, y1 := h*i/n, h*(i+1)/n
+		sy0 := sb.Min.Y + sb.Dy()*y0/h
+		sy1 := sb.Min.Y + sb.Dy()*y1/h
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			band := image.Rect(0, y0, dst.Rect.Dx(), y1)
+			draw.ApproxBiLinear.Scale(dst, band, src, image.Rect(sb.Min.X, sy0, sb.Max.X, sy1), draw.Src, nil)
+		}()
+	}
+	wg.Wait()
+}
+
+// ScaledSize is the size of a w×h area scaled so its long side is ≤ maxLong.
+func ScaledSize(w, h, maxLong int) (int, int) {
+	long := max(w, h)
+	if long <= maxLong {
+		return w, h
+	}
+	scale := float64(long) / float64(maxLong)
+	return max(1, int(float64(w)/scale+0.5)), max(1, int(float64(h)/scale+0.5))
+}
+
+// EncodeJPEG encodes a live frame.
+func EncodeJPEG(img image.Image, quality int, buf *bytes.Buffer) ([]byte, error) {
+	if quality <= 0 || quality > 95 {
+		quality = 70
+	}
+	buf.Reset()
+	if err := jpeg.Encode(buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), buf.Bytes()...), nil
+}
+
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+// PixelSum is a cheap fingerprint of a frame's pixels (hardware CRC32-C): equal sums mean an
+// unchanged screen, so the live view skips the JPEG encode and the send.
+func PixelSum(img *image.RGBA) uint32 {
+	return crc32.Checksum(img.Pix, castagnoli)
 }

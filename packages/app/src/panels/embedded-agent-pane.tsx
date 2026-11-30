@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from "react";
+import type { AgentAttachment } from "@jagentdesk/protocol/messages";
 import {
   createPaneFocusContextValue,
   PaneFocusProvider,
@@ -17,6 +18,8 @@ export interface EmbeddedAgentPaneProps {
   /** Unique per embedding, e.g. `sim-chat-<agentId>`. Keys the pane's attention and drafts. */
   tabId: string;
   onClose: () => void;
+  /** Context the pane's composer sends with every message without showing it (device page). */
+  composerHiddenAttachments?: AgentAttachment[];
   children: ReactNode;
 }
 
@@ -34,6 +37,7 @@ export function EmbeddedAgentPaneProvider({
   agentId,
   tabId,
   onClose,
+  composerHiddenAttachments,
   children,
 }: EmbeddedAgentPaneProps) {
   const pane = useMemo<PaneContextValue>(
@@ -47,8 +51,9 @@ export function EmbeddedAgentPaneProvider({
       retargetCurrentTab: noop,
       openFileInWorkspace: noop,
       openImportSheet: noop,
+      ...(composerHiddenAttachments ? { composerHiddenAttachments } : {}),
     }),
-    [serverId, workspaceId, tabId, agentId, onClose],
+    [serverId, workspaceId, tabId, agentId, onClose, composerHiddenAttachments],
   );
   const focus = useMemo(
     () => createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true }),

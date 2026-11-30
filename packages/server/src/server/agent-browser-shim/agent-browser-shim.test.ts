@@ -19,20 +19,21 @@ import {
   installAgentBrowserShims,
   writeAgentShimEndpoint,
 } from "./install.js";
-import { NO_BROWSER_HOST_MESSAGE } from "./shim-script.js";
+import { APP_LAUNCH_REFUSED_MESSAGE, NO_BROWSER_HOST_MESSAGE } from "./shim-script.js";
 
 const AGENT_ID = "11111111-2222-4333-8444-555555555555";
 const TOKEN = "shim-test-token";
 
 interface Posted {
   authorization: string | undefined;
-  body: { agentId: string; target: { url?: string; path?: string } };
+  body: { agentId: string; target: { url?: string; path?: string; fileUrl?: string } };
 }
 
 /** A stand-in for the daemon's open route: records requests, answers as configured. */
 class FakeDaemon {
   readonly posted: Posted[] = [];
   reply: { status: number; body: unknown } = { status: 200, body: { ok: true, url: "" } };
+  url = "";
   private server: Server | null = null;
 
   async start(): Promise<string> {
@@ -50,7 +51,7 @@ class FakeDaemon {
                 ok: true,
                 url:
                   body.target.url ??
-                  `http://127.0.0.1/served/${path.basename(body.target.path ?? "")}`,
+                  `http://127.0.0.1/served/${path.basename(body.target.path ?? body.target.fileUrl ?? "")}`,
               }
             : this.reply.body;
         res.writeHead(this.reply.status, { "content-type": "application/json" });
@@ -59,7 +60,8 @@ class FakeDaemon {
     });
     await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
     const { port } = this.server.address() as AddressInfo;
-    return `http://127.0.0.1:${port}/api/agent-browser/open`;
+    this.url = `http://127.0.0.1:${port}/api/agent-browser/open`;
+    return this.url;
   }
 
   async stop(): Promise<void> {
@@ -158,7 +160,7 @@ describe("agent browser shim", () => {
       ["-g", "https://example.org/x"],
       { url: "https://example.org/x" },
     ],
-    ["open file:// pdf", "open", ["file://WORKSPACE/a.pdf"], { path: "a.pdf" }],
+    ["open file:// pdf", "open", ["file://WORKSPACE/a.pdf"], { fileUrl: "file://WORKSPACE/a.pdf" }],
     [
       "xdg-open https URL",
       "xdg-open",
@@ -178,6 +180,9 @@ describe("agent browser shim", () => {
     if ("url" in expected) {
       expect(target).toEqual({ url: expected.url });
       expect(result.stdout).toBe(`Opened in the JAgentDesk browser: ${expected.url}\n`);
+    } else if ("fileUrl" in expected) {
+      expect(target).toEqual({ fileUrl: expected.fileUrl.replace("WORKSPACE", workspace) });
+      expect(result.stdout).toContain("Opened in the JAgentDesk browser: ");
     } else {
       expect(target).toEqual({ path: path.join(workspace, expected.path) });
       expect(result.stdout).toContain("Opened in the JAgentDesk browser: ");
@@ -219,9 +224,7 @@ describe("agent browser shim", () => {
     const pdf = pathToFileURL(path.join(workspace, "a.pdf")).href;
     const result = await run("/bin/sh", ["-c", `"$BROWSER" ${pdf}`]);
     expect(result.status).toBe(0);
-    expect(daemon.posted.map((entry) => entry.body.target)).toEqual([
-      { path: path.join(workspace, "a.pdf") },
-    ]);
+    expect(daemon.posted.map((entry) => entry.body.target)).toEqual([{ fileUrl: pdf }]);
   });
 
   it("takes the last argument as the URL when a dev server runs it with node", async () => {
@@ -272,6 +275,116 @@ describe("agent browser shim", () => {
     expect(daemon.posted).toEqual([]);
     expect(systemCalls()).toEqual([]);
   });
+
+  it.each([
+    ["open -a JAgentDesk", "open", ["-a", "JAgentDesk"]],
+    [
+      "open -n -g -a the bundle --args",
+      "open",
+      ["-n", "-g", "-a", "/Applications/JAgentDesk.app", "--args", "/tmp"],
+    ],
+    ["open -b the bundle id", "open", ["-b", "sh.jagentdesk.desktop"]],
+    ["open the app bundle", "open", ["/Applications/JAgentDesk.app"]],
+    [
+      "open the bundle's helper",
+      "open",
+      ["/Applications/JAgentDesk.app/Contents/Frameworks/JAgentDesk Helper.app"],
+    ],
+    ["open a jagentdesk: link", "open", ["jagentdesk://agent/abc"]],
+    ["xdg-open a jagentdesk: link", "xdg-open", ["JAgentDesk://agent/abc"]],
+    ["xdg-open the AppImage", "xdg-open", ["/home/u/Applications/JAgentDesk.AppImage"]],
+  ])("%s is refused: an agent never starts the app (ADR-0075 §1)", async (_label, name, args) => {
+    const result = await run(path.join(shimDir, name), args);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(APP_LAUNCH_REFUSED_MESSAGE);
+    expect(daemon.posted).toEqual([]);
+    expect(systemCalls()).toEqual([]);
+  });
+
+  it("still passes through a folder that is only named jagentdesk", async () => {
+    const folder = path.join(root, "jagentdesk");
+    spawnSync("mkdir", ["-p", folder]);
+    const result = await run(path.join(shimDir, "open"), [folder]);
+    expect(result.status).toBe(0);
+    expect(systemCalls()).toEqual([`open ${folder}`]);
+  });
+
+  it("with no daemon listening, fails short and runs nothing", async () => {
+    const quiet = path.join(root, "quiet-bin");
+    await installAgentBrowserShims({
+      dir: quiet,
+      nodePath: process.execPath,
+      electron: false,
+      platform: "darwin",
+    });
+    await writeAgentShimEndpoint({ dir: quiet, url: null, token: TOKEN });
+    const shim = agentShimEnv({ dir: quiet, basePath: `${fakeBin}:/usr/bin:/bin` });
+    for (const [name, args] of [
+      ["open", ["https://example.org"]],
+      ["xdg-open", ["report.html"]],
+      [BROWSER_SHIM_FILE, ["http://localhost:3000/"]],
+    ] as const) {
+      const result = await run(path.join(quiet, name), [...args], { PATH: shim.PATH });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Could not reach JAgentDesk");
+    }
+    expect(daemon.posted).toEqual([]);
+    expect(systemCalls()).toEqual([]);
+  });
+
+  it("never runs the daemon's Electron binary (ADR-0075 §1)", async () => {
+    // The packaged daemon is the app bundle's Electron run as Node. After the user replaces the
+    // app that path is the new build: the shim must not execute it, with or without a daemon.
+    const bundled = path.join(root, "JAgentDesk.app", "Contents", "MacOS");
+    spawnSync("mkdir", ["-p", bundled]);
+    const electronLog = path.join(root, "electron-calls.log");
+    const electronBinary = path.join(bundled, "JAgentDesk Helper");
+    writeFileSync(electronBinary, `#!/bin/sh\necho "$*" >> "${electronLog}"\nexit 0\n`, {
+      mode: 0o755,
+    });
+    const packaged = path.join(root, "packaged-bin");
+    await installAgentBrowserShims({
+      dir: packaged,
+      nodePath: electronBinary,
+      electron: true,
+      platform: "darwin",
+    });
+    await writeAgentShimEndpoint({ dir: packaged, url: daemon.url, token: TOKEN });
+    const shim = agentShimEnv({ dir: packaged, basePath: `${fakeBin}:/usr/bin:/bin` });
+    expect(readFileSync(path.join(packaged, "open"), "utf8")).not.toContain(electronBinary);
+    const opened = await run(path.join(packaged, "open"), ["https://example.org/e"], {
+      PATH: shim.PATH,
+    });
+    expect(opened.status).toBe(0);
+    expect(daemon.posted.map((entry) => entry.body.target)).toEqual([
+      { url: "https://example.org/e" },
+    ]);
+    const folder = await run(path.join(packaged, "open"), ["."], { PATH: shim.PATH });
+    expect(folder.status).toBe(0);
+    expect(systemCalls()).toEqual(["open ."]);
+    expect(existsSync(electronLog)).toBe(false);
+  });
+
+  it.skipIf(!existsSync("/bin/dash"))(
+    "works under dash, the /bin/sh of Debian and Ubuntu",
+    async () => {
+      const url = await run("/bin/dash", [path.join(shimDir, "xdg-open"), "https://example.org/d"]);
+      expect(url.status).toBe(0);
+      const file = await run("/bin/dash", [
+        path.join(shimDir, "open"),
+        "./report.html",
+        "data.xlsx",
+      ]);
+      expect(file.status).toBe(0);
+      const refused = await run("/bin/dash", [path.join(shimDir, "open"), "-a", "JAgentDesk"]);
+      expect(refused.status).toBe(1);
+      expect(daemon.posted.map((entry) => entry.body.target)).toEqual([
+        { url: "https://example.org/d" },
+        { path: path.join(workspace, "report.html") },
+      ]);
+      expect(systemCalls()).toEqual(["open data.xlsx"]);
+    },
+  );
 
   const python = spawnSync("python3", ["--version"]).status === 0;
   it.skipIf(!python)("is what Python's webbrowser runs", async () => {

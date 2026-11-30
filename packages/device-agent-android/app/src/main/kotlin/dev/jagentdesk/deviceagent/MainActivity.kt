@@ -64,7 +64,7 @@ class MainActivity : Activity() {
                     Ui.text(this, statusLine(), size = 16f)
                     st.detail?.takeIf { st.phase != "online" }?.let { Ui.text(this, it, muted = true) }
                     if (rt.agent.paused) Ui.button(this, "Resume control") { rt.agent.setPaused(false) }
-                    if (st.phase == "offline" || st.phase == "rejected" || st.phase == "disabled") Ui.button(this, "Reconnect") { rt.client.reconnectNow() }
+                    if (st.phase == "offline" || st.phase == "rejected" || st.phase == "disabled" || st.phase == "host_disconnected") Ui.button(this, "Reconnect") { rt.client.reconnectNow() }
                 }
                 if (rt.store.pairing() == null) {
                     Ui.button(this, "Pair with a host") { startActivity(Intent(this@MainActivity, PairActivity::class.java)) }
@@ -86,11 +86,15 @@ class MainActivity : Activity() {
                 addView(group)
                 val shell = Ui.toggle(this, "Allow shell (inside this app's storage)", s.allowShell) {}
                 val files = Ui.toggle(this, "Allow file transfer", s.allowFiles) {}
+                val clipboard = Ui.toggle(this, "Share clipboard with the host", s.allowClipboard) {}
                 Ui.text(this, "Relay server (empty = the hosted relay)", muted = true)
                 val relay = Ui.field(this, "desk-relay.jagents.workers.dev", s.relay)
                 Ui.button(this, "Save settings") {
                     val mode = if (group.checkedRadioButtonId == 2) "unattended" else "ask"
-                    val next = Settings(name.text.toString().trim().ifEmpty { s.name }, mode, shell.isChecked, files.isChecked, relay.text.toString().trim())
+                    val next = Settings(
+                        name = name.text.toString().trim().ifEmpty { s.name }, mode = mode, allowShell = shell.isChecked,
+                        allowFiles = files.isChecked, allowClipboard = clipboard.isChecked, relay = relay.text.toString().trim(),
+                    )
                     if (mode == "unattended" && s.mode != "unattended") {
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle("Allow unattended control?")
@@ -158,6 +162,7 @@ class MainActivity : Activity() {
             "removed" -> "This device was removed in the app"
             "disabled" -> "Remote devices is turned off on the host"
             "rejected" -> "The host refused this device"
+            "host_disconnected" -> st.detail ?: "Disconnected by ${st.hostName ?: "your host"}"
             else -> st.phase
         }
     }

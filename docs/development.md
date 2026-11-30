@@ -476,6 +476,14 @@ sending a message. Use `jagentdesk://h/<server-id>/agent/<agent-id>`, or run
 `jagentdesk agent open <agent-id>`. The CLI reads the local daemon's server ID by
 default; pass `--server <server-id>` when targeting another server.
 
+`jagentdesk [path]` and `jagentdesk agent open` hand the request to a running desktop app first:
+while it runs, the app's main process listens on loopback and records where in
+`desktop-app.json` (owner-only) in its daemon home (`packages/server/src/server/desktop-handoff.ts`).
+Only an interactive terminal outside an agent starts the app when none runs. With
+`JAGENTDESK_AGENT_ID` set (every agent and everything it starts, detached or not) or without a TTY
+the command prints "JAgentDesk is not running" instead (ADR-0075 §2). A detached coder that called
+`open -n -g -a JAgentDesk` after the user replaced the app is how the app once started by itself.
+
 ## Agent state
 
 Agent data lives at:

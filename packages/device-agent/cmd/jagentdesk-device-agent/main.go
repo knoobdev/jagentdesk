@@ -34,6 +34,7 @@ import (
 	"jagentdesk/device-agent/internal/sysinfo"
 	"jagentdesk/device-agent/internal/tray"
 	"jagentdesk/device-agent/internal/update"
+	"jagentdesk/device-agent/internal/video"
 	"jagentdesk/device-agent/internal/wire"
 )
 
@@ -58,6 +59,9 @@ Usage: jagentdesk-device-agent [--home DIR] <command> [flags]
   install | uninstall start automatically at login (per-user service)
   permissions         macOS: show Screen Recording / Accessibility status
   diag [--tree] [--filter TEXT] [--backend x11|wayland]   check capture, input and the UI tree locally
+  openh264 enable|disable|status|remove [--yes]
+                      Linux: H.264 video with Cisco's OpenH264 (enable downloads it; --yes without a terminal)
+  licenses            third-party licenses (Cisco's OpenH264 terms on Linux)
   version
 `)
 }
@@ -123,6 +127,10 @@ func main() {
 		}
 	case "diag":
 		err = diagCmd(args)
+	case "openh264":
+		err = openH264Cmd(home, args)
+	case "licenses":
+		err = licensesCmd()
 	case "version", "--version", "-v":
 		fmt.Println("jagentdesk-device-agent", sysinfo.Version)
 	case "help", "-h", "--help":
@@ -133,6 +141,10 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
+		var usageErr errUsage
+		if errors.As(err, &usageErr) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -187,6 +199,7 @@ func settingsCmd(home string, args []string) error {
 	sh := fs.String("shell", "", "on | off")
 	fl := fs.String("files", "", "on | off")
 	au := fs.String("auto-update", "", "on | off")
+	cb := fs.String("clipboard", "", "on | off (share the clipboard with the host)")
 	var folders multi
 	fs.Var(&folders, "folder", "allowed folder (repeatable)")
 	_ = fs.Parse(args)
@@ -215,7 +228,7 @@ func settingsCmd(home string, args []string) error {
 	for _, kv := range []struct {
 		v   string
 		dst *bool
-	}{{*sh, &st.AllowShell}, {*fl, &st.AllowFileTransfer}, {*au, &st.AutoUpdate}} {
+	}{{*sh, &st.AllowShell}, {*fl, &st.AllowFileTransfer}, {*au, &st.AutoUpdate}, {*cb, &st.AllowClipboard}} {
 		if kv.v != "" {
 			b, err := onOff(kv.v)
 			if err != nil {
@@ -479,6 +492,10 @@ func (h helloSource) Children() []wire.Child {
 	return h.ios()
 }
 func (h helloSource) Status() *wire.Status { return nil }
+func (h helloSource) Features(ctx context.Context) *wire.Features {
+	return h.local.Features(ctx)
+}
+func (h helloSource) Displays(ctx context.Context) []wire.Display { return h.local.Displays(ctx) }
 
 func runAgent(home string, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
@@ -487,6 +504,8 @@ func runAgent(home string, args []string) error {
 	display := fs.String("display", "", "X11 display (default $DISPLAY)")
 	noDialog := fs.Bool("no-dialog", false, "answer consent only from the tray/settings page/CLI")
 	_ = fs.Parse(args)
+	// JAGENTDESK_DEVICE_VIDEO=off: live view in JPEG only (an encoder that misbehaves on this machine).
+	video.Disabled = os.Getenv("JAGENTDESK_DEVICE_VIDEO") == "off"
 
 	store, err := state.Open(home)
 	if err != nil {
@@ -498,8 +517,14 @@ func runAgent(home string, args []string) error {
 		return err
 	}
 	defer logf.Close()
-	log := slog.New(slog.NewTextHandler(multiWriter{logf, os.Stderr}, nil))
+	// JAGENTDESK_DEVICE_LOG_LEVEL=debug traces every daemon request (type, requestId, timings).
+	level := slog.LevelInfo
+	if os.Getenv("JAGENTDESK_DEVICE_LOG_LEVEL") == "debug" {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(multiWriter{logf, os.Stderr}, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(log)
+	agent.LiveLog = log
 	if err := lockSingleInstance(home); err != nil {
 		return err
 	}
@@ -553,6 +578,8 @@ func runAgent(home string, args []string) error {
 		ind.SetConnection(connLabel(s))
 	}}
 	ag.OnPolicyChange(client.SendUpdate)
+	// Before the first hello: it decides whether OpenH264 is offered.
+	codec := startOpenH264(home, local, client, tr, log)
 	if ios != nil {
 		ios.OnChange(client.SendUpdate)
 	}
@@ -564,7 +591,7 @@ func runAgent(home string, args []string) error {
 			}
 			return b.Permissions()
 		},
-		StartPairing: pr.Start, PairStatus: pr.Status, PairAnswer: pr.Answer,
+		StartPairing: pr.Start, PairStatus: pr.Status, PairAnswer: pr.Answer, OpenH264: codec,
 		Unpair: func() error {
 			ag.Stop("owner_stop")
 			if err := store.SavePairing(nil); err != nil {
@@ -617,13 +644,17 @@ func runAgent(home string, args []string) error {
 		<-ctx.Done()
 		tr.Quit()
 	}()
-	tr.Run(tray.Actions{
+	actions := tray.Actions{
 		Stop:         func() { ag.Stop("owner_stop") },
 		Pause:        ag.SetPaused,
 		OpenSettings: func() { openLocal(srv.URL()) },
 		OpenActivity: func() { openLocal(srv.URL()) },
 		Quit:         cancel,
-	}, nil)
+	}
+	if codec != nil {
+		actions.Codec = &codecMenu{m: codec, log: log}
+	}
+	tr.Run(actions, nil)
 	cancel()
 	return nil
 }
@@ -642,6 +673,8 @@ func connLabel(s conn.State) string {
 		return "Remote devices is off on the host"
 	case "rejected":
 		return "Refused: " + s.Detail
+	case "host_disconnected":
+		return s.Detail + " — Reconnect in Settings"
 	}
 	return "Offline — retrying"
 }

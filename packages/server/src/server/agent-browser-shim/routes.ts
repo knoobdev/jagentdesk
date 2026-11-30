@@ -123,6 +123,8 @@ const OpenRequestSchema = z.object({
   target: z.union([
     z.object({ url: z.string().regex(/^https?:\/\//i) }),
     z.object({ path: z.string().min(1) }),
+    // The /bin/sh shim (ADR-0075 §1) sends file: URLs undecoded.
+    z.object({ fileUrl: z.string().regex(/^file:\/\//i) }),
   ]),
 });
 
@@ -142,6 +144,23 @@ function hasToken(header: string | undefined, token: string): boolean {
   const provided = Buffer.from(match[1].trim());
   const expected = Buffer.from(token);
   return provided.length === expected.length && timingSafeEqual(provided, expected);
+}
+
+type OpenTarget = z.infer<typeof OpenRequestSchema>["target"];
+
+async function resolveTarget(
+  deps: Pick<AgentBrowserOpenDependencies, "shares" | "baseUrl">,
+  target: OpenTarget,
+): Promise<{ url: string } | { error: string }> {
+  if ("url" in target) return { url: target.url };
+  if ("path" in target) return localFileUrl(deps, target.path);
+  let filePath: string;
+  try {
+    filePath = fileURLToPath(target.fileUrl);
+  } catch {
+    return { error: "Not a local file URL." };
+  }
+  return localFileUrl(deps, filePath);
 }
 
 /** The loopback URL the in-app browser loads a local web file from (shared with its directory). */
@@ -204,7 +223,7 @@ export function createAgentBrowserOpenRouteHandler(
       if (!parsed.success) {
         res
           .status(400)
-          .json({ ok: false, message: "Expected { agentId, target: { url | path } }" });
+          .json({ ok: false, message: "Expected { agentId, target: { url | path | fileUrl } }" });
         return;
       }
       const { agentId, target } = parsed.data;
@@ -213,8 +232,7 @@ export function createAgentBrowserOpenRouteHandler(
         res.status(404).json({ ok: false, message: `Unknown JAgentDesk agent ${agentId}` });
         return;
       }
-      const resolved =
-        "url" in target ? { url: target.url } : await localFileUrl(deps, target.path);
+      const resolved = await resolveTarget(deps, target);
       if ("error" in resolved) {
         res.status(400).json({ ok: false, message: resolved.error });
         return;

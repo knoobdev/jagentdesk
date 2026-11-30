@@ -10,14 +10,21 @@ import {
   DEVICE_HEARTBEAT_INTERVAL_MS,
   DEVICE_MAX_MESSAGE_BYTES,
   DEVICE_PROTOCOL_VERSION,
+  DEVICE_LIVE_MAX_FPS,
   DEVICE_SCREENSHOT_MAX_EDGE,
+  DEVICE_VIDEO_MAX_FPS,
+  DEVICE_VIDEO_MIN_KBPS,
   deviceAuthSignedText,
+  type DeviceBinaryHeader,
   type DeviceCapability,
+  type DeviceDisplay,
+  type DeviceFeatures,
   type DeviceHello,
   type DeviceInputAction,
   type DeviceRect,
   type DeviceScope,
   type DeviceScreen,
+  type DeviceToDaemonMessage,
   type DeviceUiNode,
 } from "@jagentdesk/protocol/remote-devices/wire";
 import type { Logger } from "pino";
@@ -28,7 +35,12 @@ import type {
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { AuditLog, type AuditEntry } from "./audit.js";
 import { fullScreenMapping, toDevicePoint, type ScreenshotMapping } from "./coords.js";
-import { DeviceLink, DeviceRequestError, type DeviceInbound } from "./device-link.js";
+import {
+  DeviceLink,
+  DeviceRequestError,
+  type DeviceInbound,
+  type DeviceRequestOptions,
+} from "./device-link.js";
 import { DevicePairing, type PairingDeps, type PairingView } from "./pairing.js";
 import { DeviceRegistry } from "./registry.js";
 import { sensitiveAtPoint, sensitiveNode } from "./sensitive.js";
@@ -64,7 +76,14 @@ export interface DeviceView {
   online: boolean;
   /** `online`, `offline`, `in_use`, `waiting_for_owner`. */
   state: "online" | "offline" | "in_use" | "waiting_for_owner";
+  /** The agent holding the lease, else the person when their input is on. */
   inUseBy: { kind: "agent"; agentId: string; agentTitle: string } | { kind: "user" } | null;
+  /** Disconnect in the app: offline and refused until Reconnect (ADR-0074 §5). */
+  disconnectedByHost: boolean;
+  /** The person took control (their input is on, next to any agent). */
+  userControl: boolean;
+  /** Pause agent: every agent call on this target fails with "Paused by the user". */
+  agentPaused: boolean;
   lastSeenMs: number;
   pairedAtMs: number;
   policy: DeviceRecord["policy"];
@@ -75,6 +94,9 @@ export interface DeviceView {
   /** iOS host child state (`ready`, `passcode_needed`, …). */
   childState: string | null;
   resignDueInDays: number | null;
+  /** Video encoders, cursor, clipboard, pointer and display abilities (ADR-0076). */
+  features?: DeviceFeatures;
+  displays?: DeviceDisplay[];
 }
 
 export interface ScreenshotResult {
@@ -107,17 +129,80 @@ export interface RemoteDevicesDeps {
 const ADMISSION_TIMEOUT_MS = 30_000;
 /** A device may sit on the pairing screen while the owner reads it. */
 const PAIRING_TIMEOUT_MS = 15 * 60_000;
+/** An agent's tool result notes the person's input sent within this window (ADR-0074 §1). */
+export const USER_ACTIVE_WINDOW_MS = 5_000;
+/**
+ * How long an input step that left but is not answered yet holds the next one. Answers take
+ * well under a second even on a congested 2 Mbit/s link; beyond this the next step goes out behind
+ * it on the wire.
+ */
+export const INPUT_STALL_MS = 1_000;
 const SCREEN_SCOPES: DeviceScope[] = ["screen"];
 const INPUT_SCOPES: DeviceScope[] = ["screen", "input"];
+
+export type LiveCodec = "h264" | "jpeg";
+
+/** What one viewer asks of a live stream (`remote_devices.live.start`). */
+export interface LiveOptions {
+  maxFps: number;
+  /** Codecs the viewer decodes; absent = JPEG only. */
+  codecs?: LiveCodec[];
+  maxKbps?: number;
+  videoMaxEdge?: number;
+  cursor?: boolean;
+  clipboard?: boolean;
+  display?: string;
+}
+
+/** One app session watching a stream; each callback is its own fan-out (rpc.ts). */
+export interface LiveViewer {
+  frame(frame: LiveFrame): void;
+  video(packet: LiveVideoPacket): void;
+  cursor(cursor: LiveCursor): void;
+  clipboard(change: LiveClipboard): void;
+}
+
+/** What the stream asks the device for: the viewers' options merged. */
+interface LiveWant {
+  codec: LiveCodec;
+  maxFps: number;
+  maxKbps?: number;
+  videoMaxEdge?: number;
+  cursor: boolean;
+  clipboard: boolean;
+  display?: string;
+}
 
 interface LiveStream {
   streamId: string;
   key: string;
   /** Null while the person's session is being upgraded (screen → screen,input). */
   session: DeviceSession | null;
-  maxFps: number;
-  subscribers: Map<string, (frame: LiveFrame) => void>;
+  subscribers: Map<string, LiveViewer>;
+  /** What each subscriber asked for; the stream runs at the most any of them needs. */
+  options: Map<string, LiveOptions>;
+  want: LiveWant;
+  /** What the device answered (`device.live.start.response`). */
+  running: LiveStartResult;
+  /** Last pointer per shape, so a viewer that joins later can draw it (ADR-0076 §2). */
+  cursorShapes: Map<string, LiveCursor>;
+  lastCursor: LiveCursor | null;
+  /** Latest `live.feedback` of each subscriber, combined for the device. */
+  feedback: Map<string, LiveFeedback>;
 }
+
+export interface LiveStartResult {
+  streamId: string;
+  codec: LiveCodec;
+  codecString?: string;
+  width?: number;
+  height?: number;
+}
+
+/** Device rate control as the agent reports it in each frame (ADR-0074 §2). */
+export type LiveFrameStats = NonNullable<
+  Extract<DeviceBinaryHeader, { type: "device.live.frame" }>["stats"]
+>;
 
 export interface LiveFrame {
   deviceKey: string;
@@ -128,6 +213,123 @@ export interface LiveFrame {
   sourceWidth: number;
   sourceHeight: number;
   jpeg: Uint8Array;
+  capturedAtMs?: number;
+  stats?: LiveFrameStats;
+}
+
+/** One H.264 access unit (`device.live.video`, ADR-0076). */
+export interface LiveVideoPacket {
+  deviceKey: string;
+  streamId: string;
+  seq: number;
+  codec: string;
+  keyframe: boolean;
+  tsUs: number;
+  width: number;
+  height: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  codecString?: string;
+  avcC?: string;
+  data: Uint8Array;
+  capturedAtMs?: number;
+  stats?: LiveFrameStats;
+}
+
+/** The device pointer (`device.live.cursor`); `png` only when the shape is new. */
+export interface LiveCursor {
+  deviceKey: string;
+  streamId: string;
+  x: number;
+  y: number;
+  visible: boolean;
+  shapeId?: string;
+  width?: number;
+  height?: number;
+  hotX?: number;
+  hotY?: number;
+  scale?: number;
+  png?: Uint8Array;
+}
+
+export interface LiveClipboard {
+  deviceKey: string;
+  text?: string;
+  imagePngBase64?: string;
+}
+
+/** A viewer's numbers (`remote_devices.live.feedback`) plus its session's queue in the daemon. */
+export interface LiveFeedback {
+  latencyMs?: number;
+  rttMs?: number;
+  decodeMs?: number;
+  fps?: number;
+  kbps?: number;
+  dropped?: number;
+  maxKbps?: number;
+  queuedBytes?: number;
+}
+
+function hasH264(features: DeviceFeatures | undefined): boolean {
+  return features?.videoEncoders?.some((encoder) => encoder.codec === "h264") === true;
+}
+
+/**
+ * The viewers' options merged into one request: H.264 only when every viewer decodes it and the
+ * device can encode it; the highest rate anyone asks for (capped per codec); the lowest bitrate
+ * ceiling; the pointer and clipboard when anyone wants them and the device has them.
+ */
+export function mergeLiveOptions(
+  options: Iterable<LiveOptions>,
+  features: DeviceFeatures | undefined,
+): LiveWant {
+  const list = [...options];
+  const h264 =
+    hasH264(features) &&
+    list.length > 0 &&
+    list.every((option) => option.codecs?.includes("h264") === true);
+  const codec: LiveCodec = h264 ? "h264" : "jpeg";
+  const fps = Math.max(0.1, ...list.map((option) => option.maxFps));
+  const ceilings = list.flatMap((option) => (option.maxKbps ? [option.maxKbps] : []));
+  const edges = list.flatMap((option) => (option.videoMaxEdge ? [option.videoMaxEdge] : []));
+  let display: string | undefined;
+  for (const option of list) if (option.display) display = option.display;
+  return {
+    codec,
+    maxFps: Math.min(fps, codec === "h264" ? DEVICE_VIDEO_MAX_FPS : DEVICE_LIVE_MAX_FPS),
+    ...(ceilings.length > 0 ? { maxKbps: Math.min(...ceilings) } : {}),
+    ...(edges.length > 0 ? { videoMaxEdge: Math.max(...edges) } : {}),
+    cursor: features?.cursor === true && list.some((option) => option.cursor),
+    clipboard:
+      (features?.clipboardText === true || features?.clipboardImage === true) &&
+      list.some((option) => option.clipboard),
+    ...(display && features?.displays ? { display } : {}),
+  };
+}
+
+/** Viewers' feedback combined the way the device's rate control should see it: the worst. */
+export function mergeLiveFeedback(entries: Iterable<LiveFeedback>): LiveFeedback {
+  const list = [...entries];
+  const pick = (field: keyof LiveFeedback, how: "max" | "min" | "sum") => {
+    const values = list.flatMap((entry) =>
+      typeof entry[field] === "number" ? [entry[field]] : [],
+    );
+    if (values.length === 0) return {};
+    let value: number;
+    if (how === "sum") value = values.reduce((sum, item) => sum + item, 0);
+    else value = how === "max" ? Math.max(...values) : Math.min(...values);
+    return { [field]: value };
+  };
+  return {
+    ...pick("latencyMs", "max"),
+    ...pick("rttMs", "max"),
+    ...pick("decodeMs", "max"),
+    ...pick("fps", "min"),
+    ...pick("kbps", "min"),
+    ...pick("dropped", "sum"),
+    ...pick("maxKbps", "min"),
+    ...pick("queuedBytes", "max"),
+  };
 }
 
 function verifyDeviceSignature(publicKey: string, text: string, signature: string): boolean {
@@ -143,15 +345,47 @@ function verifyDeviceSignature(publicKey: string, text: string, signature: strin
 }
 
 function liveStartRequest(stream: LiveStream, session: DeviceSession, target: DeviceTarget) {
+  const want = stream.want;
   return {
     type: "device.live.start.request" as const,
     sessionId: session.sessionId,
     ...(target.childId ? { target: target.childId } : {}),
     streamId: stream.streamId,
-    maxFps: stream.maxFps,
+    maxFps: want.maxFps,
     maxEdge: DEVICE_SCREENSHOT_MAX_EDGE,
+    // The starting (and best) quality; agents from v0.12.7 lower it while the link is congested.
     quality: 60,
+    // H.264 (ADR-0076): the JPEG fields above stay, so a device whose encoder fails answers
+    // `codec: "jpeg"` and streams JPEG.
+    ...(want.codec === "h264"
+      ? {
+          codec: "h264" as const,
+          minKbps: DEVICE_VIDEO_MIN_KBPS,
+          ...(want.maxKbps ? { maxKbps: want.maxKbps } : {}),
+          ...(want.videoMaxEdge ? { videoMaxEdge: want.videoMaxEdge } : {}),
+        }
+      : {}),
+    ...(want.cursor ? { cursor: true } : {}),
+    ...(want.clipboard ? { clipboard: true } : {}),
+    ...(want.display ? { display: want.display } : {}),
   };
+}
+
+/**
+ * Input the device can take: held buttons need `features.pointerButtons`; pixel scrolling becomes
+ * wheel notches (100 px each) on devices without `features.pixelScroll`.
+ */
+export function forDevice(
+  action: DeviceInputAction,
+  features: DeviceFeatures | undefined,
+): DeviceInputAction {
+  if ((action.kind === "button_down" || action.kind === "button_up") && !features?.pointerButtons)
+    throw new DeviceToolError("not_supported", "This device cannot hold a mouse button");
+  if (action.kind === "scroll" && action.unit === "pixel" && !features?.pixelScroll) {
+    const { unit: _unit, ...rest } = action;
+    return { ...rest, dx: action.dx / 100, dy: action.dy / 100 };
+  }
+  return action;
 }
 
 function requireCapability(
@@ -175,6 +409,15 @@ export class RemoteDevicesService {
   private readonly mappings = new Map<string, ScreenshotMapping>();
   private readonly live = new Map<string, LiveStream>();
   private readonly unattached = new Set<DeviceLink>();
+  /** Device id → its socket parked with `host_disconnected`, kept so Reconnect is instant. */
+  private readonly parked = new Map<string, { link: DeviceLink; hello: DeviceHello }>();
+  /**
+   * Target key → tail of its input queue. The person's and the agents' input actions run one at a
+   * time in arrival order, so a click never lands in the middle of another actor's typing.
+   */
+  private readonly inputQueues = new Map<string, Promise<unknown>>();
+  /** Target key → when the person last sent input. */
+  private readonly userInputAtMs = new Map<string, number>();
   private removeHandler: (() => void) | null = null;
   private readonly log: Logger;
 
@@ -220,10 +463,15 @@ export class RemoteDevicesService {
     this.removeHandler = null;
     this.pairing.stop();
     this.sessions.stop();
-    for (const link of [...this.links.values(), ...this.unattached])
+    for (const link of [
+      ...this.links.values(),
+      ...this.unattached,
+      ...[...this.parked.values()].map((entry) => entry.link),
+    ])
       link.close(1001, "Daemon stopping");
     this.links.clear();
     this.unattached.clear();
+    this.parked.clear();
   }
 
   // ── Admission ─────────────────────────────────────────────────────────
@@ -328,6 +576,42 @@ export class RemoteDevicesService {
       )
     )
       return reject("bad_signature", "Signature check failed");
+    if (record.disconnectedByHost) return this.park(link, record.deviceId, hello);
+    this.accept(link, record.deviceId, hello);
+  }
+
+  /**
+   * Disconnect (ADR-0074 §5): refuse the device with `host_disconnected` but keep its socket, so
+   * the device does not redial and Reconnect (here or on the device) takes effect at once.
+   */
+  private park(link: DeviceLink, deviceId: string, hello: DeviceHello): void {
+    const previous = this.parked.get(deviceId);
+    if (previous && previous.link !== link)
+      previous.link.close(DEVICE_CLOSE_REPLACED, "Replaced by a newer connection");
+    this.parked.set(deviceId, { link, hello });
+    this.log.info({ deviceId }, "remote_device_parked_host_disconnected");
+    void link
+      .sendJson({
+        type: "device.rejected",
+        reason: "host_disconnected",
+        message: `Disconnected by ${this.deps.host.offerContext().hostName}`,
+      })
+      .catch(() => {});
+    const stop = link.onInbound((inbound) => {
+      if (inbound.kind !== "json" || inbound.message.type !== "device.reconnect") return;
+      stop();
+      this.audit.append({ device_id: deviceId, actor: "owner", action: "reconnected", ok: true });
+      this.reconnect(deviceId, "owner");
+    });
+    link.onClose(() => {
+      if (this.parked.get(deviceId)?.link === link) this.parked.delete(deviceId);
+    });
+  }
+
+  private accept(link: DeviceLink, deviceId: string, hello: DeviceHello): void {
+    const record = this.registry.get(deviceId);
+    if (!record) return link.close(DEVICE_CLOSE_REMOVED, "removed");
+    const serverId = this.deps.host.offerContext().serverId;
     const previous = this.links.get(record.deviceId);
     if (previous && previous !== link)
       previous.close(DEVICE_CLOSE_REPLACED, "Replaced by a newer connection");
@@ -341,6 +625,9 @@ export class RemoteDevicesService {
       ...(hello.screen ? { screen: hello.screen } : {}),
       ...(hello.children ? { children: hello.children } : {}),
       ...(hello.status ? { status: hello.status } : {}),
+      // An agent that lost an ability (older build after a downgrade) must not keep it here.
+      features: hello.features,
+      displays: hello.displays,
     });
     void link.sendJson({
       type: "device.welcome",
@@ -355,15 +642,24 @@ export class RemoteDevicesService {
       },
     });
     link.onInbound((inbound) => this.dispatch(record.deviceId, link, inbound));
-    link.onClose((code) => {
+    const onlineAtMs = Date.now();
+    link.onClose((code, reason) => {
       if (this.links.get(record.deviceId) !== link) return;
       this.links.delete(record.deviceId);
       this.registry.update(record.deviceId, { lastSeenMs: Date.now() });
       this.sessions.deviceOffline(record.deviceId);
-      for (const stream of this.live.values())
-        if (parseTargetKey(stream.key).deviceId === record.deviceId)
-          this.live.delete(stream.streamId);
-      this.log.info({ deviceId: record.deviceId, code }, "remote_device_offline");
+      // The person's live streams stay: granted sessions outlive a relay drop on the device for
+      // 2 minutes, so the stream resumes when the device is back (ADR-0074 §4).
+      this.log.info(
+        {
+          deviceId: record.deviceId,
+          code,
+          reason,
+          connectedMs: Date.now() - onlineAtMs,
+          lastInboundAgoMs: Date.now() - link.lastInboundAtMs,
+        },
+        "remote_device_offline",
+      );
       this.audit.append({
         device_id: record.deviceId,
         actor: "daemon",
@@ -381,7 +677,78 @@ export class RemoteDevicesService {
     for (const wake of this.onlineWaiters.get(record.deviceId) ?? []) wake();
     this.onlineWaiters.delete(record.deviceId);
     this.catchUpShells(record.deviceId);
+    this.resumeLiveAfterReconnect(record.deviceId);
     this.emitDevice(record.deviceId);
+  }
+
+  /** Live view packets: JPEG frames, H.264 access units and the pointer (ADR-0074 §2, ADR-0076). */
+  private dispatchLive(link: DeviceLink, header: DeviceBinaryHeader, payload: Uint8Array): void {
+    if (header.type === "device.live.frame" || header.type === "device.live.video")
+      // Both are acked: the device's window follows the daemon's acks (ADR-0074 §2, ADR-0076).
+      void link
+        .sendJson({ type: "device.live.ack", streamId: header.streamId, seq: header.seq })
+        .catch(() => {});
+    const stream =
+      "streamId" in header && typeof header.streamId === "string"
+        ? this.live.get(header.streamId)
+        : undefined;
+    if (!stream) return;
+    if (header.type === "device.live.frame") {
+      // A device whose encoder died keeps the same stream on JPEG.
+      stream.running.codec = "jpeg";
+      const { type: _type, mime: _mime, sourceX: _x, sourceY: _y, ...fields } = header;
+      const frame: LiveFrame = { deviceKey: stream.key, ...fields, jpeg: payload };
+      for (const viewer of stream.subscribers.values()) viewer.frame(frame);
+    } else if (header.type === "device.live.video") {
+      stream.running.codec = "h264";
+      if (header.codecString) stream.running.codecString = header.codecString;
+      const { type: _type, sourceX: _x, sourceY: _y, ...fields } = header;
+      const packet: LiveVideoPacket = { deviceKey: stream.key, ...fields, data: payload };
+      for (const viewer of stream.subscribers.values()) viewer.video(packet);
+    } else if (header.type === "device.live.cursor") this.dispatchCursor(stream, header, payload);
+  }
+
+  private dispatchCursor(
+    stream: LiveStream,
+    header: Extract<DeviceBinaryHeader, { type: "device.live.cursor" }>,
+    payload: Uint8Array,
+  ): void {
+    const { type: _type, ...fields } = header;
+    const cursor: LiveCursor = {
+      deviceKey: stream.key,
+      ...fields,
+      ...(payload.length > 0 ? { png: payload } : {}),
+    };
+    if (cursor.png && cursor.shapeId) {
+      stream.cursorShapes.set(cursor.shapeId, cursor);
+      // A handful of shapes per session (arrow, I-beam, hand, resize…); keep the newest.
+      if (stream.cursorShapes.size > 32)
+        stream.cursorShapes.delete(stream.cursorShapes.keys().next().value!);
+    }
+    stream.lastCursor = cursor;
+    for (const viewer of stream.subscribers.values()) viewer.cursor(cursor);
+  }
+
+  /** The device clipboard changed while a stream with `clipboard: true` runs. */
+  private deliverClipboard(
+    message: Extract<DeviceToDaemonMessage, { type: "device.clipboard.changed" }>,
+  ): void {
+    const stream = this.live.get(message.streamId);
+    if (!stream) return;
+    const change: LiveClipboard = {
+      deviceKey: stream.key,
+      ...(message.text !== undefined ? { text: message.text } : {}),
+      ...(message.imagePngBase64 !== undefined ? { imagePngBase64: message.imagePngBase64 } : {}),
+    };
+    for (const [subscriberId, viewer] of stream.subscribers)
+      if (stream.options.get(subscriberId)?.clipboard) viewer.clipboard(change);
+    this.auditAction(
+      { kind: "user" },
+      stream.key,
+      "clipboard_from_device",
+      true,
+      change.text !== undefined ? `${change.text.length} chars` : "image",
+    );
   }
 
   private dispatch(deviceId: string, link: DeviceLink, inbound: DeviceInbound): void {
@@ -392,28 +759,14 @@ export class RemoteDevicesService {
       else if (header.type === "device.shell.output") {
         if (!this.shells.append(header.shellId, header.offset, inbound.payload))
           this.catchUpShell(header.shellId);
-      } else if (header.type === "device.live.frame") {
-        void link
-          .sendJson({ type: "device.live.ack", streamId: header.streamId, seq: header.seq })
-          .catch(() => {});
-        const stream = this.live.get(header.streamId);
-        if (!stream) return;
-        const frame: LiveFrame = {
-          deviceKey: stream.key,
-          streamId: header.streamId,
-          seq: header.seq,
-          width: header.width,
-          height: header.height,
-          sourceWidth: header.sourceWidth,
-          sourceHeight: header.sourceHeight,
-          jpeg: inbound.payload,
-        };
-        for (const subscriber of stream.subscribers.values()) subscriber(frame);
-      }
+      } else this.dispatchLive(link, header, inbound.payload);
       return;
     }
     const message = inbound.message;
     switch (message.type) {
+      case "device.clipboard.changed":
+        this.deliverClipboard(message);
+        return;
       case "device.update": {
         const { type: _type, ...patch } = message;
         this.registry.update(deviceId, patch);
@@ -538,10 +891,11 @@ export class RemoteDevicesService {
     const child = childId ? record.children?.find((entry) => entry.childId === childId) : undefined;
     const online = this.isOnline(record.deviceId) && (!child || isChildUsable(child));
     const lease = this.sessions.holder(key);
+    const userControl = this.sessions.isTakenOver(key);
     let inUseBy: DeviceView["inUseBy"] = null;
-    if (this.sessions.isTakenOver(key)) inUseBy = { kind: "user" };
-    else if (lease?.actor.kind === "agent")
+    if (lease?.actor.kind === "agent")
       inUseBy = { kind: "agent", agentId: lease.actor.agentId, agentTitle: lease.actor.agentTitle };
+    else if (userControl) inUseBy = { kind: "user" };
     let state: DeviceView["state"] = "online";
     if (!online) state = "offline";
     else if (lease?.state === "pending") state = "waiting_for_owner";
@@ -559,6 +913,9 @@ export class RemoteDevicesService {
       online,
       state,
       inUseBy,
+      disconnectedByHost: record.disconnectedByHost === true,
+      userControl,
+      agentPaused: this.sessions.isAgentPaused(key),
       lastSeenMs: online ? Date.now() : record.lastSeenMs,
       pairedAtMs: record.pairedAtMs,
       policy: record.policy,
@@ -568,6 +925,8 @@ export class RemoteDevicesService {
       status: child ? null : (record.status ?? null),
       childState: child?.state ?? null,
       resignDueInDays: child?.resignDueInDays ?? null,
+      ...(!child && record.features ? { features: record.features } : {}),
+      ...(!child && record.displays ? { displays: record.displays } : {}),
     };
   }
 
@@ -589,7 +948,8 @@ export class RemoteDevicesService {
     const record = this.registry.get(deviceId);
     if (!record) return false;
     this.sessions.endAll("removed", deviceId);
-    const link = this.links.get(deviceId);
+    const link = this.links.get(deviceId) ?? this.parked.get(deviceId)?.link;
+    this.parked.delete(deviceId);
     this.registry.remove(deviceId);
     if (link) {
       void link
@@ -605,12 +965,41 @@ export class RemoteDevicesService {
     return true;
   }
 
-  /** Ends every session of the device (agents lose the lease); the device stays paired. */
+  /**
+   * Disconnect (ADR-0074 §5): ends every session, drops the device's socket and refuses it with
+   * `host_disconnected` until Reconnect. The pairing stays; Remove is what forgets the device.
+   */
   disconnect(deviceId: string): boolean {
     if (!this.registry.get(deviceId)) return false;
+    this.registry.update(deviceId, { disconnectedByHost: true });
     this.sessions.endAll("released", deviceId);
+    const link = this.links.get(deviceId);
+    if (link) {
+      // A current agent waits on the parked socket after it redials once; an older one retries
+      // every 30 s and is refused each time.
+      void link
+        .sendJson({
+          type: "device.rejected",
+          reason: "host_disconnected",
+          message: `Disconnected by ${this.deps.host.offerContext().hostName}`,
+        })
+        .finally(() => link.close(4001, "host_disconnected"));
+    }
     this.audit.append({ device_id: deviceId, actor: "user", action: "disconnected", ok: true });
     this.emitDevice(deviceId);
+    return true;
+  }
+
+  /** Reconnect from the app (`user`) or the device (`owner`): a parked socket is admitted now. */
+  reconnect(deviceId: string, by: "user" | "owner" = "user"): boolean {
+    if (!this.registry.get(deviceId)) return false;
+    this.registry.update(deviceId, { disconnectedByHost: false });
+    if (by === "user")
+      this.audit.append({ device_id: deviceId, actor: "user", action: "reconnected", ok: true });
+    const parked = this.parked.get(deviceId);
+    this.parked.delete(deviceId);
+    if (parked?.link.isOpen) this.accept(parked.link, deviceId, parked.hello);
+    else this.emitDevice(deviceId);
     return true;
   }
 
@@ -828,7 +1217,13 @@ export class RemoteDevicesService {
       async ({ link, session, target, capabilities }) => {
         const touch = ["tap", "long_press", "swipe"].includes(action.kind);
         requireCapability({ capabilities }, touch ? "touch" : "input");
-        const mapped = options.space === "image" ? this.mapAction(actor, key, action) : action;
+        const features = this.featuresOf(target);
+        const mapped = forDevice(
+          options.space === "image" ? this.mapAction(actor, key, action) : action,
+          features,
+        );
+        // The person's input goes to the display they watch (ADR-0076 §2).
+        const display = actor.kind === "user" ? this.liveDisplay(key) : undefined;
         if (
           actor.kind === "agent" &&
           capabilities.includes("a11y_tree") &&
@@ -846,12 +1241,22 @@ export class RemoteDevicesService {
             toolName: options.toolName ?? `device_${action.kind}`,
           });
         }
-        await link.request({
-          type: "device.input.request",
-          sessionId: session.sessionId,
-          ...(target.childId ? { target: target.childId } : {}),
-          action: mapped,
-        });
+        await this.enqueueInput(key, actor, (ordered) =>
+          link.request(
+            {
+              type: "device.input.request",
+              sessionId: session.sessionId,
+              ...(target.childId ? { target: target.childId } : {}),
+              action: mapped,
+              ...(display ? { display } : {}),
+            },
+            undefined,
+            ordered,
+          ),
+        );
+        // A person's pointer moves arrive up to 60 times a second; the audit keeps the clicks,
+        // drags, keys and scrolls around them.
+        if (actor.kind === "user" && action.kind === "move") return;
         this.auditAction(
           actor,
           key,
@@ -913,12 +1318,18 @@ export class RemoteDevicesService {
         const action: DeviceInputAction = capabilities.includes("touch")
           ? { kind: "tap", x, y }
           : { kind: "click", x, y, button: "left", count: 1 };
-        await link.request({
-          type: "device.input.request",
-          sessionId: session.sessionId,
-          ...(target.childId ? { target: target.childId } : {}),
-          action,
-        });
+        await this.enqueueInput(key, actor, (ordered) =>
+          link.request(
+            {
+              type: "device.input.request",
+              sessionId: session.sessionId,
+              ...(target.childId ? { target: target.childId } : {}),
+              action,
+            },
+            undefined,
+            ordered,
+          ),
+        );
         this.auditAction(actor, key, "tap_element", true);
         return node;
       },
@@ -988,6 +1399,7 @@ export class RemoteDevicesService {
           }
           this.sessions.touch(session);
           await new Promise((resolve) => setTimeout(resolve, 1_000));
+          this.sessions.assertNotPaused(key, actor);
         }
       },
     );
@@ -1003,13 +1415,73 @@ export class RemoteDevicesService {
   ): Promise<void> {
     await this.withSession(key, actor, scopes, async ({ link, session, target, capabilities }) => {
       requireCapability({ capabilities }, capability);
-      await link.request({
-        ...request,
-        sessionId: session.sessionId,
-        ...(target.childId ? { target: target.childId } : {}),
-      } as never);
+      const send = (ordered?: DeviceRequestOptions) =>
+        link.request(
+          {
+            ...request,
+            sessionId: session.sessionId,
+            ...(target.childId ? { target: target.childId } : {}),
+          } as never,
+          undefined,
+          ordered,
+        );
+      // Open and OS buttons drive the screen, so they share the input queue; file calls do not.
+      await (scopes.includes("input") ? this.enqueueInput(key, actor, send) : send());
       this.auditAction(actor, key, request.type.replace(/^device\.|\.request$/g, ""), true, detail);
     });
+  }
+
+  /**
+   * Runs one input step of `actor` on `key` after every step queued before it (ADR-0074 §1: one
+   * queue in arrival order). An agent step that waited behind others is checked against Pause
+   * agent again before it runs.
+   *
+   * The next step goes out when this one is answered, or {@link INPUT_STALL_MS} after this one
+   * left while its answer is still missing. The device runs input in arrival order either way,
+   * so order holds, and an answer that is slow or lost (a congested link) never freezes the
+   * input behind it; the device's answer to that later step fails a lost one at once
+   * (`DeviceLink` ordered requests).
+   */
+  private enqueueInput<T>(
+    key: string,
+    actor: DeviceActor,
+    run: (ordered: DeviceRequestOptions) => Promise<T>,
+  ): Promise<T> {
+    if (actor.kind === "user") this.userInputAtMs.set(key, Date.now());
+    const previous = this.inputQueues.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const turn = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let stall: ReturnType<typeof setTimeout> | null = null;
+    const next = previous.then(() => {
+      this.sessions.assertNotPaused(key, actor);
+      return run({
+        ordered: true,
+        onWritten: () => {
+          stall = setTimeout(release, INPUT_STALL_MS);
+          stall.unref?.();
+        },
+      });
+    });
+    void next
+      .catch(() => {})
+      .finally(() => {
+        if (stall) clearTimeout(stall);
+        release();
+      });
+    this.inputQueues.set(key, turn);
+    void turn.then(() => {
+      if (this.inputQueues.get(key) === turn) this.inputQueues.delete(key);
+      return undefined;
+    });
+    return next;
+  }
+
+  /** True when the person sent input on `key` in the last 5 s (ADR-0074 §1). */
+  userActiveRecently(key: string, nowMs = Date.now()): boolean {
+    const at = this.userInputAtMs.get(key);
+    return at !== undefined && nowMs - at <= USER_ACTIVE_WINDOW_MS;
   }
 
   private mapAction(actor: DeviceActor, key: string, action: DeviceInputAction): DeviceInputAction {
@@ -1382,13 +1854,30 @@ export class RemoteDevicesService {
   async liveSubscribe(
     key: string,
     subscriberId: string,
-    onFrame: (frame: LiveFrame) => void,
-    maxFps: number,
-  ): Promise<string> {
+    viewer: LiveViewer,
+    options: LiveOptions,
+  ): Promise<LiveStartResult> {
+    const requested: LiveOptions = {
+      ...options,
+      maxFps: Math.min(Math.max(options.maxFps, 0.1), DEVICE_VIDEO_MAX_FPS),
+    };
     const existing = [...this.live.values()].find((stream) => stream.key === key);
     if (existing) {
-      existing.subscribers.set(subscriberId, onFrame);
-      return existing.streamId;
+      existing.subscribers.set(subscriberId, viewer);
+      existing.options.set(subscriberId, requested);
+      await this.retuneLive(existing);
+      // A viewer that joins a running H.264 stream decodes from the next keyframe; the pointer
+      // it has not seen yet comes from the shapes kept here.
+      if (existing.running.codec === "h264") this.liveKeyframe(key, "subscribe");
+      if (existing.lastCursor) {
+        const shape = existing.lastCursor.shapeId
+          ? existing.cursorShapes.get(existing.lastCursor.shapeId)
+          : undefined;
+        viewer.cursor(
+          shape?.png ? { ...existing.lastCursor, png: shape.png } : existing.lastCursor,
+        );
+      }
+      return { ...existing.running };
     }
     return this.withSession(
       key,
@@ -1397,26 +1886,73 @@ export class RemoteDevicesService {
       async ({ link, session, target, capabilities }) => {
         requireCapability({ capabilities }, "live");
         const streamId = `lv_${randomBytes(9).toString("base64url")}`;
+        const optionsBySubscriber = new Map([[subscriberId, requested]]);
         const stream: LiveStream = {
           streamId,
           key,
           session,
-          maxFps: Math.min(Math.max(maxFps, 0.1), 4),
-          subscribers: new Map([[subscriberId, onFrame]]),
+          subscribers: new Map([[subscriberId, viewer]]),
+          options: optionsBySubscriber,
+          want: mergeLiveOptions(optionsBySubscriber.values(), this.featuresOf(target)),
+          running: { streamId, codec: "jpeg" },
+          cursorShapes: new Map(),
+          lastCursor: null,
+          feedback: new Map(),
         };
         this.live.set(streamId, stream);
-        await link.request(liveStartRequest(stream, session, target));
-        this.auditAction({ kind: "user" }, key, "live_start", true);
-        return streamId;
+        try {
+          await this.startLive(link, stream, session, target);
+        } catch (error) {
+          // A device that lost the session answers no_session and withSession runs this again
+          // with a new stream: a failed one must not stay behind (it was resumed next to the
+          // real one after every reconnect, two encoders on the device).
+          if (this.live.get(streamId) === stream) this.live.delete(streamId);
+          throw error;
+        }
+        this.auditAction({ kind: "user" }, key, "live_start", true, stream.running.codec);
+        return { ...stream.running };
       },
     );
+  }
+
+  private featuresOf(target: DeviceTarget): DeviceFeatures | undefined {
+    if (target.childId) return undefined;
+    return this.registry.get(target.deviceId)?.features;
+  }
+
+  /** Sends `device.live.start` for the stream's current wants and records what the device runs. */
+  private async startLive(
+    link: DeviceLink,
+    stream: LiveStream,
+    session: DeviceSession,
+    target: DeviceTarget,
+  ): Promise<void> {
+    const { payload } = await link.request(liveStartRequest(stream, session, target));
+    const codec: LiveCodec = payload.codec === "h264" ? "h264" : "jpeg";
+    stream.running = {
+      streamId: stream.streamId,
+      codec,
+      ...(typeof payload.codecString === "string" ? { codecString: payload.codecString } : {}),
+      ...(typeof payload.width === "number" ? { width: payload.width } : {}),
+      ...(typeof payload.height === "number" ? { height: payload.height } : {}),
+    };
+    if (stream.want.codec === "h264" && codec !== "h264")
+      this.log.info(
+        { deviceKey: stream.key, streamId: stream.streamId },
+        "remote_device_live_h264_fell_back_to_jpeg",
+      );
   }
 
   async liveUnsubscribe(key: string, subscriberId: string): Promise<void> {
     for (const stream of this.live.values()) {
       if (stream.key !== key) continue;
       stream.subscribers.delete(subscriberId);
-      if (stream.subscribers.size > 0) continue;
+      stream.options.delete(subscriberId);
+      stream.feedback.delete(subscriberId);
+      if (stream.subscribers.size > 0) {
+        await this.retuneLive(stream).catch(() => {});
+        continue;
+      }
       this.live.delete(stream.streamId);
       const link = this.links.get(parseTargetKey(key).deviceId);
       if (link?.isOpen && stream.session?.state === "granted")
@@ -1430,6 +1966,113 @@ export class RemoteDevicesService {
       if (!this.sessions.isTakenOver(key))
         this.sessions.release(parseTargetKey(key), { kind: "user" });
     }
+  }
+
+  /** The viewer's decoder needs an IDR (joined late, decode error, a gap): `device.live.keyframe`. */
+  liveKeyframe(key: string, reason?: string): void {
+    const stream = [...this.live.values()].find((entry) => entry.key === key);
+    const link = this.links.get(parseTargetKey(key).deviceId);
+    if (!stream || !link?.isOpen || stream.running.codec !== "h264") return;
+    void link
+      .sendJson({
+        type: "device.live.keyframe",
+        streamId: stream.streamId,
+        ...(reason ? { reason: reason.slice(0, 64) } : {}),
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * One viewer's numbers (about once a second): combined with the other viewers' (the worst wins)
+   * and passed to the device's rate control as `device.live.feedback` (ADR-0076 §1).
+   */
+  liveFeedback(key: string, subscriberId: string, feedback: LiveFeedback): void {
+    const stream = [...this.live.values()].find((entry) => entry.key === key);
+    const link = this.links.get(parseTargetKey(key).deviceId);
+    if (!stream || !stream.subscribers.has(subscriberId)) return;
+    stream.feedback.set(subscriberId, feedback);
+    if (!link?.isOpen || stream.running.codec !== "h264") return;
+    void link
+      .sendJson({
+        type: "device.live.feedback",
+        streamId: stream.streamId,
+        ...mergeLiveFeedback(stream.feedback.values()),
+      })
+      .catch(() => {});
+  }
+
+  /** A pointer image this stream already received (for a viewer that missed it). */
+  cursorShape(key: string, shapeId: string): Uint8Array | undefined {
+    return [...this.live.values()].find((entry) => entry.key === key)?.cursorShapes.get(shapeId)
+      ?.png;
+  }
+
+  /** The display the person watches; their input goes there too. */
+  private liveDisplay(key: string): string | undefined {
+    return [...this.live.values()].find((entry) => entry.key === key)?.want.display;
+  }
+
+  /** Puts text (or a PNG) on the device clipboard, in line with the person's input (ADR-0076 §2). */
+  async clipboardSet(
+    key: string,
+    value: { text?: string; imagePngBase64?: string },
+  ): Promise<void> {
+    const actor: DeviceActor = { kind: "user" };
+    await this.withSession(key, actor, INPUT_SCOPES, async ({ link, session, target }) => {
+      this.requireClipboard(target, value.imagePngBase64 !== undefined);
+      await this.enqueueInput(key, actor, (ordered) =>
+        link.request(
+          {
+            type: "device.clipboard.set.request",
+            sessionId: session.sessionId,
+            ...(value.text !== undefined ? { text: value.text } : {}),
+            ...(value.imagePngBase64 !== undefined ? { imagePngBase64: value.imagePngBase64 } : {}),
+          },
+          undefined,
+          ordered,
+        ),
+      );
+      this.auditAction(
+        actor,
+        key,
+        "clipboard_to_device",
+        true,
+        value.text !== undefined ? `${value.text.length} chars` : "image",
+      );
+    });
+  }
+
+  async clipboardGet(key: string): Promise<{ text?: string; imagePngBase64?: string }> {
+    return this.withSession(
+      key,
+      { kind: "user" },
+      SCREEN_SCOPES,
+      async ({ link, session, target }) => {
+        this.requireClipboard(target, false);
+        const { payload } = await link.request({
+          type: "device.clipboard.get.request",
+          sessionId: session.sessionId,
+        });
+        return {
+          ...(typeof payload.text === "string" ? { text: payload.text } : {}),
+          ...(typeof payload.imagePngBase64 === "string"
+            ? { imagePngBase64: payload.imagePngBase64 }
+            : {}),
+        };
+      },
+    );
+  }
+
+  private requireClipboard(target: DeviceTarget, image: boolean): void {
+    const record = this.registry.get(target.deviceId);
+    const features = this.featuresOf(target);
+    if (!(image ? features?.clipboardImage : features?.clipboardText))
+      throw new DeviceToolError("not_supported", "This device does not share its clipboard");
+    if (record?.policy.allowClipboard !== true)
+      throw new DeviceToolError(
+        "not_permitted",
+        "The device owner has not allowed clipboard sharing",
+      );
   }
 
   /**
@@ -1455,6 +2098,46 @@ export class RemoteDevicesService {
     }
   }
 
+  /** Restarts a running stream when its viewers' merged wants changed (same id, same session). */
+  private async retuneLive(stream: LiveStream): Promise<void> {
+    const target = parseTargetKey(stream.key);
+    const want = mergeLiveOptions(stream.options.values(), this.featuresOf(target));
+    if (JSON.stringify(want) === JSON.stringify(stream.want)) return;
+    stream.want = want;
+    const session = stream.session;
+    const link = this.links.get(target.deviceId);
+    if (!session || session.state !== "granted" || !link?.isOpen) return;
+    await this.startLive(link, stream, session, session.target).catch((error: unknown) =>
+      this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_retune_failed"),
+    );
+  }
+
+  /**
+   * The device is back after a drop: restart the person's streams under the same id and session
+   * (the device keeps granted sessions for 2 minutes, so no new consent). A device that lost the
+   * session (it restarted) is asked once more by `withSession`.
+   */
+  private resumeLiveAfterReconnect(deviceId: string): void {
+    for (const stream of this.live.values()) {
+      if (parseTargetKey(stream.key).deviceId !== deviceId || !stream.session) continue;
+      const scopes = stream.session.scopes;
+      void this.withSession(
+        stream.key,
+        { kind: "user" },
+        scopes,
+        async ({ link, session, target }) => {
+          if (this.live.get(stream.streamId) !== stream) return;
+          stream.session = session;
+          await this.startLive(link, stream, session, target);
+          this.log.info({ deviceId, streamId: stream.streamId }, "remote_device_live_resumed");
+        },
+      ).catch((error: unknown) => {
+        if (this.live.get(stream.streamId) === stream) this.live.delete(stream.streamId);
+        this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_resume_failed");
+      });
+    }
+  }
+
   /** Restarts the person's live streams of `session.target` that lost their session to an upgrade. */
   private resumeLive(session: DeviceSession): void {
     const link = this.links.get(session.target.deviceId);
@@ -1462,12 +2145,10 @@ export class RemoteDevicesService {
       if (stream.key !== session.target.key || stream.session) continue;
       stream.session = session;
       if (!link?.isOpen) continue;
-      void link
-        .request(liveStartRequest(stream, session, session.target))
-        .catch((error: unknown) => {
-          if (this.live.get(stream.streamId) === stream) this.live.delete(stream.streamId);
-          this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_resume_failed");
-        });
+      void this.startLive(link, stream, session, session.target).catch((error: unknown) => {
+        if (this.live.get(stream.streamId) === stream) this.live.delete(stream.streamId);
+        this.log.warn({ err: error, deviceKey: stream.key }, "remote_device_live_resume_failed");
+      });
     }
   }
 
@@ -1480,6 +2161,19 @@ export class RemoteDevicesService {
   giveBack(key: string): void {
     this.sessions.giveBack(parseTargetKey(key));
     this.auditAction({ kind: "user" }, key, "give_back", true);
+    this.emitDevice(parseTargetKey(key).deviceId);
+  }
+
+  /** Pause agent (ADR-0074 §1): agents keep their lease, every `device_*` call is refused. */
+  pauseAgents(key: string): void {
+    this.sessions.pauseAgents(parseTargetKey(key));
+    this.auditAction({ kind: "user" }, key, "pause_agents", true);
+    this.emitDevice(parseTargetKey(key).deviceId);
+  }
+
+  resumeAgents(key: string): void {
+    this.sessions.resumeAgents(parseTargetKey(key));
+    this.auditAction({ kind: "user" }, key, "resume_agents", true);
     this.emitDevice(parseTargetKey(key).deviceId);
   }
 

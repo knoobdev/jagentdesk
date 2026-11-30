@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -99,9 +100,13 @@ func New(store *state.Store, log *audit.Log, prompter Prompter, ind Indicator, l
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{Store: store, Audit: log, Prompter: prompter, Ind: ind, Local: local, Files: fm, Shells: sm,
+	a := &Agent{Store: store, Audit: log, Prompter: prompter, Ind: ind, Local: local, Files: fm, Shells: sm,
 		sessions: map[string]*session{}, ended: map[string]string{}, prompts: map[string]context.CancelFunc{},
-		settings: st, now: time.Now}, nil
+		settings: st, now: time.Now}
+	if local != nil {
+		local.ClipboardAllowed = func() bool { return a.Settings().AllowClipboard }
+	}
+	return a, nil
 }
 
 // Settings returns the owner's current settings.
@@ -147,7 +152,7 @@ func (a *Agent) UpdateSettings(st state.Settings) error {
 	if a.Files != nil {
 		a.Files.SetRoots(files.RootsFromPaths(st.FileRoots))
 	}
-	a.ownerAudit("policy_changed", fmt.Sprintf("mode=%s shell=%v files=%v", st.AccessMode, st.AllowShell, st.AllowFileTransfer))
+	a.ownerAudit("policy_changed", fmt.Sprintf("mode=%s shell=%v files=%v clipboard=%v", st.AccessMode, st.AllowShell, st.AllowFileTransfer, st.AllowClipboard))
 	a.firePolicy()
 	return nil
 }
@@ -156,7 +161,7 @@ func (a *Agent) UpdateSettings(st state.Settings) error {
 func (a *Agent) Policy() wire.Policy {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return wire.Policy{Mode: string(a.settings.AccessMode), AllowShell: a.settings.AllowShell, AllowFiles: a.settings.AllowFileTransfer, Paused: a.paused}
+	return wire.Policy{Mode: string(a.settings.AccessMode), AllowShell: a.settings.AllowShell, AllowFiles: a.settings.AllowFileTransfer, Paused: a.paused, AllowClipboard: a.settings.AllowClipboard}
 }
 
 // Attach sets the live connection; nil on disconnect. A disconnect ends every
@@ -195,6 +200,7 @@ func (a *Agent) Attach(s Sink) {
 		}
 		if a.Local != nil {
 			a.Local.StopAllLive()
+			go a.Local.ReleaseButtons(context.Background())
 		}
 	}
 	a.refreshIndicator()
@@ -450,6 +456,7 @@ func (a *Agent) HandleSessionEnd(end wire.SessionEnd) {
 		s.cancel()
 		if a.Local != nil {
 			a.Local.StopLiveForSession(end.SessionID)
+			a.Local.ReleaseButtons(context.Background())
 		}
 		_ = a.Audit.Append(audit.Entry{SessionID: end.SessionID, Host: s.requester.Host, Agent: s.requester.AgentTitle, Op: "session.end", Result: "ok", Detail: map[string]any{"reason": end.Reason}})
 	}
@@ -479,6 +486,7 @@ func (a *Agent) Stop(reason string) {
 	// Live frames stop before the announcement so none follows it.
 	if a.Local != nil {
 		a.Local.StopAllLive()
+		a.Local.ReleaseButtons(context.Background())
 	}
 	a.send(wire.SessionStopped{Type: "device.session.stopped", SessionID: nil, Reason: reason})
 	for _, s := range ended {
@@ -515,6 +523,9 @@ var scopeOf = map[string]string{
 	"device.screenshot.request": "screen", "device.live.start.request": "screen", "device.live.stop.request": "screen",
 	"device.ui_tree.request": "screen", "device.wait_for.request": "screen",
 	"device.input.request": "input", "device.open.request": "input", "device.button.request": "input",
+	// Clipboard (ADR-0076 §2): writing is like typing, reading is like looking at the screen; both
+	// need the owner's clipboard permission on top.
+	"device.clipboard.set.request": "input", "device.clipboard.get.request": "screen",
 	"device.shell.start.request": "shell", "device.shell.input.request": "shell", "device.shell.resize.request": "shell",
 	"device.shell.kill.request": "shell", "device.shell.read.request": "shell", "device.shell.list.request": "shell",
 	"device.file.list.request": "files", "device.file.stat.request": "files", "device.file.mkdir.request": "files",
@@ -556,6 +567,10 @@ func (a *Agent) HandleRequest(env wire.Envelope, raw json.RawMessage) {
 		fail(wire.Errorf(wire.ErrNotPermitted, "the device owner turned %s off", scope))
 		return
 	}
+	if strings.HasPrefix(env.Type, "device.clipboard.") && !st.AllowClipboard {
+		fail(wire.Errorf(wire.ErrNotPermitted, "the device owner does not share the clipboard"))
+		return
+	}
 	a.mu.Lock()
 	granted := s.scopes[scope]
 	a.mu.Unlock()
@@ -592,9 +607,13 @@ func (a *Agent) HandleRequest(env wire.Envelope, raw json.RawMessage) {
 		}
 		_ = a.Audit.Append(entry)
 		if result != nil && result[BinarySent] == true {
+			slog.Debug("device request answered", "type", env.Type, "requestId", env.RequestID, "ms", a.now().Sub(start).Milliseconds(), "binary", true)
 			return // the binary response already answered the request
 		}
-		_ = sink.SendJSON(wire.Response(env.Type, env.RequestID, result, werr))
+		handled := a.now()
+		err := sink.SendJSON(wire.Response(env.Type, env.RequestID, result, werr))
+		slog.Debug("device request answered", "type", env.Type, "requestId", env.RequestID,
+			"ms", handled.Sub(start).Milliseconds(), "writeMs", a.now().Sub(handled).Milliseconds(), "err", err)
 	}
 	if scope == "input" {
 		// Mouse/keyboard actions run in arrival order: "type" then "ctrl+s"

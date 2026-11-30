@@ -31,8 +31,19 @@ object Wire {
     const val HEARTBEAT_INTERVAL_MS = 15_000L
     const val HEARTBEAT_TIMEOUT_MS = 45_000L
     const val SCREENSHOT_MAX_EDGE = 1280
-    const val LIVE_MAX_FPS = 4.0
+    /** Highest live.start maxFps (ADR-0074 §2); daemons up to v0.12.6 ask for ≤ 4. */
+    const val LIVE_MAX_FPS = 20.0
+    /** Protocol v1 window; the adaptive window grows with the round trip up to [LIVE_MAX_IN_FLIGHT_FRAMES]. */
     const val LIVE_MAX_UNACKED_FRAMES = 2
+    const val LIVE_MAX_IN_FLIGHT_FRAMES = 8
+    /** H.264 live view (ADR-0076): maxFps up to 60, coded edge default 1920 (≤ 3840), 0.5–8 Mbit/s. */
+    const val VIDEO_MAX_FPS = 60.0
+    const val VIDEO_TARGET_FPS = 30.0
+    const val VIDEO_MAX_EDGE = 3840
+    const val VIDEO_DEFAULT_MAX_EDGE = 1920
+    const val VIDEO_KBPS_LIMIT = 50_000
+    /** Largest clipboard text sent either way (UTF-16 units). */
+    const val CLIPBOARD_MAX_TEXT = 1_000_000
     const val CONSENT_TIMEOUT_MS = 120_000L
     const val PAIRING_OFFER_TTL_MS = 10 * 60_000L
     const val SHELL_OUTPUT_RETAINED_BYTES = 4 * 1024 * 1024
@@ -45,6 +56,9 @@ object Wire {
     const val CLOSE_HEARTBEAT_TIMEOUT = 4004
     const val CLOSE_PROTOCOL_ERROR = 4005
     const val CLOSE_DISABLED = 4006
+
+    /** device.rejected reason after Disconnect in the app (ADR-0074 §5): the socket stays parked. */
+    const val REASON_HOST_DISCONNECTED = "host_disconnected"
 
     val json = Json { ignoreUnknownKeys = true; explicitNulls = true; encodeDefaults = true }
 

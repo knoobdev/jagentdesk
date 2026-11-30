@@ -19,6 +19,8 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
 | `internal/wire`      | Go side of `wire.ts`; when they disagree, `wire.ts` wins                                      |
 | `internal/conn`      | Pairing, admission, heartbeats, reconnect, dispatch                                           |
 | `internal/agent`     | Sessions, consent, Stop/Pause, the command target for this computer                           |
+| `internal/video`     | H.264 for the live view: packetizer, bitrate control, the OS encoders (below)                 |
+| `internal/wincom`    | COM calls through vtables without cgo (Media Foundation, DXGI)                                |
 | `internal/backend/*` | `x11`, `wayland`, `atspi`, `darwin`, `windows`; everything above talks to `internal/platform` |
 | `internal/owner`     | Loopback owner API, settings page, consent prompter                                           |
 | `internal/ioshost`   | iPhone/iPad host mode around iphone-control                                                   |
@@ -46,11 +48,82 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
   build loses its grants on every update.
 - **macOS 15 SDK has no `CGDisplayCreateImage`.** It is resolved with `dlsym` for macOS 13; 14+ uses
   `SCScreenshotManager`.
+- **Windows: register Win32 callbacks once.** `syscall.NewCallback` keeps every distinct function value for the life
+  of the process and the runtime aborts after 2000 (`too many callback functions`). A closure made per call registers
+  a new one each time: v0.12.6 did that in `Displays()`, which the live view called three times per frame, so a
+  watched Windows device crashed after 2–4 minutes and came back when the service restarted it (the relay shows the
+  daemon's data socket closing with 1001 "Client disconnected"). Keep callbacks package-level.
+- **One writer per connection** (`internal/conn/sink.go`). Responses, acks and pings leave in order; live frames wait
+  behind them and a newer frame replaces a waiting one. Writes carry no context deadline: cancelling a context in the
+  middle of a coder/websocket write closes the socket. The heartbeat (45 s without a message) catches a dead link.
+- **The live view grabs through MIT-SHM on X11** (`internal/backend/x11/shm_linux.go`) and DXGI Desktop Duplication
+  on Windows (`dxgi.go`; GDI StretchBlt when duplication is unavailable: RDP, secure desktop, three failures in a row),
+  scaled during the copy. A core `GetImage` of a 1600 × 1000 desktop moves 6.4 MB through the X socket (100–180 ms
+  in the Xvfb test, 30 ms with MIT-SHM). A remote X server or another IPC namespace falls back to `GetImage`.
 - **Windows: the agent must run in the user's session.** The installer registers a service (`install --system`) whose
   only job is to start `run` in the active console session; session 0 sees no desktop. `SendInput` cannot reach
   elevated windows or UAC prompts (UIPI).
 - **Updates install only when the build carries `update.PublicKey`** and the release's checksums file has a matching
   `.sig`. Unsigned builds log that an update exists and do nothing else.
+
+## H.264 live view
+
+The protocol side is in [remote-devices-protocol.md](remote-devices-protocol.md#h264-video-adr-0076). Encoders come
+from the OS only; `internal/video` tries them in this order and the stream falls back to JPEG when none opens.
+
+| OS      | Encoder                                                                             | Notes                                                                  |
+| ------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Windows | Media Foundation H.264 MFT, hardware first, then Microsoft's software MFT           | Sync and async MFTs; Windows N without the Media Feature Pack has none |
+| macOS   | VideoToolbox, hardware with low-latency rate control, then Apple's software encoder | The software encoder ignores constrained baseline and emits Main       |
+| Linux   | Cisco's OpenH264 2.0–2.5, loaded at run time once the owner turned it on            | No VAAPI encoder yet: a Linux machine without OpenH264 streams JPEG    |
+
+- **OpenH264 is downloaded when the owner turns it on** (ADR-0077). The tray's **H.264 video (OpenH264)** checkbox,
+  or `jagentdesk-device-agent openh264 enable` on a machine without a tray, asks first ("Download the OpenH264 video
+  codec from Cisco (about 1 MB) for smoother screen sharing?" with Cisco's attribution and license link; `--yes` is
+  required without a terminal), then `internal/openh264` fetches Cisco's file and the next `live.start` offers H.264.
+  No restart: the loader retries a failed load, and the agent sends `device.update` with the new `videoEncoders`.
+  `disable` stops every OpenH264 use and moves running H.264 streams to JPEG under the same stream id
+  (`agent/live_codec.go`); the file stays, so turning it on again does not download. `remove` deletes the file.
+- **Each step follows a condition of Cisco's license.** Its patent license covers only its own binary, and only if
+  ([BINARY_LICENSE.txt](http://www.openh264.org/BINARY_LICENSE.txt)): (1) it is downloaded separately to the
+  person's machine, never bundled — so the agent never ships it and never downloads before the owner says yes; (2) the
+  person can turn it on, off and on again — the switch is on the device only, the app only shows a hint
+  ("This device streams JPEG. Turn on H.264 video in the device agent's tray menu."); (3) "OpenH264 Video Codec provided
+  by Cisco Systems, Inc." is shown where they control it — the tray item under the checkbox, the consent dialog and
+  `openh264 status`; (4) the license text is reproduced where licenses are shown — **About / Licenses** in the tray
+  and `jagentdesk-device-agent licenses`, from `openh264.BinaryLicense` (Cisco's file byte for byte, a test pins its
+  SHA-256).
+- **The pin is a version and two hashes per architecture** (`internal/openh264/table.go`): Cisco 2.5.1
+  `linux64` / `linux-arm64`, only from `ciscobinary.openh264.org` over Cisco's plain HTTP (no mirror, no redirect, 60 s).
+  Cisco publishes an MD5 of the decompressed `.so`, not of the `.bz2`, so the SHA-256 of the `.so` is the pin that
+  matters; the `.bz2` is pinned too so a wrong download is refused before it is decompressed. The `.so` is written
+  atomically (0644) into `$XDG_DATA_HOME/jagentdesk/openh264/` (`~/.local/share/...`) and checked again at every start
+  and every re-enable; a mismatch deletes it and reports "Download failed verification". Change the pin only with a
+  release, after diffing the new `codec_api.h`/`codec_app_def.h` against `openh264_abi.go`: 2.6.0 and 2.7.0 add
+  `rPsnr` to `SLayerBSInfo` and three bools to `SSourcePicture`, so the loader refuses 2.6+ (soname `.8`).
+- **The switch governs OpenH264 installed by hand too.** `$JAGENTDESK_OPENH264_LIB`, other `libopenh264*.so*` in the
+  data directory and the system `libopenh264.so.7` still load while the owner has never used the switch
+  (`openh264.json` in the agent's state directory is absent), so a machine set up by hand keeps H.264; once the owner
+  turns it off, nothing loads until they turn it on again. The load goes through purego, so the Linux build stays
+  `CGO_ENABLED=0`; the struct layouts in `openh264_abi.go` come from `offsetof` on the 2.5.0 headers (2.5.1 has the
+  same ones) and every output length is checked against the frame size. A loaded library is never unloaded: an
+  encoder's threads may still run in it.
+- **OpenH264 settings that matter:** frame skipping on (it cannot hold a bitrate without it and says so on stderr),
+  scene-change detection and long-term references off (both insert IDRs: a window switch would become a burst, and LTR
+  waits for feedback the stream never sends).
+- **VideoToolbox hardware sessions in low-latency mode do not report `UsingHardwareAcceleratedVideoEncoder`**; the
+  session was created with `RequireHardwareAcceleratedVideoEncoder`, so the agent reports hardware from that. They
+  drop frames to hold the bitrate.
+- **A packet is never dropped on the device.** The next frame depends on it; the stream captures only when the last
+  packet left and the window has room. A packet that fails to leave makes the next one an IDR.
+- `JAGENTDESK_DEVICE_VIDEO=off` keeps a machine on JPEG. `JAGENTDESK_DEVICE_LOG_LEVEL=debug` logs every daemon
+  request the agent receives and answers (type, requestId, ms) and relay writes slower than 500 ms; the daemon logs
+  the same requestId (`remote_device_request_sent`, `remote_device_request_timeout`), so a missing answer shows which
+  side held it. At that level the agent also logs every goroutine's stack once nothing has arrived from the host for
+  20 s (the host pings every 15 s): a reader waiting on a lock instead of the network is a hung stream, not the link.
+- **Nothing in a stream may hold `ls.mu` across code that can panic.** The connection's read loop takes it for every
+  ack and feedback; a stream that died holding it stopped all input until the 45 s heartbeat (the v0.12.7 input
+  stall: a picture-size rung past the ladder in `Rate.Edge`). Stream goroutines recover and end only their stream.
 
 ## Testing
 
@@ -76,6 +149,16 @@ frame leaves after it. A `no_session` that arrives first reads to the daemon as 
 GTK's save dialog swallows Enter after a typed path (autocompletion); click **Save** from `device.ui_tree` the way a
 model would. `jagentdesk-device-agent diag --tree` dumps displays, one capture and the UI tree on the machine it runs
 on, which is the first thing to ask an owner for when capture or the tree misbehaves.
+
+H.264 (A45.15): `test/video` is an Xvfb image with a scrolling xterm and ffmpeg (a test-only decoder);
+`get-openh264.sh` installs Cisco's binary by hand inside the container (the path an owner without the switch uses).
+`go test -tags xvfb -run OpenH264EnableWithoutRestart ./test/video/` is A45.17: the agent starts without OpenH264,
+`openh264 enable --yes` downloads the pinned file from Cisco inside the container, the next `live.start` is H.264 in
+the same process, `disable` turns the running stream into JPEG, and a file with one changed byte fails verification
+(`VIDEO_XVFB_IMAGE` picks another image tag). `go test -c ./internal/video` run in the container exercises the real
+encoder and writes the stream for ffmpeg; `remote-devices.video.go-agent.e2e.test.ts` measures fps, latency,
+bitrate and input round trip through `wrangler dev`. `go test -run VideoToolbox ./internal/video` on a Mac encodes
+synthetic frames (no screen access).
 
 `JAGENTDESK_INTEROP=1 go test ./internal/relay -run Interop` drives the TypeScript daemon side of the relay handshake
 from `packages/relay/dist`; build that package first.

@@ -2967,6 +2967,11 @@ export const fr: TranslationResources = {
           hint: "Libère de la mémoire après une heure d’inactivité.",
           info: "Arrête le processus de l’agent tout en conservant sa conversation. Envoyez un message pour la reprendre.\n\nLe travail en cours, les notifications en attente et les vérifications de sécurité du fournisseur empêchent le nettoyage.",
         },
+        stopDetachedOnStop: {
+          title: "Arrêter les processus détachés d'un agent quand il s'arrête",
+          hint: "Demande s'il faut les arrêter quand vous arrêtez ou archivez l'agent.",
+          info: "Les processus lancés par un agent avec nohup ou disown continuent après l'arrêt de l'agent. Activé, arrêter ou archiver un agent demande s'il faut les arrêter aussi, avec Les arrêter par défaut. Désactivé, ils continuent jusqu'à ce que vous les arrêtiez depuis la pastille des processus détachés.",
+        },
       },
       workspaces: {
         unavailable: "Connectez-vous \u00E0 cet h\u00F4te pour g\u00E9rer les espaces de travail",

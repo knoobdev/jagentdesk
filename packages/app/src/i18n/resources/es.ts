@@ -2930,6 +2930,11 @@ export const es: TranslationResources = {
           hint: "Libera memoria tras una hora de inactividad.",
           info: "Detiene el proceso del agente y conserva la conversación. Envía un mensaje para reanudarla.\n\nEl trabajo activo, las notificaciones pendientes y las comprobaciones de seguridad del proveedor impiden la limpieza.",
         },
+        stopDetachedOnStop: {
+          title: "Detener los procesos desacoplados de un agente cuando se detiene",
+          hint: "Pregunta si detenerlos al detener o archivar el agente.",
+          info: "Los procesos que un agente inició con nohup o disown siguen en ejecución después de que el agente se detiene. Con esta opción, detener o archivar un agente pregunta si detenerlos también, con Detenerlos como opción predeterminada. Sin ella, siguen en ejecución hasta que los detengas desde la píldora de procesos desacoplados.",
+        },
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",
