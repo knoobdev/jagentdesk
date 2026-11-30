@@ -44,6 +44,11 @@ const METRICS = process.env.JAGENTDESK_LIVE_METRICS;
 const THROTTLE_CYCLES = Number(process.env.JAGENTDESK_LIVE_THROTTLE_CYCLES ?? 1);
 /** Per-direction proxy byte counts (1/s) and every relay→device chunk, as JSON lines. */
 const PROXY_TRACE = process.env.JAGENTDESK_LIVE_PROXY_TRACE;
+/**
+ * CPUs the device container gets during throttled phases (`docker update --cpus`): a busy device
+ * whose encoder cannot hold the frame rate on a slow link. Empty = unlimited.
+ */
+const THROTTLED_DEVICE_CPUS = process.env.JAGENTDESK_LIVE_THROTTLED_DEVICE_CPUS;
 /** Dump the agent's goroutines (SIGQUIT, ends the agent) on the first input timeout. */
 const SIGQUIT_ON_TIMEOUT = process.env.JAGENTDESK_LIVE_SIGQUIT === "1";
 const STREAM_OUT = process.env.JAGENTDESK_LIVE_STREAM_OUT;
@@ -148,7 +153,15 @@ interface Shape {
 const shape: Shape = { bitsPerSecond: 0, delayMs: 0 };
 
 /** Bytes through the proxy per direction since the last trace line. */
-const proxyBytes = { toDevice: 0, toRelay: 0, queuedToDevice: 0, queuedToRelay: 0 };
+const proxyBytes = {
+  toDevice: 0,
+  toRelay: 0,
+  queuedToDevice: 0,
+  queuedToRelay: 0,
+  /** Bytes Node holds for the socket because the peer (Docker's port forwarder, the relay) is not taking them. */
+  unflushedToDevice: 0,
+  unflushedToRelay: 0,
+};
 const proxyTrace: string[] = [];
 function traceProxy(entry: Record<string, unknown>): void {
   if (PROXY_TRACE) proxyTrace.push(JSON.stringify({ at: Date.now(), ...entry }));
@@ -209,6 +222,8 @@ function pipeShaped(from: net.Socket, to: net.Socket, direction: "toDevice" | "t
     }
     last = now;
     proxyBytes[direction === "toDevice" ? "queuedToDevice" : "queuedToRelay"] = queued;
+    proxyBytes[direction === "toDevice" ? "unflushedToDevice" : "unflushedToRelay"] =
+      to.writableLength;
     if (queued < QUEUE_LIMIT / 2 && from.isPaused()) from.resume();
     if (queue.length && !timer) timer = setTimeout(pump, 5);
   };
@@ -364,8 +379,19 @@ async function personAndViewer(stop: () => boolean, samples: Sample[]): Promise<
       inputErrors.push(note);
       logLines.push(`input error ${note}`);
       traceProxy({ inputError: note });
-      if (SIGQUIT_ON_TIMEOUT && inputErrors.length === 1)
-        await docker("exec", box, "pkill", "-QUIT", "-f", `${AGENT_IN_BOX} --home`).catch(() => "");
+      if (inputErrors.length === 1) {
+        // Where are the bytes? rx_queue > 0 on the agent's socket = they reached the container and
+        // the agent is not reading; 0 = they never arrived.
+        const tcp = await docker("exec", box, "sh", "-c", "cat /proc/net/tcp /proc/net/tcp6").catch(
+          (error: unknown) => String(error),
+        );
+        logLines.push(`proc-net-tcp at first input error:\n${tcp}`);
+        traceProxy({ procNetTcp: tcp });
+        if (SIGQUIT_ON_TIMEOUT)
+          await docker("exec", box, "pkill", "-QUIT", "-f", `${AGENT_IN_BOX} --home`).catch(
+            () => "",
+          );
+      }
     }
     times.push(Date.now() - started);
     x = x === 100 ? 900 : 100;
@@ -679,16 +705,19 @@ describe.skipIf(!BIN_DIR)(
         await sleep(3_000);
         const fast = await measure("h264-unthrottled", PHASE_MS);
         const slowPhases: PhaseResult[] = [];
+        const fullCpus = (await docker("info", "--format", "{{.NCPU}}")).trim();
         for (let cycle = 0; cycle < THROTTLE_CYCLES; cycle += 1) {
           if (cycle > 0) {
             shape.bitsPerSecond = 0;
             shape.delayMs = 0;
+            if (THROTTLED_DEVICE_CPUS) await docker("update", "--cpus", fullCpus, box);
             traceProxy({ switch: "unthrottled", cycle });
             await sleep(8_000);
           }
           shape.bitsPerSecond = 2_000_000;
           shape.delayMs = 40;
-          traceProxy({ switch: "2mbit-40ms", cycle });
+          if (THROTTLED_DEVICE_CPUS) await docker("update", "--cpus", THROTTLED_DEVICE_CPUS, box);
+          traceProxy({ switch: "2mbit-40ms", cycle, deviceCpus: THROTTLED_DEVICE_CPUS ?? null });
           await sleep(5_000);
           slowPhases.push(await measure(`h264-2mbit-40ms#${cycle + 1}`, PHASE_MS));
         }
