@@ -4,6 +4,7 @@ import path from "node:path";
 
 const GIT_TIMEOUT_MS = 10_000;
 export const MAX_DIFF_CHARS = 20_000;
+const DIFF_CONCURRENCY = 8;
 
 interface GitResult {
   code: number;
@@ -70,39 +71,64 @@ export async function readLedgerFileDiffs(input: {
   base: LedgerGitBase;
   paths: readonly string[];
 }): Promise<Map<string, string>> {
-  const diffs = new Map<string, string>();
-  for (const filePath of input.paths) {
-    const absolute = resolveReal(
-      path.isAbsolute(filePath) ? filePath : path.join(input.cwd, filePath),
-    );
-    const relative = path.relative(resolveReal(input.base.root), absolute);
-    if (!relative || relative.startsWith("..")) continue;
-    const tracked = await runGit(input.base.root, [
-      "diff",
-      "--no-color",
-      "--no-ext-diff",
-      input.base.baseCommit,
-      "--",
-      relative,
-    ]);
-    let diff = tracked.code === 0 ? tracked.stdout : "";
-    if (!diff.trim() && existsSync(absolute)) {
-      const known = await runGit(input.base.root, ["ls-files", "--error-unmatch", "--", relative]);
-      if (known.code !== 0) {
-        // `git diff --no-index` exits 1 when the files differ, which is the expected case here.
-        const untracked = await runGit(input.base.root, [
-          "diff",
-          "--no-color",
-          "--no-ext-diff",
-          "--no-index",
-          "--",
-          "/dev/null",
-          relative,
-        ]);
-        diff = untracked.code === 0 || untracked.code === 1 ? untracked.stdout : "";
-      }
+  const root = resolveReal(input.base.root);
+  const results: Array<string | null> = Array.from({ length: input.paths.length }, () => null);
+  let next = 0;
+  // One git call per file, run a few at a time: in sequence, 150 edited files took 10 s per ledger read.
+  async function worker(): Promise<void> {
+    while (next < input.paths.length) {
+      const index = next;
+      next += 1;
+      results[index] = await readFileDiff({ ...input, root, filePath: input.paths[index]! });
     }
-    if (diff.trim()) diffs.set(filePath, clampDiff(diff.trimEnd()));
   }
+  await Promise.all(
+    Array.from({ length: Math.min(DIFF_CONCURRENCY, input.paths.length) }, () => worker()),
+  );
+  const diffs = new Map<string, string>();
+  input.paths.forEach((filePath, index) => {
+    const diff = results[index];
+    if (diff) diffs.set(filePath, diff);
+  });
   return diffs;
+}
+
+async function readFileDiff(input: {
+  cwd: string;
+  base: LedgerGitBase;
+  root: string;
+  filePath: string;
+}): Promise<string | null> {
+  const { filePath } = input;
+  const absolute = resolveReal(
+    path.isAbsolute(filePath) ? filePath : path.join(input.cwd, filePath),
+  );
+  const relative = path.relative(input.root, absolute);
+  if (!relative || relative.startsWith("..")) return null;
+  const tracked = await runGit(input.base.root, [
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    input.base.baseCommit,
+    "--",
+    relative,
+  ]);
+  let diff = tracked.code === 0 ? tracked.stdout : "";
+  if (!diff.trim() && existsSync(absolute)) {
+    const known = await runGit(input.base.root, ["ls-files", "--error-unmatch", "--", relative]);
+    if (known.code !== 0) {
+      // `git diff --no-index` exits 1 when the files differ, which is the expected case here.
+      const untracked = await runGit(input.base.root, [
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-index",
+        "--",
+        "/dev/null",
+        relative,
+      ]);
+      diff = untracked.code === 0 || untracked.code === 1 ? untracked.stdout : "";
+    }
+  }
+  return diff.trim() ? clampDiff(diff.trimEnd()) : null;
 }

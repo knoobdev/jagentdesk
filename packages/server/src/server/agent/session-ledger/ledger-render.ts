@@ -300,17 +300,60 @@ export interface FittedHandoff {
   overBudget: boolean;
 }
 
+/** Applies up to `count` cuts in {@link CUT_STEPS} order; returns how many it made. */
+export function applyLedgerCuts(document: LedgerDocument, count: number): number {
+  for (let made = 0; made < count; made += 1) {
+    if (!CUT_STEPS.some((step) => step(document))) return made;
+  }
+  return count;
+}
+
+/**
+ * Makes the fewest cuts, in {@link CUT_STEPS} order, after which the text fits the budget. The
+ * cut count is found by doubling and then bisecting, so a document thousands of cuts over budget
+ * renders a few dozen times instead of once per cut: a 15k-row agent took 40 s of blocked event
+ * loop to fit one cut at a time. Bisecting assumes each cut shortens the text. Trial cuts run on
+ * copies; the fitted state is written back into `input.document`.
+ */
 export function fitHandoff(input: {
   document: LedgerDocument;
   budgetTokens: number;
   render: (document: LedgerDocument) => string;
 }): FittedHandoff {
-  const { document, budgetTokens } = input;
-  let text = input.render(document);
-  while (estimateTokens(text) > budgetTokens) {
-    const cut = CUT_STEPS.some((step) => step(document));
-    if (!cut) break;
-    text = input.render(document);
+  const { budgetTokens, render } = input;
+  const fits = (text: string) => estimateTokens(text) <= budgetTokens;
+  let base = input.document;
+  let text = render(base);
+  if (!fits(text)) {
+    // Gallop: `base` is over budget; double the cuts until a trial fits or nothing is left to cut.
+    let fitted: { document: LedgerDocument; text: string; cuts: number } | null = null;
+    for (let count = 1; ; count *= 2) {
+      const trial = structuredClone(base);
+      const made = applyLedgerCuts(trial, count);
+      const trialText = render(trial);
+      if (fits(trialText)) {
+        fitted = { document: trial, text: trialText, cuts: made };
+        break;
+      }
+      base = trial;
+      text = trialText;
+      if (made < count) break;
+    }
+    // Bisect: `base` + `low` cuts is over budget, `base` + `fitted.cuts` fits.
+    if (fitted) {
+      let low = 0;
+      while (fitted.cuts - low > 1) {
+        const middle = Math.floor((low + fitted.cuts) / 2);
+        const trial = structuredClone(base);
+        applyLedgerCuts(trial, middle);
+        const trialText = render(trial);
+        if (fits(trialText)) fitted = { document: trial, text: trialText, cuts: middle };
+        else low = middle;
+      }
+      base = fitted.document;
+      text = fitted.text;
+    }
+    Object.assign(input.document, base);
   }
   const estimatedTokens = estimateTokens(text);
   return { text, estimatedTokens, budgetTokens, overBudget: estimatedTokens > budgetTokens };

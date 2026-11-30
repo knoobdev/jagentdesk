@@ -4,6 +4,7 @@ import { readLedgerFileDiffs, readLedgerGitBase } from "./ledger-git.js";
 import { mergeSessionLedgerUpdate, type LedgerMergeResult } from "./ledger-merge.js";
 import {
   buildLedgerDocument,
+  estimateTokens,
   fitHandoff,
   renderHandoffText,
   renderLedgerMarkdown,
@@ -28,6 +29,28 @@ export const SESSION_LEDGER_INSTRUCTION = [
   "Before you create a child agent on a provider other than your own, call list_child_providers and " +
     "pick the entry marked suggested unless the task needs a specific model.",
 ].join(" ");
+
+/** Size of the ledger view (about 64 KB of Markdown): small enough for a phone on the relay. */
+export const LEDGER_VIEW_BUDGET_TOKENS = 16_000;
+export const LEDGER_VIEW_CUT_NOTE =
+  "_Shortened for display: the oldest command output, answers, diffs and messages are left out. " +
+  "Handoffs are fitted to the next model separately._";
+/**
+ * Newest entries of each list an over-budget view keeps before fitting. Fitting the whole
+ * document of a 15k-row agent renders megabytes a few dozen times (seconds of blocked event loop
+ * per read); the view only needs the recent end.
+ */
+const LEDGER_VIEW_LIST_LIMITS = { userMessages: 20, commands: 50, errors: 50, turnAnswers: 10 };
+
+/** Keeps the newest entries of the long lists; user messages are newest first. */
+function trimLedgerViewLists(document: LedgerDocument): void {
+  const { userMessages, commands, errors, turnAnswers } = LEDGER_VIEW_LIST_LIMITS;
+  document.omittedUserMessages += Math.max(0, document.userMessages.length - userMessages);
+  document.userMessages = document.userMessages.slice(0, userMessages);
+  document.commands = document.commands.slice(-commands);
+  document.errors = document.errors.slice(-errors);
+  document.turnAnswers = document.turnAnswers.slice(-turnAnswers);
+}
 
 export interface LedgerDocumentInput {
   agentId: string;
@@ -106,9 +129,25 @@ export class SessionContinuity {
     });
   }
 
+  /**
+   * The ledger view the app's Ledger tab shows. Over {@link LEDGER_VIEW_BUDGET_TOKENS}, it keeps the
+   * newest entries of each list and is then cut like a handoff.
+   * Uncut, a long autonomous agent (15k timeline rows) rendered 4–5 MB of Markdown: phones on the
+   * relay sat on "Loading…" and froze rendering it, once per agent update.
+   */
   async renderMarkdown(input: LedgerDocumentInput & { title: string | null }): Promise<string> {
     const document = await this.buildDocument({ ...input, recentTurns: 0 });
-    return renderLedgerMarkdown({ document, agentTitle: input.title, agentId: input.agentId });
+    const render = (current: LedgerDocument) =>
+      renderLedgerMarkdown({ document: current, agentTitle: input.title, agentId: input.agentId });
+    const full = render(document);
+    if (estimateTokens(full) <= LEDGER_VIEW_BUDGET_TOKENS) return full;
+    trimLedgerViewLists(document);
+    const fitted = fitHandoff({
+      document,
+      budgetTokens: LEDGER_VIEW_BUDGET_TOKENS - estimateTokens(LEDGER_VIEW_CUT_NOTE),
+      render,
+    });
+    return `${fitted.text}\n\n${LEDGER_VIEW_CUT_NOTE}`;
   }
 
   /**

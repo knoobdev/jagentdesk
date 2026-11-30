@@ -10,6 +10,8 @@ Only what the agent writes with `update_session_ledger` (goal, decisions, open i
 
 No model is ever called to summarize. The instruction to use the tool is appended to the daemon system prompt only for agents that get JAgentDesk tools.
 
+The Ledger tab (`agent.ledger.get`) is a view, not a handoff: over 16 k tokens (about 64 KB) it keeps the newest entries of each list and is cut like a handoff, with a note at the end. Uncut, a long autonomous agent rendered 4–5 MB of Markdown per read, and phones on the relay sat on "Loading…" and then froze. The tab follows the agent at most once every 5 s, because each read walks the whole timeline and diffs every edited file.
+
 ## Switching provider
 
 `AgentManager.switchAgentProvider` records the outgoing provider's native session in the record's `providerSessions` with the timeline seq it last saw. Switching back resumes that session and stages only the delta after that seq; a provider that never ran the agent gets a new session and the full handoff (ledger plus the last three turns), cut to 60 % of the model's context window from the provider snapshot (128 k when the catalog has no size). Cuts go: old command output, old turn answers, large diffs, then the oldest user messages; the goal, the next step and the newest user message are never cut.
