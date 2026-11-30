@@ -393,3 +393,24 @@ describe("activity", () => {
     ).toEqual([3, 2, 1]);
   });
 });
+
+describe("gestureToAction from a finger on a computer (ADR-0076 §2)", () => {
+  it("a held press is a right click, a quick one a left click", () => {
+    const base = {
+      from: { x: 50, y: 50 },
+      to: { x: 51, y: 50 },
+      stage: { width: 100, height: 100 },
+      source: { width: 1000, height: 1000 },
+      touch: false,
+      fromTouch: true,
+    };
+    expect(gestureToAction({ ...base, durationMs: 700 })).toEqual({
+      kind: "click",
+      x: 500,
+      y: 500,
+      button: "right",
+      count: 1,
+    });
+    expect(gestureToAction({ ...base, durationMs: 100 })).toMatchObject({ button: "left" });
+  });
+});

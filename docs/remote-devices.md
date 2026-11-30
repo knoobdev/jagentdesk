@@ -90,38 +90,43 @@ Every request is `{ type, requestId, …params }`; every response is `{ type, pa
 with `error: string | null`. Gate the surface on `server_info.features.remoteDevices`. From the client package use
 `client.remoteDevices(type, params)`.
 
-| Request                                             | Params                                                                                              | Result                                            | Permission |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ---------- |
-| `remote_devices.list`                               | `query?`, `platform?`, `state?`                                                                     | `devices[]`                                       | read       |
-| `remote_devices.get`                                | `key`                                                                                               | `device`                                          | read       |
-| `remote_devices.remove`                             | `deviceId`                                                                                          | `removed`                                         | manage     |
-| `remote_devices.disconnect`                         | `deviceId` (ends all sessions, refused until Reconnect; stays paired)                               | —                                                 | manage     |
-| `remote_devices.reconnect`                          | `deviceId` (lets a disconnected device back in)                                                     | —                                                 | manage     |
-| `remote_devices.pairing.begin`                      | —                                                                                                   | `offer` (`link` for QR, `setupCode`, `expiresAt`) | manage     |
-| `remote_devices.pairing.list`                       | —                                                                                                   | `offers[]`                                        | read       |
-| `remote_devices.pairing.approve`                    | `offerId`, `accepted`                                                                               | `offer`                                           | manage     |
-| `remote_devices.pairing.cancel`                     | `offerId`                                                                                           | —                                                 | manage     |
-| `remote_devices.live.start`                         | `key`, `maxFps?` (≤ 20, older hosts ≤ 4; page 15, grid 0.5)                                         | `streamId`                                        | manage     |
-| `remote_devices.live.stop`                          | `key`                                                                                               | —                                                 | manage     |
-| `remote_devices.control.take` / `.give_back`        | `key` (the person's input on/off; agents keep working)                                              | —                                                 | manage     |
-| `remote_devices.agent.pause` / `.resume`            | `key` (gate on `features.remoteDevicesCoControl`)                                                   | —                                                 | manage     |
-| `remote_devices.input`                              | `key`, `action` (device pixels)                                                                     | —                                                 | manage     |
-| `remote_devices.button`                             | `key`, `button`                                                                                     | —                                                 | manage     |
-| `remote_devices.files.list` / `.mkdir`              | `key`, `path`                                                                                       | `entries[]`, `truncated`                          | manage     |
-| `remote_devices.files.upload`                       | `key`, `localPath` (daemon path, e.g. `file.upload.response.file.path`), `remotePath`, `overwrite?` | `transfer`                                        | manage     |
-| `remote_devices.files.download`                     | `key`, `remotePath`                                                                                 | `transfer` (`localPath` under `downloads/`)       | manage     |
-| `remote_devices.transfers.list`                     | `key?`                                                                                              | `transfers[]`                                     | read       |
-| `remote_devices.transfers.cancel`                   | `transferId`                                                                                        | —                                                 | manage     |
-| `remote_devices.shell.open`                         | `key`, `cols`, `rows`, `cwd?`                                                                       | `shellId`                                         | manage     |
-| `remote_devices.shell.input` / `.resize` / `.close` | `shellId`, …                                                                                        | —                                                 | manage     |
-| `remote_devices.activity.list`                      | `key?`, `agentId?`, `limit?`                                                                        | `entries[]` (audit lines, newest first)           | read       |
+| Request                                             | Params                                                                                                                 | Result                                            | Permission |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ---------- |
+| `remote_devices.list`                               | `query?`, `platform?`, `state?`                                                                                        | `devices[]`                                       | read       |
+| `remote_devices.get`                                | `key`                                                                                                                  | `device`                                          | read       |
+| `remote_devices.remove`                             | `deviceId`                                                                                                             | `removed`                                         | manage     |
+| `remote_devices.disconnect`                         | `deviceId` (ends all sessions, refused until Reconnect; stays paired)                                                  | —                                                 | manage     |
+| `remote_devices.reconnect`                          | `deviceId` (lets a disconnected device back in)                                                                        | —                                                 | manage     |
+| `remote_devices.pairing.begin`                      | —                                                                                                                      | `offer` (`link` for QR, `setupCode`, `expiresAt`) | manage     |
+| `remote_devices.pairing.list`                       | —                                                                                                                      | `offers[]`                                        | read       |
+| `remote_devices.pairing.approve`                    | `offerId`, `accepted`                                                                                                  | `offer`                                           | manage     |
+| `remote_devices.pairing.cancel`                     | `offerId`                                                                                                              | —                                                 | manage     |
+| `remote_devices.live.start`                         | `key`, `maxFps?` (page 30 on H.264 / 15 on JPEG, grid 0.5), `codecs?`, `maxKbps?`, `cursor?`, `clipboard?`, `display?` | `streamId`, `codec`                               | manage     |
+| `remote_devices.live.stop`                          | `key`                                                                                                                  | —                                                 | manage     |
+| `remote_devices.live.keyframe` / `.feedback`        | `key`, `reason?` / the viewer's `fps`, `kbps`, `latencyMs`, `decodeMs`, `rttMs`, `dropped`                             | —                                                 | manage     |
+| `remote_devices.clipboard.set` / `.get`             | `key`, `text?` / `key`                                                                                                 | — / `text?`                                       | manage     |
+| `remote_devices.control.take` / `.give_back`        | `key` (the person's input on/off; agents keep working)                                                                 | —                                                 | manage     |
+| `remote_devices.agent.pause` / `.resume`            | `key` (gate on `features.remoteDevicesCoControl`)                                                                      | —                                                 | manage     |
+| `remote_devices.input`                              | `key`, `action` (device pixels)                                                                                        | —                                                 | manage     |
+| `remote_devices.button`                             | `key`, `button`                                                                                                        | —                                                 | manage     |
+| `remote_devices.files.list` / `.mkdir`              | `key`, `path`                                                                                                          | `entries[]`, `truncated`                          | manage     |
+| `remote_devices.files.upload`                       | `key`, `localPath` (daemon path, e.g. `file.upload.response.file.path`), `remotePath`, `overwrite?`                    | `transfer`                                        | manage     |
+| `remote_devices.files.download`                     | `key`, `remotePath`                                                                                                    | `transfer` (`localPath` under `downloads/`)       | manage     |
+| `remote_devices.transfers.list`                     | `key?`                                                                                                                 | `transfers[]`                                     | read       |
+| `remote_devices.transfers.cancel`                   | `transferId`                                                                                                           | —                                                 | manage     |
+| `remote_devices.shell.open`                         | `key`, `cols`, `rows`, `cwd?`                                                                                          | `shellId`                                         | manage     |
+| `remote_devices.shell.input` / `.resize` / `.close` | `shellId`, …                                                                                                           | —                                                 | manage     |
+| `remote_devices.activity.list`                      | `key?`, `agentId?`, `limit?`                                                                                           | `entries[]` (audit lines, newest first)           | read       |
 
 Pushes: `remote_devices.device.changed { key, device | null }`, `remote_devices.pairing.changed { offer }` (when
 `offer.state` is `comparing`, show `offer.code` next to the device's 6 digits and an Approve button),
 `remote_devices.transfer.changed { transfer }` (`state`: `running`, `waiting` while the device is offline, `done`,
 `failed`, `cancelled`), `remote_devices.activity.appended { entry }`. Only to the session that asked:
 `remote_devices.live.frame { key, seq, width, height, sourceWidth, sourceHeight, jpegBase64, capturedAtMs?, stats? }`,
-`remote_devices.shell.output { shellId, offset, data }`, `remote_devices.shell.exited`.
+`remote_devices.live.video { key, seq, keyframe, tsUs, width, height, sourceWidth, sourceHeight, codecString?, dataBase64, capturedAtMs?, stats? }`,
+`remote_devices.live.cursor { key, x, y, visible, shapeId?, …, imagePngBase64? }`, `remote_devices.clipboard.changed
+{ key, text? }`, `remote_devices.shell.output { shellId, offset, data }`, `remote_devices.shell.exited`. Gate the
+video, cursor, clipboard and keyframe/feedback surface on `server_info.features.remoteDevicesVideo`.
 
 A finished download is fetched like any daemon file: `file_download_token_request { cwd: dirname(localPath), path:
 localPath }`. Live view and terminals end when the app session closes.
@@ -131,9 +136,30 @@ localPath }`. Live view and terminals end when the app session closes.
 Tools → **Devices** (`/h/:serverId/remote-devices?device=<key>&tab=<tab>`). The Gumloop sidebar used to label
 Simulators "Devices"; that name belongs to this section now and Simulators keep their own title.
 
-- **One live stream per device per session.** The device page (15 fps) and the grid (0.5 fps) share it in `live.ts`;
-  it runs at the highest rate asked for and stops with the last viewer. Ask for more than 4 fps only when
-  `server_info.features.remoteDevicesLive15` is set: older hosts refuse it. The first input upgrades the person's
+- **One live stream per device per session.** The device page and the grid (0.5 fps) share it in `live.ts`; it runs
+  at the highest rate asked for, in H.264 only when every viewer decodes it (the grid's thumbnails are JPEG, so an open
+  grid keeps the stream on JPEG), and stops with the last viewer. Ask for more than 4 fps only when
+  `server_info.features.remoteDevicesLive15` is set: older hosts refuse it. The daemon merges the viewers of all
+  sessions the same way (`mergeLiveOptions` in `server/service.ts`).
+- **H.264 first, JPEG when it has to** (ADR-0076). The page lists `codecs: ["h264", "jpeg"]` when the app decodes
+  H.264; the daemon asks the device for H.264 only when its `features.videoEncoders` has one, and the device answers
+  `codec: "jpeg"` when its encoder does not start. A device whose encoder dies sends JPEG frames in the same stream;
+  the app follows whichever arrives. Electron and browsers decode with WebCodecs onto a canvas
+  (`client/video-surface.web.tsx`, `optimizeForLatency`, each frame drawn as it leaves the decoder). The phone app
+  has no decoder of its own, so it hosts the same decoder in a WebView page (`client/video-surface.tsx`): iOS 17+
+  WKWebView and Android's WebView have WebCodecs, the page says so at load, and without it the view goes back to
+  JPEG. A native decoder module would save the base64 hop through the bridge but costs a native build per platform;
+  the WebView is the cheapest path that works.
+- **A P-frame needs every packet since its keyframe.** Nobody drops one H.264 packet: the daemon's per-session pusher
+  (`server/live-video-push.ts`) drops everything up to the next keyframe once more than 256 KB wait on the app
+  socket, and asks the device for a keyframe; the app's `VideoGate` (`client/video.ts`) does the same after a join,
+  a gap in `seq`, a decode error or a decoder more than 4 frames behind. A viewer that joins a running stream gets a
+  keyframe request at once and the last pointer image from the daemon's cache.
+- **A slow app link fills queues the daemon cannot see.** Kernel socket buffers and the relay hold seconds of video
+  while `bufferedAmount` stays 0, and RPC answers wait behind them (measured: 10 s input round trips on a 2 Mbit/s
+  link). So when a viewer's `live.feedback` reports more than 400 ms capture → render, the daemon holds that session's
+  video for 1.5 s (renewed while it stays behind), then resumes at the next keyframe; the drops also reach the device
+  as `dropped`, which lowers its bitrate. The first input upgrades the person's
   session from `screen` to `screen,input`; the device ends the old session's stream and the daemon restarts it on the
   new session under the same `streamId`.
 - **A device reconnect keeps the stream.** The daemon keeps the person's streams and their granted session when the
@@ -141,12 +167,17 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   devices keep granted sessions for 2 minutes, so nobody is asked again (ADR-0074 §4). The client still starts a
   stream again after it has been quiet for three frame intervals (at least 6 s). `remote_device_offline` logs the
   close `code`, `reason`, how long the link was up and how long the device had been silent.
-- **Frames to the app are newest-wins** (`server/live-push.ts`). While the session's transport holds more than
-  512 KB, the newest frame per device waits and replaces the one before it, so a slow phone or relay path never
-  builds a backlog in the daemon or the relay.
-- **FPS / latency overlay.** The device page shows the frames received in the last second and the device's ack round
-  trip (`stats.rttMs`) in the corner of the view. A device sends nothing while its screen is unchanged, so a second
-  without frames reads "Idle", not "0 fps".
+- **JPEG frames and pointer positions to the app are newest-wins** (`server/live-push.ts`). While the session's
+  transport holds more than 512 KB, the newest per device waits and replaces the one before it, so a slow phone or
+  relay path never builds a backlog in the daemon or the relay. Video never waits there either (above), so RPC
+  answers and input acks on the same socket stay ahead of it.
+- **Corner badge:** `{fps} fps · {latency} ms · {Mbit/s} · H.264|JPEG` — frames drawn and bits received in the last
+  second, and capture → draw time. The device stamps `capturedAtMs` on its own clock; `frameLatencyMs` uses it while
+  it agrees with the sum of the measured legs (device encode, half the device ack round trip, half the app ↔ daemon
+  round trip of `live.feedback`, decode) and the sum when the clocks disagree. A still screen sends nothing (JPEG) or
+  one tiny frame a second (H.264), so ≤ 1 fps reads "Idle". While H.264 plays the page sends `live.feedback` once a
+  second; the daemon adds its own queue and drops and passes the worst viewer's numbers to the device's bitrate
+  control.
 - **The device's agent chat is the app's agent pane** (`client/device-chat.tsx`): on desktop a full-height, resizable
   column on the right of the device page while the Screen tab is open (open by default, "Chat" reopens it), on phones
   a sheet. Its header row is the workspace inspector's (64 px in the Gumloop shell, `HEADER_INNER_HEIGHT` otherwise);
@@ -169,8 +200,27 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   still reach the device. The press that focuses has to call `focus()` inside the gesture or a phone browser keeps
   its keyboard closed; on web the stage's mousedown is cancelled so the click does not move focus first. Phones get
   a keyboard toggle in the view's corner. Typing needs the `input` capability.
-- **Input is in device pixels** of the latest frame (`sourceWidth × sourceHeight`). A press that moves less than 6 px
-  is a click or tap; a held touch is a long press.
+- **Input is in device pixels** of the latest frame (`sourceWidth × sourceHeight`), mapped from the picture's own
+  box (`clientToDevice`), so fit, 100 % (one device pixel per screen pixel), pinch zoom and scrolling all map the
+  same way. On web (`client/live-input.web.ts`) the mouse works like a remote desktop: press and release go out as
+  `button_down` / `button_up` to devices with `features.pointerButtons` (drag-select, window drags and the device's own
+  double-click timing), else as one click or drag on release; every move goes out, newest-wins, one request in flight,
+  ≤ 60 Hz (`MoveCoalescer`), and the person's own moves are not written to the audit log. The wheel and trackpad send
+  pixel deltas batched per frame to devices with `features.pixelScroll`, fractional notches to the rest; Ctrl+wheel
+  and trackpad pinch zoom the view. The device pointer is drawn by the app from the device's cursor image and hotspot
+  (`live.cursor`), at the person's own pointer while it is over the picture, so it never waits for a frame; the
+  device leaves it out of the video. Pointer lock (View menu, Esc leaves) sends relative moves of a virtual pointer.
+  The Keys menu sends chords the local OS keeps for itself (Ctrl+Alt+Del, Alt+Tab, Win, Cmd+Tab, Cmd+Space…) and the
+  phone buttons. On a phone browser: tap = click, hold = right click (long press on a phone target), one-finger drag
+  = drag, two fingers = scroll, pinch = zoom; the phone app's responder does tap, hold and two-finger scroll.
+  A press that moves less than 6–8 px is a click or tap.
+- **Clipboard sync** (View menu, on by default where the device owner allows it: `policy.allowClipboard` and
+  `features.clipboardText`). Text copied on the device reaches the local clipboard (`clipboard.changed`, toast "Copied
+  from …"); the local clipboard goes to the device when the view takes the keyboard, and a paste in the view puts its
+  text on the device clipboard and presses the device's paste keys (Cmd+V on macOS, Ctrl+V elsewhere). Without sync a
+  paste is typed.
+- **Multi-monitor:** devices with `features.displays` list `displays[]`; the View menu picks one, the stream asks for
+  it and the person's input goes to it.
 - **Uploads** go through `client.uploadFile` (the daemon stages the file) and then `files.upload` with the staged path.
   `uploadFile` sends the binary frames right behind its JSON request without waiting; on a local socket they can reach
   the daemon's upload store first, so the store holds them (≤ 10 s) until the request registers
@@ -210,7 +260,12 @@ npx tsx scripts/remote-devices-sim.ts --dir /abs/sims                           
 runs A45.11, A45.13 and A45.14 with it and the simulated device (`JAGENTDESK_A45_14_HOLD_MS` sets the offline hold).
 
 `--ask` answers consent dialogs from the terminal, `--phone` makes a touch device, `--count N` pairs N devices; type
-`stop` to press Stop on all of them.
+`stop` to press Stop on all of them. `--video` announces an H.264 encoder and streams real H.264 by piping the screen
+into `ffmpeg -c:v libopenh264` (`sim/video.ts`; needs ffmpeg with libopenh264 on PATH, test tool only — real agents
+use the OS encoder). ffmpeg cannot be told "IDR now" through a pipe, so a keyframe request restarts the encoder, and so
+does a bitrate step. `--animate` keeps a block moving 30 times a second, `--clipboard` lets the owner share the
+clipboard. The simulated desktop always has the pointer, held buttons (drag-select in the editor), pixel scrolling and
+text clipboard; right/middle clicks and scrolls show in its status line.
 
 Acceptance against a local relay (port 8973 is free for this; the daemon listens on 6967):
 

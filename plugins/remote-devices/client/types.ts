@@ -1,10 +1,12 @@
 import type { RemoteDevicesResponsePayload } from "@jagentdesk/client/internal/daemon-client";
+import type { RemoteDeviceLiveStats } from "@jagentdesk/protocol/remote-devices/rpc-schemas";
 
 // App-side names for the Remote devices contract (spec 45, ADR-0072): DTOs from the app RPC schemas
 // (`remote_devices.*`) and the device wire types the UI shows or sends.
 
 export type {
   RemoteDeviceActivity,
+  RemoteDeviceLiveStats,
   RemoteDevicePairingOffer,
   RemoteDeviceTransfer,
   RemoteDeviceView,
@@ -32,14 +34,6 @@ export interface RemoteDeviceLiveFrame {
   jpegBase64: string;
   /** Device clock at capture (hosts and agents from v0.12.7). */
   capturedAtMs?: number;
-  /** Device rate control (ADR-0074 §2); `rttMs` is the device ↔ host ack round trip. */
-  stats?: {
-    fps?: number;
-    targetFps?: number;
-    quality?: number;
-    maxEdge?: number;
-    rttMs?: number;
-    captureMs?: number;
-    kbps?: number;
-  };
+  /** Device rate control (ADR-0074 §2, ADR-0076); `rttMs` is the device ↔ host ack round trip. */
+  stats?: RemoteDeviceLiveStats;
 }

@@ -2,6 +2,8 @@
 import type {
   DeviceCapability,
   DeviceChild,
+  DeviceDisplay,
+  DeviceFeatures,
   DeviceFileRoot,
   DeviceInfo,
   DevicePolicy,
@@ -23,6 +25,10 @@ export interface DeviceRecord {
   screen?: DeviceScreen;
   children?: DeviceChild[];
   status?: DeviceStatus;
+  /** Video encoders, cursor, clipboard, pointer and display abilities (ADR-0076). */
+  features?: DeviceFeatures;
+  /** Monitors of a multi-display desktop. */
+  displays?: DeviceDisplay[];
   /** Disconnect in the app (ADR-0074 §5): admission parks the socket until Reconnect. */
   disconnectedByHost?: boolean;
 }
