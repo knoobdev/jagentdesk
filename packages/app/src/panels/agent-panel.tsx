@@ -1501,8 +1501,7 @@ function ActiveAgentComposer({
   onComposerHeightChange: (height: number) => void;
   onMessageSent: () => void;
 }) {
-  const paneContext = usePaneContext();
-  const hideComposer = usePaneHost() === "sheet" || paneContext.hideComposer === true;
+  const hideComposer = usePaneHost() === "sheet";
 
   const isCompactFormFactor = useIsCompactFormFactor();
   const { onLayout: onInputAreaLayout, isBelow: isCompactComposerLayout } = useContainerWidthBelow(
@@ -1511,6 +1510,7 @@ function ActiveAgentComposer({
   );
   const client = useHostRuntimeClient(serverId);
   const { config: orchestrationConfig } = useOrchestration(serverId);
+  const paneContext = usePaneContext();
   const { workspaceId, tabId, retargetCurrentTab } = paneContext;
   // Orchestration interaction model: the composer talks to the Supervisor; while a
   // run is active, Lead/Peer threads are observe-only so the human watches the bounded
@@ -1677,6 +1677,7 @@ function ActiveAgentComposer({
       onComposerHeightChange={onComposerHeightChange}
       onMessageSent={onMessageSent}
       onClientSlashCommand={handleClientSlashCommand}
+      hiddenAttachments={paneContext.composerHiddenAttachments}
       isCompactLayout={isCompactComposerLayout}
       topContent={specModeDock}
     />

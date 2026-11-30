@@ -110,7 +110,7 @@ import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { useAppSettings } from "@/hooks/use-settings";
 import { isWeb, isNative } from "@/constants/platform";
-import type { ForgeSearchItem } from "@jagentdesk/protocol/messages";
+import type { AgentAttachment, ForgeSearchItem } from "@jagentdesk/protocol/messages";
 import type { AgentMetric } from "@jagentdesk/protocol/agent-types";
 import type {
   AttachmentMetadata,
@@ -1017,6 +1017,11 @@ interface ComposerProps {
   isPaneFocused: boolean;
   onSubmitMessage?: (payload: MessagePayload) => Promise<void>;
   onClientSlashCommand?: (command: ClientSlashCommand) => Promise<void>;
+  /**
+   * Sent with every message to the agent but never shown in the user's bubble (the device page's
+   * device context, ADR-0074 §3).
+   */
+  hiddenAttachments?: AgentAttachment[];
   /** When true, the submit button is enabled even without text or images (e.g. external attachment selected). */
   hasExternalContent?: boolean;
   /** When true, the composer can submit even with no text or attachments. */
@@ -1353,6 +1358,7 @@ function ComposerContentImpl({
   workspaceId,
   onSubmitMessage,
   onClientSlashCommand,
+  hiddenAttachments,
   hasExternalContent = false,
   allowEmptySubmit = false,
   submitButtonAccessibilityLabel,
@@ -1689,6 +1695,8 @@ function ComposerContentImpl({
     | null
   >(null);
   const onSubmitMessageRef = useRef(onSubmitMessage);
+  const hiddenAttachmentsRef = useRef(hiddenAttachments);
+  hiddenAttachmentsRef.current = hiddenAttachments;
 
   const addImages = useCallback(
     (images: ImageAttachment[]) => {
@@ -1793,6 +1801,7 @@ function ComposerContentImpl({
         submission: createMessageSubmissionWriter(serverId),
         skillIds: turnSkills.skillIds,
         activeTurnBehavior,
+        hiddenAttachments: hiddenAttachmentsRef.current,
       });
       turnSkills.commit();
       onAttentionPromptSend?.();

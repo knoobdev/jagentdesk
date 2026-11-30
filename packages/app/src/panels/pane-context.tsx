@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import type { AgentAttachment } from "@jagentdesk/protocol/messages";
 import invariant from "tiny-invariant";
 import { type WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { type WorkspaceFileOpenRequest } from "@/workspace/file-open";
@@ -10,8 +11,11 @@ export interface PaneContextValue {
   tabId: string;
   target: WorkspaceTabTarget;
   host?: PaneHost;
-  /** The screen around an embedded pane has its own composer for this agent (device page). */
-  hideComposer?: boolean;
+  /**
+   * Sent with every message from this pane's composer, never shown in the user's bubble (the
+   * device page sends its device context this way, ADR-0074 §3).
+   */
+  composerHiddenAttachments?: AgentAttachment[];
   fileNavigationRevision?: number;
   openTab: (target: WorkspaceTabTarget) => void;
   closeCurrentTab: () => void;
