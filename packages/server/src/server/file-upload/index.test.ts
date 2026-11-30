@@ -154,6 +154,44 @@ describe("file uploads", () => {
     ).toBe("hello world");
   });
 
+  // On a fast local socket the binary frames of one TCP read are handled before the JSON
+  // `file.upload.request` that preceded them reaches the store (the desktop app's case).
+  it("keeps frames that arrive before their upload request and applies them in order", async () => {
+    const jagentdeskHome = makeJAgentDeskHome();
+    const uploads = new FileUploadStore({ jagentdeskHome });
+
+    const early = [
+      uploads.receiveFrame(uploadBegins("req-early")),
+      uploads.receiveFrame(uploadChunk("req-early", "hello")),
+      uploads.receiveFrame(uploadChunk("req-early", " world")),
+    ];
+    uploads.beginUpload({
+      type: "file.upload.request",
+      fileName: "notes.txt",
+      mimeType: "text/plain",
+      size: 11,
+      modifiedAt: "2026-05-02T00:00:00.000Z",
+      requestId: "req-early",
+    });
+    const ended = uploads.receiveFrame(uploadEnds("req-early"));
+
+    await expect(Promise.all(early)).resolves.toEqual([null, null, null]);
+    expect((await ended)?.payload.error).toBeNull();
+    expect(
+      readFileSync(join(jagentdeskHome, "uploads", "upload_req-early", "notes.txt"), "utf8"),
+    ).toBe("hello world");
+  });
+
+  it("drops early frames whose upload request never comes", async () => {
+    vi.useFakeTimers();
+    const uploads = new FileUploadStore({ jagentdeskHome: makeJAgentDeskHome() });
+
+    const orphan = uploads.receiveFrame(uploadBegins("req-orphan"));
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(orphan).resolves.toBeNull();
+  });
+
   it("replaces duplicate upload starts without letting the old stale timeout evict the replacement", async () => {
     vi.useFakeTimers();
 

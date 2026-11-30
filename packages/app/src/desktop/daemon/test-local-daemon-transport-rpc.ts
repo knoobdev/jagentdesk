@@ -1,4 +1,4 @@
-import type { LocalTransportTarget } from "./desktop-daemon";
+import type { OpenLocalTransportSessionInput } from "./desktop-daemon";
 import type {
   LocalDaemonTransportEvent,
   LocalDaemonTransportRpc,
@@ -11,10 +11,10 @@ export interface RecordedSend {
 }
 
 export interface FakeLocalDaemonTransportRpc extends LocalDaemonTransportRpc {
-  readonly openCalls: LocalTransportTarget[];
+  readonly openCalls: OpenLocalTransportSessionInput[];
   readonly recordedSends: RecordedSend[];
   readonly closedSessions: string[];
-  resolveOpen(sessionId: string): void;
+  resolveRegistration(): void;
   rejectOpen(error: Error): void;
   resolveListen(cleanup: () => void): void;
   rejectListen(error: Error): void;
@@ -22,11 +22,11 @@ export interface FakeLocalDaemonTransportRpc extends LocalDaemonTransportRpc {
 }
 
 export function createFakeLocalDaemonTransportRpc(): FakeLocalDaemonTransportRpc {
-  const openCalls: LocalTransportTarget[] = [];
+  const openCalls: OpenLocalTransportSessionInput[] = [];
   const recordedSends: RecordedSend[] = [];
   const closedSessions: string[] = [];
   let eventHandler: ((event: LocalDaemonTransportEvent) => void) | null = null;
-  let resolveOpenSession: ((sessionId: string) => void) | null = null;
+  let resolveOpenSession: (() => void) | null = null;
   let rejectOpenSession: ((error: Error) => void) | null = null;
   let resolveListenPromise: ((cleanup: () => void) => void) | null = null;
   let rejectListenPromise: ((error: Error) => void) | null = null;
@@ -35,9 +35,9 @@ export function createFakeLocalDaemonTransportRpc(): FakeLocalDaemonTransportRpc
     openCalls,
     recordedSends,
     closedSessions,
-    openSession(target) {
-      openCalls.push(target);
-      return new Promise<string>((resolve, reject) => {
+    openSession(input) {
+      openCalls.push(input);
+      return new Promise<void>((resolve, reject) => {
         resolveOpenSession = resolve;
         rejectOpenSession = reject;
       });
@@ -55,11 +55,11 @@ export function createFakeLocalDaemonTransportRpc(): FakeLocalDaemonTransportRpc
     async closeSession(sessionId) {
       closedSessions.push(sessionId);
     },
-    resolveOpen(sessionId) {
+    resolveRegistration() {
       if (!resolveOpenSession) {
         throw new Error("openSession was not called");
       }
-      resolveOpenSession(sessionId);
+      resolveOpenSession();
     },
     rejectOpen(error) {
       if (!rejectOpenSession) {
