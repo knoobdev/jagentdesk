@@ -10,9 +10,10 @@
  * (y/n); without it devices run "Allow unattended". `--count N` pairs N devices, one offer each
  * (the app must create a new offer per device). `--video` announces an H.264 encoder (needs ffmpeg
  * with libopenh264), `--animate` keeps the screen changing, `--clipboard` lets the owner share the
- * clipboard (ADR-0076).
+ * clipboard (ADR-0076), `--state-file /abs/state.json` writes each screen's editor text, selection,
+ * clipboard, status line and pointer twice a second.
  */
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { SimDeviceAgent, resolveSetupCode } from "../src/server/remote-devices/sim/agent.js";
@@ -83,6 +84,20 @@ async function main(): Promise<void> {
     }
     if (agents.length === 0) throw new Error("No paired devices in --dir; pass --link or --code");
   }
+  // `--state-file /abs/file.json`: the simulated screens' editor text, selection, clipboard, status
+  // line and pointer, twice a second (for UI tests that check what reached the device).
+  const stateFile = option("state-file");
+  if (stateFile && path.isAbsolute(stateFile))
+    setInterval(() => {
+      const state = agents.map((agent) => ({
+        text: agent.screen.text,
+        selection: agent.screen.selectedText,
+        clipboard: agent.screen.clipboard,
+        status: agent.screen.status,
+        pointer: agent.screen.pointer,
+      }));
+      writeFileSync(stateFile, JSON.stringify(state, null, 1));
+    }, 500).unref();
   console.log(
     `${agents.length} simulated device(s) running. Type "stop" to press Stop on all, Ctrl+C to quit.`,
   );

@@ -76,6 +76,19 @@ describe("SimScreen remote-desktop input", () => {
     expect(screen.text).toBe("X world");
   });
 
+  it("two quick presses with held buttons are a double click, as on a desktop", () => {
+    const screen = new SimScreen({ width: 1920, height: 1080, name: "t", saveDir: "/tmp" });
+    const area = screen.textArea;
+    screen.apply({ kind: "click", x: area.x + 20, y: area.y + 20, button: "left", count: 1 });
+    screen.apply({ kind: "type", text: "one two" });
+    const at = { x: area.x + 10 + 5 * 12, y: area.y + 14, button: "left" as const };
+    screen.apply({ kind: "button_down", ...at });
+    screen.apply({ kind: "button_up", ...at });
+    screen.apply({ kind: "button_down", ...at });
+    screen.apply({ kind: "button_up", ...at });
+    expect(screen.selectedText).toBe("two");
+  });
+
   it("double-click selects a word; right/middle clicks and scrolls show in the status line", () => {
     const screen = new SimScreen({ width: 1920, height: 1080, name: "t", saveDir: "/tmp" });
     const area = screen.textArea;

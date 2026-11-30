@@ -52,6 +52,7 @@ export class SimScreen {
   /** Frames of the moving block (`tick`), for a screen that changes all the time. */
   animationFrame = 0;
   private held: { button: string; anchor: number | null } | null = null;
+  private lastPress: { x: number; y: number; atMs: number } | null = null;
   private scrolled = 0;
   private readonly frame: Uint8Array;
   private renderedVersion = 0;
@@ -108,16 +109,27 @@ export class SimScreen {
         if (!this.held || this.held.anchor === null) return;
         this.extendSelection(this.held.anchor, action.x, action.y);
         break;
-      case "button_down":
+      case "button_down": {
+        // Like a desktop OS: a second press close in time and place is a double click.
+        const now = Date.now();
+        const last = this.lastPress;
+        const double =
+          action.button === "left" &&
+          last !== null &&
+          now - last.atMs < 500 &&
+          Math.hypot(action.x - last.x, action.y - last.y) < 6;
+        this.lastPress = action.button === "left" ? { x: action.x, y: action.y, atMs: now } : null;
         this.held = {
           button: action.button,
-          anchor: action.button === "left" ? this.indexAt(action.x, action.y) : null,
+          anchor: action.button === "left" && !double ? this.indexAt(action.x, action.y) : null,
         };
         if (action.button === "left") {
           this.press(action.x, action.y);
-          this.selection = null;
+          if (double) this.selectWordAt(action.x, action.y);
+          else this.selection = null;
         }
         break;
+      }
       case "button_up":
         if (this.held?.anchor != null) this.extendSelection(this.held.anchor, action.x, action.y);
         this.held = null;
@@ -446,6 +458,16 @@ export class SimScreen {
       const travel = Math.max(1, this.width - 96);
       const step = (this.animationFrame * 12) % (2 * travel);
       const x = step < travel ? step : 2 * travel - step;
+      // A band of moving texture: hard to compress, so the encoder's bitrate actually matters.
+      const band = { y: 0, height: Math.min(160, this.window.y) };
+      let seed = this.animationFrame * 2654435761;
+      for (let y = band.y; y < band.y + band.height; y++) {
+        const row = y * this.width;
+        for (let col = 0; col < this.width; col += 4) {
+          seed = (seed * 1103515245 + 12345) >>> 0;
+          this.frame.fill(64 + (seed >>> 25), row + col, row + Math.min(this.width, col + 4));
+        }
+      }
       this.fill({ x: Math.round(x), y: strip.y, width: 96, height: strip.height }, 20);
       this.drawText(`FRAME ${this.animationFrame}`, 16, strip.y + strip.height + 8, 30, 2, 400);
     }

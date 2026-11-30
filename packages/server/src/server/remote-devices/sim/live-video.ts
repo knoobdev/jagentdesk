@@ -14,7 +14,9 @@ import { SimH264Encoder, type SimAccessUnit } from "./video.js";
 const VIDEO_WINDOW = 8;
 const STILL_INTERVAL_MS = 1_000;
 const CURSOR_INTERVAL_MS = 16;
-const KEYFRAME_COOLDOWN_MS = 250;
+const KEYFRAME_COOLDOWN_MS = 1_000;
+/** The encoder restarts (an IDR) for a bitrate step at most this often. */
+const RATE_STEP_MS = 2_000;
 
 export interface SimVideoOptions {
   streamId: string;
@@ -32,6 +34,8 @@ export interface SimVideoOptions {
 }
 
 export interface SimVideoFeedback {
+  /** What the viewer received in the last second. */
+  kbps?: number;
   dropped?: number;
   queuedBytes?: number;
   latencyMs?: number;
@@ -56,6 +60,8 @@ export class SimVideoStream {
   private rttMs: number | null = null;
   private encodeMs: number | null = null;
   private keyframeAtMs = 0;
+  /** Share of the asked frame rate captured now (the last resort of rate control). */
+  private fpsScale = 1;
   private calmSinceMs = Date.now();
   private sentWindow: Array<{ atMs: number; bytes: number }> = [];
   private lastCursorKey = "";
@@ -70,7 +76,7 @@ export class SimVideoStream {
     this.width = Math.max(2, Math.floor((options.screen.width * scale) / 2) * 2);
     this.height = Math.max(2, Math.floor((options.screen.height * scale) / 2) * 2);
     this.ceilingKbps = options.maxKbps;
-    this.kbps = Math.min(options.maxKbps, Math.max(options.minKbps, 4_000));
+    this.kbps = Math.min(options.maxKbps, Math.max(options.minKbps, 2_500));
     this.restartEncoder();
     this.timer = setInterval(() => this.capture(), Math.max(10, Math.round(1000 / options.fps)));
     this.cursorTimer = options.cursor
@@ -109,21 +115,27 @@ export class SimVideoStream {
   /** `device.live.feedback`: drops or a growing queue lower the bitrate; calm raises it again. */
   feedback(feedback: SimVideoFeedback): void {
     if (feedback.maxKbps) this.ceilingKbps = Math.min(this.options.maxKbps, feedback.maxKbps);
-    const trouble =
+    const congested =
       (feedback.dropped ?? 0) > 0 ||
       (feedback.queuedBytes ?? 0) > 256 * 1024 ||
-      (feedback.latencyMs ?? 0) > 400;
+      (feedback.latencyMs ?? 0) > 300;
     const now = Date.now();
     let next = this.kbps;
-    if (trouble) {
-      next = Math.max(this.options.minKbps, Math.round(this.kbps * 0.7));
+    if (congested) {
+      // Aim under what actually got through; at the bottom of the range, fewer frames.
+      const delivered = feedback.kbps && feedback.kbps > 0 ? feedback.kbps * 0.85 : this.kbps * 0.6;
+      const atBottom = this.kbps <= this.options.minKbps * 1.05;
+      next = Math.max(this.options.minKbps, Math.round(Math.min(this.kbps * 0.75, delivered)));
+      // Frame rate only once the bitrate is already at the bottom (ADR-0076: bitrate first).
+      if (atBottom) this.fpsScale = Math.max(0.4, this.fpsScale * 0.8);
       this.calmSinceMs = now;
-    } else if (now - this.calmSinceMs > 4_000) {
-      next = Math.round(this.kbps * 1.25);
+    } else if (now - this.calmSinceMs > 3_000) {
+      if (this.fpsScale < 1) this.fpsScale = Math.min(1, this.fpsScale * 1.25);
+      else next = Math.round(this.kbps * 1.25);
       this.calmSinceMs = now;
     }
     next = Math.min(this.ceilingKbps, next);
-    if (Math.abs(next - this.kbps) / this.kbps >= 0.15) {
+    if (Math.abs(next - this.kbps) / this.kbps >= 0.15 && now - this.keyframeAtMs >= RATE_STEP_MS) {
       this.kbps = next;
       this.restartEncoder();
     }
@@ -160,6 +172,7 @@ export class SimVideoStream {
     const screen = this.options.screen;
     const changed = screen.version !== this.lastVersion;
     if (!changed && now - this.lastCaptureMs < STILL_INTERVAL_MS) return;
+    if (now - this.lastCaptureMs < 1000 / (this.options.fps * this.fpsScale) - 5) return;
     if (this.sentAtMs.size >= VIDEO_WINDOW || !this.encoder) return;
     const frame = screen.grayFrame(Math.max(this.width, this.height));
     if (!this.encoder.write(frame.pixels)) return;
