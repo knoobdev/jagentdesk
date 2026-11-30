@@ -30,14 +30,16 @@ the ingress, which refuses them (`4006`) while the built-in is off.
 - `audit.jsonl` — append-only, one line per action: `ts_ms`, `device_id`, `actor` (`agent` / `user` / `owner` /
   `daemon`), `agent_id`, `action`, `ok`, `detail`. Details are paths, button names, sizes, first word of a command —
   never screenshots, typed text, file contents or shell output.
-- `downloads/` — files the app downloaded from devices; `jobs/` — transient `remote_run` archives.
+- `jobs.json` (0600) — the newest 200 device jobs (`remote_run` on `device:<id>`): the job record, device, actor and
+  device shell id. `jobs/` — transient `remote_run` archives.
+- `downloads/` — files the app downloaded from devices.
 
 Screenshots and live frames are never written to disk or logs.
 
 ## Lease, consent, Stop
 
 - One agent holds a target at a time. The first `device_*` call takes the lease; others get `Device in use by <agent
-title>`. The lease ends after 2 idle minutes or `device_release`.
+title>` (`Agent` when the agent has no title). The lease ends after 2 idle minutes or `device_release`.
 - Opening a lease sends `device.session.request`. "Ask me each time" devices answer when the owner decides (≤ 2 min);
   the agent gets `The device owner declined` or `No answer from the device owner` and no command is sent.
 - Owner Stop fails every in-flight request of that device's sessions at once and the agent's next call with `The device
@@ -61,7 +63,14 @@ screenshot mapping per device and converts to device pixels; `device_ui_tree` re
 `remote_targets` / `remote_run` / `remote_job_*` (spec 33) list paired desktop devices that allow shell and files as
 `device:<id>` targets. A device run packs the snapshot (same secret and source rules) into one tar, pushes it through
 the resumable file engine, unpacks with `tar -xf` under `<first file root>/.jagentdesk-jobs/<job id>/src` and runs the
-command as a device shell. Device jobs live in memory; they do not survive a daemon restart (SSH jobs do).
+command as a device shell. The app's job cards read device jobs through the same `remote_exec.*` RPCs and
+`remote_exec.job_updated` pushes as SSH jobs.
+
+After a daemon restart a running device job keeps following its shell: the device keeps shells and their output across
+reconnects, but `device.shell.read` needs a session, so the output is caught up on the next `remote_job_wait` /
+`remote_job_output` / job card read under the job's own actor. Opening that session on an "Ask me each time" device
+asks the owner again. A job that was still uploading its snapshot fails with
+`daemon_restarted`.
 
 ## RPCs for the app
 
@@ -109,15 +118,18 @@ Tools → **Devices** (`/h/:serverId/remote-devices?device=<key>&tab=<tab>`). Th
 Simulators "Devices"; that name belongs to this section now and Simulators keep their own title.
 
 - **One live stream per device per session.** The device page (4 fps) and the grid (0.5 fps) share it in `live.ts`;
-  it runs at the highest rate asked for and stops with the last viewer. The daemon ends a stream when the user's control
-  session is replaced (the first input upgrades it from `screen` to `screen,input`) and when the device reconnects, so
-  the client starts a stream again once it has been quiet for three frame intervals (at least 6 s).
+  it runs at the highest rate asked for and stops with the last viewer. The first input upgrades the person's session
+  from `screen` to `screen,input`; the device ends the old session's stream and the daemon restarts it on the new
+  session under the same `streamId`. A device reconnect still ends the stream, so the client starts one again once it
+  has been quiet for three frame intervals (at least 6 s).
 - **Input is in device pixels** of the latest frame (`sourceWidth × sourceHeight`). A press that moves less than 6 px
   is a click or tap; a held touch is a long press. On web, keyboard capture types printable keys as text, so any layout
   or IME reaches the device, and sends the rest as chords. `type` needs the `input` capability; touch-only devices get
   no "Type text" row.
 - **Uploads** go through `client.uploadFile` (the daemon stages the file) and then `files.upload` with the staged path.
-  `uploadFile` does not resolve over the desktop app's Local transport today; uploads from the phone and plain web work.
+  `uploadFile` sends the binary frames right behind its JSON request without waiting; on a local socket they can reach
+  the daemon's upload store first, so the store holds them (≤ 10 s) until the request registers
+  (`packages/server/src/server/file-upload/index.ts`).
 - **Downloads** finish in the app's download flow. Electron has no `will-download` handler, so a scripted desktop run
   must intercept the final save or Electron shows its own Save dialog.
 - **Shell output** from an agent that runs a pipe instead of a PTY has bare LF line ends; the Shell tab turns them into
@@ -161,9 +173,9 @@ cd packages/server && JAGENTDESK_REMOTE_DEVICES_RELAY=127.0.0.1:8973 \
 `-t "A45.3"` and friends run one criterion. A45.7 runs its fleet in child processes
 (`JAGENTDESK_REMOTE_DEVICES_PER_PROCESS`, default 5) with one persistent MCP session per agent and measures three rounds
 after a warm-up; `JAGENTDESK_REMOTE_DEVICES_SCALE` sets the fleet size (default 50) and
-`JAGENTDESK_REMOTE_DEVICES_METRICS` appends the latency summary to a file. On a loaded host the generic `/mcp/agents`
-layer, which builds the agent's tool catalog per request, takes a large share of each call; the daemon logs the device
-round trip alone as `remote_device_screenshot_timing` (debug). The test writes an isolated `config.json` with usage
+`JAGENTDESK_REMOTE_DEVICES_METRICS` appends the latency summary to a file. The daemon logs the device round trip alone
+as `remote_device_screenshot_timing` and each agent tool catalog build as `agent_tool_catalog_built` (debug); a catalog
+built per request instead of once per agent pushed p95 past 2 s. The test writes an isolated `config.json` with usage
 sources and real providers off; agents are the fake test clients calling tools over `/mcp/agents`.
 
 The relay must be redeployed (`wrangler deploy` in `packages/relay`) before real device agents can use the `device`

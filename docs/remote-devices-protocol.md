@@ -276,7 +276,9 @@ offset }` the daemon sent, and ends with `device.file.pull.done { transferId, si
 
 `device.live.start { streamId, maxFps, maxEdge, quality }` → the device sends `device.live.frame` binary frames at most
 `maxFps`, skipping frames when two are unacknowledged; the daemon answers each with `device.live.ack { streamId, seq }`.
-Send a frame only when the screen changed or every 2 s. `device.live.stop`, session end and Stop end the stream. The
+Send a frame only when the screen changed or every 2 s. `device.live.stop`, session end and Stop end the stream; a
+`device.live.start` with a known `streamId` on another session replaces it (the daemon does this when the person's first
+input upgrades their session). The
 daemon only runs a stream while someone in the app is watching.
 
 ## iOS host
@@ -285,6 +287,8 @@ An iOS host is a desktop agent (macOS/Linux) with capability `ios_host`. Each iP
 entry (`childId`, `name`, `platform: "ios"`, `formFactor`, `osVersion`, `model`, `state`: `ready` | `passcode_needed` |
 `resign_due` | `unavailable`, `resignDueInDays`, `screen`, `capabilities`). The daemon lists each child as its own device
 (`<deviceId>/<childId>`); requests for it carry `target: childId`. Sessions are per target; consent is the host owner's.
+`ready` and `resign_due` children are online and take commands (`resign_due` is a warning to re-sign within
+`resignDueInDays`); `passcode_needed` and `unavailable` children are offline until the host reports them ready.
 
 ## Audit
 
