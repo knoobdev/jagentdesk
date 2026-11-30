@@ -14,6 +14,17 @@ type FakeBackend struct {
 	Opened []Config
 	// Rates records every SetRate call of every encoder.
 	Rates []int
+	// EncodeDelay widens the window in which a wrong Close would land inside Encode.
+	EncodeDelay time.Duration
+	// misuse counts calls on a closed encoder and Close calls during Encode.
+	misuse int
+}
+
+// Misuse is how many times an encoder was used after Close or closed while encoding.
+func (b *FakeBackend) Misuse() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.misuse
 }
 
 func (b *FakeBackend) Name() string { return "fake" }
@@ -43,12 +54,37 @@ func (b *FakeBackend) OpenCount() int {
 }
 
 type fakeStreamEncoder struct {
-	b      *FakeBackend
-	sps    []byte
-	frames int
+	b        *FakeBackend
+	sps      []byte
+	frames   int
+	busy     bool
+	closed   bool
+	stateMux sync.Mutex
+}
+
+func (e *fakeStreamEncoder) flag(f func()) {
+	e.stateMux.Lock()
+	defer e.stateMux.Unlock()
+	f()
+}
+
+func (e *fakeStreamEncoder) misuse() {
+	e.b.mu.Lock()
+	e.b.misuse++
+	e.b.mu.Unlock()
 }
 
 func (e *fakeStreamEncoder) Encode(_ *image.RGBA, _ time.Duration, forceKey bool) ([]byte, error) {
+	e.flag(func() {
+		if e.closed {
+			e.misuse()
+		}
+		e.busy = true
+	})
+	defer e.flag(func() { e.busy = false })
+	if e.b.EncodeDelay > 0 {
+		time.Sleep(e.b.EncodeDelay)
+	}
 	e.frames++
 	if forceKey {
 		return JoinAnnexB(e.sps, []byte{0x68, 0xce, 0x3c, 0x80}, []byte{0x65, 0x88, 0x80, byte(e.frames)}), nil
@@ -62,8 +98,16 @@ func (e *fakeStreamEncoder) SetRate(kbps int, _ float64) error {
 	e.b.mu.Unlock()
 	return nil
 }
-func (e *fakeStreamEncoder) Info() Info   { return Info{API: "fake", Profile: "baseline"} }
-func (e *fakeStreamEncoder) Close() error { return nil }
+func (e *fakeStreamEncoder) Info() Info { return Info{API: "fake", Profile: "baseline"} }
+func (e *fakeStreamEncoder) Close() error {
+	e.flag(func() {
+		if e.busy || e.closed {
+			e.misuse()
+		}
+		e.closed = true
+	})
+	return nil
+}
 
 // FakeSPS is a constrained-baseline level 4.0 SPS for a w×h picture (even sizes).
 func FakeSPS(w, h int) []byte {

@@ -246,3 +246,16 @@ func TestRateKeyframeQueueIsNotCongestion(t *testing.T) {
 		t.Fatalf("persistent queue ignored: %d", r.Kbps())
 	}
 }
+
+func TestRateStartsAtTheSizeTheStartingBitrateCallsFor(t *testing.T) {
+	r := NewRate(500, 8000, 30, time.Unix(0, 0))
+	if e := r.StartEdge(1920); e != 1600 {
+		t.Fatalf("2.5 Mbit/s start at 1920 requested: edge %d", e)
+	}
+	if r.AdviseEdge(1920, time.Unix(3, 0)) {
+		t.Fatal("moved right after starting at the right size")
+	}
+	if e := NewRate(500, 8000, 30, time.Unix(0, 0)).StartEdge(1280); e != 1280 {
+		t.Fatalf("1280 requested: edge %d", e)
+	}
+}

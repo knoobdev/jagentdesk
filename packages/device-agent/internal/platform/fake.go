@@ -105,21 +105,33 @@ func (f *Fake) Reset() {
 }
 
 func (f *Fake) Displays(context.Context) ([]Display, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return []Display{{ID: "0", Name: "fake", Bounds: Rect{0, 0, f.W, f.H}, Scale: 1, Primary: true}}, nil
+}
+
+// Resize changes the display size, as a resolution change on the device would.
+func (f *Fake) Resize(w, h int) {
+	f.mu.Lock()
+	f.W, f.H = w, h
+	f.mu.Unlock()
 }
 
 func (f *Fake) Capture(_ context.Context, id string, region *Rect) (image.Image, error) {
 	if id != "0" {
 		return nil, fmt.Errorf("no display %q", id)
 	}
+	f.mu.Lock()
 	r := Rect{0, 0, f.W, f.H}
+	fw, fh := f.W, f.H
+	f.mu.Unlock()
 	if region != nil {
 		r = region.Intersect(r)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, r.W, r.H))
 	for y := 0; y < r.H; y++ {
 		for x := 0; x < r.W; x++ {
-			img.Set(x, y, color.RGBA{uint8((r.X + x) * 255 / max(1, f.W)), uint8((r.Y + y) * 255 / max(1, f.H)), 128, 255})
+			img.Set(x, y, color.RGBA{uint8((r.X + x) * 255 / max(1, fw)), uint8((r.Y + y) * 255 / max(1, fh)), 128, 255})
 		}
 	}
 	return img, nil

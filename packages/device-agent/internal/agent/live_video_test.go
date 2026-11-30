@@ -349,3 +349,47 @@ func TestPointerButtonsAndPixelScroll(t *testing.T) {
 		t.Fatal("unknown button accepted")
 	}
 }
+
+// A display resize reopens the encoder. The old one must be closed by the encode goroutine after
+// its last Encode, never while Encode runs: with OpenH264 that freed memory its worker threads
+// still used and killed the agent without a Go trace (found by the videoview run, 2026-12-01).
+func TestResizeNeverClosesAnEncoderThatIsEncoding(t *testing.T) {
+	fb := &video.FakeBackend{EncodeDelay: 80 * time.Millisecond} // busier than a frame interval
+	prev := video.ReplaceBackends(fb)
+	t.Cleanup(func() { video.ReplaceBackends(prev...) })
+	fake := platform.NewFake(160, 120)
+	l := NewLocal(control.New(fake.Backend()), nil, nil)
+	sink := &frameSink{}
+	startRequest(t, l, sink, map[string]any{"codec": "h264"})
+	stop := make(chan struct{})
+	go func() {
+		acked := 0
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			hs, _ := sink.ofType("device.live.video")
+			for ; acked < len(hs); acked++ {
+				l.LiveAck("lv", int64(hs[acked]["seq"].(float64)))
+			}
+		}
+	}()
+	for i := 0; i < 5; i++ {
+		if i%2 == 0 {
+			fake.Resize(200, 150)
+		} else {
+			fake.Resize(160, 120)
+		}
+		time.Sleep(1200 * time.Millisecond)
+	}
+	l.StopAllLive()
+	close(stop)
+	if fb.OpenCount() < 3 {
+		t.Fatalf("only %d encoders opened: the resizes were not noticed", fb.OpenCount())
+	}
+	if m := fb.Misuse(); m != 0 {
+		t.Fatalf("%d encoder closes during Encode or uses after Close", m)
+	}
+}
