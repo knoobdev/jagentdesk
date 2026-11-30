@@ -206,7 +206,8 @@ import { AgentManager } from "./agent/agent-manager.js";
 import { AgentTimelineSnapshots } from "./agent/agent-timeline-snapshots.js";
 import { AgentStorage } from "./agent/agent-storage.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
-import { createAgentMcpServer } from "./agent/mcp-server.js";
+import { AgentToolCatalogCache } from "./agent/agent-tool-catalog-cache.js";
+import { createAgentMcpServerForCatalog } from "./agent/mcp-server.js";
 import { createAgentMcpProtocolNormalizer } from "./agent/mcp-protocol.js";
 import {
   createJAgentDeskToolCatalog,
@@ -334,6 +335,8 @@ import { DaemonExecutions } from "./hub/daemon-executions.js";
 import { hubScopesForPermissions } from "./authorization/index.js";
 
 const MAX_MCP_DEBUG_BATCH_ITEMS = 10;
+/** How long an agent's MCP tool list may lag state outside its catalog fingerprint. */
+const AGENT_TOOL_CATALOG_TTL_MS = 15_000;
 const REDACTED_LOG_VALUE = "[redacted]";
 const DOWNLOAD_OPEN_FLAGS =
   process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
@@ -2236,11 +2239,45 @@ export async function createJAgentDeskDaemon(
     // 2025-era clients through its stateless legacy fallback. No per-session
     // state is retained between requests, matching the previous
     // `sessionIdGenerator: undefined` transport.
+    // The stateless route builds an MCP server per request, but the agent's catalog is reused
+    // until something that shapes it changes (agent-tool-catalog-cache.ts).
+    const agentToolCatalogs = new AgentToolCatalogCache<ReturnType<typeof createAgentToolCatalog>>({
+      ttlMs: AGENT_TOOL_CATALOG_TTL_MS,
+      maxEntries: 256,
+    });
+    daemonConfigStore.onChange(() => agentToolCatalogs.invalidateAll());
+    const agentToolCatalogParts = (callerAgentId: string | undefined): unknown[] => {
+      if (!callerAgentId) return [pluginRuntime.builtin.forAgent(undefined)];
+      const agent = agentManager.getAgent(callerAgentId);
+      return [
+        pluginRuntime.builtin.forAgent(callerAgentId),
+        JSON.stringify(agentManager.getJAgentDeskToolPolicy(callerAgentId) ?? null),
+        JSON.stringify(agent?.labels ?? null),
+        agentManager
+          .getPluginTools(callerAgentId)
+          .map((tool) => `${tool.pluginId}/${tool.pluginInstanceId}/${tool.name}`)
+          .join(","),
+      ];
+    };
     const createAgentMcpSession = async (callerAgentId?: string) => {
-      if (callerAgentId) await agentManager.refreshPluginTools(callerAgentId);
-      const agentMcpServer = await createAgentMcpServer(
-        createAgentToolHostDependencies({ callerAgentId }),
+      if (callerAgentId) {
+        const { stale } = await agentManager.refreshPluginTools(callerAgentId);
+        if (stale) agentToolCatalogs.invalidate(callerAgentId);
+      }
+      const catalog = agentToolCatalogs.get(
+        callerAgentId ?? null,
+        agentToolCatalogParts(callerAgentId),
+        () => {
+          const started = performance.now();
+          const built = createAgentToolCatalog({ callerAgentId });
+          logger.debug(
+            { callerAgentId, tools: built.tools.size, ms: Math.round(performance.now() - started) },
+            "agent_tool_catalog_built",
+          );
+          return built;
+        },
       );
+      const agentMcpServer = createAgentMcpServerForCatalog(catalog);
 
       const handler = createMcpHandler(() => agentMcpServer, {
         legacy: "stateless",
