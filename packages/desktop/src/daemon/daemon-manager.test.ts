@@ -69,6 +69,7 @@ vi.mock("@jagentdesk/server", () => ({
   importDevicePublicKey: vi.fn(() => new Uint8Array(32)),
   importDeviceSecretKey: vi.fn(() => new Uint8Array(64)),
   signNonce: vi.fn(() => "desktop-signature"),
+  stripAppImageRuntimeEnv: vi.fn(),
 }));
 
 vi.mock("../settings/desktop-settings-electron.js", () => ({
