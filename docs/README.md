@@ -1,13 +1,13 @@
 # JAgentDesk docs
 
 Docs for people working on JAgentDesk. User-facing guides live in [`public-docs/`](../public-docs/index.md);
-release notes live in [`releases/`](releases/v0.12.8.md).
+release notes live in [`releases/`](releases/v0.12.9.md).
 
 ## Product
 
-- [product.md](product.md) — what JAgentDesk is, who it is for, what ships in v0.12.8.
+- [product.md](product.md) — what JAgentDesk is, who it is for, what ships in v0.12.9.
 - [glossary.md](glossary.md) — the terms to use; the UI label wins.
-- [releases/v0.12.8.md](releases/v0.12.8.md) — release notes for v0.12.8.
+- [releases/v0.12.9.md](releases/v0.12.9.md) — release notes for v0.12.9.
 - [releases/v0.12.5.md](releases/v0.12.5.md) — release notes for v0.12.5.
 - [releases/v0.12.4.md](releases/v0.12.4.md) — release notes for v0.12.4.
 - [releases/v0.12.3.md](releases/v0.12.3.md) — release notes for v0.12.3.
