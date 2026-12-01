@@ -57,9 +57,6 @@ function createMemoryAttachmentStore(): AttachmentStore {
     async encodeBase64() {
       return TINY_PNG_BASE64;
     },
-    async readBytes({ attachment }) {
-      return bytesById.get(attachment.id)?.bytes ?? TINY_PNG_BYTES;
-    },
     async resolvePreviewUrl({ attachment }) {
       const stored = bytesById.get(attachment.id);
       const blob = new Blob([stored?.bytes ?? TINY_PNG_BYTES], {
