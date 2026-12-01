@@ -8,6 +8,10 @@ import {
   JsonlRpcProcess,
   type JsonlRpcLaunch,
 } from "../jsonl-rpc-process.js";
+import {
+  createOmpBackgroundWorkExtensionFile,
+  type OmpBackgroundWorkExtensionFile,
+} from "./background-work-extension.js";
 import { establishOmpProtocol } from "./protocol-session.js";
 import {
   buildOmpLaunch,
@@ -71,10 +75,42 @@ export class OmpCliRuntime implements OmpRuntime {
   }
 
   async startSession(input: OmpStartSessionInput): Promise<OmpRuntimeSession> {
+    const backgroundWorkExtension = await createOmpBackgroundWorkExtensionFile();
+    let process: JsonlRpcProcess;
+    try {
+      input.signal?.throwIfAborted();
+      process = this.spawnOmp(input, backgroundWorkExtension.path);
+    } catch (error) {
+      await backgroundWorkExtension.cleanup();
+      throw error;
+    }
+    const handleAbort = () => void process.close(input.signal?.reason).catch(() => undefined);
+    input.signal?.addEventListener("abort", handleAbort, { once: true });
+    try {
+      await establishOmpProtocol(process, this.options.logger, {
+        readyTimeoutMs: this.options.readyTimeoutMs,
+        requestTimeoutMs: this.options.requestTimeoutMs,
+      });
+      input.signal?.throwIfAborted();
+      return new OmpCliRuntimeSession(process, this.commandsRpcName, backgroundWorkExtension);
+    } catch (error) {
+      const startupError = error instanceof Error ? error : new Error(String(error));
+      await process.close(startupError);
+      await backgroundWorkExtension.cleanup();
+      throw startupError;
+    } finally {
+      input.signal?.removeEventListener("abort", handleAbort);
+    }
+  }
+
+  private spawnOmp(input: OmpStartSessionInput, extensionPath: string): JsonlRpcProcess {
     const launch = buildOmpLaunch({
       command: this.command,
       runtimeSettings: this.options.runtimeSettings,
-      session: input,
+      session: {
+        ...input,
+        extraArgs: [...(input.extraArgs ?? []), "--extension", extensionPath],
+      },
     });
     // Full provider env so loopback NO_PROXY reaches the JAgentDesk MCP server through user proxies.
     launch.env = createProviderEnv({
@@ -90,30 +126,13 @@ export class OmpCliRuntime implements OmpRuntime {
       wrap: launch.wrap,
     };
     const spawn = this.spawnProcess;
-    const processOptions = {
+    return new JsonlRpcProcess({
       launch: processLaunch,
       logger: this.options.logger,
       diagnosticName: "OMP RPC",
       defaultRequestTimeoutMs: this.options.requestTimeoutMs,
       ...(spawn ? { spawn: () => spawn(launch) } : {}),
-    };
-    const process = new JsonlRpcProcess(processOptions);
-    const handleAbort = () => void process.close(input.signal?.reason).catch(() => undefined);
-    input.signal?.addEventListener("abort", handleAbort, { once: true });
-    try {
-      await establishOmpProtocol(process, this.options.logger, {
-        readyTimeoutMs: this.options.readyTimeoutMs,
-        requestTimeoutMs: this.options.requestTimeoutMs,
-      });
-      input.signal?.throwIfAborted();
-      return new OmpCliRuntimeSession(process, this.commandsRpcName);
-    } catch (error) {
-      const startupError = error instanceof Error ? error : new Error(String(error));
-      await process.close(startupError);
-      throw startupError;
-    } finally {
-      input.signal?.removeEventListener("abort", handleAbort);
-    }
+    });
   }
 }
 
@@ -124,6 +143,7 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
   constructor(
     private readonly process: JsonlRpcProcess,
     private readonly commandsRpcName: "get_available_commands",
+    private readonly backgroundWorkExtension: OmpBackgroundWorkExtensionFile,
   ) {
     process.onMessage((message) => {
       const event = parseOmpRuntimeEvent(message);
@@ -297,7 +317,11 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
   }
 
   async close(): Promise<void> {
-    await this.process.close(new Error("OMP RPC session is closed"));
+    try {
+      await this.process.close(new Error("OMP RPC session is closed"));
+    } finally {
+      await this.backgroundWorkExtension.cleanup();
+    }
   }
 
   private request(command: OmpRpcCommand, timeoutMs?: number | null): Promise<unknown> {

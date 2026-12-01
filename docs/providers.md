@@ -151,6 +151,15 @@ OMP lives under `providers/omp/`; only the JSONL child-process transport is shar
 - OMP registers the full caller-scoped JAgentDesk tool catalog natively. Serialize every host definition with `loadMode: "essential"`, or OMP mounts non-built-in names under `xd://` and `create_agent`, `send_agent_prompt` and `wait_for_agent` stop being direct calls.
 - OMP task subagents surface as provider subagents (`providers/omp/subagent-index.ts`), not managed agents.
 - Rewind is a branch: `branch` writes a new session file whose header names the previous file as `parentSession`, leaving the previous file and its recorded head untouched. Treat the file OMP selects as the authority, not the newest file or message. Import listings return a file path, so persist the resumed session's own `sessionId` with that path as `nativeHandle`.
+- Background jobs come from an injected extension. OMP's RPC has no job inventory or cancel command. `OmpCliRuntime` launches every OMP process with `--extension` pointing at a module it generates (`providers/omp/background-work-extension.ts`) and deletes the file when that runtime closes; Pi's `createPiJAgentDeskExtensionFile` injects its extension the same way. The extension polls `ctx.getAsyncJobSnapshot()` and sends changes through `ctx.ui.setStatus("jagentdesk:background-work", …)`, which the adapter consumes and never shows. Stop sends `/jobs kill <id>` as an RPC prompt; OMP runs that builtin before the model sees the prompt, mid-turn or idle. `task` jobs are left out because they already show as subagents.
+
+  | OMP               | Background jobs                       |
+  | ----------------- | ------------------------------------- |
+  | older than 17.2.0 | not listed (no `getAsyncJobSnapshot`) |
+  | 17.2.0 to 18.8.7  | listed, no Stop                       |
+  | 18.8.8 and newer  | listed, with Stop                     |
+
+  The adapter reads the command list at launch and publishes `canStop: false` when `/jobs` has no `kill` subcommand. A run waiting on jobs ends with a non-terminal `agent_end` marked `awaitingAsyncWork`. From 18.8.8 until 18.21.0, OMP sends nothing after `/jobs kill` cancels the last of that work, so after a Stop the adapter reads `get_state` and completes the turn itself when nothing is left. Listing and Stop depend on OMP's extension API and the `/jobs` builtin, not on a wire contract, so recheck them when the minimum OMP version moves.
 
 ### OpenCode
 
