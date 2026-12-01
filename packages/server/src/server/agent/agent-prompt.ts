@@ -325,9 +325,9 @@ export interface SendPromptToAgentParams {
   prompt: AgentPromptInput;
   messageId?: string;
   /**
-   * Sender of an agent-originated prompt (ADR-0029). When set, the prompt is
-   * wrapped in the versioned `<jagentdesk-system version="1">` envelope so the
-   * recipient and the app know who sent it.
+   * Sender of an agent-originated prompt (ADR-0029, ADR-0081). When set, the prompt ends
+   * with a `<jagentdesk-message …/>` marker so the recipient and the app know who sent it;
+   * the text itself stays first and unescaped.
    */
   source?: AgentPromptSource;
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -712,16 +712,12 @@ export interface SetupFinishNotificationParams {
   /** Reattach durable local intent instead of creating a new subscription. */
   restoredSubscriptionId?: string;
   restoredSubscriptionIds?: readonly string[];
-  /** The restored subscription was already following a child that ended a turn still working. */
+  /** The restored subscription was already following a child that ended a turn with work pending. */
   restoredFollowingSince?: string;
   logger: Logger;
 }
 
 type FinishNotificationReason =
-  /** The turn ended while work that will wake the child is pending. The subscription stays. */
-  | "ended its turn but is still working"
-  /** The follow limit passed while the child was still working. The subscription ends. */
-  | "is still working"
   | "finished"
   | "errored"
   | "needs permission"
@@ -737,9 +733,6 @@ const finishNotificationEvents = {
   "was closed": "closed",
   // Use the existing failure event so older clients still parse agent-message metadata.
   "was canceled": "errored",
-  // Not a finish: the existing neutral event keeps older clients parsing the metadata.
-  "ended its turn but is still working": "message",
-  "is still working": "message",
 } as const;
 
 const PENDING_WORK_DESCRIPTIONS: Record<PendingWork, string> = {
@@ -793,22 +786,23 @@ interface FinishNotificationBodyInput {
   reason: FinishNotificationReason;
   lastAssistantMessage: string | null;
   permissionRequest?: AgentPermissionRequest;
+  /** The turn ended with this work pending; the subscription stays. */
   pendingWork?: readonly PendingWork[];
+  /** The follow limit ended the subscription while the child still had pending work. */
+  followLimit?: true;
 }
 
 function formatFinishNotificationBody(params: FinishNotificationBodyInput): string {
-  const work = params.pendingWork?.length
-    ? `: ${params.pendingWork.map((item) => PENDING_WORK_DESCRIPTIONS[item]).join(", ")}`
-    : "";
-  const statusLine = `Agent ${params.childAgentId} (${params.title}) ${params.reason}${work}.`;
+  const statusLine = `Agent ${params.childAgentId} (${params.title}) ${params.reason}.`;
   const sections = [statusLine];
-  if (params.reason === "ended its turn but is still working")
+  // ADR-0081 (Paseo #11175): every turn end is a finished notice; pending work is a note in it.
+  if (params.pendingWork?.length)
     sections.push(
-      "This is not its final reply. You will be notified when it finishes, errors, or needs permission.",
+      `It still has ${params.pendingWork.map((work) => PENDING_WORK_DESCRIPTIONS[work]).join(", ")}. You will be notified again when it settles, errors, or needs permission.`,
     );
-  if (params.reason === "is still working")
+  if (params.followLimit)
     sections.push(
-      "This finish subscription has ended without a final reply. Check the agent with `get_agent_status`.",
+      "JAgentDesk stopped following it while it still had pending work. Check the agent with `get_agent_status`.",
     );
   if (params.reason === "needs permission" && params.permissionRequest) {
     sections.push(
@@ -839,6 +833,7 @@ interface NotifySafelyOptions {
   terminal?: boolean;
   permissionRequest?: AgentPermissionRequest;
   pendingWork?: readonly PendingWork[];
+  followLimit?: true;
   /** Runs before the notice is admitted, in the notification order. */
   beforeNotify?: () => Promise<void>;
 }
@@ -866,7 +861,7 @@ export function setupFinishNotification(
   const notifiedPermissionRequestIds = new Set<string>();
   let unsubscribe: (() => void) | null = null;
   let notificationQueue = Promise.resolve();
-  // Paseo #10864: set once the child ended a turn while still working and the caller was told.
+  // Paseo #10864/#11175: set once the child ended a turn with work pending and the caller was told.
   let followingSince: string | null = params.restoredFollowingSince ?? null;
   let followLimitTimer: ReturnType<typeof setTimeout> | null = null;
   let unregisterFollower: (() => void) | null = null;
@@ -925,8 +920,7 @@ export function setupFinishNotification(
 
   async function notify(
     reason: FinishNotificationReason,
-    permissionRequest?: AgentPermissionRequest,
-    pendingWork?: readonly PendingWork[],
+    options: Pick<NotifySafelyOptions, "permissionRequest" | "pendingWork" | "followLimit">,
   ): Promise<boolean> {
     if (areFinishNotificationsSuspended(agentManager)) return false;
     const callerRecord = await agentStorage.get(callerAgentId);
@@ -945,8 +939,7 @@ export function setupFinishNotification(
       title,
       reason,
       lastAssistantMessage,
-      permissionRequest,
-      pendingWork,
+      ...options,
     });
     // ADR-0073 §2: a due progress reminder rides on this notice; it starts no turn of its own.
     const nudge = agentManager.takeProgressNudge(callerAgentId);
@@ -985,8 +978,7 @@ export function setupFinishNotification(
       try {
         if (!prepared) await options.beforeNotify?.();
         prepared = true;
-        if (!delivered)
-          delivered = await notify(reason, options.permissionRequest, options.pendingWork);
+        if (!delivered) delivered = await notify(reason, options);
         if (terminal && delivered) await settle();
         return;
       } catch (error) {
@@ -1034,7 +1026,7 @@ export function setupFinishNotification(
     );
     followLimitTimer = setTimeout(() => {
       followLimitTimer = null;
-      notifySafely("is still working", { pendingWork: pendingWorkOf(agentManager, childAgentId) });
+      notifySafely("finished", { followLimit: true });
     }, remainingMs);
     followLimitTimer.unref?.();
   }
@@ -1046,11 +1038,13 @@ export function setupFinishNotification(
   }
 
   /**
-   * A turn end is not always a settled child (Paseo #10864). When work that will start its next
-   * turn by itself is pending, the caller is told once and the watch keeps following the child;
-   * later turn ends stay silent until nothing is pending, which reports `finished`.
+   * Separates "the turn ended" from "the child has stopped" (Paseo #10864, #11175). Each turn end
+   * reports `finished` at once. When work that will start the child's next turn is still pending,
+   * the notice names it and the watch follows the child: later turn ends report again, and the
+   * child settling with nothing pending, even without another turn, sends the final `finished`.
+   * `workChanged` is a recheck without a turn end: it reports only that final settle.
    */
-  function settleTurnEnd(): void {
+  function settleTurnEnd(workChanged = false): void {
     if (stopped) return;
     // A turn can end while the message that started it is still being dispatched. Like the
     // observed outcome in Paseo, the turn end is judged once the child's admitted messages
@@ -1064,32 +1058,36 @@ export function setupFinishNotification(
           return;
         }
         const agent = agentManager.getAgent(childAgentId);
-        if (agent?.lifecycle === "idle" && agent.pendingPermissions.size === 0) decideTurnEnd();
+        if (agent?.lifecycle === "idle" && agent.pendingPermissions.size === 0)
+          decideTurnEnd(workChanged);
       })();
       return;
     }
-    decideTurnEnd();
+    decideTurnEnd(workChanged);
   }
 
-  function decideTurnEnd(): void {
+  function decideTurnEnd(workChanged: boolean): void {
     if (stopped) return;
+    // Before the prompt's turn ends, a work change says nothing about its outcome.
+    if (workChanged && !followingSince) return;
     const work = pendingWorkOf(agentManager, childAgentId);
     if (!work.length) {
       notifySafely("finished");
       return;
     }
-    if (followingSince) return;
-    const since = new Date().toISOString();
-    follow(since);
-    notifySafely("ended its turn but is still working", {
-      terminal: false,
-      pendingWork: work,
-      // Written before the notice is sent, so a restart never repeats it.
-      beforeNotify: async () => {
+    // Work that changed but is still pending brings no new reply.
+    if (workChanged) return;
+    let beforeNotify: (() => Promise<void>) | undefined;
+    if (!followingSince) {
+      const since = new Date().toISOString();
+      follow(since);
+      // A restart keeps following instead of waiting for another turn end.
+      beforeNotify = async () => {
         const id = await subscriptionId;
         if (id && store) await store.markFollowing(params.restoredSubscriptionIds ?? [id], since);
-      },
-    });
+      };
+    }
+    notifySafely("finished", { terminal: false, pendingWork: work, beforeNotify });
   }
 
   /** Decides a followed idle child's state again without an event from it. */
@@ -1097,7 +1095,7 @@ export function setupFinishNotification(
     if (stopped || !followingSince) return;
     const agent = agentManager.getAgent(childAgentId);
     if (agent?.lifecycle !== "idle" || agent.pendingPermissions.size > 0) return;
-    settleTurnEnd();
+    settleTurnEnd(true);
   }
 
   function observeState(agent: ManagedAgent): void {
@@ -1208,7 +1206,8 @@ export function setupFinishNotification(
   if (followingSince) follow(followingSince);
   if (params.restoredSubscriptionId && !agentManager.hasInFlightRun(childAgentId)) {
     if (childSnapshot.lifecycle === "error") notifySafely("errored");
-    else settleTurnEnd();
+    // A restored watch that was already following reported that turn end before the restart.
+    else settleTurnEnd(Boolean(followingSince));
     return registration;
   }
   if (childSnapshot.lifecycle === "running" && !waitForTurnStart) {

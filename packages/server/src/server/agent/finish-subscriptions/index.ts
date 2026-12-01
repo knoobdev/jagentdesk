@@ -14,8 +14,8 @@ const FinishSubscriptionRecordSchema = z.object({
   requireParentOwnership: z.boolean(),
   createdAt_ms: z.number().int(),
   /**
-   * Set once the child ended a turn while it was still working and the caller was told so.
-   * The subscription then follows the child until it settles or the follow limit passes.
+   * Set once the child ended a turn with work pending and the caller was told so. The
+   * subscription then follows the child until it settles or the follow limit passes.
    */
   followingSince: z.iso.datetime().optional(),
 });
@@ -34,7 +34,7 @@ export const FINISH_SUBSCRIPTIONS_FILE = "finish-subscriptions.json";
  */
 export type PendingWork = "turn" | "background work" | "queued messages" | "delegated agents";
 
-/** How long a child that is still working is followed before the subscription gives up. */
+/** How long a child with pending work is followed before the subscription gives up. */
 export const DEFAULT_FOLLOW_LIMIT_MS = 24 * 60 * 60_000;
 
 export class FinishSubscriptionStore {
@@ -64,7 +64,7 @@ export class FinishSubscriptionStore {
       .map((record) => record.childAgentId);
   }
 
-  /** Written before the still-working notice is sent, so a restart never repeats it. */
+  /** Written before the first pending-work notice is sent; a restart keeps following. */
   markFollowing(ids: readonly string[], followingSince: string): Promise<void> {
     return this.mutate((records) =>
       records.map((record) => (ids.includes(record.id) ? { ...record, followingSince } : record)),
@@ -155,7 +155,7 @@ export function configureFinishSubscriptions(
   });
 }
 
-/** Test-only: follow a still-working child for a shorter time. */
+/** Test-only: follow a child with pending work for a shorter time. */
 export function setFinishFollowLimitForTests(agentManager: object, followLimitMs: number): void {
   const state = states.get(agentManager);
   if (state) state.followLimitMs = followLimitMs;
