@@ -188,11 +188,11 @@ async function openSchedulesWithConnectingHost(
   await gotoAppShell(page);
   await waitForSidebarHydration(page);
   await page.goto(buildSchedulesRoute());
-  await addScheduleHostAndReload({
+  await addFakeScheduleHostAndReload({
     page,
     serverId: "stalled-schedule-host",
     label: "Connecting host",
-    port: stalledHost.port,
+    port: String(stalledHost.port),
   });
 }
 
