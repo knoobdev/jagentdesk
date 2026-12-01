@@ -175,6 +175,13 @@ Abilities added later go in the optional `features` object of `device.hello` / `
 | `pointerButtons` | `device.input` kinds `button_down`, `button_up`                                              |
 | `pixelScroll`    | `scroll` with `unit: "pixel"`                                                                |
 | `displays`       | `display` on `device.live.start`, `device.screenshot`, `device.input`; `displays[]` in hello |
+| `allDisplays`    | `display: "all"`: every monitor stitched at its `x`/`y` from the union's top-left            |
+
+`display` (also on `device.ui_tree`, whose bounds are then relative to that display) is a `DeviceDisplay.id`; absent
+means the hello's `screen`. With `"all"` the picture covers the union of every monitor's `x/y/width/height` and input
+points use the same pixels: the device moves the pointer to `union.x + x, union.y + y`, and a point on no monitor is
+`bad_request`. Keys and text go to the focused window whatever `display` says. The `displays[]` order is the order
+agents and the app number displays in.
 
 A request for a missing capability is answered `not_supported`. Shell and file requests while the owner has turned them
 off are answered `not_permitted`.
@@ -182,7 +189,7 @@ off are answered `not_permitted`.
 ## Control sessions, consent and Stop
 
 Every request except pairing, admission and pings belongs to a **session**. The daemon opens one before the first command
-of an agent's lease, a live view, or the person's "Take control":
+of an agent's lease or the person's live view:
 
 ```
 daemon ── device.session.request {sessionId, target?, requester: {host, agentId?, agentTitle?}, scopes, timeoutMs}

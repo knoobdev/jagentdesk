@@ -43,6 +43,15 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
   separate bus and the UI tree comes back empty.
 - **Wayland asks the owner once.** The RemoteDesktop portal's `restore_token` is kept in the state directory; deleting
   it brings the prompt back. Frames need `gst-launch-1.0` with the PipeWire plugin, else the Screenshot portal is used.
+  The portal is asked for one monitor (`multiple: false`): the owner picks it in the portal dialog and the device
+  reports one display, so a Wayland machine has no display picker.
+- **"All displays" is stitched in `control`, not in the backends** (`AllDisplays` in `internal/control/control.go`).
+  Every backend already reports monitors in one desktop pixel space (X11 RandR, `EnumDisplayMonitors` with negative
+  coordinates left of the primary, the macOS `Layout` that scales point origins by the largest factor so mixed
+  Retina setups leave gaps instead of overlapping). The union of those rects is the `"all"` display: each frame grabs
+  every monitor through its fast path (DXGI or StretchBlt per output, MIT-SHM, ScreenCaptureKit) scaled to its slot
+  size and copied in, gaps black; input adds the union origin and refuses points in a gap. The monitor list behind it is
+  refreshed when the stream re-resolves its display, about once a second.
 - **macOS grants belong to the signed bundle.** Screen Recording and Accessibility attach to the `.app`'s signature,
   so the updater replaces the whole bundle; replacing only the executable silently revokes both. An ad-hoc signed
   build loses its grants on every update.
