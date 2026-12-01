@@ -12,7 +12,6 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   FlatList,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -28,6 +27,10 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import {
+  IndependentScrollBoundary,
+  useIndependentScrollGesture,
+} from "@/components/ui/independent-scroll-boundary";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
@@ -209,10 +212,6 @@ function AgentProfilesEditAction({ onPress }: { onPress: () => void }) {
     </IconActionButton>
   );
 }
-
-const IndependentScrollGestureContext = createContext<ReturnType<typeof Gesture.Native> | null>(
-  null,
-);
 
 interface ModelBrowserNavContextValue {
   activeKey: string | null;
@@ -644,7 +643,7 @@ function ModelBrowserPressable({
   onLayout,
   testID,
 }: ModelBrowserPressableProps) {
-  const independentScrollGesture = useContext(IndependentScrollGestureContext);
+  const independentScrollGesture = useIndependentScrollGesture();
   const [pressed, setPressed] = useState(false);
   // Android's scroll handler must keep the pointer stream until release so a
   // fling survives leaving the short viewport. A simultaneous Tap keeps rows
@@ -1416,29 +1415,6 @@ function GroupedProviderRows({
         </View>
       ))}
     </View>
-  );
-}
-
-export function IndependentScrollBoundary({ children }: { children: React.ReactElement }) {
-  // Prevent the parent sheet from cancelling Android's native scroll when the
-  // finger crosses this viewport; receiving ACTION_UP is what preserves fling.
-  const nativeScrollGesture = useMemo(
-    () =>
-      Gesture.Native()
-        .shouldActivateOnStart(true)
-        .shouldCancelWhenOutside(false)
-        .disallowInterruption(true),
-    [],
-  );
-
-  if (Platform.OS !== "android") {
-    return children;
-  }
-
-  return (
-    <IndependentScrollGestureContext.Provider value={nativeScrollGesture}>
-      <GestureDetector gesture={nativeScrollGesture}>{children}</GestureDetector>
-    </IndependentScrollGestureContext.Provider>
   );
 }
 

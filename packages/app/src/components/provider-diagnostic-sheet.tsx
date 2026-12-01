@@ -25,6 +25,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useHostFeature } from "@/runtime/host-features";
 import { SettingsRow } from "@/components/settings";
 import { CheckboxRow } from "@/components/ui/checkbox";
+import { IndependentScrollBoundary } from "@/components/ui/independent-scroll-boundary";
 import { arrangeShownFirst, countShownModels } from "@/provider-settings/internal/shown-models";
 import {
   useShownModelsEditor,
@@ -619,24 +620,27 @@ function ProviderModalBody(props: ProviderModalBodyProps) {
         <View style={sheetStyles.section}>
           <View style={settingsStyles.card}>
             {shown ? <ShownModelsBar count={shown.count} onReset={shown.editor.reset} /> : null}
-            <ScrollView
-              style={sheetStyles.discoveredList}
-              nestedScrollEnabled
-              testID="provider-discovered-models"
-            >
-              {filteredDiscovered.map((model) =>
-                shown ? (
-                  <ShownModelRow
-                    key={model.id}
-                    model={model}
-                    checked={shown.editor.shownModels.includes(model.id)}
-                    onToggle={shown.editor.toggle}
-                  />
-                ) : (
-                  <DiscoveredModelRow key={model.id} model={model} />
-                ),
-              )}
-            </ScrollView>
+            <IndependentScrollBoundary activateOnStart={false}>
+              <ScrollView
+                style={sheetStyles.discoveredList}
+                // Android scrolls a ScrollView nested in the sheet only with this flag.
+                nestedScrollEnabled
+                testID="provider-discovered-models"
+              >
+                {filteredDiscovered.map((model) =>
+                  shown ? (
+                    <ShownModelRow
+                      key={model.id}
+                      model={model}
+                      checked={shown.editor.shownModels.includes(model.id)}
+                      onToggle={shown.editor.toggle}
+                    />
+                  ) : (
+                    <DiscoveredModelRow key={model.id} model={model} />
+                  ),
+                )}
+              </ScrollView>
+            </IndependentScrollBoundary>
           </View>
         </View>
       ) : null}
