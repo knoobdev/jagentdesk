@@ -1,8 +1,8 @@
 import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from "react";
 import { TextInput } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { textEditToActions } from "./model";
-import type { DeviceInputAction } from "./types";
+import { textEditToActions } from "./live-keys";
+import type { DeviceInputAction } from "@jagentdesk/protocol/remote-devices/wire";
 
 // The live view's keyboard (ADR-0074 §3). A hidden text field takes the focus when the person taps
 // the view, so the phone keyboard opens and what they type reaches the device. It holds one space

@@ -8,7 +8,7 @@ import type {
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { LiveFramePusher } from "./live-push.js";
-import { LiveVideoPusher } from "./live-video-push.js";
+import { LiveVideoPusher } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type {
   LiveCodec,
   LiveCursor,
