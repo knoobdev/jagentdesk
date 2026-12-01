@@ -5,6 +5,7 @@ package tray
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"fyne.io/systray"
 )
@@ -18,6 +19,8 @@ type Actions struct {
 	Quit         func()
 	// Codec is the OpenH264 switch (Linux); nil elsewhere.
 	Codec CodecMenu
+	// IOS is the iPhone/iPad host entry (macOS/Linux); nil elsewhere.
+	IOS IOSMenu
 }
 
 // Tray implements agent.Indicator.
@@ -33,6 +36,14 @@ type Tray struct {
 	pause      *systray.MenuItem
 	codec      CodecMenu
 	codecItems *codecItems
+	ios        IOSMenu
+	iosItems   *iosItems
+}
+
+// iosItems: "Add iPhone / iPad" while off; "iPhone / iPad host: on" with its
+// status, "Sign in with Apple ID…" and "Turn off" while on.
+type iosItems struct {
+	add, on, status, signIn, off *systray.MenuItem
 }
 
 type codecItems struct {
@@ -68,6 +79,18 @@ func (t *Tray) Run(a Actions, onReady func()) {
 			t.codec, t.codecItems = a.Codec, ci
 			codecToggle, codecRemove, codecLicenses = ci.toggle.ClickedCh, ci.remove.ClickedCh, ci.licenses.ClickedCh
 		}
+		var iosAdd, iosSignIn, iosOff <-chan struct{}
+		if a.IOS != nil {
+			systray.AddSeparator()
+			ii := &iosItems{add: systray.AddMenuItem(IOSAddTitle, "Use this computer as the host for an iPhone or iPad plugged in by cable")}
+			ii.on = systray.AddMenuItem(IOSOnTitle, "")
+			ii.status = ii.on.AddSubMenuItem("", "")
+			ii.status.Disable()
+			ii.signIn = ii.on.AddSubMenuItem(IOSSignInTitle, "Opens Terminal; your Apple ID is typed there only")
+			ii.off = ii.on.AddSubMenuItem(IOSOffTitle, "")
+			t.ios, t.iosItems = a.IOS, ii
+			iosAdd, iosSignIn, iosOff = ii.add.ClickedCh, ii.signIn.ClickedCh, ii.off.ClickedCh
+		}
 		systray.AddSeparator()
 		quit := systray.AddMenuItem("Quit", "")
 		t.ready = true
@@ -94,6 +117,12 @@ func (t *Tray) Run(a Actions, onReady func()) {
 					go a.Codec.Remove()
 				case <-codecLicenses:
 					go a.Codec.Licenses()
+				case <-iosAdd:
+					go func() { a.IOS.TurnOn(); t.render() }()
+				case <-iosSignIn:
+					go a.IOS.SignIn()
+				case <-iosOff:
+					go func() { a.IOS.TurnOff(); t.render() }()
 				case <-quit.ClickedCh:
 					a.Quit()
 					systray.Quit()
@@ -101,6 +130,14 @@ func (t *Tray) Run(a Actions, onReady func()) {
 				}
 			}
 		}()
+		if a.IOS != nil {
+			// The host's status line changes without a menu event (a phone plugged in, signed).
+			go func() {
+				for range time.Tick(2 * time.Second) {
+					t.render()
+				}
+			}()
+		}
 		if onReady != nil {
 			onReady()
 		}
@@ -133,6 +170,9 @@ func (t *Tray) SetPaused(p bool) {
 // RefreshCodec redraws the OpenH264 items (progress, state, a failure).
 func (t *Tray) RefreshCodec() { t.render() }
 
+// RefreshIOS redraws the iPhone/iPad host items (on/off, status).
+func (t *Tray) RefreshIOS() { t.render() }
+
 func (t *Tray) render() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -162,6 +202,17 @@ func (t *Tray) render() {
 			ci.remove.Show()
 		} else {
 			ci.remove.Hide()
+		}
+	}
+	if ii := t.iosItems; ii != nil {
+		st := t.ios.State()
+		if st.On {
+			ii.add.Hide()
+			ii.on.Show()
+			ii.status.SetTitle(st.Status)
+		} else {
+			ii.on.Hide()
+			ii.add.Show()
 		}
 	}
 	systray.SetIcon(icon(t.controlled))

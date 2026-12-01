@@ -237,6 +237,27 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
 - Agent download links follow the host's release (`JAgentDesk-Device-Agent-<version>-<os>-<arch>.*`); a dev build
   (`0.0.0-…`) links to the releases page instead.
 
+## iPhone and iPad
+
+An iPhone or iPad is a child of a macOS or Linux device agent in host mode
+([device-agent.md](device-agent.md#ios-host)); the daemon lists it as `<deviceId>/<childId>`. On the host:
+
+1. Plug the iPhone in by cable, unlock it and tap **Trust**.
+2. On the iPhone: Settings → Privacy & Security → **Developer Mode** → on, restart, confirm.
+3. Tray → **Add iPhone / iPad**, or `jagentdesk-device-agent settings --ios-host on`. The agent downloads
+   iphone-control and the iPhone shows up under the host in the app.
+4. iOS 17–26: tray → **iPhone / iPad host: on** → **Sign in with Apple ID…**. A Terminal window runs
+   `iphone-control --data-dir <agent home>/ios/data --socket <agent home>/ios/run/ctl.sock login`, then `sign`. Type
+   the Apple ID, password and two-factor code there; a free Apple ID works and the signature lasts 7 days.
+5. If the iPhone reports an untrusted developer: Settings → General → **VPN & Device Management** → the Apple ID →
+   Trust.
+
+iOS 27 and later skip steps 4 and 5. The app's chip shows `childState`: "Signing needed", "Passcode needed after
+reboot", "Re-sign due in n days" or "Unavailable". "Signing needed" adds a line telling the owner to choose "Sign in
+with Apple ID…" in the host's tray menu (`childStateHintKey` in `client/model.ts`). `childState` is the child's
+`stateDetail` when it has one, else its `state`; online/offline follows `state`, so an older app shows a phone that
+needs signing as offline with the raw `signing_needed`.
+
 ## Relay limits for devices
 
 Device sockets have their own budgets so a fleet does not crowd out app clients: 512 devices per server (`4430`

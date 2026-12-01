@@ -23,6 +23,7 @@ import (
 
 	"jagentdesk/device-agent/internal/agent"
 	"jagentdesk/device-agent/internal/conn"
+	"jagentdesk/device-agent/internal/ioshost"
 	"jagentdesk/device-agent/internal/openh264"
 	"jagentdesk/device-agent/internal/state"
 	"jagentdesk/device-agent/internal/wire"
@@ -138,6 +139,8 @@ type Server struct {
 	Unpair       func() error
 	// OpenH264 is the owner's H.264 codec switch (Linux only; nil elsewhere, ADR-0077).
 	OpenH264 *openh264.Manager
+	// IOSHost is iPhone/iPad host mode (settings.iosHost turns it on and off).
+	IOSHost *ioshost.Manager
 
 	token string
 	ln    net.Listener
@@ -216,6 +219,9 @@ func (s *Server) routes() http.Handler {
 		if s.OpenH264 != nil {
 			res["openh264"] = s.OpenH264.Status()
 		}
+		if s.IOSHost != nil && ioshost.Supported() == nil {
+			res["iosHost"] = map[string]any{"on": s.IOSHost.Enabled(), "status": s.IOSHost.Status(), "devices": s.IOSHost.Children()}
+		}
 		writeJSON(w, 200, res)
 	})
 	api.HandleFunc("POST /api/stop", func(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +266,12 @@ func (s *Server) routes() http.Handler {
 		for _, root := range st.FileRoots {
 			if !filepath.IsAbs(root) {
 				writeJSON(w, 400, map[string]any{"error": "folders must be absolute paths"})
+				return
+			}
+		}
+		if st.IOSHost {
+			if err := ioshost.Supported(); err != nil {
+				writeJSON(w, 400, map[string]any{"error": err.Error()})
 				return
 			}
 		}

@@ -1,11 +1,13 @@
 // Package ioshost is the desktop agent's iPhone/iPad host mode: it runs
-// iphone-control (MIT) as a sidecar with its own data dir and control socket,
-// talks to it over MCP (stdio, socket-only mode) and exposes each connected
-// iPhone/iPad as a child device (docs/remote-devices-protocol.md § iOS host).
+// iphone-control (MIT) as a sidecar with its own data dir and control socket
+// (never a named iphone-control instance), drives each phone over MCP
+// (`mcp --local`, stdio) and reads device state from the daemon's control
+// socket. Each connected iPhone/iPad is a child device
+// (docs/remote-devices-protocol.md § iOS host).
 //
-// iphone-control documents tool names and arguments but not full result
-// shapes; parsing here is deliberately lenient and covered by a contract test
-// against a fake sidecar. Not verified against a real iPhone.
+// The CLI, MCP tools and the control-socket answers were checked against the
+// real iphone-control 0.3.3 with an unsigned iPhone attached; the recorded
+// shapes are the contract fixtures in testdata/fake-iphone-control/contract.
 package ioshost
 
 import (
@@ -15,9 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -77,8 +77,13 @@ func (h *Host) binary() string {
 
 func (h *Host) socket() string { return filepath.Join(h.dir(), "run", "ctl.sock") }
 
+func (h *Host) dataDir() string { return filepath.Join(h.dir(), "data") }
+
+// globalArgs are iphone-control's global options for every subcommand. No
+// --instance: in iphone-control that names an instance registered with
+// `instance add` (its own launchd/systemd service), and an unknown name fails.
 func (h *Host) globalArgs() []string {
-	return []string{"--data-dir", filepath.Join(h.dir(), "data"), "--socket", h.socket(), "--instance", "jagentdesk"}
+	return []string{"--data-dir", h.dataDir(), "--socket", h.socket()}
 }
 
 // OnChange registers a callback for child list/state changes (device.update).
@@ -150,15 +155,16 @@ func (h *Host) runOnce(ctx context.Context) error {
 			return fmt.Errorf("install iphone-control: %w", err)
 		}
 	}
-	for _, d := range []string{filepath.Join(h.dir(), "data"), filepath.Dir(h.socket())} {
+	for _, d := range []string{h.dataDir(), filepath.Dir(h.socket())} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
 	}
 	dctx, stopDaemon := context.WithCancel(ctx)
 	defer stopDaemon()
-	daemon := exec.CommandContext(dctx, bin, append(h.globalArgs(), "daemon")...)
-	logf, _ := os.OpenFile(filepath.Join(h.dir(), "daemon.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logPath := filepath.Join(h.dir(), "daemon.log")
+	daemon := h.sidecarCmd(dctx, "daemon")
+	logf, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if logf != nil {
 		defer logf.Close()
 		daemon.Stdout, daemon.Stderr = logf, logf
@@ -166,16 +172,35 @@ func (h *Host) runOnce(ctx context.Context) error {
 	if err := daemon.Start(); err != nil {
 		return fmt.Errorf("start iphone-control daemon: %w", err)
 	}
-	daemonDone := make(chan error, 1)
-	go func() { daemonDone <- daemon.Wait() }()
-	// The socket appears once the daemon listens.
-	for i := 0; i < 100; i++ {
-		if _, err := os.Stat(h.socket()); err == nil {
+	var daemonErr error
+	daemonExited := make(chan struct{})
+	go func() { daemonErr = daemon.Wait(); close(daemonExited) }()
+	// Stop means stopped: the next start must not meet this daemon on the socket.
+	defer func() { stopDaemon(); <-daemonExited }()
+	exited := func() error {
+		return fmt.Errorf("iphone-control daemon exited: %v%s", daemonErr, lastLine(logPath))
+	}
+	// Wait until the daemon answers on its socket (a stale socket file from a
+	// killed run exists before that).
+	for i := 0; ; i++ {
+		pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_, err := h.daemonInfo(pctx)
+		cancel()
+		if err == nil {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		if i == 150 {
+			return fmt.Errorf("iphone-control daemon is not answering on %s: %v%s", h.socket(), err, lastLine(logPath))
+		}
+		select {
+		case <-daemonExited:
+			return exited()
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	mcp, err := mcpclient.Start(dctx, exec.CommandContext(dctx, bin, append(h.globalArgs(), "mcp", "--local")...))
+	mcp, err := mcpclient.Start(dctx, h.sidecarCmd(dctx, "mcp", "--local"))
 	if err != nil {
 		return err
 	}
@@ -188,6 +213,9 @@ func (h *Host) runOnce(ctx context.Context) error {
 		h.mcp = nil
 		h.mu.Unlock()
 	}()
+	if err := checkTools(ctx, mcp); err != nil {
+		return err
+	}
 	h.setStatus("Running")
 	t := time.NewTicker(h.cfg.Poll)
 	defer t.Stop()
@@ -198,8 +226,8 @@ func (h *Host) runOnce(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-daemonDone:
-			return fmt.Errorf("iphone-control daemon exited: %v", err)
+		case <-daemonExited:
+			return exited()
 		case <-mcp.Done():
 			return errors.New("iphone-control MCP exited")
 		case <-t.C:
@@ -266,68 +294,17 @@ func list(m map[string]any, keys ...string) []map[string]any {
 	return nil
 }
 
-var resignRe = regexp.MustCompile(`(?i)(\d+)\s*day`)
-
 func (h *Host) refresh(ctx context.Context) error {
-	mcp, err := h.client()
-	if err != nil {
-		return err
-	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	r, err := mcp.CallTool(cctx, "iphone_list_devices", nil)
+	info, err := h.daemonInfo(cctx)
 	if err != nil {
 		return err
 	}
-	devs := list(structured(r), "devices", "items", "result")
+	h.setStatus(statusLine(info))
 	next := map[string]*child{}
-	for _, d := range devs {
-		udid := str(d, "udid", "UDID", "id")
-		if udid == "" {
-			continue
-		}
-		name := str(d, "name", "device_name")
-		if name == "" {
-			name = "iPhone"
-		}
-		model := str(d, "model", "product_type", "productType")
-		form := "phone"
-		if strings.Contains(strings.ToLower(model+name), "ipad") {
-			form = "tablet"
-		}
-		state := "ready"
-		lowState := strings.ToLower(str(d, "state", "status", "connection"))
-		switch {
-		case strings.Contains(lowState, "unlock") || strings.Contains(lowState, "passcode") || strings.Contains(lowState, "password"):
-			state = "passcode_needed"
-		case strings.Contains(lowState, "resign") || strings.Contains(lowState, "expired"):
-			state = "resign_due"
-		case strings.Contains(lowState, "unavailable") || strings.Contains(lowState, "disconnected") || strings.Contains(lowState, "offline"):
-			state = "unavailable"
-		}
-		c := wire.Child{ChildID: childID(udid), Name: clip(name, 64), Platform: "ios", FormFactor: form,
-			OSVersion: clip(str(d, "ios_version", "iosVersion", "os_version", "version"), 64), Model: clip(model, 64), State: state,
-			Capabilities: []string{"screen", "touch", "a11y_tree", "open", "buttons", "wait_for"}}
-		if days, ok := num(d, "resign_due_in_days", "resignDueInDays", "profile_days_left"); ok {
-			n := int(days)
-			c.ResignDueInDays = &n
-			if n <= 2 && state == "ready" {
-				c.State = "resign_due"
-			}
-		} else if m := resignRe.FindStringSubmatch(str(d, "signing", "profile")); m != nil {
-			var n int
-			fmt.Sscan(m[1], &n)
-			c.ResignDueInDays = &n
-		}
-		if w, ok := num(d, "point_width", "width"); ok {
-			if hgt, ok := num(d, "point_height", "height"); ok {
-				c.Screen = &wire.Screen{Width: int(w), Height: int(hgt)}
-				if s, ok := num(d, "scale", "coordinate_scale"); ok {
-					c.Screen.Scale = s
-				}
-			}
-		}
-		next[c.ChildID] = &child{info: c, udid: udid}
+	for _, c := range childrenFromDaemon(info, time.Now()) {
+		next[c.info.ChildID] = c
 	}
 	h.mu.Lock()
 	changed := !sameChildren(h.children, next)
@@ -342,6 +319,19 @@ func (h *Host) refresh(ctx context.Context) error {
 		h.fire()
 	}
 	return nil
+}
+
+// lastLine is the daemon log's last line, for error messages ("" if none).
+func lastLine(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if l := strings.TrimSpace(lines[len(lines)-1]); l != "" {
+		return ": " + clip(l, 300)
+	}
+	return ""
 }
 
 func clip(s string, n int) string {
@@ -367,12 +357,15 @@ func sameChildren(a, b map[string]*child) bool {
 	}
 	for id, c := range a {
 		d := b[id]
-		if d == nil || d.info.State != c.info.State || d.info.Name != c.info.Name {
+		if d == nil || d.info.State != c.info.State || d.info.StateDetail != c.info.StateDetail || d.info.Name != c.info.Name ||
+			!sameInt(d.info.ResignDueInDays, c.info.ResignDueInDays) || d.info.OSVersion != c.info.OSVersion {
 			return false
 		}
 	}
 	return true
 }
+
+func sameInt(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
 // Children is the hello/update children list.
 func (h *Host) Children() []wire.Child {

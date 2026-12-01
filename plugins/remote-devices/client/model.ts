@@ -150,6 +150,11 @@ export function deviceTabs(device: RemoteDeviceView): DeviceTab[] {
   return tabs;
 }
 
+/** The i18n key of the line under the chips that says what to do about a child's state, or null. */
+export function childStateHintKey(childState: string | null): string | null {
+  return childState === "signing_needed" ? "remoteDevices.childStateHint.signing_needed" : null;
+}
+
 export function isTouchDevice(device: Pick<RemoteDeviceView, "capabilities">): boolean {
   return device.capabilities.includes("touch") && !device.capabilities.includes("input");
 }

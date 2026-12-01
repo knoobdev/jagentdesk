@@ -1,0 +1,7 @@
+{
+ "_source": "iphone-control 0.3.3 control socket, request {\"op\":\"bogus\"}",
+ "response": {
+  "kind": "error",
+  "message": "请求格式错误：unknown variant `bogus`, expected one of `status`, `screen_stream`, `mjpeg_stream`, `screenshot`, `list_elements`, `scroll_collect`, `tap`, `tap_sequence`, `tap_element`, `long_press`, `swipe`, `type_text`, `replace_text`, `press_button`, `touch`, `list_apps`, `launch_app`, `terminate_app`, `open_url`, `settle`, `alert_check`, `wait_for`, `wait_for_disappearance`, `daemon`, `doctor`, `resign`, `unlock_reset`, `unlock_reset_device`, `setup_step`, `pin_current`, `wda_forward`, `list_devices`, `select_device`, `app_logs`, `crash_reports`, `install_app`, `uninstall_app`, `web_targets`, `web_eval`, `task_open`, `task_events`, `task_list`, `task_control`, `task_agent`, `task_check`, `task_step`, `task_step_done`, `task_confirm`, `task_note`, `task_finish`"
+ }
+}

@@ -25,6 +25,7 @@ import (
 	"jagentdesk/device-agent/internal/control"
 	"jagentdesk/device-agent/internal/dialog"
 	"jagentdesk/device-agent/internal/files"
+	"jagentdesk/device-agent/internal/ioshost"
 	"jagentdesk/device-agent/internal/owner"
 	"jagentdesk/device-agent/internal/platform"
 	"jagentdesk/device-agent/internal/relay"
@@ -53,7 +54,8 @@ Usage: jagentdesk-device-agent [--home DIR] <command> [flags]
   pause | resume      refuse / allow remote control
   consent list | allow <sessionId> | deny <sessionId>
   settings            show settings; change with --name, --mode ask|unattended,
-                      --shell on|off, --files on|off, --folder PATH (repeatable), --auto-update on|off
+                      --shell on|off, --files on|off, --folder PATH (repeatable), --auto-update on|off,
+                      --ios-host on|off (macOS/Linux: host for an iPhone/iPad plugged in by cable)
   activity [--limit N]
   unpair              forget the host
   install | uninstall start automatically at login (per-user service)
@@ -200,6 +202,7 @@ func settingsCmd(home string, args []string) error {
 	fl := fs.String("files", "", "on | off")
 	au := fs.String("auto-update", "", "on | off")
 	cb := fs.String("clipboard", "", "on | off (share the clipboard with the host)")
+	iosHost := fs.String("ios-host", "", "on | off (iPhone/iPad host mode, macOS/Linux)")
 	var folders multi
 	fs.Var(&folders, "folder", "allowed folder (repeatable)")
 	_ = fs.Parse(args)
@@ -228,7 +231,7 @@ func settingsCmd(home string, args []string) error {
 	for _, kv := range []struct {
 		v   string
 		dst *bool
-	}{{*sh, &st.AllowShell}, {*fl, &st.AllowFileTransfer}, {*au, &st.AutoUpdate}, {*cb, &st.AllowClipboard}} {
+	}{{*sh, &st.AllowShell}, {*fl, &st.AllowFileTransfer}, {*au, &st.AutoUpdate}, {*cb, &st.AllowClipboard}, {*iosHost, &st.IOSHost}} {
 		if kv.v != "" {
 			b, err := onOff(kv.v)
 			if err != nil {
@@ -239,6 +242,11 @@ func settingsCmd(home string, args []string) error {
 	}
 	if len(folders) > 0 {
 		st.FileRoots, changed = folders, true
+	}
+	if st.IOSHost && *iosHost != "" {
+		if err := ioshost.Supported(); err != nil {
+			return err
+		}
 	}
 	if changed {
 		st.Completed = true
@@ -466,7 +474,7 @@ type helloSource struct {
 	ag    *agent.Agent
 	local *agent.Local
 	fm    *files.Manager
-	ios   func() []wire.Child
+	ios   *ioshost.Manager
 }
 
 func (h helloSource) Info() wire.Info { return sysinfo.Info(h.ag.Settings().DeviceName) }
@@ -479,7 +487,7 @@ func (h helloSource) Screen(ctx context.Context) *wire.Screen {
 }
 func (h helloSource) Capabilities() []string {
 	caps := h.local.Capabilities()
-	if h.ios != nil {
+	if h.ios != nil && h.ios.Running() {
 		caps = append(caps, "ios_host")
 	}
 	return caps
@@ -489,7 +497,7 @@ func (h helloSource) Children() []wire.Child {
 	if h.ios == nil {
 		return nil
 	}
-	return h.ios()
+	return h.ios.Children()
 }
 func (h helloSource) Status() *wire.Status { return nil }
 func (h helloSource) Features(ctx context.Context) *wire.Features {
@@ -569,19 +577,17 @@ func runAgent(home string, args []string) error {
 	defer cancel()
 
 	ios := startIOSHost(ctx, home, ag, log)
-	src := helloSource{ag: ag, local: local, fm: fm}
-	if ios != nil {
-		src.ios = ios.Children
-		ag.Children = ios.Target
-	}
+	src := helloSource{ag: ag, local: local, fm: fm, ios: ios}
+	ag.Children = ios.Target
 	client := &conn.Client{Store: store, Agent: ag, Source: src, Log: log, OnState: func(s conn.State) {
 		ind.SetConnection(connLabel(s))
 	}}
 	ag.OnPolicyChange(client.SendUpdate)
 	// Before the first hello: it decides whether OpenH264 is offered.
 	codec := startOpenH264(home, local, client, tr, log)
-	if ios != nil {
-		ios.OnChange(client.SendUpdate)
+	ios.OnChange(client.SendUpdate)
+	if !*headless {
+		ios.OnChange(tr.RefreshIOS)
 	}
 	pr := newPairing(ctx, client, log)
 	srv := &owner.Server{Agent: ag, Client: client, Prompter: prompter, Store: store, Version: sysinfo.Version,
@@ -591,7 +597,7 @@ func runAgent(home string, args []string) error {
 			}
 			return b.Permissions()
 		},
-		StartPairing: pr.Start, PairStatus: pr.Status, PairAnswer: pr.Answer, OpenH264: codec,
+		StartPairing: pr.Start, PairStatus: pr.Status, PairAnswer: pr.Answer, OpenH264: codec, IOSHost: ios,
 		Unpair: func() error {
 			ag.Stop("owner_stop")
 			if err := store.SavePairing(nil); err != nil {
@@ -653,6 +659,9 @@ func runAgent(home string, args []string) error {
 	}
 	if codec != nil {
 		actions.Codec = &codecMenu{m: codec, log: log}
+	}
+	if ioshost.Supported() == nil {
+		actions.IOS = &iosMenu{m: ios, ag: ag, log: log}
 	}
 	tr.Run(actions, nil)
 	cancel()

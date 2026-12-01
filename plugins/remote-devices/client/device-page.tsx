@@ -16,7 +16,7 @@ import {
 import { errorMessage, type RemoteDevicesApi } from "./api";
 import { ActivityTab } from "./activity-tab";
 import { FilesTab } from "./files-tab";
-import { deviceTabs, osLine, type DeviceTab } from "./model";
+import { childStateHintKey, deviceTabs, osLine, type DeviceTab } from "./model";
 import { closeDevice, openDeviceTab } from "./nav";
 import { DeviceChatPanel, useDeviceChat } from "./device-chat";
 import { ScreenTab } from "./screen-tab";
@@ -40,37 +40,45 @@ function DeviceChips({
   host: RemoteDeviceView | null;
 }) {
   const { t } = useTranslation();
+  const hintKey = childStateHintKey(device.childState);
   return (
-    <View style={styles.chips} testID="remote-device-chips">
-      <StatusChip device={device} testID="remote-device-status" />
-      <TextChip
-        label={t(
-          `remoteDevices.mode.${device.policy.mode === "unattended" ? "unattended" : "ask"}`,
-        )}
-        testID="remote-device-mode"
-      />
-      {device.policy.paused ? (
-        <TextChip label={t("remoteDevices.status.paused")} tone="warning" />
-      ) : null}
-      {device.status?.locked ? (
-        <TextChip label={t("remoteDevices.status.locked")} tone="warning" />
-      ) : null}
-      {device.childState && device.childState !== "ready" ? (
+    <>
+      <View style={styles.chips} testID="remote-device-chips">
+        <StatusChip device={device} testID="remote-device-status" />
         <TextChip
-          tone="warning"
-          label={
-            device.childState === "resign_due"
-              ? t("remoteDevices.childState.resign_due", { count: device.resignDueInDays ?? 0 })
-              : t(`remoteDevices.childState.${device.childState}`, {
-                  defaultValue: device.childState,
-                })
-          }
-          testID="remote-device-child-state"
+          label={t(
+            `remoteDevices.mode.${device.policy.mode === "unattended" ? "unattended" : "ask"}`,
+          )}
+          testID="remote-device-mode"
         />
+        {device.policy.paused ? (
+          <TextChip label={t("remoteDevices.status.paused")} tone="warning" />
+        ) : null}
+        {device.status?.locked ? (
+          <TextChip label={t("remoteDevices.status.locked")} tone="warning" />
+        ) : null}
+        {device.childState && device.childState !== "ready" ? (
+          <TextChip
+            tone="warning"
+            label={
+              device.childState === "resign_due"
+                ? t("remoteDevices.childState.resign_due", { count: device.resignDueInDays ?? 0 })
+                : t(`remoteDevices.childState.${device.childState}`, {
+                    defaultValue: device.childState,
+                  })
+            }
+            testID="remote-device-child-state"
+          />
+        ) : null}
+        {host ? <TextChip label={t("remoteDevices.hostOf", { host: host.name })} /> : null}
+        <DeviceVitals device={device} />
+      </View>
+      {hintKey ? (
+        <Text style={styles.childHint} testID="remote-device-child-hint">
+          {t(hintKey)}
+        </Text>
       ) : null}
-      {host ? <TextChip label={t("remoteDevices.hostOf", { host: host.name })} /> : null}
-      <DeviceVitals device={device} />
-    </View>
+    </>
   );
 }
 
@@ -319,6 +327,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
   },
   osLine: { fontSize: 13, color: theme.colors.foregroundMuted },
+  childHint: { fontSize: 13, color: theme.colors.foregroundMuted },
   phoneActions: { flexDirection: "row", gap: theme.spacing[2] },
   body: { flex: 1, minHeight: 0, paddingTop: theme.spacing[3], paddingBottom: theme.spacing[4] },
   compactGutter: { paddingHorizontal: theme.spacing[4] },
