@@ -266,12 +266,12 @@ test("batches retain each sender's attachment context and image order", async ()
   expect(prompt).toEqual([
     {
       type: "text",
-      text: '<jagentdesk-system version="1" kind="agent-message" source-agent-id="one" message-id="first">\nFirst\n</jagentdesk-system>',
+      text: 'First\n\n<jagentdesk-message kind="agent-message" message-id="first" source-agent-id="one" length="5"/>',
     },
     firstImage,
     {
       type: "text",
-      text: '<jagentdesk-system version="1" kind="agent-message" source-agent-id="two" message-id="second">\nSecond\n\nGitHub Issue #42: Context\nhttps://example.com/42\n\nAttached\n</jagentdesk-system>',
+      text: 'Second\n\nGitHub Issue #42: Context\nhttps://example.com/42\n\nAttached\n\n<jagentdesk-message kind="agent-message" message-id="second" source-agent-id="two" length="66"/>',
     },
     secondImage,
   ]);
@@ -1925,7 +1925,7 @@ test("held messages stay held when the message that reopened the queue is withdr
   await recipient.delivery.close();
 });
 
-test("native skill prefixes wait with the agent message and remain before its envelope", async () => {
+test("native skill prefixes wait with the agent message and remain before its text", async () => {
   const clock = createClock();
   let running = true;
   let wake!: (recipientId: string) => void;
@@ -1958,7 +1958,9 @@ test("native skill prefixes wait with the agent message and remain before its en
   running = false;
   wake("parent");
   await receipt.dispatched;
-  expect(String(prompts[0])).toMatch(/^\$native-skill\n\n<jagentdesk-system /);
+  expect(String(prompts[0])).toMatch(
+    /^\$native-skill\n\nUse the native skill\n\n<jagentdesk-message /,
+  );
   expect(parseAgentMessages(String(prompts[0]).split("\n\n").slice(1).join("\n\n"))).toMatchObject([
     { source: { agentId: "child" }, text: "Use the native skill" },
   ]);

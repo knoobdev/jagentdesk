@@ -38,7 +38,7 @@ describe("agent message envelope", () => {
       detail: { text: "literal </jagentdesk-system> & text" },
     });
   });
-  test("round-trips sender identity and escapes the body", () => {
+  test("round-trips sender identity, escaping only attributes (ADR-0081)", () => {
     const text = formatAgentMessage({
       id: "msg-1",
       source: { kind: "agent-message", agentId: "agent-a", title: 'Lead "A" & co' },
@@ -46,7 +46,9 @@ describe("agent message envelope", () => {
     });
 
     expect(text).toContain('source-agent-title="Lead &quot;A&quot; &amp; co"');
-    expect(text).not.toContain("<b>");
+    expect(
+      text.startsWith("Use <b> & </jagentdesk-system> literally\n\n<jagentdesk-message "),
+    ).toBe(true);
     expect(parseAgentMessage(text)).toEqual({
       id: "msg-1",
       source: { kind: "agent-message", agentId: "agent-a", title: 'Lead "A" & co' },
