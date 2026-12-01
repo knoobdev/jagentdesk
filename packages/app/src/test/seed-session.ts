@@ -1,3 +1,5 @@
+import { defaultHostAppearance } from "@/hosts/appearance";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import {
   useSessionStore,
   type ProjectDescriptor,
@@ -38,4 +40,20 @@ export function seedSessionWorkspaces(
   const store = useSessionStore.getState();
   store.setProjects(serverId, byProjectId.values());
   store.setWorkspaces(serverId, workspaces);
+}
+
+/** Registers saved hosts in the host runtime the way a stored host list does at startup. */
+export function seedSessionHosts(serverIds: readonly string[]): void {
+  getHostRuntimeStore().syncHosts(
+    serverIds.map((serverId) => ({
+      serverId,
+      label: serverId,
+      appearance: defaultHostAppearance(),
+      lifecycle: {},
+      connections: [],
+      preferredConnectionId: null,
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    })),
+  );
 }
