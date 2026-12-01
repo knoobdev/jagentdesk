@@ -15,11 +15,18 @@ import {
 } from "./agent/provider-launch-config.js";
 import { ensurePrivateFile, writePrivateFileAtomicSync } from "./private-files.js";
 import { TerminalProfileSchema } from "@jagentdesk/protocol/messages";
-import { PluginIdSchema, PluginSourceSchema } from "@jagentdesk/protocol/plugin-config";
+import { DirectoryPluginSourceSchema, PluginIdSchema } from "@jagentdesk/protocol/plugin-config";
 import { BrowserFingerprintProfileSchema } from "@jagentdesk/protocol/browser-automation/fingerprint-profile";
 import { JAgentDeskServicePortAllocationSchema } from "@jagentdesk/protocol/jagentdesk-config-schema";
 import { OrchestrationConfigSchema } from "@jagentdesk/protocol/orchestration";
 import { AgentProfileSchema } from "@jagentdesk/protocol/agent-profile";
+
+// config.json rejects unknown keys so a typo fails at load. The shapes it shares with the
+// protocol are wire schemas there, which ignore unknown keys, so tighten them here.
+const ConfigServicePortAllocationSchema = JAgentDeskServicePortAllocationSchema.strict();
+const ConfigPluginSourceSchema = z.discriminatedUnion("source", [
+  DirectoryPluginSourceSchema.strict(),
+]);
 
 export const LogLevelSchema = z.enum(["trace", "debug", "info", "warn", "error", "fatal"]);
 export const LogFormatSchema = z.enum(["pretty", "json"]);
@@ -70,7 +77,7 @@ const ProvidersSchema = z
 const WorktreesConfigSchema = z
   .object({
     root: z.string().min(1).optional(),
-    servicePorts: JAgentDeskServicePortAllocationSchema.optional(),
+    servicePorts: ConfigServicePortAllocationSchema.optional(),
   })
   .strict();
 
@@ -396,7 +403,7 @@ export const PersistedConfigSchema = z
     builtinPlugins: BuiltinPluginConfigSchema.optional(),
     usage: z.object({ enabled: z.boolean() }).optional(),
     pluginsEnabled: z.boolean().optional(),
-    plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
+    plugins: z.record(PluginIdSchema, ConfigPluginSourceSchema).optional(),
     worktrees: WorktreesConfigSchema.optional(),
     agents: z
       .object({

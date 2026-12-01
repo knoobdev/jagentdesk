@@ -64,6 +64,10 @@ import { NetworkTunnelService } from "./network-tunnel/index.js";
 import { asUint8Array, decodeBinaryFrame } from "@jagentdesk/protocol/binary-frames/index";
 import { type TerminalActivity } from "@jagentdesk/protocol/terminal-activity";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@jagentdesk/protocol/websocket-message-limit";
+import {
+  safeParseSkippingUnknownVariants,
+  type WirePath,
+} from "@jagentdesk/protocol/validation/unknown-variants";
 import { type HostnamesConfig, isHostnameAllowed } from "./hostnames.js";
 import {
   Session,
@@ -3830,7 +3834,7 @@ export class VoiceAssistantWebSocketServer {
         )
       )
         return;
-      const parsedMessage = WSInboundMessageSchema.safeParse(parsed);
+      const parsedMessage = safeParseSkippingUnknownVariants(WSInboundMessageSchema, parsed);
       if (!parsedMessage.success) {
         this.handleInvalidInboundMessage({
           ws,
@@ -3845,6 +3849,7 @@ export class VoiceAssistantWebSocketServer {
 
       const message = parsedMessage.data;
       this.recordInboundMessageType(message.type);
+      logSkippedInboundElements(log, message, parsedMessage.skipped);
 
       if (message.type === "ping") {
         // A plugin socket is IPC to a child this daemon already supervises, not
@@ -5011,6 +5016,21 @@ function extractRequestInfoFromUnknownWsInbound(
   }
 
   return null;
+}
+
+function logSkippedInboundElements(
+  log: pino.Logger,
+  message: WSInboundMessage,
+  skipped: readonly WirePath[],
+): void {
+  if (skipped.length === 0) return;
+  log.warn(
+    {
+      messageType: message.type === "session" ? message.message.type : message.type,
+      skipped: skipped.map((path) => path.join(".")),
+    },
+    "Skipped inbound message elements this daemon does not recognize",
+  );
 }
 
 function isHandshakeMessage(message: WSInboundMessage): boolean {
