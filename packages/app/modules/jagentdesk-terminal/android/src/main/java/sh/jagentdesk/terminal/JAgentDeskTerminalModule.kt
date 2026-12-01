@@ -7,8 +7,6 @@ class JAgentDeskTerminalModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("JAgentDeskTerminal")
 
-    OnCreate { TerminalInputKeyboard.install() }
-
     View(JAgentDeskTerminalView::class) {
       Events("onCellMetrics")
 
@@ -21,6 +19,14 @@ class JAgentDeskTerminalModule : Module() {
       }
 
       OnViewDidUpdateProps { view: JAgentDeskTerminalView -> view.commit() }
+    }
+
+    View(JAgentDeskTerminalInputView::class) {
+      Events("onTerminalInput", "onTerminalKey", "onFocusChange")
+
+      AsyncFunction("focusInput") { view: JAgentDeskTerminalInputView -> view.focusInput() }
+      AsyncFunction("showKeyboard") { view: JAgentDeskTerminalInputView -> view.showKeyboard() }
+      AsyncFunction("blurInput") { view: JAgentDeskTerminalInputView -> view.blurInput() }
     }
   }
 }
