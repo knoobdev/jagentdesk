@@ -6,6 +6,9 @@ import { OpenCodeV2AgentClient } from "./agent.js";
 import { V2Harness } from "../test-utils/v2-harness.js";
 import { createTestLogger } from "../../../../../test-utils/test-logger.js";
 import type { AgentStreamEvent } from "../../../agent-sdk-types.js";
+import { isolateJAgentDeskHome } from "../../../../../test-utils/isolated-jagentdesk-home.js";
+
+isolateJAgentDeskHome();
 
 function collectAssistantText(session: {
   subscribe: (cb: (e: AgentStreamEvent) => void) => () => void;

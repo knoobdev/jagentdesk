@@ -5,6 +5,9 @@ import { describe, expect, test } from "vitest";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import { streamPiHistory, type PiCapturedUserMessageEntry } from "./history-mapper.js";
 import type { PiAgentMessage } from "./rpc-types.js";
+import { isolateJAgentDeskHome } from "../../../../test-utils/isolated-jagentdesk-home.js";
+
+isolateJAgentDeskHome();
 
 async function collectHistory(
   messages: PiAgentMessage[],

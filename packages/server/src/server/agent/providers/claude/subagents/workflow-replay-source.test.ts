@@ -9,6 +9,9 @@ import {
   observeReplayWorkflows,
   type ClaudeWorkflowParentEntry,
 } from "./workflow-replay-source.js";
+import { isolateJAgentDeskHome } from "../../../../../test-utils/isolated-jagentdesk-home.js";
+
+isolateJAgentDeskHome();
 
 const TOOL_CALL_ID = "toolu_01XskpjeASyuFyXC5qsLHYps";
 const RUN_ID = "wf_4a0af4f7-f56";

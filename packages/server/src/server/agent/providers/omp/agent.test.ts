@@ -14,6 +14,9 @@ import { resolveOmpProviderOptions } from "./provider-config.js";
 import { OmpRuntimeEventSchema, OmpSessionStateSchema } from "./rpc-types.js";
 import { OmpHarness } from "./test-utils/omp-harness.js";
 import { FakeOmp } from "./test-utils/fake-omp.js";
+import { isolateJAgentDeskHome } from "../../../../test-utils/isolated-jagentdesk-home.js";
+
+isolateJAgentDeskHome();
 
 const TURN_LIFECYCLE_EVENTS = new Set<AgentStreamEvent["type"]>([
   "turn_started",

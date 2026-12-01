@@ -104,6 +104,9 @@ import { asInternals as castInternals, createStub } from "../../test-utils/class
 import { AgentManager } from "../agent-manager.js";
 import { AgentStorage } from "../agent-storage.js";
 import { buildProviderRegistry } from "../provider-registry.js";
+import { isolateJAgentDeskHome } from "../../../test-utils/isolated-jagentdesk-home.js";
+
+isolateJAgentDeskHome();
 
 interface CollaborationModeRecord {
   name: string;
