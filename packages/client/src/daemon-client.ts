@@ -4136,10 +4136,11 @@ export class DaemonClient {
     workspaceId: string,
     options?: { requestId?: string },
   ): Promise<FetchWorkspacesEntry | null> {
+    // The id doubles as a query, so the host builds descriptors only for matching workspaces.
     const filter =
       this.lastServerInfoMessage?.features?.backgroundWorkspaces === true
-        ? { includeBackground: true }
-        : {};
+        ? { query: workspaceId, includeBackground: true }
+        : { query: workspaceId };
     let cursor: string | undefined;
     let requestId = options?.requestId;
     do {

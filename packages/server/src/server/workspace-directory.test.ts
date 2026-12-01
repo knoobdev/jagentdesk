@@ -4,6 +4,7 @@ import { createTestLogger } from "../test-utils/test-logger.js";
 import type { AgentSnapshotPayload, WorkspaceDescriptorPayload } from "./messages.js";
 import { WorkspaceDirectory } from "./workspace-directory.js";
 import type { PersistedProjectRecord, PersistedWorkspaceRecord } from "./workspace-registry.js";
+import { resolveWorkspaceDisplayName } from "./workspace-registry.js";
 import type { TerminalActivity } from "@jagentdesk/protocol/terminal-activity";
 import type { ProviderSubagentWorkspaceActivity } from "./workspace-directory.js";
 
@@ -75,6 +76,7 @@ class WorkspaceStatus {
     listProviderSubagentActivity: async () => this.providerSubagents,
     listTerminalActivityContributions: async () => this.terminals,
     isProviderVisibleToClient: () => true,
+    resolveWorkspaceName: (workspace) => resolveWorkspaceDisplayName(workspace),
     buildWorkspaceDescriptor: async ({ workspace }) => ({
       id: workspace.workspaceId,
       projectId: workspace.projectId,
@@ -566,6 +568,7 @@ describe("WorkspaceDirectory empty projects", () => {
   function makeDirectory(input: {
     projects: PersistedProjectRecord[];
     workspaces: PersistedWorkspaceRecord[];
+    builtWorkspaceIds?: string[];
   }): WorkspaceDirectory {
     return new WorkspaceDirectory({
       getArchivingAt: () => null,
@@ -577,23 +580,27 @@ describe("WorkspaceDirectory empty projects", () => {
       listProviderSubagentActivity: async () => [],
       listTerminalActivityContributions: async () => [],
       isProviderVisibleToClient: () => true,
-      buildWorkspaceDescriptor: async ({ workspace }) => ({
-        id: workspace.workspaceId,
-        projectId: workspace.projectId,
-        projectDisplayName: "project",
-        projectCustomName: null,
-        projectRootPath: "/workspace/project",
-        workspaceDirectory: workspace.cwd,
-        projectKind: "non_git",
-        workspaceKind: workspace.kind,
-        name: workspace.displayName,
-        archivingAt: null,
-        status: "done",
-        activityAt: null,
-        diffStat: null,
-        gitRuntime: null,
-        githubRuntime: null,
-      }),
+      resolveWorkspaceName: (workspace) => resolveWorkspaceDisplayName(workspace),
+      buildWorkspaceDescriptor: async ({ workspace }) => {
+        input.builtWorkspaceIds?.push(workspace.workspaceId);
+        return {
+          id: workspace.workspaceId,
+          projectId: workspace.projectId,
+          projectDisplayName: "project",
+          projectCustomName: null,
+          projectRootPath: "/workspace/project",
+          workspaceDirectory: workspace.cwd,
+          projectKind: "non_git",
+          workspaceKind: workspace.kind,
+          name: resolveWorkspaceDisplayName(workspace),
+          archivingAt: null,
+          status: "done",
+          activityAt: null,
+          diffStat: null,
+          gitRuntime: null,
+          githubRuntime: null,
+        };
+      },
     });
   }
 
@@ -658,5 +665,69 @@ describe("WorkspaceDirectory empty projects", () => {
     });
 
     expect(result.emptyProjects.map((p) => p.projectId)).toEqual(["empty"]);
+  });
+
+  // Paseo #11266: a single-id or query lookup builds descriptors only for matching workspaces.
+  test("pre-filters persisted records before building descriptors", async () => {
+    const builtWorkspaceIds: string[] = [];
+    const workspace = (
+      workspaceId: string,
+      projectId: string,
+      extra: Partial<PersistedWorkspaceRecord> = {},
+    ): PersistedWorkspaceRecord => ({
+      workspaceId,
+      projectId,
+      cwd: `/workspace/${workspaceId}`,
+      kind: "directory",
+      displayName: workspaceId,
+      createdAt: NOW,
+      updatedAt: NOW,
+      archivedAt: null,
+      ...extra,
+    });
+    const directory = makeDirectory({
+      projects: [project({ projectId: "prj_alpha" }), project({ projectId: "prj_beta" })],
+      workspaces: [
+        workspace("wks_alpha_1", "prj_alpha", { title: "Payments API" }),
+        workspace("wks_alpha_bg", "prj_alpha", { background: true }),
+        workspace("wks_beta_1", "prj_beta"),
+      ],
+      builtWorkspaceIds,
+    });
+
+    const byId = await directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "by-id",
+      filter: { query: "wks_beta_1", includeBackground: true },
+    });
+    expect(byId.entries.map((entry) => entry.id)).toEqual(["wks_beta_1"]);
+    expect(builtWorkspaceIds).toEqual(["wks_beta_1"]);
+
+    builtWorkspaceIds.length = 0;
+    const byName = await directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "by-name",
+      filter: { query: "payments" },
+    });
+    expect(byName.entries.map((entry) => entry.id)).toEqual(["wks_alpha_1"]);
+    expect(builtWorkspaceIds).toEqual(["wks_alpha_1"]);
+
+    builtWorkspaceIds.length = 0;
+    const hiddenById = await directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "hidden-by-id",
+      filter: { query: "wks_alpha_bg" },
+    });
+    expect(hiddenById.entries.map((entry) => entry.id)).toEqual(["wks_alpha_bg"]);
+    expect(builtWorkspaceIds).toEqual(["wks_alpha_bg"]);
+
+    builtWorkspaceIds.length = 0;
+    const byProject = await directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "by-project",
+      filter: { projectId: "prj_alpha" },
+    });
+    expect(byProject.entries.map((entry) => entry.id)).toEqual(["wks_alpha_1"]);
+    expect(builtWorkspaceIds).toEqual(["wks_alpha_1"]);
   });
 });

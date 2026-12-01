@@ -86,6 +86,10 @@ export interface WorkspaceDirectoryDeps {
     Array<{ cwd: string; workspaceId?: string; activity: TerminalActivity | null }>
   >;
   isProviderVisibleToClient(provider: string): boolean;
+  resolveWorkspaceName(
+    workspace: PersistedWorkspaceRecord,
+    options: { includeGitData: boolean },
+  ): string;
   buildWorkspaceDescriptor(input: {
     workspace: PersistedWorkspaceRecord;
     projectRecord?: PersistedProjectRecord | null;
@@ -157,6 +161,48 @@ export function workspaceIdsForProjects(
   return Array.from(workspaceIds);
 }
 
+function matchesWorkspaceFilterFields(input: {
+  id: string;
+  projectId: string;
+  background: boolean;
+  getName: () => string;
+  filter: FetchWorkspacesRequestFilter | undefined;
+}): boolean {
+  const { id, projectId, background, getName, filter } = input;
+  if (background && filter?.includeBackground !== true && filter?.query !== id) {
+    return false;
+  }
+  if (!filter) {
+    return true;
+  }
+
+  const projectIdFilter = filter.projectId?.trim();
+  if (projectIdFilter && projectIdFilter.length > 0) {
+    if (projectId !== projectIdFilter) {
+      return false;
+    }
+  }
+
+  const queryFilter = filter.query?.trim();
+  if (queryFilter && queryFilter.length > 0) {
+    const query = queryFilter.toLocaleLowerCase();
+    if (
+      !id.toLocaleLowerCase().includes(query) &&
+      !projectId.toLocaleLowerCase().includes(query) &&
+      !getName().toLocaleLowerCase().includes(query)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+interface PersistedDirectoryRecords {
+  persistedWorkspaces: PersistedWorkspaceRecord[];
+  persistedProjects: PersistedProjectRecord[];
+}
+
 export class WorkspaceDirectory {
   /**
    * Per-workspace last-seen winning bucket + entered-at. Persists across
@@ -191,23 +237,35 @@ export class WorkspaceDirectory {
 
   constructor(private readonly deps: WorkspaceDirectoryDeps) {}
 
+  private async loadDirectoryRecords(): Promise<PersistedDirectoryRecords> {
+    const [persistedWorkspaces, persistedProjects] = await Promise.all([
+      this.deps.workspaceRegistry.list(),
+      this.deps.projectRegistry.list(),
+    ]);
+    return { persistedWorkspaces, persistedProjects };
+  }
+
   async buildDescriptorMap(options: {
     includeGitData: boolean;
     workspaceIds?: Iterable<string>;
+    /** Registry rows the caller already loaded, so a filtered lookup reads them once. */
+    records?: PersistedDirectoryRecords;
   }): Promise<Map<string, WorkspaceDescriptorPayload>> {
+    const workspaceIds = options.workspaceIds ? new Set(options.workspaceIds) : null;
+    if (workspaceIds && workspaceIds.size === 0) {
+      return new Map();
+    }
     const [
       agents,
       lastUserMessageTimes,
       providerSubagentActivity,
-      persistedWorkspaces,
-      persistedProjects,
+      { persistedWorkspaces, persistedProjects },
       terminalContributions,
     ] = await Promise.all([
       this.deps.listAgentPayloads(),
       this.deps.workspaceLastUserMessageTimes(),
       this.deps.listProviderSubagentActivity(),
-      this.deps.workspaceRegistry.list(),
-      this.deps.projectRegistry.list(),
+      options.records ?? this.loadDirectoryRecords(),
       this.deps.listTerminalActivityContributions(),
     ]);
 
@@ -226,7 +284,6 @@ export class WorkspaceDirectory {
         !this.deps.workspaceRegistry.isPublicationDeferred?.(workspace.workspaceId),
     );
     const descriptorsByWorkspaceId = new Map<string, WorkspaceDescriptorPayload>();
-    const workspaceIds = options.workspaceIds ? new Set(options.workspaceIds) : null;
     const activeWorkspaceIds = new Set(activeRecords.map((workspace) => workspace.workspaceId));
     const includedWorkspaces = activeRecords.filter(
       (workspace) => !workspaceIds || workspaceIds.has(workspace.workspaceId),
@@ -557,10 +614,13 @@ export class WorkspaceDirectory {
   async listEmptyProjects(options?: {
     includeBackground?: boolean;
   }): Promise<WorkspaceProjectDescriptor[]> {
-    const [persistedWorkspaces, persistedProjects] = await Promise.all([
-      this.deps.workspaceRegistry.list(),
-      this.deps.projectRegistry.list(),
-    ]);
+    return this.emptyProjectsFromRecords(await this.loadDirectoryRecords(), options);
+  }
+
+  private emptyProjectsFromRecords(
+    { persistedWorkspaces, persistedProjects }: PersistedDirectoryRecords,
+    options?: { includeBackground?: boolean },
+  ): WorkspaceProjectDescriptor[] {
     const projectIdsWithActiveWorkspaces = new Set(
       persistedWorkspaces
         .filter(
@@ -601,31 +661,57 @@ export class WorkspaceDirectory {
     filter: FetchWorkspacesRequestFilter | undefined;
   }): boolean {
     const { workspace, filter } = input;
-    if (
-      workspace.background &&
-      filter?.includeBackground !== true &&
-      filter?.query !== workspace.id
-    )
-      return false;
-    if (!filter) {
-      return true;
-    }
+    return matchesWorkspaceFilterFields({
+      id: workspace.id,
+      projectId: workspace.projectId,
+      background: workspace.background === true,
+      getName: () => workspace.name,
+      filter,
+    });
+  }
 
-    if (filter.projectId && filter.projectId.trim().length > 0) {
-      if (workspace.projectId !== filter.projectId.trim()) {
-        return false;
-      }
+  /**
+   * Filter persisted rows before building descriptors, so a single-id or query lookup does not
+   * hydrate (git data, jagentdesk.json) every active workspace. The name check uses the same
+   * resolver as the descriptor builder, so results match filtering built descriptors.
+   */
+  private async listCandidateDescriptors(input: {
+    records: PersistedDirectoryRecords;
+    filter: FetchWorkspacesRequestFilter | undefined;
+  }): Promise<{ descriptors: WorkspaceDescriptorPayload[]; listedCount: number }> {
+    const { records, filter } = input;
+    const archivedProjectIds = new Set(
+      records.persistedProjects
+        .filter((project) => project.archivedAt)
+        .map((project) => project.projectId),
+    );
+    const activeRecords = records.persistedWorkspaces.filter(
+      (workspace) =>
+        !workspace.archivedAt &&
+        !archivedProjectIds.has(workspace.projectId) &&
+        !this.deps.workspaceRegistry.isPublicationDeferred?.(workspace.workspaceId),
+    );
+    const candidateRecords = activeRecords.filter((workspace) =>
+      matchesWorkspaceFilterFields({
+        id: workspace.workspaceId,
+        projectId: workspace.projectId,
+        background: workspace.background === true,
+        getName: () => this.deps.resolveWorkspaceName(workspace, { includeGitData: true }),
+        filter,
+      }),
+    );
+    if (candidateRecords.length === 0) {
+      return { descriptors: [], listedCount: activeRecords.length };
     }
-
-    if (filter.query && filter.query.trim().length > 0) {
-      const query = filter.query.trim().toLocaleLowerCase();
-      const haystacks = [workspace.name, workspace.projectId, workspace.id];
-      if (!haystacks.some((value) => value.toLocaleLowerCase().includes(query))) {
-        return false;
-      }
-    }
-
-    return true;
+    const isScoped = candidateRecords.length < activeRecords.length;
+    const descriptors = await this.buildDescriptorMap({
+      includeGitData: true,
+      records,
+      ...(isScoped
+        ? { workspaceIds: candidateRecords.map((workspace) => workspace.workspaceId) }
+        : {}),
+    });
+    return { descriptors: Array.from(descriptors.values()), listedCount: activeRecords.length };
   }
 
   async listFetchEntries(request: FetchWorkspacesRequestMessage): Promise<{
@@ -635,8 +721,10 @@ export class WorkspaceDirectory {
   }> {
     const filter = request.filter;
     const sort = this.pager.normalizeSort(request.sort);
-    let entries = await this.listDescriptors();
-    const listedCount = entries.length;
+    const records = await this.loadDirectoryRecords();
+    const candidates = await this.listCandidateDescriptors({ records, filter });
+    let entries = candidates.descriptors;
+    const listedCount = candidates.listedCount;
     entries = entries.filter((workspace) => this.matchesFilter({ workspace, filter }));
     const filteredCount = entries.length;
     entries.sort((left, right) => this.pager.compare(left, right, sort));
@@ -662,9 +750,9 @@ export class WorkspaceDirectory {
     const projectIdFilter = filter?.projectId?.trim();
     const emptyProjects = cursorToken
       ? []
-      : (await this.listEmptyProjects({ includeBackground: filter?.includeBackground })).filter(
-          (project) => !projectIdFilter || project.projectId === projectIdFilter,
-        );
+      : this.emptyProjectsFromRecords(records, {
+          includeBackground: filter?.includeBackground,
+        }).filter((project) => !projectIdFilter || project.projectId === projectIdFilter);
 
     this.deps.logger.debug(
       {
