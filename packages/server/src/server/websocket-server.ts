@@ -2850,6 +2850,8 @@ export class VoiceAssistantWebSocketServer {
         agentConfigApply: true,
         // COMPAT(networkTunnel): added in v0.12.4, remove gate after 2027-05-26.
         networkTunnel: true,
+        // COMPAT(providerShownModels): added in v0.12.8, remove gate after 2027-06-01.
+        providerShownModels: true,
         creationLifecycle: true,
         workspaceSetupObservation: true,
         providerInstallation: true,

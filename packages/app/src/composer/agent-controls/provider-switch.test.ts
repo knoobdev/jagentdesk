@@ -11,8 +11,8 @@ import {
   type LiveAgentModelPickClient,
 } from "./provider-switch";
 
-// Guard for mid-session provider switching (spec 40 §3 and §6, ADR-0057). It was lost once when a
-// Paseo picker change was ported; these cases fail if a picker port drops it again.
+// Guard for mid-session provider switching (spec 40 §3 and §6, ADR-0057). It was lost once when an
+// upstream picker change was ported; these cases fail if a picker port drops it again.
 
 const entries: ProviderSnapshotEntry[] = [
   {

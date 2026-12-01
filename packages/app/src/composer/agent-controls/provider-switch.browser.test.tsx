@@ -3,7 +3,7 @@ import type { ProviderSnapshotEntry } from "@jagentdesk/protocol/agent-types";
 import React, { act, useCallback } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { ModelBrowserSwitchFromContext } from "@/components/model-browser";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
@@ -20,7 +20,7 @@ import {
 // controls at a desktop and a phone width. An open agent's model menu lists every enabled
 // provider grouped by provider, other providers read "Switch provider", a pick from another
 // provider sends switch_agent_provider for the same agent, and a pick from the agent's own
-// provider stays a plain model change. Lost once when a Paseo picker change was ported.
+// provider stays a plain model change. Lost once when an upstream picker change was ported.
 
 void testI18n;
 
@@ -55,7 +55,9 @@ vi.mock("@gorhom/bottom-sheet", async (importOriginal) => {
     }));
     return presented ? createElement("div", { "data-testid": "phone-sheet" }, children) : null;
   });
-  return { ...actual, BottomSheetModal };
+  // Sheet lists draw nothing in the shared stub; a phone's search results are one.
+  const { FlatList } = await import("react-native");
+  return { ...actual, BottomSheetModal, BottomSheetFlatList: FlatList };
 });
 
 const SWITCH_PROVIDER = "Switch provider";
@@ -167,7 +169,14 @@ function findText(text: string): HTMLElement | null {
   let match: HTMLElement | null = null;
   while (walker.nextNode()) {
     const element = walker.currentNode as HTMLElement;
-    if (element.children.length === 0 && element.textContent?.trim() === text) {
+    // The element's own text, without nested elements: a heading may draw "Claude · 2" as the
+    // label plus a nested summary.
+    const ownText = Array.from(element.childNodes)
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent ?? "")
+      .join("")
+      .trim();
+    if (ownText === text) {
       match = element;
     }
   }
@@ -210,13 +219,14 @@ async function openModelMenu() {
   await press(trigger);
 }
 
-/** On a phone the composer sheet opens first; its model row leads to the model menu. */
+/** On a phone the agent settings drawer opens first; its Model row leads to the model menu. */
 async function openPhoneModelMenu() {
   await openModelMenu();
-  if (!findText("Codex")) {
-    const modelRow = await waitForText("Sonnet");
-    await press(modelRow);
-  }
+  await expect
+    .poll(() => document.querySelector('[data-testid="agent-controls-model"]') ?? findText("Codex"))
+    .not.toBeNull();
+  const modelRow = document.querySelector<HTMLElement>('[data-testid="agent-controls-model"]');
+  if (modelRow && !findText("Codex")) await press(modelRow);
 }
 
 /** The menu may open inside the agent's provider; its Back control leads to every provider. */
@@ -226,10 +236,13 @@ async function showProviders() {
   if (back) await press(back);
 }
 
-async function openProvider(label: string) {
+/** Picks a model, opening its provider first unless the menu already lists the model. */
+async function pickModel(providerLabel: string, modelLabel: string) {
   await showProviders();
-  const row = await waitForText(label);
-  await press(row);
+  if (!findText(modelLabel)) {
+    await press(await waitForText(providerLabel));
+  }
+  await press(await waitForText(modelLabel));
 }
 
 for (const layout of [
@@ -259,7 +272,22 @@ for (const layout of [
       const client = mountLiveAgentControls();
       await layout.open();
 
-      await openProvider("Codex");
+      await pickModel("Codex", "GPT-5.5");
+
+      await expect
+        .poll(() => vi.mocked(client.switchAgentProvider).mock.calls)
+        .toEqual([[AGENT_ID, "codex", "gpt-5.5"]]);
+      expect(client.setAgentModel).not.toHaveBeenCalled();
+    });
+
+    it("switches the same agent when another provider's model is picked from search", async () => {
+      const client = mountLiveAgentControls();
+      await layout.open();
+      await showProviders();
+
+      const search = document.querySelector<HTMLInputElement>("input");
+      expect(search).not.toBeNull();
+      await userEvent.fill(search as HTMLInputElement, "gpt");
       await press(await waitForText("GPT-5.5"));
 
       await expect
@@ -272,8 +300,7 @@ for (const layout of [
       const client = mountLiveAgentControls();
       await layout.open();
 
-      await openProvider("Claude");
-      await press(await waitForText("Opus"));
+      await pickModel("Claude", "Opus");
 
       await expect
         .poll(() => vi.mocked(client.setAgentModel).mock.calls)

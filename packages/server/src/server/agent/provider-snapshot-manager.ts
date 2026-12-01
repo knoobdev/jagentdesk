@@ -901,8 +901,10 @@ export class ProviderSnapshotManager {
         !before ||
         !after ||
         before.enabled !== after.enabled ||
-        JSON.stringify(previous.providerOverrides?.[provider]) !==
-          JSON.stringify(this.providerOverrides?.[provider]) ||
+        // Shown models only decide what pickers list first; editing them keeps the client and its
+        // catalogue.
+        JSON.stringify(withoutShownModels(previous.providerOverrides?.[provider])) !==
+          JSON.stringify(withoutShownModels(this.providerOverrides?.[provider])) ||
         JSON.stringify(previous.runtimeSettings?.[provider]) !==
           JSON.stringify(this.runtimeSettings?.[provider])
       ) {
@@ -1055,7 +1057,25 @@ export class ProviderSnapshotManager {
     if (providersToWarm.length > 0) {
       void this.warmUp(target, providersToWarm);
     }
-    return entriesToArray(this.getOrCreateSnapshot(target.snapshotCwd));
+    return this.publishEntries(this.getOrCreateSnapshot(target.snapshotCwd));
+  }
+
+  /**
+   * The entries a snapshot publishes: each provider's result with the user's current shown
+   * models. They are overlaid here, not kept in the provider definition, so a checkbox toggle
+   * never rebuilds a client or rediscovers a catalogue. The catalogue is never trimmed.
+   */
+  private publishEntries(
+    entries: Map<AgentProvider, ProviderSnapshotEntry>,
+  ): ProviderSnapshotEntry[] {
+    const shownModels = collectShownModels(this.providerOverrides);
+    const published = entriesToArray(entries);
+    for (const entry of published) {
+      const shown = shownModels.get(entry.provider);
+      if (shown) entry.shownModels = [...shown];
+      else delete entry.shownModels;
+    }
+    return published;
   }
 
   private async getReadyProvider(
@@ -1686,7 +1706,7 @@ export class ProviderSnapshotManager {
     if (!snapshot) {
       return;
     }
-    this.events.emit("change", entriesToArray(snapshot), cwdKey);
+    this.events.emit("change", this.publishEntries(snapshot), cwdKey);
   }
 
   private getOrCreateSnapshot(cwdKey: string): Map<AgentProvider, ProviderSnapshotEntry> {
@@ -1874,6 +1894,23 @@ function createFetchCatalogOptions(
 
 export function isGlobalProviderSnapshotKey(cwd: string): boolean {
   return cwd === GLOBAL_PROVIDER_SNAPSHOT_KEY;
+}
+
+function withoutShownModels(override: ProviderOverride | undefined): ProviderOverride | undefined {
+  if (!override || override.shownModels === undefined) return override;
+  const { shownModels: _shownModels, ...rest } = override;
+  return rest;
+}
+
+function collectShownModels(
+  overrides: Record<string, ProviderOverride> | undefined,
+): Map<AgentProvider, readonly string[]> {
+  const shownModels = new Map<AgentProvider, readonly string[]>();
+  for (const [provider, override] of Object.entries(overrides ?? {})) {
+    const unique = [...new Set(override.shownModels ?? [])];
+    if (unique.length > 0) shownModels.set(provider, unique);
+  }
+  return shownModels;
 }
 
 function entriesToArray(

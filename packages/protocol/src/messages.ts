@@ -410,6 +410,7 @@ const MutableDaemonProviderConfigSchema = z
     enabled: z.boolean().optional(),
     jagentdeskTools: ProviderJAgentDeskToolsPolicySchema.optional(),
     additionalModels: z.array(MutableDaemonProviderModelSchema).optional(),
+    shownModels: z.array(z.string()).optional(),
   })
   .passthrough();
 
@@ -709,6 +710,7 @@ const AgentModelDefinitionSchema: z.ZodType<AgentModelDefinition> = z.object({
   contextWindowMaxTokens: z.number().optional(),
   thinkingOptions: z.array(AgentSelectOptionSchema).optional(),
   defaultThinkingOptionId: z.string().optional(),
+  legacy: z.boolean().optional(),
 });
 
 export const ProviderSnapshotEntrySchema = z.object({
@@ -726,6 +728,7 @@ export const ProviderSnapshotEntrySchema = z.object({
   docsUrl: z.string().optional(),
   defaultModeId: z.string().nullable().optional(),
   launchWrap: z.boolean().optional(),
+  shownModels: z.array(z.string()).optional(),
 });
 
 const AgentCapabilityFlagsSchema: z.ZodType<AgentCapabilityFlags> = z
@@ -4532,6 +4535,7 @@ export const CompactProviderSnapshotModelSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   contextWindowMaxTokens: z.number().optional(),
   defaultThinkingOptionId: z.string().optional(),
+  legacy: z.boolean().optional(),
   thinkingSet: z.number().int().nonnegative().optional(),
 });
 
@@ -5617,6 +5621,8 @@ export const ServerInfoStatusPayloadSchema = z
         agentConfigApply: z.boolean().optional(),
         // COMPAT(networkTunnel): added in v0.12.4, remove gate after 2027-05-26.
         networkTunnel: z.boolean().optional(),
+        // COMPAT(providerShownModels): added in v0.12.8, remove gate after 2027-06-01.
+        providerShownModels: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         workspaceSetupObservation: z.boolean().optional(),

@@ -22,6 +22,14 @@ import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostFeature } from "@/runtime/host-features";
+import { SettingsRow } from "@/components/settings";
+import { CheckboxRow } from "@/components/ui/checkbox";
+import { arrangeShownFirst, countShownModels } from "@/provider-settings/internal/shown-models";
+import {
+  useShownModelsEditor,
+  type ShownModelsEditor,
+} from "@/provider-settings/internal/use-shown-models";
 import { settingsStyles } from "@/styles/settings";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import { useTimeAgo } from "@/hooks/use-time-ago";
@@ -73,6 +81,69 @@ function DiscoveredModelRow({ model }: { model: AgentModelDefinition }) {
         </Text>
       ) : null}
     </View>
+  );
+}
+
+/** How many models pickers show first, and the way back to showing all of them. */
+function ShownModelsBar({ count, onReset }: { count: number; onReset: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <SettingsRow
+      label={
+        count > 0
+          ? t("settings.providers.models.shownCount", { count })
+          : t("settings.providers.models.allShown")
+      }
+      hint={t("settings.providers.models.shownInfo")}
+      testID="provider-shown-models-bar"
+    >
+      {/* Always drawn, so the first check does not move the list below. */}
+      <Button
+        size="xs"
+        variant="outline"
+        onPress={onReset}
+        disabled={count === 0}
+        accessibilityLabel={t("settings.providers.models.resetShownLabel")}
+        testID="provider-shown-models-reset"
+      >
+        {t("settings.providers.models.resetShown")}
+      </Button>
+    </SettingsRow>
+  );
+}
+
+function ShownModelRow({
+  model,
+  checked,
+  onToggle,
+}: {
+  model: AgentModelDefinition;
+  checked: boolean;
+  onToggle: ShownModelsEditor["toggle"];
+}) {
+  const handleToggle = useCallback(() => onToggle(model.id), [model.id, onToggle]);
+  return (
+    <CheckboxRow
+      checked={checked}
+      onToggle={handleToggle}
+      accessibilityLabel={model.label}
+      style={sheetStyles.modelRow}
+      testID={`provider-shown-model-${model.id}`}
+    >
+      <View style={sheetStyles.shownModelText}>
+        <Text style={sheetStyles.modelTitle} numberOfLines={1}>
+          {model.label}
+        </Text>
+        <Text
+          style={sheetStyles.monoHint}
+          numberOfLines={1}
+          selectable
+          dataSet={CODE_SURFACE_DATASET}
+        >
+          {model.id}
+        </Text>
+      </View>
+    </CheckboxRow>
   );
 }
 
@@ -419,6 +490,8 @@ interface ProviderModalBodyProps {
   onRefresh: () => void;
   onDeleteCustom: (modelId: string) => void;
   theme: { iconSize: { md: number }; colors: { foregroundMuted: string } };
+  /** Present when the host lets the user pick which models pickers show first. */
+  shown: { editor: ShownModelsEditor; count: number } | null;
 }
 
 interface ProviderSheetFooterInput {
@@ -502,6 +575,7 @@ function ProviderModalBody(props: ProviderModalBodyProps) {
     onRefresh,
     onDeleteCustom,
     theme,
+    shown,
   } = props;
 
   if (discoveredCount === 0 && additionalCount === 0 && providerSnapshotRefreshing) {
@@ -544,14 +618,24 @@ function ProviderModalBody(props: ProviderModalBodyProps) {
       {filteredDiscovered.length > 0 ? (
         <View style={sheetStyles.section}>
           <View style={settingsStyles.card}>
+            {shown ? <ShownModelsBar count={shown.count} onReset={shown.editor.reset} /> : null}
             <ScrollView
               style={sheetStyles.discoveredList}
               nestedScrollEnabled
               testID="provider-discovered-models"
             >
-              {filteredDiscovered.map((model) => (
-                <DiscoveredModelRow key={model.id} model={model} />
-              ))}
+              {filteredDiscovered.map((model) =>
+                shown ? (
+                  <ShownModelRow
+                    key={model.id}
+                    model={model}
+                    checked={shown.editor.shownModels.includes(model.id)}
+                    onToggle={shown.editor.toggle}
+                  />
+                ) : (
+                  <DiscoveredModelRow key={model.id} model={model} />
+                ),
+              )}
             </ScrollView>
           </View>
         </View>
@@ -630,9 +714,36 @@ export function ProviderDiagnosticSheet({
   }, [visible]);
 
   const q = query.trim();
+  // COMPAT(providerShownModels): added in v0.12.8, remove gate after 2027-06-01.
+  const curationSupported = useHostFeature(serverId, "providerShownModels");
+  const curating = curationSupported && config !== null;
+  const shownEditor = useShownModelsEditor({ provider, config, patchConfig });
+  // Shown models list first, but a check never moves a row under the pointer: the order is taken
+  // when the sheet opens, a search ends, or the list is reset, and holds while the user checks.
+  const arrangementKey = `${q === "" ? "browse" : "search"}:${curating}:${shownEditor.revision}`;
+  const [arrangement, setArrangement] = useState({
+    key: arrangementKey,
+    shownModels: shownEditor.shownModels,
+  });
+  if (arrangement.key !== arrangementKey) {
+    setArrangement({ key: arrangementKey, shownModels: shownEditor.shownModels });
+  }
   const filteredDiscovered = useMemo(
-    () => rankModels(discoveredModels, q, (m) => [m.label, m.id, m.description ?? ""]),
-    [discoveredModels, q],
+    () =>
+      q === "" && curating
+        ? arrangeShownFirst(discoveredModels, arrangement.shownModels)
+        : rankModels(discoveredModels, q, (m) => [m.label, m.id, m.description ?? ""]),
+    [arrangement.shownModels, curating, discoveredModels, q],
+  );
+  const shown = useMemo(
+    () =>
+      curating && discoveredModels.length > 0
+        ? {
+            editor: shownEditor,
+            count: countShownModels(discoveredModels, shownEditor.shownModels),
+          }
+        : null,
+    [curating, discoveredModels, shownEditor],
   );
   const filteredCustom = useMemo(
     () => rankModels(additionalModels, q, (m) => [m.label, m.id]),
@@ -745,6 +856,7 @@ export function ProviderDiagnosticSheet({
           onRefresh={handleRefreshModels}
           onDeleteCustom={handleDeleteCustom}
           theme={theme}
+          shown={shown}
         />
       </AdaptiveModalSheet>
       <AddCustomModelSubSheet
@@ -829,6 +941,7 @@ const sheetStyles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[1],
   },
+  shownModelText: { flex: 1, minWidth: 0, gap: theme.spacing[1] },
   modelRow: {
     flexDirection: "row",
     alignItems: "center",

@@ -3,7 +3,7 @@ import { DaemonClient, type DaemonTransport } from "./daemon-client";
 
 // Guard for mid-session provider switching (spec 40 §3, ADR-0057). Picking another provider's
 // model for a live agent must reach the daemon as `switch_agent_provider_request`, never as a
-// plain model change. This went missing once already (Paseo #8744 port); keep it on the wire.
+// plain model change. This went missing once already (an upstream picker port); keep it on the wire.
 
 function createTransport() {
   const sent: string[] = [];
