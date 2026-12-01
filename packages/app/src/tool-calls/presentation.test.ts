@@ -100,7 +100,7 @@ describe("tool-call presentation", () => {
 
   it.each([
     ["message", "Message from Worker"],
-    ["finished", "Worker finished"],
+    ["finished", "Agent finished"],
   ] as const)("shows sender identity for %s", (event, displayName) => {
     const presentation = buildToolCallPresentation({
       toolName: "agent_message",
@@ -124,12 +124,13 @@ describe("tool-call presentation", () => {
 
 it.each([
   ["message", "Message from QA messenger"],
-  ["finished", "QA messenger finished"],
-  ["errored", "QA messenger errored"],
-  ["permission-required", "QA messenger needs permission"],
-  ["closed", "QA messenger closed"],
+  // ADR-0081: lifecycle notices are compact "Agent finished · QA messenger" rows.
+  ["finished", "Agent finished"],
+  ["errored", "Agent errored"],
+  ["permission-required", "Agent needs permission"],
+  ["closed", "Agent closed"],
 ] as const)(
-  "presents %s with its sender heading and context, and the JAgentDesk icon",
+  "presents %s with its heading, the sender as context, and the JAgentDesk icon",
   (event, heading) => {
     const presentation = buildToolCallPresentation({
       toolName: "internal_name_should_not_be_visible",

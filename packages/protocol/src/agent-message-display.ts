@@ -7,12 +7,14 @@ export function buildAgentMessageDisplay(message: AgentMessage): {
   detail: ToolCallDetail;
 } {
   const sender = message.sender.title ?? message.sender.id;
+  // ADR-0081: lifecycle notices read noun-first ("Agent finished · Child"); the sender is the
+  // summary. A peer message keeps its sender in the heading (ADR-0029).
   const headings: Record<AgentMessage["event"], string> = {
     message: `Message from ${sender}`,
-    finished: `${sender} finished`,
-    errored: `${sender} errored`,
-    "permission-required": `${sender} needs permission`,
-    closed: `${sender} closed`,
+    finished: "Agent finished",
+    errored: "Agent errored",
+    "permission-required": "Agent needs permission",
+    closed: "Agent closed",
   };
   return {
     displayName: headings[message.event],
