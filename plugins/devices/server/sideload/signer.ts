@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import forge from "node-forge";
 import { parseProfile } from "./certs.js";
-import { buildXmlPlist } from "./plist.js";
+import { asString, buildXmlPlist, parsePlistDict } from "./plist.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -106,21 +106,62 @@ export class ZsignSigner implements Signer {
   }
 }
 
-/** Nested code inside out: frameworks and dylibs, then extensions, then the app. */
-async function nestedCode(appDir: string): Promise<string[]> {
-  const found: string[] = [];
-  for (const folder of ["Frameworks", "PlugIns", "Extensions"]) {
-    const dir = path.join(appDir, folder);
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      const name = entry.name;
-      if (name.endsWith(".framework") || name.endsWith(".dylib") || name.endsWith(".appex")) {
-        found.push(path.join(dir, name));
-      }
+/**
+ * One code object the codesign path signs before the app. `appex` gets its own profile and
+ * entitlements; a `bundle` (`.xctest`, or any other loadable bundle under PlugIns/Extensions)
+ * and a `library` (`.framework`, `.dylib`) get the identity alone. Xcode signs a test bundle
+ * the same way: ENTITLEMENTS_REQUIRED = NO, no profile of its own. A bundle loaded into the
+ * app's process passes library validation only when it carries the app's team signature
+ * (WebDriverAgentRunner.xctest: "mapped file has no cdhash, completely unsigned?").
+ */
+export interface NestedCode {
+  path: string;
+  kind: "library" | "appex" | "bundle";
+}
+
+async function sortedEntries(dir: string): Promise<string[]> {
+  const entries = await readdir(dir).catch(() => []);
+  return entries.sort();
+}
+
+async function hasExecutable(bundleDir: string): Promise<boolean> {
+  try {
+    const info = parsePlistDict(await readFile(path.join(bundleDir, "Info.plist")));
+    const executable = asString(info.CFBundleExecutable);
+    if (!executable) return false;
+    return (await stat(path.join(bundleDir, executable))).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every code object inside `bundleDir`, inside out: a bundle's own Frameworks before the
+ * bundle, each bundle under PlugIns/Extensions after everything nested in it. `bundleDir`
+ * itself is not listed.
+ */
+export async function nestedCode(bundleDir: string): Promise<NestedCode[]> {
+  const found: NestedCode[] = [];
+  const frameworks = path.join(bundleDir, "Frameworks");
+  for (const name of await sortedEntries(frameworks)) {
+    const target = path.join(frameworks, name);
+    if (name.endsWith(".framework")) {
+      found.push(...(await nestedCode(target)), { path: target, kind: "library" });
+    } else if (name.endsWith(".dylib")) {
+      found.push({ path: target, kind: "library" });
     }
   }
-  const rank = (target: string) => (target.endsWith(".appex") ? 1 : 0);
-  return found.sort((a, b) => rank(a) - rank(b));
+  for (const folder of ["PlugIns", "Extensions"]) {
+    const dir = path.join(bundleDir, folder);
+    for (const name of await sortedEntries(dir)) {
+      const target = path.join(dir, name);
+      let kind: NestedCode["kind"] | null = null;
+      if (name.endsWith(".appex")) kind = "appex";
+      else if (await hasExecutable(target)) kind = "bundle";
+      if (kind) found.push(...(await nestedCode(target)), { path: target, kind });
+    }
+  }
+  return found;
 }
 
 let searchListQueue: Promise<unknown> = Promise.resolve();
@@ -188,9 +229,9 @@ export class CodesignSigner implements Signer {
       .toUpperCase();
     const profiles = input.profiles.map((data) => ({ data, parsed: parseProfile(data) }));
     const base = ["-f", "-s", identity, "--generate-entitlement-der"];
-    for (const target of await nestedCode(input.appDir)) {
+    for (const { path: target, kind } of await nestedCode(input.appDir)) {
       const args = [...base];
-      if (target.endsWith(".appex")) {
+      if (kind === "appex") {
         const bundleId = await this.bundleId(target);
         const profile = profiles.find((candidate) => candidate.parsed.bundleId === bundleId);
         if (!profile) throw new SignError(`No provisioning profile for ${bundleId}`);

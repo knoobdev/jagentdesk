@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PROBE_IPA = path.join(here, "test-fixtures", "probe.ipa");
 const HELLO_DYLIB = path.join(here, "test-fixtures", "libjadhello.dylib");
 const ZSIGN = process.env.JAD_ZSIGN_PATH ?? "";
+// The unsigned WebDriverAgent runner the device hub builds from Appium's release
+// (devices/wda-prepare.ts, $JAGENTDESK_HOME/devices/wda/<version>/WebDriverAgentRunner.ipa).
+// The test signs a copy and never touches the original.
+const WDA_IPA = process.env.JAD_WDA_IPA_PATH ?? "";
 const TEAM = "A1B2C3D4E5";
 const UDID = "00008110-000A1B2C3D4E5F6A";
 
@@ -132,3 +136,119 @@ describe.runIf(process.platform === "darwin")("signing the Xcode-built probe IPA
     await verifySigned(ipa, workRoot, "codesign");
   }, 120_000);
 });
+
+interface CodeFacts {
+  cdHash: string | null;
+  authority: string | null;
+  teamIdentifier: string | null;
+}
+
+async function codeFacts(target: string): Promise<CodeFacts> {
+  const result = await execFileAsync("codesign", ["-dv", "--verbose=4", target]).catch(
+    (error: { stderr: string }) => ({ stderr: error.stderr }),
+  );
+  const line = (key: string) =>
+    new RegExp(`^${key}=(.*)$`, "m").exec(result.stderr)?.[1]?.trim() ?? null;
+  return {
+    cdHash: line("CDHash"),
+    authority: line("Authority"),
+    teamIdentifier: line("TeamIdentifier"),
+  };
+}
+
+async function signWda(signer: Signer, workRoot: string): Promise<string> {
+  const ipa = path.join(workRoot, `${signer.name}-wda.ipa`);
+  await copyFile(WDA_IPA, ipa);
+  const inspection = await inspectIpa(ipa);
+  const options = { bundleId: "dev.jagentdesk.wda.e2etest.xctrunner" };
+  const plan = planBundle(inspection, options);
+  const work = path.join(workRoot, `${signer.name}-wda`, "work");
+  await extractZip(ipa, work, (entry) => entry.name.startsWith("Payload/"));
+  const appDir = path.join(work, inspection.appDir);
+  await editBundle({ appDir, inspection, options, plan });
+  const identity = createDevelopmentIdentity(TEAM);
+  const expiresAt = new Date(Date.now() + 7 * 24 * 3600_000);
+  const output = path.join(workRoot, `${signer.name}-wda`, "signed.ipa");
+  await signer.sign({
+    appDir,
+    outputIpa: output,
+    certificatePem: identity.certificatePem,
+    privateKeyPem: identity.privateKeyPem,
+    chainPem: identity.chainPem,
+    profiles: [
+      createDevelopmentProfile({
+        identity,
+        bundleId: plan.mainBundleId,
+        deviceUdids: [UDID],
+        expiresAt,
+      }),
+    ],
+  });
+  const out = path.join(workRoot, `${signer.name}-wda`, "verify");
+  await extractZip(output, out);
+  return path.join(out, inspection.appDir);
+}
+
+/** The objects iOS maps into the runner's process must all carry the app's signature. */
+async function expectWdaSignedThrough(app: string): Promise<CodeFacts> {
+  const runner = await codeFacts(app);
+  expect(runner.cdHash).toMatch(/^[0-9a-f]{40}$/);
+  expect(runner.authority).toBe(`Apple Development: Sideload Test (${TEAM})`);
+  const xctest = path.join(app, "PlugIns", "WebDriverAgentRunner.xctest");
+  for (const target of [
+    xctest,
+    path.join(xctest, "WebDriverAgentRunner"),
+    path.join(xctest, "Frameworks", "WebDriverAgentLib.framework"),
+    path.join(xctest, "Frameworks", "WebDriverAgentLib.framework", "WebDriverAgentLib"),
+  ]) {
+    const facts = await codeFacts(target);
+    expect(facts.cdHash, target).toMatch(/^[0-9a-f]{40}$/);
+    expect(facts.authority, target).toBe(runner.authority);
+    expect(facts.teamIdentifier, target).toBe(runner.teamIdentifier);
+  }
+  // A test bundle has no profile of its own (Xcode: PROVISIONING_PROFILE_REQUIRED = NO).
+  await expect(stat(path.join(xctest, "embedded.mobileprovision"))).rejects.toThrow();
+  // Loaded into the runner's process: no profile and no entitlements of its own
+  // (Xcode: ENTITLEMENTS_REQUIRED = NO). codesign leaves none, zsign an empty dict.
+  const entitlements = await execFileAsync("codesign", ["-d", "--entitlements", ":-", xctest]);
+  expect(entitlements.stdout).not.toContain("<key>");
+  const verify = await execFileAsync("codesign", [
+    "--verify",
+    "--deep",
+    "--strict",
+    "-v",
+    app,
+  ]).catch((error: { stderr: string }) => error);
+  expect(String(verify.stderr)).not.toMatch(
+    /sealed resource is missing or invalid|modified|not signed at all/,
+  );
+  return runner;
+}
+
+describe.runIf(process.platform === "darwin" && WDA_IPA !== "")(
+  "signing a copy of the WebDriverAgent runner IPA",
+  () => {
+    let workRoot = "";
+    beforeAll(async () => {
+      workRoot = await mkdtemp(path.join(tmpdir(), "jad-sign-wda-e2e-"));
+    });
+    afterAll(async () => {
+      await rm(workRoot, { recursive: true, force: true });
+    });
+
+    it.runIf(ZSIGN !== "")(
+      "zsign signs WebDriverAgentRunner.xctest and WebDriverAgentLib with the app's team",
+      async () => {
+        const app = await signWda(new ZsignSigner(ZSIGN), workRoot);
+        const runner = await expectWdaSignedThrough(app);
+        expect(runner.teamIdentifier).toBe(TEAM);
+      },
+      180_000,
+    );
+
+    it("codesign signs WebDriverAgentRunner.xctest and WebDriverAgentLib with the app's identity", async () => {
+      const app = await signWda(new CodesignSigner(), workRoot);
+      await expectWdaSignedThrough(app);
+    }, 180_000);
+  },
+);
