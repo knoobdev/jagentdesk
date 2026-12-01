@@ -5,13 +5,13 @@ import { useTranslation } from "react-i18next";
 import { type Theme } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { RemoteDevicesApi } from "./api";
 import { frameUri, GRID_FPS, useLiveFrames } from "./live";
-import { osLine, type DeviceListRow } from "./model";
+import { displayOptions, osLine, type DeviceListRow } from "./model";
 import { openDevice } from "./nav";
 import type { RemoteDeviceView } from "./types";
 import { DeviceGlyph, StatusDot, useStatusLabel } from "./ui";
 
-// Grid of many devices (spec 45.2): one small live picture per device, refreshed every 2 s
-// (`GRID_FPS`), only while the grid is on screen. A tile opens the device page.
+// Grid of many devices (spec 45.2): one small live picture per device (its primary display),
+// refreshed every 2 s (`GRID_FPS`), only while the grid is on screen. A tile opens the device page.
 
 function tileStyle(width: { width: number } | null) {
   return ({ hovered }: { hovered?: boolean }) => [
@@ -51,6 +51,8 @@ const DeviceTile = memo(function DeviceTile({
   const source = useMemo(() => (uri ? { uri } : null), [uri]);
   const sized = useMemo(() => (width > 0 ? { width } : null), [width]);
   const pressStyle = useMemo(() => tileStyle(sized), [sized]);
+  // The tile shows the primary display; "2 displays" says there is more (ADR-0082 §4).
+  const displayCount = displayOptions(device).filter((option) => option.n > 0).length;
   let placeholder = status;
   if (canWatch) placeholder = "";
   else if (device.online) placeholder = t("remoteDevices.grid.noScreen");
@@ -84,8 +86,14 @@ const DeviceTile = memo(function DeviceTile({
           {device.name}
         </Text>
       </View>
-      <Text style={styles.meta} numberOfLines={1}>
-        {`${status} · ${osLine(device)}`}
+      <Text style={styles.meta} numberOfLines={1} testID={`remote-device-tile-meta-${device.key}`}>
+        {[
+          status,
+          osLine(device),
+          displayCount > 1 ? t("remoteDevices.grid.displays", { count: displayCount }) : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
       </Text>
     </Pressable>
   );

@@ -11,17 +11,26 @@ import type {
 export type DeviceFilter = "all" | "online" | "offline" | "in_use";
 export const DEVICE_FILTERS: readonly DeviceFilter[] = ["all", "online", "offline", "in_use"];
 
-/** What the status chip shows: `controlled` is "In use by you" (Take control). */
+/**
+ * What the status chip shows: `controlled` is "In use by you" (the person's input in the last
+ * 5 s, ADR-0082 §1).
+ */
 export type DeviceStatusKind = "online" | "offline" | "in_use" | "controlled" | "waiting";
 
 export function deviceStatusKind(device: RemoteDeviceView): DeviceStatusKind {
   if (!device.online || device.state === "offline") return "offline";
-  // An agent working next to the person's Take control still shows as "In use by {{agent}}".
+  // An agent working next to the person still shows as "In use by {{agent}}"; the second chip
+  // says "In use by you" (userAlsoInUse).
   if (device.inUseBy?.kind === "agent" && device.state !== "waiting_for_owner") return "in_use";
   if (device.userControl || device.inUseBy?.kind === "user") return "controlled";
   if (device.state === "waiting_for_owner") return "waiting";
   if (device.state === "in_use" || device.inUseBy) return "in_use";
   return "online";
+}
+
+/** Both use the device: the chip of the agent gets a second "In use by you" next to it. */
+export function userAlsoInUse(device: RemoteDeviceView): boolean {
+  return deviceStatusKind(device) === "in_use" && device.userControl === true;
 }
 
 export function matchesFilter(device: RemoteDeviceView, filter: DeviceFilter): boolean {
@@ -174,6 +183,121 @@ export function showsOpenH264Hint(
     device.features !== undefined &&
     (device.features.videoEncoders ?? []).length === 0
   );
+}
+
+// ── Displays (ADR-0082 §2) ──────────────────────────────────────────────
+
+/** `display` value of the stitched picture of every monitor. */
+export const ALL_DISPLAYS = "all";
+
+export interface DisplayOption {
+  /** `DeviceDisplay.id`, or ALL_DISPLAYS. */
+  id: string;
+  /** 1-based position in the device's list (agents use the same number); 0 for all displays. */
+  n: number;
+  /** The name the OS gives the monitor, when it gives one. */
+  name?: string;
+  width: number;
+  height: number;
+  primary: boolean;
+}
+
+type DisplayDevice = Pick<RemoteDeviceView, "displays" | "features">;
+
+/** The monitors a device can show one at a time; empty for a one-screen device (no picker). */
+export function displayOptions(device: DisplayDevice): DisplayOption[] {
+  const list = device.displays ?? [];
+  if (list.length < 2 || device.features?.displays !== true) return [];
+  const options: DisplayOption[] = list.map((display, index) => ({
+    id: display.id,
+    n: index + 1,
+    ...(display.name ? { name: display.name } : {}),
+    width: display.width,
+    height: display.height,
+    primary: display.primary === true,
+  }));
+  if (device.features.allDisplays === true) {
+    const union = displayUnion(list);
+    options.push({
+      id: ALL_DISPLAYS,
+      n: 0,
+      width: union.width,
+      height: union.height,
+      primary: false,
+    });
+  }
+  return options;
+}
+
+/** The rectangle covering every monitor; x/y are negative left of or above the primary. */
+export function displayUnion(displays: readonly Rect[]): Rect {
+  const x = Math.min(...displays.map((d) => d.x));
+  const y = Math.min(...displays.map((d) => d.y));
+  const right = Math.max(...displays.map((d) => d.x + d.width));
+  const bottom = Math.max(...displays.map((d) => d.y + d.height));
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+/**
+ * The display the view shows: the remembered one while the device still has it, else the
+ * primary. Undefined for a one-screen device (the device picks its only screen).
+ */
+export function selectedDisplay(
+  device: DisplayDevice,
+  remembered: string | undefined,
+): DisplayOption | undefined {
+  const options = displayOptions(device);
+  if (options.length === 0) return undefined;
+  return (
+    options.find((option) => option.id === remembered) ??
+    options.find((option) => option.primary) ??
+    options[0]
+  );
+}
+
+/**
+ * The monitor under a point of the "All displays" picture (pixels from the union's top-left),
+ * with the point in that monitor's own pixels; null in the gap between monitors that do not
+ * touch, where a click would reach no screen.
+ */
+export function displayAtPoint(
+  displays: readonly (Rect & { id: string })[],
+  point: { x: number; y: number },
+): { id: string; x: number; y: number } | null {
+  if (displays.length === 0) return null;
+  const union = displayUnion(displays);
+  const dx = point.x + union.x;
+  const dy = point.y + union.y;
+  for (const display of displays) {
+    if (
+      dx >= display.x &&
+      dy >= display.y &&
+      dx < display.x + display.width &&
+      dy < display.y + display.height
+    )
+      return { id: display.id, x: dx - display.x, y: dy - display.y };
+  }
+  return null;
+}
+
+/**
+ * Whether an input action of the "All displays" view reaches a screen: every point it presses
+ * must be on a monitor. Moves over a gap are dropped quietly; keys and text have no point.
+ */
+export function actionOnDisplays(
+  displays: readonly (Rect & { id: string })[],
+  action: DeviceInputAction,
+): boolean {
+  switch (action.kind) {
+    case "type":
+    case "key":
+      return true;
+    case "drag":
+    case "swipe":
+      return displayAtPoint(displays, action.from) !== null;
+    default:
+      return displayAtPoint(displays, action) !== null;
+  }
 }
 
 // ── Pairing ─────────────────────────────────────────────────────────────

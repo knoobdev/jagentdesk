@@ -15,7 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react-native";
 import { formatTimeAgo, type Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { deviceStatusKind, type DeviceStatusKind } from "./model";
+import { deviceStatusKind, userAlsoInUse, type DeviceStatusKind } from "./model";
 import type { DeviceStatusReport, RemoteDeviceView } from "./types";
 
 // Small shared pieces of the Devices section: the status chip (spec 38 §4.6 "Chip trạng thái"),
@@ -107,15 +107,31 @@ const CHIP_TEXT: Record<
   waiting: "chipTextWarning",
 };
 
+/** The status; with an agent and the person both at work, "In use by you" next to it (ADR-0082 §1). */
 export function StatusChip({ device, testID }: { device: RemoteDeviceView; testID?: string }) {
+  const { t } = useTranslation();
   const kind = deviceStatusKind(device);
   const label = useStatusLabel(device);
-  return (
+  const chip = (
     <View style={[styles.chip, styles[CHIP_STYLE[kind]]]} testID={testID}>
       <Text style={[styles.chipText, styles[CHIP_TEXT[kind]]]} numberOfLines={1}>
         {label}
       </Text>
     </View>
+  );
+  if (!userAlsoInUse(device)) return chip;
+  return (
+    <>
+      {chip}
+      <View
+        style={[styles.chip, styles[CHIP_STYLE.controlled]]}
+        testID={testID ? `${testID}-you` : undefined}
+      >
+        <Text style={[styles.chipText, styles[CHIP_TEXT.controlled]]} numberOfLines={1}>
+          {t("remoteDevices.status.controlled")}
+        </Text>
+      </View>
+    </>
   );
 }
 

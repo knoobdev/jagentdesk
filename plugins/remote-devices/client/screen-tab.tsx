@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { Hand, Keyboard, MessageSquare, Monitor, Pause, Play, Undo2 } from "lucide-react-native";
+import { Keyboard, MessageSquare, Monitor, Pause, Play } from "lucide-react-native";
 import {
   Alert,
   Button,
@@ -19,20 +19,32 @@ import {
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { errorMessage, type RemoteDevicesApi } from "./api";
 import { useDeviceChat } from "./device-chat";
+import { useChosenDisplay, useDisplayChoiceStore } from "./display-store";
 import { useLiveFullscreen } from "./fullscreen";
 import { LiveStage } from "./live-stage";
-import { deviceStatusKind, isTouchDevice, showsOpenH264Hint } from "./model";
+import {
+  ALL_DISPLAYS,
+  actionOnDisplays,
+  deviceStatusKind,
+  displayOptions,
+  isTouchDevice,
+  selectedDisplay,
+  showsOpenH264Hint,
+  type DisplayOption,
+} from "./model";
 import type { LiveZoom } from "./pointer";
 import type { DeviceInputAction, RemoteDeviceView } from "./types";
 import { useLiveScreen } from "./use-live-screen";
 
 // Screen tab (spec 45.2): the live view (only while open) — H.264 when this app and the device can
-// (ADR-0076), else JPEG — driven like a remote desktop, "Take control" / "Give back to agent" (the
-// person's input next to the agent's, ADR-0074 §1), "Pause agent" / "Resume agent", a Keys menu
-// for chords the app cannot capture (Ctrl+Alt+Del, Cmd+Tab…) and the phone buttons, and a View
-// menu (fit / 100 %, full screen, pointer lock, clipboard sync, display). Typing goes straight into
-// the view (ADR-0074 §3). The live view takes the full height; the device agent's chat is on the
-// right of the device page (device-chat.tsx, device-page.tsx), "Chat" reopens it.
+// (ADR-0076), else JPEG — driven like a remote desktop. The person's input is always on while the
+// device is online, next to any agent's (ADR-0082 §1); "Pause agent" / "Resume agent" stops the
+// agent instead. A Keys menu holds chords the app cannot capture (Ctrl+Alt+Del, Cmd+Tab…) and the
+// phone buttons, a View menu fit / 100 %, full screen, pointer lock and clipboard sync, and on a
+// computer with several monitors "Display 1 ▾" picks one or "All displays" (ADR-0082 §2). Typing
+// goes straight into the view (ADR-0074 §3). The live view takes the full height; the device
+// agent's chat is on the right of the device page (device-chat.tsx, device-page.tsx), "Chat"
+// reopens it.
 
 const ThemedKeyboard = withUnistyles(Keyboard);
 const ThemedMonitor = withUnistyles(Monitor);
@@ -173,9 +185,6 @@ interface ViewMenuProps {
   fullscreen: { toggle: (() => void) | null; active: boolean };
   lockPointer: (() => void) | null;
   clipboard: { available: boolean; allowed: boolean; on: boolean; toggle: () => void };
-  displays: Array<{ id: string; name: string }>;
-  display: string | undefined;
-  onDisplay: (id: string) => void;
   /** The device could stream H.264 if its owner turned OpenH264 on (Linux, ADR-0077). */
   openH264Hint: boolean;
 }
@@ -197,20 +206,7 @@ function ViewMenu(props: ViewMenuProps) {
       </DropdownTrigger>
       <DropdownMenuContent align="start">
         {isWeb ? <ZoomChoices zoom={props.zoom} onChoose={chooseZoom} /> : null}
-        {props.displays.length > 1 ? <DropdownMenuSeparator /> : null}
-        {props.displays.length > 1
-          ? props.displays.map((entry) => (
-              <ChoiceItem
-                key={entry.id}
-                value={entry.id}
-                selected={(props.display ?? props.displays[0]?.id) === entry.id}
-                onChoose={props.onDisplay}
-                label={t("remoteDevices.screen.view.display", { name: entry.name })}
-                testID={`remote-device-display-${entry.id}`}
-              />
-            ))
-          : null}
-        <DropdownMenuSeparator />
+        {isWeb ? <DropdownMenuSeparator /> : null}
         {props.fullscreen.toggle ? (
           <DropdownMenuItem onSelect={props.fullscreen.toggle} testID="remote-device-fullscreen">
             {props.fullscreen.active
@@ -256,6 +252,109 @@ function ViewMenu(props: ViewMenuProps) {
   );
 }
 
+/** "Display 2", "All displays". */
+function displayTitle(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  option: DisplayOption,
+) {
+  return option.id === ALL_DISPLAYS
+    ? t("remoteDevices.screen.display.all")
+    : t("remoteDevices.screen.display.item", { n: option.n });
+}
+
+/** The OS name, size and "Primary" under each entry. */
+function displayDetail(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  option: DisplayOption,
+  count: number,
+) {
+  const size = { width: option.width, height: option.height };
+  if (option.id === ALL_DISPLAYS)
+    return t("remoteDevices.screen.display.allDetail", { count, ...size });
+  return [
+    option.name,
+    t("remoteDevices.screen.display.size", size),
+    option.primary ? t("remoteDevices.screen.display.primary") : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function DisplayItem({
+  option,
+  selected,
+  count,
+  onChoose,
+}: {
+  option: DisplayOption;
+  selected: boolean;
+  count: number;
+  onChoose: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const select = useCallback(() => onChoose(option.id), [onChoose, option.id]);
+  return (
+    <DropdownMenuItem
+      selected={selected}
+      showSelectedCheck
+      description={displayDetail(t, option, count)}
+      onSelect={select}
+      testID={`remote-device-display-${option.id}`}
+    >
+      {displayTitle(t, option)}
+    </DropdownMenuItem>
+  );
+}
+
+/** "Display 1 ▾": only on a computer with several monitors (ADR-0082 §2). */
+function DisplayMenu({
+  options,
+  selected,
+  onChoose,
+}: {
+  options: DisplayOption[];
+  selected: DisplayOption | undefined;
+  onChoose: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (!selected || options.length === 0) return null;
+  const monitors = options.filter((option) => option.id !== ALL_DISPLAYS);
+  const all = options.find((option) => option.id === ALL_DISPLAYS);
+  const title = displayTitle(t, selected);
+  return (
+    <DropdownMenu>
+      <DropdownTrigger
+        style={styles.menuTrigger}
+        accessibilityRole="button"
+        accessibilityLabel={`${t("remoteDevices.screen.display.choose")}: ${title}`}
+        testID="remote-device-display"
+      >
+        <Text style={styles.menuTriggerText}>{title}</Text>
+      </DropdownTrigger>
+      <DropdownMenuContent align="start">
+        {monitors.map((option) => (
+          <DisplayItem
+            key={option.id}
+            option={option}
+            selected={option.id === selected.id}
+            count={monitors.length}
+            onChoose={onChoose}
+          />
+        ))}
+        {all ? <DropdownMenuSeparator /> : null}
+        {all ? (
+          <DisplayItem
+            option={all}
+            selected={all.id === selected.id}
+            count={monitors.length}
+            onChoose={onChoose}
+          />
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export function ScreenTab({
   api,
   serverId,
@@ -282,26 +381,28 @@ export function ScreenTab({
 }
 
 function ScreenToolbar({
-  controlledByMe,
   agentPaused,
   showPause,
   keys,
   view,
+  displays,
   frameSize,
   showChat,
-  onControl,
   onPause,
   onKey,
   onOpenChat,
 }: {
-  controlledByMe: boolean;
   agentPaused: boolean;
   showPause: boolean;
   keys: OsKey[];
   view: ViewMenuProps;
+  displays: {
+    options: DisplayOption[];
+    selected: DisplayOption | undefined;
+    onChoose: (id: string) => void;
+  };
   frameSize: string | null;
   showChat: boolean;
-  onControl: () => void;
   onPause: () => void;
   onKey: (entry: OsKey) => void;
   onOpenChat: () => void;
@@ -309,17 +410,6 @@ function ScreenToolbar({
   const { t } = useTranslation();
   return (
     <View style={styles.toolbar}>
-      <Button
-        size="sm"
-        variant={controlledByMe ? "outline" : "default"}
-        leftIcon={controlledByMe ? Undo2 : Hand}
-        onPress={onControl}
-        testID="remote-device-control"
-      >
-        {controlledByMe
-          ? t("remoteDevices.screen.giveBack")
-          : t("remoteDevices.screen.takeControl")}
-      </Button>
       {showPause ? (
         <Button
           size="sm"
@@ -335,6 +425,7 @@ function ScreenToolbar({
       ) : null}
       <KeysMenu keys={keys} onRun={onKey} />
       <ViewMenu {...view} />
+      <DisplayMenu {...displays} />
       {showChat ? (
         <Button
           size="sm"
@@ -377,7 +468,19 @@ function LiveScreen({
   const kind = deviceStatusKind(device);
   const [zoom, setZoom] = useState<LiveZoom>("fit");
   const [scale, setScale] = useState(1);
-  const [display, setDisplay] = useState<string | undefined>(undefined);
+  const remembered = useChosenDisplay(serverId, device.key);
+  const chooseDisplay = useDisplayChoiceStore((state) => state.choose);
+  const options = useMemo(() => displayOptions(device), [device]);
+  const selected = useMemo(() => selectedDisplay(device, remembered), [device, remembered]);
+  const display = selected?.id;
+  const onDisplay = useCallback(
+    (id: string) => {
+      chooseDisplay(serverId, device.key, id);
+      setZoom("fit");
+      setScale(1);
+    },
+    [chooseDisplay, device.key, serverId],
+  );
   const clipboardAllowed =
     device.features?.clipboardText === true && device.policy.allowClipboard === true;
   // The owner allowed sharing on the device; the person can still turn it off here.
@@ -403,12 +506,11 @@ function LiveScreen({
   });
   const chat = useDeviceChat(serverId, device);
   const coControl = useHostFeature(serverId, "remoteDevicesCoControl");
-  // COMPAT(remoteDevicesCoControl): an older host reports Take control as `inUseBy: user` only.
-  const controlledByMe = device.userControl ?? kind === "controlled";
   const agentPaused = device.agentPaused === true;
   const agentHolds = kind === "in_use" || kind === "waiting";
-  // Take control turns the person's input on next to the agent (ADR-0074 §1).
-  const interactive = device.online && (controlledByMe || !agentHolds);
+  // The person's input is always on next to the agent's (ADR-0082 §1); ScreenTab renders this
+  // only for an online device whose owner allowed the session.
+  const interactive = device.online;
   const touch = isTouchDevice(device);
   const keys = useMemo(() => osKeys(device), [device]);
   const stageRef = useRef<View>(null);
@@ -419,11 +521,18 @@ function LiveScreen({
     [],
   );
 
+  const monitors = device.displays;
   const send = useCallback(
     async (action: DeviceInputAction) => {
       if (!api) return;
+      // All displays: a press in the gap between monitors that do not touch reaches no screen.
+      if (display === ALL_DISPLAYS && monitors && !actionOnDisplays(monitors, action)) return;
       await api
-        .call("remote_devices.input.request", { key: device.key, action })
+        .call("remote_devices.input.request", {
+          key: device.key,
+          action,
+          ...(display ? { display } : {}),
+        })
         .then(() => undefined)
         .catch((error: unknown) => {
           // A lost pointer move is replaced by the next one; do not flood the toasts with it.
@@ -431,7 +540,7 @@ function LiveScreen({
           toast.error(t("remoteDevices.screen.inputFailed", { error: errorMessage(error) }));
         });
     },
-    [api, device.key, t, toast],
+    [api, device.key, display, monitors, t, toast],
   );
   const setDeviceClipboard = useCallback(
     async (text: string) => {
@@ -479,15 +588,6 @@ function LiveScreen({
     },
     [api, device.key, send, t, toast],
   );
-  const control = useCallback(() => {
-    if (!api) return;
-    const type = controlledByMe
-      ? "remote_devices.control.give_back.request"
-      : "remote_devices.control.take.request";
-    void api
-      .call(type, { key: device.key })
-      .catch((error: unknown) => toast.error(errorMessage(error)));
-  }, [api, controlledByMe, device.key, toast]);
   const pause = useCallback(() => {
     if (!api) return;
     const type = agentPaused
@@ -505,12 +605,8 @@ function LiveScreen({
   }, []);
   const toggleClipboard = useCallback(() => setClipboardOn((on) => !on), []);
   const displays = useMemo(
-    () =>
-      (device.displays ?? []).map((entry, index) => ({
-        id: entry.id,
-        name: entry.name ?? String(index + 1),
-      })),
-    [device.displays],
+    () => ({ options, selected, onChoose: onDisplay }),
+    [onDisplay, options, selected],
   );
   const clipboardAvailable = device.features?.clipboardText === true;
   const openH264Hint = showsOpenH264Hint(device, live.codec);
@@ -526,17 +622,12 @@ function LiveScreen({
         on: clipboardOn,
         toggle: toggleClipboard,
       },
-      displays,
-      display,
-      onDisplay: setDisplay,
       openH264Hint,
     }),
     [
       clipboardAllowed,
       clipboardAvailable,
       clipboardOn,
-      display,
-      displays,
       fullscreen,
       interactive,
       lockPointer,
@@ -549,32 +640,27 @@ function LiveScreen({
   const agentTitle = device.inUseBy?.kind === "agent" ? device.inUseBy.agentTitle : undefined;
   let holderNotice: string | null = null;
   if (agentPaused) holderNotice = t("remoteDevices.screen.agentPaused");
-  else if (agentHolds && controlledByMe && agentTitle)
+  else if (agentHolds && agentTitle)
     holderNotice = t("remoteDevices.screen.sharedControl", { agent: agentTitle });
-  else if (agentHolds && !controlledByMe)
-    holderNotice = agentTitle
-      ? t("remoteDevices.screen.agentInControl", { agent: agentTitle })
-      : t("remoteDevices.screen.viewOnly");
   const canType = device.capabilities.includes("input");
   const frame = live.frame;
   return (
     <View style={styles.row} testID="remote-device-screen-tab">
       <View style={styles.root}>
         <ScreenToolbar
-          controlledByMe={controlledByMe}
           agentPaused={agentPaused}
           showPause={coControl}
           keys={keys}
           view={view}
+          displays={displays}
           frameSize={frame ? `${frame.sourceWidth} × ${frame.sourceHeight}` : null}
           showChat={!chat.open}
-          onControl={control}
           onPause={pause}
           onKey={runKey}
           onOpenChat={openChat}
         />
         {holderNotice ? (
-          <Text style={styles.muted} testID="remote-device-view-only">
+          <Text style={styles.muted} testID="remote-device-holder-notice">
             {holderNotice}
           </Text>
         ) : null}
