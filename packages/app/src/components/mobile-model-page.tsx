@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState, type ReactElement, type ReactNo
 import { useTranslation } from "react-i18next";
 import { FlatList, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { AlertTriangle, ChevronDown, Layers, Pencil } from "lucide-react-native";
+import { AlertTriangle, ChevronDown, Layers } from "lucide-react-native";
 import type { AgentProfilePickerRow } from "@/agent-profiles";
 import {
   IndependentScrollBoundary,
@@ -17,6 +17,7 @@ import {
 } from "@/components/model-browser";
 import {
   CustomizeProviderButton,
+  EditProfilesButton,
   ModelPickerItemRow,
   type ModelPickerActions,
 } from "@/components/model-browser-panes";
@@ -35,7 +36,6 @@ import {
   type MobileProviderSection,
 } from "@/components/mobile-model-page-view";
 import { SettingsCard } from "@/components/settings";
-import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import {
@@ -47,6 +47,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { isNative, isWeb } from "@/constants/platform";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { settingsStyles } from "@/styles/settings";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 
 /**
@@ -158,6 +159,8 @@ export function SheetSearchDock({
         onChangeText={onChangeText}
         placeholder={placeholder}
         clearAccessibilityLabel={t("providerCatalog.clearSearch")}
+        fullWidth
+        variant="card"
         testID={testID}
         clearTestID={testID ? `${testID}-clear` : undefined}
       />
@@ -263,6 +266,21 @@ export function MobileModelPageView({
       ),
     [renderItem],
   );
+  const singleProviderSection =
+    projection.kind === "browse" && !projection.showSectionHeaders
+      ? projection.sections[0]
+      : undefined;
+  const singleProviderHeader = useMemo(
+    () =>
+      singleProviderSection?.kind === "provider" ? (
+        <ProviderSectionHeader
+          section={singleProviderSection}
+          serverId={serverId}
+          collapsible={false}
+        />
+      ) : undefined,
+    [serverId, singleProviderSection],
+  );
 
   if (projection.kind === "noProviders") {
     return (
@@ -296,12 +314,8 @@ export function MobileModelPageView({
     );
   }
   if (!projection.showSectionHeaders) {
-    const section = projection.sections[0];
     return (
-      <SheetListCard testID="mobile-model-page">
-        {section?.kind === "provider" ? (
-          <ProviderSectionHeader section={section} serverId={serverId} collapsible={false} />
-        ) : null}
+      <SheetListCard header={singleProviderHeader} testID="mobile-model-page">
         {projection.body ? (
           <SectionBody
             body={projection.body}
@@ -397,18 +411,8 @@ export function CollapsibleProfilesCard({
     [],
   );
   const trailingAction = useMemo(
-    () =>
-      expanded && onEditProfiles ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          leftIcon={Pencil}
-          onPress={onEditProfiles}
-          accessibilityLabel={t("modelSelector.editProfilesLabel")}
-          testID="model-profiles-edit"
-        />
-      ) : null,
-    [expanded, onEditProfiles, t],
+    () => (expanded && onEditProfiles ? <EditProfilesButton onPress={onEditProfiles} /> : null),
+    [expanded, onEditProfiles],
   );
   const viewportHeight = computeBoundedListHeight(items.length);
 
@@ -491,12 +495,25 @@ function AccordionSectionCard({
 
 /**
  * An inset card holding one sheet list, on the same rail as the browse sections' cards. It grows
- * with the list, then the list scrolls inside it.
+ * with the list, then the list scrolls inside it while its optional header stays fixed.
  */
-function SheetListCard({ children, testID }: { children: ReactNode; testID?: string }) {
+function SheetListCard({
+  header,
+  children,
+  testID,
+}: {
+  header?: ReactNode;
+  children: ReactNode;
+  testID?: string;
+}) {
   return (
     <View style={styles.listCardPage} testID={testID}>
-      <SettingsCard shrink>{children}</SettingsCard>
+      <View style={[settingsStyles.card, styles.listCard]}>
+        {header ? <View style={styles.listCardHeader}>{header}</View> : null}
+        <View style={[header ? settingsStyles.rowBorder : undefined, styles.listCardBody]}>
+          {children}
+        </View>
+      </View>
     </View>
   );
 }
@@ -599,18 +616,8 @@ function ProfilesSectionHeader({
     [],
   );
   const trailing = useMemo(
-    () =>
-      expanded && onEditProfiles ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          leftIcon={Pencil}
-          onPress={onEditProfiles}
-          accessibilityLabel={t("modelSelector.editProfilesLabel")}
-          testID="model-profiles-edit"
-        />
-      ) : null,
-    [expanded, onEditProfiles, t],
+    () => (expanded && onEditProfiles ? <EditProfilesButton onPress={onEditProfiles} /> : null),
+    [expanded, onEditProfiles],
   );
   return (
     <CollapsibleSectionHeader
@@ -709,7 +716,7 @@ function SectionBody({
   onRetryProvider: ModelPickerActions["onRetryProvider"];
   isRetryingProvider: boolean;
 }) {
-  const frameStyle = fill ? styles.page : styles.fixedViewport;
+  const frameStyle = fill ? styles.fillState : styles.fixedViewport;
   if (body.kind === "providerLoading") {
     return (
       <View style={[frameStyle, styles.centered]}>
@@ -795,8 +802,12 @@ function SectionItemList({
     return [styles.boundedViewport, inlineUnistylesStyle({ height: viewportHeight })];
   }, [fill, viewportHeight]);
 
+  // A lone provider's list is the sheet's own scroller, so it must integrate with the bottom sheet
+  // gesture handler (SheetFlatList); an accordion list scrolls independently inside SheetScrollView.
+  const ListComponent = fill ? SheetFlatList : FlatList;
+
   return (
-    <FlatList
+    <ListComponent
       ref={listRef}
       data={items}
       renderItem={renderItem}
@@ -809,7 +820,7 @@ function SectionItemList({
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode={KEYBOARD_DISMISS_MODE}
       showsVerticalScrollIndicator
-      nestedScrollEnabled
+      nestedScrollEnabled={!fill}
       testID={testID}
     />
   );
@@ -826,6 +837,20 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[4],
     paddingTop: theme.spacing[2],
     paddingBottom: theme.spacing[2],
+  },
+  listCard: {
+    flexShrink: 1,
+    minHeight: 0,
+  },
+  listCardHeader: {
+    flexShrink: 0,
+  },
+  listCardBody: {
+    flexShrink: 1,
+    minHeight: 0,
+  },
+  fillState: {
+    minHeight: MOBILE_EXPANDED_PROVIDER_HEIGHT,
   },
   sections: {
     paddingHorizontal: theme.spacing[4],
@@ -906,4 +931,14 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     flexDirection: "row",
   },
+  searchFooter: {
+    // Matches the card inset (`styles.sections` / `styles.listCardPage`) so the search box shares
+    // its outer left and right rails with the provider cards above it.
+    paddingHorizontal: theme.spacing[4],
+  },
 }));
+
+/** Read at render time rather than module scope (docs/unistyles.md). */
+export function getSheetSearchFooterStyle() {
+  return styles.searchFooter;
+}

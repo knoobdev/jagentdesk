@@ -606,7 +606,6 @@ function ListPane({
   onActivate: (key: string) => void;
   actions: ModelPickerActions;
 }) {
-  const { t } = useTranslation();
   const { pane, activeKey } = projection;
   const entries = useListEntries(pane);
   const profiledLookup = useMemo(
@@ -632,17 +631,7 @@ function ListPane({
       if (entry.kind === "heading") {
         let headingAction: ReactNode = null;
         if (entry.action?.kind === "editProfiles" && actions.onEditProfiles) {
-          headingAction = (
-            <Button
-              variant="ghost"
-              size="sm"
-              onPress={actions.onEditProfiles}
-              accessibilityLabel={t("modelSelector.editProfilesLabel")}
-              testID="model-profiles-edit"
-            >
-              {t("modelSelector.editProfiles")}
-            </Button>
-          );
+          headingAction = <EditProfilesButton onPress={actions.onEditProfiles} />;
         } else if (entry.action?.kind === "customizeProvider" && serverId) {
           headingAction = (
             <CustomizeProviderButton
@@ -683,7 +672,6 @@ function ListPane({
       selectedModel,
       selectedProvider,
       serverId,
-      t,
     ],
   );
 
@@ -800,17 +788,7 @@ function ListPaneHeader({
         <Text style={styles.paneTitle} numberOfLines={1}>
           {t("modelSelector.profiles")}
         </Text>
-        {onEditProfiles ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            onPress={onEditProfiles}
-            accessibilityLabel={t("modelSelector.editProfilesLabel")}
-            testID="model-profiles-edit"
-          >
-            {t("modelSelector.editProfiles")}
-          </Button>
-        ) : null}
+        {onEditProfiles ? <EditProfilesButton onPress={onEditProfiles} /> : null}
       </View>
     );
   }
@@ -828,6 +806,20 @@ function ListPaneHeader({
         />
       ) : null}
     </View>
+  );
+}
+
+export function EditProfilesButton({ onPress }: { onPress: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      leftIcon={Pencil}
+      onPress={onPress}
+      accessibilityLabel={t("modelSelector.editProfilesLabel")}
+      testID="model-profiles-edit"
+    />
   );
 }
 
