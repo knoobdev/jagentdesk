@@ -74,6 +74,7 @@ export default defineConfig({
             "src/**/*.{test,spec}.{ts,tsx}",
             "../../plugins/*/client/**/*.{test,spec}.{ts,tsx}",
             "modules/**/*.test.{ts,tsx}",
+            "plugins/**/*.test.{ts,tsx}",
             "native-release-version.test.ts",
             // Statically linked built-in features keep their client tests next to their code.
             "../../plugins/*/client/**/*.{test,spec}.{ts,tsx}",
