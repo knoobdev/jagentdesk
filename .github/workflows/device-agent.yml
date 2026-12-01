@@ -65,6 +65,26 @@ jobs:
       - name: Unit and in-process end-to-end tests
         run: go test -race -count=1 ./...
 
+  # Windows-only code (ConPTY terminal, services, UI Automation) is tested on
+  # Windows; the vet loop above only compiles it.
+  test-windows:
+    name: Test (Windows)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/device-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/device-agent/go.mod
+          cache-dependency-path: packages/device-agent/go.sum
+      - name: Unit and in-process end-to-end tests
+        run: go test -race -count=1 ./...
+
   linux:
     name: Linux (${{ matrix.arch }})
     needs: test
@@ -176,7 +196,7 @@ jobs:
 
   windows:
     name: Windows (${{ matrix.arch }})
-    needs: test
+    needs: [test, test-windows]
     runs-on: windows-2022
     strategy:
       matrix:
