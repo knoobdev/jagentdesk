@@ -1865,7 +1865,6 @@ export const ptBR: TranslationResources = {
     models: "Modelos",
     model: "Modelo",
     searchModelsAndProfilesPlaceholder: "Buscar modelos e perfis...",
-    shownOfTotal: "{{shown}} de {{total}} exibidos",
     olderModels: "Modelos anteriores ({{count}})",
     allModels: "Todos os modelos ({{count}})",
     olderTag: "Anterior",

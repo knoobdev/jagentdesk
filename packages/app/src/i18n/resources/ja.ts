@@ -1873,7 +1873,6 @@ export const ja: TranslationResources = {
     models: "モデル",
     model: "モデル",
     searchModelsAndProfilesPlaceholder: "モデルとプロファイルを検索...",
-    shownOfTotal: "{{total}} 件中 {{shown}} 件を表示",
     olderModels: "以前のモデル ({{count}})",
     allModels: "すべてのモデル ({{count}})",
     olderTag: "以前",

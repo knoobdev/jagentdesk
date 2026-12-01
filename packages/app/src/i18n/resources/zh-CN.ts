@@ -1818,7 +1818,6 @@ export const zhCN: TranslationResources = {
     models: "模型",
     model: "模型",
     searchModelsAndProfilesPlaceholder: "搜索模型和配置文件...",
-    shownOfTotal: "显示 {{shown}} / {{total}}",
     olderModels: "旧模型 ({{count}})",
     allModels: "所有模型 ({{count}})",
     olderTag: "旧版",

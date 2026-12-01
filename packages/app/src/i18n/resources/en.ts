@@ -1899,7 +1899,6 @@ export const en = {
     models: "Models",
     model: "Model",
     searchModelsAndProfilesPlaceholder: "Search models and profiles...",
-    shownOfTotal: "{{shown}} shown of {{total}}",
     olderModels: "Older models ({{count}})",
     allModels: "All models ({{count}})",
     olderTag: "Older",

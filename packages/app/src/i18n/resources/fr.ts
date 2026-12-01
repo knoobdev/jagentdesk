@@ -1902,7 +1902,6 @@ export const fr: TranslationResources = {
     models: "Modèles",
     model: "Modèle",
     searchModelsAndProfilesPlaceholder: "Rechercher des modèles et des profils…",
-    shownOfTotal: "{{shown}} affichés sur {{total}}",
     olderModels: "Modèles plus anciens ({{count}})",
     allModels: "Tous les modèles ({{count}})",
     olderTag: "Ancien",

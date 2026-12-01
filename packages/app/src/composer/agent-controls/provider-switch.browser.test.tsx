@@ -203,15 +203,32 @@ function clickableOf(element: HTMLElement): HTMLElement {
 }
 
 async function press(element: HTMLElement) {
+  // A row may lay its button beside the label rather than around it; the button carries the name.
+  const label = element.textContent?.trim();
+  const named = label
+    ? document.querySelector<HTMLElement>(`[role="button"][aria-label="${label}"]`)
+    : null;
   await act(async () => {
-    clickableOf(element).click();
+    (named ?? clickableOf(element)).click();
   });
 }
 
-/** The row that names a provider, as the menu groups models under it. */
+const PROVIDER_LABELS = ["Claude", "Codex"];
+
+/**
+ * The menu's group for a provider: the widest element around its label that names no other
+ * provider. Holds the provider row, and its models while it is open.
+ */
 function providerRowText(label: string): string {
-  const element = findText(label);
-  return element ? (clickableOf(element).textContent ?? "") : "";
+  let element: HTMLElement | null = findText(label);
+  if (!element) return "";
+  const others = PROVIDER_LABELS.filter((other) => other !== label);
+  while (element.parentElement) {
+    const parentText = element.parentElement.textContent ?? "";
+    if (others.some((other) => parentText.includes(other))) break;
+    element = element.parentElement;
+  }
+  return element.textContent ?? "";
 }
 
 async function openModelMenu() {

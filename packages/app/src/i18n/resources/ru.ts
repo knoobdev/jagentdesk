@@ -1922,7 +1922,6 @@ export const ru: TranslationResources = {
     models: "Модели",
     model: "Модель",
     searchModelsAndProfilesPlaceholder: "Поиск моделей и профилей...",
-    shownOfTotal: "Показано {{shown}} из {{total}}",
     olderModels: "Старые модели ({{count}})",
     allModels: "Все модели ({{count}})",
     olderTag: "Старая",
