@@ -90,7 +90,10 @@ async function waitForState(
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 
-  throw new Error("Timeout waiting for terminal state predicate to match");
+  const lines = getLines(await readTerminalState(session)).filter((line) => line.length > 0);
+  throw new Error(
+    `Timeout waiting for terminal state predicate to match.\nScreen:\n${lines.join("\n")}`,
+  );
 }
 
 async function waitForTitle(
