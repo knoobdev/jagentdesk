@@ -20,17 +20,24 @@ func ptySize(cols, rows int) *struct{ Cols, Rows int } { return &struct{ Cols, R
 // waitOutput polls the retained output until it contains want.
 func waitOutput(t *testing.T, m *Manager, id, want string) string {
 	t.Helper()
+	return waitOutputMatch(t, m, id, regexp.MustCompile(regexp.QuoteMeta(want)))[0]
+}
+
+// waitOutputMatch polls the retained output until re matches and returns the
+// match with its groups.
+func waitOutputMatch(t *testing.T, m *Manager, id string, re *regexp.Regexp) []string {
+	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		r, werr := m.Read(id, 0, 1<<20)
 		if werr != nil {
 			t.Fatal(werr)
 		}
-		if strings.Contains(string(r.Data), want) {
-			return string(r.Data)
+		if match := re.FindStringSubmatch(string(r.Data)); match != nil {
+			return match
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no %q in %q", want, r.Data)
+			t.Fatalf("no %s in %q", re, r.Data)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -99,6 +106,9 @@ func TestConPTYInteractiveShell(t *testing.T) {
 }
 
 func TestConPTYCtrlCKeepsShell(t *testing.T) {
+	// The CI runner starts the tests with Ctrl+C ignored; startPTY must not
+	// pass that on to the shell.
+	t.Logf("test process ignores Ctrl+C: %v", ignoresCtrlC())
 	m := NewManager()
 	if _, werr := m.Start(StartOptions{ShellID: "c", Command: "", PTY: ptySize(80, 24)}); werr != nil {
 		t.Fatal(werr)
@@ -128,11 +138,10 @@ func TestConPTYKillEndsTree(t *testing.T) {
 	if werr := m.Input("k", "$p = Start-Process -NoNewWindow -PassThru ping -ArgumentList '-n','600','127.0.0.1'; Write-Output ('child='+$p.Id)\r"); werr != nil {
 		t.Fatal(werr)
 	}
-	out := waitOutput(t, m, "k", "TTL=")
-	match := regexp.MustCompile(`child=(\d+)`).FindStringSubmatch(out)
-	if match == nil {
-		t.Fatalf("no child pid in %q", out)
-	}
+	// Only the output has digits right after "child=": the echoed line has a
+	// quote there. Ping can print before Write-Output does.
+	match := waitOutputMatch(t, m, "k", regexp.MustCompile(`child=(\d+)`))
+	waitOutput(t, m, "k", "TTL=")
 	pid, _ := strconv.Atoi(match[1])
 	child, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
@@ -164,4 +173,24 @@ func TestConPTYKillAllDoesNotDeadlock(t *testing.T) {
 		t.Fatal("KillAll blocked")
 	}
 	waitExit(t, m, "a")
+}
+
+func TestStartPTYRestoresTheCtrlCFlag(t *testing.T) {
+	was := ignoresCtrlC()
+	t.Cleanup(func() {
+		var on uintptr
+		if was {
+			on = 1
+		}
+		_, _, _ = procSetConsoleCtrlHandler.Call(0, on)
+	})
+	_, _, _ = procSetConsoleCtrlHandler.Call(0, 1)
+	m := NewManager()
+	if _, werr := m.Start(StartOptions{ShellID: "f", Command: "exit 0", PTY: ptySize(80, 24)}); werr != nil {
+		t.Fatal(werr)
+	}
+	if !ignoresCtrlC() {
+		t.Fatal("startPTY cleared the agent's own Ctrl+C flag")
+	}
+	waitExit(t, m, "f")
 }

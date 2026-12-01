@@ -17,7 +17,40 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var procCreatePseudoConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreatePseudoConsole")
+var (
+	kernel32                  = windows.NewLazySystemDLL("kernel32.dll")
+	procCreatePseudoConsole   = kernel32.NewProc("CreatePseudoConsole")
+	procSetConsoleCtrlHandler = kernel32.NewProc("SetConsoleCtrlHandler")
+	// ctrlCFlagMu serializes the flip of the process-wide Ctrl+C flag.
+	ctrlCFlagMu sync.Mutex
+)
+
+// consoleIgnoreCtrlC is the "ignore Ctrl+C" bit in
+// RTL_USER_PROCESS_PARAMETERS.ConsoleFlags, the flag that
+// SetConsoleCtrlHandler(NULL, TRUE) and CREATE_NEW_PROCESS_GROUP set.
+const consoleIgnoreCtrlC = 1
+
+// ignoresCtrlC reports whether this process carries the inherited
+// "ignore Ctrl+C" flag.
+func ignoresCtrlC() bool {
+	return windows.RtlGetCurrentPeb().ProcessParameters.ConsoleFlags&consoleIgnoreCtrlC != 0
+}
+
+// withCtrlCEnabled runs start with the "ignore Ctrl+C" flag cleared. Every
+// child inherits that flag, and an agent started by a launcher, service host
+// or CI runner that created it in a new process group carries it. A shell
+// that inherits it, and every command it runs, ignores the Ctrl+C typed into
+// its console. The flag is restored afterwards.
+func withCtrlCEnabled(start func() error) error {
+	ctrlCFlagMu.Lock()
+	defer ctrlCFlagMu.Unlock()
+	if !ignoresCtrlC() {
+		return start()
+	}
+	_, _, _ = procSetConsoleCtrlHandler.Call(0, 0)
+	defer procSetConsoleCtrlHandler.Call(0, 1)
+	return start()
+}
 
 // errNoConPTY: ConPTY arrived in Windows 10 1809; older systems keep the
 // pre-ConPTY answer.
@@ -204,7 +237,9 @@ func createInConsole(cmd *exec.Cmd, hpc windows.Handle) (*windows.ProcessInforma
 	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT)
-	if err := windows.CreateProcess(app, cmdline, nil, nil, false, flags, env, dir, &si.StartupInfo, &pi); err != nil {
+	if err := withCtrlCEnabled(func() error {
+		return windows.CreateProcess(app, cmdline, nil, nil, false, flags, env, dir, &si.StartupInfo, &pi)
+	}); err != nil {
 		return nil, fmt.Errorf("start %s: %w", cmd.Path, err)
 	}
 	return &pi, nil
