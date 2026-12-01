@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -17,8 +17,8 @@ import { bytesToBase64, Skeleton } from "../../../packages/app/src/plugins/built
 import { deviceAspect, deviceSpec, isTablet, pngAspect } from "./sim-device-spec";
 
 export const TILE_POLL_MS = 2000;
-// Spec 27.5: live device screens push up to 15 fps to the open panel, 2 fps per grid tile.
-export const DRIVE_LIVE_FPS = 15;
+// Spec 27.5 / ADR-0080: live device screens push up to 30 fps to the open panel, 2 fps per tile.
+export const DRIVE_LIVE_FPS = 30;
 export const TILE_LIVE_FPS = 2;
 export const DRIVE_POLL_MS = 900;
 // Long-edge caps: ~2× the drawn size, so frames stay crisp on retina without shipping full-res.
@@ -228,6 +228,8 @@ export function PhoneScreen({
   onTap,
   gestures,
   waitingLabel,
+  liveContent,
+  liveReady,
 }: {
   name: string;
   typeName: string; // Apple device type, e.g. "iPhone SE (3rd generation)" — drives the geometry
@@ -243,6 +245,11 @@ export function PhoneScreen({
   // Physical devices: raw touch handlers (tap, long press, swipe) instead of a single tap.
   gestures?: GestureResponderHandlers;
   waitingLabel?: string;
+  // The open device's live view (ADR-0080): drawn instead of `source` — the H.264 surface or the
+  // latest JPEG — under the waiting state until `liveReady`, so the decoder is there for the
+  // stream's first keyframe.
+  liveContent?: ReactNode;
+  liveReady?: boolean;
 }) {
   const tablet = isTablet(typeName);
   const spec = deviceSpec(typeName);
@@ -296,7 +303,20 @@ export function PhoneScreen({
   }, [spec, aspect, maxW, maxH, tablet]);
 
   let inner;
-  if (booted && source && gestures) {
+  if (booted && liveContent && gestures) {
+    inner = (
+      <View style={styles.phoneFill} onLayout={onLayout} testID="device-live-screen" {...gestures}>
+        <View style={styles.phoneFill} pointerEvents="none">
+          {liveContent}
+        </View>
+        {liveReady ? null : (
+          <View style={styles.waitingCover} pointerEvents="none">
+            <ScreenWaiting label={waitingLabel ?? "Connecting…"} />
+          </View>
+        )}
+      </View>
+    );
+  } else if (booted && source && gestures) {
     inner = (
       <View style={styles.phoneFill} onLayout={onLayout} testID="device-live-screen" {...gestures}>
         <View style={styles.phoneFill} pointerEvents="none">
@@ -399,6 +419,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
   phoneHint: { color: "#9ca3af", fontSize: theme.fontSize.xs },
+  waitingCover: { ...StyleSheet.absoluteFill },
   bootPill: {
     flexDirection: "row",
     alignItems: "center",
