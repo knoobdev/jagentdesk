@@ -374,10 +374,14 @@ kbps?, dropped?, queuedBytes?, maxKbps? }` from the daemon (about once a second,
 
 An iOS host is a desktop agent (macOS/Linux) with capability `ios_host`. Each iPhone/iPad it drives is a `children[]`
 entry (`childId`, `name`, `platform: "ios"`, `formFactor`, `osVersion`, `model`, `state`: `ready` | `passcode_needed` |
-`resign_due` | `unavailable`, `resignDueInDays`, `screen`, `capabilities`). The daemon lists each child as its own device
-(`<deviceId>/<childId>`); requests for it carry `target: childId`. Sessions are per target; consent is the host owner's.
-`ready` and `resign_due` children are online and take commands (`resign_due` is a warning to re-sign within
-`resignDueInDays`); `passcode_needed` and `unavailable` children are offline until the host reports them ready.
+`resign_due` | `unavailable`, `stateDetail`, `resignDueInDays`, `screen`, `capabilities`). The daemon lists each child as
+its own device (`<deviceId>/<childId>`); requests for it carry `target: childId`. Sessions are per target; consent is
+the host owner's. `ready` and `resign_due` children are online and take commands (`resign_due` is a warning to re-sign
+within `resignDueInDays`); `passcode_needed` and `unavailable` children are offline until the host reports them ready.
+
+`stateDetail` (optional string, agents after v0.12.7) says why an `unavailable` child is unavailable: `signing_needed`
+(iOS ≤ 26 with WebDriverAgent not signed yet). `state` is a closed enum, so a new value there would make an older daemon
+reject the whole `device.hello`; a new reason goes in `stateDetail` and `state` stays one every daemon knows.
 
 ## Audit
 

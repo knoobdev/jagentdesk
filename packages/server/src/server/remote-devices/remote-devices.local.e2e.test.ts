@@ -616,7 +616,7 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
           capabilities: ["screen", "touch"],
         },
         {
-          // Agents from 0.12.8 send WDA-not-signed as unavailable + stateDetail (old daemons drop it).
+          // Agents after v0.12.7 send WDA-not-signed as unavailable + stateDetail (old daemons drop it).
           childId: "iphone-unsigned",
           name: "Unsigned iPhone",
           platform: "ios",
