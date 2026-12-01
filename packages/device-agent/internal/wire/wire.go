@@ -127,6 +127,8 @@ type Features struct {
 	PointerButtons bool           `json:"pointerButtons,omitempty"`
 	PixelScroll    bool           `json:"pixelScroll,omitempty"`
 	Displays       bool           `json:"displays,omitempty"`
+	// AllDisplays: `display: "all"` stitches every monitor into one picture (ADR-0082).
+	AllDisplays bool `json:"allDisplays,omitempty"`
 }
 
 // Display is one monitor in hello `displays`.

@@ -11,6 +11,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/jpeg"
+	"math"
 	"runtime"
 	"sync"
 	"time"
@@ -27,11 +28,21 @@ const MaxLongSide = 1280
 // screenshots stay at MaxLongSide.
 const MaxVideoLongSide = 3840
 
+// AllDisplays is the display id of the whole virtual desktop (ADR-0082): every monitor drawn at
+// its desktop position in one picture, input in the same pixels. Monitors that do not touch
+// leave gaps, which are black and take no input.
+const AllDisplays = "all"
+
 // Controller drives one backend.
 type Controller struct {
 	B platform.Backend
 	// Sleep is replaced in tests.
 	Sleep func(ctx context.Context, d time.Duration) error
+
+	// members are the monitors behind the last AllDisplays resolve: a live stream resolves about
+	// once a second and stitches every frame from these.
+	membersMu sync.Mutex
+	members   []platform.Display
 }
 
 func New(b platform.Backend) *Controller {
@@ -99,6 +110,12 @@ func (c *Controller) ResolveDisplay(ctx context.Context, id string) (platform.Di
 	if len(ds) == 0 {
 		return platform.Display{}, errors.New("no display")
 	}
+	if id == AllDisplays {
+		c.membersMu.Lock()
+		c.members = ds
+		c.membersMu.Unlock()
+		return AllOf(ds), nil
+	}
 	for _, d := range ds {
 		if (id == "" && d.Primary) || (id != "" && d.ID == id) {
 			return d, nil
@@ -108,6 +125,100 @@ func (c *Controller) ResolveDisplay(ctx context.Context, id string) (platform.Di
 		return ds[0], nil
 	}
 	return platform.Display{}, fmt.Errorf("display %q not found", id)
+}
+
+// AllOf is the AllDisplays display of these monitors: their union, at the primary's scale.
+func AllOf(ds []platform.Display) platform.Display {
+	all := platform.Display{ID: AllDisplays, Name: "All displays", Bounds: UnionBounds(ds), Scale: 1}
+	for _, d := range ds {
+		if d.Primary && d.Scale > 0 {
+			all.Scale = d.Scale
+		}
+	}
+	return all
+}
+
+// UnionBounds is the smallest rectangle covering every display, in desktop pixels; X/Y are
+// negative when a monitor sits left of or above the primary.
+func UnionBounds(ds []platform.Display) platform.Rect {
+	if len(ds) == 0 {
+		return platform.Rect{}
+	}
+	b := ds[0].Bounds
+	x0, y0, x1, y1 := b.X, b.Y, b.X+b.W, b.Y+b.H
+	for _, d := range ds[1:] {
+		x0, y0 = min(x0, d.Bounds.X), min(y0, d.Bounds.Y)
+		x1, y1 = max(x1, d.Bounds.X+d.Bounds.W), max(y1, d.Bounds.Y+d.Bounds.H)
+	}
+	return platform.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+// DisplayAt is the monitor showing desktop pixel (x, y).
+func DisplayAt(ds []platform.Display, x, y int) (platform.Display, bool) {
+	for _, d := range ds {
+		b := d.Bounds
+		if x >= b.X && y >= b.Y && x < b.X+b.W && y < b.Y+b.H {
+			return d, true
+		}
+	}
+	return platform.Display{}, false
+}
+
+// Members are the monitors stitched into AllDisplays (enumerated now when none are known yet).
+func (c *Controller) Members(ctx context.Context) ([]platform.Display, error) {
+	c.membersMu.Lock()
+	ds := c.members
+	c.membersMu.Unlock()
+	if len(ds) > 0 {
+		return ds, nil
+	}
+	if _, err := c.ResolveDisplay(ctx, AllDisplays); err != nil {
+		return nil, err
+	}
+	c.membersMu.Lock()
+	defer c.membersMu.Unlock()
+	return c.members, nil
+}
+
+// capture grabs region (relative to d's origin; nil = all of d) at physical resolution. For
+// AllDisplays it grabs each monitor's part and places it at its desktop position.
+func (c *Controller) capture(ctx context.Context, s platform.Screen, d platform.Display, region *platform.Rect) (image.Image, error) {
+	if d.ID != AllDisplays {
+		return s.Capture(ctx, d.ID, region)
+	}
+	r := platform.Rect{W: d.Bounds.W, H: d.Bounds.H}
+	if region != nil {
+		r = region.Intersect(r)
+	}
+	if r.Empty() {
+		return nil, errors.New("region is outside the display")
+	}
+	ms, err := c.Members(ctx)
+	if err != nil {
+		return nil, err
+	}
+	img := image.NewRGBA(image.Rect(0, 0, r.W, r.H))
+	fillOpaqueBlack(img)
+	for _, m := range ms {
+		// m in union-relative pixels, clipped to the wanted region.
+		at := platform.Rect{X: m.Bounds.X - d.Bounds.X, Y: m.Bounds.Y - d.Bounds.Y, W: m.Bounds.W, H: m.Bounds.H}
+		part := at.Intersect(r)
+		if part.Empty() {
+			continue
+		}
+		sub, err := s.Capture(ctx, m.ID, &platform.Rect{X: part.X - at.X, Y: part.Y - at.Y, W: part.W, H: part.H})
+		if err != nil {
+			return nil, err
+		}
+		draw.Copy(img, image.Point{X: part.X - r.X, Y: part.Y - r.Y}, sub, sub.Bounds(), draw.Src, nil)
+	}
+	return img, nil
+}
+
+func fillOpaqueBlack(img *image.RGBA) {
+	for i := 0; i+3 < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 0, 0, 0, 0xff
+	}
 }
 
 // Screenshot captures and downsizes so the long side is ≤ MaxLongSide.
@@ -150,7 +261,7 @@ func (c *Controller) Screenshot(ctx context.Context, o ShotOptions) (*Shot, erro
 			SourceWidth: f.SourceWidth, SourceHeight: f.SourceHeight,
 		}, nil
 	}
-	img, err := s.Capture(ctx, d.ID, &region)
+	img, err := c.capture(ctx, s, d, &region)
 	if err != nil {
 		return nil, err
 	}
@@ -405,6 +516,9 @@ func (c *Controller) LiveFrame(ctx context.Context, d platform.Display, maxLong 
 		dst = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
 	f := &Frame{Image: dst, OriginX: d.Bounds.X, OriginY: d.Bounds.Y, SourceWidth: d.Bounds.W, SourceHeight: d.Bounds.H}
+	if d.ID == AllDisplays {
+		return f, c.stitchScaled(ctx, d, dst)
+	}
 	if scaled, ok := s.(platform.ScaledScreen); ok {
 		err := scaled.CaptureScaled(ctx, d, dst)
 		if err == nil {
@@ -414,7 +528,7 @@ func (c *Controller) LiveFrame(ctx context.Context, d platform.Display, maxLong 
 			return nil, err
 		}
 	}
-	img, err := s.Capture(ctx, d.ID, nil)
+	img, err := c.capture(ctx, s, d, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -426,6 +540,47 @@ func (c *Controller) LiveFrame(ctx context.Context, d platform.Display, maxLong 
 		scaleBands(dst, img)
 	}
 	return f, nil
+}
+
+// stitchScaled draws every monitor of the AllDisplays display all into dst (already the union
+// scaled down) at its scaled desktop position, each grabbed the fastest way its backend has.
+func (c *Controller) stitchScaled(ctx context.Context, all platform.Display, dst *image.RGBA) error {
+	ms, err := c.Members(ctx)
+	if err != nil {
+		return err
+	}
+	fillOpaqueBlack(dst)
+	fx := float64(dst.Rect.Dx()) / float64(all.Bounds.W)
+	fy := float64(dst.Rect.Dy()) / float64(all.Bounds.H)
+	for _, m := range ms {
+		place := StitchRect(all.Bounds, m.Bounds, fx, fy)
+		if place.Empty() {
+			continue
+		}
+		part := image.NewRGBA(image.Rect(0, 0, place.Dx(), place.Dy()))
+		f, err := c.LiveFrame(ctx, m, max(place.Dx(), place.Dy()), part)
+		if err != nil {
+			return err
+		}
+		src := f.Image
+		if src.Rect.Dx() != place.Dx() || src.Rect.Dy() != place.Dy() {
+			// ScaledSize rounded the other side one pixel off: fit it to the slot.
+			draw.ApproxBiLinear.Scale(dst, place, src, src.Rect, draw.Src, nil)
+			continue
+		}
+		draw.Copy(dst, place.Min, src, src.Rect, draw.Src, nil)
+	}
+	return nil
+}
+
+// StitchRect is where monitor m lands in a picture of the union scaled by fx, fy: its scaled
+// offset from the union's top-left (which may be at negative desktop coordinates).
+func StitchRect(union, m platform.Rect, fx, fy float64) image.Rectangle {
+	x0 := int(math.Round(float64(m.X-union.X) * fx))
+	y0 := int(math.Round(float64(m.Y-union.Y) * fy))
+	x1 := int(math.Round(float64(m.X+m.W-union.X) * fx))
+	y1 := int(math.Round(float64(m.Y+m.H-union.Y) * fy))
+	return image.Rect(x0, y0, x1, y1)
 }
 
 // scaleBands scales src into dst in horizontal bands on several cores: scaling is about as costly

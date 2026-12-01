@@ -22,6 +22,14 @@ func Open(o Options) (platform.Backend, error) {
 	}
 	if o.Name == "fake" {
 		f := platform.NewFake(1920, 1080)
+		// JAGENTDESK_DEVICE_FAKE_DISPLAYS="1920x1080+0+0,1280x1024+1920+0": several monitors.
+		if spec := os.Getenv("JAGENTDESK_DEVICE_FAKE_DISPLAYS"); spec != "" {
+			ms, err := platform.ParseFakeMonitors(spec)
+			if err != nil {
+				return platform.Backend{}, err
+			}
+			f.Monitors = ms
+		}
 		return f.Backend(), nil
 	}
 	b, err := openNative(o)
