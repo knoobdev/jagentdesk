@@ -181,3 +181,25 @@ test("attaches the output file Claude reports and reads the end notice", async (
   ).toMatchObject({ status: "stopped" });
   expect(runtime.observeEnd(message({ type: "system", subtype: "init" }))).toBeUndefined();
 });
+
+test("withdrawing a prompt before init restores stoppability", () => {
+  const runtime = new ClaudeRuntimeSafety();
+  runtime.notePromptSent();
+  expect(runtime.canStopRuntime()).toBe(false);
+
+  runtime.notePromptWithdrawn();
+  expect(runtime.canStopRuntime()).toBe(true);
+});
+
+test("a withdrawn prompt does not clear a turn the process already announced", () => {
+  // A CLI older than 2.1.292 never publishes a roster, so the turn-seen mark is the only thing
+  // holding its runtime. `init` is the process saying it took a turn: withdrawing a prompt after
+  // that must not hand the runtime to idle cleanup while its work may still be running.
+  const runtime = new ClaudeRuntimeSafety();
+  runtime.observe(message({ type: "system", subtype: "init", claude_code_version: "2.1.220" }));
+  runtime.notePromptSent();
+
+  runtime.notePromptWithdrawn();
+
+  expect(runtime.canStopRuntime()).toBe(false);
+});
