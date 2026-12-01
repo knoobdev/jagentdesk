@@ -349,9 +349,16 @@ export class IosDevice {
       logger,
     });
     const running: RunningWda = { process: child, http, mjpeg, client: new WdaClient(http.port) };
-    child.on("exit", () => {
+    child.on("exit", (code, signal) => {
       this.lastWdaFailure = classifyIosFailure(output);
-      logger.info({ udid: this.udid, failure: this.lastWdaFailure }, "WebDriverAgent exited");
+      // The tail of go-ios/testmanagerd output is the only clue when WDA dies on the phone
+      // (failure "other"): keep the last lines in the log so the cause can be read later.
+      const tail = output.trim().split("\n").slice(-12).join("\n");
+      const level = this.lastWdaFailure === "other" ? "warn" : "info";
+      logger[level](
+        { udid: this.udid, failure: this.lastWdaFailure, code, signal, output: tail },
+        "WebDriverAgent exited",
+      );
       http.close();
       mjpeg.close();
       if (this.running === running) this.running = null;
