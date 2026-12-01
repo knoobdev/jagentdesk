@@ -55,7 +55,12 @@ func TestRealIPhoneControl(t *testing.T) {
 	if info.Version != PinnedVersion {
 		t.Fatalf("daemon %s, pinned %s", info.Version, PinnedVersion)
 	}
-	time.Sleep(time.Second) // one more poll
+	// The daemon finds an attached phone a moment after it starts; let a few polls run.
+	time.Sleep(3 * time.Second)
+	if info, err = h.daemonInfo(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second) // one poll after that read
 	kids := h.Children()
 	t.Logf("status %q, daemon state %q, %d children", h.Status(), info.State.State, len(kids))
 	for _, c := range kids {
