@@ -161,9 +161,12 @@ func (f *Fake) Capture(_ context.Context, id string, region *Rect) (image.Image,
 		r = region.Intersect(r)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, r.W, r.H))
+	// The display's blue is parsed once per capture: per pixel it made a 1920×1080 capture too
+	// slow for the live-view tests under -race.
+	blue := fakeBlue(d)
 	for y := 0; y < r.H; y++ {
 		for x := 0; x < r.W; x++ {
-			img.Set(x, y, FakePixel(d, r.X+x, r.Y+y))
+			img.Set(x, y, fakePixel(d, blue, r.X+x, r.Y+y))
 		}
 	}
 	return img, nil
@@ -172,9 +175,17 @@ func (f *Fake) Capture(_ context.Context, id string, region *Rect) (image.Image,
 // FakePixel is the colour of display pixel (x, y) of d: red follows the x position within the
 // display, green the y position, blue tells the displays apart (128 for "0", +40 per display).
 func FakePixel(d Display, x, y int) color.RGBA {
+	return fakePixel(d, fakeBlue(d), x, y)
+}
+
+func fakeBlue(d Display) uint8 {
 	var n int
 	_, _ = fmt.Sscan(d.ID, &n)
-	return color.RGBA{uint8(x * 255 / max(1, d.Bounds.W)), uint8(y * 255 / max(1, d.Bounds.H)), uint8(128 + 40*n), 255}
+	return uint8(128 + 40*n)
+}
+
+func fakePixel(d Display, blue uint8, x, y int) color.RGBA {
+	return color.RGBA{uint8(x * 255 / max(1, d.Bounds.W)), uint8(y * 255 / max(1, d.Bounds.H)), blue, 255}
 }
 
 func (f *Fake) MoveTo(_ context.Context, x, y int) error {
