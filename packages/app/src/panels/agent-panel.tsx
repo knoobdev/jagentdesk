@@ -1,4 +1,4 @@
-import { ChatColumnRailSurface } from "@/chat-rail";
+import { CHAT_COLUMN_RAIL_DATASET, ChatColumnRailSurface } from "@/chat-rail";
 import { PaneSubtitle } from "./pane-subtitle";
 import { useAgentFactsLine } from "./agent-facts-line";
 import { ComposerDock } from "@/composer/dock";
@@ -46,7 +46,8 @@ import { ArchivedAgentCallout } from "@/components/archived-agent-callout";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { RetainedChatContent } from "./retained-chat-content";
-import { SidebarCallout } from "@/components/sidebar-callout";
+import { Button } from "@/components/ui/button";
+import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { Composer } from "@/composer";
 import { BuiltinAgentItems, BuiltinComposerDocks } from "@/plugins/builtin/surfaces";
 import { getActiveMessageSubmissions } from "@/composer/submission/model";
@@ -243,7 +244,15 @@ function renderChatAgentNonReadyView(args: {
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{t("agentPanel.states.failedToLoad")}</Text>
           <Text style={styles.statusText}>{viewState.message}</Text>
-          <SidebarCallout actions={[{ label: t("common.actions.retry"), onPress: args.retryAgentLoad }]} />
+          <View style={styles.errorAction}>
+            <Button
+              variant="secondary"
+              onPress={args.retryAgentLoad}
+              testID="agent-load-error-retry"
+            >
+              {t("common.actions.retry")}
+            </Button>
+          </View>
         </View>
       </View>
     );
@@ -1070,6 +1079,10 @@ function ChatAgentContent({
     viewState.sync.status === "catching_up" &&
     viewState.sync.ui === "overlay";
   const showHistorySyncError = viewState.tag === "ready" && viewState.sync.status === "sync_error";
+  const isRetryingHistorySync =
+    viewState.tag === "ready" &&
+    viewState.sync.status === "sync_error" &&
+    viewState.sync.isRetrying;
 
   return (
     <ChatAgentReadyContent
@@ -1090,6 +1103,7 @@ function ChatAgentContent({
       handleMessageSent={handleMessageSent}
       showHistorySyncOverlay={showHistorySyncOverlay}
       showHistorySyncError={showHistorySyncError}
+      isRetryingHistorySync={isRetryingHistorySync}
       retryTimelineSync={retryTimelineSync}
       cwd={agentCwd}
       onAttentionInputFocus={attentionController.clearOnInputFocus}
@@ -1117,6 +1131,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   handleMessageSent,
   showHistorySyncOverlay,
   showHistorySyncError,
+  isRetryingHistorySync,
   retryTimelineSync,
   cwd,
   onAttentionInputFocus,
@@ -1140,6 +1155,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   handleMessageSent: () => void;
   showHistorySyncOverlay: boolean;
   showHistorySyncError: boolean;
+  isRetryingHistorySync: boolean;
   retryTimelineSync: () => void;
   cwd: string;
   onAttentionInputFocus: () => void;
@@ -1245,11 +1261,9 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         {contentContainer}
 
         {showHistorySyncError ? (
-          <SidebarCallout
-            title={t("agentPanel.states.timelineSyncFailed")}
-            actions={[{ label: t("common.actions.retry"), onPress: retryTimelineSync }]}
-            variant="error"
-            testID="agent-timeline-sync-error"
+          <TimelineSyncErrorCallout
+            isRetrying={isRetryingHistorySync}
+            onRetry={retryTimelineSync}
           />
         ) : null}
       </View>
@@ -1317,6 +1331,39 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     </AgentCommandsProvider>
   );
 });
+
+function TimelineSyncErrorCallout({
+  isRetrying,
+  onRetry,
+}: {
+  isRetrying: boolean;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation();
+  const gumloop = useIsGumloopTheme();
+  // Same rail and max width as the composer below it, so the two share left and right edges.
+  return (
+    <View
+      style={[styles.timelineSyncCalloutRail, gumloop && styles.timelineSyncCalloutRailGumloop]}
+      dataSet={CHAT_COLUMN_RAIL_DATASET}
+    >
+      <View style={styles.timelineSyncCallout} testID="agent-timeline-sync-error">
+        <Text style={styles.timelineSyncCalloutText}>
+          {t("agentPanel.states.timelineSyncFailed")}
+        </Text>
+        <Button
+          size="sm"
+          variant="secondary"
+          onPress={onRetry}
+          disabled={isRetrying}
+          testID="agent-timeline-sync-retry"
+        >
+          {isRetrying ? t("agentPanel.states.timelineSyncRetrying") : t("common.actions.retry")}
+        </Button>
+      </View>
+    </View>
+  );
+}
 
 const AgentStreamSection = memo(function AgentStreamSection({
   streamViewRef,
@@ -1872,6 +1919,39 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.lg,
     color: theme.colors.foregroundMuted,
     textAlign: "center",
+  },
+  errorAction: {
+    marginTop: theme.spacing[4],
+  },
+  timelineSyncCalloutRail: {
+    width: "100%",
+    alignItems: "center",
+    paddingHorizontal: theme.spacing[4],
+    paddingTop: theme.spacing[2],
+  },
+  // Matches the Gumloop composer's input-area padding.
+  timelineSyncCalloutRailGumloop: {
+    paddingHorizontal: { xs: 12, md: 16 },
+  },
+  timelineSyncCallout: {
+    width: "100%",
+    maxWidth: theme.contentMaxWidth,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    flexWrap: "wrap",
+    gap: theme.spacing[3],
+    backgroundColor: theme.colors.surface1,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.statusDanger,
+    borderRadius: theme.borderRadius["2xl"],
+    paddingVertical: theme.spacing[2],
+    paddingHorizontal: theme.spacing[4],
+  },
+  timelineSyncCalloutText: {
+    flexShrink: 1,
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.base,
   },
   statusText: {
     marginTop: theme.spacing[2],
