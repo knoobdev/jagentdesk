@@ -23,6 +23,7 @@ import {
   type ProviderCatalog,
   type ProviderRefreshContext,
   type ProviderSnapshotEntry,
+  type ProviderUsageEnvironment,
 } from "./agent-sdk-types.js";
 import {
   ProviderCatalogCache,
@@ -37,6 +38,7 @@ import { type WorkspaceGitService } from "../workspace-git-service.js";
 import { type ManagedProcessRegistry } from "../managed-processes/managed-processes.js";
 import { type OpenCodeBridge } from "./providers/opencode/bridge.js";
 import {
+  createProviderEnv,
   type AgentProviderRuntimeSettingsMap,
   type ProviderOverride,
 } from "./provider-launch-config.js";
@@ -428,6 +430,22 @@ export class ProviderSnapshotManager {
 
   getProviderLabel(provider: AgentProvider): string {
     return this.providerRegistry[provider]?.label ?? provider;
+  }
+
+  /** Enabled providers that configure their own env, for host usage discovery. */
+  listProviderEnvironments(): ProviderUsageEnvironment[] {
+    return Object.entries(this.providerRegistry).flatMap(([provider, definition]) => {
+      const runtimeSettings = definition.configuration?.runtimeSettings;
+      if (!definition.enabled || !runtimeSettings?.env) return [];
+      return [
+        {
+          provider: definition.derivedFromProviderId ?? provider,
+          label: definition.label,
+          env: createProviderEnv({ baseEnv: process.env, runtimeSettings }),
+          configuredEnvKeys: Object.keys(runtimeSettings.env),
+        },
+      ];
+    });
   }
 
   getAgentManagerProviderState(): AgentManagerProviderState {
