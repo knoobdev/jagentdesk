@@ -20,6 +20,7 @@ import {
   type TimelineResponsePayload,
   type ViewedTimelineOwner,
 } from "@/timeline/viewed-timeline-sync";
+import { startViewedTimelineOwner } from "@/timeline/start-viewed-timeline-owner";
 import {
   type SessionOutboundMessage,
   parseServerInfoStatusPayload,
@@ -462,7 +463,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     });
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
-    sync.setActive(getIsAppVisible(appStateRef.current));
+    startViewedTimelineOwner(sync, { client, isAppVisible: getIsAppVisible(appStateRef.current) });
 
     return () => {
       if (viewedTimelineSyncRef.current === sync) {
