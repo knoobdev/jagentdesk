@@ -173,10 +173,12 @@ func TestPairAdmitAndCommands(t *testing.T) {
 	if err != nil || !bytes.Equal(got, content) {
 		t.Fatalf("pull %q %v", got, err)
 	}
-	// Outside the root.
-	out, _ := dc.Request(ctx, sid, "device.file.list.request", map[string]any{"path": "/"})
+	// Outside the root: the top of the drive the root is on ("/" is not an
+	// absolute path on Windows).
+	top := filepath.VolumeName(r.root) + string(filepath.Separator)
+	out, _ := dc.Request(ctx, sid, "device.file.list.request", map[string]any{"path": top})
 	if out.Error == nil || out.Error.Code != wire.ErrNotPermitted {
-		t.Fatalf("list / : %+v", out)
+		t.Fatalf("list %s : %+v", top, out)
 	}
 	// Shell job.
 	sh, _ := dc.Request(ctx, sid, "device.shell.start.request", map[string]any{"shellId": "sh1", "command": "echo shell-ok"})

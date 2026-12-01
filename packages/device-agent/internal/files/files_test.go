@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,15 @@ func TestOutsideRootRefused(t *testing.T) {
 	}
 	if _, _, werr := m.List(filepath.Join(root, "..", "x")); werr == nil || werr.Code != wire.ErrNotPermitted {
 		t.Fatalf("dotdot: %v", werr)
+	}
+	// On Windows "/" and "\\Users" are relative to the current drive, not
+	// absolute; the Files tab opens at a root's own path instead.
+	if runtime.GOOS == "windows" {
+		for _, p := range []string{"/", `\Users`} {
+			if _, _, werr := m.List(p); werr == nil || werr.Code != wire.ErrBadRequest {
+				t.Fatalf("%s: %v", p, werr)
+			}
+		}
 	}
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(root, "link")); err == nil {
