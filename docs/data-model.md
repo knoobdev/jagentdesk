@@ -363,7 +363,13 @@ Host directories (agents, workspaces, projects) and per-agent chats use row stor
 native and IndexedDB on web (`packages/app/src/runtime/replica-cache/`). Directory demand and
 viewed timelines restore through their owning runtime, so opening one chat never waits for all
 saved hosts or unrelated streaming agents. Each chat keeps its latest 50 canonical items. The
-whole cache has a 32 MiB budget and evicts whole hosts in least-recently-written order.
+whole cache has a 32 MiB budget and evicts whole hosts in least-recently-written order. The
+cache keeps only each row's key and UTF-8 payload size in memory, never the payload: a timeline
+row can be megabytes, and the renderer would otherwise hold a second copy of every cached
+transcript until restart. Each store reports sizes without loading payloads. SQLite measures the
+stored text; IndexedDB records the size on the row and reads an index over it. Opening an
+IndexedDB database written before that index existed drops its rows, because they would be
+readable but never counted against the budget.
 
 On web and Electron, tabs share IndexedDB but hold independent directory snapshots in memory. A
 tab can commit directory deltas only while the persisted checkpoint revision matches the one it

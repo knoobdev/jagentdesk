@@ -20,9 +20,9 @@ import {
   toTerminalActivity,
   TERMINAL_EXIT_OUTPUT_CHAR_LIMIT,
   TERMINAL_EXIT_OUTPUT_LINE_LIMIT,
-  TERMINAL_OSC_COLOR_QUERY_RESPONSES,
   TERMINAL_TITLE_DEBOUNCE_MS,
 } from "../../terminal/terminal.js";
+import { resolveTerminalPalette } from "../../terminal/terminal-palette.js";
 import type {
   ClientMessage,
   TerminalActivityTransition,
@@ -438,7 +438,8 @@ export class SshTerminalSession implements ReplayTerminalSession {
       writeResponse(`\x1b[?${buffer.cursorY + 1};${buffer.cursorX + 1}R`);
       return true;
     });
-    for (const [code, response] of TERMINAL_OSC_COLOR_QUERY_RESPONSES) {
+    // SSH sessions have no client palette yet; answer with the default dark palette.
+    for (const [code, response] of resolveTerminalPalette().oscResponses) {
       this.terminal.parser.registerOscHandler(code, (data) => {
         if (data.trim() !== "?") return false;
         writeResponse(`\x1b]${code};${response}\x1b\\`);

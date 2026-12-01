@@ -9,6 +9,7 @@ import React, {
 import { TextInput } from "react-native";
 import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import { useIsInsideBottomSheet } from "@/components/ui/bottom-sheet-scope";
+import { reportNativeUserActivity } from "@/hooks/native-user-activity";
 import type { EditingTextInputHandle, EditingTextInputProps } from "./types";
 
 // JAgentDesk ships no native paste module, so pasted images are not intercepted on native
@@ -128,6 +129,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     const handleChangeText = useCallback(
       (nextText: string) => {
         textRef.current = nextText;
+        // Soft and hardware keyboards type without touching the app's root view.
+        reportNativeUserActivity();
         onChangeText?.(nextText);
         bumpTextRevision();
       },
