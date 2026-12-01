@@ -121,7 +121,9 @@ func TestConPTYCtrlCKeepsShell(t *testing.T) {
 	if werr := m.Kill("c", "SIGINT"); werr != nil {
 		t.Fatal(werr)
 	}
-	// Runs only once ping is interrupted (it would take 10 minutes otherwise).
+	// Ping stops and the shell prompts again. The console drops input typed
+	// before that (as a real terminal does), so wait for the prompt.
+	waitOutputMatch(t, m, "c", regexp.MustCompile(`Control-C[\s\S]*PS [^\r\n]*> `))
 	if werr := m.Input("c", "Write-Output ('after'+'-int')\r"); werr != nil {
 		t.Fatal(werr)
 	}
