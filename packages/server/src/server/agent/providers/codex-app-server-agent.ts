@@ -8411,11 +8411,12 @@ export class CodexAppServerAgentClient implements AgentClient {
   }
 
   async resolveUsageLaunch() {
-    return buildProviderUsageLaunch(
-      "codex",
-      this.runtimeSettings,
-      buildCodexAppServerEnv(this.runtimeSettings),
+    const env = Object.fromEntries(
+      Object.entries(buildCodexAppServerEnv(this.runtimeSettings)).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
     );
+    return buildProviderUsageLaunch("codex", this.runtimeSettings, env);
   }
 
   private sessionDeps(launchEnv: Record<string, string> | undefined): CodexAppServerAgentDeps {
