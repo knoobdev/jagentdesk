@@ -314,3 +314,44 @@ export function BuiltinAttachmentPill({
     .find(Boolean);
   return Pill ? <Pill {...props} /> : null;
 }
+
+/** Feature pills in an agent's tracker row, in plugin order. */
+export function BuiltinAgentTracks(props: BuiltinAgentProps) {
+  const entries = useBuiltinClientContributions(props.serverId);
+  return (
+    <>
+      {[...entries].flatMap(([id, entry]) =>
+        [...entry.agentTracks].map(([key, Component]) => (
+          <Component key={`${id}/${key}`} {...props} />
+        )),
+      )}
+    </>
+  );
+}
+
+/** Whether a feature that is on for this host owns the Settings → host `section` page. */
+export function useBuiltinHostSettingsPageVisible(
+  serverId: string | null,
+  section: string,
+): boolean {
+  const entries = useBuiltinClientContributions(serverId ?? "");
+  return useMemo(
+    () =>
+      serverId !== null &&
+      [...entries.values()].some((entry) => entry.hostSettingsPages.has(section)),
+    [entries, section, serverId],
+  );
+}
+
+/** The Settings → host page of a feature; nothing while the feature is off for this host. */
+export function BuiltinHostSettingsPage({
+  serverId,
+  section,
+  itemId,
+}: BuiltinClientProps & { section: string; itemId: string | null }) {
+  const entries = useBuiltinClientContributions(serverId);
+  const Page = [...entries.values()]
+    .map((entry) => entry.hostSettingsPages.get(section))
+    .find(Boolean);
+  return Page ? <Page serverId={serverId} itemId={itemId} /> : null;
+}

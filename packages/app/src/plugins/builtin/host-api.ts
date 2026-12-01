@@ -292,3 +292,24 @@ export { draftAgentMessage } from "@/utils/draft-agent-message";
 export { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 // remote-devices: the device Shell tab themes its TerminalEmulator like workspace terminals.
 export { toXtermTheme } from "@/utils/to-xterm-theme";
+
+// mcp-manager: the sign-in redirect inbox, the system-browser opener, the tracker rail and the
+// chat permission card frame it reuses.
+export { onMcpOAuthCallback, type McpOAuthCallback } from "@/mcp-oauth/callback";
+export { openMcpSignIn } from "@/mcp-oauth/open-sign-in";
+export {
+  ComposerTrackPill,
+  ComposerTrackRow,
+  ComposerTrackActions,
+  ComposerTrackMark,
+} from "@/composer/tracks";
+export { getHostRuntimeStore } from "@/runtime/host-runtime";
+export { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
+export { buildSettingsHostSectionItemRoute } from "@/utils/host-routes";
+export type {
+  BuiltinHostSettingsPageProps,
+  BuiltinPermissionCard,
+  BuiltinTimelineRendererProps,
+} from "./host";
+export { ChatActionCard, ChatCardButton } from "@/agent-stream/view";
+export { SettingsCard, SettingsRow } from "@/components/settings";

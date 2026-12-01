@@ -129,7 +129,7 @@ export function PluginTimelineItemView(props: {
     .find(([id]) => id === props.item.pluginId)?.[1]
     .timeline.get(props.item.itemKind);
   if (forkOrigin) return <ForkOriginCard serverId={props.serverId} data={forkOrigin} />;
-  if (Renderer) return <Renderer serverId={props.serverId} item={item} />;
+  if (Renderer) return <Renderer serverId={props.serverId} agentId={props.agentId} item={item} />;
   if (builtinClientRegistry.hasPlugin(props.item.pluginId)) return null;
   return <ThemedPluginTimelineItemBody {...props} uniProps={pluginThemeMapping} />;
 }
