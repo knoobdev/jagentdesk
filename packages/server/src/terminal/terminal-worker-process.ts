@@ -263,7 +263,13 @@ function runWorker(argv: string[]): void {
   }
 
   function terminalMetadata(session: LocalTerminalSession) {
-    return { ...session.getSize(), hasOutput: session.hasOutput(), title: session.getTitle() };
+    const defaultColors = session.getDefaultColors?.();
+    return {
+      ...session.getSize(),
+      hasOutput: session.hasOutput(),
+      title: session.getTitle(),
+      ...(defaultColors ? { defaultColors } : {}),
+    };
   }
 
   function toTerminalInfo(session: LocalTerminalSession): WorkerTerminalInfo {

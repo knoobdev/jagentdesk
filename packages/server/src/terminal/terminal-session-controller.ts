@@ -33,6 +33,10 @@ import type { TerminalReplayMetadata } from "./terminal-replay.js";
 import type { TerminalSession } from "./terminal.js";
 import type { TerminalManager, TerminalsChangedEvent } from "./terminal-manager.js";
 import { applyTerminalSize } from "./terminal-size-ownership.js";
+import {
+  applyTerminalPalette,
+  claimInitialTerminalPaletteOwner,
+} from "./terminal-palette-ownership.js";
 import { TerminalWorkerIncompatibleError } from "./terminal-worker-pool.js";
 import type { TerminalActivity } from "@jagentdesk/protocol/terminal-activity";
 import { terminalSubscriptionKey } from "@jagentdesk/protocol/terminal-subscription-key";
@@ -130,6 +134,7 @@ export class TerminalSessionController {
   private readonly supportsChunkedReplay: () => boolean;
   private readonly getClientBufferedAmount: () => number | null;
   private readonly terminalSizeOwner = {};
+  private readonly terminalPaletteOwner = {};
 
   // A subscription is scoped to a (cwd, workspaceId) pair, keyed by
   // terminalSubscriptionKey: two workspaces sharing a cwd subscribe and unsub
@@ -585,9 +590,13 @@ export class TerminalSessionController {
         name: msg.name,
         command: msg.command,
         args: msg.args,
+        defaultColors: msg.defaultColors,
         rows: msg.size?.rows,
         cols: msg.size?.cols,
       });
+      if (msg.defaultColors) {
+        claimInitialTerminalPaletteOwner(session, this.terminalPaletteOwner);
+      }
       this.ensureExitSubscription(session);
       this.emit({
         type: "create_terminal_response",
@@ -759,6 +768,10 @@ export class TerminalSessionController {
 
     if (msg.message.type === "resize") {
       applyTerminalSize(session, this.terminalSizeOwner, msg.message);
+      return;
+    }
+    if (msg.message.type === "palette") {
+      applyTerminalPalette(session, this.terminalPaletteOwner, msg.message);
       return;
     }
 

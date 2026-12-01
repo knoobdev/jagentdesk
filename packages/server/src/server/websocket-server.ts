@@ -2887,6 +2887,8 @@ export class VoiceAssistantWebSocketServer {
         "terminal-input-mode-replay": true,
         // COMPAT(terminalSizeOwnership): added in v0.2.6, remove gate after 2027-02-02.
         "terminal-size-ownership": true,
+        // COMPAT(terminalPaletteOwnership): added in v0.12.8, remove gate after 2027-06-01.
+        "terminal-palette-ownership": true,
         // COMPAT(terminalGraphemeWidths): added in v0.9.59, remove gate after 2027-05-01.
         "terminal-grapheme-widths": true,
         // COMPAT(rewind): added in v0.1.X, drop the gate when floor >= v0.1.X.

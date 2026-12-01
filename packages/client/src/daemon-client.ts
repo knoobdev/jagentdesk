@@ -174,6 +174,7 @@ import {
   type CreationSnapshot,
   type ProviderControlsListResponseMessage,
   type AgentConfigApply,
+  type TerminalDefaultColors,
 } from "@jagentdesk/protocol/messages";
 
 import type {
@@ -9881,6 +9882,7 @@ export class DaemonClient {
       args?: string[];
       workspaceId?: string;
       size?: { rows: number; cols: number };
+      defaultColors?: TerminalDefaultColors;
     },
   ): Promise<CreateTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
@@ -9893,6 +9895,7 @@ export class DaemonClient {
       args: options?.args,
       ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
       ...(options?.size !== undefined ? { size: options.size } : {}),
+      ...(options?.defaultColors !== undefined ? { defaultColors: options.defaultColors } : {}),
       requestId: resolvedRequestId,
     });
     return this.sendCorrelatedRequest({

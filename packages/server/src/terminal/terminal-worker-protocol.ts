@@ -1,10 +1,13 @@
 import type { TerminalExitInfo, ServerMessage, ClientMessage } from "./terminal.js";
 import type { TerminalReplayEvent, TerminalReplayOptions } from "./terminal-replay.js";
+import type { TerminalDefaultColors } from "@jagentdesk/protocol/messages";
 export interface WorkerTerminalState {
   rows: number;
   cols: number;
   hasOutput: boolean;
   title?: string;
+  /** COMPAT(terminal-worker-v5-drain): v6; v5 draining workers omit this, remove when bumping to v7. */
+  defaultColors?: TerminalDefaultColors;
 }
 import type {
   TerminalActivity,
@@ -28,6 +31,7 @@ export interface WorkerCreateTerminalOptions {
   name?: string;
   title?: string;
   env?: Record<string, string>;
+  defaultColors?: TerminalDefaultColors;
   command?: string;
   args?: string[];
   rows?: number;
@@ -46,7 +50,24 @@ export interface WorkerCreateTerminalOptions {
 // `shutdown`. A daemon drives a worker of its own version, drains one a version older (no new
 // terminals; it exits after its last terminal), shuts down anything older, and leaves a newer
 // worker running untouched. See docs/terminal-worker.md.
-export const TERMINAL_WORKER_PROTOCOL_VERSION = 5;
+export const TERMINAL_WORKER_PROTOCOL_VERSION = 6;
+
+/**
+ * COMPAT(terminal-worker-v5-drain): added in v0.12.8 for worker protocol v6;
+ * remove when bumping to v7 once v5 workers are obsolete.
+ *
+ * Returns true when a request carries a v6-only command that a draining v5
+ * worker does not support and must not receive over its socket.
+ */
+export function isUnsupportedForWorkerProtocol(
+  request: { type: TerminalWorkerRequest["type"]; message?: ClientMessage },
+  workerProtocolVersion: number,
+): boolean {
+  if (workerProtocolVersion >= TERMINAL_WORKER_PROTOCOL_VERSION) {
+    return false;
+  }
+  return request.type === "send" && request.message?.type === "palette";
+}
 
 // Test-only: the protocol version a worker reports, so tests can stand up older and newer
 // workers from one build.
