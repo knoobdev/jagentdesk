@@ -923,7 +923,7 @@ export class RemoteDevicesService {
       fileRoots: child ? [] : record.fileRoots,
       screen: child?.screen ?? record.screen ?? null,
       status: child ? null : (record.status ?? null),
-      childState: child?.state ?? null,
+      childState: child?.stateDetail ?? child?.state ?? null,
       resignDueInDays: child?.resignDueInDays ?? null,
       ...(!child && record.features ? { features: record.features } : {}),
       ...(!child && record.displays ? { displays: record.displays } : {}),

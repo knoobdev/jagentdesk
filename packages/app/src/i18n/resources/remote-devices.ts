@@ -45,7 +45,12 @@ export const remoteDevicesStrings = {
   childState: {
     passcode_needed: "Passcode needed after reboot",
     resign_due: "Re-sign due in {{count}} days",
+    signing_needed: "Signing needed",
     unavailable: "Unavailable",
+  },
+  childStateHint: {
+    signing_needed:
+      'On the host, choose "Sign in with Apple ID…" in the device agent\'s tray menu.',
   },
   mode: {
     ask: "Ask me each time",
@@ -265,7 +270,7 @@ export const remoteDevicesStrings = {
     noRelayCode:
       "The relay did not take a setup code. Scan the QR code or paste the link into the device agent.",
     iosHost:
-      'iPhones and iPads are added from their host. Pair a Mac or Linux computer first, then choose "Add iPhone / iPad" in its device agent.',
+      'iPhones and iPads are added from their host. Pair a Mac or Linux computer first, then choose "Add iPhone / iPad" in its device agent\'s tray menu.',
     done: "Done",
     close: "Close",
     cancelled: {
@@ -317,7 +322,7 @@ export const remoteDevicesStrings = {
       s1: "Install and pair the device agent on a Mac or Linux computer (choose macOS or Linux above).",
       s2: "Connect the iPhone or iPad to it with a cable, unlock it and tap Trust.",
       s3: "On the iPhone: Settings → Privacy & Security → Developer Mode → on, then restart.",
-      s4: 'In the host\'s device agent choose "Add iPhone / iPad". iOS 17 to 26 also need a free Apple ID for signing, renewed every 7 days; iOS 27 and later do not.',
+      s4: 'On the host, choose "Add iPhone / iPad" in the device agent\'s tray menu. iOS 17 to 26 also need a free Apple ID: choose "Sign in with Apple ID…" in the same menu and sign in in the Terminal window it opens, then on the iPhone trust it under Settings → General → VPN & Device Management. Signing lasts 7 days; iOS 27 and later need no Apple ID.',
       s5: "Each iPhone then shows up under its host in this list.",
     },
   },

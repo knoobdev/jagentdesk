@@ -197,6 +197,12 @@ export const DeviceChildSchema = z.object({
   osVersion: z.string().max(64),
   model: z.string().max(64).optional(),
   state: DeviceChildStateSchema,
+  /**
+   * Finer reason for an `unavailable` child, for daemons that know it: `signing_needed` (iOS ≤ 26
+   * with WebDriverAgent not signed yet). A plain string so agents can add reasons; daemons that do
+   * not know this field drop it and show `state`.
+   */
+  stateDetail: z.string().max(64).optional(),
   /** iOS 17–26: days until the WebDriverAgent signature expires. */
   resignDueInDays: z.number().int().optional(),
   screen: DeviceScreenSchema.optional(),

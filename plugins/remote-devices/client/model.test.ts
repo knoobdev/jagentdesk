@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentDownloads,
+  childStateHintKey,
   createLineEndingFixer,
   containRect,
   deviceStatusKind,
@@ -445,5 +446,13 @@ describe("showsOpenH264Hint", () => {
     expect(showsOpenH264Hint({ platform: "macos", features: {} }, "jpeg")).toBe(false);
     expect(showsOpenH264Hint({ platform: "android", features: {} }, "jpeg")).toBe(false);
     expect(showsOpenH264Hint(linuxWith(undefined), "jpeg")).toBe(false);
+  });
+});
+
+describe("childStateHintKey", () => {
+  it("tells the owner where to sign in when the iPhone needs signing", () => {
+    expect(childStateHintKey("signing_needed")).toBe("remoteDevices.childStateHint.signing_needed");
+    expect(childStateHintKey("passcode_needed")).toBeNull();
+    expect(childStateHintKey(null)).toBeNull();
   });
 });

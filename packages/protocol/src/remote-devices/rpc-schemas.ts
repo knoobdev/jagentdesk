@@ -85,7 +85,10 @@ export const RemoteDeviceViewSchema = z.object({
   fileRoots: z.array(DeviceFileRootSchema),
   screen: DeviceScreenSchema.nullable(),
   status: DeviceStatusSchema.nullable(),
-  /** iOS host child: `ready`, `passcode_needed`, `resign_due`, `unavailable`. */
+  /**
+   * iOS host child: `ready`, `passcode_needed`, `resign_due`, `unavailable`, or the child's
+   * `stateDetail` when it has one (`signing_needed`). Older apps show unknown values as text.
+   */
   childState: z.string().nullable(),
   resignDueInDays: z.number().nullable(),
   /** Video encoders, cursor, clipboard, pointer and display abilities (ADR-0076). */
