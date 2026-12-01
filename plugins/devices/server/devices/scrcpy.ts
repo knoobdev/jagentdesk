@@ -23,7 +23,11 @@ export const SCRCPY_VERSION = "5.0.1";
 export const SCRCPY_SERVER_SHA256 =
   "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536";
 const REMOTE_JAR = "/data/local/tmp/jagentdesk-scrcpy-server.jar";
-const SCREEN_MAX_FPS = 15;
+// ADR-0080: a single-device view gets up to 30 fps; H.264 passes through to the app as is.
+export const SCRCPY_MAX_FPS = 30;
+// Phone UI at ≤ 1280 px and 30 fps stays sharp well under this; the default (8 Mbit/s) is more
+// than a phone on mobile data or the relay carries.
+export const SCRCPY_VIDEO_BIT_RATE = 4_000_000;
 const CONNECT_ATTEMPTS = 50;
 const CONNECT_RETRY_MS = 100;
 
@@ -51,6 +55,8 @@ const TYPE_INJECT_KEYCODE = 0;
 const TYPE_INJECT_TEXT = 1;
 const TYPE_INJECT_TOUCH_EVENT = 2;
 const TYPE_ROTATE_DEVICE = 11;
+// Restarts the encoder: a fresh SPS/PPS + IDR follows (verified against the v5.0.1 jar).
+const TYPE_RESET_VIDEO = 17;
 // The scrcpy client's POINTER_ID_GENERIC_FINGER: injected as a touchscreen finger, not a mouse.
 const POINTER_ID_GENERIC_FINGER = -2n;
 const INJECT_TEXT_MAX_LENGTH = 300;
@@ -107,12 +113,19 @@ export function encodeRotate(): Buffer {
   return Buffer.from([TYPE_ROTATE_DEVICE]);
 }
 
+export function encodeResetVideo(): Buffer {
+  return Buffer.from([TYPE_RESET_VIDEO]);
+}
+
 // ── video socket (doc/develop.md "Video and audio") ──
 
 export type VideoEvent =
   | { type: "codec"; codecId: number }
   | { type: "session"; width: number; height: number }
-  | { type: "packet"; config: boolean; keyFrame: boolean; data: Buffer };
+  | { type: "packet"; config: boolean; keyFrame: boolean; ptsUs: number; data: Buffer };
+
+// The low 61 bits of a media header's first u64 (above them: session, config, key frame flags).
+const PTS_MASK = (1n << 61n) - 1n;
 
 // After the codec id (u32), 12-byte headers: a session packet has the MSB set and carries
 // width/height; a media packet carries flags + PTS (u64) and the payload size (u32).
@@ -146,6 +159,7 @@ export class ScrcpyVideoParser {
         type: "packet",
         config: (first & 0x40) !== 0,
         keyFrame: (first & 0x20) !== 0,
+        ptsUs: Number(this.buffer.readBigUInt64BE(0) & PTS_MASK),
         data: Buffer.from(this.buffer.subarray(12, 12 + size)),
       });
       this.buffer = this.buffer.subarray(12 + size);
@@ -167,8 +181,9 @@ export function scrcpyServerArgs(scid: string): string[] {
     "audio=false",
     "control=true",
     "video_codec=h264",
+    `video_bit_rate=${SCRCPY_VIDEO_BIT_RATE}`,
     `max_size=${SCREEN_MAX_DIM}`,
-    `max_fps=${SCREEN_MAX_FPS}`,
+    `max_fps=${SCRCPY_MAX_FPS}`,
     "send_device_meta=false",
     "cleanup=true",
     "power_off_on_close=false",
@@ -246,22 +261,41 @@ function connectSocket(port: number): Promise<net.Socket> {
   });
 }
 
+/** One H.264 access unit as the app's decoder takes it (ADR-0080, ADR-0076 packet shape). */
+export interface ScrcpyVideoPacket {
+  /** Annex-B; a keyframe carries the stream's SPS/PPS in front. */
+  data: Buffer;
+  keyframe: boolean;
+  ptsUs: number;
+  width: number;
+  height: number;
+}
+
 export interface ScrcpySessionOptions {
   adb: Adb;
   serial: string;
   ffmpeg: string;
   logger: pino.Logger;
   onFrame: (frame: JpegFrame) => void;
+  /** Every access unit, for viewers that decode H.264 themselves. */
+  onVideo?: (packet: ScrcpyVideoPacket) => void;
   onExit: (reason: string) => void;
+  /** Decode to JPEG from the start (a JPEG viewer opened the session). */
+  jpeg?: boolean;
 }
 
 // One scrcpy-server on a device: H.264 over an adb forward (bound by the adb server to
-// 127.0.0.1), decoded by the host's ffmpeg into JPEG frames, plus the control socket for input.
+// 127.0.0.1), plus the control socket for input. H.264 goes to the app untouched (ADR-0080); the
+// host's ffmpeg decodes it into JPEG frames only while a viewer wants JPEG (old clients, phones
+// without a decoder, grid tiles).
 export class ScrcpySession {
   private ffmpeg: ChildProcess | null = null;
   private splitter = new JpegStreamSplitter();
   private stopped = false;
   private videoSize: { width: number; height: number } | null = null;
+  private jpegWanted: boolean;
+  // SPS/PPS of the running encoder: put in front of each IDR so any decoder can start there.
+  private config: Buffer | null = null;
 
   private constructor(
     private readonly options: ScrcpySessionOptions,
@@ -269,7 +303,9 @@ export class ScrcpySession {
     private readonly port: number,
     private readonly video: net.Socket,
     private readonly control: net.Socket,
-  ) {}
+  ) {
+    this.jpegWanted = options.jpeg ?? true;
+  }
 
   static async start(options: ScrcpySessionOptions): Promise<ScrcpySession> {
     const { adb, serial, logger } = options;
@@ -336,14 +372,60 @@ export class ScrcpySession {
         this.videoSize !== null &&
         (this.videoSize.width !== event.width || this.videoSize.height !== event.height);
       this.videoSize = { width: event.width, height: event.height };
-      if (resized || !this.ffmpeg) this.restartDecoder();
+      if (this.jpegWanted && (resized || !this.ffmpeg)) this.restartDecoder();
       return;
     }
     this.ffmpeg?.stdin?.write(event.data);
+    if (event.config) {
+      this.config = event.data;
+      return;
+    }
+    const size = this.videoSize;
+    if (!size || !this.options.onVideo) return;
+    const data =
+      event.keyFrame && this.config ? Buffer.concat([this.config, event.data]) : event.data;
+    this.options.onVideo({
+      data,
+      keyframe: event.keyFrame,
+      ptsUs: event.ptsUs,
+      width: size.width,
+      height: size.height,
+    });
+  }
+
+  /**
+   * JPEG frames on or off. Turning them on starts ffmpeg on a fresh keyframe; off stops it, so a
+   * view that only decodes H.264 costs the host no decode.
+   */
+  setJpeg(wanted: boolean): void {
+    if (this.stopped || wanted === this.jpegWanted) return;
+    this.jpegWanted = wanted;
+    if (!wanted) {
+      const child = this.ffmpeg;
+      this.ffmpeg = null;
+      child?.kill();
+      return;
+    }
+    if (this.videoSize) {
+      this.restartDecoder();
+      this.resetVideo();
+    }
+  }
+
+  get jpeg(): boolean {
+    return this.jpegWanted;
+  }
+
+  /** Ask the encoder for a new SPS/PPS + IDR (a viewer joined or lost its place). */
+  resetVideo(): void {
+    if (this.stopped) return;
+    this.control.write(encodeResetVideo());
   }
 
   private restartDecoder(): void {
-    this.ffmpeg?.kill();
+    const previous = this.ffmpeg;
+    this.ffmpeg = null;
+    previous?.kill();
     this.splitter = new JpegStreamSplitter();
     const child = spawnProcess(this.options.ffmpeg, ffmpegDecodeArgs(), {
       stdio: ["pipe", "pipe", "pipe"],

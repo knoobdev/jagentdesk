@@ -1,8 +1,17 @@
 import type pino from "pino";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@jagentdesk/protocol/messages";
-import { encodeScreenFrame } from "@jagentdesk/protocol/binary-frames/index";
+import {
+  encodeScreenFrame,
+  encodeScreenVideoFrame,
+} from "@jagentdesk/protocol/binary-frames/index";
+import { LiveVideoPusher } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { DeviceError } from "./devices/errors.js";
-import { isPhysicalUdid, type PhysicalDeviceHub, type ScreenFrameEvent } from "./devices/hub.js";
+import {
+  isPhysicalUdid,
+  type PhysicalDeviceHub,
+  type ScreenFrameEvent,
+  type ScreenVideoEvent,
+} from "./devices/hub.js";
 import { SCREEN_MAX_DIM } from "./devices/image.js";
 
 // The per-client half of physical devices (spec 27.7): the new simulator/physical/* and
@@ -16,10 +25,13 @@ export interface PhysicalDeviceSessionHost {
   transportBufferedAmount(): number | null;
 }
 
-const SCREEN_MAX_FPS = 15;
+// ADR-0080: a single-device view gets up to 30 fps; grid tiles ask for 2.
+export const SCREEN_MAX_FPS = 30;
 // A drawn frame is ≤ ~150 KB; more than this unsent means the client is behind, so the newest
 // frame is dropped instead of queued (ADR-0033 decision 5).
 const MAX_BUFFERED_BYTES = 384 * 1024;
+// A frame this fraction of an interval early still goes out (see sendFrame).
+const EARLY_FRAME_SLACK = 0.25;
 
 interface ScreenSubscription {
   udid: string;
@@ -28,6 +40,19 @@ interface ScreenSubscription {
   nextAllowedAt: number;
   intervalMs: number;
   unsubscribe: () => void;
+}
+
+interface VideoPacket {
+  deviceKey: string;
+  keyframe: boolean;
+  data: Uint8Array;
+  event: ScreenVideoEvent;
+  subscription: ScreenSubscription;
+}
+
+// Spec 27.7 `codecs`: the client lists what it decodes; "h264" there means it takes video.
+export function wantsH264(codecs: readonly string[] | undefined): boolean {
+  return codecs?.includes("h264") === true;
 }
 
 // RPC `error`: coded refusals travel as the bare code; anything else as its message.
@@ -44,12 +69,25 @@ type Inbound<T extends SessionInboundMessage["type"]> = Extract<SessionInboundMe
 
 export class PhysicalDeviceSession {
   private readonly screens = new Map<string, ScreenSubscription>();
+  // H.264 cannot drop single packets: under backpressure a subscription skips to its next
+  // keyframe and asks the device for one (the Remote devices pusher, ADR-0076 §4).
+  private readonly video: LiveVideoPusher<VideoPacket>;
 
   constructor(
     private readonly hub: PhysicalDeviceHub,
     private readonly host: PhysicalDeviceSessionHost,
     private readonly logger: pino.Logger,
-  ) {}
+  ) {
+    this.video = new LiveVideoPusher<VideoPacket>({
+      bufferedAmount: () => this.host.transportBufferedAmount(),
+      requestKeyframe: (subscriptionId) => {
+        const subscription = this.screens.get(subscriptionId);
+        if (subscription) this.hub.requestKeyframe(subscription.udid);
+      },
+      push: (packet) => this.sendVideo(packet),
+      highWaterBytes: MAX_BUFFERED_BYTES,
+    });
+  }
 
   // Returns undefined when the message is not for a physical device.
   // oxlint-disable-next-line complexity
@@ -69,6 +107,19 @@ export class PhysicalDeviceSession {
           payload: { requestId: msg.requestId, error: null, subscriptionId: msg.subscriptionId },
         });
         return Promise.resolve();
+      case "simulator.screen.request_keyframe.request": {
+        const subscription = this.screens.get(msg.subscriptionId);
+        if (subscription) this.hub.requestKeyframe(subscription.udid);
+        this.host.emit({
+          type: "simulator.screen.request_keyframe.response",
+          payload: {
+            requestId: msg.requestId,
+            error: subscription ? null : "unknown_subscription",
+            subscriptionId: msg.subscriptionId,
+          },
+        });
+        return Promise.resolve();
+      }
       default:
         return this.handleDeviceRpc(msg);
     }
@@ -107,6 +158,14 @@ export class PhysicalDeviceSession {
         return this.run(
           () => this.hub.button(msg.udid, msg.button),
           (error) => ({ type: "simulator/button/response", payload: { requestId, error } }),
+        );
+      case "simulator.input.press_key.request":
+        return this.run(
+          () => this.hub.pressKey(msg.udid, msg.key),
+          (error) => ({
+            type: "simulator.input.press_key.response",
+            payload: { requestId, error, udid: msg.udid },
+          }),
         );
       case "simulator/describe-ui":
         return this.describeUi(msg);
@@ -268,10 +327,14 @@ export class PhysicalDeviceSession {
 
   private async subscribeScreen(msg: Inbound<"simulator/screen/subscribe">): Promise<void> {
     const { requestId, subscriptionId, udid } = msg;
-    const respond = (error: string | null, source: "scrcpy" | "screencap" | "wda-mjpeg" | null) =>
+    const respond = (
+      error: string | null,
+      source: "scrcpy" | "screencap" | "wda-mjpeg" | null,
+      codec?: "h264" | "jpeg",
+    ) =>
       this.host.emit({
         type: "simulator/screen/subscribe/response",
-        payload: { requestId, error, subscriptionId, source },
+        payload: { requestId, error, subscriptionId, source, ...(codec ? { codec } : {}) },
       });
     if (!this.host.supportsBinaryScreenFrames()) {
       respond("binary_screen_frames_unsupported", null);
@@ -287,21 +350,34 @@ export class PhysicalDeviceSession {
       unsubscribe: () => {},
     };
     this.screens.set(subscriptionId, subscription);
+    const video = wantsH264(msg.codecs);
     try {
-      const { source, unsubscribe } = await this.hub.subscribeScreen(udid, {
+      const { source, codec, unsubscribe } = await this.hub.subscribeScreen(udid, {
         onFrame: (frame) => this.sendFrame(subscriptionId, subscription, frame),
         onEnd: (reason) => {
           this.logger.debug({ subscriptionId, reason }, "screen subscription ended");
           if (this.screens.get(subscriptionId) === subscription)
             this.screens.delete(subscriptionId);
         },
+        ...(video
+          ? {
+              onVideo: (event: ScreenVideoEvent) =>
+                this.video.offer({
+                  deviceKey: subscriptionId,
+                  keyframe: event.keyframe,
+                  data: event.data,
+                  event,
+                  subscription,
+                }),
+            }
+          : {}),
       });
       subscription.unsubscribe = unsubscribe;
       if (this.screens.get(subscriptionId) !== subscription) {
         unsubscribe();
         return;
       }
-      respond(null, source);
+      respond(null, source, codec);
     } catch (error) {
       if (this.screens.get(subscriptionId) === subscription) this.screens.delete(subscriptionId);
       respond(deviceErrorText(error), null);
@@ -313,10 +389,12 @@ export class PhysicalDeviceSession {
     subscription: ScreenSubscription,
     frame: ScreenFrameEvent,
   ): void {
-    // Credit-based cap: the average stays ≤ maxFps, but decode jitter (two frames 50 ms apart from
-    // a 15 fps source) does not cost a frame; a credit older than one interval is not kept.
+    // Credit-based cap: the average stays ≤ maxFps, but source jitter does not cost a frame — a
+    // late frame (two 50 ms apart from a 15 fps source) uses the credit it built up, an early one
+    // (a 30 fps source's frame 30 ms after the last) is taken within a quarter interval; a credit
+    // older than one interval is not kept.
     const now = frame.timestamp_ms;
-    if (now < subscription.nextAllowedAt) return;
+    if (now < subscription.nextAllowedAt - subscription.intervalMs * EARLY_FRAME_SLACK) return;
     const buffered = this.host.transportBufferedAmount();
     if (buffered !== null && buffered > MAX_BUFFERED_BYTES) return;
     if (Math.max(frame.width, frame.height) > SCREEN_MAX_DIM) return;
@@ -335,14 +413,36 @@ export class PhysicalDeviceSession {
     );
   }
 
+  // H.264 is not paced here: the encoder runs at the view's rate (scrcpy max_fps) and the pusher
+  // drops to the next keyframe when the client falls behind.
+  private sendVideo(packet: VideoPacket): void {
+    const { subscription, event } = packet;
+    if (this.screens.get(packet.deviceKey) !== subscription) return;
+    subscription.seq += 1;
+    this.host.emitBinary(
+      encodeScreenVideoFrame({
+        subscriptionId: packet.deviceKey,
+        seq: subscription.seq,
+        width: event.width,
+        height: event.height,
+        timestamp_ms: event.timestamp_ms,
+        pts_us: event.ptsUs,
+        keyframe: event.keyframe,
+        data: event.data,
+      }),
+    );
+  }
+
   private unsubscribeScreen(subscriptionId: string): void {
     const subscription = this.screens.get(subscriptionId);
     if (!subscription) return;
     this.screens.delete(subscriptionId);
+    this.video.forget(subscriptionId);
     subscription.unsubscribe();
   }
 
   dispose(): void {
     for (const id of Array.from(this.screens.keys())) this.unsubscribeScreen(id);
+    this.video.stop();
   }
 }
