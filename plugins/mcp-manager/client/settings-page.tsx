@@ -255,19 +255,19 @@ function AddMcpServerSheet({ serverId, onClose }: { serverId: string; onClose: (
           actions={
             <>
               <ChatCardButton
-                label={t("mcpManager.install.cancel")}
-                icon="x"
-                disabled={step.kind === "installing"}
-                onPress={cancel}
-                testID="mcp-add-cancel"
-              />
-              <ChatCardButton
                 label={t("mcpManager.install.install")}
                 icon="check"
                 primary
                 loading={step.kind === "installing"}
                 onPress={handleInstall}
                 testID="mcp-add-install"
+              />
+              <ChatCardButton
+                label={t("mcpManager.install.cancel")}
+                icon="x"
+                disabled={step.kind === "installing"}
+                onPress={cancel}
+                testID="mcp-add-cancel"
               />
             </>
           }

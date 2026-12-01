@@ -151,10 +151,11 @@ function Overview({ serverId, server }: { serverId: string; server: McpServerSum
   }, [client, run, server.id, server.name, serverId, t]);
   const closeKeyDialog = useCallback(() => setKeyDialog(false), []);
 
-  const link = server.sourceUrl;
+  // A server installed by its URL has that URL as its source: show it once.
+  const link = server.sourceUrl !== server.url ? server.sourceUrl : null;
   const runs = server.transport === "remote" ? server.url : server.command;
   return (
-    <View style={settingsStyles.card}>
+    <View style={[settingsStyles.card, styles.overview]}>
       <View style={[settingsStyles.row, styles.titleRow]}>
         <View style={styles.leading}>
           <ComposerTrackMark bucket={mcpStatusBucket(server.status)} />
@@ -228,7 +229,7 @@ function Overview({ serverId, server }: { serverId: string; server: McpServerSum
         </Button>
         <Button
           size="sm"
-          variant="destructive"
+          variant="ghost"
           disabled={busy !== null}
           onPress={handleRemove}
           testID="mcp-server-remove"
@@ -473,8 +474,10 @@ const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const styles = StyleSheet.create((theme) => ({
   rowHovered: { backgroundColor: theme.colors.surface2 },
   rowPressed: { backgroundColor: theme.colors.surface3 },
-  page: { gap: theme.spacing[6] },
-  backButton: { alignSelf: "flex-start", paddingHorizontal: 0 },
+  // Sections below carry their own bottom margin (settings section rhythm).
+  page: {},
+  backButton: { alignSelf: "flex-start", paddingHorizontal: 0, marginBottom: theme.spacing[2] },
+  overview: { marginBottom: theme.spacing[6] },
   muted: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
   titleRow: { justifyContent: "flex-start", alignItems: "center", gap: theme.spacing[3] },
   titleText: { flex: 1, minWidth: 0 },

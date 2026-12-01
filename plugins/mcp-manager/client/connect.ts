@@ -2,8 +2,8 @@ import { useCallback } from "react";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import {
   getHostRuntimeStore,
+  beginMcpSignIn,
   onMcpOAuthCallback,
-  openMcpSignIn,
   useHostRuntimeClient,
   useLocalDaemonServerId,
   type McpOAuthCallback,
@@ -28,7 +28,9 @@ export interface StartConnectInput {
   loopback: boolean;
 }
 
+/** Call from the press handler itself: a browser only opens a tab during the user's click. */
 export async function startMcpConnect(input: StartConnectInput): Promise<void> {
+  const signIn = beginMcpSignIn();
   const store = mcpHostStore(input.client);
   store.setConnectState(input.id, { phase: "starting" });
   try {
@@ -45,8 +47,9 @@ export async function startMcpConnect(input: StartConnectInput): Promise<void> {
       flowId: started.flowId,
       expiresAt: started.expiresAt_ms,
     });
-    await openMcpSignIn(started.authorizeUrl);
+    await signIn.open(started.authorizeUrl);
   } catch (error) {
+    signIn.abandon();
     store.setConnectState(input.id, { phase: "failed", message: errorText(error) });
   }
 }
@@ -85,8 +88,10 @@ export function useMcpConnect(serverId: string) {
 function connectedMcpClients(): { serverId: string; client: DaemonClient }[] {
   const runtime = getHostRuntimeStore();
   return runtime.getHosts().flatMap((host) => {
-    const client = runtime.getClient(host.serverId);
-    return client ? [{ serverId: host.serverId, client }] : [];
+    const snapshot = runtime.getSnapshot(host.serverId);
+    return snapshot?.client && snapshot.connectionStatus === "online"
+      ? [{ serverId: host.serverId, client: snapshot.client }]
+      : [];
   });
 }
 
@@ -112,9 +117,17 @@ async function forwardTo(client: DaemonClient, callback: McpOAuthCallback): Prom
  * Forwards a redirect to the host whose flow it belongs to. After an app restart the state is
  * unknown here, so each connected host is asked in turn; only the one holding the flow accepts it.
  */
-export async function forwardMcpOAuthCallback(callback: McpOAuthCallback): Promise<void> {
+export async function forwardMcpOAuthCallback(
+  callback: McpOAuthCallback,
+  options: { attempts?: number; delayMs?: number } = {},
+): Promise<void> {
   const known = callback.state ? flowHosts.get(callback.state) : undefined;
-  const hosts = connectedMcpClients();
+  // A redirect that launched the app arrives before any host is connected: wait for one.
+  let hosts = connectedMcpClients();
+  for (let attempt = 1; hosts.length === 0 && attempt < (options.attempts ?? 30); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, options.delayMs ?? 1_000));
+    hosts = connectedMcpClients();
+  }
   const ordered = known ? hosts.filter((host) => host.serverId === known) : hosts;
   for (const host of ordered) {
     if (await forwardTo(host.client, callback)) {

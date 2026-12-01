@@ -296,7 +296,7 @@ export { toXtermTheme } from "@/utils/to-xterm-theme";
 // mcp-manager: the sign-in redirect inbox, the system-browser opener, the tracker rail and the
 // chat permission card frame it reuses.
 export { onMcpOAuthCallback, type McpOAuthCallback } from "@/mcp-oauth/callback";
-export { openMcpSignIn } from "@/mcp-oauth/open-sign-in";
+export { beginMcpSignIn, type McpSignInWindow } from "@/mcp-oauth/open-sign-in";
 export {
   ComposerTrackPill,
   ComposerTrackRow,
