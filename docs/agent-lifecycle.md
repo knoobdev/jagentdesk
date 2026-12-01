@@ -87,6 +87,11 @@ Explicit `steer` joins the running turn; providers that cannot steer interrupt i
 prompt carries the same queue and defaults to interrupt. Stop retains the queue for the next
 prompt when it stops a running or starting turn; stopping an idle recipient holds nothing.
 
+A person, plugin or UI action may also send `queue`. It waits behind a running turn like an agent
+message but skips the quiet window, so an idle recipient starts at once. Sent alone it reaches the
+provider unwrapped; batched with agent messages it gets a `kind="user-message"` envelope. A client
+refuses it before sending when the host lacks `server_info.features.nonAgentMessageQueue`.
+
 Receipts report the applied behavior and guidance. A provider must acknowledge admission before
 messages leave the queue. An unread steer and its carried messages can be lost when its turn is
 stopped or interrupted. Follow up with a short steer or interrupt to expedite a queued message;

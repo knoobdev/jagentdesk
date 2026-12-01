@@ -5623,8 +5623,16 @@ export class DaemonClient {
   ): AgentActiveTurnBehavior | undefined {
     const requested = options.activeTurnBehavior;
     if (!options.sourceAgentId) {
-      if (requested === "queue")
-        throw new Error('activeTurnBehavior "queue" needs an agent sender (sourceAgentId).');
+      // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove after 2027-06-01 once daemon
+      // floor >= v0.18.2. Older hosts reject activeTurnBehavior "queue" without sourceAgentId.
+      if (
+        requested === "queue" &&
+        this.lastServerInfoMessage?.features?.nonAgentMessageQueue !== true
+      ) {
+        throw new Error(
+          "Update the JAgentDesk host to queue a message behind a running turn without an agent sender.",
+        );
+      }
       return requested;
     }
     if (this.lastServerInfoMessage?.features?.agentActiveTurnBehaviors === true) return requested;

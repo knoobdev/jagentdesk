@@ -1663,7 +1663,7 @@ export const ActiveTurnBehaviorSchema = z.enum(["interrupt", "steer"]);
 
 export type ActiveTurnBehavior = z.infer<typeof ActiveTurnBehaviorSchema>;
 
-/** An agent sender may also queue: wait until the recipient's running turn ends. */
+/** Any sender may also queue: wait until the recipient's running turn ends. */
 export const AgentActiveTurnBehaviorSchema = z.enum(["interrupt", "steer", "queue"]);
 
 export type AgentActiveTurnBehavior = z.infer<typeof AgentActiveTurnBehaviorSchema>;
@@ -5627,6 +5627,8 @@ export const ServerInfoStatusPayloadSchema = z
         agentMessageBatching: z.boolean().optional(),
         // COMPAT(agentActiveTurnBehaviors): added in v0.9.59, remove gate after 2027-05-24.
         agentActiveTurnBehaviors: z.boolean().optional(),
+        // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+        nonAgentMessageQueue: z.boolean().optional(),
         // COMPAT(agentTurnIdentity): accept peers that observed pre-release v0.2.6 through 2027-01-31.
         agentTurnIdentity: z.boolean().optional(),
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.

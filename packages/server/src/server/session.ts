@@ -10395,7 +10395,9 @@ export class Session {
     agentId: string,
     prompt: AgentPromptInput,
   ): boolean {
-    if (msg.sourceAgentId) {
+    // Agent senders queue by default. A person, plugin, or UI action may ask to queue too: the
+    // message waits behind a running turn and is delivered as a normal user prompt.
+    if (msg.sourceAgentId || msg.activeTurnBehavior === "queue") {
       const receipt = enqueueAgentMessage(
         {
           agentManager: this.agentManager,
@@ -10406,13 +10408,19 @@ export class Session {
           recipientId: agentId,
           prompt,
           messageId: msg.messageId,
-          source: {
-            kind: "agent-message",
-            agentId: msg.sourceAgentId,
-            ...(msg.sourceAgentServerId ? { serverId: msg.sourceAgentServerId } : {}),
-          },
+          ...(msg.sourceAgentId
+            ? {
+                source: {
+                  kind: "agent-message" as const,
+                  agentId: msg.sourceAgentId,
+                  ...(msg.sourceAgentServerId ? { serverId: msg.sourceAgentServerId } : {}),
+                },
+              }
+            : {}),
           sessionMode: msg.sessionMode,
-          activeTurnBehavior: this.agentSenderBehavior(msg.activeTurnBehavior),
+          activeTurnBehavior: msg.sourceAgentId
+            ? this.agentSenderBehavior(msg.activeTurnBehavior)
+            : "queue",
           preparePrompt: msg.skillIds?.length
             ? (preparedPrompt) =>
                 withSkillInvocation({
@@ -10482,8 +10490,6 @@ export class Session {
     try {
       const agentId = resolved.agentId;
       await this.prepareAgentMessage(agentId, msg.text);
-      if (!msg.sourceAgentId && msg.activeTurnBehavior === "queue")
-        throw new Error('activeTurnBehavior "queue" needs an agent sender');
 
       // Spec mode (spec 28.4 step 2): the message becomes the pending phase's spec-kit command.
       // The command must lead the turn, so attached skills are not prefixed to it.
