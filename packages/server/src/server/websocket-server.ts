@@ -3040,6 +3040,8 @@ export class VoiceAssistantWebSocketServer {
         remoteDevicesLive15: true,
         // H.264 live view, cursor, clipboard (ADR-0076); masked with the plugin.
         remoteDevicesVideo: true,
+        // Sims smooth screen + direct typing (ADR-0080); masked with the devices plugin.
+        simsSmoothScreen: true,
         // Device co-control (ADR-0074 §1): Pause agent / Resume agent; masked with the plugin.
         remoteDevicesCoControl: true,
         // Advertise the plugin management surface only when a PluginService is
