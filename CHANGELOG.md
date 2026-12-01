@@ -1,9 +1,35 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.7`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.8`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.8 — 2026-12-01
+
+MCP Manager (agents find, install with approval, connect and use any MCP on every provider); Remote devices without "Take
+control", multi-monitor display picker and All displays for people and agents; a real Windows Shell tab (ConPTY) and a fix for
+resumed uploads on Windows; Sims iPhone touch fixed and 30 fps live view with direct typing; iPhone through a Mac/Linux host
+on the real iphone-control. Full notes: [docs/releases/v0.12.8.md](docs/releases/v0.12.8.md).
+
+### Changes
+
+- MCP Manager built-in plugin (ADR-0078): registry search, approval card with pinned versions, OAuth/API-key Connect on
+  desktop and phones (relay hand-off page), `mcp__<server>__<tool>` tools for every provider, "Use when", Settings → MCP
+  servers, MCP pill; one install per host (same server → reuse, other version → update card).
+- Remote devices (ADR-0082): no Take control; "Display 1 ▾" picker with All displays; `display` on device tools.
+- Windows device agent: Shell tab through ConPTY; Ctrl+C reaches the shell; Go tests run on Windows in CI.
+- Sims (ADR-0080): WDA MJPEG 30 fps, scrcpy H.264 pass-through, direct typing, shared live view with Remote devices.
+- iOS host: no named iphone-control instance; state from the control socket; tray Add iPhone / iPad and Sign in with
+  Apple ID; "Signing needed".
+- Agent messages (ADR-0081): trailing markers, compact child turn-end rows, both formats read.
+- Upstream fixes and features from Paseo 0.18.0–0.18.2.
+
+### Fixes
+
+- Sims iPhone touch: the WebDriverAgent record is found after signing ("Touch is not on for this device yet").
+- Windows uploads: rename retried while another process holds the file.
+- Agent panel history-sync notice is a compact row with a labelled Retry.
 
 ## v0.12.7 — 2026-12-01
 

@@ -68,7 +68,7 @@ Anyone who builds software:
 3. **The daemon as infrastructure.** Server/client architecture enables deployment anywhere.
 4. **Open source outlasts funding.** Open source communities are resilient. Contributors become advocates.
 
-## Current state (v0.12.7)
+## Current state (v0.12.8)
 
 - Desktop (Electron), mobile (iOS/Android, Expo 57 / React Native 0.86), web, CLI
 - Built-in providers: Claude Code (Agent SDK), Codex (app-server), GitHub Copilot (ACP), OpenCode, Pi, OMP. More ship as bundled provider plugins, plus a one-click ACP catalog and custom ACP or API providers ([providers.md](providers.md), [custom-providers.md](custom-providers.md))
@@ -87,6 +87,7 @@ Anyone who builds software:
 - Sentry built-in plugin (off by default): agents search issues, read stack traces, traces, releases and crons, and triage behind permission cards; sign in from the system browser or with an auth token; a cockpit modelled on Sentry's own pages ([sentry.md](sentry.md))
 - Remote devices (on by default): device agents for Windows, macOS, Linux and Android (iPhone through a Mac/Linux host) connect out to the relay; agents control the screen, run a shell and move files both ways with the owner's consent ([remote-devices.md](remote-devices.md))
 - Remote devices live view like remote desktop software: H.264 from the OS encoder (Linux: one-click OpenH264 from Cisco), pointer drawn in the app, two-way clipboard, typing straight into the device; each device page has its own agent chat; you and the agent control the device together
+- MCP Manager (on by default): agents find, install (with your approval), connect and use any MCP server on every provider; Settings → Host → MCP servers
 - Agent progress board and detached-process view: what an agent and the coders it launched are doing, without asking
 - Worktrees built-in plugin (on by default): every worktree with who made it, size and status, remove and clean up; an agent shows its worktrees
 - Idle agent runtimes are released after an hour and resume on demand; agent-to-agent messages queue by default ([agent-lifecycle.md](agent-lifecycle.md))
