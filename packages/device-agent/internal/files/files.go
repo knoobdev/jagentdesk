@@ -371,11 +371,24 @@ func (m *Manager) PushCommit(transferID string) (int64, string, *wire.Error) {
 		return 0, "", wire.Errorf(wire.ErrChecksumMismatch, "received %d bytes with sha256 %s; expected %d bytes with %s", n, sum[:12], p.meta.Size, p.meta.SHA256[:12])
 	}
 	p.f.Close()
-	if err := os.Rename(p.meta.Partial, p.meta.Path); err != nil {
+	if err := renameIntoPlace(p.meta.Partial, p.meta.Path); err != nil {
 		return 0, "", ioErr(err)
 	}
 	_ = os.Remove(m.metaPath(transferID))
 	return n, sum, nil
+}
+
+// renameIntoPlace retries for a few seconds while another process holds the
+// file open (Windows only; see transientRenameErr).
+func renameIntoPlace(from, to string) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := os.Rename(from, to)
+		if err == nil || !transientRenameErr(err) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // ---------------------------------------------------------------- pull

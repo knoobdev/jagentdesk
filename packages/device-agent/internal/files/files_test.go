@@ -57,7 +57,10 @@ func TestPushResumeAcrossRestart(t *testing.T) {
 	if a, _ := m.PushChunk("tx1", 5, data[5:10]); a != ack {
 		t.Fatalf("ack %d", a)
 	}
-	// "Disconnect": a fresh manager over the same spool resumes.
+	// Restart: the old manager lets go of the partial (StopAll on disconnect,
+	// or the process exits) and a fresh one over the same spool resumes. On
+	// Windows a partial still open would block the final rename.
+	m.StopAll()
 	m2, _ := NewManager(m.roots, m.spoolDir)
 	off, werr = m2.PushBegin("tx1", target, int64(len(data)), hexsum, false)
 	if werr != nil || off != int64(wire.FileChunkBytes) {
