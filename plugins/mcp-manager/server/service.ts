@@ -20,6 +20,7 @@ import {
   DEFAULT_ENDPOINTS,
   InstallSourceError,
   InstallSources,
+  isAllowedRemoteUrl,
   type InstallPlan,
   type RegistryEndpoints,
 } from "./registry.js";
@@ -430,6 +431,8 @@ export class McpManagerService {
   /** Writes the record (pinned) and starts the server once (initialize + tools/list). */
   async install(plan: InstallPlan, id = this.idFor(plan)): Promise<McpServerSummary> {
     if (!isValidServerId(id)) throw new McpManagerError(`Invalid id ${id}`, "invalid_input");
+    if (plan.launch.transport === "remote" && !isAllowedRemoteUrl(plan.launch.url))
+      throw new McpManagerError("Remote servers must use HTTPS", "invalid_input");
     const previous = this.store.get(id);
     if (previous) await this.connections.get(id)?.stop();
     this.connections.delete(id);

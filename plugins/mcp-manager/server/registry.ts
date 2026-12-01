@@ -375,9 +375,7 @@ export class InstallSources {
   }
 
   private async fromServerUrl(url: URL): Promise<InstallPlan> {
-    const local =
-      url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && local))
+    if (!isAllowedRemoteUrl(url.toString()))
       throw new InstallSourceError("Remote servers must use HTTPS", "invalid_input");
     // A vendor's own URL is official when the registry lists a server at the same origin.
     const label = vendorLabel(url.hostname);
@@ -409,10 +407,24 @@ function isActive(entry: ServerResponse): boolean {
   return status === undefined || status === "active";
 }
 
+/** Spec 46.5: remote servers only over HTTPS, except on this machine. */
+export function isAllowedRemoteUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol === "https:") return true;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return url.protocol === "http:" && local;
+}
+
 function pickRemote(remotes: RemoteJson[]): RemoteJson | undefined {
+  const usable = remotes.filter((remote) => remote.url && isAllowedRemoteUrl(remote.url));
   return (
-    remotes.find((remote) => remote.type === "streamable-http" && remote.url) ??
-    remotes.find((remote) => remote.type === "sse" && remote.url)
+    usable.find((remote) => remote.type === "streamable-http") ??
+    usable.find((remote) => remote.type === "sse")
   );
 }
 
