@@ -168,6 +168,8 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
       ipcRenderer.invoke("jagentdesk:browser-proxy:deliver-ticket", input),
     executeAutomationCommand: (request: Record<string, unknown>) =>
       ipcRenderer.invoke("jagentdesk:browser:execute-automation-command", request),
+    acknowledgeFocusGuard: (input: { token: string; composing: boolean }) =>
+      ipcRenderer.send("jagentdesk:browser:focus-guard-ready", input),
     captureElement: (
       browserId: string,
       rect: { x: number; y: number; width: number; height: number },

@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -15,6 +16,7 @@ import { pluginSettings } from "./plugin-settings";
 export const en = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.en,
   progress: progressStrings.en,
   detached: detachedStrings.en,
@@ -262,6 +264,9 @@ export const en = {
       searchPlaceholder: "Search modes...",
       selectWithValue: "Select agent mode ({{value}})",
     },
+    sheet: {
+      title: "Agent settings",
+    },
     hints: {
       thinking: "Thinking mode",
       model: "Change model",
@@ -289,7 +294,8 @@ export const en = {
       notFound: "Agent not found",
       failedToLoad: "Failed to load agent",
       reconnecting: "Reconnecting...",
-      timelineSyncFailed: "Couldn't refresh agent history. Retrying…",
+      timelineSyncFailed: "Couldn't refresh agent history.",
+      timelineSyncRetrying: "Retrying…",
       archivingTitle: "Archiving agent...",
       archivingSubtitle: "Please wait while we archive this agent.",
     },
@@ -1895,6 +1901,11 @@ export const en = {
     providers: "Providers",
     models: "Models",
     model: "Model",
+    searchModelsAndProfilesPlaceholder: "Search models and profiles...",
+    olderModels: "Older models ({{count}})",
+    allModels: "All models ({{count}})",
+    olderTag: "Older",
+    allModelsTag: "All models",
   },
   providerCatalog: {
     title: "Add provider",
@@ -3214,6 +3225,14 @@ export const en = {
         noSearchMatches: "No models match your search",
         noneDetected: "No models detected",
         discovered: "Discovered",
+        shownInfo: "Checked models show first in pickers. Search still finds the rest.",
+        shownCount: "Shown ({{count}})",
+        allShown: "All models shown",
+        resetShown: "Reset",
+        resetShownLabel: "Show all models in pickers",
+        shownReset: "Showing all models",
+        failedToSaveShown: "Couldn't save shown models",
+        noCustom: "No custom models",
         custom: "Custom models",
         updated: "Updated {{time}}",
       },

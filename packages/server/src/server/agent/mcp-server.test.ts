@@ -3332,7 +3332,7 @@ describe("create_agent MCP tool", () => {
     }
   });
 
-  it("lists active workspace descriptors", async () => {
+  it("lists active workspace descriptors including metadata", async () => {
     const { agentManager, agentStorage } = createTestDeps();
     const workspace = createPersistedWorkspaceRecord({
       workspaceId: "ws-feature",
@@ -3340,6 +3340,10 @@ describe("create_agent MCP tool", () => {
       cwd: "/tmp/jagentdesk/worktrees/repo/feature",
       kind: "worktree",
       displayName: "feature",
+      metadata: {
+        issues: ["https://github.com/jagentdesk/jagentdesk/issues/42"],
+        body: "Track issue context",
+      },
       createdAt: "2026-07-17T00:00:00.000Z",
       updatedAt: "2026-07-17T00:00:00.000Z",
     });
@@ -3351,6 +3355,7 @@ describe("create_agent MCP tool", () => {
         get: vi.fn(async () => workspace),
         list: vi.fn(async () => [workspace]),
         upsert: vi.fn(async () => undefined),
+        update: vi.fn(async () => workspace),
       },
       logger,
     });
@@ -3359,8 +3364,129 @@ describe("create_agent MCP tool", () => {
     const response = await tool.handler({});
 
     expect(response.structuredContent.workspaces).toEqual([
-      expect.objectContaining({ workspaceId: "ws-feature", isolation: "worktree" }),
+      expect.objectContaining({
+        workspaceId: "ws-feature",
+        isolation: "worktree",
+        metadata: {
+          issues: ["https://github.com/jagentdesk/jagentdesk/issues/42"],
+          body: "Track issue context",
+        },
+      }),
     ]);
+  });
+
+  it("passes initial metadata through create_workspace for local and worktree isolation", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    const directoryCalls: Array<{
+      cwd: string;
+      context?: {
+        background?: boolean;
+        callerWorkspaceId?: string;
+        metadata?: Record<string, unknown>;
+      };
+    }> = [];
+    const worktreeInputs: CreateJAgentDeskWorktreeInput[] = [];
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      createDirectoryWorkspace: async (cwd, title, _projectId, context) => {
+        directoryCalls.push({ cwd, context });
+        return createPersistedWorkspaceRecord({
+          workspaceId: "ws-local-meta",
+          projectId: "project-1",
+          cwd,
+          kind: "directory",
+          displayName: "local",
+          title: title ?? null,
+          metadata: context?.metadata,
+          createdAt: "2026-07-17T00:00:00.000Z",
+          updatedAt: "2026-07-17T00:00:00.000Z",
+        });
+      },
+      createJAgentDeskWorktree: async (input) => {
+        worktreeInputs.push(input);
+        return {
+          worktree: { branchName: "feat/meta", worktreePath: TARGET_CWD },
+          intent: { kind: "branch-off", branchName: "feat/meta", baseBranch: "main" },
+          workspace: createPersistedWorkspaceRecord({
+            workspaceId: "ws-worktree-meta",
+            projectId: "project-1",
+            cwd: TARGET_CWD,
+            kind: "worktree",
+            displayName: "feat/meta",
+            title: input.title ?? null,
+            metadata: input.metadata,
+            createdAt: "2026-07-17T00:00:00.000Z",
+            updatedAt: "2026-07-17T00:00:00.000Z",
+          }),
+          repoRoot: REPO_CWD,
+          created: true,
+        };
+      },
+      logger,
+    });
+
+    const localCreated = await invokeToolWithParsedInput(
+      registeredTool(server, "create_workspace"),
+      {
+        isolation: "local",
+        path: process.cwd(),
+        title: "Issue triage",
+        metadata: {
+          issues: ["https://github.com/jagentdesk/jagentdesk/issues/10"],
+          body: "Initial notes",
+          cleared: null,
+        },
+      },
+    );
+    expect(directoryCalls).toEqual([
+      {
+        cwd: process.cwd(),
+        context: expect.objectContaining({
+          metadata: {
+            issues: ["https://github.com/jagentdesk/jagentdesk/issues/10"],
+            body: "Initial notes",
+          },
+        }),
+      },
+    ]);
+    expect(localCreated.structuredContent).toMatchObject({
+      workspaceId: "ws-local-meta",
+      title: "Issue triage",
+      metadata: {
+        issues: ["https://github.com/jagentdesk/jagentdesk/issues/10"],
+        body: "Initial notes",
+      },
+    });
+
+    const worktreeCreated = await invokeToolWithParsedInput(
+      registeredTool(server, "create_workspace"),
+      {
+        isolation: "worktree",
+        path: REPO_CWD,
+        branchName: "feat/meta",
+        metadata: {
+          issues: ["https://github.com/jagentdesk/jagentdesk/issues/11"],
+          notes: "Worktree notes",
+        },
+      },
+    );
+    expect(worktreeInputs).toEqual([
+      expect.objectContaining({
+        metadata: {
+          issues: ["https://github.com/jagentdesk/jagentdesk/issues/11"],
+          notes: "Worktree notes",
+        },
+      }),
+    ]);
+    expect(worktreeCreated.structuredContent).toMatchObject({
+      workspaceId: "ws-worktree-meta",
+      metadata: {
+        issues: ["https://github.com/jagentdesk/jagentdesk/issues/11"],
+        notes: "Worktree notes",
+      },
+    });
   });
 
   it("accepts custom provider IDs in create_agent input validation", async () => {
@@ -4212,7 +4338,7 @@ class HeldTurnAgentClient implements AgentClient {
   }
 }
 
-describe("finish notifications for a child that ends its turn while still working", () => {
+describe("finish notifications for a child that ends its turn with pending work (ADR-0081)", () => {
   const logger = createTestLogger();
   const existingCwd = process.cwd();
 
@@ -4271,7 +4397,7 @@ describe("finish notifications for a child that ends its turn while still workin
     };
   }
 
-  it("tells the parent the child is still working, then reports its autonomous final reply", async () => {
+  it("reports the turn end as finished with a pending-work note, then the autonomous final reply", async () => {
     const { workdir, storage, agentManager, server, createChild, parentPrompts } = await setup();
     try {
       const child = await createChild(server, "Builder");
@@ -4280,12 +4406,15 @@ describe("finish notifications for a child that ends its turn while still workin
       child.session.finishTurn("WAITING for the build");
 
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
-      expect(parentPrompts()[0]).toContain(
-        `Agent ${child.id} (Builder) ended its turn but is still working: background work that will wake it.`,
+      expect(parentPrompts()[0]).toMatch(
+        new RegExp(
+          `^Agent ${child.id} \\(Builder\\) finished\\.\n\nIt still has background work that will wake it\\. You will be notified again when it settles, errors, or needs permission\\.`,
+        ),
       );
+      expect(parentPrompts()[0]).not.toContain("still working");
       expect(parentPrompts()[0]).toContain("WAITING for the build");
       expect(parseAgentMessage(parentPrompts()[0]!)).toMatchObject({
-        source: { kind: "agent-notification", agentId: child.id, event: "message" },
+        source: { kind: "agent-notification", agentId: child.id, event: "finished" },
       });
 
       // Claude publishes the empty roster before the turn its task notification starts.
@@ -4297,6 +4426,7 @@ describe("finish notifications for a child that ends its turn while still workin
 
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
       expect(parentPrompts()[1]).toContain(`Agent ${child.id} (Builder) finished.`);
+      expect(parentPrompts()[1]).not.toContain("It still has");
       expect(parentPrompts()[1]).toContain("FINAL: done");
       expect(parseAgentMessage(parentPrompts()[1]!)).toMatchObject({
         source: { kind: "agent-notification", agentId: child.id, event: "finished" },
@@ -4321,13 +4451,47 @@ describe("finish notifications for a child that ends its turn while still workin
       child.session.publishBackgroundWork([{ id: "server", description: "dev server" }]);
       child.session.finishTurn("Started the dev server");
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
-      expect(parentPrompts()[0]).toContain("ended its turn but is still working");
+      expect(parentPrompts()[0]).toContain(
+        `Agent ${child.id} (Builder) finished.\n\nIt still has background work that will wake it.`,
+      );
 
       child.session.pendingWakeup = false;
       child.session.publishBackgroundWork([]);
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
       expect(parentPrompts()[1]).toContain(`Agent ${child.id} (Builder) finished.`);
+      expect(parentPrompts()[1]).not.toContain("It still has");
       expect(parentPrompts()[1]).toContain("Started the dev server");
+    } finally {
+      await removeAgentStateDir(agentManager, storage, workdir);
+    }
+  });
+
+  it("reports every later turn end while work is pending, and a work change that leaves work pending stays silent", async () => {
+    const { workdir, storage, agentManager, server, createChild, parentPrompts } = await setup();
+    try {
+      const child = await createChild(server, "Builder");
+      child.session.pendingWakeup = true;
+      child.session.publishBackgroundWork([{ id: "a", description: "first task" }]);
+      child.session.finishTurn("First turn");
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
+
+      child.session.publishBackgroundWork([{ id: "b", description: "second task" }]);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(parentPrompts()).toHaveLength(1);
+
+      child.session.startAutonomousTurn();
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running"));
+      child.session.finishTurn("Second turn");
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
+      expect(parentPrompts()[1]).toContain(
+        `Agent ${child.id} (Builder) finished.\n\nIt still has background work that will wake it.`,
+      );
+      expect(parentPrompts()[1]).toContain("Second turn");
+
+      child.session.pendingWakeup = false;
+      child.session.publishBackgroundWork([]);
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(3));
+      expect(parentPrompts()[2]).not.toContain("It still has");
     } finally {
       await removeAgentStateDir(agentManager, storage, workdir);
     }
@@ -4371,7 +4535,7 @@ describe("finish notifications for a child that ends its turn while still workin
 
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
       expect(parentPrompts()[0]).toContain(
-        `Agent ${helper.id} (Helper) ended its turn but is still working: agents it is waiting on.`,
+        `Agent ${helper.id} (Helper) finished.\n\nIt still has agents it is waiting on.`,
       );
 
       sub.session.finishTurn("SUB RESULT");
@@ -4418,7 +4582,7 @@ describe("finish notifications for a child that ends its turn while still workin
     }
   });
 
-  it("gives up following after the follow limit with an is-still-working notice", async () => {
+  it("ends following at the follow limit with a final finished notice and the last reply", async () => {
     const {
       workdir,
       storage,
@@ -4434,11 +4598,15 @@ describe("finish notifications for a child that ends its turn while still workin
       child.session.pendingWakeup = true;
       child.session.finishTurn("Waiting for the deploy");
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
-      expect(parentPrompts()[0]).toContain("ended its turn but is still working");
+      expect(parentPrompts()[0]).toContain("It still has background work that will wake it.");
+      expect(parentPrompts()[1]).toContain(`Agent ${child.id} (Builder) finished.`);
       expect(parentPrompts()[1]).toContain(
-        `Agent ${child.id} (Builder) is still working: background work that will wake it.`,
+        "JAgentDesk stopped following it while it still had pending work.",
       );
-      expect(parentPrompts()[1]).toContain("This finish subscription has ended");
+      expect(parentPrompts()[1]).toContain("Waiting for the deploy");
+      expect(parseAgentMessage(parentPrompts()[1]!)).toMatchObject({
+        source: { kind: "agent-notification", event: "finished" },
+      });
       await vi.waitFor(async () => expect(await subscriptionStore.list()).toEqual([]));
     } finally {
       await removeAgentStateDir(agentManager, storage, workdir);
@@ -4757,7 +4925,7 @@ describe("send_agent_prompt MCP tool", () => {
       await vi.waitFor(() =>
         expect(childSession.prompts).toEqual([
           expect.stringMatching(
-            /^<jagentdesk-system version="1" kind="agent-message" source-agent-id="[^"]+" message-id="[^"]+"[^>]*>\nFollow up\n<\/jagentdesk-system>$/,
+            /^Follow up\n\n<jagentdesk-message kind="agent-message" message-id="[^"]+" source-agent-id="[^"]+"[^>]* length="9"\/>$/,
           ),
         ]),
       );
@@ -5205,6 +5373,216 @@ describe("rename_workspace MCP tool", () => {
       }),
     ).rejects.toThrow("Workspace wks_archived is archived");
     expect(upsertedWorkspaces).toEqual([]);
+    expect(emittedWorkspaceIds).toEqual([]);
+  });
+});
+
+describe("update_workspace MCP tool", () => {
+  const logger = createTestLogger();
+
+  function createWorkspaceRegistryStub(initial: PersistedWorkspaceRecord[]) {
+    const records = new Map(initial.map((record) => [record.workspaceId, record]));
+    const updatedRecords: PersistedWorkspaceRecord[] = [];
+    return {
+      records,
+      updatedRecords,
+      registry: {
+        get: async (workspaceId: string) => records.get(workspaceId) ?? null,
+        listActive: async () => Array.from(records.values()).filter((r) => !r.archivedAt),
+        upsert: async (record: PersistedWorkspaceRecord) => {
+          records.set(record.workspaceId, record);
+        },
+        update: async (
+          workspaceId: string,
+          updater: (record: PersistedWorkspaceRecord) => PersistedWorkspaceRecord,
+        ) => {
+          const existing = records.get(workspaceId);
+          if (!existing) return null;
+          const next = updater(existing);
+          records.set(workspaceId, next);
+          updatedRecords.push(next);
+          return next;
+        },
+      },
+    };
+  }
+
+  it("patches metadata on the caller workspace when workspaceId is omitted", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    const workspace = createPersistedWorkspaceRecord({
+      workspaceId: "wks_caller",
+      projectId: "proj_parent",
+      cwd: REPO_CWD,
+      kind: "local_checkout",
+      displayName: "main",
+      metadata: { existing: "keep", obsolete: true },
+      createdAt: "2026-07-03T09:00:00.000Z",
+      updatedAt: "2026-07-03T09:00:00.000Z",
+    });
+    const stub = createWorkspaceRegistryStub([workspace]);
+    const emittedWorkspaceIds: string[][] = [];
+    spies.agentManager.getAgent.mockReturnValue(
+      createManagedAgent({
+        id: "caller-agent",
+        cwd: REPO_CWD,
+        workspaceId: workspace.workspaceId,
+      }),
+    );
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      workspaceRegistry: stub.registry,
+      emitWorkspaceUpdatesForWorkspaceIds: async (workspaceIds) => {
+        emittedWorkspaceIds.push(Array.from(workspaceIds));
+      },
+      callerAgentId: "caller-agent",
+      logger,
+    });
+    const tool = registeredTool(server, "update_workspace");
+
+    const response = await invokeToolWithParsedInput(tool, {
+      metadata: {
+        issues: [
+          "https://github.com/jagentdesk/jagentdesk/issues/101",
+          "https://github.com/jagentdesk/jagentdesk/issues/102",
+        ],
+        body: "Investigation notes",
+        obsolete: null,
+      },
+    });
+
+    expect(response.structuredContent).toEqual({
+      workspaceId: "wks_caller",
+      projectId: "proj_parent",
+      cwd: REPO_CWD,
+      isolation: "local",
+      kind: "local_checkout",
+      title: null,
+      background: false,
+      parentWorkspaceId: null,
+      metadata: {
+        existing: "keep",
+        issues: [
+          "https://github.com/jagentdesk/jagentdesk/issues/101",
+          "https://github.com/jagentdesk/jagentdesk/issues/102",
+        ],
+        body: "Investigation notes",
+      },
+    });
+    expect(emittedWorkspaceIds).toEqual([["wks_caller"]]);
+  });
+
+  it("updates both title (including clearing with null) and metadata on an explicit workspace", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    const workspace = createPersistedWorkspaceRecord({
+      workspaceId: "wks_explicit",
+      projectId: "proj_other",
+      cwd: TARGET_CWD,
+      kind: "worktree",
+      displayName: "feat/x",
+      title: "Old title",
+      metadata: { summary: "old" },
+      createdAt: "2026-07-03T09:00:00.000Z",
+      updatedAt: "2026-07-03T09:00:00.000Z",
+    });
+    const stub = createWorkspaceRegistryStub([workspace]);
+    const emittedWorkspaceIds: string[][] = [];
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      workspaceRegistry: stub.registry,
+      emitWorkspaceUpdatesForWorkspaceIds: async (workspaceIds) => {
+        emittedWorkspaceIds.push(Array.from(workspaceIds));
+      },
+      logger,
+    });
+    const tool = registeredTool(server, "update_workspace");
+
+    const updated = await invokeToolWithParsedInput(tool, {
+      workspaceId: "wks_explicit",
+      title: "  New title  ",
+      metadata: { summary: "updated", custom: { nested: [1, 2] } },
+    });
+    expect(updated.structuredContent).toMatchObject({
+      workspaceId: "wks_explicit",
+      title: "New title",
+      metadata: { summary: "updated", custom: { nested: [1, 2] } },
+    });
+
+    const cleared = await invokeToolWithParsedInput(tool, {
+      workspaceId: "wks_explicit",
+      title: null,
+      metadata: { summary: null },
+    });
+    expect(cleared.structuredContent).toMatchObject({
+      workspaceId: "wks_explicit",
+      title: null,
+      metadata: { custom: { nested: [1, 2] } },
+    });
+    expect(emittedWorkspaceIds).toEqual([["wks_explicit"], ["wks_explicit"]]);
+  });
+
+  it("rejects missing workspaceId outside an agent session, empty updates, unknown IDs, archived workspaces, and non-JSON metadata", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    const archived = createPersistedWorkspaceRecord({
+      workspaceId: "wks_archived",
+      projectId: "proj_1",
+      cwd: REPO_CWD,
+      kind: "local_checkout",
+      displayName: "archived",
+      archivedAt: "2026-07-03T10:00:00.000Z",
+      createdAt: "2026-07-03T09:00:00.000Z",
+      updatedAt: "2026-07-03T09:00:00.000Z",
+    });
+    const active = createPersistedWorkspaceRecord({
+      workspaceId: "wks_active",
+      projectId: "proj_1",
+      cwd: REPO_CWD,
+      kind: "local_checkout",
+      displayName: "active",
+      createdAt: "2026-07-03T09:00:00.000Z",
+      updatedAt: "2026-07-03T09:00:00.000Z",
+    });
+    const stub = createWorkspaceRegistryStub([archived, active]);
+    const emittedWorkspaceIds: string[][] = [];
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      workspaceRegistry: stub.registry,
+      emitWorkspaceUpdatesForWorkspaceIds: async (workspaceIds) => {
+        emittedWorkspaceIds.push(Array.from(workspaceIds));
+      },
+      logger,
+    });
+    const tool = registeredTool(server, "update_workspace");
+
+    await expect(invokeToolWithParsedInput(tool, { metadata: { body: "orphan" } })).rejects.toThrow(
+      "workspaceId is required outside an agent-scoped session",
+    );
+
+    await expect(invokeToolWithParsedInput(tool, { workspaceId: "wks_active" })).rejects.toThrow(
+      "Specify at least one field to update: title or metadata",
+    );
+
+    await expect(
+      invokeToolWithParsedInput(tool, { workspaceId: "wks_missing", metadata: { body: "x" } }),
+    ).rejects.toThrow("Workspace wks_missing not found");
+
+    await expect(
+      invokeToolWithParsedInput(tool, { workspaceId: "wks_archived", metadata: { body: "x" } }),
+    ).rejects.toThrow("Workspace wks_archived is archived");
+
+    await expect(
+      invokeToolWithParsedInput(tool, {
+        workspaceId: "wks_active",
+        metadata: { bad: Number.NaN },
+      }),
+    ).rejects.toThrow(/metadata/i);
+
+    expect(stub.updatedRecords).toEqual([]);
     expect(emittedWorkspaceIds).toEqual([]);
   });
 });

@@ -16,7 +16,6 @@ import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import {
   buildProviderSelectorProviders,
-  buildSelectableProviderSelectorProviders,
   type ProviderSelectorProvider,
 } from "@/provider-selection/provider-selection";
 import { useSessionStore } from "@/stores/session-store";
@@ -25,6 +24,7 @@ import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { mergeProviderPreferences, useFormPreferences } from "@/hooks/use-form-preferences";
 import {
   AgentModeControl,
+  useAgentModeCycleShortcut,
   useLiveAgentModeControl,
   type AgentModeControlValue,
 } from "@/composer/agent-controls/mode-control";
@@ -64,6 +64,13 @@ import {
 import { ComposerControlLayoutProvider } from "@/composer/agent-controls/layout-context";
 import { ComposerToolbarGlyph } from "@/composer/agent-controls/glyph";
 import { CompactModelSheet } from "@/composer/agent-controls/model-sheet";
+import type { AgentSheetControls } from "@/composer/agent-controls/sheet-home";
+import {
+  applyLiveAgentModelPick,
+  buildLiveAgentModelSelectorProviders,
+  resolveLiveAgentModelPick,
+  resolveLiveAgentSwitchFrom,
+} from "@/composer/agent-controls/provider-switch";
 import { router } from "expo-router";
 import { readSelectOption, type ComposerOptionControls } from "@/agent-controls/option-controls";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
@@ -427,7 +434,7 @@ function densityFolds(density: ComposerControlDensity): boolean {
   return resolveComposerControlPresentation(density).foldControls;
 }
 
-function ControlledAgentControls({
+export function ControlledAgentControls({
   provider,
   modelOptions,
   selectedModelId,
@@ -463,6 +470,7 @@ function ControlledAgentControls({
   const { fontScale } = useWindowDimensions();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [openSelector, setOpenSelector] = useState<string | null>(null);
+  useAgentModeCycleShortcut(modeControl);
   // A compact composer always folds its controls into the model sheet; the width budget only
   // decides whether the model keeps its label.
   const minimumDensity: ComposerControlDensity = isCompact ? "compact" : "full";
@@ -826,7 +834,6 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
                 isRetryingProvider={isRetryingModelProvider}
                 serverId={modelSelectorServerId}
                 desktopPlacement="top-start"
-                desktopMinWidth={360}
                 toolbar={modelToolbar}
               />
             </View>
@@ -934,27 +941,13 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     canSwitchProvider,
   } = props;
 
-  const sheetControls = (
-    <View style={styles.combinedSheetControls} testID="agent-controls-combined-sheet-controls">
-      <ComposerControls
-        items={thinkingItems}
-        surface="sheet"
-        disabled={disabled}
-        openId={openSelector}
-        onOpenIdChange={handleSheetOpenChange}
-      />
-
-      {modeControl ? <AgentModeControl {...modeControl} surface="sheet" /> : null}
-
-      <ComposerControls
-        items={featureItems}
-        surface="sheet"
-        disabled={disabled}
-        openId={openSelector}
-        onOpenIdChange={handleSheetOpenChange}
-      />
-      <PluginComposerItems serverId={modelSelectorServerId} surface="sheet" />
-    </View>
+  const sheetControls = useMemo<AgentSheetControls>(
+    () => ({ thinkingItems, featureItems, modeControl: modeControl ?? null }),
+    [featureItems, modeControl, thinkingItems],
+  );
+  const pluginItems = useMemo(
+    () => <PluginComposerItems serverId={modelSelectorServerId} surface="sheet" />,
+    [modelSelectorServerId],
   );
 
   return canSelectModel ? (
@@ -980,9 +973,11 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
       glyphs={glyphs}
       showLabels={showLabels}
       canSwitchProvider={canSwitchProvider}
-    >
-      {sheetControls}
-    </CompactModelSheet>
+      controls={sheetControls}
+      pluginItems={pluginItems}
+      openControlId={openSelector}
+      onOpenControlIdChange={handleSheetOpenChange}
+    />
   ) : null;
 }
 
@@ -1043,20 +1038,18 @@ export const AgentControls = memo(function AgentControls({
   // provider moves this agent there and keeps its context (spec 40 §3).
   const canSwitchProvider = useHostFeature(serverId, "crossProviderContinuity");
   const agentModelSelectorProviders = useMemo(() => {
-    if (canSwitchProvider && snapshotEntries && snapshotEntries.length > 0) {
-      return buildSelectableProviderSelectorProviders(snapshotEntries, {
-        selectedProvider: agent?.provider ?? null,
-      });
-    }
-    if (snapshotSelectedEntry) {
-      return buildSelectableProviderSelectorProviders([snapshotSelectedEntry], {
-        selectedProvider: agent?.provider ?? null,
-      });
-    }
-    return buildProviderSelectorProviders({
-      providerDefinitions: agentProviderDefinitions,
-      modelsByProvider: agentProviderModels,
-    });
+    return (
+      buildLiveAgentModelSelectorProviders({
+        canSwitchProvider,
+        agentProvider: agent?.provider ?? null,
+        snapshotEntries,
+        agentSnapshotEntry: snapshotSelectedEntry,
+      }) ??
+      buildProviderSelectorProviders({
+        providerDefinitions: agentProviderDefinitions,
+        modelsByProvider: agentProviderModels,
+      })
+    );
   }, [
     agentProviderDefinitions,
     agentProviderModels,
@@ -1114,12 +1107,12 @@ export const AgentControls = memo(function AgentControls({
       if (!client || !agentProvider) {
         return;
       }
-      if (provider === agentProvider) {
+      if (resolveLiveAgentModelPick(agentProvider, provider) === "model") {
         await handleSelectModel(modelId);
         return;
       }
       try {
-        await client.switchAgentProvider(agentId, provider, modelId);
+        await applyLiveAgentModelPick({ client, agentId, agentProvider, provider, modelId });
         await updatePreferences((current) =>
           mergeProviderPreferences({
             preferences: current,
@@ -1134,13 +1127,12 @@ export const AgentControls = memo(function AgentControls({
     },
     [agentId, agentProvider, client, handleSelectModel, toast, updatePreferences],
   );
-  const providerSwitch = useMemo(
-    () =>
-      canSwitchProvider && agentProvider
-        ? { from: agentProvider, onSelect: handleSelectProviderAndModel }
-        : { from: null, onSelect: undefined },
-    [agentProvider, canSwitchProvider, handleSelectProviderAndModel],
-  );
+  const providerSwitch = useMemo(() => {
+    const from = resolveLiveAgentSwitchFrom(canSwitchProvider, agentProvider);
+    return from
+      ? { from, onSelect: handleSelectProviderAndModel }
+      : { from: null, onSelect: undefined };
+  }, [agentProvider, canSwitchProvider, handleSelectProviderAndModel]);
   const handleSelectCommandCenterModel = useCallback(
     (provider: AgentProvider, modelId: string) =>
       canSwitchProvider
@@ -1599,9 +1591,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
     lineHeight: theme.fontSize.base * 1.4,
-  },
-  combinedSheetControls: {
-    gap: theme.spacing[1],
   },
 }));
 

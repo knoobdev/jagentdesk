@@ -9811,3 +9811,247 @@ test("workspace PR status survives session cleanup and reconnect", async () => {
     await gitService.dispose();
   }
 });
+
+test("fetch_workspaces_request pre-filters without building unrelated descriptors and still matches live git branch names", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "jagentdesk-prefilter-"));
+  const targetDir = path.join(root, "target");
+  const unrelatedDir = path.join(root, "unrelated");
+  mkdirSync(targetDir, { recursive: true });
+  mkdirSync(unrelatedDir, { recursive: true });
+  writeFileSync(
+    path.join(targetDir, "jagentdesk.json"),
+    JSON.stringify({ scripts: { dev: { command: "echo ok" } } }),
+  );
+  // Make unrelated workspace's jagentdesk.json invalid JSON so any read would log a parse failure.
+  writeFileSync(path.join(unrelatedDir, "jagentdesk.json"), "{ invalid json");
+
+  const workspaceRuntimeStore = createWorkspaceRuntimeStore();
+  workspaceRuntimeStore.set(
+    createWorkspaceRuntimeSnapshot(targetDir, {
+      git: { currentBranch: "feature/live-branch-only" },
+    }),
+  );
+  const warnings: Array<Record<string, unknown>> = [];
+  const emitted: SessionOutboundMessage[] = [];
+  const project = createPersistedProjectRecord({
+    projectId: "prj_prefilter",
+    rootPath: root,
+    kind: "git",
+    displayName: "prefilter",
+    createdAt: "2026-03-01T12:00:00.000Z",
+    updatedAt: "2026-03-01T12:00:00.000Z",
+  });
+  const targetWorkspace = createPersistedWorkspaceRecord({
+    workspaceId: "wks_target_only",
+    projectId: project.projectId,
+    cwd: targetDir,
+    kind: "local_checkout",
+    displayName: "persisted-main",
+    createdAt: "2026-03-01T12:00:00.000Z",
+    updatedAt: "2026-03-01T12:00:00.000Z",
+  });
+  const unrelatedWorkspace = createPersistedWorkspaceRecord({
+    workspaceId: "wks_unrelated_other",
+    projectId: project.projectId,
+    cwd: unrelatedDir,
+    kind: "local_checkout",
+    displayName: "other",
+    createdAt: "2026-03-01T12:00:00.000Z",
+    updatedAt: "2026-03-01T12:00:00.000Z",
+  });
+
+  const session = asTestSession(
+    createSessionForWorkspaceTests({
+      workspaceRuntimeStore,
+      onMessage: (message) => emitted.push(message),
+    }),
+  );
+  const origWarn = session.sessionLogger.warn.bind(session.sessionLogger);
+  session.sessionLogger.warn = ((...args: unknown[]) => {
+    warnings.push({ args });
+    return (origWarn as (...a: unknown[]) => unknown)(...args);
+  }) as typeof session.sessionLogger.warn;
+  session.listAgentPayloads = async () => [];
+  session.projectRegistry.list = async () => [project];
+  session.projectRegistry.get = async (id: string) => (id === project.projectId ? project : null);
+  session.workspaceRegistry.list = async () => [targetWorkspace, unrelatedWorkspace];
+  session.workspaceRegistry.get = async (id: string) =>
+    [targetWorkspace, unrelatedWorkspace].find((w) => w.workspaceId === id) ?? null;
+
+  const builtWorkspaceIds: string[] = [];
+  const origBuildDescriptor = session.buildWorkspaceDescriptor.bind(session);
+  session.buildWorkspaceDescriptor = async (input: {
+    workspace: PersistedWorkspaceRecord;
+    projectRecord?: PersistedProjectRecord | null;
+    includeGitData: boolean;
+  }) => {
+    builtWorkspaceIds.push(input.workspace.workspaceId);
+    return origBuildDescriptor(input);
+  };
+
+  try {
+    // 1. Single-ID lookup must build ONLY wks_target_only and never touch unrelatedDir.
+    await session.handleMessage({
+      type: "fetch_workspaces_request",
+      requestId: "req-single-id",
+      filter: { query: targetWorkspace.workspaceId, includeBackground: true },
+    });
+    const byIdResponse = findByType(emitted, "fetch_workspaces_response");
+    expect(byIdResponse?.payload.entries.map((entry) => entry.id)).toEqual([
+      targetWorkspace.workspaceId,
+    ]);
+    expect(builtWorkspaceIds).toEqual([targetWorkspace.workspaceId]);
+    expect(warnings).toEqual([]);
+
+    // 2. Query matching the live git branch name (not persisted displayName) must still find it
+    // without building the unrelated workspace.
+    emitted.length = 0;
+    builtWorkspaceIds.length = 0;
+    await session.handleMessage({
+      type: "fetch_workspaces_request",
+      requestId: "req-live-branch",
+      filter: { query: "live-branch-only" },
+    });
+    const byBranchResponse = findByType(emitted, "fetch_workspaces_response");
+    expect(byBranchResponse?.payload.entries.map((entry) => [entry.id, entry.name])).toEqual([
+      [targetWorkspace.workspaceId, "feature/live-branch-only"],
+    ]);
+    expect(builtWorkspaceIds).toEqual([targetWorkspace.workspaceId]);
+    expect(warnings).toEqual([]);
+  } finally {
+    await session.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function coalescedDescriptor(index: number, name: string) {
+  return {
+    id: `ws-coal-${index}`,
+    projectId: "proj-coal",
+    projectDisplayName: "repo",
+    projectRootPath: REPO_CWD,
+    workspaceDirectory: REPO_CWD,
+    projectKind: "git" as const,
+    workspaceKind: "local_checkout" as const,
+    name,
+    status: "done" as const,
+    activityAt: null,
+    diffStat: null,
+  };
+}
+
+async function subscribeWithHeldDescriptorBuilds(input: {
+  emitted: SessionOutboundMessage[];
+  ids: string[];
+  version: () => string;
+}) {
+  const session = asTestSession(
+    createSessionForWorkspaceTests({ onMessage: (message) => input.emitted.push(message) }),
+  );
+  session.listFetchWorkspacesEntries = async () => ({
+    entries: [],
+    emptyProjects: [],
+    pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+  });
+  const builds: Array<string[]> = [];
+  let holdNextBuild = false;
+  let releaseHeldBuild: () => void = () => {};
+  let notifyBuildHeld: () => void = () => {};
+  const buildHeld = new Promise<void>((resolve) => {
+    notifyBuildHeld = resolve;
+  });
+  session.buildWorkspaceDescriptorMap = async (...args: unknown[]) => {
+    const options = args[0] as { workspaceIds?: Iterable<string> };
+    const ids = Array.from(options.workspaceIds ?? input.ids);
+    builds.push(ids);
+    if (holdNextBuild) {
+      holdNextBuild = false;
+      notifyBuildHeld();
+      await new Promise<void>((resolve) => {
+        releaseHeldBuild = resolve;
+      });
+    }
+    // Read the state when the build finishes, like a real descriptor build.
+    const name = input.version();
+    return new Map(
+      ids.map((id) => [id, coalescedDescriptor(Number(id.replace("ws-coal-", "")), name)]),
+    );
+  };
+  await session.handleMessage({
+    type: "fetch_workspaces_request",
+    requestId: "sub-coal",
+    subscribe: { subscriptionId: "sub-coal" },
+  });
+  return {
+    session,
+    builds,
+    holdNextBuild: () => {
+      holdNextBuild = true;
+    },
+    buildHeld,
+    release: () => releaseHeldBuild(),
+  };
+}
+
+test("overlapping rapid workspace updates coalesce instead of rebuilding descriptors for every trigger", async () => {
+  const emitted: SessionOutboundMessage[] = [];
+  const ids = Array.from({ length: 20 }, (_, index) => `ws-coal-${index}`);
+  let branch = "v0";
+  const harness = await subscribeWithHeldDescriptorBuilds({ emitted, ids, version: () => branch });
+  try {
+    emitted.length = 0;
+    harness.builds.length = 0;
+
+    // Hold the first in-flight build while five overlapping update bursts arrive.
+    harness.holdNextBuild();
+    branch = "v1";
+    const trigger1 = harness.session.emitWorkspaceUpdatesForExternalWorkspaceIds(ids);
+    await harness.buildHeld;
+    const followUps = ["v2", "v3", "v4", "v5"].map((next) => {
+      branch = next;
+      return harness.session.emitWorkspaceUpdatesForExternalWorkspaceIds(ids);
+    });
+
+    harness.release();
+    await Promise.all([trigger1, ...followUps]);
+
+    // One in-flight build plus one coalesced follow-up build, not five.
+    expect(harness.builds).toHaveLength(2);
+    expect(harness.builds[1]).toEqual(ids);
+    const updates = filterByType(emitted, "workspace_update");
+    const lastForFirst = updates.findLast(
+      (message) => message.payload.kind === "upsert" && message.payload.workspace.id === ids[0],
+    );
+    expect(lastForFirst?.payload).toMatchObject({
+      kind: "upsert",
+      workspace: { id: ids[0], name: "v5" },
+    });
+  } finally {
+    harness.release();
+    await harness.session.cleanup();
+  }
+});
+
+test("a coalesced flush builds the union of the queued workspaces once", async () => {
+  const emitted: SessionOutboundMessage[] = [];
+  const ids = ["ws-coal-0", "ws-coal-1", "ws-coal-2"];
+  let branch = "v0";
+  const harness = await subscribeWithHeldDescriptorBuilds({ emitted, ids, version: () => branch });
+  try {
+    harness.builds.length = 0;
+    harness.holdNextBuild();
+    const first = harness.session.emitWorkspaceUpdatesForExternalWorkspaceIds([ids[0]]);
+    await harness.buildHeld;
+    branch = "v1";
+    const second = harness.session.emitWorkspaceUpdatesForExternalWorkspaceIds([ids[1]]);
+    const third = harness.session.emitWorkspaceUpdatesForExternalWorkspaceIds([ids[2], ids[1]]);
+
+    harness.release();
+    await Promise.all([first, second, third]);
+
+    expect(harness.builds).toEqual([[ids[0]], [ids[1], ids[2]]]);
+  } finally {
+    harness.release();
+    await harness.session.cleanup();
+  }
+});

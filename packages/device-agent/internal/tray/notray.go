@@ -9,6 +9,7 @@ type Actions struct {
 	OpenActivity func()
 	Quit         func()
 	Codec        CodecMenu
+	IOS          IOSMenu
 }
 
 type Tray struct{}
@@ -24,5 +25,6 @@ func (t *Tray) SetControlled(bool, string) {}
 func (t *Tray) SetConnection(string)       {}
 func (t *Tray) SetPaused(bool)             {}
 func (t *Tray) RefreshCodec()              {}
+func (t *Tray) RefreshIOS()                {}
 
 const Available = false

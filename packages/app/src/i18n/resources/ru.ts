@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const ru: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.ru,
   progress: progressStrings.ru,
   detached: detachedStrings.ru,
@@ -288,6 +290,9 @@ export const ru: TranslationResources = {
       searchPlaceholder: "Режимы поиска...",
       selectWithValue: "Выберите режим агента ({{value}})",
     },
+    sheet: {
+      title: "Настройки агента",
+    },
     hints: {
       thinking: "Режим мышления",
       model: "Изменить модель",
@@ -315,7 +320,8 @@ export const ru: TranslationResources = {
       notFound: "Agent не найден",
       failedToLoad: "Не удалось загрузить агент",
       reconnecting: "Повторное подключение...",
-      timelineSyncFailed: "Не удалось обновить историю агента. Повторная попытка…",
+      timelineSyncFailed: "Не удалось обновить историю агента.",
+      timelineSyncRetrying: "Повторная попытка…",
       archivingTitle: "Архивный агент...",
       archivingSubtitle: "Пожалуйста, подождите, пока мы архивируем этого агента.",
     },
@@ -1918,6 +1924,11 @@ export const ru: TranslationResources = {
     providers: "Провайдеры",
     models: "Модели",
     model: "Модель",
+    searchModelsAndProfilesPlaceholder: "Поиск моделей и профилей...",
+    olderModels: "Старые модели ({{count}})",
+    allModels: "Все модели ({{count}})",
+    olderTag: "Старая",
+    allModelsTag: "Все модели",
   },
   providerCatalog: {
     title: "Добавить провайдера",
@@ -3262,6 +3273,15 @@ export const ru: TranslationResources = {
         noSearchMatches: "Ни одна модель не соответствует вашему запросу",
         noneDetected: "Модели не обнаружены",
         discovered: "Обнаруженный",
+        shownInfo:
+          "Отмеченные модели показываются первыми в списках выбора. Поиск по-прежнему находит остальные.",
+        shownCount: "Показаны ({{count}})",
+        allShown: "Показаны все модели",
+        resetShown: "Сбросить",
+        resetShownLabel: "Показывать все модели в списках выбора",
+        shownReset: "Показаны все модели",
+        failedToSaveShown: "Не удалось сохранить показываемые модели",
+        noCustom: "Нет пользовательских моделей",
         custom: "Пользовательские модели",
         updated: "Обновлен{{time}}",
       },

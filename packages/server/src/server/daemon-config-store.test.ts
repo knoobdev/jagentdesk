@@ -555,6 +555,41 @@ describe("DaemonConfigStore", () => {
     });
   });
 
+  test("patch persists shown models in order without repeats, and an empty list clears them", () => {
+    const jagentdeskHome = mkdtempSync(path.join(tmpdir(), "jagentdesk-daemon-config-store-"));
+    tempDirs.push(jagentdeskHome);
+
+    const store = new DaemonConfigStore(
+      jagentdeskHome,
+      {
+        mcp: { injectIntoAgents: false },
+        browserTools: { enabled: false },
+        providers: { pi: { enabled: true } },
+        metadataGeneration: { providers: [] },
+        autoArchiveAfterMerge: false,
+        enableTerminalAgentHooks: false,
+        appendSystemPrompt: "",
+      },
+      undefined,
+    );
+
+    const shown = store.patch({
+      providers: { pi: { shownModels: ["gpt-5", "sonnet", "gpt-5", "haiku"] } },
+    });
+    expect(shown.providers.pi?.shownModels).toEqual(["gpt-5", "sonnet", "haiku"]);
+    expect(loadPersistedConfig(jagentdeskHome).agents?.providers?.pi?.shownModels).toEqual([
+      "gpt-5",
+      "sonnet",
+      "haiku",
+    ]);
+
+    const cleared = store.patch({ providers: { pi: { shownModels: [] } } });
+    expect(cleared.providers.pi).toEqual({ enabled: true });
+    expect(loadPersistedConfig(jagentdeskHome).agents?.providers?.pi).not.toHaveProperty(
+      "shownModels",
+    );
+  });
+
   test("patch persists daemon append system prompt into config.json", () => {
     const jagentdeskHome = mkdtempSync(path.join(tmpdir(), "jagentdesk-daemon-config-store-"));
     tempDirs.push(jagentdeskHome);

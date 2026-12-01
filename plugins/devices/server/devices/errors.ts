@@ -13,7 +13,9 @@ export type DeviceErrorCode =
   // "Enable touch" dialog; an agent gets apple_account_required when no account is saved.
   | "wda_required"
   | "apple_account_required"
-  | "tool_missing";
+  | "tool_missing"
+  // ADR-0080: simulator.input.press_key with a key name this daemon does not know.
+  | "unsupported_key";
 
 export class DeviceError extends Error {
   constructor(

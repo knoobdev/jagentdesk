@@ -1,4 +1,12 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import {
+  callMockMcpTool,
+  listMockMcpTools,
+  mockLaunchInstructions,
+  mockMcpLaunch,
+  parseMockMcpScript,
+  type MockMcpStep,
+} from "../agent/providers/mock-mcp-script.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
@@ -24,6 +32,7 @@ import {
   type AgentPermissionResponse,
 } from "../agent/agent-sdk-types.js";
 import { isLikelyExternalToolName } from "@jagentdesk/protocol/tool-name-normalization";
+import { parseAgentMessage } from "../agent/agent-messages/envelope.js";
 import { type ProviderOptions } from "@jagentdesk/protocol/agent-types";
 
 const TEST_CAPABILITIES: AgentCapabilityFlags = {
@@ -86,6 +95,7 @@ interface FakeAgentSessionOptions {
   onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
   beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void>;
   historyEvents?: readonly AgentStreamEvent[];
+  backgroundShellsWake?: boolean;
 }
 
 export interface TestAgentClientOptions {
@@ -98,6 +108,11 @@ export interface TestAgentClientOptions {
   steerActiveTurn?: AgentSession["steerActiveTurn"];
   onInterrupt?: () => void;
   supportsMcpServers?: boolean;
+  /**
+   * Running background shells will wake the agent, like a Claude task notification, so the
+   * daemon counts them as pending work (ADR-0081 finish notices).
+   */
+  backgroundShellsWake?: boolean;
 }
 
 function createDeferred<T>(): Deferred<T> {
@@ -351,6 +366,11 @@ function buildLargeTimelineItem(input: {
   };
 }
 
+/** A prompt another agent sent carries a trailing marker; its text is the command. */
+function deliveredText(prompt: string): string {
+  return parseAgentMessage(prompt)?.text ?? prompt;
+}
+
 function killGroup(child: ChildProcess): void {
   if (child.pid === undefined) return;
   try {
@@ -402,6 +422,8 @@ class FakeAgentSession implements AgentSession {
 
   private backgroundOrdinal = 0;
 
+  private readonly backgroundShellsWake: boolean;
+
   constructor(options: FakeAgentSessionOptions) {
     this.capabilities = {
       ...TEST_CAPABILITIES,
@@ -417,6 +439,7 @@ class FakeAgentSession implements AgentSession {
     this.onStartTurn = options.onStartTurn;
     this.beforeTurnComplete = options.beforeTurnComplete;
     this.historyEvents = options.historyEvents;
+    this.backgroundShellsWake = options.backgroundShellsWake === true;
     this.historyPath = path.join(
       tmpdir(),
       "jagentdesk-fake-provider-history",
@@ -837,9 +860,15 @@ class FakeAgentSession implements AgentSession {
         return;
       }
 
-      const backgroundShell = /^Start background shell: ([\s\S]+)$/.exec(textPrompt);
+      // `mcp-script:` lines call JAgentDesk tools through the MCP server the daemon injected into
+      // this launch (the same `/mcp/agents` path a real provider's MCP client uses).
+      const mcpSteps = parseMockMcpScript(typeof prompt === "string" ? prompt : textPrompt);
+      if (mcpSteps.length) await this.emitMcpScript(mcpSteps);
+
+      const commandText = deliveredText(textPrompt);
+      const backgroundShell = /^Start background shell: ([\s\S]+)$/.exec(commandText);
       if (backgroundShell) this.startBackgroundShell(backgroundShell[1]);
-      const shellCall = /^Run shell: ([\s\S]+)$/.exec(textPrompt);
+      const shellCall = /^Run shell: ([\s\S]+)$/.exec(commandText);
       if (shellCall) await this.emitShellCall(shellCall[1]);
 
       const tool =
@@ -975,6 +1004,10 @@ class FakeAgentSession implements AgentSession {
     await this.closeSession?.();
   }
 
+  hasPendingWakeup(): boolean {
+    return this.backgroundShellsWake && this.backgroundShells.size > 0;
+  }
+
   async stopBackgroundWork(id: string): Promise<void> {
     const shell = this.backgroundShells.get(id);
     if (!shell) throw new Error("Background work is no longer running");
@@ -1022,6 +1055,54 @@ class FakeAgentSession implements AgentSession {
   }
 
   /** "Run shell: <command>" runs the command and reports it as a completed shell call. */
+  private async emitMcpScript(steps: MockMcpStep[]): Promise<void> {
+    const launch = mockMcpLaunch(this.config);
+    for (const step of steps) {
+      if (step.kind === "instructions") {
+        const text = mockLaunchInstructions(this.config);
+        const event: AgentStreamEvent = {
+          type: "timeline",
+          provider: this.providerName,
+          item: { type: "assistant_message", text: text || "(no instructions)" },
+        };
+        await this.appendHistoryEvent(event);
+        this.notifySubscribers(event);
+        continue;
+      }
+      const callId = randomUUID();
+      const name = step.kind === "list" ? "list_tools" : step.tool;
+      const input = step.kind === "call" ? step.args : {};
+      let output: string;
+      let failed = false;
+      try {
+        if (!launch) throw new Error("No JAgentDesk tools in this launch");
+        if (step.kind === "list") output = (await listMockMcpTools(launch)).join("\n");
+        else {
+          const result = await callMockMcpTool(launch, step.tool, step.args);
+          output = result.text;
+          failed = result.isError;
+        }
+      } catch (error) {
+        output = error instanceof Error ? error.message : String(error);
+        failed = true;
+      }
+      const completed: AgentStreamEvent = {
+        type: "timeline",
+        provider: this.providerName,
+        item: {
+          type: "tool_call",
+          name,
+          callId,
+          status: failed ? "failed" : "completed",
+          detail: { type: "unknown", input, output },
+          error: null,
+        },
+      };
+      await this.appendHistoryEvent(completed);
+      this.notifySubscribers(completed);
+    }
+  }
+
   private async emitShellCall(command: string): Promise<void> {
     const callId = randomUUID();
     const cwd = this.config.cwd;
@@ -1410,6 +1491,7 @@ class FakeAgentClient implements AgentClient {
       steerActiveTurn: this.options.steerActiveTurn,
       onInterrupt: this.options.onInterrupt,
       historyEvents: this.options.historyEvents,
+      backgroundShellsWake: this.options.backgroundShellsWake,
     });
   }
 
@@ -1440,6 +1522,7 @@ class FakeAgentClient implements AgentClient {
       steerActiveTurn: this.options.steerActiveTurn,
       onInterrupt: this.options.onInterrupt,
       historyEvents: this.options.historyEvents,
+      backgroundShellsWake: this.options.backgroundShellsWake,
     });
   }
 

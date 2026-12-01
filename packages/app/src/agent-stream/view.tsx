@@ -66,6 +66,7 @@ import type { PendingPermission } from "@/types/shared";
 import type {
   AgentCapabilityFlags,
   AgentPermissionAction,
+  AgentPermissionRequest,
   AgentPermissionResponse,
 } from "@jagentdesk/protocol/agent-types";
 import { type AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
@@ -85,6 +86,7 @@ import { type ToastApi } from "@/components/toast-host";
 import { useOptionalToast } from "@/contexts/toast-api-context";
 import { Alert } from "@/components/ui/alert";
 import { usePermissionResponse } from "./use-permission-response";
+import { matchBuiltinPermissionCard } from "@/plugins/builtin/permission-cards";
 import { permissionRequestDetail } from "./permission-detail";
 import { returnToTimelineTail } from "./timeline-tail-navigation";
 import { type DaemonClient } from "@jagentdesk/client/internal/daemon-client";
@@ -1745,6 +1747,16 @@ function PermissionActionButton({
   );
 }
 
+/** A feature card body replaces the plain-text description older apps read. */
+function permissionCardDescription(
+  hasFeatureCard: boolean,
+  botCard: { description: string } | null,
+  request: AgentPermissionRequest,
+): string {
+  if (hasFeatureCard) return "";
+  return botCard?.description ?? request.description ?? "";
+}
+
 export function PermissionRequestCard({
   permission,
   client,
@@ -1756,13 +1768,14 @@ export function PermissionRequestCard({
   const isMobile = useIsCompactFormFactor();
 
   const { request } = permission;
+  const featureCard = useMemo(() => matchBuiltinPermissionCard(request), [request]);
   const isPlanRequest = request.kind === "plan";
   const botCard = useMemo(() => botPermissionCardText(request, t), [request, t]);
   let title: string;
   if (isPlanRequest) title = t("agentStream.permission.plan");
   else
     title = botCard?.title ?? request.title ?? request.name ?? t("agentStream.permission.required");
-  const description = botCard?.description ?? request.description ?? "";
+  const description = permissionCardDescription(featureCard !== null, botCard, request);
   const resolvedToolCallDetail = useMemo(
     () =>
       permissionRequestDetail({ detail: botCard?.detail ?? request.detail, input: request.input }),
@@ -1934,12 +1947,94 @@ export function PermissionRequestCard({
         />
       ) : null}
 
-      {!isPlanRequest && resolvedToolCallDetail ? (
+      {featureCard ? <featureCard.Body match={featureCard.match} request={request} /> : null}
+
+      {!featureCard && !isPlanRequest && resolvedToolCallDetail ? (
         <ToolCallDetailsContent detail={resolvedToolCallDetail} maxHeight={200} />
       ) : null}
 
       {footer}
     </View>
+  );
+}
+
+/**
+ * The permission card's frame and buttons for feature cards that answer through their own RPCs
+ * rather than a permission request (spec 46.4 Connect, Settings → "Add MCP server"), so they keep
+ * the same padding, type and buttons as the cards next to them.
+ */
+export function ChatActionCard({
+  title,
+  description,
+  children,
+  actions,
+  testID,
+}: {
+  title: string;
+  description?: string | null;
+  children?: ReactNode;
+  actions?: ReactNode;
+  testID?: string;
+}) {
+  const isMobile = useIsCompactFormFactor();
+  const optionsContainerStyle = useMemo(
+    () => [
+      permissionStyles.optionsContainer,
+      !isMobile && permissionStyles.optionsContainerDesktop,
+    ],
+    [isMobile],
+  );
+  return (
+    <View style={permissionStyles.container} testID={testID}>
+      <Text style={permissionStyles.title}>{title}</Text>
+      {description ? <Text style={permissionStyles.description}>{description}</Text> : null}
+      {children}
+      {actions ? <View style={optionsContainerStyle}>{actions}</View> : null}
+    </View>
+  );
+}
+
+export function ChatCardButton({
+  label,
+  primary = false,
+  icon = null,
+  loading = false,
+  disabled = false,
+  onPress,
+  testID,
+}: {
+  label: string;
+  primary?: boolean;
+  icon?: "check" | "x" | null;
+  loading?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
+  const colorMapping = primary ? primaryColorMapping : mutedColorMapping;
+  const textStyle = primary
+    ? [permissionStyles.optionText, permissionStyles.optionTextPrimary]
+    : permissionStyles.optionText;
+  let Icon: typeof ThemedCheckIcon | null = null;
+  if (icon === "check") Icon = ThemedCheckIcon;
+  else if (icon === "x") Icon = ThemedXIcon;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      testID={testID}
+      style={pressableStyle}
+      onPress={onPress}
+      disabled={disabled || loading}
+    >
+      {loading ? (
+        <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
+      ) : (
+        <View style={permissionStyles.optionContent}>
+          {Icon ? <Icon size={14} uniProps={colorMapping} /> : null}
+          <Text style={textStyle}>{label}</Text>
+        </View>
+      )}
+    </Pressable>
   );
 }
 

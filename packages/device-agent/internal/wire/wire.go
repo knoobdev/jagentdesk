@@ -127,6 +127,8 @@ type Features struct {
 	PointerButtons bool           `json:"pointerButtons,omitempty"`
 	PixelScroll    bool           `json:"pixelScroll,omitempty"`
 	Displays       bool           `json:"displays,omitempty"`
+	// AllDisplays: `display: "all"` stitches every monitor into one picture (ADR-0082).
+	AllDisplays bool `json:"allDisplays,omitempty"`
 }
 
 // Display is one monitor in hello `displays`.
@@ -159,13 +161,16 @@ type Status struct {
 }
 
 type Child struct {
-	ChildID         string   `json:"childId"`
-	Name            string   `json:"name"`
-	Platform        string   `json:"platform"`
-	FormFactor      string   `json:"formFactor"`
-	OSVersion       string   `json:"osVersion"`
-	Model           string   `json:"model,omitempty"`
-	State           string   `json:"state"` // ready | passcode_needed | resign_due | unavailable
+	ChildID    string `json:"childId"`
+	Name       string `json:"name"`
+	Platform   string `json:"platform"`
+	FormFactor string `json:"formFactor"`
+	OSVersion  string `json:"osVersion"`
+	Model      string `json:"model,omitempty"`
+	State      string `json:"state"` // ready | passcode_needed | resign_due | unavailable
+	// StateDetail refines an unavailable child for daemons that know it
+	// (signing_needed); older daemons drop it and show State.
+	StateDetail     string   `json:"stateDetail,omitempty"`
 	ResignDueInDays *int     `json:"resignDueInDays,omitempty"`
 	Screen          *Screen  `json:"screen,omitempty"`
 	Capabilities    []string `json:"capabilities"`

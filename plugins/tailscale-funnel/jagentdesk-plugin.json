@@ -1,0 +1,12 @@
+{
+  "id": "tailscale-funnel",
+  "requirements": {
+    "jagentdesk": ">=0.12.7"
+  },
+  "kind": "builtin",
+  "name": "Tailscale Funnel",
+  "description": "Expose a local HTTP service at a public URL through Tailscale Funnel.",
+  "defaultEnabled": false,
+  "requires": [],
+  "builtinOrder": 39
+}

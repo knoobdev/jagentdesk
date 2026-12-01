@@ -292,3 +292,66 @@ export { draftAgentMessage } from "@/utils/draft-agent-message";
 export { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 // remote-devices: the device Shell tab themes its TerminalEmulator like workspace terminals.
 export { toXtermTheme } from "@/utils/to-xterm-theme";
+
+// Live device view (ADR-0076, ADR-0080): the H.264 viewer (WebCodecs on web, a WebView page on
+// phones), its keyframe gate and stats, the corner badge and direct typing. Shared by
+// remote-devices and devices (Sims).
+export {
+  avcCodecString,
+  base64ToBytes,
+  isKeyframeUnit,
+  nalType,
+  splitAnnexB,
+  NAL_IDR,
+  NAL_PPS,
+  NAL_SLICE,
+  NAL_SPS,
+} from "@/live-view/h264";
+export {
+  frameLatencyMs,
+  liveBadgeParts,
+  KEYFRAME_REQUEST_INTERVAL_MS,
+  MAX_DECODE_QUEUE,
+  VideoGate,
+  VideoStats,
+  type GateDecision,
+  type LiveBadge,
+  type LiveCodec,
+  type VideoPacket,
+  type VideoStatsSnapshot,
+} from "@/live-view/video";
+export {
+  VideoSurface,
+  videoDecodeSupport,
+  type VideoSurfaceHandle,
+  type VideoSurfaceProps,
+} from "@/live-view/video-surface";
+export {
+  KeyboardSink,
+  type KeyboardSinkHandle,
+  type KeyboardSinkProps,
+} from "@/live-view/keyboard-sink";
+export { keyEventToAction, liveKeyDown, textEditToActions } from "@/live-view/live-keys";
+export { LiveRateBadge } from "@/live-view/live-badge";
+export { LiveTyping, type LiveTypingProps } from "@/live-view/live-typing";
+
+// mcp-manager: the sign-in redirect inbox, the system-browser opener, the tracker rail and the
+// chat permission card frame it reuses.
+export { onMcpOAuthCallback, type McpOAuthCallback } from "@/mcp-oauth/callback";
+export { beginMcpSignIn, type McpSignInWindow } from "@/mcp-oauth/open-sign-in";
+export {
+  ComposerTrackPill,
+  ComposerTrackRow,
+  ComposerTrackActions,
+  ComposerTrackMark,
+} from "@/composer/tracks";
+export { getHostRuntimeStore } from "@/runtime/host-runtime";
+export { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
+export { buildSettingsHostSectionItemRoute } from "@/utils/host-routes";
+export type {
+  BuiltinHostSettingsPageProps,
+  BuiltinPermissionCard,
+  BuiltinTimelineRendererProps,
+} from "./host";
+export { ChatActionCard, ChatCardButton } from "@/agent-stream/view";
+export { SettingsCard, SettingsRow } from "@/components/settings";

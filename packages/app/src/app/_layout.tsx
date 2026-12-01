@@ -98,6 +98,7 @@ import { useSettingsRouteEntry } from "@/navigation/settings-presentation";
 import { ThemedStack } from "@/navigation/themed-stack";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { AgentNavigationListener } from "@/desktop/agent-navigation";
+import { McpOAuthDesktopListener } from "@/desktop/mcp-oauth-listener";
 import { listenToDesktopEvent } from "@/desktop/electron/events";
 import { updateDesktopWindowControls } from "@/desktop/electron/window";
 import { getDesktopHost } from "@/desktop/host";
@@ -109,6 +110,7 @@ import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
 import { useKeyboardShortcuts } from "@/keyboard/use-shortcuts";
+import { reportNativeUserActivity } from "@/hooks/native-user-activity";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { useCompactWebViewportZoomLock } from "@/hooks/use-compact-web-viewport-zoom-lock";
 import { useOpenProject } from "@/hooks/use-open-project";
@@ -1096,6 +1098,7 @@ function RootStack() {
       <Stack.Screen name="pair-scan" />
       <Stack.Screen name="pair-link" />
       <Stack.Screen name="pair-verify" />
+      <Stack.Screen name="mcp/oauth" />
       {/* A phone reaches the main screens once it has paired (which records a
           tailnet mode); the desktop and the browser never wait for onboarding. */}
       <Stack.Protected guard={storeReady && (!isNative || tailnetMode !== null)}>
@@ -1115,6 +1118,8 @@ function RootStack() {
       <Stack.Screen name="settings/hosts/[serverId]/[hostSection]" />
       <Stack.Screen name="settings/hosts/[serverId]/projects/index" />
       <Stack.Screen name="settings/hosts/[serverId]/projects/[projectId]" />
+      <Stack.Screen name="settings/hosts/[serverId]/mcp-servers/index" />
+      <Stack.Screen name="settings/hosts/[serverId]/mcp-servers/[mcpId]" />
     </ThemedStack>
   );
 }
@@ -1136,6 +1141,7 @@ function AppShell() {
         <OpenProjectListener />
         <ReverseMigrationListener />
         <AgentNavigationListener />
+        <McpOAuthDesktopListener />
         <AppWithSidebar>
           <WorkspaceRouteNavigationBridge />
           <RootStack />
@@ -1219,7 +1225,11 @@ function RootProviders({ children }: { children: ReactNode }) {
 
 function RootAppTree() {
   return (
-    <GestureHandlerRootView style={flexStyle}>
+    <GestureHandlerRootView
+      style={flexStyle}
+      onTouchStart={reportNativeUserActivity}
+      onTouchEnd={reportNativeUserActivity}
+    >
       <View style={layoutStyles.surfaceFill}>
         <RootProviders>
           <RuntimeProviders>

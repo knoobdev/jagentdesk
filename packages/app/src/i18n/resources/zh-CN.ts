@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const zhCN: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.zhCN,
   progress: progressStrings.zhCN,
   detached: detachedStrings.zhCN,
@@ -269,6 +271,9 @@ export const zhCN: TranslationResources = {
       searchPlaceholder: "搜索 modes...",
       selectWithValue: "选择 Agent mode（{{value}}）",
     },
+    sheet: {
+      title: "智能体设置",
+    },
     hints: {
       thinking: "Thinking mode",
       model: "切换 Model",
@@ -296,7 +301,8 @@ export const zhCN: TranslationResources = {
       notFound: "未找到 Agent",
       failedToLoad: "加载 Agent 失败",
       reconnecting: "正在重连...",
-      timelineSyncFailed: "无法刷新代理历史记录。正在重试…",
+      timelineSyncFailed: "无法刷新代理历史记录。",
+      timelineSyncRetrying: "正在重试…",
       archivingTitle: "正在归档 Agent...",
       archivingSubtitle: "请稍候，我们正在归档这个 Agent。",
     },
@@ -1814,6 +1820,11 @@ export const zhCN: TranslationResources = {
     providers: "提供方",
     models: "模型",
     model: "模型",
+    searchModelsAndProfilesPlaceholder: "搜索模型和配置文件...",
+    olderModels: "旧模型 ({{count}})",
+    allModels: "所有模型 ({{count}})",
+    olderTag: "旧版",
+    allModelsTag: "所有模型",
   },
   providerCatalog: {
     title: "添加 provider",
@@ -3125,6 +3136,14 @@ export const zhCN: TranslationResources = {
         noSearchMatches: "没有匹配搜索的 Model",
         noneDetected: "未检测到 Model",
         discovered: "已发现",
+        shownInfo: "勾选的 Model 会优先显示在选择器中。其余 Model 仍可搜索。",
+        shownCount: "已显示 ({{count}})",
+        allShown: "显示全部 Model",
+        resetShown: "重置",
+        resetShownLabel: "在选择器中显示全部 Model",
+        shownReset: "正在显示全部 Model",
+        failedToSaveShown: "无法保存显示的 Model",
+        noCustom: "没有自定义模型",
         custom: "自定义 Models",
         updated: "已更新 {{time}}",
       },

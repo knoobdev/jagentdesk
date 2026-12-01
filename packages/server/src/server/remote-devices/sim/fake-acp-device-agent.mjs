@@ -28,6 +28,18 @@ export function parseDeviceContext(text) {
   return match ? { name: match[1], key: match[2], os: match[3].trim() } : null;
 }
 
+/**
+ * "click display 2 at 100,100" / "click all displays at 2020,100" (ADR-0082): the display and the
+ * point in pixels of that display's screenshot, or null.
+ */
+export function clickOnDisplay(text) {
+  const match = /\bclick\s+(?:display\s+(\d+)|(all)\s+displays?)\s+at\s+(\d+)\s*,\s*(\d+)/iu.exec(
+    text,
+  );
+  if (!match) return null;
+  return { display: match[1] ?? "all", x: Number(match[3]), y: Number(match[4]) };
+}
+
 /** The app named in "open Chrome" / "mở Chrome", if any. */
 export function appToOpen(text) {
   const match = /(?:\bopen|\bmở)\s+([\p{L}\p{N}][\p{L}\p{N} .-]{0,40})/iu.exec(text);
@@ -140,10 +152,29 @@ export const connection = new AgentSideConnection((agent) => {
         await say(sessionId, "The device tools are not available to me.");
         return { stopReason: "end_turn" };
       }
+      const asked = text.replace(/\[Device:[^\n]*\]\s*/gu, "");
+      const click = clickOnDisplay(asked);
+      if (click) {
+        // device_screenshot first: click coordinates are pixels of that display's screenshot.
+        const shot = await callTool(sessionId, session.mcp, "device_screenshot", {
+          device: device.key,
+          display: click.display,
+        });
+        const clicked = shot.isError
+          ? shot
+          : await callTool(sessionId, session.mcp, "device_click", {
+              device: device.key,
+              display: click.display,
+              x: click.x,
+              y: click.y,
+            });
+        await say(sessionId, clicked.isError ? clicked.text : `Done: ${clicked.text}`);
+        return { stopReason: "end_turn" };
+      }
       const before = await callTool(sessionId, session.mcp, "device_screenshot", {
         device: device.key,
       });
-      const app = appToOpen(text.replace(/\[Device:[^\n]*\]\s*/gu, ""));
+      const app = appToOpen(asked);
       if (app && !before.isError) {
         const opened = await callTool(sessionId, session.mcp, "device_open", {
           device: device.key,

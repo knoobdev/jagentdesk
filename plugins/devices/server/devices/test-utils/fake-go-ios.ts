@@ -77,7 +77,9 @@ if (args[0] === "version") {
 } else if (args[0] === "lockdown") {
   console.log("true");
 } else if (args[0] === "apps") {
-  console.log("");
+  // With a wda-bundle file the WebDriverAgent runner is installed (see installFakeWda).
+  const wda = path.join(dir, "wda-bundle");
+  console.log(fs.existsSync(wda) ? fs.readFileSync(wda, "utf8").trim() + " WebDriverAgentRunner-Runner 1.0" : "");
 } else if (args[0] === "image" && has("auto")) {
   fs.writeFileSync(mounted, "1");
   console.error(JSON.stringify({ level: "INFO", msg: "success mounting image", udid: UDID }));
@@ -89,13 +91,24 @@ if (args[0] === "version") {
   fs.writeFileSync(flag("output"), png(390, 844));
   console.error(JSON.stringify({ level: "INFO", msg: "File saved successfully" }));
 } else if (args[0] === "runwda") {
-  console.error("Test runner exited before it was ready");
-  process.exit(1);
+  if (!fs.existsSync(path.join(dir, "wda-bundle"))) {
+    console.error("Test runner exited before it was ready");
+    process.exit(1);
+  }
+  // The runner keeps running while WDA serves (the fake WDA answers through the fake usbmuxd).
+  setInterval(() => {}, 1 << 30);
+  process.on("SIGTERM", () => process.exit(0));
 } else {
   console.error("unsupported in the test go-ios: " + args.join(" "));
   process.exit(1);
 }
 `;
+
+// The WebDriverAgent runner `bundleId` counts as installed: `apps --list` lists it and `runwda`
+// keeps running (pair it with fake-wda.ts behind JAGENTDESK_USBMUXD_SOCKET).
+export function installFakeWda(fake: FakeGoIos, bundleId: string): void {
+  writeFileSync(path.join(path.dirname(fake.callsLog), "wda-bundle"), bundleId);
+}
 
 // Synchronous so an e2e spec can set JAGENTDESK_GO_IOS_BIN before its worker daemon starts.
 export function writeFakeGoIos(dir: string): FakeGoIos {

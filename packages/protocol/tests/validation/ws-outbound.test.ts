@@ -194,6 +194,7 @@ const SourceSchema = z.object({
     expect(validateWSOutboundMessage(envelope)).toEqual({
       success: true,
       data: envelope,
+      skipped: [],
     });
   });
 
@@ -249,8 +250,16 @@ const SourceSchema = z.object({
       },
     };
 
-    expect(validateWSOutboundMessage(completed)).toEqual({ success: true, data: completed });
-    expect(validateWSOutboundMessage(timeline)).toEqual({ success: true, data: timeline });
+    expect(validateWSOutboundMessage(completed)).toEqual({
+      success: true,
+      data: completed,
+      skipped: [],
+    });
+    expect(validateWSOutboundMessage(timeline)).toEqual({
+      success: true,
+      data: timeline,
+      skipped: [],
+    });
   });
 
   it("emits runtime imports with .js extensions", async () => {
@@ -388,7 +397,7 @@ const SourceSchema = z.object({
     const expected = WSOutboundMessageSchema.safeParse(envelope);
 
     expect(expected.success).toBe(true);
-    expect(result).toEqual(expected);
+    expect(result).toEqual({ ...expected, skipped: [] });
     expect(result.success && result.data).toMatchObject({
       message: { payload: { agent: { capabilities: { supportsRewindConversation: false } } } },
     });
@@ -404,6 +413,7 @@ it("preserves the signed-device challenge envelope", () => {
   expect(validateWSOutboundMessage({ type: "challenge", nonce: "pairing-nonce" })).toEqual({
     success: true,
     data: { type: "challenge", nonce: "pairing-nonce" },
+    skipped: [],
   });
   expect(validateWSOutboundMessage({ type: "challenge", nonce: "" }).success).toBe(false);
 });
@@ -450,5 +460,5 @@ it("keeps nested JSON in plugin timeline entries through generated validation", 
       },
     },
   };
-  expect(validateWSOutboundMessage(message)).toEqual({ success: true, data: message });
+  expect(validateWSOutboundMessage(message)).toEqual({ success: true, data: message, skipped: [] });
 });

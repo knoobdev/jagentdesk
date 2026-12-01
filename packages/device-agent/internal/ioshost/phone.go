@@ -128,7 +128,7 @@ func (p *phone) Handle(ctx context.Context, typ string, raw json.RawMessage, sin
 		args := map[string]any{}
 		switch a.Kind {
 		case "tap", "click":
-			count := max(1, a.Count)
+			count := min(10, max(1, a.Count)) // iphone_tap: count 1–10
 			tool, args = "iphone_tap", map[string]any{"x": a.X, "y": a.Y, "count": count}
 		case "long_press":
 			tool, args = "iphone_long_press", map[string]any{"x": a.X, "y": a.Y, "seconds": float64(max(100, a.DurationMs)) / 1000}

@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { AgentTimelineItem } from "../agent-sdk-types.js";
+import { projectAgentMessages } from "../agent-messages/envelope.js";
 
 export const MAX_USER_MESSAGE_CHARS = 4000;
 export const MAX_TURN_ANSWER_CHARS = 2000;
@@ -58,6 +59,11 @@ export interface LedgerTurn {
   seq: number;
   endSeq: number;
   userText: string;
+  /**
+   * Who sent a prompt that is not the user's own: another agent, a child's turn end, an outside
+   * service or a schedule. Such prompts open a turn but are never one of the user's requests.
+   */
+  from?: string;
   /** Last assistant message of the turn. */
   answer: string | null;
 }
@@ -112,6 +118,53 @@ function isDeleteDiff(diff: string | undefined): boolean {
 
 type ToolCallItem = Extract<AgentTimelineItem, { type: "tool_call" }>;
 
+interface DeliveredMessage {
+  from: string;
+  text: string;
+}
+
+const NOTIFICATION_LABELS = {
+  finished: "finished",
+  errored: "errored",
+  "permission-required": "needs permission",
+  closed: "closed",
+} as const;
+
+/**
+ * A prompt the daemon delivered, as the row projected from it (the same row for a v1 envelope and
+ * a trailing marker): the sender and the text. Null for an ordinary tool call.
+ */
+function deliveredMessage(item: ToolCallItem): DeliveredMessage | null {
+  const message = item.agentMessage;
+  if (message) {
+    const sender = message.sender.title
+      ? `${message.sender.title} (agent ${message.sender.id})`
+      : `agent ${message.sender.id}`;
+    return {
+      from:
+        message.event === "message"
+          ? `Message from ${sender}`
+          : `Agent ${NOTIFICATION_LABELS[message.event]} · ${sender}`,
+      text: message.text.trim(),
+    };
+  }
+  if (item.detail.type !== "plain_text" || item.status !== "completed") return null;
+  const text = (item.detail.text ?? "").trim();
+  switch (item.name) {
+    case "external_message":
+      return {
+        from: `External message${item.detail.label ? ` from ${item.detail.label}` : ""}`,
+        text,
+      };
+    case "change_request_update":
+      return { from: "Pull request update", text };
+    case "heartbeat":
+      return { from: "Schedule", text };
+    default:
+      return null;
+  }
+}
+
 class LedgerFactCollector {
   readonly userMessages: LedgerUserMessage[] = [];
   readonly files = new Map<string, LedgerFile>();
@@ -126,6 +179,15 @@ class LedgerFactCollector {
 
   add(seq: number, item: AgentTimelineItem, at?: string): void {
     this.at = at;
+    // Rows stored before projection keep a raw trailing marker or v1 envelope (ADR-0081 §4).
+    if (item.type === "user_message") {
+      for (const projected of projectAgentMessages(item)) this.addItem(seq, projected);
+      return;
+    }
+    this.addItem(seq, item);
+  }
+
+  private addItem(seq: number, item: AgentTimelineItem): void {
     switch (item.type) {
       case "user_message":
         this.addUserMessage(seq, item.text.trim());
@@ -161,7 +223,23 @@ class LedgerFactCollector {
     this.currentTurn.endSeq = seq;
   }
 
+  private addDeliveredMessage(seq: number, delivered: DeliveredMessage): void {
+    this.currentTurn = {
+      seq,
+      endSeq: seq,
+      userText: delivered.text,
+      from: delivered.from,
+      answer: null,
+    };
+    this.turns.push(this.currentTurn);
+  }
+
   private addToolCall(seq: number, item: ToolCallItem): void {
+    const delivered = deliveredMessage(item);
+    if (delivered) {
+      this.addDeliveredMessage(seq, delivered);
+      return;
+    }
     if (this.currentTurn) this.currentTurn.endSeq = seq;
     const detail = item.detail;
     switch (detail.type) {

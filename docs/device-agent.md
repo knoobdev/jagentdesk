@@ -43,6 +43,15 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
   separate bus and the UI tree comes back empty.
 - **Wayland asks the owner once.** The RemoteDesktop portal's `restore_token` is kept in the state directory; deleting
   it brings the prompt back. Frames need `gst-launch-1.0` with the PipeWire plugin, else the Screenshot portal is used.
+  The portal is asked for one monitor (`multiple: false`): the owner picks it in the portal dialog and the device
+  reports one display, so a Wayland machine has no display picker.
+- **"All displays" is stitched in `control`, not in the backends** (`AllDisplays` in `internal/control/control.go`).
+  Every backend already reports monitors in one desktop pixel space (X11 RandR, `EnumDisplayMonitors` with negative
+  coordinates left of the primary, the macOS `Layout` that scales point origins by the largest factor so mixed
+  Retina setups leave gaps instead of overlapping). The union of those rects is the `"all"` display: each frame grabs
+  every monitor through its fast path (DXGI or StretchBlt per output, MIT-SHM, ScreenCaptureKit) scaled to its slot
+  size and copied in, gaps black; input adds the union origin and refuses points in a gap. The monitor list behind it is
+  refreshed when the stream re-resolves its display, about once a second.
 - **macOS grants belong to the signed bundle.** Screen Recording and Accessibility attach to the `.app`'s signature,
   so the updater replaces the whole bundle; replacing only the executable silently revokes both. An ad-hoc signed
   build loses its grants on every update.
@@ -65,6 +74,27 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
   elevated windows or UAC prompts (UIPI).
 - **Updates install only when the build carries `update.PublicKey`** and the release's checksums file has a matching
   `.sig`. Unsigned builds log that an update exists and do nothing else.
+
+## Shell tab
+
+The Shell tab is `device.shell.start` with `pty`. The daemon sends `$SHELL -l || /bin/sh` or, for Windows,
+`powershell.exe -NoLogo`; a Windows agent treats that (or an empty command) as "open a shell" and picks one itself
+(`internal/shell/winterm.go`).
+
+| OS            | Terminal                    | Shell                                                                                                                       |
+| ------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| macOS, Linux  | creack/pty                  | `$SHELL -l`, else `/bin/sh`                                                                                                 |
+| Windows 1809+ | ConPTY (`shell_windows.go`) | `pwsh`, else Windows PowerShell, else `cmd.exe`, in the user's home, console in UTF-8; other commands run as `cmd /d /s /c` |
+| Windows older | none                        | `pty` fails with "interactive terminals need Windows 10 version 1809 or later"; commands without `pty` still run            |
+
+- **Windows: the shell must switch the console to UTF-8.** A ConPTY starts in the OEM code page (437, 1258…), where
+  Vietnamese and box drawing from native commands come out wrong. PowerShell starts with `-NoExit -Command` setting
+  `[Console]` encodings and `$OutputEncoding`; cmd.exe runs `chcp 65001` first.
+- **Windows: ConPTY output never reaches EOF on its own.** The agent closes the pseudo console when the shell exits,
+  after 200 ms without output (conhost renders on a timer, so closing at once loses the last lines). Closing can block
+  until the output is read, so it never runs under the shell manager's lock.
+- **Windows: SIGINT in a terminal is Ctrl+C,** written to the console; the shell survives. SIGTERM and SIGKILL end the
+  process tree (`taskkill /T`) and close the console, which ends what is still attached to it.
 
 ## H.264 live view
 
@@ -125,6 +155,44 @@ from the OS only; `internal/video` tries them in this order and the stream falls
   ack and feedback; a stream that died holding it stopped all input until the 45 s heartbeat (the v0.12.7 input
   stall: a picture-size rung past the ladder in `Rate.Edge`). Stream goroutines recover and end only their stream.
 
+## iOS host
+
+On macOS and Linux the agent hosts iPhones and iPads plugged in by cable (spec 45.4; owner steps in
+[remote-devices.md](remote-devices.md#iphone-and-ipad)). `internal/ioshost` runs iphone-control 0.3.3 (MIT, pinned and
+signature-checked by `install.go`) as two child processes, `daemon` and `mcp --local`, both with the agent's own
+`--data-dir <home>/ios/data --socket <home>/ios/run/ctl.sock`. Its log is `<home>/ios/daemon.log`.
+
+- **Never pass `--instance`.** In iphone-control it names an instance registered with `instance add`, which installs
+  its own launchd/systemd service; an unregistered name fails every start (`没有名叫 jagentdesk 的实例`, v0.12.7 on a
+  real Mac). The sidecar also runs without `IPHONE_CONTROL_INSTANCE`, `IPHONE_CONTROL_URL`, `IPHONE_CONTROL_CA`,
+  `ICTL_DATA_DIR` and `ICTL_SOCKET`, which would point it elsewhere.
+- **State comes from the control socket, commands from MCP.** `iphone_list_devices` and `iphone_status` answer Chinese
+  text with no `structuredContent`. The host sends `{"op":"daemon"}` as one JSON line to the socket and reads
+  `state.state` (iphone-control's DeviceState), `device`, `devices[]` and `persisted.profile_expires`. On every connect
+  it checks `tools/list` against the tools and argument names it sends (`usedTools` in `contract.go`) and stops with
+  the mismatch in its status instead of failing each command later.
+- **Only the controlled phone has a state.** iphone-control drives one device at a time. Other connected devices are
+  listed `ready` and selected by the first command for them (`iphone_select_device`; WDA then takes 10–60 s).
+- **Off means stopped.** Turning host mode off sends SIGTERM and waits for the daemon to exit, so it lets go of the
+  device lease and the socket before the next start.
+- **The Apple ID stays in the terminal.** "Sign in with Apple ID…" writes `<home>/ios/sign-in-with-apple-id.command`
+  and opens it with `open -a Terminal` (macOS) or the first of x-terminal-emulator, gnome-terminal, konsole,
+  xfce4-terminal, xterm (Linux; with none, a dialog shows the command). The script runs iphone-control `login`, then
+  `sign`, with the agent's data dir and socket. The agent never reads or stores the Apple ID, password or code.
+
+| iphone-control DeviceState                                                               | child `state`, `stateDetail`                      |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `ready`, `needs_selection`                                                               | `ready`; `resign_due` within 2 days of the expiry |
+| `needs_signing` on iOS ≤ 26                                                              | `unavailable`, `signing_needed`                   |
+| `needs_signing` on iOS 27+ (CoreDevice HID route)                                        | `ready`                                           |
+| `needs_unlock`                                                                           | `passcode_needed`                                 |
+| `absent`, `needs_trust`, `developer_mode_off`, `wda_starting`, `preparing`, anything new | `unavailable`                                     |
+
+`profile_expires` has not been seen on a signed phone yet; seconds, milliseconds and RFC 3339 are all accepted.
+`settings.iosHost` takes effect while the agent runs (`ioshost.Manager`): the tray's "Add iPhone / iPad", "iPhone /
+iPad host: on" → "Turn off", `settings --ios-host on|off` and the owner API all change it; the settings page shows it
+read-only.
+
 ## Testing
 
 Never point the agent at the real screen of the machine you work on. Unit and in-process end-to-end tests run
@@ -159,6 +227,15 @@ the same process, `disable` turns the running stream into JPEG, and a file with 
 encoder and writes the stream for ffmpeg; `remote-devices.video.go-agent.e2e.test.ts` measures fps, latency,
 bitrate and input round trip through `wrangler dev`. `go test -run VideoToolbox ./internal/video` on a Mac encodes
 synthetic frames (no screen access).
+
+iOS host: `go test ./internal/ioshost` runs the host against `testdata/fake-iphone-control`, which answers with the
+shapes recorded from the real iphone-control 0.3.3 and an unsigned iPhone 13 (`contract/*.json`; UDID and names
+redacted) and fails on what the real one refuses. Against a real binary, with or without a phone attached (it only
+starts the daemon and MCP and reads state):
+
+```bash
+JAGENTDESK_REAL_IPHONE_CONTROL=/abs/path/iphone-control go test -run TestRealIPhoneControl -v ./internal/ioshost/
+```
 
 `JAGENTDESK_INTEROP=1 go test ./internal/relay -run Interop` drives the TypeScript daemon side of the relay handshake
 from `packages/relay/dist`; build that package first.

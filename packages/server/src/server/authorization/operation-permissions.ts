@@ -8,6 +8,12 @@ type InboundOperation = SessionInboundMessage["type"];
 type OutboundOperation = SessionOutboundMessage["type"];
 
 const INBOUND_PERMISSION = {
+  // Plugin tunnels (ADR-0079 §4): listing needs daemon.read; opening or closing a public
+  // exposure manages the daemon.
+  "tunnel.providers.list.request": "daemon.read",
+  "tunnel.exposures.list.request": "daemon.read",
+  "tunnel.exposure.open.request": "daemon.manage",
+  "tunnel.exposure.close.request": "daemon.manage",
   "bots.slack.manifest.request": "daemon.manage",
   "bots.slack.connect.request": "daemon.manage",
   "bots.slack.status.request": "daemon.manage",
@@ -131,6 +137,26 @@ const INBOUND_PERMISSION = {
   "argocd.app.confirm_pruning.request": "daemon.manage",
   "argocd.app.resource_action.request": "daemon.manage",
   "argocd.cluster_links.set.request": "daemon.manage",
+  // MCP Manager (spec 46 / ADR-0078): reads need daemon.read; installs, sign-in and removal
+  // daemon.manage; an agent's "using" list is the agent's workspace state.
+  "mcp_manager.servers.list.request": "daemon.read",
+  "mcp_manager.servers.get.request": "daemon.read",
+  "mcp_manager.servers.logs.request": "daemon.read",
+  "mcp_manager.servers.update.request": "daemon.manage",
+  "mcp_manager.servers.restart.request": "daemon.manage",
+  "mcp_manager.servers.remove.request": "daemon.manage",
+  "mcp_manager.servers.disconnect.request": "daemon.manage",
+  "mcp_manager.registry.search.request": "daemon.read",
+  "mcp_manager.install.resolve.request": "daemon.manage",
+  "mcp_manager.install.confirm.request": "daemon.manage",
+  "mcp_manager.install.cancel.request": "daemon.manage",
+  "mcp_manager.connect.start.request": "daemon.manage",
+  "mcp_manager.connect.complete.request": "daemon.manage",
+  "mcp_manager.connect.cancel.request": "daemon.manage",
+  "mcp_manager.connect.api_key.request": "daemon.manage",
+  "mcp_manager.agent.list.request": "workspace.read",
+  "mcp_manager.agent.use.request": "workspace.write",
+  "mcp_manager.agent.stop_using.request": "workspace.write",
   // Sentry (spec 44 / ADR-0070): reads need daemon.read; connection changes and triage daemon.manage.
   "sentry.connections.list.request": "daemon.read",
   "sentry.connections.save.request": "daemon.manage",
@@ -699,6 +725,8 @@ const INBOUND_PERMISSION = {
   "simulator/physical/prepare": "daemon.manage",
   "simulator/screen/subscribe": "daemon.read",
   "simulator/screen/unsubscribe": "daemon.read",
+  "simulator.screen.request_keyframe.request": "daemon.read",
+  "simulator.input.press_key.request": "daemon.manage",
   "database/objects": "daemon.read",
   "database/open-database": "daemon.read",
   "database/query": "daemon.read",
@@ -910,6 +938,11 @@ const INBOUND_PERMISSION = {
 } as const satisfies Record<InboundOperation, PermissionRequirement>;
 
 const OUTBOUND_PERMISSION = {
+  "tunnel.providers.list.response": "daemon.read",
+  "tunnel.exposures.list.response": "daemon.read",
+  "tunnel.exposure.changed": "daemon.read",
+  "tunnel.exposure.open.response": "daemon.manage",
+  "tunnel.exposure.close.response": "daemon.manage",
   "bots.slack.manifest.response": "daemon.manage",
   "bots.slack.connect.response": "daemon.manage",
   "bots.slack.status.response": "daemon.manage",
@@ -1047,6 +1080,28 @@ const OUTBOUND_PERMISSION = {
   "argocd.instances.changed": "daemon.read",
   "argocd.sso.delegate_requested": "daemon.manage",
   // Sentry (spec 44 / ADR-0070).
+  // MCP Manager (spec 46 / ADR-0078).
+  "mcp_manager.servers.list.response": "daemon.read",
+  "mcp_manager.servers.get.response": "daemon.read",
+  "mcp_manager.servers.logs.response": "daemon.read",
+  "mcp_manager.servers.update.response": "daemon.manage",
+  "mcp_manager.servers.restart.response": "daemon.manage",
+  "mcp_manager.servers.remove.response": "daemon.manage",
+  "mcp_manager.servers.disconnect.response": "daemon.manage",
+  "mcp_manager.registry.search.response": "daemon.read",
+  "mcp_manager.install.resolve.response": "daemon.manage",
+  "mcp_manager.install.confirm.response": "daemon.manage",
+  "mcp_manager.install.cancel.response": "daemon.manage",
+  "mcp_manager.connect.start.response": "daemon.manage",
+  "mcp_manager.connect.complete.response": "daemon.manage",
+  "mcp_manager.connect.cancel.response": "daemon.manage",
+  "mcp_manager.connect.api_key.response": "daemon.manage",
+  "mcp_manager.agent.list.response": "workspace.read",
+  "mcp_manager.agent.use.response": "workspace.write",
+  "mcp_manager.agent.stop_using.response": "workspace.write",
+  "mcp_manager.changed": "daemon.read",
+  "mcp_manager.agent.changed": "workspace.read",
+  "mcp_manager.connect.finished": "daemon.read",
   "sentry.connections.list.response": "daemon.read",
   "sentry.connections.save.response": "daemon.manage",
   "sentry.connections.delete.response": "daemon.manage",
@@ -1640,6 +1695,8 @@ const OUTBOUND_PERMISSION = {
   "simulator/physical/prepare/progress": "daemon.manage",
   "simulator/screen/subscribe/response": "daemon.read",
   "simulator/screen/unsubscribe/response": "daemon.read",
+  "simulator.screen.request_keyframe.response": "daemon.read",
+  "simulator.input.press_key.response": "daemon.manage",
   "proxy/capture/start/response": "daemon.manage",
   "proxy/capture/stop/response": "daemon.manage",
   "proxy/sessions/list/response": "daemon.read",

@@ -1,9 +1,11 @@
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import type { SelectedFile } from "@/attachments/selected-file";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import type {
   ActiveTurnBehavior,
   AgentAttachment,
   ForgeSearchItem,
+  UploadedFileAttachment,
 } from "@jagentdesk/protocol/messages";
 import type {
   AttachmentMetadata,
@@ -54,7 +56,7 @@ export interface ComposerSendClient {
     text: string,
     options: {
       messageId: string;
-      images: Array<{ data: string; mimeType: string }>;
+      images?: Array<{ data: string; mimeType: string }>;
       attachments: ReturnType<typeof splitComposerAttachmentsForSubmit>["attachments"];
       activeTurnBehavior?: ActiveTurnBehavior;
       /** Native skills to invoke on this turn (spec 22.7); the daemon adds the invocation. */
@@ -63,16 +65,10 @@ export interface ComposerSendClient {
   ) => Promise<unknown>;
   uploadFile: (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => Promise<{
     requestId: string;
-    file: {
-      type: "uploaded_file";
-      id: string;
-      fileName: string;
-      mimeType: string;
-      size: number;
-      path: string;
-    } | null;
+    file: UploadedFileAttachment | null;
     error: string | null;
   }>;
+  getLastServerInfoMessage: () => { features?: { uploadedImageAttachments?: boolean } } | null;
 }
 
 export interface ComposerCancelClient {
@@ -129,7 +125,7 @@ export async function pickAndPersistImages(input: {
 }
 
 export async function uploadFileAttachments(input: {
-  client: ComposerSendClient;
+  client: Pick<ComposerSendClient, "uploadFile">;
   files: SelectedFile[];
 }): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
@@ -196,9 +192,8 @@ export interface DispatchComposerAgentMessageInput {
   text: string;
   attachments: ComposerAttachment[];
   attachmentSubmitFormat?: ComposerAttachmentSubmitFormat;
-  encodeImages: (
-    images: AttachmentMetadata[],
-  ) => Promise<Array<{ data: string; mimeType: string }> | undefined>;
+  /** Uploads the message's images; defaults to file.upload.request on the composer's client. */
+  uploadImages?: (images: AttachmentMetadata[]) => Promise<UploadedFileAttachment[] | undefined>;
   submission: MessageSubmissionWriter;
   /** How to treat the message when the agent is mid-turn (see ADR-0013). */
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -227,11 +222,23 @@ export async function dispatchComposerAgentMessage(
   });
   input.submission.begin(input.agentId, userMessage);
   try {
-    const imagesData = await input.encodeImages(wirePayload.images);
+    // Images go up with file.upload.request and ride along as uploaded_file attachments with
+    // role "image"; inlining base64 overflowed relay and Android WebSocket limits.
+    // COMPAT(uploadedImageAttachments): hosts without the feature still get inline images.
+    const imagePayload = input.uploadImages
+      ? { attachments: await input.uploadImages(wirePayload.images) }
+      : await prepareImageAttachmentsForSend({
+          client: input.client,
+          images: wirePayload.images,
+        });
     await input.client.sendAgentMessage(input.agentId, input.text, {
       messageId: clientMessageId,
-      images: imagesData ?? [],
-      attachments: [...wirePayload.attachments, ...(input.hiddenAttachments ?? [])],
+      ...(imagePayload.images ? { images: imagePayload.images } : {}),
+      attachments: [
+        ...wirePayload.attachments,
+        ...(imagePayload.attachments ?? []),
+        ...(input.hiddenAttachments ?? []),
+      ],
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
       ...(input.skillIds?.length ? { skillIds: input.skillIds } : {}),
     });

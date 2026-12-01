@@ -23,7 +23,9 @@ Each compaction is recorded in the agent's ledger file (`durable.compactions`) a
 - At 80 % of the context window, a one-sentence request to update the ledger, once per compaction cycle.
 - On every message, `[JAgentDesk context, not a new request] Goal: … · Next: … · Open: n`, under 120 tokens. Goal is the ledger `goal` the agent writes with `update_session_ledger`, never a user message: v0.11.0 recited the first retained user message, and an agent alive for weeks redid a two-week-old request on "continue". Empty parts are left out; with no goal, next step or open item there is no line at all.
 
-A message that starts with `/` or `$` is left alone so the command still parses; a pending block waits for the next normal message. When the message already carries the "Relevant memories" attachment the block points to it instead of repeating it.
+A message that starts with `/` or `$` is left alone so the command still parses; a pending block waits for the next normal message. An agent's message keeps its text first with the sender in a trailing marker, so its `/compact` is left alone too ([agent-lifecycle.md](agent-lifecycle.md#message-format)). The block and the lines after a marked message are dropped when provider history is replayed, so the message still projects to its own row.
+
+"The user's messages" are the user's own requests only. Messages from other agents, child notices, Bots connectors, MCP Manager, pull request updates and schedules are never listed there, in either message format; in a handoff's recent turns they open a turn headed by their sender ("Message from Lead (agent …)", "Agent finished · Child (agent …)", "External message from Slack: …"). When the message already carries the "Relevant memories" attachment the block points to it instead of repeating it.
 
 The switches live with the Memory settings (Settings → Memory) and reach the core through `MemoryPort.durableSettings()`. An `AgentManager` nobody wired with `setDurableContextPorts` runs with all of it off; that keeps embedders and unit tests on exact prompts.
 

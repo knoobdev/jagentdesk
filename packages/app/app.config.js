@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const pkg = require("./package.json");
+const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
 const withFdroidAutolinking = require("./plugins/with-fdroid-autolinking");
 const appVariant = process.env.APP_VARIANT ?? "production";
 const isFdroidBuild = process.env.JAGENTDESK_FDROID_BUILD === "1";
@@ -161,6 +162,7 @@ export default {
       "expo-router",
       "./modules/jagentdesk-scroll/app.plugin.js",
       "./modules/jagentdesk-display-metrics/app.plugin.js",
+      withAndroidIgnoreBoldText,
       "./modules/jagentdesk-hardware-keyboard/app.plugin.js",
       ...buildProfile.cameraPlugins,
       [

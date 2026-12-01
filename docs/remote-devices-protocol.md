@@ -175,6 +175,13 @@ Abilities added later go in the optional `features` object of `device.hello` / `
 | `pointerButtons` | `device.input` kinds `button_down`, `button_up`                                              |
 | `pixelScroll`    | `scroll` with `unit: "pixel"`                                                                |
 | `displays`       | `display` on `device.live.start`, `device.screenshot`, `device.input`; `displays[]` in hello |
+| `allDisplays`    | `display: "all"`: every monitor stitched at its `x`/`y` from the union's top-left            |
+
+`display` (also on `device.ui_tree`, whose bounds are then relative to that display) is a `DeviceDisplay.id`; absent
+means the hello's `screen`. With `"all"` the picture covers the union of every monitor's `x/y/width/height` and input
+points use the same pixels: the device moves the pointer to `union.x + x, union.y + y`, and a point on no monitor is
+`bad_request`. Keys and text go to the focused window whatever `display` says. The `displays[]` order is the order
+agents and the app number displays in.
 
 A request for a missing capability is answered `not_supported`. Shell and file requests while the owner has turned them
 off are answered `not_permitted`.
@@ -182,7 +189,7 @@ off are answered `not_permitted`.
 ## Control sessions, consent and Stop
 
 Every request except pairing, admission and pings belongs to a **session**. The daemon opens one before the first command
-of an agent's lease, a live view, or the person's "Take control":
+of an agent's lease or the person's live view:
 
 ```
 daemon ── device.session.request {sessionId, target?, requester: {host, agentId?, agentTitle?}, scopes, timeoutMs}
@@ -374,10 +381,14 @@ kbps?, dropped?, queuedBytes?, maxKbps? }` from the daemon (about once a second,
 
 An iOS host is a desktop agent (macOS/Linux) with capability `ios_host`. Each iPhone/iPad it drives is a `children[]`
 entry (`childId`, `name`, `platform: "ios"`, `formFactor`, `osVersion`, `model`, `state`: `ready` | `passcode_needed` |
-`resign_due` | `unavailable`, `resignDueInDays`, `screen`, `capabilities`). The daemon lists each child as its own device
-(`<deviceId>/<childId>`); requests for it carry `target: childId`. Sessions are per target; consent is the host owner's.
-`ready` and `resign_due` children are online and take commands (`resign_due` is a warning to re-sign within
-`resignDueInDays`); `passcode_needed` and `unavailable` children are offline until the host reports them ready.
+`resign_due` | `unavailable`, `stateDetail`, `resignDueInDays`, `screen`, `capabilities`). The daemon lists each child as
+its own device (`<deviceId>/<childId>`); requests for it carry `target: childId`. Sessions are per target; consent is
+the host owner's. `ready` and `resign_due` children are online and take commands (`resign_due` is a warning to re-sign
+within `resignDueInDays`); `passcode_needed` and `unavailable` children are offline until the host reports them ready.
+
+`stateDetail` (optional string, agents after v0.12.7) says why an `unavailable` child is unavailable: `signing_needed`
+(iOS ≤ 26 with WebDriverAgent not signed yet). `state` is a closed enum, so a new value there would make an older daemon
+reject the whole `device.hello`; a new reason goes in `stateDetail` and `state` stays one every daemon knows.
 
 ## Audit
 

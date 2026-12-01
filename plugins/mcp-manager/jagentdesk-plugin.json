@@ -1,0 +1,13 @@
+{
+  "kind": "builtin",
+  "id": "mcp-manager",
+  "name": "MCP servers",
+  "description": "Agents find, install (with your approval), sign in to and use any MCP server, on every provider.",
+  "defaultEnabled": true,
+  "requires": [],
+  "builtinOrder": 9.8,
+  "builtinEntrypoints": {
+    "server": "server/index.ts",
+    "client": "client/index.tsx"
+  }
+}

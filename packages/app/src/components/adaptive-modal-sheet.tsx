@@ -69,6 +69,10 @@ export interface SheetHeaderSearch {
   testID?: string;
 }
 
+/**
+ * One step back inside the sheet, such as from a page to the one before it. Android Back takes
+ * this step too, and closes the sheet only when the header has no back.
+ */
 export interface SheetHeaderBack {
   onPress: () => void;
   label?: string;
@@ -573,8 +577,8 @@ export interface AdaptiveModalSheetProps {
   /** Re-provides context lost when the compact sheet renders in a portal. */
   contextBridge?: ContextBridge | null;
   /**
-   * Keys the body handles while the sheet is the top overlay, such as list navigation. Escape
-   * always closes the sheet. Return true from `onKeyDown` to claim the key.
+   * Keys the body handles while the sheet is the top overlay, such as list navigation. Return true
+   * from `onKeyDown` to claim the key. Escape closes the sheet unless the body lists it and claims it.
    */
   keyboard?: SheetKeyboard;
 }
@@ -656,10 +660,17 @@ export function AdaptiveModalSheet({
     () => ({ backgroundColor: theme.colors.palette.zinc[600] }),
     [theme.colors.palette.zinc],
   );
+  const headerBack = header?.back?.onPress;
+  const handleBack = useCallback(() => {
+    if (!headerBack) return false;
+    headerBack();
+    return true;
+  }, [headerBack]);
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
     visible,
     isEnabled: isMobile,
     onClose,
+    onBack: handleBack,
   });
   const [shouldRenderWeb, setShouldRenderWeb] = useState(visible);
   const [isWebClosing, setIsWebClosing] = useState(false);
@@ -715,12 +726,18 @@ export function AdaptiveModalSheet({
       }
       event.preventDefault();
       event.stopPropagation();
+      // A body that lists Escape among its keys undoes its own step first, such as a page that
+      // returns to the one before it; Escape closes the sheet when the body has nothing to undo.
+      if (keyboard?.keys.includes("Escape") && keyboard.onKeyDown(event)) return true;
       onClose();
       return true;
     },
     [keyboard, onClose],
   );
-  const overlayKeys = useMemo(() => ["Escape", ...(keyboard?.keys ?? [])], [keyboard?.keys]);
+  const overlayKeys = useMemo(
+    () => ["Escape", ...(keyboard?.keys ?? []).filter((key) => key !== "Escape")],
+    [keyboard?.keys],
+  );
   const setOverlayScope = useOverlayRegistration({
     keys: overlayKeys,
     active: visible,

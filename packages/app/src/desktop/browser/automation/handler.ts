@@ -17,6 +17,7 @@ import {
   prepareHostBrowserPartition as prepareHostBrowserPartitionDefault,
   readHostBrowserRouting as readHostBrowserRoutingDefault,
 } from "@/desktop/browser/proxy";
+import { installBrowserFocusGuardBridge } from "./focus-guard";
 import { createWorkspaceBrowser, getBrowserRecord, useBrowserStore } from "@/desktop/browser/store";
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
@@ -105,6 +106,7 @@ export function mountBrowserAutomationHandler(
   options: BrowserAutomationHandlerOptions,
 ): () => void {
   installBrowserProxyRendererBridge();
+  installBrowserFocusGuardBridge();
   const getHost = options.getHost ?? getDesktopHost;
   installScreencastBridge(getHost);
   const activity = useBrowserActivityStore.getState();

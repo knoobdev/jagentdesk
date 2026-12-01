@@ -11,7 +11,8 @@
  * (the app must create a new offer per device). `--video` announces an H.264 encoder (needs ffmpeg
  * with libopenh264), `--animate` keeps the screen changing, `--clipboard` lets the owner share the
  * clipboard (ADR-0076), `--state-file /abs/state.json` writes each screen's editor text, selection,
- * clipboard, status line and pointer twice a second.
+ * clipboard, status line and pointer twice a second. `--displays "1920x1080+0+0,1280x1024+1920+0"`
+ * gives each device several monitors (ADR-0082), the first one primary.
  */
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -29,10 +30,34 @@ mkdirSync(dir, { recursive: true });
 const ask = process.argv.includes("--ask");
 const prompt = createInterface({ input: process.stdin, output: process.stdout });
 
+/** `--displays "WxH+X+Y,…"`; X/Y may be negative ("1280x1024-1280+0"). */
+function displaysOption():
+  | Array<{ width: number; height: number; x: number; y: number }>
+  | undefined {
+  const spec = option("displays");
+  if (!spec) return undefined;
+  return spec.split(",").map((part) => {
+    const match = /^(\d+)x(\d+)([+-]\d+)([+-]\d+)$/.exec(part.trim());
+    if (!match) throw new Error(`--displays: "${part}" is not WxH+X+Y`);
+    return {
+      width: Number(match[1]),
+      height: Number(match[2]),
+      x: Number(match[3]),
+      y: Number(match[4]),
+    };
+  });
+}
+
 function agentFor(name: string): SimDeviceAgent {
+  const displays = displaysOption();
   return new SimDeviceAgent({
     dataDir: path.join(dir!, name),
     name,
+    ...(displays
+      ? {
+          displays: displays.map((d, i) => Object.assign(d, { name: `${name} display ${i + 1}` })),
+        }
+      : {}),
     formFactor: process.argv.includes("--phone") ? "phone" : "desktop",
     policy: {
       mode: ask ? "ask" : "unattended",
@@ -95,6 +120,13 @@ async function main(): Promise<void> {
         clipboard: agent.screen.clipboard,
         status: agent.screen.status,
         pointer: agent.screen.pointer,
+        // Every monitor of a multi-display device, primary first.
+        displays: agent.desktop.monitors.map((monitor) => ({
+          id: monitor.id,
+          text: monitor.screen.text,
+          status: monitor.screen.status,
+          pointer: monitor.screen.pointer,
+        })),
       }));
       writeFileSync(stateFile, JSON.stringify(state, null, 1));
     }, 500).unref();

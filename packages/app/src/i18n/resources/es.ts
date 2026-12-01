@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const es: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.es,
   progress: progressStrings.es,
   detached: detachedStrings.es,
@@ -269,6 +271,9 @@ export const es: TranslationResources = {
       searchPlaceholder: "Modos de búsqueda...",
       selectWithValue: "Seleccione el modo de agente ({{value}})",
     },
+    sheet: {
+      title: "Ajustes del agente",
+    },
     hints: {
       thinking: "Modo de pensamiento",
       model: "Cambiar modelo",
@@ -296,7 +301,8 @@ export const es: TranslationResources = {
       notFound: "Agentno encontrado",
       failedToLoad: "No se pudo cargar el agente",
       reconnecting: "Reconectando...",
-      timelineSyncFailed: "No se pudo actualizar el historial del agente. Reintentando…",
+      timelineSyncFailed: "No se pudo actualizar el historial del agente.",
+      timelineSyncRetrying: "Reintentando…",
       archivingTitle: "Agente de archivo...",
       archivingSubtitle: "Espere mientras archivamos este agente.",
     },
@@ -1877,6 +1883,11 @@ export const es: TranslationResources = {
     providers: "Proveedores",
     models: "Modelos",
     model: "Modelo",
+    searchModelsAndProfilesPlaceholder: "Buscar modelos y perfiles...",
+    olderModels: "Modelos anteriores ({{count}})",
+    allModels: "Todos los modelos ({{count}})",
+    olderTag: "Anterior",
+    allModelsTag: "Todos los modelos",
   },
   providerCatalog: {
     title: "Agregar proveedor",
@@ -3214,6 +3225,15 @@ export const es: TranslationResources = {
         noSearchMatches: "Ningún modelo coincide con tu búsqueda",
         noneDetected: "No se detectaron modelos",
         discovered: "descubierto",
+        shownInfo:
+          "Los modelos marcados aparecen primero en los selectores. La búsqueda sigue encontrando el resto.",
+        shownCount: "Visibles ({{count}})",
+        allShown: "Todos los modelos visibles",
+        resetShown: "Restablecer",
+        resetShownLabel: "Mostrar todos los modelos en los selectores",
+        shownReset: "Mostrando todos los modelos",
+        failedToSaveShown: "No se pudieron guardar los modelos visibles",
+        noCustom: "No hay modelos personalizados",
         custom: "Modelos personalizados",
         updated: "{{time}}actualizado",
       },

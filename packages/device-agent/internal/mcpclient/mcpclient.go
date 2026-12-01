@@ -187,3 +187,37 @@ func (c *Client) Close() {
 	}
 	_ = c.cmd.Wait()
 }
+
+// Tool is one tools/list entry (name and input schema only).
+type Tool struct {
+	Name        string `json:"name"`
+	InputSchema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+		Required   []string                   `json:"required"`
+	} `json:"inputSchema"`
+}
+
+// ListTools runs tools/list, following nextCursor.
+func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
+	var out []Tool
+	cursor := ""
+	for page := 0; page < 20; page++ {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		var r struct {
+			Tools      []Tool `json:"tools"`
+			NextCursor string `json:"nextCursor"`
+		}
+		if err := c.call(ctx, "tools/list", params, &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r.Tools...)
+		if r.NextCursor == "" {
+			return out, nil
+		}
+		cursor = r.NextCursor
+	}
+	return out, errors.New("tools/list: too many pages")
+}

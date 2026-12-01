@@ -125,6 +125,25 @@ export class DevicesSession implements BuiltinSessionContribution {
       error instanceof Error ? error.message : String(error);
     const physical = this.physicalDeviceSession?.handle(msg);
     if (physical) return physical;
+    // ADR-0080: screen streams and named keys exist only for hub devices.
+    if (msg.type === "simulator.screen.request_keyframe.request") {
+      this.host.push({
+        type: "simulator.screen.request_keyframe.response",
+        payload: {
+          requestId: msg.requestId,
+          error: "unknown_subscription",
+          subscriptionId: msg.subscriptionId,
+        },
+      });
+      return Promise.resolve();
+    }
+    if (msg.type === "simulator.input.press_key.request") {
+      this.host.push({
+        type: "simulator.input.press_key.response",
+        payload: { requestId: msg.requestId, error: "unsupported_on_platform", udid: msg.udid },
+      });
+      return Promise.resolve();
+    }
     const fleet = this.dispatchSimulatorFleet(msg, fail);
     if (fleet) return fleet;
     if (msg.type === "simulator/action") {

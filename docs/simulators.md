@@ -97,10 +97,24 @@ that adb finds keep simulator behaviour: no switch, no card.
 Gotchas that cost time:
 
 - **scrcpy-server `cleanup=true` deletes its jar on exit.** Push it on every session start.
+- **The open device uses the Remote devices viewer** (ADR-0080; code in `packages/app/src/live-view/`,
+  see [remote-devices.md](remote-devices.md#the-app)). A client lists `codecs` on
+  `simulator/screen/subscribe`; Android's scrcpy H.264 then goes to it untouched as opcode `0x21`
+  frames. The daemon puts the last SPS/PPS in front of each IDR: scrcpy sends them as a separate
+  config packet and WebCodecs without a `description` needs them in-band. ffmpeg decodes to JPEG
+  only while a JPEG viewer watches (grid tiles, old clients, phones without a decoder).
+- **Keyframes come from `TYPE_RESET_VIDEO` (17).** The value was read from the bundled v5.0.1 jar's
+  dex; a wrong control type kills scrcpy's control socket. A new H.264 viewer and every keyframe
+  request reset the encoder, at most once per 500 ms per device.
 - **No `-fflags nobuffer` on the ffmpeg decoder.** With the raw `h264` demuxer it discards every
   frame and ffmpeg exits 0 with no output.
-- **scrcpy only encodes when the screen changes.** A static screen yields no frames, so a late
-  subscriber is handed the last frame; measure fps while something moves.
+- **scrcpy only encodes when the screen changes.** A static screen yields no frames, so a late JPEG
+  subscriber is handed the last frame and an H.264 one gets an encoder reset; measure fps while
+  something moves.
+- **WDA streams MJPEG at 10 fps until a session sets `mjpegServerFramerate`.** The settings
+  (30 fps, quality 70) go out when the stream opens, not at the first touch. The per-client cap
+  takes a frame up to a quarter interval early: a 30 fps source with jitter otherwise lands near
+  21 fps under a 30 fps cap.
 - **`ios forward` and `ios ui run` bind `0.0.0.0`.** WebDriverAgent is reached through the
   daemon's own usbmux forward on `127.0.0.1` (`usbmux.ts`); the go-ios tunnel agent binds
   `127.0.0.1` already.
@@ -111,3 +125,9 @@ Gotchas that cost time:
   `connection` is always `"usb"`. (Sideload still installs on iOS devices over Wi-Fi sync.)
 - Screen frames are binary opcode `0x20` only for clients advertising `binary_screen_frames`;
   older clients keep polling `simulator/screenshot`, which works for physical devices too.
+- **Testing without a phone.** `devices/test-utils/` has an ffmpeg-made H.264 clip served in scrcpy
+  framing with a fake `adb` (point `ANDROID_HOME` at it), a fake WebDriverAgent behind a fake
+  usbmuxd (`JAGENTDESK_USBMUXD_SOCKET`), and a go-ios fake that can have WDA installed.
+  `smooth-screen.test.ts` drives the real hub with them; `e2e/browser/sims-smooth-screen.spec.ts`
+  measures the app. WebCodecs exists only in a secure context, so a probe page must be on
+  `localhost`, not `about:blank`.

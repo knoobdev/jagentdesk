@@ -109,6 +109,9 @@ export function encodeUsbmuxMessage(payload: PlistValue, tag: number): Buffer {
 }
 
 function usbmuxAddress(): net.NetConnectOpts {
+  // Device tests and the e2e harness point this at a stand-in usbmuxd (a Unix socket path).
+  const override = process.env.JAGENTDESK_USBMUXD_SOCKET;
+  if (override) return { path: override };
   if (process.platform === "win32") return { host: "127.0.0.1", port: 27015 };
   return { path: "/var/run/usbmuxd" };
 }

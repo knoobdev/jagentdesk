@@ -46,14 +46,17 @@ MCP does not expose an agent-detach tool. Detaching is a manual user action in t
 
 ### Workspaces
 
-| Tool                | Function                                                                                              |
-| ------------------- | ----------------------------------------------------------------------------------------------------- |
-| `create_workspace`  | Create a local or worktree-isolated workspace. Worktrees can branch off, check out a branch, or a PR. |
-| `list_workspaces`   | List active workspaces and their directories and isolation.                                           |
-| `rename_workspace`  | Change the user-visible name of the current or specified workspace.                                   |
-| `archive_workspace` | Archive a workspace and the sessions it owns.                                                         |
+| Tool                | Function                                                                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_workspace`  | Create a local or worktree-isolated workspace, optionally with initial `metadata`. Worktrees can branch off, check out a branch, or a PR.           |
+| `list_workspaces`   | List active workspaces with their directories, isolation, and `metadata`.                                                                           |
+| `update_workspace`  | Update the current or specified workspace's `title` (`null` clears it) and/or structured `metadata` (top-level keys replace; `null` removes a key). |
+| `rename_workspace`  | Change the user-visible name of the current or specified workspace.                                                                                 |
+| `archive_workspace` | Archive a workspace and the sessions it owns.                                                                                                       |
 
 For worktree isolation, `create_workspace` accepts the same useful choices as the app: branch off from a base, check out an existing branch, or check out a pull request. The worktree remains an implementation detail of the workspace lifecycle.
+
+Workspace `metadata` stores arbitrary JSON values under string keys and persists across daemon restarts. Common keys include `issues` (an array of issue URLs or references) and `body`, `summary`, or `notes`, alongside any custom keys your workflow needs. Pass `null` for a key in `update_workspace` to remove it.
 
 ### Workspace scripts
 
@@ -62,7 +65,7 @@ These tools manage scripts configured in a workspace's `jagentdesk.json`. Each r
 | Tool                     | Function                                                                                |
 | ------------------------ | --------------------------------------------------------------------------------------- |
 | `list_workspace_scripts` | List configured scripts with lifecycle, terminal, port, proxy URL, and health metadata. |
-| `start_workspace_script` | Start a configured script through JAgentDesk's managed launcher.                             |
+| `start_workspace_script` | Start a configured script through JAgentDesk's managed launcher.                        |
 | `stop_workspace_script`  | Stop a running script through its supervised terminal.                                  |
 
 See [Git worktrees](/docs/worktrees#scripts-and-services) for `jagentdesk.json` configuration.

@@ -615,6 +615,18 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
           screen: { width: 1179, height: 2556 },
           capabilities: ["screen", "touch"],
         },
+        {
+          // Agents after v0.12.7 send WDA-not-signed as unavailable + stateDetail (old daemons drop it).
+          childId: "iphone-unsigned",
+          name: "Unsigned iPhone",
+          platform: "ios",
+          formFactor: "phone",
+          osVersion: "18.5",
+          model: "iPhone14,5",
+          state: "unavailable",
+          stateDetail: "signing_needed",
+          capabilities: ["screen", "touch"],
+        },
       ],
     });
     const child = await until(
@@ -632,6 +644,9 @@ describe.skipIf(!RELAY)("Remote devices acceptance (local relay + simulated devi
     expect(
       listed.devices?.find((entry) => entry.key === `${deviceId}/iphone-locked`),
     ).toMatchObject({ online: false, childState: "passcode_needed" });
+    expect(
+      listed.devices?.find((entry) => entry.key === `${deviceId}/iphone-unsigned`),
+    ).toMatchObject({ online: false, childState: "signing_needed" });
   }, 60_000);
 
   test("A45.3: 200 MB push with 2 forced disconnects resumes and matches; download likewise", async () => {

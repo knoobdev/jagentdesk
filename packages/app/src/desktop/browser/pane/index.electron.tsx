@@ -89,6 +89,7 @@ import {
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { OverlayPlaneLayer } from "@/components/overlay-plane-layer";
 import { useHostBrowserProxy, type BrowserProxyPaneState } from "../proxy";
+import { isAgentInputMovingFocus } from "../automation/focus-guard";
 
 type ElectronWebview = HTMLElement & {
   canGoBack?: () => boolean;
@@ -1161,6 +1162,9 @@ export function BrowserPane({
       }
     };
     const handleWebviewFocus = () => {
+      if (!isPresentedRef.current || isAgentInputMovingFocus(browserIdRef.current)) {
+        return;
+      }
       onFocusPane?.();
       webview.focus?.();
       const focusBrowser = getDesktopHost()?.browser?.focus;

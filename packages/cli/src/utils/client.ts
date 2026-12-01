@@ -469,6 +469,17 @@ function parseHostOfferOrNull(host: string | undefined): ConnectionOffer | null 
   }
 }
 
+/**
+ * A bare host:port that answers a plaintext WebSocket upgrade with HTTP 400 is usually a TLS
+ * endpoint (a reverse proxy or tunnel). Say how to reach it over TLS instead of only failing.
+ */
+export function describeTlsHint(host: string, message: string): string | null {
+  if (message !== "Unexpected server response: 400") return null;
+  const trimmed = host.trim();
+  if (!trimmed || trimmed.includes("://") || trimmed.startsWith("\\\\.\\pipe\\")) return null;
+  return `The endpoint returned HTTP 400 to a plaintext WebSocket request. If this endpoint uses TLS, use tcp://${trimmed}?ssl=true.`;
+}
+
 export async function connectToDaemon(options?: ConnectOptions): Promise<DaemonClient> {
   const timeout = options?.timeout ?? DEFAULT_TIMEOUT;
   const clientId = await getOrCreateCliClientId();
@@ -484,7 +495,11 @@ export async function connectToDaemon(options?: ConnectOptions): Promise<DaemonC
 
   async function tryNext(index: number, lastError: unknown): Promise<DaemonClient> {
     if (index >= hosts.length) {
-      if (lastError instanceof Error) throw lastError;
+      if (lastError instanceof Error) {
+        const hint = explicitHost ? describeTlsHint(explicitHost, lastError.message) : null;
+        if (hint) throw new Error(`${lastError.message}. ${hint}`, { cause: lastError });
+        throw lastError;
+      }
       throw new Error(`Unable to connect to JAgentDesk daemon via ${hosts.join(", ")}`);
     }
     const host = hosts[index];

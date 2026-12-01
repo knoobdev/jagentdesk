@@ -216,7 +216,7 @@ function renderRecentTurns(turns: LedgerTurn[], heading: string): string[] {
   if (turns.length === 0) return [];
   const lines = [`## ${heading}`, ""];
   for (const turn of turns) {
-    lines.push("**User:**", "", quoteBlock(turn.userText), "");
+    lines.push(`**${turn.from ?? "User"}:**`, "", quoteBlock(turn.userText), "");
     lines.push("**Assistant:**", "", turn.answer ? quoteBlock(turn.answer) : "> (no answer)", "");
   }
   return lines;

@@ -76,6 +76,14 @@ export function iosMajorVersion(productVersion: string): number {
   return Number.isFinite(major) ? major : 0;
 }
 
+// Device ids in the hub, the protocol and the store carry this prefix ("ios:<udid>"); go-ios and
+// this backend use the bare udid. The WDA record is stored under the prefixed id.
+export const IOS_UDID_PREFIX = "ios:";
+
+export function iosStoreKey(udid: string): string {
+  return udid.startsWith(IOS_UDID_PREFIX) ? udid : IOS_UDID_PREFIX + udid;
+}
+
 const TUNNEL_RETRY_MS = 10_000;
 
 // One `ios tunnel start --userspace` for every iOS 17+ device (go-ios agent mode; its info API
@@ -185,7 +193,7 @@ export class IosDevice {
     if (pairing === "paired" && this.majorVersion >= 16) {
       developerMode = await goIos.developerMode(this.udid).catch(() => null);
     }
-    const wda = store.wda(this.udid);
+    const wda = store.wda(iosStoreKey(this.udid)) ?? store.wda(this.udid);
     let wdaInstalled: boolean | null = null;
     if (pairing === "paired" && wda) {
       wdaInstalled = await goIos
@@ -318,7 +326,7 @@ export class IosDevice {
 
   private async start(): Promise<RunningWda> {
     const { goIos, tunnel, store, logger } = this.deps;
-    const install = store.wda(this.udid);
+    const install = store.wda(iosStoreKey(this.udid)) ?? store.wda(this.udid);
     if (!install) {
       throw new DeviceError("wda_required", "Touch is not enabled on this device yet.");
     }

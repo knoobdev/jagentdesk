@@ -209,6 +209,7 @@
         <div class="row">
           <label><input type="checkbox" id="autoUpdate" /> Install updates automatically</label>
         </div>
+        <div class="row muted" id="iosHost" hidden></div>
         <div class="row">
           <button class="primary" id="save">Save</button><span id="saved" class="muted"></span>
         </div>
@@ -313,6 +314,28 @@
           $("autoUpdate").checked = st.autoUpdate;
           $("roots").value = (st.fileRoots || []).join("\n");
           settingsLoaded = true;
+        }
+        // Read-only: the tray ("Add iPhone / iPad", "Turn off") or `settings --ios-host` changes it.
+        const ios = s.iosHost;
+        $("iosHost").hidden = !ios;
+        if (ios) {
+          const devs = (ios.devices || [])
+            .map(
+              (d) =>
+                d.name +
+                " (" +
+                [d.model, d.osVersion && "iOS " + d.osVersion].filter(Boolean).join(", ") +
+                ")" +
+                (d.stateDetail === "signing_needed"
+                  ? " — Signing needed"
+                  : d.state && d.state !== "ready"
+                    ? " — " + d.state.replace(/_/g, " ")
+                    : ""),
+            )
+            .join("; ");
+          $("iosHost").textContent = ios.on
+            ? "iPhone / iPad host: on — " + ios.status + (devs ? " · " + devs : "")
+            : "iPhone / iPad host: off (tray menu: Add iPhone / iPad)";
         }
         const perms = s.permissions || [];
         $("permBox").hidden = perms.length === 0;

@@ -60,6 +60,9 @@ export const BUILTIN_PLUGIN_FEATURES = {
   "antigravity-provider": [],
   "muse-provider": [],
   "worktree-include": [],
+  // Plugin tunnel providers (ADR-0079): server_info carries `tunnelProviders` when any is on.
+  "cloudflared-tunnel": [],
+  "tailscale-funnel": [],
   docker: ["docker"],
   clusters: ["clusters"],
   databases: ["databases"],
@@ -70,13 +73,14 @@ export const BUILTIN_PLUGIN_FEATURES = {
   argocd: ["argocd"],
   signoz: ["signoz"],
   sentry: ["sentry"],
+  "mcp-manager": ["mcpManager"],
   "remote-devices": [
     "remoteDevices",
     "remoteDevicesCoControl",
     "remoteDevicesLive15",
     "remoteDevicesVideo",
   ],
-  devices: ["devices", "sideload", "sideloadHostBrowse"],
+  devices: ["devices", "sideload", "sideloadHostBrowse", "simsSmoothScreen"],
   workbench: ["workbench"],
   "forge-hub": [
     "forgeHub",

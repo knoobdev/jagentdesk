@@ -42,6 +42,43 @@ const PAGE_LIMIT = 200;
 const AGENT_SORT: NonNullable<FetchAgentsOptions["sort"]> = [
   { key: "updated_at", direction: "desc" },
 ];
+const WORKSPACE_DELTA_BATCH_FALLBACK_MS = 16;
+
+interface WorkspaceDeltaFlushHandle {
+  cancel: () => void;
+}
+
+// A reconnect can deliver hundreds of workspace_update frames back to back. Applying each one
+// committed the store and wrote the checkpoint once per frame; collect them for one frame instead.
+function scheduleWorkspaceDeltaFlush(callback: () => void): WorkspaceDeltaFlushHandle {
+  let done = false;
+  let rafId: number | null = null;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => {
+    if (rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+  const run = () => {
+    if (done) return;
+    done = true;
+    cancel();
+    callback();
+  };
+  if (typeof requestAnimationFrame === "function") {
+    rafId = requestAnimationFrame(run);
+    // Fallback timer ensures backgrounded tabs (where rAF pauses) still flush within one frame.
+    timerId = setTimeout(run, WORKSPACE_DELTA_BATCH_FALLBACK_MS);
+  } else {
+    timerId = setTimeout(run, 0);
+  }
+  return { cancel };
+}
 
 interface AgentSnapshot {
   entries: FetchAgentsEntry[];
@@ -106,6 +143,10 @@ export class DirectorySync {
   private satisfiedDemandSource: DirectorySourceToken | null = null;
   private cursors: DirectoryCheckpoint = {};
   private persistedDirectory: CachedDirectory | null = null;
+  // workspace_update deltas received this frame, applied together in arrival order. Anything else
+  // that reads or replaces workspace state flushes them first so ordering is preserved.
+  private pendingWorkspaceDeltas: WorkspaceDirectoryDelta[] = [];
+  private workspaceDeltaFlush: WorkspaceDeltaFlushHandle | null = null;
 
   constructor(
     private readonly serverId: string,
@@ -132,6 +173,7 @@ export class DirectorySync {
       this.connection = connection;
       return false;
     }
+    this.flushPendingWorkspaceDeltas();
     this.flushAbortedTransactions();
     this.unsubscribe?.();
     this.unsubscribe = null;
@@ -159,13 +201,11 @@ export class DirectorySync {
         this.revision += 1;
         this.workspaceRevision += 1;
         const recorded = this.workspaceTransactions.record(source, message.payload);
-        if (!recorded) {
-          this.workspaces.applyDelta(message.payload);
-          this.persistDirectory();
-        }
+        if (!recorded) this.queueWorkspaceDelta(message.payload);
       }),
       client.on("project.update", (message) => {
         if (message.type !== "project.update" || !this.isCurrent(client, source)) return;
+        this.flushPendingWorkspaceDeltas();
         this.revision += 1;
         this.workspaceRevision += 1;
         const recorded = this.workspaceTransactions.record(source, message.payload);
@@ -176,6 +216,7 @@ export class DirectorySync {
       }),
       client.on("script_status_update", (message) => {
         if (message.type !== "script_status_update" || !this.isCurrent(client, source)) return;
+        this.flushPendingWorkspaceDeltas();
         this.revision += 1;
         this.workspaceRevision += 1;
         const delta: WorkspaceDirectoryDelta = {
@@ -236,6 +277,7 @@ export class DirectorySync {
   }
 
   dispose(): void {
+    this.cancelPendingWorkspaceDeltas();
     this.flushAbortedTransactions();
     this.abortPendingSessionWaits();
     this.unsubscribe?.();
@@ -325,6 +367,7 @@ export class DirectorySync {
     if (this.workspaceRevision !== revision) return;
     const session = useSessionStore.getState().sessions[this.serverId];
     if (!session) return;
+    this.flushPendingWorkspaceDeltas();
     this.workspaces.commitCachedWorkspace(cached.workspace, cached.project);
   }
 
@@ -351,6 +394,7 @@ export class DirectorySync {
       ) {
         return;
       }
+      this.flushPendingWorkspaceDeltas();
       this.agents.commitCached(cached.agents);
       this.workspaces.commitCached(cached);
       this.cursors = cached.checkpoint ?? {};
@@ -491,6 +535,7 @@ export class DirectorySync {
     const onlineConnection = this.getOnlineConnection();
     if (!onlineConnection) return;
     const { client, source } = onlineConnection;
+    this.flushPendingWorkspaceDeltas();
     const transaction = this.workspaceTransactions.begin(source, () => ({
       workspaces: new Map(),
       projects: new Map(),
@@ -500,7 +545,8 @@ export class DirectorySync {
       const serverInfo = useSessionStore.getState().sessions[this.serverId]?.serverInfo;
       if (serverInfo?.features?.workspaceMultiplicity !== true) {
         const deltas = this.workspaceTransactions.fail(transaction);
-        if (deltas) for (const delta of deltas) this.workspaces.applyDelta(delta);
+        this.flushPendingWorkspaceDeltas();
+        if (deltas) this.workspaces.applyDeltas(deltas);
         return;
       }
       const supportsProjectList = serverInfo.features?.projectList === true;
@@ -534,11 +580,13 @@ export class DirectorySync {
       }
       this.revision += 1;
       this.workspaceRevision += 1;
+      this.flushPendingWorkspaceDeltas();
       this.workspaces.commitSnapshot(completion.snapshot, completion.deltas);
       this.persistDirectory();
     } catch (error) {
       const deltas = this.workspaceTransactions.fail(transaction);
-      if (deltas) for (const delta of deltas) this.workspaces.applyDelta(delta);
+      this.flushPendingWorkspaceDeltas();
+      if (deltas) this.workspaces.applyDeltas(deltas);
       throw error;
     }
   }
@@ -673,6 +721,34 @@ export class DirectorySync {
     }));
   }
 
+  private queueWorkspaceDelta(delta: WorkspaceDirectoryDelta): void {
+    this.pendingWorkspaceDeltas.push(delta);
+    this.workspaceDeltaFlush ??= scheduleWorkspaceDeltaFlush(() => {
+      this.workspaceDeltaFlush = null;
+      this.flushPendingWorkspaceDeltas();
+    });
+  }
+
+  private flushPendingWorkspaceDeltas(): void {
+    if (this.workspaceDeltaFlush) {
+      this.workspaceDeltaFlush.cancel();
+      this.workspaceDeltaFlush = null;
+    }
+    if (this.pendingWorkspaceDeltas.length === 0) return;
+    const batch = this.pendingWorkspaceDeltas;
+    this.pendingWorkspaceDeltas = [];
+    this.workspaces.applyDeltas(batch);
+    this.persistDirectory();
+  }
+
+  private cancelPendingWorkspaceDeltas(): void {
+    if (this.workspaceDeltaFlush) {
+      this.workspaceDeltaFlush.cancel();
+      this.workspaceDeltaFlush = null;
+    }
+    this.pendingWorkspaceDeltas = [];
+  }
+
   private persistDirectory(): void {
     if (!this.checkpoints) return;
     const session = useSessionStore.getState().sessions[this.serverId];
@@ -775,7 +851,8 @@ export class DirectorySync {
 
   private flushAbortedTransactions(): void {
     for (const delta of this.agentTransactions.abort()) this.agents.applyDelta(delta);
-    for (const delta of this.workspaceTransactions.abort()) this.workspaces.applyDelta(delta);
+    this.flushPendingWorkspaceDeltas();
+    this.workspaces.applyDeltas(this.workspaceTransactions.abort());
   }
 
   private abortPendingSessionWaits(): void {

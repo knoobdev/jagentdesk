@@ -401,6 +401,19 @@ for (const cursor of [undefined, "v:old:7"]) {
     ).toMatchObject({ sessionId: "saved-session", ...(cursor ? { cursor } : {}) });
   });
 }
+test("resume sends the current system prompt once", async () => {
+  const h = await harness("resume-without-cursor");
+  await h.open({ version: 1, data: { sessionId: "saved-session" } });
+  await h.prompt();
+  await h.wait((event) => event.type === "session.turn" && event.state === "completed");
+  const turns = (await h.recorded()).filter((frame) => frame.method === "turn/start");
+  expect(turns.map((frame) => frame.params.input)).toEqual([
+    [
+      { type: "text", text: "<system_instructions>\nTest instructions\n</system_instructions>" },
+      { type: "text", text: "hello" },
+    ],
+  ]);
+});
 test("steer sends ifBusy steer and joins the running turn", async () => {
   const h = await harness("steer");
   await h.open();

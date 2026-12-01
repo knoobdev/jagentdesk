@@ -69,6 +69,7 @@ func (l *Local) Features(ctx context.Context) *wire.Features {
 				Profiles: c.Profiles, MaxWidth: c.MaxWidth, MaxHeight: c.MaxHeight, MaxFPS: c.MaxFPS})
 		}
 		f.Displays = true
+		f.AllDisplays = true
 	}
 	f.Cursor = b.Cursor != nil
 	if b.Clipboard != nil {
@@ -380,11 +381,26 @@ func (l *Local) input(ctx context.Context, a wire.InputAction) *wire.Error {
 	if werr != nil {
 		return werr
 	}
+	var members []platform.Display
+	if d.ID == control.AllDisplays {
+		ms, err := l.Ctl.Members(ctx)
+		if err != nil {
+			return wire.Errorf(wire.ErrScreenUnavailable, "%v", err)
+		}
+		members = ms
+	}
 	inside := func(x, y float64) (int, int, *wire.Error) {
 		if x < 0 || y < 0 || x >= float64(d.Bounds.W) || y >= float64(d.Bounds.H) {
 			return 0, 0, bad("point %.0f,%.0f is outside the %dx%d screen", x, y, d.Bounds.W, d.Bounds.H)
 		}
-		return d.Bounds.X + int(x+0.5), d.Bounds.Y + int(y+0.5), nil
+		dx, dy := d.Bounds.X+int(x+0.5), d.Bounds.Y+int(y+0.5)
+		// All displays: a point in the gap between monitors that do not touch reaches no screen.
+		if members != nil {
+			if _, ok := control.DisplayAt(members, dx, dy); !ok {
+				return 0, 0, bad("point %.0f,%.0f is between displays", x, y)
+			}
+		}
+		return dx, dy, nil
 	}
 	l.inputMu.Lock()
 	defer l.inputMu.Unlock()

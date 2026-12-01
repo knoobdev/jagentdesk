@@ -7,6 +7,11 @@ import type {
 } from "../session-ledger/ledger-builder.js";
 import { estimateTokens, renderUserMessages } from "../session-ledger/ledger-render.js";
 import type { LedgerNote, LedgerOpenItem } from "../session-ledger/ledger-schema.js";
+import {
+  RECITATION_PREFIX,
+  REGROUNDING_CLOSE_TAG,
+  REGROUNDING_OPEN_TAG,
+} from "./prompt-markers.js";
 
 /** Spec 42 §2: the "Where we are" block never exceeds this. */
 export const REGROUNDING_TOKEN_CAP = 3_000;
@@ -18,13 +23,7 @@ export const LEDGER_NUDGE_SHARE = 0.8;
 const MAX_INDEX_ENTRIES = 60;
 /** The newest user messages are cut last, after everything but the next step. */
 const USER_MESSAGES_KEEP_RECENT = 3;
-/** Spec 42 §2: marks the recitation line as context so the model never reads it as a request. */
-export const RECITATION_PREFIX = "[JAgentDesk context, not a new request]";
-
-export const LEDGER_NUDGE_TEXT =
-  "(JAgentDesk) Your context window is over 80 % full and will be compacted soon. Before you go on " +
-  "with this message, call update_session_ledger with the decisions made so far (one-line reason " +
-  "each), the open items and the next step, so they survive the compaction.";
+export { LEDGER_NUDGE_TEXT, RECITATION_PREFIX } from "./prompt-markers.js";
 
 /** Spec 42 §3 Claude PreCompact hook: the same instruction, for the compaction itself. */
 export const PRE_COMPACT_INSTRUCTION =
@@ -193,7 +192,7 @@ function renderMemories(document: RegroundingDocument): string[] {
 
 export function renderRegroundingBlock(document: RegroundingDocument): string {
   return [
-    "<jagentdesk-where-we-are>",
+    REGROUNDING_OPEN_TAG,
     "Your context was just compacted. JAgentDesk rebuilt this from its session ledger and the " +
       "timeline (no model wrote it). Where it differs from your summary, trust this.",
     "",
@@ -213,7 +212,7 @@ export function renderRegroundingBlock(document: RegroundingDocument): string {
     ),
     ...renderArtifactIndex(document),
     ...renderMemories(document),
-    "</jagentdesk-where-we-are>",
+    REGROUNDING_CLOSE_TAG,
   ].join("\n");
 }
 
@@ -291,7 +290,7 @@ export function fitRegroundingBlock(
   }
   // Last resort for a single enormous next step: hard cut, keeping the closing tag.
   if (estimateTokens(text) > capTokens) {
-    const closing = "\n</jagentdesk-where-we-are>";
+    const closing = `\n${REGROUNDING_CLOSE_TAG}`;
     text = `${text.slice(0, capTokens * 4 - closing.length - 2)}…${closing}`;
   }
   return { text, estimatedTokens: estimateTokens(text) };

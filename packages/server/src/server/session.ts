@@ -1,4 +1,5 @@
 import { createBuiltinCoreServices } from "./plugins/builtin/services.js";
+import { TunnelSession, type TunnelManager } from "./tunnels/index.js";
 import { builtinServerRegistry } from "./plugins/builtin/loaded.js";
 import type { BuiltinDaemonScope, BuiltinServerSession } from "./plugins/builtin/host.js";
 import {
@@ -185,7 +186,7 @@ import {
   toAgentPayload,
 } from "./agent/agent-projections.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
-import { buildAgentPrompt } from "./agent/prompt-attachments.js";
+import { buildAgentPrompt, resolveAgentPrompt } from "./agent/prompt-attachments.js";
 import {
   startsWithCommand,
   withMemoryBlock,
@@ -552,6 +553,12 @@ type WorkspaceUpdatePayload = Extract<
   { type: "workspace_update" }
 >["payload"];
 
+interface PendingWorkspaceFlush {
+  optionsByWorkspaceId: Map<string, WorkspaceUpdateOptions | undefined>;
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
 interface WorkspaceUpdatesSubscriptionState {
   subscriptionId: string;
   filter?: WorkspaceUpdatesFilter;
@@ -559,6 +566,9 @@ interface WorkspaceUpdatesSubscriptionState {
   pendingUpdatesByWorkspaceId: Map<string, WorkspaceUpdatePayload>;
   lastEmittedByWorkspaceId: Map<string, WorkspaceUpdatePayload>;
   visibleEmptyProjectIds?: Set<string>;
+  // One descriptor build runs at a time; triggers that arrive meanwhile merge into one queued flush.
+  activeFlush: Promise<void> | null;
+  queuedFlush: PendingWorkspaceFlush | null;
 }
 
 class SessionRequestError extends Error {
@@ -640,6 +650,8 @@ export interface SessionOptions {
   };
 
   pushNotifications: PushNotifications;
+  /** Plugin tunnel providers (ADR-0079); absent when the daemon runs without plugins. */
+  tunnelManager?: TunnelManager | null;
 
   /** The host's notification list (ADR-0063); absent in tests that do not need it. */
   notificationFeed?: NotificationFeed;
@@ -823,6 +835,9 @@ export interface SessionOptions {
     removePlugin(pluginId: string): Promise<void>;
     subscribe(listener: (pluginId: string) => void): () => void;
     subscribeSettings?(listener: (pluginId: string, settingsId: string) => void): () => void;
+    subscribeUsageReports?(
+      listener: (report: import("@jagentdesk/protocol/messages").UsageReportEntry) => void,
+    ): () => void;
     catalog: import("./plugins/index.js").PluginService["catalog"];
     invokePluginRpc(pluginId: string, method: string, input: unknown): Promise<unknown>;
     subscribePluginRpc(
@@ -947,7 +962,7 @@ function hasInitialCreationPrompt(
   return Boolean(
     request &&
     buildAgentPrompt(request.initialPrompt?.trim() ?? "", request.images, request.attachments)
-      .length,
+      .length > 0,
   );
 }
 
@@ -1020,9 +1035,13 @@ function resolveAgentSubscriptionSnapshotIds(
   return payload.entries.map((entry) => entry.agent.id);
 }
 
+// Connections on one daemon share refreshes; independent managers own independent agents.
+const pendingAgentRefreshes = new WeakMap<AgentManager, Map<string, Promise<ManagedAgent>>>();
+
 export class Session {
   private readonly authorization: SessionAuthorization;
   private readonly connectedHostSession: ConnectedHostSession | null;
+  private readonly tunnelSession: TunnelSession | null;
   private routed = false;
   private hostSourceId: string;
   isRouted(): boolean {
@@ -1184,6 +1203,7 @@ export class Session {
   }
 
   private unsubscribePluginChanges: (() => void) | null = null;
+  private unsubscribeUsageReports: (() => void) | null = null;
 
   private registryMutationQueue: Promise<void> = Promise.resolve();
 
@@ -1212,8 +1232,6 @@ export class Session {
   private readonly agentUpdates: AgentUpdatesService;
 
   private workspaceUpdatesSubscription: WorkspaceUpdatesSubscriptionState | null = null;
-
-  private readonly workspaceUpdateTails = new Map<string, Promise<void>>();
 
   private clientActivity: {
     deviceType: "web" | "mobile";
@@ -1367,6 +1385,7 @@ export class Session {
     this.authorization = new SessionAuthorization(resolveSessionPermissions(options, scopes));
     this.hostSourceId = resolveHostSource(options);
     this.connectedHostSession = createHostSession(options, this);
+    this.tunnelSession = createTunnelSession(options, this);
     this.onMessage = onMessage;
     this.onMessageToSource = onMessageToSource
       ? (source, message) =>
@@ -1769,6 +1788,8 @@ export class Session {
       listProviderSubagentActivity: async () => this.agentManager.listProviderSubagentActivity(),
       listTerminalActivityContributions: () => this.listTerminalActivityContributions(),
       isProviderVisibleToClient: (provider) => this.isProviderVisibleToClient(provider),
+      resolveWorkspaceName: (workspace, nameOptions) =>
+        this.resolveWorkspaceDescriptorName(workspace, nameOptions),
       buildWorkspaceDescriptor: (input) => this.buildWorkspaceDescriptor(input),
     });
 
@@ -1813,6 +1834,7 @@ export class Session {
     this.pluginRuntime = pluginRuntime;
     this.builtinSession = this.createBuiltinSession(pluginRuntime);
     this.unsubscribePluginChanges = this.subscribeToPluginChanges(pluginRuntime);
+    this.unsubscribeUsageReports = this.subscribeToUsageReports(pluginRuntime);
 
     this.sessionLogger.trace({}, "agent.session.lifecycle.created");
   }
@@ -3130,6 +3152,7 @@ export class Session {
     // left-to-right `??` short-circuit chain exactly.
     const dispatchers: Array<() => Promise<void> | undefined> = [
       () => this.connectedHostSession?.dispatch(msg),
+      () => this.tunnelSession?.dispatch(msg),
       () =>
         msg.type === "workspace.setup.subscribe.request"
           ? this.subscribeWorkspaceSetup(msg)
@@ -3507,6 +3530,17 @@ export class Session {
   private stopDisabledBuiltinStreams(): void {
     const builtin = this.pluginRuntime?.builtin;
     if (!builtin) return;
+  }
+
+  /** Live usage (Claude/Codex rate-limit events). emit() delivers it only to subscribed sources. */
+  private subscribeToUsageReports(
+    pluginRuntime: SessionOptions["pluginRuntime"],
+  ): (() => void) | null {
+    return (
+      pluginRuntime?.subscribeUsageReports?.((report) => {
+        this.emit({ type: "status", payload: { status: "usage_report_changed", report } });
+      }) ?? null
+    );
   }
 
   private subscribeToPluginChanges(
@@ -4504,8 +4538,8 @@ export class Session {
       await this.workspaceFilesSession.handleFileTransferFrame(binaryFrame.frame);
       return;
     }
-    // Screen frames only flow daemon → client.
-    if (binaryFrame.kind === "screen") return;
+    // Screen frames and screen video only flow daemon → client.
+    if (binaryFrame.kind === "screen" || binaryFrame.kind === "screen_video") return;
     this.terminalStreamControllerForSource(source).handleBinaryFrame(binaryFrame.frame);
   }
 
@@ -6081,39 +6115,26 @@ export class Session {
 
     try {
       await this.restoreOwningWorkspaceForLegacyAgentRefresh(agentId);
-      await unarchiveAgentState(this.agentStorage, this.agentManager, agentId);
-      let snapshot: ManagedAgent;
-      const existing = this.agentManager.getAgent(agentId);
-      if (existing) {
-        await this.interruptAgentIfRunning(agentId);
-        snapshot = await this.agentManager.reloadAgentSession(agentId, undefined, {
-          rehydrateFromDisk: true,
-        });
-      } else {
-        const record = await this.agentStorage.get(agentId);
-        if (!record) {
-          throw new Error(`Agent not found: ${agentId}`);
-        }
-        const registeredProviderIds = this.providerSnapshotManager.listRegisteredProviderIds();
-        if (!isStoredAgentProviderAvailable(record, registeredProviderIds)) {
-          throw new Error(`Agent ${agentId} references unavailable provider '${record.provider}'`);
-        }
-        if (!toAgentPersistenceHandle(registeredProviderIds, record.persistence)) {
-          throw new Error(`Agent ${agentId} cannot be refreshed because it lacks persistence`);
-        }
-        // Share the loader's per-agent in-flight operation with timeline fetches.
-        // Unarchiving publishes the record before provider resume finishes, so
-        // the agent pane can otherwise race this request and resume it twice.
-        snapshot = await ensureAgentLoaded(agentId, {
-          agentManager: this.agentManager,
-          agentStorage: this.agentStorage,
-          broadcastTimeline: true,
-          logger: this.sessionLogger,
-        });
+      // Runtime replacement is serialized, but the reply also needs provider history.
+      // Another replacement during hydration can remove the agent before that reply.
+      // Share the whole reload and hydration across connections, including failures.
+      const refreshes =
+        pendingAgentRefreshes.get(this.agentManager) ?? new Map<string, Promise<ManagedAgent>>();
+      pendingAgentRefreshes.set(this.agentManager, refreshes);
+      let refresh = refreshes.get(agentId);
+      if (!refresh) {
+        const started = this.refreshAgentFromPersistence(agentId);
+        refresh = started;
+        refreshes.set(agentId, started);
+        void started
+          .catch(() => undefined)
+          .finally(() => {
+            if (refreshes.get(agentId) === started) refreshes.delete(agentId);
+          });
       }
-      await this.agentManager.hydrateTimelineFromProvider(agentId, { broadcast: true });
-      await this.agentUpdates.forwardLiveAgent(snapshot);
+      const snapshot = await refresh;
       const timelineSize = this.agentManager.getTimeline(agentId).length;
+      await this.agentUpdates.forwardLiveAgent(snapshot);
       if (requestId) {
         this.emit({
           type: "status",
@@ -6149,6 +6170,41 @@ export class Session {
         },
       });
     }
+  }
+
+  private async refreshAgentFromPersistence(agentId: string): Promise<ManagedAgent> {
+    await unarchiveAgentState(this.agentStorage, this.agentManager, agentId);
+    let snapshot: ManagedAgent;
+    const existing = this.agentManager.getAgent(agentId);
+    if (existing) {
+      await this.interruptAgentIfRunning(agentId);
+      snapshot = await this.agentManager.reloadAgentSession(agentId, undefined, {
+        rehydrateFromDisk: true,
+      });
+    } else {
+      const record = await this.agentStorage.get(agentId);
+      if (!record) {
+        throw new Error(`Agent not found: ${agentId}`);
+      }
+      const registeredProviderIds = this.providerSnapshotManager.listRegisteredProviderIds();
+      if (!isStoredAgentProviderAvailable(record, registeredProviderIds)) {
+        throw new Error(`Agent ${agentId} references unavailable provider '${record.provider}'`);
+      }
+      if (!toAgentPersistenceHandle(registeredProviderIds, record.persistence)) {
+        throw new Error(`Agent ${agentId} cannot be refreshed because it lacks persistence`);
+      }
+      // Share the loader's per-agent in-flight operation with timeline fetches.
+      // Unarchiving publishes the record before provider resume finishes, so
+      // the agent pane can otherwise race this request and resume it twice.
+      snapshot = await ensureAgentLoaded(agentId, {
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        broadcastTimeline: true,
+        logger: this.sessionLogger,
+      });
+    }
+    await this.agentManager.hydrateTimelineFromProvider(agentId, { broadcast: true });
+    return snapshot;
   }
 
   private async handleCancelAgentRequest(agentId: string, requestId?: string): Promise<void> {
@@ -7102,7 +7158,7 @@ export class Session {
       worktreeSlug,
       projectKind: (resolvedProjectRecord?.kind ?? "directory") === "git" ? "git" : "non_git",
       workspaceKind: workspace.kind,
-      name: resolveWorkspaceDisplayName(workspace),
+      name: this.resolveWorkspaceDescriptorName(workspace, { includeGitData: false }),
       title: workspace.title,
       pinnedAt: workspace.pinnedAt,
       ...(workspace.labels && workspace.labels.length > 0 ? { labels: workspace.labels } : {}),
@@ -7161,12 +7217,9 @@ export class Session {
       return base;
     }
 
-    const checkout = checkoutLiteFromGitSnapshot(workspace.cwd, snapshot.git);
-    const displayName = deriveWorkspaceDisplayName({ cwd: workspace.cwd, checkout });
-
     return {
       ...base,
-      name: resolveWorkspaceName({ title: workspace.title, derivedDisplayName: displayName }),
+      name: this.resolveWorkspaceDescriptorName(workspace, { includeGitData: true, snapshot }),
       diffStat: snapshot.git.diffStat ?? null,
       gitRuntime: this.buildWorkspaceGitRuntimePayload(snapshot) ?? undefined,
       githubRuntime: this.buildWorkspaceGitHubRuntimePayload(snapshot),
@@ -7224,6 +7277,27 @@ export class Session {
       },
       githubRuntime: null,
     };
+  }
+
+  private resolveWorkspaceDescriptorName(
+    workspace: PersistedWorkspaceRecord,
+    options: { includeGitData: boolean; snapshot?: WorkspaceGitRuntimeSnapshot | null },
+  ): string {
+    if (workspace.title != null) {
+      return workspace.title;
+    }
+    if (options.includeGitData && workspace.kind !== "directory") {
+      const snapshot =
+        options.snapshot !== undefined
+          ? options.snapshot
+          : this.workspaceRuntimeStore.get(workspace.cwd);
+      if (snapshot) {
+        const checkout = checkoutLiteFromGitSnapshot(workspace.cwd, snapshot.git);
+        const displayName = deriveWorkspaceDisplayName({ cwd: workspace.cwd, checkout });
+        return resolveWorkspaceName({ title: workspace.title, derivedDisplayName: displayName });
+      }
+    }
+    return resolveWorkspaceDisplayName(workspace);
   }
 
   private async buildWorkspaceDescriptor(input: {
@@ -7577,47 +7651,101 @@ export class Session {
     await this.enqueueWorkspaceUpdates(uniqueWorkspaceIds, subscription, options);
   }
 
+  // A caller that did not ask for git-state dedupe needs its update even when git is unchanged,
+  // so a merged flush dedupes only when every merged trigger asked for it.
+  private mergeWorkspaceUpdateOptions(
+    existing: WorkspaceUpdateOptions | undefined,
+    incoming: WorkspaceUpdateOptions | undefined,
+  ): WorkspaceUpdateOptions | undefined {
+    if (!existing) return incoming;
+    if (!incoming) return { ...existing, dedupeGitState: false };
+    return {
+      dedupeGitState: existing.dedupeGitState === true && incoming.dedupeGitState === true,
+      optimisticStatus: incoming.optimisticStatus ?? existing.optimisticStatus,
+      removedProjectId: incoming.removedProjectId ?? existing.removedProjectId,
+    };
+  }
+
+  // Overlapping triggers (a reconnect storm, git watchers firing together) used to chain one full
+  // descriptor build per trigger. Now one build runs at a time per subscription, and every trigger
+  // that arrives meanwhile merges into a single queued follow-up build.
   private enqueueWorkspaceUpdates(
     workspaceIds: ReadonlySet<string>,
     subscription: WorkspaceUpdatesSubscriptionState,
     options: WorkspaceUpdateOptions | undefined,
   ): Promise<void> {
-    const previous = Array.from(workspaceIds, (workspaceId) =>
-      (this.workspaceUpdateTails.get(workspaceId) ?? Promise.resolve()).catch(() => undefined),
-    );
-    const next = Promise.all(previous).then(() =>
-      this.emitWorkspaceUpdateBatch(workspaceIds, subscription, options),
-    );
-    for (const workspaceId of workspaceIds) {
-      this.workspaceUpdateTails.set(workspaceId, next);
+    if (this.workspaceUpdatesSubscription !== subscription) {
+      return Promise.resolve();
     }
+    if (!subscription.queuedFlush) {
+      let resolveFlush!: () => void;
+      let rejectFlush!: (error: unknown) => void;
+      const promise = new Promise<void>((settle, fail) => {
+        resolveFlush = settle;
+        rejectFlush = fail;
+      });
+      subscription.queuedFlush = {
+        optionsByWorkspaceId: new Map(),
+        promise,
+        resolve: resolveFlush,
+        reject: rejectFlush,
+      };
+    }
+    for (const workspaceId of workspaceIds) {
+      const previousOptions = subscription.queuedFlush.optionsByWorkspaceId.get(workspaceId);
+      subscription.queuedFlush.optionsByWorkspaceId.set(
+        workspaceId,
+        this.mergeWorkspaceUpdateOptions(previousOptions, options),
+      );
+    }
+    const waiter = subscription.queuedFlush.promise;
+    if (!subscription.activeFlush) {
+      this.drainWorkspaceUpdateQueue(subscription);
+    }
+    return waiter;
+  }
 
-    const clearTail = () => {
-      for (const workspaceId of workspaceIds) {
-        if (this.workspaceUpdateTails.get(workspaceId) === next) {
-          this.workspaceUpdateTails.delete(workspaceId);
+  private drainWorkspaceUpdateQueue(subscription: WorkspaceUpdatesSubscriptionState): void {
+    const run = (async () => {
+      while (subscription.queuedFlush) {
+        const batch = subscription.queuedFlush;
+        subscription.queuedFlush = null;
+        if (this.workspaceUpdatesSubscription !== subscription) {
+          batch.resolve();
+          return;
+        }
+        try {
+          await this.emitWorkspaceUpdateBatch(batch.optionsByWorkspaceId, subscription);
+          batch.resolve();
+        } catch (error) {
+          batch.reject(error);
         }
       }
-    };
-    void next.then(clearTail, clearTail);
-    return next;
+    })().finally(() => {
+      if (subscription.activeFlush === run) {
+        subscription.activeFlush = null;
+      }
+      if (subscription.queuedFlush) {
+        this.drainWorkspaceUpdateQueue(subscription);
+      }
+    });
+    subscription.activeFlush = run;
   }
 
   private async emitWorkspaceUpdateBatch(
-    workspaceIds: ReadonlySet<string>,
+    optionsByWorkspaceId: ReadonlyMap<string, WorkspaceUpdateOptions | undefined>,
     subscription: WorkspaceUpdatesSubscriptionState,
-    options: WorkspaceUpdateOptions | undefined,
   ): Promise<void> {
     if (this.workspaceUpdatesSubscription !== subscription) {
       return;
     }
 
     const descriptorsByWorkspaceId = await this.buildWorkspaceDescriptorMap({
-      workspaceIds,
+      workspaceIds: optionsByWorkspaceId.keys(),
       includeGitData: true,
     });
 
-    for (const workspaceId of workspaceIds) {
+    for (const [workspaceId, options] of optionsByWorkspaceId) {
       if (this.workspaceUpdatesSubscription !== subscription) {
         return;
       }
@@ -7926,6 +8054,8 @@ export class Session {
           pendingUpdatesByWorkspaceId: new Map(),
           lastEmittedByWorkspaceId: new Map(),
           visibleEmptyProjectIds: new Set(),
+          activeFlush: null,
+          queuedFlush: null,
         };
       }
 
@@ -9165,49 +9295,57 @@ export class Session {
           ? { epoch: selectedTimeline.timeline.epoch, seq: selectedTimeline.endSeq }
           : null;
 
-      this.emitForSource(
-        {
-          type: "fetch_agent_timeline_response",
-          payload: {
-            requestId: msg.requestId,
-            agentId: msg.agentId,
-            agent: agentPayload,
-            direction,
-            projection,
-            epoch: selectedTimeline.timeline.epoch,
-            reset: fetchedControlTimeline.reset,
-            staleCursor: fetchedControlTimeline.staleCursor,
-            gap: fetchedControlTimeline.gap,
-            window: selectedTimeline.timeline.window,
-            startCursor,
-            endCursor,
-            hasOlder: selectedTimeline.hasOlder,
-            hasNewer: selectedTimeline.hasNewer,
-            ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
-            entries: selectedTimeline.entries
-              .filter((entry) => this.supportsTimelineItem(entry.item, source))
-              .map((entry) => ({
-                provider: snapshot.provider,
-                item: entry.item,
-                timestamp: entry.timestamp,
-                turnId: entry.turnId,
-                seqStart: entry.seqStart,
-                seqEnd: entry.seqEnd,
-                sourceSeqRanges: entry.sourceSeqRanges,
-                turnMetrics: entry.turnMetrics,
-                collapsed: (
-                  source
-                    ? this.supportsForSource(CLIENT_CAPS.reasoningMergeEnum, source)
-                    : this.supports(CLIENT_CAPS.reasoningMergeEnum)
-                )
-                  ? entry.collapsed
-                  : entry.collapsed.filter((value) => value !== "reasoning_merge"),
-              })),
-            error: null,
-          },
+      const response: SessionOutboundMessage = {
+        type: "fetch_agent_timeline_response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          agent: agentPayload,
+          direction,
+          projection,
+          epoch: selectedTimeline.timeline.epoch,
+          reset: fetchedControlTimeline.reset,
+          staleCursor: fetchedControlTimeline.staleCursor,
+          gap: fetchedControlTimeline.gap,
+          window: selectedTimeline.timeline.window,
+          startCursor,
+          endCursor,
+          hasOlder: selectedTimeline.hasOlder,
+          hasNewer: selectedTimeline.hasNewer,
+          ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
+          entries: selectedTimeline.entries
+            .filter((entry) => this.supportsTimelineItem(entry.item, source))
+            .map((entry) => ({
+              provider: snapshot.provider,
+              item: entry.item,
+              timestamp: entry.timestamp,
+              turnId: entry.turnId,
+              seqStart: entry.seqStart,
+              seqEnd: entry.seqEnd,
+              sourceSeqRanges: entry.sourceSeqRanges,
+              turnMetrics: entry.turnMetrics,
+              collapsed: (
+                source
+                  ? this.supportsForSource(CLIENT_CAPS.reasoningMergeEnum, source)
+                  : this.supports(CLIENT_CAPS.reasoningMergeEnum)
+              )
+                ? entry.collapsed
+                : entry.collapsed.filter((value) => value !== "reasoning_merge"),
+            })),
+          error: null,
         },
-        source,
-      );
+      };
+      if (source && this.onMessageToSource) {
+        try {
+          await this.onMessageToSource(source, this.delivery.authorizeReply(response, source));
+        } catch (error) {
+          // A reply too large for the transport becomes a correlated error, so the caller can page.
+          if (error instanceof Error && error.message === "Logical message too large") throw error;
+          return;
+        }
+      } else {
+        this.emit(response);
+      }
     } catch (error) {
       this.sessionLogger.error(
         { err: error, agentId: msg.agentId },
@@ -10321,8 +10459,15 @@ export class Session {
       specPhaseText !== null ||
       Boolean(this.messageSkillIds(msg.skillIds, false)?.length) ||
       startsWithCommand(msg.text);
+    // Images uploaded with file.upload.request arrive as uploaded_file attachments with
+    // role "image"; they are read from $JAGENTDESK_HOME/uploads into native image blocks.
     const prompt = withMemoryBlock(
-      buildAgentPrompt(specPhaseText ?? msg.text, msg.images, msg.attachments),
+      await resolveAgentPrompt({
+        jagentdeskHome: this.jagentdeskHome,
+        text: specPhaseText ?? msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+      }),
       memory,
       { commandFirst },
     );
@@ -10370,7 +10515,9 @@ export class Session {
     agentId: string,
     prompt: AgentPromptInput,
   ): boolean {
-    if (msg.sourceAgentId) {
+    // Agent senders queue by default. A person, plugin, or UI action may ask to queue too: the
+    // message waits behind a running turn and is delivered as a normal user prompt.
+    if (msg.sourceAgentId || msg.activeTurnBehavior === "queue") {
       const receipt = enqueueAgentMessage(
         {
           agentManager: this.agentManager,
@@ -10381,13 +10528,19 @@ export class Session {
           recipientId: agentId,
           prompt,
           messageId: msg.messageId,
-          source: {
-            kind: "agent-message",
-            agentId: msg.sourceAgentId,
-            ...(msg.sourceAgentServerId ? { serverId: msg.sourceAgentServerId } : {}),
-          },
+          ...(msg.sourceAgentId
+            ? {
+                source: {
+                  kind: "agent-message" as const,
+                  agentId: msg.sourceAgentId,
+                  ...(msg.sourceAgentServerId ? { serverId: msg.sourceAgentServerId } : {}),
+                },
+              }
+            : {}),
           sessionMode: msg.sessionMode,
-          activeTurnBehavior: this.agentSenderBehavior(msg.activeTurnBehavior),
+          activeTurnBehavior: msg.sourceAgentId
+            ? this.agentSenderBehavior(msg.activeTurnBehavior)
+            : "queue",
           preparePrompt: msg.skillIds?.length
             ? (preparedPrompt) =>
                 withSkillInvocation({
@@ -10457,8 +10610,6 @@ export class Session {
     try {
       const agentId = resolved.agentId;
       await this.prepareAgentMessage(agentId, msg.text);
-      if (!msg.sourceAgentId && msg.activeTurnBehavior === "queue")
-        throw new Error('activeTurnBehavior "queue" needs an agent sender');
 
       // Spec mode (spec 28.4 step 2): the message becomes the pending phase's spec-kit command.
       // The command must lead the turn, so attached skills are not prefixed to it.
@@ -10717,7 +10868,9 @@ export class Session {
         event !== "plugin.notification" &&
         event !== "notifications.feed.changed" &&
         event !== "worktrees.changed" &&
-        event !== "browser.tabs.changed"
+        event !== "browser.tabs.changed" &&
+        // Older apps poll usage instead; this event only reaches sources that ask for it.
+        event !== "status.usage_report_changed"
       );
     return [...this.eventSubscriptions.values()].some(
       ({ owner, events }) =>
@@ -10867,6 +11020,8 @@ export class Session {
     this.unsubscribeBeforeWorkspacePublish = null;
     this.unsubscribePluginChanges?.();
     this.unsubscribePluginChanges = null;
+    this.unsubscribeUsageReports?.();
+    this.unsubscribeUsageReports = null;
     this.agentUpdates.dispose();
     await this.hubExecutionController?.cleanup();
     if (this.unsubscribeTerminalWorkspaceContributionEvents) {
@@ -10983,6 +11138,13 @@ function dedupeSlashCommands<T extends { name: string }>(commands: readonly T[])
     unique.push(command);
   }
   return unique;
+}
+
+function createTunnelSession(options: SessionOptions, session: Session): TunnelSession | null {
+  if (!options.tunnelManager) return null;
+  return new TunnelSession(options.tunnelManager, session.delivery, (message) =>
+    session.publish(message),
+  );
 }
 
 function createHostSession(options: SessionOptions, session: Session): ConnectedHostSession | null {

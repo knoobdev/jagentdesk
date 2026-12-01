@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
+import {
+  normalizeWorkspaceDescriptor,
+  type Agent,
+  type WorkspaceDescriptor,
+} from "@/stores/session-store";
 import { createPluginAgentSnapshot, createPluginWorkspaceSnapshot } from "./snapshots";
 
 const workspace: WorkspaceDescriptor = {
@@ -73,7 +77,10 @@ describe("plugin context snapshots", () => {
       archivingAt: null,
       diffStat: { additions: 12, deletions: 3 },
       parentWorkspaceId: null,
+      metadata: {},
     });
+    expect(Object.isFrozen(snapshot.metadata)).toBe(true);
+    expect(Reflect.set(snapshot.metadata, "body", "hostile")).toBe(false);
     expect(snapshot.diffStat).not.toBe(workspace.diffStat);
     expect(Object.isFrozen(snapshot)).toBe(true);
     expect(Object.isFrozen(snapshot.diffStat)).toBe(true);
@@ -127,5 +134,37 @@ describe("plugin context snapshots", () => {
     expect(snapshot.labels).toEqual({ phase: "implementation" });
     expect(agent.title).toBe("Implement plugin panels");
     expect(agent.labels).toEqual({ phase: "implementation" });
+  });
+});
+
+describe("plugin workspace snapshot metadata", () => {
+  it("carries deeply frozen workspace metadata through descriptor normalization", () => {
+    const normalized = normalizeWorkspaceDescriptor({
+      id: "workspace-meta",
+      projectId: "project-1",
+      projectDisplayName: "JAgentDesk",
+      projectRootPath: "/repo/jagentdesk",
+      workspaceDirectory: "/repo/jagentdesk/review",
+      projectKind: "git",
+      workspaceKind: "worktree",
+      name: "Review",
+      title: "Issue review",
+      status: "running",
+      statusEnteredAt: null,
+      activityAt: "2026-08-16T10:00:00.000Z",
+      archivingAt: null,
+      scripts: [],
+      metadata: {
+        issues: ["https://github.com/jagentdesk/jagentdesk/issues/42"],
+        body: "Track progress",
+      },
+    });
+    const snapshot = createPluginWorkspaceSnapshot(normalized);
+    expect(snapshot.metadata).toEqual({
+      issues: ["https://github.com/jagentdesk/jagentdesk/issues/42"],
+      body: "Track progress",
+    });
+    expect(Object.isFrozen(snapshot.metadata)).toBe(true);
+    expect(Object.isFrozen(snapshot.metadata.issues)).toBe(true);
   });
 });

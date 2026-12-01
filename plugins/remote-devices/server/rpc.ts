@@ -8,7 +8,7 @@ import type {
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { LiveFramePusher } from "./live-push.js";
-import { LiveVideoPusher } from "./live-video-push.js";
+import { LiveVideoPusher } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type {
   LiveCodec,
   LiveCursor,
@@ -240,7 +240,10 @@ export function createRemoteDevicesSession(params: {
         service.resumeAgents(message.key);
         return {};
       case "remote_devices.input.request":
-        await service.input(USER, message.key, message.action, { space: "device" });
+        await service.input(USER, message.key, message.action, {
+          space: "device",
+          ...(message.display ? { liveDisplay: message.display } : {}),
+        });
         return {};
       case "remote_devices.button.request":
         await service.button(USER, message.key, message.button);

@@ -23,7 +23,7 @@ import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { Agent } from "@/stores/session-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
-import { encodeImages } from "@/utils/encode-images";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { shouldAutoFocusWorkspaceDraftComposer } from "@/screens/workspace/workspace-draft-pane-focus";
 import { runOrchestrateClientCommand } from "@/orchestration/start-objective";
@@ -36,13 +36,12 @@ import {
 import type { AgentCapabilityFlags } from "@jagentdesk/protocol/agent-types";
 import type { AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
-import type { WorkspaceComposerAttachment } from "@/attachments/types";
+import type { AttachmentMetadata, WorkspaceComposerAttachment } from "@/attachments/types";
 import {
   useDraftWorkspaceAttachmentScopeKey,
   useWorkspaceAttachmentScopeKey,
   useWorkspaceAttachmentsStore,
 } from "@/attachments/workspace-attachments-store";
-import type { UserMessageImageAttachment } from "@/types/stream";
 import { COMPACT_CONTENT_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import type { WorkspaceDraftTabSetup } from "@/workspace-tabs/model";
@@ -149,7 +148,7 @@ async function submitDraftCreateRequest(input: {
   draftId: string;
   attempt: { clientMessageId: string };
   text: string;
-  images?: UserMessageImageAttachment[];
+  images?: AttachmentMetadata[];
   attachments?: unknown;
   cwd: string;
   client: DaemonClient | null;
@@ -224,12 +223,14 @@ async function createDraftAgent(input: {
   workspaceId: string;
   text: string;
   clientMessageId: string;
-  images?: UserMessageImageAttachment[];
+  images?: AttachmentMetadata[];
   attachments?: unknown;
 }): Promise<AgentSnapshotPayload> {
   const { client, config, workspaceId, text, clientMessageId } = input;
-  const imagesData = await encodeImages(input.images);
-  const attachmentsArray = Array.isArray(input.attachments) ? input.attachments : undefined;
+  // Images go up with file.upload.request and ride along as uploaded_file attachments.
+  const attachmentsArray = Array.isArray(input.attachments) ? input.attachments : [];
+  const imagePayload = await prepareImageAttachmentsForSend({ client, images: input.images });
+  const mergedAttachments = [...attachmentsArray, ...(imagePayload.attachments ?? [])];
   const options = {
     idempotencyKey: input.draftId,
     config,
@@ -237,8 +238,8 @@ async function createDraftAgent(input: {
     workspaceId,
     ...(text ? { initialPrompt: text } : {}),
     clientMessageId,
-    ...(imagesData && imagesData.length > 0 ? { images: imagesData } : {}),
-    ...(attachmentsArray && attachmentsArray.length > 0 ? { attachments: attachmentsArray } : {}),
+    ...(imagePayload.images ? { images: imagePayload.images } : {}),
+    ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
   };
   const creation = useWorkspaceDraftSubmissionStore.getState().creationByDraftId[input.draftId];
   return creation ? creation.retry(options) : client.createAgent(options);

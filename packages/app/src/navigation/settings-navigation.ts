@@ -41,7 +41,7 @@ export type SettingsView =
   | { kind: "root" }
   | { kind: "section"; section: SettingsSectionSlug }
   | { kind: "clientHost"; serverId: string }
-  | { kind: "host"; serverId: string; section: HostSectionSlug }
+  | { kind: "host"; serverId: string; section: HostSectionSlug; itemId?: string }
   | { kind: "project"; serverId: string; projectId: string };
 
 export function openHostOverview(serverId: string): void {
@@ -78,5 +78,7 @@ export function returnFromSettings(view: SettingsView): void {
   if (view.kind === "clientHost") parent = buildSettingsSectionRoute("hosts");
   if (view.kind === "plugin") parent = buildSettingsHostSectionRoute(view.serverId, "plugins");
   if (view.kind === "project") parent = buildProjectsSettingsRoute(view.serverId);
+  if (view.kind === "host" && view.itemId)
+    parent = buildSettingsHostSectionRoute(view.serverId, view.section);
   router.dismissTo(parent as Href);
 }

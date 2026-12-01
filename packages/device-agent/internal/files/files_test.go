@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,15 @@ func TestOutsideRootRefused(t *testing.T) {
 	}
 	if _, _, werr := m.List(filepath.Join(root, "..", "x")); werr == nil || werr.Code != wire.ErrNotPermitted {
 		t.Fatalf("dotdot: %v", werr)
+	}
+	// On Windows "/" and "\\Users" are relative to the current drive, not
+	// absolute; the Files tab opens at a root's own path instead.
+	if runtime.GOOS == "windows" {
+		for _, p := range []string{"/", `\Users`} {
+			if _, _, werr := m.List(p); werr == nil || werr.Code != wire.ErrBadRequest {
+				t.Fatalf("%s: %v", p, werr)
+			}
+		}
 	}
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(root, "link")); err == nil {
@@ -57,7 +67,10 @@ func TestPushResumeAcrossRestart(t *testing.T) {
 	if a, _ := m.PushChunk("tx1", 5, data[5:10]); a != ack {
 		t.Fatalf("ack %d", a)
 	}
-	// "Disconnect": a fresh manager over the same spool resumes.
+	// Restart: the old manager lets go of the partial (StopAll on disconnect,
+	// or the process exits) and a fresh one over the same spool resumes. On
+	// Windows a partial still open would block the final rename.
+	m.StopAll()
 	m2, _ := NewManager(m.roots, m.spoolDir)
 	off, werr = m2.PushBegin("tx1", target, int64(len(data)), hexsum, false)
 	if werr != nil || off != int64(wire.FileChunkBytes) {

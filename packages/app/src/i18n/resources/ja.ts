@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const ja: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.ja,
   progress: progressStrings.ja,
   detached: detachedStrings.ja,
@@ -274,6 +276,9 @@ export const ja: TranslationResources = {
       searchPlaceholder: "モードを検索...",
       selectWithValue: "エージェントモードを選択（{{value}}）",
     },
+    sheet: {
+      title: "エージェント設定",
+    },
     hints: {
       thinking: "思考モード",
       model: "モデルを変更",
@@ -301,7 +306,8 @@ export const ja: TranslationResources = {
       notFound: "エージェントが見つかりません",
       failedToLoad: "エージェントの読み込みに失敗しました",
       reconnecting: "再接続中...",
-      timelineSyncFailed: "エージェントの履歴を更新できませんでした。再試行しています…",
+      timelineSyncFailed: "エージェントの履歴を更新できませんでした。",
+      timelineSyncRetrying: "再試行しています…",
       archivingTitle: "エージェントをアーカイブ中...",
       archivingSubtitle: "このエージェントをアーカイブするまでお待ちください。",
     },
@@ -1869,6 +1875,11 @@ export const ja: TranslationResources = {
     providers: "プロバイダー",
     models: "モデル",
     model: "モデル",
+    searchModelsAndProfilesPlaceholder: "モデルとプロファイルを検索...",
+    olderModels: "以前のモデル ({{count}})",
+    allModels: "すべてのモデル ({{count}})",
+    olderTag: "以前",
+    allModelsTag: "すべてのモデル",
   },
   providerCatalog: {
     title: "プロバイダーを追加",
@@ -3203,6 +3214,14 @@ export const ja: TranslationResources = {
         noSearchMatches: "検索に一致するモデルがありません",
         noneDetected: "モデルが検出されませんでした",
         discovered: "検出済み",
+        shownInfo: "チェックしたモデルが選択肢の先頭に表示されます。残りも検索で見つかります。",
+        shownCount: "表示中 ({{count}})",
+        allShown: "すべてのモデルを表示中",
+        resetShown: "リセット",
+        resetShownLabel: "選択肢にすべてのモデルを表示",
+        shownReset: "すべてのモデルを表示しています",
+        failedToSaveShown: "表示するモデルを保存できませんでした",
+        noCustom: "カスタムモデルはありません",
         custom: "カスタムモデル",
         updated: "{{time}}に更新",
       },

@@ -174,6 +174,23 @@ Re-measure on `Keyboard.addListener('keyboardDidShow'|'keyboardDidHide')` only
 to refresh the snapshot if the keyboard was mid-transition when the popover
 opened.
 
+On iOS `KeyboardTranslateView` moves the composer on the native driver, which
+skips the shadow tree. It commits the resting lift there once the keyboard
+settles, so `measureInWindow` includes the lift at rest and misses it while the
+keyboard moves. The resting commit also keeps touches working: Pressability
+measures a `Pressable`'s press region in the shadow tree, and a tap that drifts a
+few points out of an unlifted region is dropped (Send, attach and the model
+selector in the dock all hit this).
+
+`Combobox` positions its native popover with floating-ui against the window,
+which the software keyboard covers, so it adds the settled keyboard height
+(`useSettledKeyboardHeight`) to its bottom collision padding. That height
+changes on `keyboardDidShow`/`keyboardDidHide`, at the end of the move, when the
+resting lift is in the shadow tree. A height taken at `keyboardWillShow`
+measures the trigger before it lifts and leaves the popover over the keyboard;
+opening the model picker hides and re-shows the keyboard on the way to its
+search input.
+
 ## Gotcha 4 — Host-relative positioning before platform offsets
 
 The generic anchored-overlay rule is:

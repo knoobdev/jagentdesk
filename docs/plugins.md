@@ -111,6 +111,13 @@ A reload retires their native sessions; the next prompt reopens a resumable sess
 an already closed provider session does not issue another native close. Provider launch
 configuration preserves custom-provider environment overlays and internal MCP approval rules.
 
+Both sides of the provider protocol ignore fields they do not know. A list element of an unknown
+kind, such as a prompt content block, a command kind, or a timeline item, is dropped and the rest of
+the input or event is kept. The daemon drops an event of a kind it does not know and keeps the
+connection open. JAgentDesk supplies the SDK at runtime, so both sides read with the daemon's
+parser. An input the provider must act on still needs a connection capability, as
+`session.launch_wrap` does.
+
 `agent.open.before` can attach per-agent tools, MCP servers and instructions. These are launch
 state, not persisted user configuration. Tools are filtered through the provider's
 `jagentdeskTools` policy. Tool and MCP name collisions fail before the session opens.
@@ -215,6 +222,16 @@ its plugin and removes its cards. Usage opens from the sidebar. Its Sources list
 visibility on this device; the Built-in switches control discovery on the host. Quota fetches run
 while Usage, a context popover, or the visible sidebar summary needs them. Per-turn token and cost
 history belongs to the `insights` built-in.
+
+The `cloudflared-tunnel` and `tailscale-funnel` built-ins register tunnel providers through
+`server.registerTunnelProvider()` and start off (ADR-0079): putting a local service on the Internet
+is something the user turns on. Both start without installed binaries or credentials and report
+availability through `status()`. `cloudflared-tunnel` runs quick tunnels only, with `--url` set to
+the exposure target; a named Cloudflare tunnel routes through the dashboard, so its URL would not
+serve the target. `tailscale-funnel` runs `tailscale funnel` in the foreground: with `--bg`,
+tailscaled keeps the Funnel public after a crash with no owner. The daemon's `TunnelManager` refuses
+any target on this machine at one of its own listener ports (the WebSocket/HTTP API and the agent
+endpoint) with `reserved_target`; `tunnel.exposure.open/close` need `daemon.manage`.
 
 Plugin tools are captured once per agent, including stateless HTTP MCP access, so a toggle changes
 new agents' catalogs only. Session subscriptions and background services still stop on disable. Do

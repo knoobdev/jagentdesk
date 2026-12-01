@@ -7,6 +7,7 @@ import {
   SCRCPY_VERSION,
   ScrcpyVideoParser,
   encodeKeycode,
+  encodeResetVideo,
   encodeRotate,
   encodeText,
   encodeTouch,
@@ -25,7 +26,7 @@ describe("scrcpy", () => {
     expect(digest).toBe(SCRCPY_SERVER_SHA256);
   });
 
-  it("starts the server with the pinned version, H.264, ≤ 1280 px and ≤ 15 fps", () => {
+  it("starts the server with the pinned version, H.264, ≤ 1280 px and ≤ 30 fps (ADR-0080)", () => {
     const args = scrcpyServerArgs("0a1b2c3d");
     expect(args.slice(0, 5)).toEqual([
       "CLASSPATH=/data/local/tmp/jagentdesk-scrcpy-server.jar",
@@ -38,7 +39,8 @@ describe("scrcpy", () => {
     expect(args).toContain("tunnel_forward=true");
     expect(args).toContain("video_codec=h264");
     expect(args).toContain("max_size=1280");
-    expect(args).toContain("max_fps=15");
+    expect(args).toContain("max_fps=30");
+    expect(args).toContain("video_bit_rate=4000000");
     expect(args).toContain("audio=false");
   });
 
@@ -72,6 +74,8 @@ describe("scrcpy", () => {
     expect(text.subarray(5).toString("utf8")).toBe("héllo");
     expect(encodeText("x".repeat(301))).toHaveLength(2);
     expect([...encodeRotate()]).toEqual([11]);
+    // TYPE_RESET_VIDEO in the bundled v5.0.1 jar: a new SPS/PPS + IDR follows.
+    expect([...encodeResetVideo()]).toEqual([17]);
   });
 
   it("parses codec id, session and media packets across chunk boundaries", () => {
@@ -99,8 +103,14 @@ describe("scrcpy", () => {
     expect(events).toEqual([
       { type: "codec", codecId: 0x68323634 },
       { type: "session", width: 576, height: 1280 },
-      { type: "packet", config: true, keyFrame: false, data: Buffer.from([0, 0, 1]) },
-      { type: "packet", config: false, keyFrame: true, data: Buffer.from([9, 8, 7, 6]) },
+      { type: "packet", config: true, keyFrame: false, ptsUs: 0, data: Buffer.from([0, 0, 1]) },
+      {
+        type: "packet",
+        config: false,
+        keyFrame: true,
+        ptsUs: 1234,
+        data: Buffer.from([9, 8, 7, 6]),
+      },
     ]);
   });
 });

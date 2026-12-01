@@ -11,6 +11,7 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "argocd",
   "signoz",
   "sentry",
+  "mcp-manager",
   "devices",
   "workbench",
   "forge-hub",
@@ -42,6 +43,8 @@ export const BUNDLED_PLUGIN_IDS = [
   "opencode-go-usage-source",
   "openrouter-host-usage-source",
   "zai-usage-source",
+  "cloudflared-tunnel",
+  "tailscale-funnel",
 ] as const;
 export const BUILTIN_PLUGIN_IDS = [...STATIC_BUILTIN_PLUGIN_IDS, ...BUNDLED_PLUGIN_IDS] as const;
 export const GENERATED_BUILTIN_MANIFESTS = [
@@ -121,6 +124,14 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     description:
       "Search Sentry issues, events, traces, releases, alerts, crons, dashboards and replays.",
     defaultEnabled: false,
+    requires: [],
+  },
+  {
+    id: "mcp-manager",
+    name: "MCP servers",
+    description:
+      "Agents find, install (with your approval), sign in to and use any MCP server, on every provider.",
+    defaultEnabled: true,
     requires: [],
   },
   {
@@ -337,6 +348,21 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     name: "Remote devices",
     description: "Let agents control computers and phones through a device agent over the relay.",
     defaultEnabled: true,
+    requires: [],
+  },
+  {
+    id: "cloudflared-tunnel",
+    name: "Cloudflare quick tunnels",
+    description:
+      "Expose a local HTTP service at a public trycloudflare.com URL through cloudflared.",
+    defaultEnabled: false,
+    requires: [],
+  },
+  {
+    id: "tailscale-funnel",
+    name: "Tailscale Funnel",
+    description: "Expose a local HTTP service at a public URL through Tailscale Funnel.",
+    defaultEnabled: false,
     requires: [],
   },
 ] as const;

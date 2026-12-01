@@ -116,13 +116,34 @@ const SIDELOAD_REQUESTS = [
   "sideload.ipa.upload.request",
 ] as const;
 
+// ADR-0080 RPCs follow the dotted naming (docs/rpc-namespacing.md). They act on the same client's
+// screen subscriptions, so both namespaces share one DevicesSession per client session.
+const SIMULATOR_DOTTED_REQUESTS = [
+  "simulator.input.press_key.request",
+  "simulator.screen.request_keyframe.request",
+] as const;
+
 export function register(host: BuiltinServerHost) {
   const daemon = host.backgroundService((core) => new DevicesDaemon(core));
-  host.rpc(
-    "simulator/",
-    SIMULATOR_REQUESTS,
-    (services) => new DevicesSession(services, services.service(daemon)?.physicalDevices ?? null),
-  );
+  const sessions = new WeakMap<BuiltinSessionServices, DevicesSession>();
+  const devicesSession = (services: BuiltinSessionServices): BuiltinSessionContribution => {
+    let session = sessions.get(services);
+    if (!session) {
+      session = new DevicesSession(services, services.service(daemon)?.physicalDevices ?? null);
+      sessions.set(services, session);
+    }
+    const owned = session;
+    return {
+      handle: (message) => owned.handle(message),
+      stop: () => {
+        if (sessions.get(services) !== owned) return;
+        sessions.delete(services);
+        owned.stop();
+      },
+    };
+  };
+  host.rpc("simulator/", SIMULATOR_REQUESTS, devicesSession);
+  host.rpc("simulator.", SIMULATOR_DOTTED_REQUESTS, devicesSession);
   const sideloadSession = (services: BuiltinSessionServices): BuiltinSessionContribution => {
     const sideload = services.service(daemon)?.sideload;
     if (!sideload)

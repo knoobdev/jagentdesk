@@ -282,7 +282,8 @@ messages or transfers.
 
 App and daemon versions drift in the wild. Wire schemas stay append-only and new features gate on
 `server_info.features`. New wire enum values are gated at serialization with
-`session.supports(CLIENT_CAPS.someCapability)`. The full contract is in
+`session.supports(CLIENT_CAPS.someCapability)`. An older reader skips an unknown value inside a
+list; gate it anyway when the old client must see something. The full contract is in
 [protocol-compatibility.md](protocol-compatibility.md).
 
 ## Agent lifecycle

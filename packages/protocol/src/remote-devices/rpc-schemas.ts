@@ -66,7 +66,7 @@ export const RemoteDeviceViewSchema = z.object({
   state: z.string(),
   inUseBy: z
     .object({
-      /** `agent` or `user` (Take control). */
+      /** `agent`, or `user` (an older host's Take control). */
       kind: z.string(),
       agentId: z.string().optional(),
       agentTitle: z.string().optional(),
@@ -74,7 +74,10 @@ export const RemoteDeviceViewSchema = z.object({
     .nullable(),
   /** Disconnect in the app: offline and refused until Reconnect (ADR-0074 §5). */
   disconnectedByHost: z.boolean().optional(),
-  /** The person took control: their input is on, next to any agent (ADR-0074 §1). */
+  /**
+   * The person sent input in the last 5 s ("In use by you", ADR-0082 §1). Hosts up to v0.12.7 set
+   * it from Take control instead.
+   */
   userControl: z.boolean().optional(),
   /** Pause agent: every `device_*` call of an agent on this target fails with "Paused by the user". */
   agentPaused: z.boolean().optional(),
@@ -85,7 +88,10 @@ export const RemoteDeviceViewSchema = z.object({
   fileRoots: z.array(DeviceFileRootSchema),
   screen: DeviceScreenSchema.nullable(),
   status: DeviceStatusSchema.nullable(),
-  /** iOS host child: `ready`, `passcode_needed`, `resign_due`, `unavailable`. */
+  /**
+   * iOS host child: `ready`, `passcode_needed`, `resign_due`, `unavailable`, or the child's
+   * `stateDetail` when it has one (`signing_needed`). Older apps show unknown values as text.
+   */
   childState: z.string().nullable(),
   resignDueInDays: z.number().nullable(),
   /** Video encoders, cursor, clipboard, pointer and display abilities (ADR-0076). */
@@ -223,13 +229,26 @@ export const RemoteDevicesRequestSchemas = [
   }),
   /** Read the device clipboard. Needs the owner's clipboard permission. */
   request("remote_devices.clipboard.get.request", { key }),
+  /**
+   * Take control / Give back to agent of apps up to v0.12.7. The person's input is always on now
+   * (ADR-0082 §1); the host still answers these.
+   */
+  // COMPAT(remoteDevicesTakeControl): app button removed in v0.12.8, remove after 2027-06-01.
   request("remote_devices.control.take.request", { key }),
   request("remote_devices.control.give_back.request", { key }),
   /** Pause agent / Resume agent (ADR-0074 §1). Gate on `server_info.features.remoteDevicesCoControl`. */
   request("remote_devices.agent.pause.request", { key }),
   request("remote_devices.agent.resume.request", { key }),
   /** Coordinates in device pixels (`sourceWidth × sourceHeight` of the live frames). */
-  request("remote_devices.input.request", { key, action: DeviceInputActionSchema }),
+  request("remote_devices.input.request", {
+    key,
+    action: DeviceInputActionSchema,
+    /**
+     * The display the person watches (`DeviceDisplay.id` or `"all"`); absent = the display of the
+     * running live view. Hosts up to v0.12.7 drop it and use the live view's display.
+     */
+    display: z.string().min(1).max(128).optional(),
+  }),
   /** System button (Home, Back, Recents, Lock, …) on phones and iOS host children. */
   request("remote_devices.button.request", { key, button: DeviceButtonNameSchema }),
   request("remote_devices.files.list.request", { key, path: z.string().min(1) }),

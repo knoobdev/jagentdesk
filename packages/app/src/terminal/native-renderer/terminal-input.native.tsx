@@ -8,30 +8,36 @@ import {
   useState,
 } from "react";
 import {
-  Platform,
   StyleSheet,
   TextInput,
   type NativeSyntheticEvent,
-  type StyleProp,
   type TextInputKeyPressEventData,
-  type TextStyle,
 } from "react-native";
-import { hasActiveOverlay, subscribeHardwareKeyboard } from "@/keyboard";
+import {
+  resolveTerminalInputFocusRequest,
+  TERMINAL_INPUT_HITBOX_SIZE,
+  TERMINAL_INPUT_NATIVE_ID,
+  type TerminalInputHandle,
+  type TerminalInputProps,
+} from "./terminal-input.types";
 import {
   createNativeTerminalKeyEvent,
-  resolveHardwareTerminalKey,
   resolveNativeTerminalKey,
   type NativeTerminalKey,
-  type NativeTerminalKeyEvent,
 } from "./terminal-key-events";
 
+// iOS. Android resolves `terminal-input.android.tsx`.
+
+export {
+  resolveTerminalInputFocusRequest,
+  TERMINAL_INPUT_HITBOX_SIZE,
+  TERMINAL_INPUT_NATIVE_ID,
+  type TerminalInputFocusRequest,
+  type TerminalInputHandle,
+  type TerminalInputProps,
+} from "./terminal-input.types";
+
 export const TERMINAL_INPUT_CONTEXT_MENU_HIDDEN = true;
-export const TERMINAL_INPUT_HITBOX_SIZE = 1;
-/**
- * Matched on Android by the hardware keyboard module to claim arrow keys for this input, and by
- * JAgentDeskTerminal to keep the keyboard from learning what is typed here, such as passwords.
- */
-export const TERMINAL_INPUT_NATIVE_ID = "jagentdesk-terminal-input";
 
 export interface TerminalTextInputChange {
   data: string;
@@ -45,29 +51,8 @@ export interface TerminalTextInputState {
   reset: () => void;
 }
 
-export type TerminalInputFocusRequest = "focus" | "refocus";
-
-export interface TerminalInputHandle {
-  focus: () => void;
-  showKeyboard: () => void;
-  blur: () => void;
-}
-
-interface TerminalInputProps {
-  onFocus?: () => void;
-  onInput?: (data: string) => void;
-  onTerminalKey?: (event: NativeTerminalKeyEvent) => void;
-  style?: StyleProp<TextStyle>;
-}
-
 function isPrintableKey(key: string): boolean {
   return key.length === 1 && key >= " " && key !== "\x7f";
-}
-
-export function resolveTerminalInputFocusRequest(input: {
-  isInputFocused: boolean;
-}): TerminalInputFocusRequest {
-  return input.isInputFocused ? "refocus" : "focus";
 }
 
 export function createTerminalTextInputState(): TerminalTextInputState {
@@ -138,8 +123,6 @@ export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>
     const isFocusedRef = useRef(false);
     const pendingFocusFrameRef = useRef<number | null>(null);
     const shouldRefocusAfterClearRef = useRef(false);
-    const onTerminalKeyRef = useRef(onTerminalKey);
-    onTerminalKeyRef.current = onTerminalKey;
     const inputState = useMemo(() => createTerminalTextInputState(), []);
     const inputStyle = useMemo(() => [styles.input, style], [style]);
     const [inputEpoch, setInputEpoch] = useState(0);
@@ -213,27 +196,6 @@ export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>
         cancelAnimationFrame(frame);
       };
     }, [inputEpoch]);
-
-    useEffect(() => {
-      // Physical arrows arrive through the native key stream, never through
-      // TextInput.onKeyPress (RN builds that event from the IME connection).
-      // The native module claims them for this input so the hidden buffer
-      // cannot move its caret, then re-emits them here for the PTY.
-      if (Platform.OS !== "android") return;
-      return subscribeHardwareKeyboard((event) => {
-        if (!isFocusedRef.current || event.phase !== "down" || event.isComposing) return;
-        if (hasActiveOverlay()) return;
-        const key = resolveHardwareTerminalKey(event);
-        if (!key) return;
-        onTerminalKeyRef.current?.({
-          key,
-          ctrl: event.ctrlKey,
-          shift: event.shiftKey,
-          alt: event.altKey,
-          meta: event.metaKey,
-        });
-      });
-    }, []);
 
     useImperativeHandle(
       ref,

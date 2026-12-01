@@ -58,3 +58,31 @@ test("all contribution kinds hide and restore together for the selected host", (
   expect(registry.visible(info(false)).size).toBe(0);
   expect(registry.visible(info(true)).get("docker")).toBe(entries);
 });
+
+test("agent tracks, host settings pages and permission cards follow the host's plugin state", () => {
+  const registry = new BuiltinClientRegistry();
+  const host = registry.forPlugin("docker");
+  const Component = () => null;
+  const card = {
+    match: (request: { metadata?: Record<string, unknown> }) =>
+      request.metadata?.mine === true ? "matched" : null,
+    Body: Component,
+  };
+  host.agentTrack("pill", Component);
+  host.hostSettingsPage("mcp-servers", Component);
+  host.permissionCard("card", card);
+  const info = (docker: boolean) => ({
+    serverId: "one",
+    hostname: null,
+    version: "0.9.59",
+    features: { builtinPlugins: true, docker },
+  });
+  expect(registry.visible(info(false)).size).toBe(0);
+  const entries = registry.visible(info(true)).get("docker")!;
+  expect(entries.agentTracks.get("pill")).toBe(Component);
+  expect(entries.hostSettingsPages.get("mcp-servers")).toBe(Component);
+  expect(registry.hostSettingsPageOwner("mcp-servers")).toBe("docker");
+  // A permission request only exists when its feature asked, so its card does not wait for state.
+  expect(registry.permissionCards()).toHaveLength(1);
+  expect(() => host.agentTrack("pill", Component)).toThrow("Duplicate built-in contribution");
+});

@@ -35,6 +35,15 @@ import type {
 import type { AgentBackgroundWorkInput } from "../background-work/index.js";
 import type { ProviderSubagentInputEvent } from "../provider-subagents/store.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
+import {
+  callMockMcpTool,
+  listMockMcpTools,
+  mockLaunchInstructions,
+  mockMcpLaunch,
+  parseMockMcpScript,
+  type MockMcpLaunch,
+  type MockMcpStep,
+} from "./mock-mcp-script.js";
 import { getAgentProviderDefinition } from "@jagentdesk/protocol/provider-manifest";
 
 export const MOCK_LOAD_TEST_PROVIDER_ID = "mock";
@@ -584,6 +593,25 @@ function parseLargeAgentStreamPayloadPrompt(
   };
 }
 
+/**
+ * A reply whose code blocks close in two arrivals: one backtick, a pause, then
+ * the other two. Providers and the daemon's coalescing window can end a delta
+ * anywhere, so this is the deterministic version of a closing fence that is
+ * still being typed when a frame paints.
+ */
+const SPLIT_CLOSING_FENCE_PAUSE_MS = 800;
+const SPLIT_CLOSING_FENCE_CHUNKS: ReadonlyArray<{ text: string; pauseMs?: number }> = [
+  { text: "Here is the first snippet:\n\n```ts\nconst answer = 42;\nconsole.log(answer);\n" },
+  { text: "`", pauseMs: SPLIT_CLOSING_FENCE_PAUSE_MS },
+  { text: "``\n\nAnd a second one:\n\n```sh\necho done\n" },
+  { text: "`", pauseMs: SPLIT_CLOSING_FENCE_PAUSE_MS },
+  { text: "``\n\nBoth blocks are closed." },
+];
+
+function isSplitClosingFencePrompt(prompt: AgentPromptInput): boolean {
+  return /stream a code block with a split closing fence/i.test(promptToText(prompt));
+}
+
 function parseAgentStreamStressPrompt(prompt: AgentPromptInput): AgentStreamStressRequest | null {
   const text = promptToText(prompt);
   const match = /emit\s+(\d+)\s+(coalesced\s+|tool\s+)?agent stream updates/i.exec(text);
@@ -950,6 +978,10 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly cwd: string;
   /** The agent's launch env; `run shell:` commands inherit it. */
   private readonly launchEnv: Readonly<Record<string, string>>;
+  /** The injected JAgentDesk MCP server; `mcp-script:` lines call it. */
+  private readonly mcpLaunch: MockMcpLaunch | null;
+  /** The launch's system prompt; `mcp-script: show instructions` prints it. */
+  private readonly launchInstructions: string;
   private activeTurn: ActiveTurn | null = null;
   private pendingPermissions = new Map<string, AgentPermissionRequest>();
   private modeId: string | null;
@@ -974,6 +1006,8 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.history = options.history ?? [];
     this.logger = options.logger;
     this.cwd = options.config.cwd;
+    this.mcpLaunch = mockMcpLaunch(options.config);
+    this.launchInstructions = mockLaunchInstructions(options.config);
     this.modeId = options.config.modeId ?? MOCK_LOAD_TEST_MODE_ID;
     this.modelId = options.config.model ?? MOCK_LOAD_TEST_DEFAULT_MODEL_ID;
     this.assistantResponse =
@@ -1068,12 +1102,14 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.activeTurn = turn;
     const largePayload = parseLargeAgentStreamPayloadPrompt(prompt);
     const stress = parseAgentStreamStressPrompt(prompt);
+    const splitClosingFence = isSplitClosingFencePrompt(prompt);
     const questionPrompt = parseMockQuestionPrompt(prompt);
     const structuredBranchName = parseStructuredBranchNamePrompt(prompt);
     const settledAssistantImageMarkdown = parseSettledAssistantImageMarkdown(prompt);
     const steeringReplayShape = parseSteeringReplayShape(prompt);
     const backgroundWake = parseBackgroundWake(prompt);
     const shellCommands = parseMockShellCommands(prompt);
+    const mcpSteps = parseMockMcpScript(promptToText(prompt));
     const syntheticSubagents = parseSyntheticSubagents(prompt);
     const scheduleTurn = () => {
       const failure = requestedTurnFailure(prompt);
@@ -1081,6 +1117,8 @@ export class MockLoadTestAgentSession implements AgentSession {
         this.scheduleFailedTurn(turn, failure);
       } else if (shellCommands.length > 0) {
         this.scheduleShellTurn(turn, shellCommands);
+      } else if (mcpSteps.length > 0) {
+        this.scheduleMcpScriptTurn(turn, mcpSteps);
       } else if (syntheticSubagents) {
         this.scheduleSyntheticSubagentsTurn(turn, syntheticSubagents);
       } else if (backgroundWake) {
@@ -1106,6 +1144,8 @@ export class MockLoadTestAgentSession implements AgentSession {
         this.scheduleLargePayloadTurn(turn, largePayload);
       } else if (stress) {
         this.scheduleStressTurn(turn, stress);
+      } else if (splitClosingFence) {
+        this.scheduleSplitClosingFenceTurn(turn);
       } else {
         this.schedule(turn, 0);
       }
@@ -1398,6 +1438,69 @@ export class MockLoadTestAgentSession implements AgentSession {
     turn.timer.unref?.();
   }
 
+  private scheduleMcpScriptTurn(turn: ActiveTurn, steps: MockMcpStep[]): void {
+    turn.timer = setTimeout(async () => {
+      if (this.activeTurn !== turn) return;
+      this.clearTurnTimer(turn);
+      this.emitTurnStarted(turn);
+      const lines: string[] = [];
+      for (const [index, step] of steps.entries()) {
+        if (step.kind === "instructions") {
+          lines.push(this.launchInstructions || "(no instructions)");
+          continue;
+        }
+        if (!this.mcpLaunch) {
+          lines.push("No JAgentDesk tools in this launch.");
+          break;
+        }
+        const callId = `${turn.turnId}:mock-mcp-${index + 1}`;
+        const name = step.kind === "list" ? "list_tools" : step.tool;
+        const input = step.kind === "call" ? step.args : {};
+        this.emitTimeline(
+          turn.turnId,
+          createToolCall({
+            callId,
+            name,
+            status: "running",
+            detail: { type: "unknown", input, output: null },
+          }),
+        );
+        let output: string;
+        let failed = false;
+        try {
+          if (step.kind === "list") output = (await listMockMcpTools(this.mcpLaunch)).join("\n");
+          else {
+            const result = await callMockMcpTool(this.mcpLaunch, step.tool, step.args);
+            output = result.text;
+            failed = result.isError;
+          }
+        } catch (error) {
+          output = error instanceof Error ? error.message : String(error);
+          failed = true;
+        }
+        if (this.activeTurn !== turn) return;
+        this.emitTimeline(
+          turn.turnId,
+          createToolCall({
+            callId,
+            name,
+            status: failed ? "failed" : "completed",
+            detail: { type: "unknown", input, output },
+          }),
+        );
+        lines.push(`${name}: ${output}`);
+      }
+      const text = lines.join("\n\n");
+      this.emitTimeline(turn.turnId, {
+        type: "assistant_message",
+        text,
+        messageId: turn.assistantMessageId,
+      });
+      this.finishTurnWithText(turn, text);
+    }, 0);
+    turn.timer.unref?.();
+  }
+
   private scheduleShellTurn(turn: ActiveTurn, commands: string[]): void {
     turn.timer = setTimeout(async () => {
       if (this.activeTurn !== turn) return;
@@ -1667,6 +1770,33 @@ export class MockLoadTestAgentSession implements AgentSession {
       if (!last) this.scheduleBackgroundWake(request, running, wake + 1);
     }, request.replyMs);
     reply.unref?.();
+  }
+
+  private scheduleSplitClosingFenceTurn(turn: ActiveTurn): void {
+    const chunks = [...SPLIT_CLOSING_FENCE_CHUNKS];
+    const finalText = chunks.map((chunk) => chunk.text).join("");
+    const emitNext = () => {
+      if (this.activeTurn !== turn) {
+        return;
+      }
+      this.clearTurnTimer(turn);
+      this.emitTurnStarted(turn);
+      const chunk = chunks.shift();
+      if (chunk === undefined) {
+        this.finishTurnWithText(turn, finalText);
+        return;
+      }
+      turn.emittedTokens += 1;
+      this.emitTimeline(turn.turnId, {
+        type: "assistant_message",
+        text: chunk.text,
+        messageId: turn.assistantMessageId,
+      });
+      turn.timer = setTimeout(emitNext, chunk.pauseMs ?? this.streamingAssistantIntervalMs);
+      turn.timer.unref?.();
+    };
+    turn.timer = setTimeout(emitNext, 0);
+    turn.timer.unref?.();
   }
 
   private scheduleStressTurn(turn: ActiveTurn, stress: AgentStreamStressRequest): void {

@@ -6,7 +6,7 @@ import type { LucideIcon } from "lucide-react-native";
 import type { BuiltinPluginId } from "@jagentdesk/protocol/builtin-plugins";
 import type { PluginAttachmentSourceContribution, PluginTimelineItem } from "@jagentdesk/plugin";
 import type { DaemonServerInfo } from "@/stores/session-store";
-import type { ToolCallDetail } from "@jagentdesk/protocol/agent-types";
+import type { AgentPermissionRequest, ToolCallDetail } from "@jagentdesk/protocol/agent-types";
 import type { StyleProp, TextStyle } from "react-native";
 import type { SpecModeMessage } from "@jagentdesk/protocol/spec-mode";
 import { builtinPluginEnabled } from "./registry";
@@ -114,6 +114,23 @@ export interface BuiltinToolCallRenderer<Match> {
   match(toolName: string, detail: ToolCallDetail | undefined): Match | null;
   Card: ComponentType<BuiltinToolCallCardProps<Match>>;
 }
+/** A feature's plugin timeline row; `agentId` is the chat it is in. */
+export interface BuiltinTimelineRendererProps extends BuiltinClientProps {
+  item: PluginTimelineItem;
+  agentId?: string;
+}
+/** Props of a Settings → host page a feature owns; `itemId` is set on its detail route. */
+export interface BuiltinHostSettingsPageProps extends BuiltinClientProps {
+  itemId: string | null;
+}
+/**
+ * Replaces the body of the chat permission card (title, buttons and container stay core's) when
+ * `match` recognizes the request, for a feature whose daemon side asks through the permission gate.
+ */
+export interface BuiltinPermissionCard<Match> {
+  match(request: AgentPermissionRequest): Match | null;
+  Body: ComponentType<{ match: Match; request: AgentPermissionRequest }>;
+}
 export interface BuiltinClientHost {
   readonly id: BuiltinPluginId;
   sidebarDestination(destination: BuiltinDestination): void;
@@ -130,10 +147,7 @@ export interface BuiltinClientHost {
   providerSettingsSection(id: string, component: ComponentType<BuiltinClientProps>): void;
   mobileDrawerEntry(destination: BuiltinDestination): void;
   composerItem(id: string, component: ComponentType<BuiltinClientProps>): void;
-  timelineRenderer(
-    kind: string,
-    component: ComponentType<BuiltinClientProps & { item: PluginTimelineItem }>,
-  ): void;
+  timelineRenderer(kind: string, component: ComponentType<BuiltinTimelineRendererProps>): void;
   attachmentSource(
     source: PluginAttachmentSourceContribution,
     search: BuiltinAttachmentSource["search"],
@@ -165,6 +179,12 @@ export interface BuiltinClientHost {
   messageAction(id: string, component: ComponentType<BuiltinMessageActionProps>): void;
   /** A tab in the agent inspector. */
   inspectorTab(tab: BuiltinInspectorTab): void;
+  /** A pill in the agent's tracker row above the composer (spec 38 §4.4b). */
+  agentTrack(id: string, component: ComponentType<BuiltinAgentProps>): void;
+  /** The page of a Settings → host section the feature owns (`HOST_SECTION_SLUGS`). */
+  hostSettingsPage(section: string, component: ComponentType<BuiltinHostSettingsPageProps>): void;
+  /** A permission card body for requests `card.match` recognizes. */
+  permissionCard<Match>(id: string, card: BuiltinPermissionCard<Match>): void;
 }
 export interface BuiltinAttachmentSource {
   source: PluginAttachmentSourceContribution;
@@ -180,7 +200,7 @@ export interface BuiltinClientContributions {
   settings: Map<string, ComponentType<BuiltinClientProps>>;
   providerSettings: Map<string, ComponentType<BuiltinClientProps>>;
   composer: Map<string, ComponentType<BuiltinClientProps>>;
-  timeline: Map<string, ComponentType<BuiltinClientProps & { item: PluginTimelineItem }>>;
+  timeline: Map<string, ComponentType<BuiltinTimelineRendererProps>>;
   attachments: BuiltinAttachmentSource[];
   toolCalls: Map<string, BuiltinToolCallRenderer<unknown>>;
   pills: Map<string, ComponentType<BuiltinAttachmentPillProps>>;
@@ -195,6 +215,9 @@ export interface BuiltinClientContributions {
   agentSettings: Map<string, { component: ComponentType<BuiltinClientProps>; order: number }>;
   messageActions: Map<string, ComponentType<BuiltinMessageActionProps>>;
   inspectorTabs: Map<string, BuiltinInspectorTab>;
+  agentTracks: Map<string, ComponentType<BuiltinAgentProps>>;
+  hostSettingsPages: Map<string, ComponentType<BuiltinHostSettingsPageProps>>;
+  permissionCards: Map<string, BuiltinPermissionCard<unknown>>;
 }
 export class BuiltinClientRegistry {
   private readonly entries = new Map<BuiltinPluginId, BuiltinClientContributions>();
@@ -225,6 +248,9 @@ export class BuiltinClientRegistry {
       agentSettings: new Map(),
       messageActions: new Map(),
       inspectorTabs: new Map(),
+      agentTracks: new Map(),
+      hostSettingsPages: new Map(),
+      permissionCards: new Map(),
     };
     this.entries.set(id, entry);
     const add = <T>(map: Map<string, T>, key: string, value: T) => {
@@ -260,6 +286,10 @@ export class BuiltinClientRegistry {
         add(entry.agentSettings, key, { component, order }),
       messageAction: (key, component) => add(entry.messageActions, key, component),
       inspectorTab: (tab) => add(entry.inspectorTabs, tab.id, tab),
+      agentTrack: (key, component) => add(entry.agentTracks, key, component),
+      hostSettingsPage: (section, component) => add(entry.hostSettingsPages, section, component),
+      permissionCard: (key, card) =>
+        add(entry.permissionCards, key, card as BuiltinPermissionCard<unknown>),
       userMessageBody: (component) => {
         if (entry.userMessageBody) throw new Error(`Duplicate built-in message body: ${id}`);
         entry.userMessageBody = component;
@@ -314,6 +344,19 @@ export class BuiltinClientRegistry {
           section: options.section === true,
         }
       : null;
+  }
+  /**
+   * Permission card bodies of every feature: a request only exists when its feature's daemon side
+   * asked, so the card does not wait for the host's plugin state.
+   */
+  permissionCards(): readonly BuiltinPermissionCard<unknown>[] {
+    return [...this.entries.values()].flatMap((entry) =>
+      Array.from(entry.permissionCards.values()),
+    );
+  }
+  /** The feature that owns a Settings → host section page. */
+  hostSettingsPageOwner(section: string): BuiltinPluginId | undefined {
+    return [...this.entries].find(([, entry]) => entry.hostSettingsPages.has(section))?.[0];
   }
   hasPlugin(id: string): boolean {
     return [...this.entries.keys()].some((pluginId) => pluginId === id);

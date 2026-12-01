@@ -174,6 +174,8 @@ import {
   type CreationSnapshot,
   type ProviderControlsListResponseMessage,
   type AgentConfigApply,
+  type TerminalDefaultColors,
+  type WSOutboundMessage,
 } from "@jagentdesk/protocol/messages";
 
 import type {
@@ -350,6 +352,7 @@ import {
   type JiraResponseTypeFor,
 } from "@jagentdesk/protocol/jira/rpc-schemas";
 import { validateWSOutboundMessage } from "@jagentdesk/protocol/validation/ws-outbound";
+import type { WirePath } from "@jagentdesk/protocol/validation/unknown-variants";
 import {
   type AgentPermissionRequest,
   type AgentPermissionResponse,
@@ -397,8 +400,11 @@ import {
   encodeFileTransferFrame,
   decodeTerminalStreamFrame,
   decodeScreenFrame,
+  decodeScreenVideoFrame,
   type ScreenFrame,
+  type ScreenVideoFrame,
   ScreenFrameOpcode,
+  ScreenVideoOpcode,
   FileTransferOpcode,
   TerminalStreamOpcode,
   type FileTransferFrame,
@@ -2204,6 +2210,25 @@ export type SentryResponsePayload<T extends SentryRequestType> = CorrelatedRespo
   SentryResponseTypeOf<T>
 >;
 
+// MCP Manager (spec 46 / ADR-0078): one typed entry point for every `mcp_manager.*.request`.
+export type McpManagerRequestType = Extract<
+  SessionInboundMessage["type"],
+  `mcp_manager.${string}.request`
+>;
+
+export type McpManagerRequestParams<T extends McpManagerRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type McpManagerResponseTypeOf<T extends McpManagerRequestType> = T extends `${infer Prefix}.request`
+  ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+  : never;
+
+export type McpManagerResponsePayload<T extends McpManagerRequestType> = CorrelatedResponsePayload<
+  McpManagerResponseTypeOf<T>
+>;
+
 /**
  * The request could not complete because the daemon connection was lost, not
  * established, or timed out. Callers may retry once the connection recovers.
@@ -2676,6 +2701,7 @@ export class DaemonClient {
 
   // Spec 27.5: live device screens arrive as binary frames keyed by subscriptionId.
   private readonly screenFrameHandlers = new Map<string, (frame: ScreenFrame) => void>();
+  private readonly screenVideoHandlers = new Map<string, (frame: ScreenVideoFrame) => void>();
 
   private pendingBinaryFileReads = new Map<string, PendingBinaryFileRead>();
 
@@ -4129,6 +4155,32 @@ export class DaemonClient {
         return msg.payload;
       },
     });
+  }
+
+  /** Page through the host's workspaces (background ones included when supported) for one id. */
+  async findWorkspace(
+    workspaceId: string,
+    options?: { requestId?: string },
+  ): Promise<FetchWorkspacesEntry | null> {
+    // The id doubles as a query, so the host builds descriptors only for matching workspaces.
+    const filter =
+      this.lastServerInfoMessage?.features?.backgroundWorkspaces === true
+        ? { query: workspaceId, includeBackground: true }
+        : { query: workspaceId };
+    let cursor: string | undefined;
+    let requestId = options?.requestId;
+    do {
+      const result = await this.fetchWorkspaces({
+        requestId,
+        filter,
+        page: { limit: 200, ...(cursor ? { cursor } : {}) },
+      });
+      const match = result.entries.find((entry) => entry.id === workspaceId);
+      if (match) return match;
+      cursor = result.pageInfo.nextCursor ?? undefined;
+      requestId = undefined;
+    } while (cursor);
+    return null;
   }
 
   async fetchWorkspaces(options?: FetchWorkspacesOptions): Promise<FetchWorkspacesPayload> {
@@ -5623,8 +5675,16 @@ export class DaemonClient {
   ): AgentActiveTurnBehavior | undefined {
     const requested = options.activeTurnBehavior;
     if (!options.sourceAgentId) {
-      if (requested === "queue")
-        throw new Error('activeTurnBehavior "queue" needs an agent sender (sourceAgentId).');
+      // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove after 2027-06-01 once daemon
+      // floor >= v0.18.2. Older hosts reject activeTurnBehavior "queue" without sourceAgentId.
+      if (
+        requested === "queue" &&
+        this.lastServerInfoMessage?.features?.nonAgentMessageQueue !== true
+      ) {
+        throw new Error(
+          "Update the JAgentDesk host to queue a message behind a running turn without an agent sender.",
+        );
+      }
       return requested;
     }
     if (this.lastServerInfoMessage?.features?.agentActiveTurnBehaviors === true) return requested;
@@ -6883,6 +6943,12 @@ export class DaemonClient {
     });
   }
 
+  /** Whether the connected host can include background workspaces and agents in listings. */
+  supportsBackgroundWorkspaces(): boolean {
+    // COMPAT(backgroundWorkspaces): added in v0.9.59, remove after 2027-05-23 once host floor supports it.
+    return this.lastServerInfoMessage?.features?.backgroundWorkspaces === true;
+  }
+
   private assertBackgroundWorkspacesSupported(): void {
     // COMPAT(backgroundWorkspaces): added in v0.9.59, remove after 2027-05-23 once host floor supports it.
     if (this.lastServerInfoMessage?.features?.backgroundWorkspaces !== true) {
@@ -7868,6 +7934,62 @@ export class DaemonClient {
     return payload.result;
   }
 
+  private assertUploadTransportConnected(uploadTransport: DaemonTransport | null): void {
+    if (this.transport !== uploadTransport || this.connectionState.status !== "connected") {
+      throw new DaemonConnectionError("Connection changed during file upload");
+    }
+  }
+
+  private async streamUploadFileChunks(params: {
+    bytes: Uint8Array;
+    chunkSize: number;
+    requestId: string;
+    uploadTransport: DaemonTransport | null;
+    isSettled: () => boolean;
+    responsePromise: Promise<FileUploadResult>;
+    sendFrame: (frame: Uint8Array) => Promise<unknown>;
+  }): Promise<boolean> {
+    const { bytes, chunkSize, requestId, uploadTransport, isSettled, responsePromise, sendFrame } =
+      params;
+    const unpaced = uploadTransport?.supportsDrain === false;
+    // On transports without bufferedAmount backpressure (React Native / Android OkHttp),
+    // confirm a 1 MiB window has drained via a correlated session ping/pong before queuing
+    // more chunks so OkHttp's 16 MiB outbound queue never overflows and closes with code 1001.
+    const unpacedFlushWindowBytes = 1024 * 1024;
+    let unpacedBytesSinceFlush = 0;
+
+    for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
+      // Native WebSocket.send encodes binary synchronously. Let rendering and
+      // incoming messages run between bounded pieces on every platform.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (isSettled()) return true;
+      this.assertUploadTransportConnected(uploadTransport);
+      const chunkEnd = Math.min(offset + chunkSize, bytes.byteLength);
+      const chunk = bytes.subarray(offset, chunkEnd);
+      await sendFrame(
+        encodeFileTransferFrame({
+          opcode: FileTransferOpcode.FileChunk,
+          requestId,
+          payload: chunk,
+        }),
+      );
+      if (!unpaced) continue;
+      unpacedBytesSinceFlush += chunk.byteLength;
+      if (unpacedBytesSinceFlush < unpacedFlushWindowBytes || chunkEnd >= bytes.byteLength) {
+        continue;
+      }
+      unpacedBytesSinceFlush = 0;
+      if (isSettled()) return true;
+      this.assertUploadTransportConnected(uploadTransport);
+      const flushPing = this.ping({ timeoutMs: 0 });
+      void flushPing.catch(() => undefined);
+      await Promise.race([flushPing, responsePromise]);
+      if (isSettled()) return true;
+    }
+
+    return false;
+  }
+
   async uploadFile(input: FileUploadInput): Promise<FileUploadResult> {
     const bytes = asUint8Array(input.bytes);
     if (!bytes) {
@@ -7878,6 +8000,9 @@ export class DaemonClient {
     const uploadTransport = this.transport;
     const resolvedRequestId = this.createRequestId(input.requestId);
     const modifiedAt = input.modifiedAt ?? new Date().toISOString();
+    // Do not start the 60s RPC deadline while chunks are still streaming; slow uplinks can
+    // legitimately take longer than 60s to finish sending all chunks. The response deadline
+    // starts once FileEnd is sent.
     const responsePromise = this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message: {
@@ -7889,6 +8014,7 @@ export class DaemonClient {
         requestId: resolvedRequestId,
       },
       responseType: "file.upload.response",
+      timeout: 0,
       options: { skipQueue: true },
     });
 
@@ -7921,23 +8047,16 @@ export class DaemonClient {
       );
 
       if (settled) return await responsePromise;
-      const chunkSize = input.chunkSize ?? 128 * 1024;
-      for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
-        // Native WebSocket.send encodes binary synchronously. Let rendering and
-        // incoming messages run between bounded pieces on every platform.
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        if (settled) return await responsePromise;
-        if (this.transport !== uploadTransport || this.connectionState.status !== "connected") {
-          throw new Error("Connection changed during file upload");
-        }
-        await sendFrame(
-          encodeFileTransferFrame({
-            opcode: FileTransferOpcode.FileChunk,
-            requestId: resolvedRequestId,
-            payload: bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength)),
-          }),
-        );
-      }
+      const settledDuringChunks = await this.streamUploadFileChunks({
+        bytes,
+        chunkSize: input.chunkSize ?? 128 * 1024,
+        requestId: resolvedRequestId,
+        uploadTransport,
+        isSettled: () => settled,
+        responsePromise,
+        sendFrame,
+      });
+      if (settledDuringChunks) return await responsePromise;
 
       await sendFrame(
         encodeFileTransferFrame({
@@ -7953,7 +8072,20 @@ export class DaemonClient {
       throw error;
     }
 
-    return responsePromise;
+    if (settled) return await responsePromise;
+    let responseDeadline: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const timeoutError = new DaemonConnectionError(
+        `No response to file.upload.request after ${DEFAULT_SESSION_RPC_TIMEOUT_MS}ms`,
+        "DAEMON_REQUEST_TIMEOUT",
+      );
+      responseDeadline = setTimeout(() => {
+        this.rejectWaitersForRequestId(resolvedRequestId, timeoutError);
+      }, DEFAULT_SESSION_RPC_TIMEOUT_MS);
+      return await responsePromise;
+    } finally {
+      if (responseDeadline !== null) clearTimeout(responseDeadline);
+    }
   }
 
   async requestDownloadToken(
@@ -9881,6 +10013,7 @@ export class DaemonClient {
       args?: string[];
       workspaceId?: string;
       size?: { rows: number; cols: number };
+      defaultColors?: TerminalDefaultColors;
     },
   ): Promise<CreateTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
@@ -9893,6 +10026,7 @@ export class DaemonClient {
       args: options?.args,
       ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
       ...(options?.size !== undefined ? { size: options.size } : {}),
+      ...(options?.defaultColors !== undefined ? { defaultColors: options.defaultColors } : {}),
       requestId: resolvedRequestId,
     });
     return this.sendCorrelatedRequest({
@@ -11223,6 +11357,26 @@ export class DaemonClient {
     });
   }
 
+  // ── MCP Manager (spec 46 / ADR-0078) ──
+  // Gated on `server_info.features.mcpManager`. Secrets never come back; failures arrive as
+  // `{ error, errorCode }` on the response payload. A turned-off plugin rejects with
+  // `plugin_disabled`.
+  async mcpManager<T extends McpManagerRequestType>(
+    type: T,
+    params: McpManagerRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<McpManagerResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.mcpManager !== true)
+      throw new Error("Update the host or turn on MCP servers to use MCP servers");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      McpManagerResponseTypeOf<T>,
+      McpManagerResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
   async sshModuleRequest(
     message: { type: `ssh.${string}.request` } & Record<string, unknown>,
   ): Promise<{ type: string; payload: unknown }> {
@@ -12199,10 +12353,24 @@ export class DaemonClient {
     };
   }
 
+  // ADR-0080: H.264 access units of a subscription that listed "h264" in `codecs`.
+  onSimulatorScreenVideo(
+    subscriptionId: string,
+    handler: (frame: ScreenVideoFrame) => void,
+  ): () => void {
+    this.screenVideoHandlers.set(subscriptionId, handler);
+    return () => {
+      if (this.screenVideoHandlers.get(subscriptionId) === handler) {
+        this.screenVideoHandlers.delete(subscriptionId);
+      }
+    };
+  }
+
   async simulatorScreenSubscribe(options: {
     subscriptionId: string;
     udid: string;
     maxFps?: number;
+    codecs?: string[];
     requestId?: string;
   }): Promise<SimScreenSubscribePayload> {
     return this.sendCorrelatedSessionRequest({
@@ -12212,14 +12380,47 @@ export class DaemonClient {
         subscriptionId: options.subscriptionId,
         udid: options.udid,
         ...(options.maxFps ? { maxFps: options.maxFps } : {}),
+        ...(options.codecs ? { codecs: options.codecs } : {}),
       },
       responseType: "simulator/screen/subscribe/response",
       timeout: 60_000,
     });
   }
 
+  // ADR-0080: the H.264 viewer needs an IDR (gated on server_info.features.simsSmoothScreen,
+  // which every daemon that sends video frames has).
+  async simulatorScreenRequestKeyframe(options: {
+    subscriptionId: string;
+    reason?: string;
+    requestId?: string;
+  }): Promise<{ requestId: string; error: string | null; subscriptionId: string }> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options.requestId,
+      message: {
+        type: "simulator.screen.request_keyframe.request",
+        subscriptionId: options.subscriptionId,
+        ...(options.reason ? { reason: options.reason } : {}),
+      },
+      responseType: "simulator.screen.request_keyframe.response",
+    });
+  }
+
+  // ADR-0080: a named key typed into the live view (gated on features.simsSmoothScreen).
+  async simulatorPressKey(options: {
+    udid: string;
+    key: string;
+    requestId?: string;
+  }): Promise<{ requestId: string; error: string | null; udid: string }> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options.requestId,
+      message: { type: "simulator.input.press_key.request", udid: options.udid, key: options.key },
+      responseType: "simulator.input.press_key.response",
+    });
+  }
+
   simulatorScreenUnsubscribe(options: { subscriptionId: string }): void {
     this.screenFrameHandlers.delete(options.subscriptionId);
+    this.screenVideoHandlers.delete(options.subscriptionId);
     this.sendSessionMessage({
       type: "simulator/screen/unsubscribe",
       requestId: this.createRequestId(),
@@ -13662,6 +13863,17 @@ export class DaemonClient {
     this.handleJsonPayload(payload, rawBytes?.byteLength);
   }
 
+  private logSkippedElements(message: WSOutboundMessage, skipped: readonly WirePath[]): void {
+    if (skipped.length === 0) return;
+    this.logger.warn(
+      {
+        msgType: message.type === "session" ? message.message.type : message.type,
+        skipped: skipped.map((path) => path.join(".")),
+      },
+      "Skipped message elements this client does not recognize",
+    );
+  }
+
   private handleJsonPayload(payload: string, rawBytesLength: number | undefined): void {
     const bytes = rawBytesLength ?? payload.length;
     const startMs = perfNow();
@@ -13699,6 +13911,7 @@ export class DaemonClient {
     }
 
     this.consecutiveLivenessFailures = 0;
+    this.logSkippedElements(parsed.data, parsed.skipped);
 
     if (parsed.data.type === "pong") {
       this.resolvePingProbe();
@@ -13741,14 +13954,26 @@ export class DaemonClient {
     }
   }
 
-  private tryHandleBinaryFrame(rawBytes: Uint8Array): boolean {
-    if (rawBytes[0] === ScreenFrameOpcode) {
+  // Live device screens (spec 27.5): JPEG frames (0x20) and H.264 video (0x21, ADR-0080).
+  private tryHandleScreenFrame(rawBytes: Uint8Array): boolean {
+    if (rawBytes[0] === ScreenVideoOpcode) {
+      const videoFrame = decodeScreenVideoFrame(rawBytes);
+      if (!videoFrame) return false;
+      this.consecutiveLivenessFailures = 0;
+      this.screenVideoHandlers.get(videoFrame.subscriptionId)?.(videoFrame);
+    } else {
       const screenFrame = decodeScreenFrame(rawBytes);
       if (!screenFrame) return false;
       this.consecutiveLivenessFailures = 0;
       this.screenFrameHandlers.get(screenFrame.subscriptionId)?.(screenFrame);
-      this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
-      return true;
+    }
+    this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
+    return true;
+  }
+
+  private tryHandleBinaryFrame(rawBytes: Uint8Array): boolean {
+    if (rawBytes[0] === ScreenFrameOpcode || rawBytes[0] === ScreenVideoOpcode) {
+      return this.tryHandleScreenFrame(rawBytes);
     }
     if (isPluginFrameOpcode(rawBytes[0])) {
       this.handlePluginFrame(rawBytes);

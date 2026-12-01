@@ -31,6 +31,7 @@ import { toAgentPayload } from "./agent-projections.js";
 import { projectTimelineRows } from "./timeline-projection.js";
 import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
 import { formatSystemNotificationPrompt, startAgentRun } from "./agent-prompt.js";
+import { formatAgentMessage } from "./agent-messages/envelope.js";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
 import type {
@@ -1289,6 +1290,74 @@ test("a steer the provider names without echoing it can be rewound to", async ()
   }
 });
 
+test("keeps one assistant message whole when a steer lands between its chunks", async () => {
+  const session = new SteeringTestSession({ provider: "codex", cwd: process.cwd() });
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-steer-split-"));
+  const manager = new AgentManager({
+    clients: {
+      codex: new (class extends TestAgentClient {
+        override async createSession(): Promise<AgentSession> {
+          return session;
+        }
+      })(),
+    },
+    // Zero window: every streamed chunk flushes on the coalescer's leading edge,
+    // so the timeline reaches its next state without waiting on a timer.
+    agentStreamCoalesceWindowMs: 0,
+    logger,
+  });
+  let agentId: string | null = null;
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    const run = manager.streamAgent(agent.id, "initial");
+    void (async () => {
+      for await (const _event of run) {
+      }
+    })();
+    await manager.waitForAgentRunStart(agent.id);
+
+    const conversation = () =>
+      manager
+        .fetchTimeline(agent.id, { limit: 0 })
+        .rows.filter(
+          (row) => row.item.type === "assistant_message" || row.item.type === "user_message",
+        )
+        .map((row) => row.item);
+
+    session.pushEvent({
+      type: "timeline",
+      provider: "codex",
+      turnId: "active-turn-1",
+      item: { type: "assistant_message", text: "with the uncommit", messageId: "msg-1" },
+    });
+    await expect
+      .poll(conversation)
+      .toMatchObject([
+        { type: "assistant_message", text: "with the uncommit", messageId: "msg-1" },
+      ]);
+    await expect(
+      manager.steerAgentRun(agent.id, "keep going", { clientMessageId: "keep-going-client" }),
+    ).resolves.toEqual({ status: "accepted" });
+    session.pushEvent({
+      type: "timeline",
+      provider: "codex",
+      turnId: "active-turn-1",
+      item: { type: "assistant_message", text: "ted changes.", messageId: "msg-1" },
+    });
+
+    await expect.poll(conversation).toMatchObject([
+      { type: "assistant_message", text: "with the uncommitted changes.", messageId: "msg-1" },
+      { type: "user_message", text: "keep going" },
+    ]);
+  } finally {
+    if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("orders a concurrent replacement after a pending accepted steer", async () => {
   const entered = deferred<void>();
   const release = deferred<void>();
@@ -1626,6 +1695,70 @@ test("steers a run Pi started by itself instead of aborting it", async () => {
     rmSync(workdir, { recursive: true, force: true });
   }
 });
+
+test.each([
+  { behavior: "interrupt", options: {} },
+  { behavior: "steer", options: { activeTurnBehavior: "steer" as const } },
+])(
+  "runs a Pi extension command sent mid-turn ($behavior) without aborting the turn",
+  async ({ options }) => {
+    const runtime = new FakePi();
+    const manager = new AgentManager({
+      clients: {
+        pi: new PiRpcAgentClient({
+          runtime,
+          logger,
+          runtimeSettings: { command: { mode: "replace", argv: [process.execPath] } },
+        }),
+      },
+      logger,
+    });
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-pi-extension-command-"));
+    let agentId: string | null = null;
+
+    try {
+      const agent = await manager.createAgent({ provider: "pi", cwd: workdir }, undefined, {
+        workspaceId: undefined,
+      });
+      agentId = agent.id;
+      const fakeSession = runtime.latestSession();
+      fakeSession.commands = [{ name: "keepwarm", description: "Keep warm", source: "extension" }];
+      await startAgentRun(manager, agent.id, "long task", logger);
+      await vi.waitFor(() =>
+        expect(fakeSession.prompts).toEqual([{ message: "long task", imageCount: 0 }]),
+      );
+      const turnId = manager.getAgent(agent.id)?.activeTurnId;
+      expect(turnId).toEqual(expect.any(String));
+
+      const result = await startAgentRun(manager, agent.id, "/keepwarm on", logger, {
+        ...options,
+        replaceRunning: true,
+        runOptions: { clientMessageId: "keepwarm-client" },
+      });
+
+      expect(result).toEqual({ disposition: "out_of_band" });
+      await vi.waitFor(() =>
+        expect(fakeSession.prompts).toEqual([
+          { message: "long task", imageCount: 0 },
+          { message: "/keepwarm on", imageCount: 0 },
+        ]),
+      );
+      expect(fakeSession.controlRequests).toEqual([]);
+      expect(fakeSession.steerCalls).toEqual([]);
+      expect(manager.getAgent(agent.id)?.activeTurnId).toBe(turnId);
+      expect(manager.getTimeline(agent.id)).toContainEqual(
+        expect.objectContaining({
+          type: "user_message",
+          text: "/keepwarm on",
+          clientMessageId: "keepwarm-client",
+        }),
+      );
+    } finally {
+      if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);
 
 test("isolated rewind falls back from steering to the normal replacement path", async () => {
   const session = new SteeringTestSession({ provider: "claude", cwd: process.cwd() });
@@ -11954,6 +12087,155 @@ test("user_message events wrapping a jagentdesk-system envelope are not restored
   expect(userMessages[0].text).toBe("real user message");
 });
 
+/**
+ * ADR-0081 §4: a provider transcript stored before trailing markers (v1 envelopes written by
+ * JAgentDesk up to v0.12.8, verbatim) and one written after replay to the same rows.
+ */
+const V1_TRANSCRIPT_FIXTURE = [
+  '<jagentdesk-system version="1" kind="agent-message" source-agent-id="lead" message-id="m-peer" source-agent-title="Lead &amp; co">\nReview &lt;the diff&gt;\n</jagentdesk-system>',
+  '<jagentdesk-system version="1" kind="agent-notification" source-agent-id="child" message-id="m-interim" source-agent-title="Child" event="message">\nAgent child (Child) ended its turn but is still working: background work that will wake it.\n</jagentdesk-system>',
+  '<jagentdesk-system version="1" kind="agent-notification" source-agent-id="child" message-id="m-finished" source-agent-title="Child" event="finished">\nAgent child (Child) finished.\n</jagentdesk-system>\n\n<jagentdesk-system version="1" kind="external-message" sender-id="slack:U1" message-id="m-slack" source-agent-title="Slack: Alex in #ops">\nIs prod up?\n</jagentdesk-system>',
+  "<jagentdesk-where-we-are>\nYour context was just compacted.\n</jagentdesk-where-we-are>\n\n" +
+    '<jagentdesk-system version="1" kind="change-request-update" url="https://github.com/o/r/pull/7" message-id="m-pr">\nCI is green\n</jagentdesk-system>\n\n' +
+    "[JAgentDesk context, not a new request] Next: merge",
+];
+
+test.each([
+  ["v1 envelopes", V1_TRANSCRIPT_FIXTURE],
+  [
+    "trailing markers",
+    [
+      formatAgentMessage({
+        id: "m-peer",
+        source: { kind: "agent-message", agentId: "lead", title: "Lead & co" },
+        text: "Review <the diff>",
+      }),
+      // The interim notice is gone: a turn end with pending work is a finished notice now.
+      formatAgentMessage({
+        id: "m-interim",
+        source: { kind: "agent-message", agentId: "child", title: "Child" },
+        text: "Agent child (Child) ended its turn but is still working: background work that will wake it.",
+      }),
+      [
+        formatAgentMessage({
+          id: "m-finished",
+          source: {
+            kind: "agent-notification",
+            agentId: "child",
+            title: "Child",
+            event: "finished",
+          },
+          text: "Agent child (Child) finished.",
+        }),
+        formatAgentMessage({
+          id: "m-slack",
+          source: { kind: "external-message", senderId: "slack:U1", title: "Slack: Alex in #ops" },
+          text: "Is prod up?",
+        }),
+      ].join("\n\n"),
+      "<jagentdesk-where-we-are>\nYour context was just compacted.\n</jagentdesk-where-we-are>\n\n" +
+        formatAgentMessage({
+          id: "m-pr",
+          source: { kind: "change-request-update", url: "https://github.com/o/r/pull/7" },
+          text: "CI is green",
+        }) +
+        "\n\n[JAgentDesk context, not a new request] Next: merge",
+    ],
+  ],
+] as const)(
+  "a replayed transcript with %s renders senders and compact rows, never raw tags",
+  async (_format, prompts) => {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-transcript-replay-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const codex = fakeCodexEmitting({
+      historyItems: [
+        ...prompts.flatMap((text, index): AgentTimelineItem[] => [
+          { type: "user_message", text, messageId: `provider-${index}` },
+          { type: "assistant_message", text: `reply ${index}` },
+        ]),
+        { type: "user_message", text: "plain human question", messageId: "provider-human" },
+      ],
+    });
+    const manager = new AgentManager({
+      clients: { codex },
+      registry: storage,
+      logger,
+      idFactory: () => "00000000-0000-4000-8000-0000000005a3",
+    });
+    const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+
+    await manager.hydrateTimelineFromProvider(snapshot.id, { force: true });
+
+    const timeline = manager.getTimeline(snapshot.id);
+    expect(JSON.stringify(timeline)).not.toMatch(
+      /<jagentdesk-(?:system|message)|JAgentDesk context/,
+    );
+    expect(
+      timeline.flatMap((item) => {
+        if (item.type === "user_message") return [{ user: item.text }];
+        if (item.type !== "tool_call") return [];
+        const { callId, name, agentMessage, detail } = item;
+        return [{ callId, name, agentMessage, detail }];
+      }),
+    ).toEqual([
+      {
+        callId: "jagentdesk-agent-message:m-peer",
+        name: "agent_message",
+        agentMessage: {
+          event: "message",
+          sender: { id: "lead", title: "Lead & co" },
+          text: "Review <the diff>",
+        },
+        detail: { type: "plain_text", text: "Review <the diff>", icon: "bot" },
+      },
+      {
+        callId: "jagentdesk-agent-message:m-interim",
+        name: "agent_message",
+        agentMessage: {
+          event: "message",
+          sender: { id: "child", title: "Child" },
+          text: "Agent child (Child) ended its turn but is still working: background work that will wake it.",
+        },
+        detail: {
+          type: "plain_text",
+          text: "Agent child (Child) ended its turn but is still working: background work that will wake it.",
+          icon: "bot",
+        },
+      },
+      {
+        callId: "jagentdesk-agent-message:m-finished",
+        name: "agent_finished",
+        agentMessage: {
+          event: "finished",
+          sender: { id: "child", title: "Child" },
+          text: "Agent child (Child) finished.",
+        },
+        detail: {
+          type: "plain_text",
+          label: "Child",
+          text: "Agent child (Child) finished.",
+          icon: "bot",
+        },
+      },
+      {
+        callId: "jagentdesk-external-message:m-slack",
+        name: "external_message",
+        agentMessage: undefined,
+        detail: { type: "plain_text", label: "Slack: Alex in #ops", text: "Is prod up?" },
+      },
+      {
+        callId: "jagentdesk-change-request:m-pr",
+        name: "change_request_update",
+        agentMessage: undefined,
+        detail: { type: "plain_text", text: "CI is green" },
+      },
+      { user: "plain human question" },
+    ]);
+  },
+);
+
 test("commandMayHaveChangedExternalState matches remote-state commands", () => {
   // GitHub PR operations (remote, no local file changes)
   expect(commandMayHaveChangedExternalState("gh pr merge 123")).toBe(true);
@@ -13647,4 +13929,386 @@ test("a wrapped refresh passes a Windows script provider command to the wrapper 
     expect(launched.slice(0, 2)).toEqual(["C:\\codex\\codex.cmd", "app-server"]);
   expect(manager.getAgent(created.id)?.lifecycle).not.toBe("error");
   await manager.closeAgent(created.id);
+});
+
+test("cancelAgentRun default interrupt timeout accommodates a 10s cancel grace plus 2s teardown (#3256)", async () => {
+  vi.useFakeTimers();
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-interrupt-15s-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let finishInterrupt!: () => void;
+
+  class SlowInterruptSession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = "slow-interrupt-turn";
+      this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+      return { turnId };
+    }
+
+    override async interrupt(): Promise<void> {
+      await new Promise<void>((resolve) => {
+        finishInterrupt = () => {
+          this.pushEvent({
+            type: "turn_canceled",
+            provider: this.provider,
+            turnId: "slow-interrupt-turn",
+            reason: "Interrupted after cancel timeout",
+          });
+          resolve();
+        };
+      });
+    }
+  }
+
+  class SlowInterruptClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new SlowInterruptSession(config);
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: { codex: new SlowInterruptClient() },
+    registry: storage,
+    logger,
+  });
+
+  try {
+    const created = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    const stream = manager.streamAgent(created.id, "hang");
+    const draining = drainAsyncGenerator(stream);
+    await manager.waitForAgentRunStart(created.id);
+
+    let cancelResult: { status: string } | null = null;
+    const cancelPromise = manager.cancelAgentRun(created.id).then((result) => {
+      cancelResult = result;
+      return result;
+    });
+
+    // At 12s (10s grace + 2s teardown), AgentManager must NOT have timed out prematurely.
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(cancelResult).toBeNull();
+    expect(manager.getAgent(created.id)?.lifecycle).toBe("running");
+
+    finishInterrupt();
+    await expect(cancelPromise).resolves.toEqual({ status: "settled" });
+    await draining;
+    expect(manager.getAgent(created.id)?.lifecycle).toBe("idle");
+  } finally {
+    vi.useRealTimers();
+    await manager.flush();
+    await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("cancelAgentRun still force-cancels after 2s when an acknowledged non-ACP interrupt never emits a terminal event (#3256)", async () => {
+  vi.useFakeTimers();
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-settlement-2s-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+
+  class SilentInterruptSession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = "silent-interrupt-turn";
+      this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+      return { turnId };
+    }
+
+    override async interrupt(): Promise<void> {
+      // Acknowledges immediately, simulating a non-ACP provider whose terminal event is lost.
+    }
+  }
+
+  class SilentInterruptClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new SilentInterruptSession(config);
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: { codex: new SilentInterruptClient() },
+    registry: storage,
+    logger,
+  });
+
+  try {
+    const created = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    const stream = manager.streamAgent(created.id, "stuck-non-acp");
+    const draining = drainAsyncGenerator(stream);
+    await manager.waitForAgentRunStart(created.id);
+
+    const cancelPromise = manager.cancelAgentRun(created.id);
+    // Must force-cancel after the 2s settlement rescue timeout, not wait 15s.
+    await vi.advanceTimersByTimeAsync(2_100);
+    await expect(cancelPromise).resolves.toEqual({ status: "settled" });
+    await draining;
+    expect(manager.getAgent(created.id)?.lifecycle).toBe("idle");
+  } finally {
+    vi.useRealTimers();
+    await manager.flush();
+    await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+describe("unattended Hub execution permission auto-deny", () => {
+  function createPermissionPromptHarness() {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-hub-auto-deny-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const sessions = new Map<string, ScriptedPermissionSession>();
+    const attentionReasons: Array<{ agentId: string; reason: string }> = [];
+
+    class ScriptedPermissionSession extends TestAgentSession {
+      readonly receivedResponses: Array<{
+        requestId: string;
+        response: AgentPermissionResponse;
+      }> = [];
+      private readonly pending = new Map<
+        string,
+        {
+          request: AgentPermissionRequest;
+          resolve: (response: AgentPermissionResponse) => void;
+        }
+      >();
+
+      override getPendingPermissions(): AgentPermissionRequest[] {
+        return Array.from(this.pending.values(), (entry) => entry.request);
+      }
+
+      override async respondToPermission(
+        requestId: string,
+        response: AgentPermissionResponse,
+      ): Promise<void> {
+        const entry = this.pending.get(requestId);
+        if (!entry) {
+          throw new Error(`No pending permission '${requestId}'`);
+        }
+        this.pending.delete(requestId);
+        this.receivedResponses.push({ requestId, response });
+        this.pushEvent({
+          type: "permission_resolved",
+          provider: this.provider,
+          requestId,
+          resolution: response,
+        });
+        entry.resolve(response);
+      }
+
+      override async startTurn(prompt: string): Promise<{ turnId: string }> {
+        const turnId = `turn-${Math.random().toString(36).slice(2, 8)}`;
+        const requestId = `perm-${turnId}`;
+        setTimeout(async () => {
+          this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+          const request: AgentPermissionRequest = {
+            id: requestId,
+            provider: this.provider,
+            kind: "tool",
+            name: "Bash",
+            input: { command: prompt },
+          };
+          const response = await new Promise<AgentPermissionResponse>((resolve) => {
+            this.pending.set(requestId, { request, resolve });
+            this.pushEvent({
+              type: "permission_requested",
+              provider: this.provider,
+              request,
+              turnId,
+            });
+          });
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: {
+              type: "assistant_message",
+              text:
+                response.behavior === "deny"
+                  ? `Rewrote command after denial: ${response.message ?? ""}`
+                  : "Command approved and executed.",
+            },
+          });
+          this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+        }, 0);
+        return { turnId };
+      }
+    }
+
+    class ScriptedPermissionClient extends TestAgentClient {
+      override async createSession(
+        config: AgentSessionConfig,
+        launchContext?: { agentId?: string },
+      ): Promise<AgentSession> {
+        const session = new ScriptedPermissionSession(config);
+        if (launchContext?.agentId) {
+          sessions.set(launchContext.agentId, session);
+        }
+        return session;
+      }
+    }
+
+    const manager = new AgentManager({
+      clients: { codex: new ScriptedPermissionClient() },
+      registry: storage,
+      logger,
+      onAgentAttention: ({ agentId, reason }) => {
+        attentionReasons.push({ agentId, reason });
+      },
+    });
+
+    return {
+      workdir,
+      storage,
+      manager,
+      sessions,
+      attentionReasons,
+      async cleanup() {
+        await manager.flush();
+        await storage.flush();
+        rmSync(workdir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  test("auto-denies permission requests on a root Hub-dispatched agent and lets the turn complete", async () => {
+    const h = createPermissionPromptHarness();
+    try {
+      const hubRoot = await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir, modeId: "bypassPermissions" },
+        undefined,
+        {
+          workspaceId: undefined,
+          owner: { kind: "daemon", daemonId: "hub-daemon-1", executionId: "exec-root-1" },
+        },
+      );
+
+      const observedEvents: AgentManagerEvent[] = [];
+      const unsubscribe = h.manager.subscribe((event) => observedEvents.push(event), {
+        agentId: hubRoot.id,
+        replayState: false,
+      });
+
+      const result = await h.manager.runAgent(hubRoot.id, "rm -rf ./*");
+      unsubscribe();
+
+      expect(result.canceled).toBe(false);
+      expect(result.finalText).toContain("Rewrote command after denial:");
+      expect(result.finalText).toContain("no person present");
+      const session = h.sessions.get(hubRoot.id)!;
+      expect(session.receivedResponses).toEqual([
+        {
+          requestId: expect.any(String),
+          response: {
+            behavior: "deny",
+            message: expect.stringContaining("no person present"),
+          },
+        },
+      ]);
+      expect(h.manager.getAgent(hubRoot.id)?.pendingPermissions.size).toBe(0);
+      expect(
+        observedEvents.some(
+          (event) => event.type === "agent_stream" && event.event.type === "permission_requested",
+        ),
+      ).toBe(false);
+      expect(
+        observedEvents.some(
+          (event) => event.type === "agent_state" && event.agent.pendingPermissions.size > 0,
+        ),
+      ).toBe(false);
+      expect(h.attentionReasons.filter((entry) => entry.reason === "permission")).toEqual([]);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  test("auto-denies permission requests on descendant subagents of a Hub-dispatched agent, including when the root is closed", async () => {
+    const h = createPermissionPromptHarness();
+    try {
+      const hubRoot = await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir, modeId: "bypassPermissions" },
+        undefined,
+        {
+          workspaceId: undefined,
+          owner: { kind: "daemon", daemonId: "hub-daemon-1", executionId: "exec-tree-1" },
+        },
+      );
+      const child = await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir, modeId: "bypassPermissions" },
+        undefined,
+        {
+          workspaceId: undefined,
+          labels: { [PARENT_AGENT_ID_LABEL]: hubRoot.id },
+        },
+      );
+      const grandchild = await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir, modeId: "bypassPermissions" },
+        undefined,
+        {
+          workspaceId: undefined,
+          labels: { [PARENT_AGENT_ID_LABEL]: child.id },
+        },
+      );
+
+      // Direct child auto-denies while Hub root is live.
+      const childResult = await h.manager.runAgent(child.id, "rm -rf ./*");
+      expect(childResult.finalText).toContain("no person present");
+      expect(h.sessions.get(child.id)?.receivedResponses).toHaveLength(1);
+      expect(h.manager.getAgent(child.id)?.pendingPermissions.size).toBe(0);
+
+      // Even if the Hub root runtime is closed (persisted only in storage), nested descendants still auto-deny.
+      await h.manager.closeAgent(hubRoot.id);
+      const grandchildResult = await h.manager.runAgent(grandchild.id, "rm -rf ./*");
+      expect(grandchildResult.finalText).toContain("no person present");
+      expect(h.sessions.get(grandchild.id)?.receivedResponses).toHaveLength(1);
+      expect(h.manager.getAgent(grandchild.id)?.pendingPermissions.size).toBe(0);
+      expect(h.attentionReasons.filter((entry) => entry.reason === "permission")).toEqual([]);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  test("leaves permission requests pending for interactive user agents and their subagents", async () => {
+    const h = createPermissionPromptHarness();
+    try {
+      const userRoot = await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir },
+        undefined,
+        { workspaceId: undefined },
+      );
+      const userChild = await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir },
+        undefined,
+        {
+          workspaceId: undefined,
+          labels: { [PARENT_AGENT_ID_LABEL]: userRoot.id },
+        },
+      );
+
+      const rootRun = h.manager.runAgent(userRoot.id, "rm -rf ./*");
+      const rootWait = await h.manager.waitForAgentEvent(userRoot.id, { waitForActive: true });
+      expect(rootWait.permission).toMatchObject({ kind: "tool", name: "Bash" });
+      expect(h.sessions.get(userRoot.id)?.receivedResponses).toEqual([]);
+      expect(h.manager.getAgent(userRoot.id)?.pendingPermissions.size).toBe(1);
+      expect(h.attentionReasons).toContainEqual({ agentId: userRoot.id, reason: "permission" });
+
+      await h.manager.respondToPermission(userRoot.id, rootWait.permission!.id, {
+        behavior: "allow",
+      });
+      expect((await rootRun).finalText).toBe("Command approved and executed.");
+
+      const childRun = h.manager.runAgent(userChild.id, "rm -rf ./*");
+      const childWait = await h.manager.waitForAgentEvent(userChild.id, { waitForActive: true });
+      expect(childWait.permission).toMatchObject({ kind: "tool", name: "Bash" });
+      expect(h.sessions.get(userChild.id)?.receivedResponses).toEqual([]);
+      expect(h.manager.getAgent(userChild.id)?.pendingPermissions.size).toBe(1);
+
+      await h.manager.respondToPermission(userChild.id, childWait.permission!.id, {
+        behavior: "allow",
+      });
+      expect((await childRun).finalText).toBe("Command approved and executed.");
+    } finally {
+      await h.cleanup();
+    }
+  });
 });

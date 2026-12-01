@@ -1,4 +1,5 @@
 import { SasPairing } from "./pairing/sas.js";
+import type { TunnelManager } from "./tunnels/index.js";
 import type { HostDial } from "@jagentdesk/client/node";
 import { ConnectedHosts, DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
@@ -63,6 +64,10 @@ import { NetworkTunnelService } from "./network-tunnel/index.js";
 import { asUint8Array, decodeBinaryFrame } from "@jagentdesk/protocol/binary-frames/index";
 import { type TerminalActivity } from "@jagentdesk/protocol/terminal-activity";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@jagentdesk/protocol/websocket-message-limit";
+import {
+  safeParseSkippingUnknownVariants,
+  type WirePath,
+} from "@jagentdesk/protocol/validation/unknown-variants";
 import { type HostnamesConfig, isHostnameAllowed } from "./hostnames.js";
 import {
   Session,
@@ -769,6 +774,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly daemonConfigStore: DaemonConfigStore;
 
   private readonly pushNotifications: PushNotifications;
+  private readonly tunnelManager: TunnelManager | null;
 
   private readonly pushNotificationSender: PushNotificationSender;
 
@@ -953,8 +959,10 @@ export class VoiceAssistantWebSocketServer {
     sshService?: SshService | null,
     private readonly workspaceArchiveOperations: WorkspaceArchiveOperations = new WorkspaceArchiveOperations(),
     pushNotifications?: PushNotifications,
+    tunnelManager?: TunnelManager | null,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
+    this.tunnelManager = tunnelManager ?? null;
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
     this.serverId = serverId;
     if (typeof daemonVersion !== "string" || daemonVersion.trim().length === 0) {
@@ -2334,6 +2342,7 @@ export class VoiceAssistantWebSocketServer {
           permissions,
         }),
       pushNotifications: this.pushNotifications,
+      tunnelManager: this.tunnelManager,
       notificationFeed: this.notificationFeed,
       browserTabViewers: this.browserTabViewers,
       hostStats: this.hostStats,
@@ -2850,6 +2859,12 @@ export class VoiceAssistantWebSocketServer {
         agentConfigApply: true,
         // COMPAT(networkTunnel): added in v0.12.4, remove gate after 2027-05-26.
         networkTunnel: true,
+        // COMPAT(providerShownModels): added in v0.12.8, remove gate after 2027-06-01.
+        providerShownModels: true,
+        // COMPAT(uploadedImageAttachments): added in v0.12.8, remove gate after 2027-06-01.
+        uploadedImageAttachments: true,
+        // COMPAT(tunnelProviders): added in v0.12.8, remove gate after 2027-06-01.
+        ...(this.tunnelManager ? { tunnelProviders: true } : {}),
         creationLifecycle: true,
         workspaceSetupObservation: true,
         providerInstallation: true,
@@ -2887,6 +2902,8 @@ export class VoiceAssistantWebSocketServer {
         "terminal-input-mode-replay": true,
         // COMPAT(terminalSizeOwnership): added in v0.2.6, remove gate after 2027-02-02.
         "terminal-size-ownership": true,
+        // COMPAT(terminalPaletteOwnership): added in v0.12.8, remove gate after 2027-06-01.
+        "terminal-palette-ownership": true,
         // COMPAT(terminalGraphemeWidths): added in v0.9.59, remove gate after 2027-05-01.
         "terminal-grapheme-widths": true,
         // COMPAT(rewind): added in v0.1.X, drop the gate when floor >= v0.1.X.
@@ -2999,6 +3016,8 @@ export class VoiceAssistantWebSocketServer {
         agentMessageBatching: true,
         // COMPAT(agentActiveTurnBehaviors): added in v0.9.59, remove gate after 2027-05-24.
         agentActiveTurnBehaviors: true,
+        // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+        nonAgentMessageQueue: true,
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
         stableProjectIdentity: true,
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
@@ -3034,12 +3053,16 @@ export class VoiceAssistantWebSocketServer {
         signoz: true,
         // Sentry (spec 44 / ADR-0070): the built-in plugin state masks this (default off).
         sentry: true,
+        // MCP Manager (spec 46 / ADR-0078): the built-in plugin state masks this (default on).
+        mcpManager: true,
         // Remote devices (spec 45 / ADR-0072): the built-in plugin state masks this (default on).
         remoteDevices: true,
         // Adaptive live view up to 20 fps (ADR-0074 §2).
         remoteDevicesLive15: true,
         // H.264 live view, cursor, clipboard (ADR-0076); masked with the plugin.
         remoteDevicesVideo: true,
+        // Sims smooth screen + direct typing (ADR-0080); masked with the devices plugin.
+        simsSmoothScreen: true,
         // Device co-control (ADR-0074 §1): Pause agent / Resume agent; masked with the plugin.
         remoteDevicesCoControl: true,
         // Advertise the plugin management surface only when a PluginService is
@@ -3059,6 +3082,8 @@ export class VoiceAssistantWebSocketServer {
               explicitEventSubscriptions: true,
             }
           : {}),
+        // COMPAT(usageReportUpdates): added in v0.12.8 (Paseo v0.18.2), remove gate after 2027-05-27.
+        usageReportUpdates: true,
         // Relay second path (spec 35 / ADR-0048): with it the pairing offer
         // carries `relay` and server_info carries the descriptor above.
         relay: this.daemonRuntimeConfig?.getRelayConfig?.()?.enabled === true,
@@ -3809,7 +3834,7 @@ export class VoiceAssistantWebSocketServer {
         )
       )
         return;
-      const parsedMessage = WSInboundMessageSchema.safeParse(parsed);
+      const parsedMessage = safeParseSkippingUnknownVariants(WSInboundMessageSchema, parsed);
       if (!parsedMessage.success) {
         this.handleInvalidInboundMessage({
           ws,
@@ -3824,6 +3849,7 @@ export class VoiceAssistantWebSocketServer {
 
       const message = parsedMessage.data;
       this.recordInboundMessageType(message.type);
+      logSkippedInboundElements(log, message, parsedMessage.skipped);
 
       if (message.type === "ping") {
         // A plugin socket is IPC to a child this daemon already supervises, not
@@ -4990,6 +5016,21 @@ function extractRequestInfoFromUnknownWsInbound(
   }
 
   return null;
+}
+
+function logSkippedInboundElements(
+  log: pino.Logger,
+  message: WSInboundMessage,
+  skipped: readonly WirePath[],
+): void {
+  if (skipped.length === 0) return;
+  log.warn(
+    {
+      messageType: message.type === "session" ? message.message.type : message.type,
+      skipped: skipped.map((path) => path.join(".")),
+    },
+    "Skipped inbound message elements this daemon does not recognize",
+  );
 }
 
 function isHandshakeMessage(message: WSInboundMessage): boolean {

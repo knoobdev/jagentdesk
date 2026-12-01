@@ -197,6 +197,12 @@ export const DeviceChildSchema = z.object({
   osVersion: z.string().max(64),
   model: z.string().max(64).optional(),
   state: DeviceChildStateSchema,
+  /**
+   * Finer reason for an `unavailable` child, for daemons that know it: `signing_needed` (iOS ≤ 26
+   * with WebDriverAgent not signed yet). A plain string so agents can add reasons; daemons that do
+   * not know this field drop it and show `state`.
+   */
+  stateDetail: z.string().max(64).optional(),
   /** iOS 17–26: days until the WebDriverAgent signature expires. */
   resignDueInDays: z.number().int().optional(),
   screen: DeviceScreenSchema.optional(),
@@ -242,6 +248,11 @@ export const DeviceFeaturesSchema = z.object({
   pixelScroll: z.boolean().optional(),
   /** `display` on `device.live.start`, `device.screenshot` and `device.input`. */
   displays: z.boolean().optional(),
+  /**
+   * `display: "all"` (ADR-0082): every monitor in one picture at its `x`/`y`, from the top-left of
+   * their union; input points use the same pixels and reach the monitor under them.
+   */
+  allDisplays: z.boolean().optional(),
 });
 export type DeviceFeatures = z.infer<typeof DeviceFeaturesSchema>;
 
@@ -585,6 +596,8 @@ export const DeviceRequestSchemas = [
     /** Case-insensitive substring over text/label/value; absent = whole tree. */
     filter: z.string().max(200).optional(),
     maxNodes: z.number().int().min(1).max(5000),
+    /** Bounds relative to this `DeviceDisplay.id` (or `"all"`); absent = `screen`. */
+    display: z.string().min(1).max(128).optional(),
   }),
   req("device.open.request", {
     app: z.string().max(500).optional(),

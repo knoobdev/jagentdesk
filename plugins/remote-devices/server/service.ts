@@ -35,6 +35,7 @@ import type {
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { AuditLog, type AuditEntry } from "./audit.js";
 import { fullScreenMapping, toDevicePoint, type ScreenshotMapping } from "./coords.js";
+import { resolveDisplayChoice, type DisplayChoice } from "./displays.js";
 import {
   DeviceLink,
   DeviceRequestError,
@@ -102,6 +103,8 @@ export interface DeviceView {
 export interface ScreenshotResult {
   jpeg: Uint8Array;
   mapping: ScreenshotMapping;
+  /** The display the picture shows when the call named one (ADR-0082 §3). */
+  display?: DisplayChoice;
 }
 
 export interface PermissionAsk {
@@ -418,6 +421,8 @@ export class RemoteDevicesService {
   private readonly inputQueues = new Map<string, Promise<unknown>>();
   /** Target key → when the person last sent input. */
   private readonly userInputAtMs = new Map<string, number>();
+  /** Target key → timer that clears "In use by you" 5 s after the person's last input. */
+  private readonly userIdleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private removeHandler: (() => void) | null = null;
   private readonly log: Logger;
 
@@ -463,6 +468,8 @@ export class RemoteDevicesService {
     this.removeHandler = null;
     this.pairing.stop();
     this.sessions.stop();
+    for (const timer of this.userIdleTimers.values()) clearTimeout(timer);
+    this.userIdleTimers.clear();
     for (const link of [
       ...this.links.values(),
       ...this.unattached,
@@ -891,7 +898,8 @@ export class RemoteDevicesService {
     const child = childId ? record.children?.find((entry) => entry.childId === childId) : undefined;
     const online = this.isOnline(record.deviceId) && (!child || isChildUsable(child));
     const lease = this.sessions.holder(key);
-    const userControl = this.sessions.isTakenOver(key);
+    // "In use by you" (ADR-0082 §1): input in the last 5 s; an older app's Take control too.
+    const userControl = this.userActiveRecently(key) || this.sessions.isTakenOver(key);
     let inUseBy: DeviceView["inUseBy"] = null;
     if (lease?.actor.kind === "agent")
       inUseBy = { kind: "agent", agentId: lease.actor.agentId, agentTitle: lease.actor.agentTitle };
@@ -923,7 +931,7 @@ export class RemoteDevicesService {
       fileRoots: child ? [] : record.fileRoots,
       screen: child?.screen ?? record.screen ?? null,
       status: child ? null : (record.status ?? null),
-      childState: child?.state ?? null,
+      childState: child?.stateDetail ?? child?.state ?? null,
       resignDueInDays: child?.resignDueInDays ?? null,
       ...(!child && record.features ? { features: record.features } : {}),
       ...(!child && record.displays ? { displays: record.displays } : {}),
@@ -1090,20 +1098,49 @@ export class RemoteDevicesService {
     return actor.kind === "agent" ? `agent:${actor.agentId}` : "user";
   }
 
-  mappingFor(actor: DeviceActor, key: string): ScreenshotMapping | null {
-    const saved = this.mappings.get(`${this.actorKey(actor)}|${key}`);
+  /**
+   * The mapping of the actor's last screenshot of `display` (undefined = the default display), or
+   * of a full screenshot of it when there was none.
+   */
+  mappingFor(actor: DeviceActor, key: string, display?: DisplayChoice): ScreenshotMapping | null {
+    const saved = this.mappings.get(this.mappingKey(actor, key, display));
     if (saved) return saved;
+    if (display) return fullScreenMapping({ width: display.width, height: display.height });
     const target = parseTargetKey(key);
     const { screen } = this.record(target);
     return screen ? fullScreenMapping(screen) : null;
+  }
+
+  private mappingKey(actor: DeviceActor, key: string, display?: DisplayChoice): string {
+    return `${this.actorKey(actor)}|${key}|${display?.id ?? ""}`;
+  }
+
+  /**
+   * An agent's `display` argument for `key` (ADR-0082 §3): a number from device_list, a display id
+   * or "all". Undefined = the device's primary display.
+   */
+  displayChoice(key: string, ref: string | undefined): DisplayChoice | undefined {
+    const target = parseTargetKey(key);
+    if (target.childId) {
+      if (ref === undefined || ref === "1") return undefined;
+      throw new DeviceToolError("bad_display", "This device has one display; omit `display`.");
+    }
+    const { record } = this.record(target);
+    return resolveDisplayChoice(record.displays, record.features, ref);
   }
 
   /** `region` is in pixels of a full-screen screenshot (the model's frame of reference). */
   async screenshot(
     actor: DeviceActor,
     key: string,
-    options: { region?: DeviceRect; maxEdge?: number; quality?: number } = {},
+    options: {
+      region?: DeviceRect;
+      maxEdge?: number;
+      quality?: number;
+      display?: DisplayChoice;
+    } = {},
   ): Promise<ScreenshotResult> {
+    const { display } = options;
     const startedMs = Date.now();
     return this.withSession(
       key,
@@ -1113,8 +1150,9 @@ export class RemoteDevicesService {
         const sessionMs = Date.now() - startedMs;
         requireCapability({ capabilities }, "screen");
         let region: DeviceRect | undefined;
-        if (options.region && screen) {
-          const full = fullScreenMapping(screen);
+        const shown = display ?? screen;
+        if (options.region && shown) {
+          const full = fullScreenMapping(shown);
           const topLeft = toDevicePoint(full, options.region.x, options.region.y);
           const bottomRight = toDevicePoint(
             full,
@@ -1138,6 +1176,7 @@ export class RemoteDevicesService {
           ),
           ...(region ? { region } : {}),
           quality: options.quality ?? 70,
+          ...(display ? { display: display.id } : {}),
         });
         const meta = result.payload as unknown as ScreenshotMapping;
         const mapping: ScreenshotMapping = {
@@ -1148,14 +1187,14 @@ export class RemoteDevicesService {
           sourceWidth: meta.sourceWidth,
           sourceHeight: meta.sourceHeight,
         };
-        this.mappings.set(`${this.actorKey(actor)}|${key}`, mapping);
+        this.mappings.set(this.mappingKey(actor, key, display), mapping);
         this.audit.append({
           device_id: key,
           actor: actor.kind,
           ...(actor.kind === "agent" ? { agent_id: actor.agentId } : {}),
           action: "screenshot",
           ok: true,
-          detail: `${mapping.width}x${mapping.height}`,
+          detail: `${mapping.width}x${mapping.height}${display ? ` ${display.id === "all" ? "all displays" : `display ${display.id}`}` : ""}`,
         });
         this.log.debug(
           {
@@ -1166,7 +1205,7 @@ export class RemoteDevicesService {
           },
           "remote_device_screenshot_timing",
         );
-        return { jpeg: result.bytes ?? new Uint8Array(), mapping };
+        return { jpeg: result.bytes ?? new Uint8Array(), mapping, ...(display ? { display } : {}) };
       },
     );
   }
@@ -1200,15 +1239,22 @@ export class RemoteDevicesService {
   }
 
   /**
-   * One input action. Points are image pixels of the actor's last screenshot when `space` is
-   * `image` (agents), or device pixels (the person's Take control). Presses on sensitive labels
-   * ask the permission card first (agents only).
+   * One input action. Points are image pixels of the actor's last screenshot of that display
+   * when `space` is `image` (agents), or device pixels of the live view (the person). Presses on
+   * sensitive labels ask the permission card first (agents only). `display`: an agent's chosen
+   * display (undefined = primary); `liveDisplay`: the display id the person's app watches
+   * (undefined = the running live view's).
    */
   async input(
     actor: DeviceActor,
     key: string,
     action: DeviceInputAction,
-    options: { space: "image" | "device"; toolName?: string } = { space: "image" },
+    options: {
+      space: "image" | "device";
+      toolName?: string;
+      display?: DisplayChoice;
+      liveDisplay?: string;
+    } = { space: "image" },
   ): Promise<void> {
     await this.withSession(
       key,
@@ -1219,11 +1265,15 @@ export class RemoteDevicesService {
         requireCapability({ capabilities }, touch ? "touch" : "input");
         const features = this.featuresOf(target);
         const mapped = forDevice(
-          options.space === "image" ? this.mapAction(actor, key, action) : action,
+          options.space === "image" ? this.mapAction(actor, key, action, options.display) : action,
           features,
         );
-        // The person's input goes to the display they watch (ADR-0076 §2).
-        const display = actor.kind === "user" ? this.liveDisplay(key) : undefined;
+        // The person's input goes to the display they watch (ADR-0076 §2, ADR-0082 §2); an
+        // agent's to the display it named.
+        const display =
+          actor.kind === "user"
+            ? ((features?.displays ? options.liveDisplay : undefined) ?? this.liveDisplay(key))
+            : options.display?.id;
         if (
           actor.kind === "agent" &&
           capabilities.includes("a11y_tree") &&
@@ -1239,6 +1289,7 @@ export class RemoteDevicesService {
             x: mapped.x,
             y: mapped.y,
             toolName: options.toolName ?? `device_${action.kind}`,
+            ...(display ? { display } : {}),
           });
         }
         await this.enqueueInput(key, actor, (ordered) =>
@@ -1447,7 +1498,7 @@ export class RemoteDevicesService {
     actor: DeviceActor,
     run: (ordered: DeviceRequestOptions) => Promise<T>,
   ): Promise<T> {
-    if (actor.kind === "user") this.userInputAtMs.set(key, Date.now());
+    if (actor.kind === "user") this.noteUserInput(key);
     const previous = this.inputQueues.get(key) ?? Promise.resolve();
     let release!: () => void;
     const turn = new Promise<void>((resolve) => {
@@ -1478,14 +1529,38 @@ export class RemoteDevicesService {
     return next;
   }
 
+  /**
+   * The person's input on `key`: the status chip turns to "In use by you" now and back 5 s after
+   * the last one (ADR-0082 §1). Pointer moves keep it on without a device update each.
+   */
+  private noteUserInput(key: string): void {
+    const wasActive = this.userActiveRecently(key);
+    this.userInputAtMs.set(key, Date.now());
+    const deviceId = parseTargetKey(key).deviceId;
+    if (!wasActive) this.emitDevice(deviceId);
+    const pending = this.userIdleTimers.get(key);
+    if (pending) clearTimeout(pending);
+    const timer = setTimeout(() => {
+      this.userIdleTimers.delete(key);
+      if (!this.userActiveRecently(key)) this.emitDevice(deviceId);
+    }, USER_ACTIVE_WINDOW_MS + 50);
+    timer.unref?.();
+    this.userIdleTimers.set(key, timer);
+  }
+
   /** True when the person sent input on `key` in the last 5 s (ADR-0074 §1). */
   userActiveRecently(key: string, nowMs = Date.now()): boolean {
     const at = this.userInputAtMs.get(key);
     return at !== undefined && nowMs - at <= USER_ACTIVE_WINDOW_MS;
   }
 
-  private mapAction(actor: DeviceActor, key: string, action: DeviceInputAction): DeviceInputAction {
-    const mapping = this.mappingFor(actor, key);
+  private mapAction(
+    actor: DeviceActor,
+    key: string,
+    action: DeviceInputAction,
+    display?: DisplayChoice,
+  ): DeviceInputAction {
+    const mapping = this.mappingFor(actor, key, display);
     if (!mapping) return action;
     const map = (point: { x: number; y: number }) => toDevicePoint(mapping, point.x, point.y);
     switch (action.kind) {
@@ -1512,12 +1587,15 @@ export class RemoteDevicesService {
     x: number;
     y: number;
     toolName: string;
+    /** The display the point is on: the tree's bounds must be relative to it too. */
+    display?: string;
   }): Promise<void> {
     const tree = await params.link.request({
       type: "device.ui_tree.request",
       sessionId: params.session.sessionId,
       ...(params.target.childId ? { target: params.target.childId } : {}),
       maxNodes: 3000,
+      ...(params.display ? { display: params.display } : {}),
     });
     const sensitive = sensitiveAtPoint(
       (tree.payload.nodes as DeviceUiNode[] | undefined) ?? [],
@@ -2152,6 +2230,7 @@ export class RemoteDevicesService {
     }
   }
 
+  // COMPAT(remoteDevicesTakeControl): apps up to v0.12.7 send these; remove after 2027-06-01.
   takeControl(key: string): void {
     this.sessions.takeControl(parseTargetKey(key));
     this.auditAction({ kind: "user" }, key, "take_control", true);

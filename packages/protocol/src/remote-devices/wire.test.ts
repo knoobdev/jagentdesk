@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DeviceChildSchema,
   DaemonToDeviceMessageSchema,
   DeviceToDaemonMessageSchema,
   decodeDeviceBinaryFrame,
@@ -159,5 +160,41 @@ describe("ADR-0076 wire additions", () => {
       ),
     );
     expect(cursor?.header.type === "device.live.cursor" && cursor.header.shapeId).toBe("arrow");
+  });
+});
+
+describe("iOS host child stateDetail", () => {
+  const unsigned = {
+    childId: "ios-00008110-000000000000001e",
+    name: "iPhone",
+    platform: "ios",
+    formFactor: "phone",
+    osVersion: "18.5",
+    model: "iPhone14,5",
+    state: "unavailable",
+    stateDetail: "signing_needed",
+    capabilities: ["screen", "touch"],
+  };
+
+  it("parses an unsigned iPhone in a hello and keeps its stateDetail", () => {
+    const parsed = DeviceToDaemonMessageSchema.parse({
+      ...hello,
+      capabilities: [...hello.capabilities, "ios_host"],
+      children: [unsigned],
+    });
+    expect(parsed.type === "device.hello" && parsed.children?.[0]?.stateDetail).toBe(
+      "signing_needed",
+    );
+  });
+
+  it("stays admitted by a daemon that predates stateDetail (state stays a known value)", () => {
+    const oldChild = DeviceChildSchema.omit({ stateDetail: true });
+    const parsed = oldChild.parse(unsigned);
+    expect(parsed).toMatchObject({ state: "unavailable" });
+    expect("stateDetail" in parsed).toBe(false);
+    // Why the reason does not travel in `state`: the enum would reject the whole hello.
+    expect(DeviceChildSchema.safeParse({ ...unsigned, state: "signing_needed" }).success).toBe(
+      false,
+    );
   });
 });

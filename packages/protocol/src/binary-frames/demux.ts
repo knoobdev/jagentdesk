@@ -4,7 +4,14 @@ import {
   FileTransferOpcode,
   type FileTransferFrame,
 } from "./file-transfer.js";
-import { decodeScreenFrame, ScreenFrameOpcode, type ScreenFrame } from "./screen.js";
+import {
+  decodeScreenFrame,
+  decodeScreenVideoFrame,
+  ScreenFrameOpcode,
+  ScreenVideoOpcode,
+  type ScreenFrame,
+  type ScreenVideoFrame,
+} from "./screen.js";
 import { decodePluginFrame, PluginFrameOpcode, type PluginFrame } from "./plugin.js";
 import {
   decodeTerminalStreamFrame,
@@ -17,6 +24,7 @@ export type BinaryFrame =
   | { kind: "terminal"; frame: TerminalStreamFrame }
   | { kind: "file_transfer"; frame: FileTransferFrame }
   | { kind: "screen"; frame: ScreenFrame }
+  | { kind: "screen_video"; frame: ScreenVideoFrame }
   | { kind: "plugin"; frame: PluginFrame };
 
 export function decodeBinaryFrame(bytes: Uint8Array): BinaryFrame | null {
@@ -25,6 +33,14 @@ export function decodeBinaryFrame(bytes: Uint8Array): BinaryFrame | null {
     return frame ? { kind: "host_route", frame } : null;
   }
   return decodeStandardBinaryFrame(bytes);
+}
+function decodeScreenFamily(bytes: Uint8Array): BinaryFrame | null {
+  if (bytes[0] === ScreenVideoOpcode) {
+    const frame = decodeScreenVideoFrame(bytes);
+    return frame ? { kind: "screen_video", frame } : null;
+  }
+  const frame = decodeScreenFrame(bytes);
+  return frame ? { kind: "screen", frame } : null;
 }
 function decodeStandardBinaryFrame(bytes: Uint8Array): BinaryFrame | null {
   switch (bytes[0]) {
@@ -45,10 +61,9 @@ function decodeStandardBinaryFrame(bytes: Uint8Array): BinaryFrame | null {
       const frame = decodeFileTransferFrame(bytes);
       return frame ? { kind: "file_transfer", frame } : null;
     }
-    case ScreenFrameOpcode: {
-      const frame = decodeScreenFrame(bytes);
-      return frame ? { kind: "screen", frame } : null;
-    }
+    case ScreenFrameOpcode:
+    case ScreenVideoOpcode:
+      return decodeScreenFamily(bytes);
     case PluginFrameOpcode.Event:
     case PluginFrameOpcode.Output:
     case PluginFrameOpcode.Input: {

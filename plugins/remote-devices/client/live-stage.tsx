@@ -2,30 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  Pressable,
-  Text,
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { useTranslation } from "react-i18next";
-import { Keyboard } from "lucide-react-native";
 import {
   isNative,
   isWeb,
+  LiveRateBadge,
+  LiveTyping,
   useIsCompactFormFactor,
+  VideoSurface,
+  type KeyboardSinkHandle,
+  type LiveCodec,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { frameUri, type LiveCursor } from "./live";
-import { KeyboardSink, type KeyboardSinkHandle } from "./keyboard-sink";
 import { useLiveStageInput } from "./live-input";
 import { gestureToAction, type Size } from "./model";
 import { MoveCoalescer, pictureSize, ScrollBatcher, type LiveZoom } from "./pointer";
 import type { DeviceInputAction, RemoteDeviceLiveFrame } from "./types";
 import { useCursor, type LiveScreenState } from "./use-live-screen";
-import { liveBadgeParts, type LiveBadge, type LiveCodec } from "./video";
-import { VideoSurface } from "./video-surface";
 
 // The live view (spec 45.2, ADR-0074 §3, ADR-0076): the picture — an H.264 canvas or the latest
 // JPEG — in a box sized for fit / 100 % / pinch, the device pointer drawn by the app, the corner
@@ -34,9 +32,7 @@ import { VideoSurface } from "./video-surface";
 // Typing goes straight in (keyboard-sink) with only a muted notice, no colored ring.
 
 const ThemedSpinner = withUnistyles(ActivityIndicator);
-const ThemedKeyboard = withUnistyles(Keyboard);
 const spinnerTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const keyboardTint = (theme: Theme) => ({ color: theme.colors.foreground });
 
 function pixelRatio(): number {
   return isWeb && typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
@@ -73,13 +69,11 @@ export interface LiveStageProps {
 // oxlint-disable-next-line max-lines-per-function, complexity -- one stage, all its layers
 export function LiveStage(props: LiveStageProps) {
   const { frame, codec, live, interactive, touch, typeInto, zoom, scale, onScale, send } = props;
-  const { t } = useTranslation();
   const compact = useIsCompactFormFactor();
   const ownStage = useRef<View>(null);
   const stageRef = props.stageRef ?? ownStage;
   const pictureRef = useRef<View>(null);
   const sink = useRef<KeyboardSinkHandle>(null);
-  const [typing, setTyping] = useState(false);
   const canType = typeInto !== undefined && interactive;
   const [stage, setStage] = useState<Size>({ width: 0, height: 0 });
   const [localPointer, setLocalPointer] = useState<{ x: number; y: number } | null>(null);
@@ -247,18 +241,7 @@ export function LiveStage(props: LiveStageProps) {
     };
   }, [box, canType, interactive, scrolls, send, source, stage, touch, web.handlesPointer]);
 
-  const toggleKeyboard = useCallback(() => {
-    if (sink.current?.isFocused()) sink.current.blur();
-    else sink.current?.focus();
-  }, []);
   const { onTypingStart } = props;
-  const onFocusChange = useCallback(
-    (focused: boolean) => {
-      setTyping(focused);
-      if (focused) onTypingStart?.();
-    },
-    [onTypingStart],
-  );
   const sendTyped = useCallback((action: DeviceInputAction) => void send(action), [send]);
 
   const video = codec === "h264";
@@ -320,35 +303,17 @@ export function LiveStage(props: LiveStageProps) {
           <ThemedSpinner uniProps={spinnerTint} />
         </View>
       )}
-      {frame ? <LiveRateBadge badge={live.badge} /> : null}
-      {canType ? (
-        <KeyboardSink
+      {frame ? <LiveRateBadge badge={live.badge} testID="remote-device-live-rate" /> : null}
+      {canType && typeInto !== undefined ? (
+        <LiveTyping
           ref={sink}
+          device={typeInto}
           onAction={sendTyped}
-          onFocusChange={onFocusChange}
           {...(props.onPaste ? { onPaste: props.onPaste } : {})}
-          accessibilityLabel={t("remoteDevices.screen.typingTo", { device: typeInto })}
-          testID="remote-device-keyboard-sink"
+          {...(onTypingStart ? { onTypingStart } : {})}
+          toggle={isNative || compact}
+          testIDPrefix="remote-device"
         />
-      ) : null}
-      {canType && typing ? (
-        <View style={styles.typingNoticeRow}>
-          <Text style={styles.typingNotice} numberOfLines={2} testID="remote-device-typing">
-            {t("remoteDevices.screen.typingTo", { device: typeInto })}
-          </Text>
-        </View>
-      ) : null}
-      {canType && (isNative || compact) ? (
-        <Pressable
-          style={typing ? [styles.keyboardToggle, styles.keyboardToggleOn] : styles.keyboardToggle}
-          onPress={toggleKeyboard}
-          accessibilityRole="button"
-          accessibilityLabel={t("remoteDevices.screen.keyboardToggle")}
-          hitSlop={8}
-          testID="remote-device-keyboard-toggle"
-        >
-          <ThemedKeyboard size={16} uniProps={keyboardTint} />
-        </Pressable>
       ) : null}
     </View>
   );
@@ -395,19 +360,6 @@ function CursorOverlay({
   );
 }
 
-function LiveRateBadge({ badge }: { badge: LiveBadge }) {
-  const { t } = useTranslation();
-  const parts = liveBadgeParts(badge);
-  const text = parts
-    ? parts.map((part) => t(`remoteDevices.screen.badge.${part.key}`, part.values)).join(" · ")
-    : t("remoteDevices.screen.idle");
-  return (
-    <Text style={styles.rateBadge} testID="remote-device-live-rate">
-      {text}
-    </Text>
-  );
-}
-
 const styles = StyleSheet.create((theme: Theme) => ({
   stage: {
     flex: 1,
@@ -437,49 +389,4 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   frame: { width: "100%", height: "100%", pointerEvents: "none" },
   cursor: { position: "absolute", pointerEvents: "none" },
-  // Clear of the corner keyboard toggle on phones.
-  typingNoticeRow: {
-    position: "absolute",
-    left: 48,
-    right: 48,
-    bottom: theme.spacing[2],
-    alignItems: "center",
-    pointerEvents: "none",
-  },
-  typingNotice: {
-    textAlign: "center",
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: 2,
-    borderRadius: 6,
-    fontSize: 11,
-    color: theme.colors.foregroundMuted,
-    backgroundColor: theme.colors.surface1,
-  },
-  keyboardToggle: {
-    position: "absolute",
-    left: theme.spacing[2],
-    bottom: theme.spacing[2],
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  keyboardToggleOn: { backgroundColor: theme.colors.surface2 },
-  rateBadge: {
-    position: "absolute",
-    top: theme.spacing[2],
-    right: theme.spacing[2],
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: 2,
-    borderRadius: 6,
-    fontSize: 11,
-    fontVariant: ["tabular-nums"],
-    color: theme.colors.foregroundMuted,
-    backgroundColor: theme.colors.surface1,
-    pointerEvents: "none",
-  },
 }));

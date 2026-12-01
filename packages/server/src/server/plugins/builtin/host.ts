@@ -15,7 +15,10 @@ import type {
   JAgentDeskToolResult,
 } from "../../agent/tools/types.js";
 import type { Bot } from "@jagentdesk/protocol/bots/types";
-import type { AgentPermissionResponse } from "../../agent/agent-sdk-types.js";
+import type {
+  AgentPermissionAction,
+  AgentPermissionResponse,
+} from "../../agent/agent-sdk-types.js";
 import type { BotTrigger } from "../../bots/service.js";
 import type { BuiltinCoreServices } from "./services.js";
 import type { AgentManager, AgentManagerOptions, ManagedAgent } from "../../agent/agent-manager.js";
@@ -292,6 +295,11 @@ export interface BuiltinHostToolPermissionRequest {
   title?: string;
   description?: string;
   input?: Record<string, unknown>;
+  /** Feature data the app renders on the card (for example MCP Manager's `mcpInstall`). */
+  metadata?: Record<string, unknown>;
+  actions?: AgentPermissionAction[];
+  /** Host changes the user decides themselves, even in an unattended mode. */
+  alwaysAsk?: boolean;
 }
 /**
  * Per-agent inputs available while a feature installs its tools into one agent's catalog.
@@ -502,9 +510,23 @@ export interface BuiltinServerHost {
   shared<T>(create: (services: BuiltinCoreServices) => T): (services: BuiltinCoreServices) => T;
   /** Bots poll every registered source while this plugin is enabled. */
   botTriggerSource(source: BuiltinBotTriggerSource): void;
-  /** Read at every launch of an agent whose tool set includes this built-in. Synchronous. */
+  /**
+   * Read at every launch of an agent whose tool set includes this built-in, and at the start of
+   * each turn to compare with what the runtime launched with (a change resumes the runtime).
+   * Synchronous. `agentId` is null for catalogs without a caller.
+   */
   agentLaunchHints(
-    get: (context: { service: BuiltinServiceLookup }) => BuiltinAgentLaunchHints | null,
+    get: (context: {
+      service: BuiltinServiceLookup;
+      agentId: string | null;
+    }) => BuiltinAgentLaunchHints | null,
+  ): void;
+  /**
+   * A string that changes whenever this built-in's tools for one agent change, so the cached
+   * per-agent tool catalog is rebuilt (MCP Manager's per-agent MCP tools). Synchronous.
+   */
+  agentToolsVersion(
+    get: (context: { service: BuiltinServiceLookup; agentId: string | null }) => string,
   ): void;
 }
 interface RpcRegistration {
@@ -593,7 +615,14 @@ export class BuiltinServerRegistry {
   private readonly triggers = new Map<BuiltinPluginId, BuiltinBotTriggerSource>();
   private readonly launchHintSources = new Map<
     BuiltinPluginId,
-    (context: { service: BuiltinServiceLookup }) => BuiltinAgentLaunchHints | null
+    (context: {
+      service: BuiltinServiceLookup;
+      agentId: string | null;
+    }) => BuiltinAgentLaunchHints | null
+  >();
+  private readonly toolVersionSources = new Map<
+    BuiltinPluginId,
+    (context: { service: BuiltinServiceLookup; agentId: string | null }) => string
   >();
   /** Daemon scopes keyed by daemon home: several daemons can share one test process. */
   private readonly scopes = new Map<string, BuiltinDaemonScope>();
@@ -659,6 +688,11 @@ export class BuiltinServerRegistry {
         if (this.launchHintSources.has(id))
           throw new Error(`Duplicate built-in launch hints: ${id}`);
         this.launchHintSources.set(id, get);
+      },
+      agentToolsVersion: (get) => {
+        if (this.toolVersionSources.has(id))
+          throw new Error(`Duplicate built-in tools version: ${id}`);
+        this.toolVersionSources.set(id, get);
       },
     };
   }
@@ -785,17 +819,29 @@ export class BuiltinServerRegistry {
     }
   }
   /** Launch hints of the given built-ins for the daemon rooted at `home`, in plugin order. */
-  launchHints(home: string, ids: ReadonlySet<string>): BuiltinAgentLaunchHints {
+  launchHints(
+    home: string,
+    ids: ReadonlySet<string>,
+    agentId: string | null = null,
+  ): BuiltinAgentLaunchHints {
     const service = this.lookup(home);
     const instructions: string[] = [];
     const connectors = new Set<ProviderConnectorFamily>();
     for (const [id, get] of this.launchHintSources) {
       if (!ids.has(id)) continue;
-      const hints = get({ service });
+      const hints = get({ service, agentId });
       instructions.push(...(hints?.instructions ?? []));
       for (const family of hints?.replacesProviderConnectors ?? []) connectors.add(family);
     }
     return { instructions, replacesProviderConnectors: [...connectors] };
+  }
+  /** Per-agent tool versions of the given built-ins; part of the tool catalog cache key. */
+  agentToolsVersion(home: string, ids: ReadonlySet<string>, agentId: string | null): string {
+    const service = this.lookup(home);
+    const parts: string[] = [];
+    for (const [id, get] of this.toolVersionSources)
+      if (ids.has(id)) parts.push(`${id}:${get({ service, agentId })}`);
+    return parts.join("|");
   }
   /** Built-ins that install agent tools, in any slot. */
   agentToolPluginIds(): ReadonlySet<BuiltinPluginId> {

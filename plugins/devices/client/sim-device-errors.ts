@@ -13,6 +13,7 @@ const ERROR_COPY: Record<string, string> = {
   apple_account_required: "Sign in with an Apple ID to turn on touch.",
   wda_required: "Touch is not on for this device yet.",
   tool_missing: "A tool this device needs is not installed on the host.",
+  unsupported_key: "This device has no such key.",
   binary_screen_frames_unsupported: "This host cannot stream the screen to this app version.",
 };
 

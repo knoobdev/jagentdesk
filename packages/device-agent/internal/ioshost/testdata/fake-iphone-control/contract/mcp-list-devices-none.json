@@ -1,0 +1,12 @@
+{
+ "_source": "iphone-control 0.3.3 MCP tools/call iphone_list_devices, no device on USB",
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "USB 上没有接着设备"
+   }
+  ],
+  "isError": false
+ }
+}

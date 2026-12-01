@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const fr: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.fr,
   progress: progressStrings.fr,
   detached: detachedStrings.fr,
@@ -272,6 +274,9 @@ export const fr: TranslationResources = {
       searchPlaceholder: "Rechercher un mode\u2026",
       selectWithValue: "Choisir le mode de l\u2019agent ({{value}})",
     },
+    sheet: {
+      title: "Réglages de l'agent",
+    },
     hints: {
       thinking: "Mode de r\u00E9flexion",
       model: "Changer de modèle",
@@ -299,7 +304,8 @@ export const fr: TranslationResources = {
       notFound: "Agent introuvable",
       failedToLoad: "Impossible de charger l\u2019agent",
       reconnecting: "Reconnexion \u00E0 l\u2019h\u00F4te\u2026",
-      timelineSyncFailed: "Impossible d’actualiser l’historique de l’agent. Nouvelle tentative…",
+      timelineSyncFailed: "Impossible d’actualiser l’historique de l’agent.",
+      timelineSyncRetrying: "Nouvelle tentative…",
       archivingTitle: "Archivage de l\u2019agent\u2026",
       archivingSubtitle: "Veuillez patienter pendant l\u2019archivage de cet agent.",
     },
@@ -1898,6 +1904,11 @@ export const fr: TranslationResources = {
     providers: "Fournisseurs",
     models: "Modèles",
     model: "Modèle",
+    searchModelsAndProfilesPlaceholder: "Rechercher des modèles et des profils…",
+    olderModels: "Modèles plus anciens ({{count}})",
+    allModels: "Tous les modèles ({{count}})",
+    olderTag: "Ancien",
+    allModelsTag: "Tous les modèles",
   },
   providerCatalog: {
     title: "Ajouter un fournisseur",
@@ -3259,6 +3270,15 @@ export const fr: TranslationResources = {
         noSearchMatches: "Aucun modèle ne correspond à votre recherche",
         noneDetected: "Aucun modèle détecté",
         discovered: "D\u00E9tect\u00E9s",
+        shownInfo:
+          "Les modèles cochés apparaissent en premier dans les sélecteurs. La recherche trouve toujours les autres.",
+        shownCount: "Affichés ({{count}})",
+        allShown: "Tous les modèles affichés",
+        resetShown: "Réinitialiser",
+        resetShownLabel: "Afficher tous les modèles dans les sélecteurs",
+        shownReset: "Tous les modèles sont affichés",
+        failedToSaveShown: "Impossible d'enregistrer les modèles affichés",
+        noCustom: "Aucun modèle personnalisé",
         custom: "Modèles personnalisés",
         updated: "Mis \u00E0 jour {{time}}",
       },

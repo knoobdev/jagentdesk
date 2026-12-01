@@ -45,8 +45,12 @@ title>` (`Agent` when the agent has no title). The lease ends after 2 idle minut
   the agent gets `The device owner declined` or `No answer from the device owner` and no command is sent.
 - Owner Stop fails every in-flight request of that device's sessions at once and the agent's next call with `The device
 owner stopped control`; the call after that asks for consent again.
-- The person in the app has a separate session (live view, Take control). Take control only turns their input on; the
-  agent keeps its lease and both drive the device (`ADR-0074` §1). Every input step of the person and of the agents
+- The person in the app has a separate session (live view). Their input is on whenever the device is online and the
+  owner allowed the session; the agent keeps its lease and both drive the device (`ADR-0074` §1, `ADR-0082` §1). There
+  is no Take control button since v0.12.8; the host still answers `remote_devices.control.take` / `.give_back` from
+  older apps. The status chip says "In use by you" from the person's first input until 5 s after the last
+  (`userControl` in the device view; `noteUserInput` in `service.ts` announces both edges), next to "In use by
+  {{agent}}" when an agent holds the lease. Every input step of the person and of the agents
   goes through one queue per target in arrival order (`enqueueInput` in `service.ts`), so a click never lands inside
   someone else's typing. Consent and the sensitive-label card happen before a step joins the queue, so a pending card
   never blocks the person. A step holds the next one until it is answered or for 1 s after it left (`INPUT_STALL_MS`),
@@ -73,7 +77,16 @@ owner stopped control`; the call after that asks for consent again.
 `device_file_list`, `device_release`. Action tools take `then: "screenshot" | "ui_tree"`.
 
 Coordinates are pixels of the agent's last screenshot (longest edge ≤ 1280). The engine keeps each agent's last
-screenshot mapping per device and converts to device pixels; `device_ui_tree` reports boxes in the same image space.
+screenshot mapping per device and display and converts to device pixels; `device_ui_tree` reports boxes in the same
+image space of the primary display.
+
+Multi-monitor computers (`ADR-0082` §3): `device_list` gives `displays` numbered from 1 in the order of the device's
+hello, the same numbers as the app's "Display {{n}}". `device_screenshot`, `device_click`, `device_drag`,
+`device_scroll` and `device_type` take `display` (that number, the device's display id, or `"all"`); without it the
+device uses its primary display. `"all"` is every monitor in one picture at its `x`/`y` from the union's top-left, and
+its coordinates are that picture's. Results name the display ("on display 2 (HDMI-1, 1280×1024)"). Resolving lives in
+`server/displays.ts`; `"all"` needs the device's `features.allDisplays`, else the agent is told to update the device
+agent. The sensitive-label check reads the UI tree of the display the click goes to.
 
 `remote_targets` / `remote_run` / `remote_job_*` (spec 33) list paired desktop devices that allow shell and files as
 `device:<id>` targets. A device run packs the snapshot (same secret and source rules) into one tar, pushes it through
@@ -108,9 +121,9 @@ with `error: string | null`. Gate the surface on `server_info.features.remoteDev
 | `remote_devices.live.stop`                          | `key`                                                                                                                  | —                                                 | manage     |
 | `remote_devices.live.keyframe` / `.feedback`        | `key`, `reason?` / the viewer's `fps`, `kbps`, `latencyMs`, `decodeMs`, `rttMs`, `dropped`                             | —                                                 | manage     |
 | `remote_devices.clipboard.set` / `.get`             | `key`, `text?` / `key`                                                                                                 | — / `text?`                                       | manage     |
-| `remote_devices.control.take` / `.give_back`        | `key` (the person's input on/off; agents keep working)                                                                 | —                                                 | manage     |
+| `remote_devices.control.take` / `.give_back`        | `key` (apps up to v0.12.7; input is always on now)                                                                     | —                                                 | manage     |
 | `remote_devices.agent.pause` / `.resume`            | `key` (gate on `features.remoteDevicesCoControl`)                                                                      | —                                                 | manage     |
-| `remote_devices.input`                              | `key`, `action` (device pixels)                                                                                        | —                                                 | manage     |
+| `remote_devices.input`                              | `key`, `action` (device pixels), `display?` (watched display id or `"all"`)                                            | —                                                 | manage     |
 | `remote_devices.button`                             | `key`, `button`                                                                                                        | —                                                 | manage     |
 | `remote_devices.files.list` / `.mkdir`              | `key`, `path`                                                                                                          | `entries[]`, `truncated`                          | manage     |
 | `remote_devices.files.upload`                       | `key`, `localPath` (daemon path, e.g. `file.upload.response.file.path`), `remotePath`, `overwrite?`                    | `transfer`                                        | manage     |
@@ -139,6 +152,11 @@ localPath }`. Live view and terminals end when the app session closes.
 Tools → **Devices** (`/h/:serverId/remote-devices?device=<key>&tab=<tab>`). The Gumloop sidebar used to label
 Simulators "Devices"; that name belongs to this section now and Simulators keep their own title.
 
+The H.264 viewer, its keyframe gate and stats, the corner badge and the typing field live in core
+(`packages/app/src/live-view/`, exported by the app host API; the daemon's video pusher in
+`packages/server/src/server/live-video/`) because Sims shows phones with the same viewer
+([simulators.md](simulators.md#physical-devices-phones-tablets-adb-emulators)).
+
 - **One live stream per device per session.** The device page and the grid (0.5 fps) share it in `live.ts`; it runs
   at the highest rate asked for, in H.264 only when every viewer decodes it (the grid's thumbnails are JPEG, so an open
   grid keeps the stream on JPEG), and stops with the last viewer. Ask for more than 4 fps only when
@@ -150,14 +168,14 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   sends JPEG frames in the same stream; the app follows whichever arrives. A Linux device that streams JPEG for lack
   of an encoder gets a muted line in the View menu pointing at the agent's tray (`showsOpenH264Hint` in
   `client/model.ts`); the app cannot turn the codec on ([device-agent.md](device-agent.md#h264-live-view)). Electron and browsers decode with WebCodecs onto a canvas
-  (`client/video-surface.web.tsx`, `optimizeForLatency`, each frame drawn as it leaves the decoder). The phone app
-  has no decoder of its own, so it hosts the same decoder in a WebView page (`client/video-surface.tsx`): iOS 17+
+  (`packages/app/src/live-view/video-surface.web.tsx`, `optimizeForLatency`, each frame drawn as it leaves the decoder). The phone app
+  has no decoder of its own, so it hosts the same decoder in a WebView page (`packages/app/src/live-view/video-surface.tsx`): iOS 17+
   WKWebView and Android's WebView have WebCodecs, the page says so at load, and without it the view goes back to
   JPEG. A native decoder module would save the base64 hop through the bridge but costs a native build per platform;
   the WebView is the cheapest path that works.
 - **A P-frame needs every packet since its keyframe.** Nobody drops one H.264 packet: the daemon's per-session pusher
-  (`server/live-video-push.ts`) drops everything up to the next keyframe once more than 256 KB wait on the app
-  socket, and asks the device for a keyframe; the app's `VideoGate` (`client/video.ts`) does the same after a join,
+  (`packages/server/src/server/live-video/live-video-push.ts`) drops everything up to the next keyframe once more than 256 KB wait on the app
+  socket, and asks the device for a keyframe; the app's `VideoGate` (`packages/app/src/live-view/video.ts`) does the same after a join,
   a gap in `seq`, a decode error or a decoder more than 4 frames behind. A viewer that joins a running stream gets a
   keyframe request at once and the last pointer image from the daemon's cache.
 - **A slow app link fills queues the daemon cannot see.** Kernel socket buffers and the relay hold seconds of video
@@ -195,7 +213,7 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   context line (`client/chat-model.ts`) as a text attachment through the pane's `composerHiddenAttachments`: the
   agent gets it, the user's bubble does not show it (the daemon leaves attachment text out of `user_message`).
   Messages queued while the agent runs are sent later without it; the system prompt still names the device.
-- **Typing goes straight into the live view** (`client/keyboard-sink*.tsx`, ADR-0074 §3). A click or tap on the view
+- **Typing goes straight into the live view** (`packages/app/src/live-view/keyboard-sink*.tsx`, ADR-0074 §3). A click or tap on the view
   focuses a hidden text field inside it; a muted chip "Typing goes to <device> — click outside to stop" at the bottom
   edge of the view is the only sign (no colored border); focus anywhere else ends it. There is no type box and no capture button. On web, named keys and chords leave from keydown
   (`liveKeyDown`, so Tab, Esc and Enter stay out of the page); printable keys, IME composition and paste land in the
@@ -224,8 +242,14 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   from …"); the local clipboard goes to the device when the view takes the keyboard, and a paste in the view puts its
   text on the device clipboard and presses the device's paste keys (Cmd+V on macOS, Ctrl+V elsewhere). Without sync a
   paste is typed.
-- **Multi-monitor:** devices with `features.displays` list `displays[]`; the View menu picks one, the stream asks for
-  it and the person's input goes to it.
+- **Multi-monitor** (`ADR-0082` §2): a device with `features.displays` and two or more `displays[]` gets "Display 1 ▾"
+  in the toolbar after View (phone: the same bar above the view): each monitor with the OS name and size, then "All
+  displays" when the device has `features.allDisplays`. The choice is kept per host and device
+  (`client/display-store.ts`) and falls back to the primary when that monitor is gone. The stream asks for the
+  display, and every `remote_devices.input` carries it, so the person's input reaches the display they watch even
+  when another session's viewer moved the shared stream. In "All displays" a press in the gap between monitors that do
+  not touch is dropped in the app (`actionOnDisplays` in `client/model.ts`); typing goes to whichever window has focus
+  on the device. The grid tile shows the primary display and says "2 displays".
 - **Uploads** go through `client.uploadFile` (the daemon stages the file) and then `files.upload` with the staged path.
   `uploadFile` sends the binary frames right behind its JSON request without waiting; on a local socket they can reach
   the daemon's upload store first, so the store holds them (≤ 10 s) until the request registers
@@ -236,6 +260,27 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   CRLF until the stream shows a CRLF of its own.
 - Agent download links follow the host's release (`JAgentDesk-Device-Agent-<version>-<os>-<arch>.*`); a dev build
   (`0.0.0-…`) links to the releases page instead.
+
+## iPhone and iPad
+
+An iPhone or iPad is a child of a macOS or Linux device agent in host mode
+([device-agent.md](device-agent.md#ios-host)); the daemon lists it as `<deviceId>/<childId>`. On the host:
+
+1. Plug the iPhone in by cable, unlock it and tap **Trust**.
+2. On the iPhone: Settings → Privacy & Security → **Developer Mode** → on, restart, confirm.
+3. Tray → **Add iPhone / iPad**, or `jagentdesk-device-agent settings --ios-host on`. The agent downloads
+   iphone-control and the iPhone shows up under the host in the app.
+4. iOS 17–26: tray → **iPhone / iPad host: on** → **Sign in with Apple ID…**. A Terminal window runs
+   `iphone-control --data-dir <agent home>/ios/data --socket <agent home>/ios/run/ctl.sock login`, then `sign`. Type
+   the Apple ID, password and two-factor code there; a free Apple ID works and the signature lasts 7 days.
+5. If the iPhone reports an untrusted developer: Settings → General → **VPN & Device Management** → the Apple ID →
+   Trust.
+
+iOS 27 and later skip steps 4 and 5. The app's chip shows `childState`: "Signing needed", "Passcode needed after
+reboot", "Re-sign due in n days" or "Unavailable". "Signing needed" adds a line telling the owner to choose "Sign in
+with Apple ID…" in the host's tray menu (`childStateHintKey` in `client/model.ts`). `childState` is the child's
+`stateDetail` when it has one, else its `state`; online/offline follows `state`, so an older app shows a phone that
+needs signing as offline with the raw `signing_needed`.
 
 ## Relay limits for devices
 

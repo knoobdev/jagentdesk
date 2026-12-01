@@ -105,7 +105,7 @@ export interface ProviderDefinition extends AgentProviderDefinition {
   /** Applies static provider config overlays (`models`, `additionalModels`, mode metadata). */
   applyCatalogConfig?: (catalog: ProviderCatalog) => ProviderCatalog;
   /** Configured provider options; they shape discovery, so they key persisted catalogues. */
-  configuration?: { providerOptions?: ProviderOptions };
+  configuration?: { providerOptions?: ProviderOptions; runtimeSettings?: ProviderRuntimeSettings };
 }
 
 /** One daemon-managed API provider definition to merge into OPENCODE_CONFIG_CONTENT (spec 34.3). */
@@ -809,7 +809,10 @@ function createRegistryEntry(
     ...resolved.definition,
     catalogRefresh:
       resolved.definition.catalogRefresh ?? modelClient.catalogRefresh ?? "background",
-    configuration: { providerOptions: resolved.providerOptions },
+    configuration: {
+      providerOptions: resolved.providerOptions,
+      ...(resolved.runtimeSettings ? { runtimeSettings: resolved.runtimeSettings } : {}),
+    },
     enabled: resolved.enabled,
     derivedFromProviderId: resolved.derivedFromProviderId,
     supportsExactMcpPreapproval: resolved.contract.supportsExactMcpPreapproval,

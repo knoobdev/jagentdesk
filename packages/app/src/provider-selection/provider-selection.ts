@@ -10,7 +10,11 @@ import { buildFavoriteModelKey, type FavoriteModelRow } from "@/hooks/use-form-p
 import { i18n } from "@/i18n/i18next";
 import { compareMatchScores, scoreTextFields } from "@/utils/score-match";
 
-export type ProviderSelectionModelRow = FavoriteModelRow & { isDefault?: boolean };
+export type ProviderSelectionModelRow = FavoriteModelRow & {
+  isDefault?: boolean;
+  /** A previous release, folded behind the current models. */
+  legacy?: boolean;
+};
 
 export type ProviderModelSelection =
   | { kind: "models"; rows: ProviderSelectionModelRow[] }
@@ -21,6 +25,8 @@ export interface ProviderSelectorProvider {
   id: string;
   label: string;
   modelSelection: ProviderModelSelection;
+  /** User-picked model IDs, in display order. Absent means the user picked none. */
+  shownModels?: readonly string[];
 }
 
 export interface ProviderSelectionState {
@@ -50,6 +56,7 @@ function buildModelRows(
     modelLabel: model.label,
     description: model.description ?? model.id,
     isDefault: model.isDefault,
+    ...(model.legacy ? { legacy: true } : {}),
   }));
 }
 
@@ -138,11 +145,13 @@ export function buildSelectableProviderSelectorProviders(
     )
     .map((entry) => {
       const label = entry.label ?? entry.provider;
-      return {
+      const provider: ProviderSelectorProvider = {
         id: entry.provider,
         label,
         modelSelection: buildEntryModelSelection(entry, label, options.isConnected ?? true),
       };
+      if (entry.shownModels) provider.shownModels = entry.shownModels;
+      return provider;
     });
 }
 
