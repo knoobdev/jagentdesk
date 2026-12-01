@@ -7,6 +7,7 @@ import {
 } from "@/stores/session-store";
 import type { StreamItem } from "@/types/stream";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { createPluginAgentSnapshot } from "@/plugins/client-state/snapshots";
 import { ReplicaCache } from ".";
 import type { DirectoryCheckpoint } from "@/runtime/replica-cache";
 import type { ReplicaHostRows, ReplicaRow, ReplicaRowChanges, ReplicaRowStore } from "./row-store";
@@ -152,6 +153,7 @@ function agent(id = "agent-1"): Agent {
         persistence: null,
         title: "Cached agent",
         labels: {},
+        metadata: {},
       },
       SERVER_ID,
     ),
@@ -1021,4 +1023,20 @@ describe("cached turn metrics", () => {
     const reader = createCache(storage);
     expect((await reader.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([answer]);
   });
+});
+
+it("restores agent metadata for plugins when the directory cache reopens", async () => {
+  const storage = new MemoryStorage();
+  const writer = createCache(storage);
+  const baseline = directory();
+  const metadata = { "plugin.waiting": { kind: "plan", at: "2026-07-18T08:02:00.000Z" } };
+  baseline.agents.set("agent-1", { ...agent(), metadata });
+  commitDirectory(writer, SERVER_ID, baseline);
+  await writer.flush();
+
+  const restored = await createCache(storage).readDirectory(SERVER_ID);
+  expect(
+    createPluginAgentSnapshot(restored.agents.get("agent-1")!, "workspace-1").metadata,
+  ).toEqual(metadata);
+  expect(restored.checkpoint).toEqual(baseline.checkpoint);
 });
