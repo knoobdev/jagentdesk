@@ -76,6 +76,7 @@ export default defineConfig({
             "modules/**/*.test.{ts,tsx}",
             "plugins/**/*.test.{ts,tsx}",
             "native-release-version.test.ts",
+            "vitest-environment.test.ts",
             // Statically linked built-in features keep their client tests next to their code.
             "../../plugins/*/client/**/*.{test,spec}.{ts,tsx}",
           ],
