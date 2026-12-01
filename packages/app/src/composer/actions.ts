@@ -1,6 +1,6 @@
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import type { SelectedFile } from "@/attachments/selected-file";
-import { uploadImageAttachments } from "@/attachments/service";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import type {
   ActiveTurnBehavior,
   AgentAttachment,
@@ -68,6 +68,7 @@ export interface ComposerSendClient {
     file: UploadedFileAttachment | null;
     error: string | null;
   }>;
+  getLastServerInfoMessage: () => { features?: { uploadedImageAttachments?: boolean } } | null;
 }
 
 export interface ComposerCancelClient {
@@ -124,7 +125,7 @@ export async function pickAndPersistImages(input: {
 }
 
 export async function uploadFileAttachments(input: {
-  client: ComposerSendClient;
+  client: Pick<ComposerSendClient, "uploadFile">;
   files: SelectedFile[];
 }): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
@@ -223,14 +224,19 @@ export async function dispatchComposerAgentMessage(
   try {
     // Images go up with file.upload.request and ride along as uploaded_file attachments with
     // role "image"; inlining base64 overflowed relay and Android WebSocket limits.
-    const uploadedImageAttachments = input.uploadImages
-      ? await input.uploadImages(wirePayload.images)
-      : await uploadImageAttachments({ client: input.client, images: wirePayload.images });
+    // COMPAT(uploadedImageAttachments): hosts without the feature still get inline images.
+    const imagePayload = input.uploadImages
+      ? { attachments: await input.uploadImages(wirePayload.images) }
+      : await prepareImageAttachmentsForSend({
+          client: input.client,
+          images: wirePayload.images,
+        });
     await input.client.sendAgentMessage(input.agentId, input.text, {
       messageId: clientMessageId,
+      ...(imagePayload.images ? { images: imagePayload.images } : {}),
       attachments: [
         ...wirePayload.attachments,
-        ...(uploadedImageAttachments ?? []),
+        ...(imagePayload.attachments ?? []),
         ...(input.hiddenAttachments ?? []),
       ],
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),

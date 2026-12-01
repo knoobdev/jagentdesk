@@ -8,7 +8,9 @@ import {
   buildAgentPrompt,
   renderPromptAttachmentAsText,
   resolveAgentPrompt,
+  toProviderPrompt,
 } from "./prompt-attachments.js";
+import type { AgentPromptContentBlock } from "./agent-sdk-types.js";
 
 describe("prompt attachments", () => {
   it("renders a Jira issue with its connection so the agent can use the jira_* tools", () => {
@@ -393,5 +395,34 @@ describe("resolveAgentPrompt uploaded images", () => {
         attachments: [{ ...baseImage, path: join(home, "uploads", "upload_1") }],
       }),
     ).rejects.toThrow(/not a file|regular file/i);
+  });
+});
+
+describe("toProviderPrompt", () => {
+  it("drops daemon-only uploadedImage metadata from image blocks before a provider sees them", () => {
+    const uploadedImage = {
+      id: "upload_1",
+      fileName: "photo.jpg",
+      mimeType: "image/jpeg",
+      size: 3,
+      path: "/home/user/.jagentdesk/uploads/upload_1/photo.jpg",
+    };
+    const prompt: AgentPromptContentBlock[] = [
+      { type: "text", text: "look" },
+      { type: "image", data: "AAA", mimeType: "image/jpeg", uploadedImage },
+    ];
+    expect(toProviderPrompt(prompt)).toEqual([
+      { type: "text", text: "look" },
+      { type: "image", data: "AAA", mimeType: "image/jpeg" },
+    ]);
+    expect(prompt[1]).toHaveProperty("uploadedImage");
+  });
+
+  it("returns prompts without uploaded images unchanged", () => {
+    const prompt: AgentPromptContentBlock[] = [
+      { type: "image", data: "AAA", mimeType: "image/png" },
+    ];
+    expect(toProviderPrompt(prompt)).toBe(prompt);
+    expect(toProviderPrompt("hi")).toBe("hi");
   });
 });

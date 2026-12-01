@@ -5633,6 +5633,10 @@ export const ServerInfoStatusPayloadSchema = z
         networkTunnel: z.boolean().optional(),
         // COMPAT(providerShownModels): added in v0.12.8, remove gate after 2027-06-01.
         providerShownModels: z.boolean().optional(),
+        // COMPAT(uploadedImageAttachments): added in v0.12.8, remove gate after 2027-06-01.
+        // Older hosts strip `role: "image"` from `uploaded_file` attachments and render them
+        // as plain file-path text instead of vision blocks.
+        uploadedImageAttachments: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         workspaceSetupObservation: z.boolean().optional(),

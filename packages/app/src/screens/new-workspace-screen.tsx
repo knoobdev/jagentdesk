@@ -118,7 +118,7 @@ import {
 import { useNewWorkspaceProjectPicker } from "./new-workspace/project-picker";
 import { ImportSessionButton } from "./new-workspace/import-session-button";
 import { useImportSession } from "@/hooks/use-import-session";
-import { uploadImageAttachments } from "@/attachments/service";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { useComposerEditingSession, useComposerFullscreen } from "@/composer/editing-session";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { resolveTerminalProfiles } from "@jagentdesk/protocol/terminal-profiles";
@@ -533,11 +533,11 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
     format: attachmentSubmitFormat,
   });
   // Images go up with file.upload.request and ride along as uploaded_file attachments.
-  const uploadedImageAttachments = await uploadImageAttachments({
+  const imagePayload = await prepareImageAttachmentsForSend({
     client: input.resolveClient(),
     images: wirePayload.images,
   });
-  const agentAttachments = [...wirePayload.attachments, ...(uploadedImageAttachments ?? [])];
+  const agentAttachments = [...wirePayload.attachments, ...(imagePayload.attachments ?? [])];
   let navigated = false;
   let outcome: SubmitOutcome = "background";
   const initialAgent: NonNullable<CreateWorkspaceRequestOptions["agent"]> = {
@@ -555,6 +555,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
     initialPrompt: text,
     clientMessageId: `${input.draftId}:initial-message`,
+    images: imagePayload.images,
     attachments: agentAttachments.length ? agentAttachments : undefined,
   };
   const execute = async (requestedAgent = initialAgent): Promise<AgentSnapshotPayload> => {

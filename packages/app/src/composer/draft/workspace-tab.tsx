@@ -23,7 +23,7 @@ import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { Agent } from "@/stores/session-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
-import { uploadImageAttachments } from "@/attachments/service";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { shouldAutoFocusWorkspaceDraftComposer } from "@/screens/workspace/workspace-draft-pane-focus";
 import { runOrchestrateClientCommand } from "@/orchestration/start-objective";
@@ -229,8 +229,8 @@ async function createDraftAgent(input: {
   const { client, config, workspaceId, text, clientMessageId } = input;
   // Images go up with file.upload.request and ride along as uploaded_file attachments.
   const attachmentsArray = Array.isArray(input.attachments) ? input.attachments : [];
-  const uploadedImageAttachments = await uploadImageAttachments({ client, images: input.images });
-  const mergedAttachments = [...attachmentsArray, ...(uploadedImageAttachments ?? [])];
+  const imagePayload = await prepareImageAttachmentsForSend({ client, images: input.images });
+  const mergedAttachments = [...attachmentsArray, ...(imagePayload.attachments ?? [])];
   const options = {
     idempotencyKey: input.draftId,
     config,
@@ -238,6 +238,7 @@ async function createDraftAgent(input: {
     workspaceId,
     ...(text ? { initialPrompt: text } : {}),
     clientMessageId,
+    ...(imagePayload.images ? { images: imagePayload.images } : {}),
     ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
   };
   const creation = useWorkspaceDraftSubmissionStore.getState().creationByDraftId[input.draftId];

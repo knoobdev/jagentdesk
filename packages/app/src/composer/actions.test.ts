@@ -190,7 +190,11 @@ interface FakeSendCall {
 }
 
 function createFakeSendClient(
-  options: { rejection?: Error; beforeRejection?: (call: FakeSendCall) => void } = {},
+  options: {
+    rejection?: Error;
+    beforeRejection?: (call: FakeSendCall) => void;
+    uploadedImageAttachments?: boolean;
+  } = {},
 ): ComposerSendClient & {
   calls: FakeSendCall[];
   uploadCalls: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }>;
@@ -200,6 +204,9 @@ function createFakeSendClient(
   return {
     calls,
     uploadCalls,
+    getLastServerInfoMessage: () => ({
+      features: { uploadedImageAttachments: options.uploadedImageAttachments ?? true },
+    }),
     sendAgentMessage: async (agentId, text, opts) => {
       const call = { agentId, text, options: opts };
       calls.push(call);
@@ -1032,7 +1039,6 @@ describe("file upload preparation", () => {
     const sent: string[] = [];
     const upload = uploadFileAttachments({
       client: {
-        sendAgentMessage: async () => {},
         uploadFile: async (file) => {
           sent.push(file.fileName);
           expect(file.bytes).toEqual(new Uint8Array([1, 2]));
@@ -1072,7 +1078,6 @@ describe("file upload preparation", () => {
       await expect(
         uploadFileAttachments({
           client: {
-            sendAgentMessage: async () => {},
             uploadFile: async () => {
               sends++;
               throw new Error("unexpected send");

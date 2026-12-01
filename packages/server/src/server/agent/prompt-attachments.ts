@@ -298,3 +298,16 @@ export function buildAgentBranchNameSeed(
   }
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
+
+/**
+ * The prompt a provider receives: image blocks keep only their bytes and type. `uploadedImage`
+ * is daemon-only metadata for the timeline thumbnail; plugin providers validate their input
+ * strictly and reject it.
+ */
+export function toProviderPrompt(prompt: AgentPromptInput): AgentPromptInput {
+  if (typeof prompt === "string") return prompt;
+  if (!prompt.some((block) => block.type === "image" && block.uploadedImage)) return prompt;
+  return prompt.map((block) =>
+    block.type === "image" ? { type: "image", data: block.data, mimeType: block.mimeType } : block,
+  );
+}

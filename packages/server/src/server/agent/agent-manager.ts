@@ -76,6 +76,7 @@ import {
   type AgentDraftControls,
   type AgentOptionControl,
 } from "./agent-sdk-types.js";
+import { toProviderPrompt } from "./prompt-attachments.js";
 import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
 import type { StoredProviderSession } from "./agent-storage.js";
 import { SessionLedgerStore } from "./session-ledger/ledger-store.js";
@@ -4616,7 +4617,7 @@ export class AgentManager {
         this.runs.settleForegroundRun(agentId, pendingRun.token);
         return null;
       }
-      const result = await agent.session.startTurn(enriched, options);
+      const result = await agent.session.startTurn(toProviderPrompt(enriched), options);
       context?.accepted();
       if (handoff) await this.clearPendingHandoff(agentId, handoff.id);
       await this.acceptDurableTurn(agentId, durable, options?.clientMessageId);
@@ -5073,7 +5074,7 @@ export class AgentManager {
       return { status: "unavailable" };
     }
     const result = await this.runSteerAdmission(agent, expectedTurnId, async () => {
-      const admission = await agent.session.steerActiveTurn!(prompt, {
+      const admission = await agent.session.steerActiveTurn!(toProviderPrompt(prompt), {
         ...options,
         expectedTurnId,
       });
@@ -5113,7 +5114,7 @@ export class AgentManager {
 
     const result = agent.session.steerActiveTurn
       ? await this.runSteerAdmission(agent, expectedTurnId, async () => {
-          const admission = await agent.session.steerActiveTurn!(prompt, {
+          const admission = await agent.session.steerActiveTurn!(toProviderPrompt(prompt), {
             ...options,
             expectedTurnId,
           });

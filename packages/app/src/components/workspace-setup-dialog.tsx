@@ -15,7 +15,7 @@ import { normalizeWorkspaceDescriptor, useSessionStore } from "@/stores/session-
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { applyLegacyDaemonWorkspaceOwnership } from "@/workspace/legacy-daemon-workspaces";
-import { uploadImageAttachments } from "@/attachments/service";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { toErrorMessage } from "@/utils/error-messages";
 import {
   resolveComposerAttachmentSubmitFormat,
@@ -119,6 +119,7 @@ function buildCreateAgentOptions({
   composerState,
   text,
   attachments,
+  images,
   workspaceDirectory,
   workspaceId,
   provider,
@@ -131,6 +132,7 @@ function buildCreateAgentOptions({
   };
   text: string;
   attachments: NonNullable<CreateAgentRequestOptions["attachments"]>;
+  images?: CreateAgentRequestOptions["images"];
   workspaceDirectory: string;
   workspaceId: string;
   provider: CreateAgentRequestOptions["provider"];
@@ -148,6 +150,7 @@ function buildCreateAgentOptions({
       ? { systemPrompt: composerState.selectedSystemPrompt }
       : {}),
     ...(text.trim() ? { initialPrompt: text.trim() } : {}),
+    ...(images && images.length > 0 ? { images } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
   };
 }
@@ -323,7 +326,7 @@ export function WorkspaceSetupDialog() {
           }),
         });
         // Images go up with file.upload.request and ride along as uploaded_file attachments.
-        const uploadedImageAttachments = await uploadImageAttachments({
+        const imagePayload = await prepareImageAttachmentsForSend({
           client: connectedClient,
           images: wirePayload.images,
         });
@@ -335,7 +338,8 @@ export function WorkspaceSetupDialog() {
           buildCreateAgentOptions({
             composerState,
             text,
-            attachments: [...wirePayload.attachments, ...(uploadedImageAttachments ?? [])],
+            images: imagePayload.images,
+            attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
             workspaceDirectory,
             workspaceId: ensuredWorkspace.id,
             provider: composerState.selectedProvider,
