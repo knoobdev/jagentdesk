@@ -445,7 +445,15 @@ describe("MCP Manager acceptance (spec 46.7)", () => {
       20_000,
       () => timelineTail(agentId),
     );
-    expect(note).toBeTruthy();
+    // ADR-0081: the note arrives with its sender in a trailing marker and renders as its row.
+    expect(note).toMatchObject({
+      type: "tool_call",
+      name: "external_message",
+      detail: { type: "plain_text", label: "MCP servers" },
+    });
+    expect(JSON.stringify(manager().getTimeline(agentId))).not.toMatch(
+      /<jagentdesk-(?:message|system)/,
+    );
     await client.waitForFinish(agentId, 60_000);
     expect(
       manager()

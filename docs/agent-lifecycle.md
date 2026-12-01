@@ -65,16 +65,23 @@ Users can also detach an existing subagent from the subagents track. Detach is d
 
 `notifyOnFinish` defaults to `true` for agent-scoped creation and background prompt follow-ups because most delegated work needs to report back to the creating agent. Set it to `false` only for truly fire-and-forget agents or prompts.
 
-A turn end is not always a finished child. When the child ends its turn with work that will start
-its next turn by itself, the caller gets one `message` notice ("ended its turn but is still
-working") and the subscription keeps following the child. That work is a running turn, queued
-messages, a pending provider wake-up (`AgentSession.hasPendingWakeup`: Claude background tasks,
-task notifications and one-shot wake-ups), or the child's own outstanding finish subscriptions.
-Heartbeats, recurring crons and other daemon background items never count: they are external
-triggers, not work the caller waits for. Later turn ends stay silent until nothing is pending,
-which sends `finished`. `followingSince` is saved in `finish-subscriptions.json` before the notice,
-so a restart resumes following without repeating it. Following ends after 24 hours with an "is
-still working" notice. Children on another host report their first turn end as `finished`.
+A turn end is not always a settled child. A child can end its turn with work that will start its
+next turn by itself: a running turn, queued messages, a pending provider wake-up
+(`AgentSession.hasPendingWakeup`: Claude background tasks, task notifications and one-shot
+wake-ups), or the child's own outstanding finish subscriptions. Heartbeats, recurring crons and
+other daemon background items never count: they are external triggers, not work the caller waits
+for.
+
+Every turn end reports `finished` at once (ADR-0081, Paseo #11175). With work still pending the
+notice says so ("It still has background work that will wake it. You will be notified again…") and
+the subscription follows the child: each later turn end reports `finished` again, and the child
+settling with nothing pending sends a final `finished` and removes the subscription, also when the
+work drains without another turn. A work change that leaves work pending sends nothing. Reporting at
+once keeps a dev server or any task that never ends from leaving the caller without the child's
+reply. `followingSince` is saved in `finish-subscriptions.json` when following starts, so a restart
+keeps following instead of reporting that turn end again. After 24 hours of following the caller
+gets a final `finished` with the child's last reply. Children on another host report their first
+turn end as a settled `finished`.
 
 ## Agent messages
 
@@ -89,8 +96,36 @@ prompt when it stops a running or starting turn; stopping an idle recipient hold
 
 A person, plugin or UI action may also send `queue`. It waits behind a running turn like an agent
 message but skips the quiet window, so an idle recipient starts at once. Sent alone it reaches the
-provider unwrapped; batched with agent messages it gets a `kind="user-message"` envelope. A client
+provider unmarked; batched with agent messages it gets a `kind="user-message"` marker. A client
 refuses it before sending when the host lacks `server_info.features.nonAgentMessageQueue`.
+
+### Message format
+
+A delivered message keeps its text first and unescaped and ends with
+`\n\n<jagentdesk-message kind="…" message-id="…" … length="N"/>` (ADR-0081). The text at character
+0 stays the sender's, so `/compact` from another agent is still a slash command. `length` bounds the
+text, so marker syntax inside a body cannot split it, and a batch splits back into its messages by
+reading markers from the end. Kinds: `agent-message` (MCP, CLI with `JAGENTDESK_AGENT_ID`, the first
+turn of `create_agent`, mentions, ORC), `agent-notification` with `event`, `external-message` with
+`sender-id` (Bots connectors, MCP Manager), `change-request-update` with `source-url`, and
+`user-message`. A person's prompt gets a marker only in a batch or when it contains
+`<jagentdesk-message` or `<jagentdesk-system`.
+
+Provider transcripts from v0.12.8 and earlier hold the v1 envelope
+`<jagentdesk-system version="1" …>escaped body</jagentdesk-system>`. History is never rewritten:
+`projectAgentMessages` (`agent-messages/envelope.ts`) reads both formats into the same rows
+(`COMPAT(leadingJAgentDeskSystemEnvelope)`), and the daemon's system instruction for agents with
+JAgentDesk tools names both. The handoff and re-grounding blocks the daemon puts in front of a turn
+and the nudge and recitation it puts after it are not part of a message; a bot's context in front of
+marked messages is dropped the same way. Schedule fires and forum wakes keep the hidden
+`<jagentdesk-system>` envelope.
+
+The projection decides the row. A peer message is an `agent_message` call with `agentMessage`
+(sender and text). A notification is `agent_finished`, `agent_errored`, `agent_needs_permission` or
+`agent_closed` with `plain_text` detail (child title as `label`, `icon: "bot"`) and keeps its
+`agentMessage` too, so apps up to v0.12.8 render it as before and the row still opens the child.
+External messages are `external_message` with the sender as `label`. `isTimelineTurnTrigger`
+(`packages/protocol/src/timeline-turn.ts`) lists the delivered names that start a turn.
 
 Receipts report the applied behavior and guidance. A provider must acknowledge admission before
 messages leave the queue. An unread steer and its carried messages can be lost when its turn is

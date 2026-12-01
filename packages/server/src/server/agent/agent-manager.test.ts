@@ -31,6 +31,7 @@ import { toAgentPayload } from "./agent-projections.js";
 import { projectTimelineRows } from "./timeline-projection.js";
 import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
 import { formatSystemNotificationPrompt, startAgentRun } from "./agent-prompt.js";
+import { formatAgentMessage } from "./agent-messages/envelope.js";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
 import type {
@@ -12085,6 +12086,155 @@ test("user_message events wrapping a jagentdesk-system envelope are not restored
   expect(userMessages).toHaveLength(1);
   expect(userMessages[0].text).toBe("real user message");
 });
+
+/**
+ * ADR-0081 §4: a provider transcript stored before trailing markers (v1 envelopes written by
+ * JAgentDesk up to v0.12.8, verbatim) and one written after replay to the same rows.
+ */
+const V1_TRANSCRIPT_FIXTURE = [
+  '<jagentdesk-system version="1" kind="agent-message" source-agent-id="lead" message-id="m-peer" source-agent-title="Lead &amp; co">\nReview &lt;the diff&gt;\n</jagentdesk-system>',
+  '<jagentdesk-system version="1" kind="agent-notification" source-agent-id="child" message-id="m-interim" source-agent-title="Child" event="message">\nAgent child (Child) ended its turn but is still working: background work that will wake it.\n</jagentdesk-system>',
+  '<jagentdesk-system version="1" kind="agent-notification" source-agent-id="child" message-id="m-finished" source-agent-title="Child" event="finished">\nAgent child (Child) finished.\n</jagentdesk-system>\n\n<jagentdesk-system version="1" kind="external-message" sender-id="slack:U1" message-id="m-slack" source-agent-title="Slack: Alex in #ops">\nIs prod up?\n</jagentdesk-system>',
+  "<jagentdesk-where-we-are>\nYour context was just compacted.\n</jagentdesk-where-we-are>\n\n" +
+    '<jagentdesk-system version="1" kind="change-request-update" url="https://github.com/o/r/pull/7" message-id="m-pr">\nCI is green\n</jagentdesk-system>\n\n' +
+    "[JAgentDesk context, not a new request] Next: merge",
+];
+
+test.each([
+  ["v1 envelopes", V1_TRANSCRIPT_FIXTURE],
+  [
+    "trailing markers",
+    [
+      formatAgentMessage({
+        id: "m-peer",
+        source: { kind: "agent-message", agentId: "lead", title: "Lead & co" },
+        text: "Review <the diff>",
+      }),
+      // The interim notice is gone: a turn end with pending work is a finished notice now.
+      formatAgentMessage({
+        id: "m-interim",
+        source: { kind: "agent-message", agentId: "child", title: "Child" },
+        text: "Agent child (Child) ended its turn but is still working: background work that will wake it.",
+      }),
+      [
+        formatAgentMessage({
+          id: "m-finished",
+          source: {
+            kind: "agent-notification",
+            agentId: "child",
+            title: "Child",
+            event: "finished",
+          },
+          text: "Agent child (Child) finished.",
+        }),
+        formatAgentMessage({
+          id: "m-slack",
+          source: { kind: "external-message", senderId: "slack:U1", title: "Slack: Alex in #ops" },
+          text: "Is prod up?",
+        }),
+      ].join("\n\n"),
+      "<jagentdesk-where-we-are>\nYour context was just compacted.\n</jagentdesk-where-we-are>\n\n" +
+        formatAgentMessage({
+          id: "m-pr",
+          source: { kind: "change-request-update", url: "https://github.com/o/r/pull/7" },
+          text: "CI is green",
+        }) +
+        "\n\n[JAgentDesk context, not a new request] Next: merge",
+    ],
+  ],
+] as const)(
+  "a replayed transcript with %s renders senders and compact rows, never raw tags",
+  async (_format, prompts) => {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-transcript-replay-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const codex = fakeCodexEmitting({
+      historyItems: [
+        ...prompts.flatMap((text, index): AgentTimelineItem[] => [
+          { type: "user_message", text, messageId: `provider-${index}` },
+          { type: "assistant_message", text: `reply ${index}` },
+        ]),
+        { type: "user_message", text: "plain human question", messageId: "provider-human" },
+      ],
+    });
+    const manager = new AgentManager({
+      clients: { codex },
+      registry: storage,
+      logger,
+      idFactory: () => "00000000-0000-4000-8000-0000000005a3",
+    });
+    const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+
+    await manager.hydrateTimelineFromProvider(snapshot.id, { force: true });
+
+    const timeline = manager.getTimeline(snapshot.id);
+    expect(JSON.stringify(timeline)).not.toMatch(
+      /<jagentdesk-(?:system|message)|JAgentDesk context/,
+    );
+    expect(
+      timeline.flatMap((item) => {
+        if (item.type === "user_message") return [{ user: item.text }];
+        if (item.type !== "tool_call") return [];
+        const { callId, name, agentMessage, detail } = item;
+        return [{ callId, name, agentMessage, detail }];
+      }),
+    ).toEqual([
+      {
+        callId: "jagentdesk-agent-message:m-peer",
+        name: "agent_message",
+        agentMessage: {
+          event: "message",
+          sender: { id: "lead", title: "Lead & co" },
+          text: "Review <the diff>",
+        },
+        detail: { type: "plain_text", text: "Review <the diff>", icon: "bot" },
+      },
+      {
+        callId: "jagentdesk-agent-message:m-interim",
+        name: "agent_message",
+        agentMessage: {
+          event: "message",
+          sender: { id: "child", title: "Child" },
+          text: "Agent child (Child) ended its turn but is still working: background work that will wake it.",
+        },
+        detail: {
+          type: "plain_text",
+          text: "Agent child (Child) ended its turn but is still working: background work that will wake it.",
+          icon: "bot",
+        },
+      },
+      {
+        callId: "jagentdesk-agent-message:m-finished",
+        name: "agent_finished",
+        agentMessage: {
+          event: "finished",
+          sender: { id: "child", title: "Child" },
+          text: "Agent child (Child) finished.",
+        },
+        detail: {
+          type: "plain_text",
+          label: "Child",
+          text: "Agent child (Child) finished.",
+          icon: "bot",
+        },
+      },
+      {
+        callId: "jagentdesk-external-message:m-slack",
+        name: "external_message",
+        agentMessage: undefined,
+        detail: { type: "plain_text", label: "Slack: Alex in #ops", text: "Is prod up?" },
+      },
+      {
+        callId: "jagentdesk-change-request:m-pr",
+        name: "change_request_update",
+        agentMessage: undefined,
+        detail: { type: "plain_text", text: "CI is green" },
+      },
+      { user: "plain human question" },
+    ]);
+  },
+);
 
 test("commandMayHaveChangedExternalState matches remote-state commands", () => {
   // GitHub PR operations (remote, no local file changes)

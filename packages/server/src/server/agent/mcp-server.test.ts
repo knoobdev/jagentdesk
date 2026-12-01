@@ -4338,7 +4338,7 @@ class HeldTurnAgentClient implements AgentClient {
   }
 }
 
-describe("finish notifications for a child that ends its turn while still working", () => {
+describe("finish notifications for a child that ends its turn with pending work (ADR-0081)", () => {
   const logger = createTestLogger();
   const existingCwd = process.cwd();
 
@@ -4397,7 +4397,7 @@ describe("finish notifications for a child that ends its turn while still workin
     };
   }
 
-  it("tells the parent the child is still working, then reports its autonomous final reply", async () => {
+  it("reports the turn end as finished with a pending-work note, then the autonomous final reply", async () => {
     const { workdir, storage, agentManager, server, createChild, parentPrompts } = await setup();
     try {
       const child = await createChild(server, "Builder");
@@ -4406,12 +4406,15 @@ describe("finish notifications for a child that ends its turn while still workin
       child.session.finishTurn("WAITING for the build");
 
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
-      expect(parentPrompts()[0]).toContain(
-        `Agent ${child.id} (Builder) ended its turn but is still working: background work that will wake it.`,
+      expect(parentPrompts()[0]).toMatch(
+        new RegExp(
+          `^Agent ${child.id} \\(Builder\\) finished\\.\n\nIt still has background work that will wake it\\. You will be notified again when it settles, errors, or needs permission\\.`,
+        ),
       );
+      expect(parentPrompts()[0]).not.toContain("still working");
       expect(parentPrompts()[0]).toContain("WAITING for the build");
       expect(parseAgentMessage(parentPrompts()[0]!)).toMatchObject({
-        source: { kind: "agent-notification", agentId: child.id, event: "message" },
+        source: { kind: "agent-notification", agentId: child.id, event: "finished" },
       });
 
       // Claude publishes the empty roster before the turn its task notification starts.
@@ -4423,6 +4426,7 @@ describe("finish notifications for a child that ends its turn while still workin
 
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
       expect(parentPrompts()[1]).toContain(`Agent ${child.id} (Builder) finished.`);
+      expect(parentPrompts()[1]).not.toContain("It still has");
       expect(parentPrompts()[1]).toContain("FINAL: done");
       expect(parseAgentMessage(parentPrompts()[1]!)).toMatchObject({
         source: { kind: "agent-notification", agentId: child.id, event: "finished" },
@@ -4447,13 +4451,47 @@ describe("finish notifications for a child that ends its turn while still workin
       child.session.publishBackgroundWork([{ id: "server", description: "dev server" }]);
       child.session.finishTurn("Started the dev server");
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
-      expect(parentPrompts()[0]).toContain("ended its turn but is still working");
+      expect(parentPrompts()[0]).toContain(
+        `Agent ${child.id} (Builder) finished.\n\nIt still has background work that will wake it.`,
+      );
 
       child.session.pendingWakeup = false;
       child.session.publishBackgroundWork([]);
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
       expect(parentPrompts()[1]).toContain(`Agent ${child.id} (Builder) finished.`);
+      expect(parentPrompts()[1]).not.toContain("It still has");
       expect(parentPrompts()[1]).toContain("Started the dev server");
+    } finally {
+      await removeAgentStateDir(agentManager, storage, workdir);
+    }
+  });
+
+  it("reports every later turn end while work is pending, and a work change that leaves work pending stays silent", async () => {
+    const { workdir, storage, agentManager, server, createChild, parentPrompts } = await setup();
+    try {
+      const child = await createChild(server, "Builder");
+      child.session.pendingWakeup = true;
+      child.session.publishBackgroundWork([{ id: "a", description: "first task" }]);
+      child.session.finishTurn("First turn");
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
+
+      child.session.publishBackgroundWork([{ id: "b", description: "second task" }]);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(parentPrompts()).toHaveLength(1);
+
+      child.session.startAutonomousTurn();
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running"));
+      child.session.finishTurn("Second turn");
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
+      expect(parentPrompts()[1]).toContain(
+        `Agent ${child.id} (Builder) finished.\n\nIt still has background work that will wake it.`,
+      );
+      expect(parentPrompts()[1]).toContain("Second turn");
+
+      child.session.pendingWakeup = false;
+      child.session.publishBackgroundWork([]);
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(3));
+      expect(parentPrompts()[2]).not.toContain("It still has");
     } finally {
       await removeAgentStateDir(agentManager, storage, workdir);
     }
@@ -4497,7 +4535,7 @@ describe("finish notifications for a child that ends its turn while still workin
 
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
       expect(parentPrompts()[0]).toContain(
-        `Agent ${helper.id} (Helper) ended its turn but is still working: agents it is waiting on.`,
+        `Agent ${helper.id} (Helper) finished.\n\nIt still has agents it is waiting on.`,
       );
 
       sub.session.finishTurn("SUB RESULT");
@@ -4544,7 +4582,7 @@ describe("finish notifications for a child that ends its turn while still workin
     }
   });
 
-  it("gives up following after the follow limit with an is-still-working notice", async () => {
+  it("ends following at the follow limit with a final finished notice and the last reply", async () => {
     const {
       workdir,
       storage,
@@ -4560,11 +4598,15 @@ describe("finish notifications for a child that ends its turn while still workin
       child.session.pendingWakeup = true;
       child.session.finishTurn("Waiting for the deploy");
       await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
-      expect(parentPrompts()[0]).toContain("ended its turn but is still working");
+      expect(parentPrompts()[0]).toContain("It still has background work that will wake it.");
+      expect(parentPrompts()[1]).toContain(`Agent ${child.id} (Builder) finished.`);
       expect(parentPrompts()[1]).toContain(
-        `Agent ${child.id} (Builder) is still working: background work that will wake it.`,
+        "JAgentDesk stopped following it while it still had pending work.",
       );
-      expect(parentPrompts()[1]).toContain("This finish subscription has ended");
+      expect(parentPrompts()[1]).toContain("Waiting for the deploy");
+      expect(parseAgentMessage(parentPrompts()[1]!)).toMatchObject({
+        source: { kind: "agent-notification", event: "finished" },
+      });
       await vi.waitFor(async () => expect(await subscriptionStore.list()).toEqual([]));
     } finally {
       await removeAgentStateDir(agentManager, storage, workdir);
@@ -4883,7 +4925,7 @@ describe("send_agent_prompt MCP tool", () => {
       await vi.waitFor(() =>
         expect(childSession.prompts).toEqual([
           expect.stringMatching(
-            /^<jagentdesk-system version="1" kind="agent-message" source-agent-id="[^"]+" message-id="[^"]+"[^>]*>\nFollow up\n<\/jagentdesk-system>$/,
+            /^Follow up\n\n<jagentdesk-message kind="agent-message" message-id="[^"]+" source-agent-id="[^"]+"[^>]* length="9"\/>$/,
           ),
         ]),
       );

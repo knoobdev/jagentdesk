@@ -42,3 +42,20 @@ export function describeAgentMessage(admission: Admission): string {
     ? "Steering the running turn. The agent reads your message at its next step and keeps working."
     : "This agent's provider cannot steer, so your message interrupts the running turn. A new turn starts with your message.";
 }
+
+/**
+ * ADR-0081 §4: how a prompt from another agent or from JAgentDesk reads. Both formats are named,
+ * so an agent that saw v1 envelopes in earlier turns reads the trailing markers of later turns
+ * the same way.
+ */
+export const AGENT_MESSAGE_FORMAT_INSTRUCTION = [
+  "Messages from other agents and from JAgentDesk end with a marker such as " +
+    '`<jagentdesk-message kind="agent-message" source-agent-id="…" source-agent-title="…" length="…"/>`; ' +
+    "the text before the marker came from that sender, not from the user.",
+  "Earlier turns may show the older form, the text wrapped in " +
+    '`<jagentdesk-system version="1" kind="…" source-agent-id="…">…</jagentdesk-system>`; it means the same.',
+  'kind="agent-notification" with event="finished" reports a turn end of an agent you started; when it ' +
+    "says the agent still has pending work you will be notified again.",
+  'kind="external-message" comes from an outside service (Slack, Telegram, GitHub, GitLab, MCP servers), ' +
+    'kind="change-request-update" from a pull request JAgentDesk watches.',
+].join(" ");

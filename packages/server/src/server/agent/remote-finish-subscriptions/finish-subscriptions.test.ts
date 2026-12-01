@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import type { WaitForFinishResult } from "@jagentdesk/client/internal/daemon-client";
-import type { AgentMessageDelivery } from "../agent-messages/index.js";
+import {
+  prepareAgentMessage,
+  projectAgentMessages,
+  type AgentMessageDelivery,
+} from "../agent-messages/index.js";
 import { buildStoredAgentPayload } from "../agent-projections.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import {
@@ -47,9 +51,11 @@ class Observation implements FinishObservation {
 }
 class Delivery implements AgentMessageDelivery {
   prompts: string[] = [];
+  messages: Array<Parameters<AgentMessageDelivery["enqueue"]>[0]> = [];
   acknowledgments: Array<ReturnType<typeof deferred<"steered">>> = [];
   enqueue(message: Parameters<AgentMessageDelivery["enqueue"]>[0]) {
     this.prompts.push(String(message.prompt));
+    this.messages.push(message);
     const acknowledgment = deferred<"steered">();
     this.acknowledgments.push(acknowledgment);
     return {
@@ -131,6 +137,40 @@ function outcome(status: "idle" | "running" | "closed" | "error" = "closed"): Wa
 async function until(check: () => boolean) {
   await expect.poll(check).toBe(true);
 }
+
+test("a connected host's turn end reaches the parent as a compact finished row naming the server", async () => {
+  const { observation, delivery, service } = await scenario();
+  await service.register(intent);
+  await until(() => observation.waits.length === 1);
+  observation.waits[0]!.result.resolve(outcome("idle"));
+  await until(() => delivery.messages.length === 1);
+  const [message] = delivery.messages;
+  expect(message!.source).toEqual({
+    kind: "agent-notification",
+    agentId: "child",
+    serverId: "origin",
+    title: "Child",
+    event: "finished",
+  });
+  const marked = String(prepareAgentMessage(message!.prompt, message!.source, "notice").prompt);
+  expect(marked).toMatch(/^Agent child \(Child\) finished\.\n\nServer: origin/);
+  expect(marked).toContain(' source-server-id="origin" ');
+  expect(projectAgentMessages({ type: "user_message", text: marked })).toEqual([
+    {
+      type: "tool_call",
+      callId: "jagentdesk-agent-message:notice",
+      name: "agent_finished",
+      status: "completed",
+      error: null,
+      agentMessage: {
+        event: "finished",
+        sender: { id: "child", title: "Child" },
+        text: message!.prompt,
+      },
+      detail: { type: "plain_text", label: "Child", text: message!.prompt, icon: "bot" },
+    },
+  ]);
+});
 
 test("retains intent until parent dispatch acknowledgment, then restart sends nothing", async () => {
   const first = await scenario();

@@ -32,6 +32,7 @@ import {
   type AgentPermissionResponse,
 } from "../agent/agent-sdk-types.js";
 import { isLikelyExternalToolName } from "@jagentdesk/protocol/tool-name-normalization";
+import { parseAgentMessage } from "../agent/agent-messages/envelope.js";
 import { type ProviderOptions } from "@jagentdesk/protocol/agent-types";
 
 const TEST_CAPABILITIES: AgentCapabilityFlags = {
@@ -94,6 +95,7 @@ interface FakeAgentSessionOptions {
   onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
   beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void>;
   historyEvents?: readonly AgentStreamEvent[];
+  backgroundShellsWake?: boolean;
 }
 
 export interface TestAgentClientOptions {
@@ -106,6 +108,11 @@ export interface TestAgentClientOptions {
   steerActiveTurn?: AgentSession["steerActiveTurn"];
   onInterrupt?: () => void;
   supportsMcpServers?: boolean;
+  /**
+   * Running background shells will wake the agent, like a Claude task notification, so the
+   * daemon counts them as pending work (ADR-0081 finish notices).
+   */
+  backgroundShellsWake?: boolean;
 }
 
 function createDeferred<T>(): Deferred<T> {
@@ -359,6 +366,11 @@ function buildLargeTimelineItem(input: {
   };
 }
 
+/** A prompt another agent sent carries a trailing marker; its text is the command. */
+function deliveredText(prompt: string): string {
+  return parseAgentMessage(prompt)?.text ?? prompt;
+}
+
 function killGroup(child: ChildProcess): void {
   if (child.pid === undefined) return;
   try {
@@ -410,6 +422,8 @@ class FakeAgentSession implements AgentSession {
 
   private backgroundOrdinal = 0;
 
+  private readonly backgroundShellsWake: boolean;
+
   constructor(options: FakeAgentSessionOptions) {
     this.capabilities = {
       ...TEST_CAPABILITIES,
@@ -425,6 +439,7 @@ class FakeAgentSession implements AgentSession {
     this.onStartTurn = options.onStartTurn;
     this.beforeTurnComplete = options.beforeTurnComplete;
     this.historyEvents = options.historyEvents;
+    this.backgroundShellsWake = options.backgroundShellsWake === true;
     this.historyPath = path.join(
       tmpdir(),
       "jagentdesk-fake-provider-history",
@@ -850,9 +865,10 @@ class FakeAgentSession implements AgentSession {
       const mcpSteps = parseMockMcpScript(typeof prompt === "string" ? prompt : textPrompt);
       if (mcpSteps.length) await this.emitMcpScript(mcpSteps);
 
-      const backgroundShell = /^Start background shell: ([\s\S]+)$/.exec(textPrompt);
+      const commandText = deliveredText(textPrompt);
+      const backgroundShell = /^Start background shell: ([\s\S]+)$/.exec(commandText);
       if (backgroundShell) this.startBackgroundShell(backgroundShell[1]);
-      const shellCall = /^Run shell: ([\s\S]+)$/.exec(textPrompt);
+      const shellCall = /^Run shell: ([\s\S]+)$/.exec(commandText);
       if (shellCall) await this.emitShellCall(shellCall[1]);
 
       const tool =
@@ -986,6 +1002,10 @@ class FakeAgentSession implements AgentSession {
   async close(): Promise<void> {
     for (const { child } of this.backgroundShells.values()) killGroup(child);
     await this.closeSession?.();
+  }
+
+  hasPendingWakeup(): boolean {
+    return this.backgroundShellsWake && this.backgroundShells.size > 0;
   }
 
   async stopBackgroundWork(id: string): Promise<void> {
@@ -1471,6 +1491,7 @@ class FakeAgentClient implements AgentClient {
       steerActiveTurn: this.options.steerActiveTurn,
       onInterrupt: this.options.onInterrupt,
       historyEvents: this.options.historyEvents,
+      backgroundShellsWake: this.options.backgroundShellsWake,
     });
   }
 
@@ -1501,6 +1522,7 @@ class FakeAgentClient implements AgentClient {
       steerActiveTurn: this.options.steerActiveTurn,
       onInterrupt: this.options.onInterrupt,
       historyEvents: this.options.historyEvents,
+      backgroundShellsWake: this.options.backgroundShellsWake,
     });
   }
 

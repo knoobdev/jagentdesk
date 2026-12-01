@@ -87,6 +87,7 @@ import {
   type ProgressShellCall,
 } from "./progress/progress-service.js";
 import { PROGRESS_INSTRUCTION } from "./progress/instructions.js";
+import { AGENT_MESSAGE_FORMAT_INSTRUCTION } from "./agent-messages/guidance.js";
 import { AgentDetachedService } from "./detached/detached-service.js";
 import { composeSystemPromptParts } from "./system-prompt.js";
 import {
@@ -8417,6 +8418,7 @@ export class AgentManager {
         options.identity,
         options.sessionLedgerTool ? SESSION_LEDGER_INSTRUCTION : undefined,
         options.sessionLedgerTool ? PROGRESS_INSTRUCTION : undefined,
+        options.sessionLedgerTool ? AGENT_MESSAGE_FORMAT_INSTRUCTION : undefined,
         options.sessionLedgerTool && this.lessonLearningEnabled() ? LESSON_INSTRUCTION : undefined,
       ) ?? "";
     const operatorContext = this.operatorContext.trim();

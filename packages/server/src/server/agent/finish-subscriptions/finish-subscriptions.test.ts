@@ -238,7 +238,7 @@ describe("durable finish subscriptions", () => {
   });
 });
 
-describe("following a child that ended its turn while still working (Paseo #10864)", () => {
+describe("following a child that ended its turn with pending work (Paseo #10864, #11175)", () => {
   let home: string;
 
   beforeEach(async () => {
@@ -290,7 +290,7 @@ describe("following a child that ended its turn while still working (Paseo #1086
     const { store, reconcile } = await restoreFollowing(after);
     expect(reconcile.mock.calls[0]![0]).toMatchObject({ followingSince: since });
 
-    // The still-working notice was sent before the restart; it is not repeated.
+    // That turn end was reported before the restart; it is not repeated.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(after.prompts).toEqual([]);
     expect(await store.list()).toHaveLength(1);
@@ -307,7 +307,7 @@ describe("following a child that ended its turn while still working (Paseo #1086
     await vi.waitFor(async () => expect(await store.list()).toEqual([]));
   });
 
-  test("a restored follow past the follow limit ends with an is-still-working notice", async () => {
+  test("a restored follow past the follow limit ends with a final finished notice", async () => {
     const saved = FinishSubscriptionStore.forHome(home, logger);
     const id = await saved.add({
       childAgentId: "child",
@@ -324,16 +324,16 @@ describe("following a child that ended its turn while still working (Paseo #1086
     await vi.waitFor(() => expect(after.prompts).toHaveLength(1));
     expect(parseAgentMessages(String(after.prompts[0]))).toMatchObject([
       {
-        source: { kind: "agent-notification", agentId: "child", event: "message" },
-        text: expect.stringContaining(
-          "Agent child (Child task) is still working: background work that will wake it.",
+        source: { kind: "agent-notification", agentId: "child", event: "finished" },
+        text: expect.stringMatching(
+          /^Agent child \(Child task\) finished\.\n\nJAgentDesk stopped following it while it still had pending work\./,
         ),
       },
     ]);
     await vi.waitFor(async () => expect(await store.list()).toEqual([]));
   });
 
-  test("a restored child with pending work starts following and tells the caller once", async () => {
+  test("a restored child with pending work starts following and reports its turn end once", async () => {
     const saved = FinishSubscriptionStore.forHome(home, logger);
     await saved.add({
       childAgentId: "child",
@@ -349,8 +349,10 @@ describe("following a child that ended its turn while still working (Paseo #1086
     await vi.waitFor(() => expect(after.prompts).toHaveLength(1));
     expect(parseAgentMessages(String(after.prompts[0]))).toMatchObject([
       {
-        source: { kind: "agent-notification", agentId: "child", event: "message" },
-        text: expect.stringContaining("ended its turn but is still working"),
+        source: { kind: "agent-notification", agentId: "child", event: "finished" },
+        text: expect.stringMatching(
+          /^Agent child \(Child task\) finished\.\n\nIt still has background work that will wake it\. You will be notified again/,
+        ),
       },
     ]);
     await vi.waitFor(async () =>

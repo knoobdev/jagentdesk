@@ -5,6 +5,7 @@ import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 import { isLikelyExternalToolName } from "@jagentdesk/protocol/tool-name-normalization";
 import { buildAgentMessageDisplay } from "@jagentdesk/protocol/jagentdesk-tool-presentation/index";
 import { buildToolCallDisplayModel } from "@jagentdesk/protocol/tool-call-display";
+import { projectAgentMessages } from "./agent-messages/envelope.js";
 import {
   projectTimelineRows,
   selectItemsByProjectedLimit,
@@ -151,7 +152,9 @@ function curateProjectedActivityEntries(
   }
 
   const maxItems = options?.maxItems ?? DEFAULT_MAX_ITEMS;
-  const recentItems = maxItems > 0 && items.length > maxItems ? items.slice(-maxItems) : items;
+  const windowed = maxItems > 0 && items.length > maxItems ? items.slice(-maxItems) : items;
+  // A row stored before projection keeps its raw marker or v1 envelope; read it as delivered.
+  const recentItems = windowed.flatMap((item) => projectAgentMessages(item));
 
   const entries: ActivityEntry[] = [];
 
