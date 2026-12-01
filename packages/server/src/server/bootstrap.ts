@@ -1279,7 +1279,8 @@ export async function createJAgentDeskDaemon(
   const builtinHostToolSet = createBuiltinHostToolSet({
     state: pluginRuntime.builtin,
     registry: builtinServerRegistry,
-    launchHints: (ids) => builtinServerRegistry.launchHints(config.jagentdeskHome, ids),
+    launchHints: (ids, agentId) =>
+      builtinServerRegistry.launchHints(config.jagentdeskHome, ids, agentId),
   });
   agentManager.setHostToolSet(builtinHostToolSet.source);
   // ADR-0073 §7: recount every agent's detached processes for the tracker pill every 60 s.
@@ -2272,6 +2273,12 @@ export async function createJAgentDeskDaemon(
           .getPluginTools(callerAgentId)
           .map((tool) => `${tool.pluginId}/${tool.pluginInstanceId}/${tool.name}`)
           .join(","),
+        // Built-ins whose tools differ per agent (MCP Manager's `mcp__<id>__*`).
+        builtinServerRegistry.agentToolsVersion(
+          config.jagentdeskHome,
+          pluginRuntime.builtin.forAgent(callerAgentId),
+          callerAgentId,
+        ),
       ];
     };
     const createAgentMcpSession = async (callerAgentId?: string) => {

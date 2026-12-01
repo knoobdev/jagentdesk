@@ -69,3 +69,71 @@ Any other client sends `deep_link`: the daemon registers `jagentdesk://mcp/oauth
 Client Registration, or, when the server refuses a custom scheme, the relay hand-off page
 `https://<relay>/mcp/oauth/callback`, which only redirects `code` and `state` to the deep link and
 stores nothing. The app forwards them with `connect.complete`; the daemon exchanges the code.
+
+## How tools reach every provider
+
+The built-in installs its tools in the `integrations` slot of the JAgentDesk tool catalog
+(`plugins/mcp-manager/server/agent-tools.ts`): `mcp_catalog`, `mcp_search`, `mcp_install`, `mcp_use`,
+`mcp_stop_using`, `mcp_connect`, `mcp_status`, `mcp_call`, plus `mcp__<id>__<tool>` for every server in
+the calling agent's "using" list. They ride the same `/mcp/agents` server as every other JAgentDesk
+tool, so no provider config is written.
+
+A runtime reads its tool list once. Two host hooks make the real tools follow the "using" list
+without a new session (spec 04 §27b.1):
+
+- `host.agentLaunchHints` gets the `agentId`. The MCP block lists the servers the agent uses with
+  their tool counts and the installed servers it does not use. When the block changes (use, stop
+  using, install, remove, new tool list), the agent manager sees different launch hints at the start
+  of the next turn and resumes the same native session with the new tools. Keep volatile state
+  (status, idle stops) out of the block, or every idle stop would restart runtimes.
+- `host.agentToolsVersion` adds a per-agent string to the tool catalog cache key
+  (`agent-tool-catalog-cache.ts`), so the catalog is rebuilt when the list changes.
+
+`mcp_call` covers the current turn: it works on any installed server at once.
+
+The system block is built from stored data only: registry description, the server's
+`instructions`, tool names, and the user's "Use when" edit. No model call.
+
+## Servers, secrets and processes
+
+- Records: `$JAGENTDESK_HOME/mcp/servers.json` (launch spec with the pinned version, declared fields,
+  cached tools, "Use when"), `$JAGENTDESK_HOME/mcp/agents.json` (each agent's "using" list). Neither
+  holds a secret.
+- Secrets: the built-in secret store (`$JAGENTDESK_HOME/builtin-plugins/secrets.json`, AES-GCM) under
+  `mcp-manager/<id>/…` — `oauth.tokens`, `oauth.client` (the DCR registration and its redirect
+  URI), `value.<field>`. Remove deletes all of them.
+- A stdio server runs as the daemon's user with cwd and `HOME` = `$JAGENTDESK_HOME/mcp/<id>/`, its
+  declared env, its stored values, and the SDK's inherited `PATH`, `USER`, `LOGNAME`, `SHELL`,
+  `TERM`. Secrets go through env, never argv (OCI images get `-e NAME`).
+- Remote servers must use HTTPS unless the host is loopback. Streamable HTTP first; a 404/405 on
+  the first POST falls back to legacy SSE when the source did not say which.
+- Sessions start on demand, reconnect once on a dropped session, and stop after 10 idle minutes.
+- The log ring buffer (500 lines: stderr, lifecycle events) replaces every secret value the daemon
+  has read and common token shapes with `[redacted]` before storing a line.
+
+## Install sources
+
+`registry.ts` reads the official MCP Registry: `GET /v0.1/servers?search=&limit=&version=latest`
+and `GET /v0.1/servers/<url-encoded name>/versions/latest`. A remote entry wins over packages;
+packages prefer npm, then PyPI, then OCI. An entry without a version gets the current npm
+(`/<name>/latest`) or PyPI (`/pypi/<name>/json`) version pinned at install; updating is a new
+install and a new card. `official` is true for registry entries and for a server URL whose origin
+the registry lists; everything else shows "Not from an official source". `verified` (search
+results only) means the namespace matches the server's domain or GitHub owner.
+
+## Testing
+
+- Unit: `plugins/mcp-manager/server/service.test.ts` against real local fixtures in
+  `test-support/`: a stdio server (`stdio-server.mjs`), a Streamable HTTP server with its own OAuth
+  2.1 authorization server (RFC 9728/8414 metadata, DCR, PKCE S256 only, refresh), and a fake
+  registry.
+- Acceptance: `plugins/mcp-manager/server/acceptance.e2e.test.ts` runs spec 46.7 on an in-process
+  daemon. Agents are the fake `claude`/`codex`/`opencode` clients and the `mock` provider; their
+  `mcp-script:` prompt lines (`call <tool> <json>`, `list tools`, `show instructions`,
+  `agent/providers/mock-mcp-script.ts`) call tools through the injected MCP server like a real
+  provider's MCP client. Point a daemon at the fixtures with `JAGENTDESK_MCP_REGISTRY_URL`,
+  `JAGENTDESK_MCP_NPM_REGISTRY_URL`, `JAGENTDESK_MCP_PYPI_URL`, `JAGENTDESK_MCP_GITHUB_RAW_URL`.
+- `npx tsx plugins/mcp-manager/server/test-support/serve-fixtures.ts` starts every fixture and
+  prints the env and mock prompts for a manual or screenshot run.
+- The relay hand-off route is `packages/relay/src/mcp-oauth-handoff.ts`; try it with
+  `wrangler dev --local`, never a deploy.
