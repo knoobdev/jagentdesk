@@ -208,9 +208,15 @@ add a sidebar destination and mobile drawer entry, a left panel, a route screen,
 a card on Settings → Providers, composer items, agent controls, header controls, composer docks,
 agent panel accessories, Settings → host → Tools & prompts cards, a user message body, turn preparers, timeline
 renderers, tool call cards, attachment sources and pills, per-host mounts, message actions (under every user message and
-assistant turn) and agent inspector tabs. Read the interface
-for each signature.
+assistant turn), agent inspector tabs, agent tracker pills, a Settings → host section page and permission card bodies.
+Read the interface for each signature.
 
+- A permission card body (`permissionCard`) matches requests by their `metadata` and replaces only the
+  body: core keeps the title, the buttons and the pending-permissions listing, so any device can answer. It is
+  not filtered by host plugin state, because the request only exists when the feature's daemon side asked.
+- A Settings → host page (`hostSettingsPage`) needs its slug in `HOST_SECTION_SLUGS` and a row in
+  `HOST_SECTION_ITEMS`; the row shows only while the feature is on. Its item route
+  (`buildSettingsHostSectionItemRoute`) passes `itemId`, so a detail page never asks which item.
 - Use one destination for desktop and mobile. `group: "Tools"` puts it in the sidebar's Tools
   group. Order comes from `APP_NAV_ORDER` in `packages/app/src/components/sidebar/nav-order.ts`;
   add a new destination there. `hostCapabilities` hides it on hosts that report none of them.
