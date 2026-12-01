@@ -545,6 +545,27 @@ describe("MCP Manager acceptance (spec 46.7)", () => {
     }
   });
 
+  test("A46.2: nothing in the registry → the agent is told to ask for a link", async () => {
+    const agentId = await createAgent("mock");
+    const result = await turn(agentId, 'mcp-script: call mcp_search {"query":"nowhere-tool"}');
+    expect(result.tool("mcp_search").output).toContain(
+      "I couldn't find an official nowhere-tool MCP. Send me its link and I'll install it.",
+    );
+  });
+
+  test("turning the plugin off removes the tools from the next turn and stops servers; data stays", async () => {
+    const before = await turn(first, "mcp-script: list tools");
+    expect(before.tool("list_tools").output).toContain("mcp_catalog");
+    await client.setBuiltinPlugin("mcp-manager", false);
+    const off = await turn(first, "mcp-script: list tools");
+    expect(off.tool("list_tools").output).not.toMatch(/\bmcp_catalog\b|mcp__test_design__/u);
+    await client.setBuiltinPlugin("mcp-manager", true);
+    const on = await turn(first, "mcp-script: list tools");
+    expect(on.tool("list_tools").output).toContain("mcp__test_design__list_screens");
+    const list = await client.mcpManager("mcp_manager.servers.list.request", {});
+    expect(list.servers.map((server) => server.id)).toContain("test_design");
+  });
+
   test("A46.9: Remove stops it, deletes secrets, drops the tools next turn; reinstall asks again", async () => {
     const before = await turn(first, "mcp-script: list tools");
     expect(before.tool("list_tools").output).toContain("mcp__stdio_server__echo");
