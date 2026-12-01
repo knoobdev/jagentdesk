@@ -55,6 +55,7 @@ import {
   Keyboard,
   Stethoscope,
   Puzzle,
+  Plug,
   Plus,
   FolderGit2,
   SquareTerminal,
@@ -138,6 +139,10 @@ import { HostVoicePage } from "@/screens/settings/voice/voice-page";
 import ProjectsScreen from "@/screens/projects-screen";
 import ProjectSettingsScreen from "@/screens/project-settings-screen";
 import {
+  BuiltinHostSettingsPage,
+  useBuiltinHostSettingsPageVisible,
+} from "@/plugins/builtin/surfaces";
+import {
   SETTINGS_DESKTOP_DETAIL_MIN_WIDTH,
   SETTINGS_DESKTOP_SIDEBAR_WIDTH,
   useIsCompactFormFactor,
@@ -185,7 +190,7 @@ export type SettingsView =
   | { kind: "root" }
   | { kind: "section"; section: SettingsSectionSlug }
   | { kind: "clientHost"; serverId: string }
-  | { kind: "host"; serverId: string; section: HostSectionSlug }
+  | { kind: "host"; serverId: string; section: HostSectionSlug; itemId?: string }
   | { kind: "project"; serverId: string; projectId: string }
   | { kind: "plugin"; serverId: string; pluginId: string; screenId: string };
 
@@ -229,9 +234,17 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
   { id: "usage", labelKey: "settings.hostSections.usage", icon: Gauge },
   { id: "terminals", labelKey: "settings.hostSections.terminals", icon: SquareTerminal },
   { id: "plugins", labelKey: "settings.hostSections.plugins", icon: Puzzle },
+  // A built-in's page (MCP Manager, spec 46.6): listed while the feature is on for the host.
+  { id: "mcp-servers", labelKey: "mcpManager.settings.title", icon: Plug },
   { id: "pair-device", labelKey: "openProject.tiles.pairDevice.title", icon: Smartphone },
   { id: "daemon", labelKey: "settings.hostSections.daemon", icon: Server },
 ];
+
+/** A host section item's page (an MCP server) goes back to its section's list. */
+function hostItemParentRoute(view: SettingsView) {
+  if (view.kind !== "host" || !view.itemId) return null;
+  return buildSettingsHostSectionRoute(view.serverId, view.section);
+}
 
 function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>): ReactNode {
   switch (view.section) {
@@ -262,6 +275,14 @@ function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>
       return <HostToolsAndPromptsPage serverId={view.serverId} />;
     case "daemon":
       return <HostDaemonPage serverId={view.serverId} />;
+    case "mcp-servers":
+      return (
+        <BuiltinHostSettingsPage
+          serverId={view.serverId}
+          section={view.section}
+          itemId={view.itemId ?? null}
+        />
+      );
   }
 }
 
@@ -884,8 +905,11 @@ function SettingsSidebar({
   const isDesktopApp = isElectronRuntime();
   const items = SIDEBAR_SECTION_ITEMS.filter((item) => !item.desktopOnly || isDesktopApp);
   const pluginManagementSupported = useHostFeature(activeHostServerId, "pluginManagement");
+  const mcpServersVisible = useBuiltinHostSettingsPageVisible(activeHostServerId, "mcp-servers");
   const hostSectionItems = HOST_SECTION_ITEMS.filter(
-    (item) => item.id !== "plugins" || pluginManagementSupported,
+    (item) =>
+      (item.id !== "plugins" || pluginManagementSupported) &&
+      (item.id !== "mcp-servers" || mcpServersVisible),
   );
   const insets = useSafeAreaInsets();
   const isDesktop = layout === "desktop";
@@ -1413,8 +1437,13 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
 
   const detailProjectServerId = view.kind === "project" ? view.serverId : null;
   const isClientHostView = view.kind === "clientHost";
+  const hostItemParent = hostItemParentRoute(view);
   const handleBackFromDetail = useCallback(() => {
     guardNavigation(() => {
+      if (hostItemParent) {
+        router.navigate(hostItemParent);
+        return;
+      }
       if (detailProjectServerId) {
         router.navigate(buildSettingsHostSectionRoute(detailProjectServerId, "projects"));
         return;
@@ -1425,7 +1454,14 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
       }
       handleBackToRoot();
     });
-  }, [detailProjectServerId, guardNavigation, handleBackToRoot, isClientHostView, router]);
+  }, [
+    detailProjectServerId,
+    guardNavigation,
+    handleBackToRoot,
+    hostItemParent,
+    isClientHostView,
+    router,
+  ]);
 
   const handleOpenClientHost = useCallback(
     (serverId: string) => {
