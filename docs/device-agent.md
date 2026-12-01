@@ -66,6 +66,27 @@ dialogs), PowerShell (Windows UI Automation) and iphone-control run as separate 
 - **Updates install only when the build carries `update.PublicKey`** and the release's checksums file has a matching
   `.sig`. Unsigned builds log that an update exists and do nothing else.
 
+## Shell tab
+
+The Shell tab is `device.shell.start` with `pty`. The daemon sends `$SHELL -l || /bin/sh` or, for Windows,
+`powershell.exe -NoLogo`; a Windows agent treats that (or an empty command) as "open a shell" and picks one itself
+(`internal/shell/winterm.go`).
+
+| OS            | Terminal                    | Shell                                                                                                                       |
+| ------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| macOS, Linux  | creack/pty                  | `$SHELL -l`, else `/bin/sh`                                                                                                 |
+| Windows 1809+ | ConPTY (`shell_windows.go`) | `pwsh`, else Windows PowerShell, else `cmd.exe`, in the user's home, console in UTF-8; other commands run as `cmd /d /s /c` |
+| Windows older | none                        | `pty` fails with "interactive terminals need Windows 10 version 1809 or later"; commands without `pty` still run            |
+
+- **Windows: the shell must switch the console to UTF-8.** A ConPTY starts in the OEM code page (437, 1258…), where
+  Vietnamese and box drawing from native commands come out wrong. PowerShell starts with `-NoExit -Command` setting
+  `[Console]` encodings and `$OutputEncoding`; cmd.exe runs `chcp 65001` first.
+- **Windows: ConPTY output never reaches EOF on its own.** The agent closes the pseudo console when the shell exits,
+  after 200 ms without output (conhost renders on a timer, so closing at once loses the last lines). Closing can block
+  until the output is read, so it never runs under the shell manager's lock.
+- **Windows: SIGINT in a terminal is Ctrl+C,** written to the console; the shell survives. SIGTERM and SIGKILL end the
+  process tree (`taskkill /T`) and close the console, which ends what is still attached to it.
+
 ## H.264 live view
 
 The protocol side is in [remote-devices-protocol.md](remote-devices-protocol.md#h264-video-adr-0076). Encoders come

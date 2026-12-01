@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func TestOwnerAPIGuardsAndConsent(t *testing.T) {
 	}
 	defer srv.Close()
 	fi, err := os.Stat(filepath.Join(dir, ControlFile))
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || fi.Mode().Perm() != filePerm(0o600) {
 		t.Fatalf("control.json %v %v", fi, err)
 	}
 	var ctl Control
@@ -85,4 +86,14 @@ func TestOwnerAPIGuardsAndConsent(t *testing.T) {
 	if err := Call(dir, "POST", "/api/settings", map[string]any{"deviceName": "x", "fileRoots": []string{"rel/path"}}, nil); err == nil {
 		t.Fatal("relative folder accepted")
 	}
+}
+
+// filePerm is the mode the file must have. Windows has no Unix modes: Go
+// reports 0666 for any file that is not read-only, and the state directory
+// (%LOCALAPPDATA%) keeps other users out through its inherited ACL.
+func filePerm(unix os.FileMode) os.FileMode {
+	if runtime.GOOS == "windows" {
+		return 0o666
+	}
+	return unix
 }

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -138,7 +139,7 @@ func TestFetchVerifiesAndWritesAtomically(t *testing.T) {
 	}
 	got, _ := os.ReadFile(path)
 	fi, _ := os.Stat(path)
-	if !bytes.Equal(got, so) || fi.Mode().Perm() != 0o644 {
+	if !bytes.Equal(got, so) || fi.Mode().Perm() != filePerm(0o644) {
 		t.Fatalf("installed %d bytes mode %v", len(got), fi.Mode())
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".download-*")); len(left) != 0 {
@@ -348,7 +349,17 @@ func TestManagerCreatesTheStateDirectory(t *testing.T) {
 	if err := m.Enable(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(filepath.Join(m.Home, ChoiceFile)); err != nil || fi.Mode().Perm() != 0o600 || !a.allowed {
+	if fi, err := os.Stat(filepath.Join(m.Home, ChoiceFile)); err != nil || fi.Mode().Perm() != filePerm(0o600) || !a.allowed {
 		t.Fatalf("choice file: %v %v", fi, err)
 	}
+}
+
+// filePerm is the mode the file must have. Windows has no Unix modes: Go
+// reports 0666 for any file that is not read-only, and the state directory
+// (%LOCALAPPDATA%) keeps other users out through its inherited ACL.
+func filePerm(unix os.FileMode) os.FileMode {
+	if runtime.GOOS == "windows" {
+		return 0o666
+	}
+	return unix
 }
