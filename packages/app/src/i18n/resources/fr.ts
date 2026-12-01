@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const fr: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.fr,
   progress: progressStrings.fr,
   detached: detachedStrings.fr,
