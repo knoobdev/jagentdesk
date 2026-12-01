@@ -1,12 +1,16 @@
 <h1 align="center">JAgentDesk</h1>
 
 <p align="center">
+  <a href="https://desk.jagents.workers.dev"><img alt="Website" src="https://img.shields.io/badge/Website-desk.jagents.workers.dev-69aef8?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
+  &nbsp;
   <a href="https://github.com/knoobdev/jagentdesk/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/knoobdev/jagentdesk?style=for-the-badge&label=Download&color=2ea44f"></a>
   &nbsp;
   <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=kcode54119%40gmail.com&item_name=Coffee+for+JAgentDesk&currency_code=USD&no_shipping=1"><img alt="Buy me a coffee via PayPal" src="https://img.shields.io/badge/%E2%98%95%20Buy%20me%20a%20coffee-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white"></a>
 </p>
 
 <p align="center"><b>Self-hosted remote control for your coding agents — your dev environment, in your pocket.</b></p>
+
+<p align="center"><a href="https://desk.jagents.workers.dev"><b>desk.jagents.workers.dev</b></a> · <a href="https://desk.jagents.workers.dev/docs">Docs</a> · <a href="https://desk.jagents.workers.dev/download">Download</a></p>
 
 <p align="center">
   <img src="docs/images/chat.png" alt="JAgentDesk desktop: an agent at work" width="100%">
