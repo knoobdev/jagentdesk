@@ -115,6 +115,13 @@ Gotchas that cost time:
   (30 fps, quality 70) go out when the stream opens, not at the first touch. The per-client cap
   takes a frame up to a quarter interval early: a 30 fps source with jitter otherwise lands near
   21 fps under a 30 fps cap.
+- **The signer must sign `PlugIns/WebDriverAgentRunner.xctest` and its `WebDriverAgentLib.framework`.**
+  The runner installs and launches with them unsigned, then AMFI refuses to map the test bundle
+  ("mapped file has no cdhash") and go-ios reports `Failed to load the test bundle (Error code: 103,
+XCTestErrorDomain)`. The daemon classifies that as `wda_rejected`: readiness `wda_expired`, error
+  `wda_failed`, and Enable touch signs again. zsign signs `.xctest`; the codesign fallback walks
+  it in `nestedCode()` (`server/sideload/signer.ts`). `signer.local.e2e.test.ts` checks both with
+  `JAD_WDA_IPA_PATH` pointing at a copy of the runner IPA (and `JAD_ZSIGN_PATH` for zsign).
 - **`ios forward` and `ios ui run` bind `0.0.0.0`.** WebDriverAgent is reached through the
   daemon's own usbmux forward on `127.0.0.1` (`usbmux.ts`); the go-ios tunnel agent binds
   `127.0.0.1` already.

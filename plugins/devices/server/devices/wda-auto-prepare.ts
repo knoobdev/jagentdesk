@@ -26,7 +26,8 @@ export function iosTouchPlan(input: {
     input.install !== null &&
     input.wdaInstalled !== false &&
     input.install.expiresAt_ms > input.now_ms &&
-    input.lastWdaFailure !== "expired";
+    input.lastWdaFailure !== "expired" &&
+    input.lastWdaFailure !== "wda_rejected";
   if (usable) return "use_wda";
   return input.caller === "agent" ? "prepare" : "ask_app";
 }
