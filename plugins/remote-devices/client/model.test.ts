@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALL_DISPLAYS,
+  actionOnDisplays,
   agentDownloads,
+  displayAtPoint,
+  displayOptions,
+  selectedDisplay,
+  userAlsoInUse,
   childStateHintKey,
   createLineEndingFixer,
   containRect,
@@ -371,5 +377,107 @@ describe("childStateHintKey", () => {
     expect(childStateHintKey("signing_needed")).toBe("remoteDevices.childStateHint.signing_needed");
     expect(childStateHintKey("passcode_needed")).toBeNull();
     expect(childStateHintKey(null)).toBeNull();
+  });
+});
+
+// ADR-0082: the toolbar's "Display 1 ▾" (≥ 2 monitors), the choice kept per device, and the
+// "All displays" picture routing each point to the monitor under it.
+describe("displays", () => {
+  const twoScreens = device({
+    features: { displays: true, allDisplays: true },
+    displays: [
+      { id: "0", name: "DP-1", x: 0, y: 0, width: 1920, height: 1080, primary: true },
+      { id: "1", name: "HDMI-1", x: 1920, y: 0, width: 1280, height: 1024 },
+    ],
+  });
+
+  it("has no picker for a one-screen device", () => {
+    expect(displayOptions(device({}))).toEqual([]);
+    expect(
+      displayOptions(
+        device({
+          features: { displays: true, allDisplays: true },
+          displays: [{ id: "0", x: 0, y: 0, width: 1920, height: 1080, primary: true }],
+        }),
+      ),
+    ).toEqual([]);
+    expect(selectedDisplay(device({}), "1")).toBeUndefined();
+  });
+
+  it("lists every monitor with its number, OS name and size, then All displays", () => {
+    expect(displayOptions(twoScreens)).toEqual([
+      { id: "0", n: 1, name: "DP-1", width: 1920, height: 1080, primary: true },
+      { id: "1", n: 2, name: "HDMI-1", width: 1280, height: 1024, primary: false },
+      { id: ALL_DISPLAYS, n: 0, width: 3200, height: 1080, primary: false },
+    ]);
+  });
+
+  it("offers All displays only when the device agent can stitch them", () => {
+    const older = device({ ...twoScreens, features: { displays: true } });
+    expect(displayOptions(older).map((option) => option.id)).toEqual(["0", "1"]);
+  });
+
+  it("keeps the remembered display while the device has it, else the primary", () => {
+    expect(selectedDisplay(twoScreens, undefined)?.id).toBe("0");
+    expect(selectedDisplay(twoScreens, "1")?.id).toBe("1");
+    expect(selectedDisplay(twoScreens, ALL_DISPLAYS)?.id).toBe(ALL_DISPLAYS);
+    expect(selectedDisplay(twoScreens, "gone")?.id).toBe("0");
+  });
+
+  it("routes a point of the All displays picture to the monitor under it", () => {
+    const displays = twoScreens.displays!;
+    expect(displayAtPoint(displays, { x: 100, y: 100 })).toEqual({ id: "0", x: 100, y: 100 });
+    expect(displayAtPoint(displays, { x: 2020, y: 100 })).toEqual({ id: "1", x: 100, y: 100 });
+    // Below the shorter second monitor: no screen there.
+    expect(displayAtPoint(displays, { x: 2020, y: 1050 })).toBeNull();
+  });
+
+  it("routes points when a monitor sits left of the primary (negative x)", () => {
+    const left = [
+      { id: "0", x: 0, y: 0, width: 1920, height: 1080 },
+      { id: "1", x: -1280, y: 56, width: 1280, height: 1024 },
+    ];
+    expect(displayAtPoint(left, { x: 10, y: 100 })).toEqual({ id: "1", x: 10, y: 44 });
+    expect(displayAtPoint(left, { x: 1290, y: 10 })).toEqual({ id: "0", x: 10, y: 10 });
+    expect(displayAtPoint(left, { x: 10, y: 10 })).toBeNull();
+  });
+
+  it("drops presses in a gap, keeps typing and keys", () => {
+    const displays = twoScreens.displays!;
+    const click = (x: number, y: number) =>
+      ({ kind: "click", x, y, button: "left", count: 1 }) as const;
+    expect(actionOnDisplays(displays, click(2020, 100))).toBe(true);
+    expect(actionOnDisplays(displays, click(2020, 1050))).toBe(false);
+    expect(actionOnDisplays(displays, { kind: "type", text: "chào" })).toBe(true);
+    expect(actionOnDisplays(displays, { kind: "key", keys: ["enter"] })).toBe(true);
+    expect(
+      actionOnDisplays(displays, {
+        kind: "drag",
+        from: { x: 1900, y: 10 },
+        to: { x: 2100, y: 10 },
+        button: "left",
+        durationMs: 200,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("status chips (ADR-0082 §1)", () => {
+  it('"In use by you" alone, or next to the agent', () => {
+    const you = device({ userControl: true, inUseBy: { kind: "user" }, state: "in_use" });
+    expect(deviceStatusKind(you)).toBe("controlled");
+    expect(userAlsoInUse(you)).toBe(false);
+    const both = device({
+      userControl: true,
+      state: "in_use",
+      inUseBy: { kind: "agent", agentId: "a", agentTitle: "Fix login" },
+    });
+    expect(deviceStatusKind(both)).toBe("in_use");
+    expect(userAlsoInUse(both)).toBe(true);
+    const agentOnly = device({
+      state: "in_use",
+      inUseBy: { kind: "agent", agentId: "a", agentTitle: "Fix login" },
+    });
+    expect(userAlsoInUse(agentOnly)).toBe(false);
   });
 });

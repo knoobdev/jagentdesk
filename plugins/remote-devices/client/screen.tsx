@@ -360,7 +360,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
   nameBlock: { flex: 1, minWidth: 0 },
   name: { fontSize: 14, fontWeight: theme.fontWeight.medium, color: theme.colors.foreground },
   sub: { fontSize: 12, color: theme.colors.foregroundMuted },
-  statusCell: { width: { xs: 150, md: 220 }, alignItems: "flex-start" },
+  statusCell: { width: { xs: 150, md: 220 }, alignItems: "flex-start", gap: theme.spacing[1] },
   modeCell: { width: 170, alignItems: "flex-start" },
   versionCell: {
     width: 80,

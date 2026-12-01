@@ -8,6 +8,7 @@ import type {
   JAgentDeskToolResult,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { toImagePoint } from "./coords.js";
+import { displaysForTools, type DisplayChoice } from "./displays.js";
 import type { RemoteDevicesService } from "./service.js";
 import type { DeviceActor } from "./sessions.js";
 import { agentDisplayTitle, DEVICE_MESSAGES, DeviceToolError } from "./types.js";
@@ -41,11 +42,22 @@ const device = z
   .min(1)
   .describe("Device id, `<host id>/<iPhone id>`, or the device name from device_list.");
 const point = {
-  x: z.number().describe("X in pixels of your last device_screenshot"),
-  y: z.number().describe("Y in pixels of your last device_screenshot"),
+  x: z.number().describe("X in pixels of your last device_screenshot of this display"),
+  y: z.number().describe("Y in pixels of your last device_screenshot of this display"),
+};
+/** ADR-0082 §3: any monitor of a multi-display computer, or all of them stitched. */
+const DISPLAY = {
+  display: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe(
+      'Multi-display computers: the display number from device_list ("1", "2"…), or "all" for every display in one picture (coordinates of that picture). Default: the primary display.',
+    ),
 };
 
-/** Only another agent blocks a device; the person's Take control shares it (ADR-0074 §1). */
+/** Only another agent blocks a device; the person's input shares it (ADR-0074 §1, ADR-0082). */
 function inUseLabel(inUseBy: { kind: "agent"; agentTitle: string } | { kind: "user" } | null) {
   return inUseBy?.kind === "agent" ? inUseBy.agentTitle : null;
 }
@@ -87,16 +99,33 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
   const screenContent = async (
     key: string,
     region?: { x: number; y: number; width: number; height: number },
+    display?: DisplayChoice,
   ): Promise<Content> => {
-    const shot = await service.screenshot(actor(), key, region ? { region } : {});
+    const shot = await service.screenshot(actor(), key, {
+      ...(region ? { region } : {}),
+      ...(display ? { display } : {}),
+    });
     const { mapping } = shot;
+    const on = display ? ` ${display.label}` : "";
+    const pass = display ? ` and pass display "${displayArg(key, display)}"` : "";
     return [
       { type: "image", data: Buffer.from(shot.jpeg).toString("base64"), mimeType: "image/jpeg" },
       text(
-        `Screenshot ${mapping.width}×${mapping.height} px of ${key} (covers device pixels ${mapping.sourceWidth}×${mapping.sourceHeight} at ${mapping.sourceX},${mapping.sourceY}). Use pixel coordinates of this image for clicks and taps.`,
+        `Screenshot ${mapping.width}×${mapping.height} px of ${key}${on} (covers device pixels ${mapping.sourceWidth}×${mapping.sourceHeight} at ${mapping.sourceX},${mapping.sourceY}). Use pixel coordinates of this image for clicks and taps${pass}.`,
       ),
     ];
   };
+
+  /** The argument that names `display` again: its number, or "all". */
+  const displayArg = (key: string, display: DisplayChoice): string => {
+    if (display.id === "all") return "all";
+    const index = (service.get(key)?.displays ?? []).findIndex((d) => d.id === display.id);
+    return index >= 0 ? String(index + 1) : display.id;
+  };
+
+  /** " on display 2 (HDMI-1, 1280×1024)" for a tool result, "" for the default display. */
+  const onDisplay = (display: DisplayChoice | undefined): string =>
+    display ? ` on ${display.label}` : "";
 
   const treeContent = async (key: string, filter?: string): Promise<Content> => {
     const { nodes, truncated } = await service.uiTree(actor(), key, filter);
@@ -138,8 +167,10 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
     key: string,
     mode: "screenshot" | "ui_tree" | undefined,
     done: string,
+    display?: DisplayChoice,
   ): Promise<JAgentDeskToolResult> => {
-    if (mode === "screenshot") return { content: [text(done), ...(await screenContent(key))] };
+    if (mode === "screenshot")
+      return { content: [text(done), ...(await screenContent(key, undefined, display))] };
     if (mode === "ui_tree") return { content: [text(done), ...(await treeContent(key))] };
     return { content: [text(done)] };
   };
@@ -194,17 +225,23 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
     ref: string,
     action: Parameters<RemoteDevicesService["input"]>[2],
     toolName: string,
-  ) => {
+    displayRef?: string,
+  ): Promise<{ key: string; display: DisplayChoice | undefined }> => {
     const key = resolve(ref);
-    await service.input(actor(), key, action, { space: "image", toolName });
-    return key;
+    const display = service.displayChoice(key, displayRef);
+    await service.input(actor(), key, action, {
+      space: "image",
+      toolName,
+      ...(display ? { display } : {}),
+    });
+    return { key, display };
   };
 
   return [
     tool(
       "device_list",
       "List remote devices",
-      "Computers and phones paired with this host through the device agent (spec 45). Shows id, name, platform, state (online, offline, in_use, waiting_for_owner) and capabilities. Control a device with device_screenshot, device_click, device_type… The first call on a device may wait up to 2 minutes for its owner to allow it.",
+      "Computers and phones paired with this host through the device agent (spec 45). Shows id, name, platform, state (online, offline, in_use, waiting_for_owner), capabilities and, for computers with several monitors, `displays` (number, name, size, position, primary). Control a device with device_screenshot, device_click, device_type… (pass `display` for another monitor). The first call on a device may wait up to 2 minutes for its owner to allow it.",
       {
         query: z.string().optional().describe("Part of the name"),
         platform: z.enum(["windows", "macos", "linux", "android", "ios"]).optional(),
@@ -224,6 +261,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
           pausedByUser: entry.agentPaused || undefined,
           capabilities: entry.capabilities,
           screen: entry.screen,
+          displays: displaysForTools(entry.displays),
           fileRoots: entry.fileRoots.map((root) => root.path),
           ownerApproval: entry.policy.mode === "ask" ? "asks each time" : "unattended",
         }));
@@ -233,7 +271,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
     tool(
       "device_screenshot",
       "Device screenshot",
-      "JPEG of the device screen, longest edge at most 1280 px. Coordinates for later clicks and taps are pixels of the newest screenshot. `region` (pixels of a full screenshot) zooms into part of the screen.",
+      'JPEG of the device screen, longest edge at most 1280 px. Coordinates for later clicks and taps are pixels of the newest screenshot of that display. `region` (pixels of a full screenshot) zooms into part of the screen. `display` picks another monitor or "all" of them.',
       {
         device,
         region: z
@@ -244,8 +282,13 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
             height: z.number().positive(),
           })
           .optional(),
+        ...DISPLAY,
       },
-      async (args) => ({ content: await screenContent(resolve(args.device), args.region) }),
+      async (args) => {
+        const key = resolve(args.device);
+        const display = service.displayChoice(key, args.display);
+        return { content: await screenContent(key, args.region, display) };
+      },
     ),
     tool(
       "device_click",
@@ -256,10 +299,11 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
         ...point,
         button: z.enum(["left", "right", "middle"]).optional(),
         count: z.number().int().min(1).max(3).optional(),
+        ...DISPLAY,
         ...THEN,
       },
       async (args) => {
-        const key = await input(
+        const { key, display } = await input(
           args.device,
           {
             kind: "click",
@@ -269,8 +313,14 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
             count: args.count ?? 1,
           },
           "device_click",
+          args.display,
         );
-        return after(key, args.then, `Clicked at ${args.x},${args.y}`);
+        return after(
+          key,
+          args.then,
+          `Clicked at ${args.x},${args.y}${onDisplay(display)}`,
+          display,
+        );
       },
     ),
     tool(
@@ -282,10 +332,11 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
         from: z.object(point),
         to: z.object(point),
         duration_ms: z.number().int().min(0).max(10_000).optional(),
+        ...DISPLAY,
         ...THEN,
       },
       async (args) => {
-        const key = await input(
+        const { key, display } = await input(
           args.device,
           {
             kind: "drag",
@@ -295,18 +346,29 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
             durationMs: args.duration_ms ?? 300,
           },
           "device_drag",
+          args.display,
         );
-        return after(key, args.then, "Dragged");
+        return after(key, args.then, `Dragged${onDisplay(display)}`, display);
       },
     ),
     tool(
       "device_type",
       "Type on device",
-      "Types text into the focused field of the device.",
-      { device, text: z.string().max(10_000), ...THEN },
+      "Types text into the focused field of the device (whichever display it is on; `display` only picks the screenshot of `then`).",
+      { device, text: z.string().max(10_000), ...DISPLAY, ...THEN },
       async (args) => {
-        const key = await input(args.device, { kind: "type", text: args.text }, "device_type");
-        return after(key, args.then, `Typed ${args.text.length} characters`);
+        const { key, display } = await input(
+          args.device,
+          { kind: "type", text: args.text },
+          "device_type",
+          args.display,
+        );
+        return after(
+          key,
+          args.then,
+          `Typed ${args.text.length} characters${onDisplay(display)}`,
+          display,
+        );
       },
     ),
     tool(
@@ -315,7 +377,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
       "Presses key chords in order, separated by spaces: `ctrl+s`, `cmd+shift+t`, `enter`, `tab tab enter`. Modifiers: ctrl, alt, shift, cmd (Command on macOS, Windows key elsewhere).",
       { device, keys: z.string().min(1).max(500), ...THEN },
       async (args) => {
-        const key = await input(
+        const { key } = await input(
           args.device,
           { kind: "key", keys: args.keys.trim().split(/\s+/) },
           "device_key",
@@ -327,14 +389,22 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
       "device_scroll",
       "Scroll on device",
       "Scrolls with the mouse wheel at a point: dy > 0 scrolls down, dx > 0 right (notches).",
-      { device, ...point, dx: z.number().optional(), dy: z.number().optional(), ...THEN },
+      {
+        device,
+        ...point,
+        dx: z.number().optional(),
+        dy: z.number().optional(),
+        ...DISPLAY,
+        ...THEN,
+      },
       async (args) => {
-        const key = await input(
+        const { key, display } = await input(
           args.device,
           { kind: "scroll", x: args.x, y: args.y, dx: args.dx ?? 0, dy: args.dy ?? 3 },
           "device_scroll",
+          args.display,
         );
-        return after(key, args.then, "Scrolled");
+        return after(key, args.then, `Scrolled${onDisplay(display)}`, display);
       },
     ),
     tool(
@@ -343,7 +413,11 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
       "Taps a point of your last screenshot (phones and tablets).",
       { device, ...point, ...THEN },
       async (args) => {
-        const key = await input(args.device, { kind: "tap", x: args.x, y: args.y }, "device_tap");
+        const { key } = await input(
+          args.device,
+          { kind: "tap", x: args.x, y: args.y },
+          "device_tap",
+        );
         return after(key, args.then, `Tapped at ${args.x},${args.y}`);
       },
     ),
@@ -359,7 +433,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
         ...THEN,
       },
       async (args) => {
-        const key = await input(
+        const { key } = await input(
           args.device,
           { kind: "swipe", from: args.from, to: args.to, durationMs: args.duration_ms ?? 300 },
           "device_swipe",
@@ -373,7 +447,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
       "Presses and holds a point of your last screenshot.",
       { device, ...point, duration_ms: z.number().int().min(100).max(10_000).optional(), ...THEN },
       async (args) => {
-        const key = await input(
+        const { key } = await input(
           args.device,
           { kind: "long_press", x: args.x, y: args.y, durationMs: args.duration_ms ?? 800 },
           "device_long_press",

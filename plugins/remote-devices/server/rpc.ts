@@ -240,7 +240,10 @@ export function createRemoteDevicesSession(params: {
         service.resumeAgents(message.key);
         return {};
       case "remote_devices.input.request":
-        await service.input(USER, message.key, message.action, { space: "device" });
+        await service.input(USER, message.key, message.action, {
+          space: "device",
+          ...(message.display ? { liveDisplay: message.display } : {}),
+        });
         return {};
       case "remote_devices.button.request":
         await service.button(USER, message.key, message.button);

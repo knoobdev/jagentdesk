@@ -383,6 +383,12 @@ export class SimScreen {
     return { jpeg, width, height, region };
   }
 
+  /** The whole screen at full size, 8-bit gray, row-major (stitched "all displays" pictures). */
+  grayPixels(): Uint8Array {
+    this.render();
+    return this.frame;
+  }
+
   /**
    * The whole screen as 8-bit gray pixels scaled so its longest edge ≤ maxEdge, both sides even
    * (H.264 4:2:0 needs even sizes). The video encoder's input.

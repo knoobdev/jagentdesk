@@ -68,6 +68,7 @@ import {
   type DeviceScope,
 } from "@jagentdesk/protocol/remote-devices/wire";
 import { SimVideoStream } from "./live-video.js";
+import { SIM_ALL_DISPLAYS, SimDesktop, type SimDisplaySpec } from "./desktop.js";
 import { SimScreen } from "./screen.js";
 import { simH264Available } from "./video.js";
 import { wakeableSleep } from "./wake.js";
@@ -88,6 +89,11 @@ export interface SimDeviceOptions {
   platform?: DevicePlatform;
   formFactor?: DeviceFormFactor;
   screen?: { width: number; height: number };
+  /**
+   * Several monitors (ADR-0082), the first one primary; replaces `screen`. Each shows its own
+   * Notes window, named "{{name}} {{n}}".
+   */
+  displays?: SimDisplaySpec[];
   policy?: Partial<DevicePolicy>;
   /** The owner's answer to "Ask me each time" dialogs. Default: allow. */
   consent?: (request: SimConsentRequest) => Promise<SimConsentAnswer> | SimConsentAnswer;
@@ -165,6 +171,8 @@ interface LiveState {
   lastSentMs: number;
   maxEdge: number;
   quality: number;
+  /** `DeviceDisplay.id` or "all"; undefined = the primary display. */
+  display?: string;
 }
 
 const CAPABILITIES_DESKTOP: DeviceCapability[] = [
@@ -240,7 +248,10 @@ export async function resolveSetupCode(
 }
 
 export class SimDeviceAgent {
+  /** The primary display's screen. */
   readonly screen: SimScreen;
+  /** Every display (one for a device without `displays`). */
+  readonly desktop: SimDesktop;
   readonly filesRoot: string;
   policy: DevicePolicy;
   identity: SimIdentity | null = null;
@@ -294,8 +305,21 @@ export class SimDeviceAgent {
       paused: false,
       ...options.policy,
     };
-    const size = options.screen ?? { width: 1920, height: 1080 };
-    this.screen = new SimScreen({ ...size, name: options.name, saveDir: this.filesRoot });
+    const specs = options.displays?.length
+      ? options.displays
+      : [{ ...(options.screen ?? { width: 1920, height: 1080 }), x: 0, y: 0 }];
+    const monitors = specs.map((spec, index) => ({
+      id: String(index),
+      spec,
+      screen: new SimScreen({
+        width: spec.width,
+        height: spec.height,
+        name: specs.length > 1 ? `${options.name} ${index + 1}` : options.name,
+        saveDir: this.filesRoot,
+      }),
+    }));
+    this.desktop = new SimDesktop(monitors);
+    this.screen = monitors[0]!.screen;
     if (options.animate) this.animation = setInterval(() => this.screen.tick(), 33);
     const identityFile = path.join(options.dataDir, "identity.json");
     if (existsSync(identityFile))
@@ -631,6 +655,7 @@ export class SimDeviceAgent {
       fileRoots: [{ id: "files", path: this.filesRoot, label: "Files" }],
       status: { network: "ethernet" },
       ...(this.options.formFactor === "phone" ? {} : { features: this.features() }),
+      ...(this.desktop.multi ? { displays: this.desktop.displays() } : {}),
     });
   }
 
@@ -869,7 +894,7 @@ export class SimDeviceAgent {
     const { requestId } = message;
     switch (message.type) {
       case "device.screenshot.request": {
-        const shot = this.screen.screenshot({
+        const shot = this.desktop.screenshot(message.display, {
           maxEdge: message.maxEdge,
           quality: message.quality,
           region: message.region,
@@ -895,15 +920,20 @@ export class SimDeviceAgent {
         this.audit("screenshot", true);
         return;
       }
-      case "device.input.request":
-        this.screen.apply(message.action);
-        this.audit(`input.${message.action.kind}`, true);
+      case "device.input.request": {
+        const monitor = this.desktop.apply(message.display, message.action);
+        this.audit(
+          `input.${message.action.kind}`,
+          true,
+          this.desktop.multi ? `display ${monitor.id}` : undefined,
+        );
         return this.respond(message.type, requestId);
+      }
       case "device.ui_tree.request": {
-        const tree = this.screen.uiTree(message.filter, message.maxNodes);
+        const tree = this.desktop.uiTree(message.display, message.filter, message.maxNodes);
         return this.respond(message.type, requestId, {
           ...tree,
-          screen: { width: this.screen.width, height: this.screen.height },
+          screen: this.desktop.size(message.display),
         });
       }
       case "device.open.request":
@@ -1285,6 +1315,7 @@ export class SimDeviceAgent {
 
   private features() {
     return {
+      ...(this.desktop.multi ? { displays: true, allDisplays: true } : {}),
       cursor: true,
       clipboardText: true,
       pointerButtons: true,
@@ -1338,9 +1369,13 @@ export class SimDeviceAgent {
       lastSentMs: 0,
       maxEdge,
       quality,
+      ...(request.display ? { display: request.display } : {}),
     };
+    this.desktop.monitor(request.display === SIM_ALL_DISPLAYS ? undefined : request.display);
     this.lives.set(streamId, live);
-    if (request.codec === "h264" && this.options.video && simH264Available()) {
+    // The simulated encoder films the primary display only; other displays stream JPEG.
+    const primary = !request.display || request.display === this.desktop.monitors[0]!.id;
+    if (request.codec === "h264" && primary && this.options.video && simH264Available()) {
       live.video = new SimVideoStream({
         streamId,
         fps: maxFps,
@@ -1372,9 +1407,13 @@ export class SimDeviceAgent {
       () => {
         const now = Date.now();
         if (live.unacked >= DEVICE_LIVE_MAX_UNACKED_FRAMES) return;
-        if (live.lastVersion === this.screen.version && now - live.lastSentMs < 2_000) return;
-        const shot = this.screen.screenshot({ maxEdge: live.maxEdge, quality: live.quality });
-        live.lastVersion = this.screen.version;
+        const version = this.desktop.version(live.display);
+        if (live.lastVersion === version && now - live.lastSentMs < 2_000) return;
+        const shot = this.desktop.screenshot(live.display, {
+          maxEdge: live.maxEdge,
+          quality: live.quality,
+        });
+        live.lastVersion = version;
         live.lastSentMs = now;
         live.unacked++;
         void this.sendBinary(

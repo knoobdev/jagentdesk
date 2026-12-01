@@ -45,8 +45,12 @@ title>` (`Agent` when the agent has no title). The lease ends after 2 idle minut
   the agent gets `The device owner declined` or `No answer from the device owner` and no command is sent.
 - Owner Stop fails every in-flight request of that device's sessions at once and the agent's next call with `The device
 owner stopped control`; the call after that asks for consent again.
-- The person in the app has a separate session (live view, Take control). Take control only turns their input on; the
-  agent keeps its lease and both drive the device (`ADR-0074` §1). Every input step of the person and of the agents
+- The person in the app has a separate session (live view). Their input is on whenever the device is online and the
+  owner allowed the session; the agent keeps its lease and both drive the device (`ADR-0074` §1, `ADR-0082` §1). There
+  is no Take control button since v0.12.8; the host still answers `remote_devices.control.take` / `.give_back` from
+  older apps. The status chip says "In use by you" from the person's first input until 5 s after the last
+  (`userControl` in the device view; `noteUserInput` in `service.ts` announces both edges), next to "In use by
+  {{agent}}" when an agent holds the lease. Every input step of the person and of the agents
   goes through one queue per target in arrival order (`enqueueInput` in `service.ts`), so a click never lands inside
   someone else's typing. Consent and the sensitive-label card happen before a step joins the queue, so a pending card
   never blocks the person. A step holds the next one until it is answered or for 1 s after it left (`INPUT_STALL_MS`),
@@ -73,7 +77,16 @@ owner stopped control`; the call after that asks for consent again.
 `device_file_list`, `device_release`. Action tools take `then: "screenshot" | "ui_tree"`.
 
 Coordinates are pixels of the agent's last screenshot (longest edge ≤ 1280). The engine keeps each agent's last
-screenshot mapping per device and converts to device pixels; `device_ui_tree` reports boxes in the same image space.
+screenshot mapping per device and display and converts to device pixels; `device_ui_tree` reports boxes in the same
+image space of the primary display.
+
+Multi-monitor computers (`ADR-0082` §3): `device_list` gives `displays` numbered from 1 in the order of the device's
+hello, the same numbers as the app's "Display {{n}}". `device_screenshot`, `device_click`, `device_drag`,
+`device_scroll` and `device_type` take `display` (that number, the device's display id, or `"all"`); without it the
+device uses its primary display. `"all"` is every monitor in one picture at its `x`/`y` from the union's top-left, and
+its coordinates are that picture's. Results name the display ("on display 2 (HDMI-1, 1280×1024)"). Resolving lives in
+`server/displays.ts`; `"all"` needs the device's `features.allDisplays`, else the agent is told to update the device
+agent. The sensitive-label check reads the UI tree of the display the click goes to.
 
 `remote_targets` / `remote_run` / `remote_job_*` (spec 33) list paired desktop devices that allow shell and files as
 `device:<id>` targets. A device run packs the snapshot (same secret and source rules) into one tar, pushes it through
@@ -108,9 +121,9 @@ with `error: string | null`. Gate the surface on `server_info.features.remoteDev
 | `remote_devices.live.stop`                          | `key`                                                                                                                  | —                                                 | manage     |
 | `remote_devices.live.keyframe` / `.feedback`        | `key`, `reason?` / the viewer's `fps`, `kbps`, `latencyMs`, `decodeMs`, `rttMs`, `dropped`                             | —                                                 | manage     |
 | `remote_devices.clipboard.set` / `.get`             | `key`, `text?` / `key`                                                                                                 | — / `text?`                                       | manage     |
-| `remote_devices.control.take` / `.give_back`        | `key` (the person's input on/off; agents keep working)                                                                 | —                                                 | manage     |
+| `remote_devices.control.take` / `.give_back`        | `key` (apps up to v0.12.7; input is always on now)                                                                     | —                                                 | manage     |
 | `remote_devices.agent.pause` / `.resume`            | `key` (gate on `features.remoteDevicesCoControl`)                                                                      | —                                                 | manage     |
-| `remote_devices.input`                              | `key`, `action` (device pixels)                                                                                        | —                                                 | manage     |
+| `remote_devices.input`                              | `key`, `action` (device pixels), `display?` (watched display id or `"all"`)                                            | —                                                 | manage     |
 | `remote_devices.button`                             | `key`, `button`                                                                                                        | —                                                 | manage     |
 | `remote_devices.files.list` / `.mkdir`              | `key`, `path`                                                                                                          | `entries[]`, `truncated`                          | manage     |
 | `remote_devices.files.upload`                       | `key`, `localPath` (daemon path, e.g. `file.upload.response.file.path`), `remotePath`, `overwrite?`                    | `transfer`                                        | manage     |
@@ -229,8 +242,14 @@ The H.264 viewer, its keyframe gate and stats, the corner badge and the typing f
   from …"); the local clipboard goes to the device when the view takes the keyboard, and a paste in the view puts its
   text on the device clipboard and presses the device's paste keys (Cmd+V on macOS, Ctrl+V elsewhere). Without sync a
   paste is typed.
-- **Multi-monitor:** devices with `features.displays` list `displays[]`; the View menu picks one, the stream asks for
-  it and the person's input goes to it.
+- **Multi-monitor** (`ADR-0082` §2): a device with `features.displays` and two or more `displays[]` gets "Display 1 ▾"
+  in the toolbar after View (phone: the same bar above the view): each monitor with the OS name and size, then "All
+  displays" when the device has `features.allDisplays`. The choice is kept per host and device
+  (`client/display-store.ts`) and falls back to the primary when that monitor is gone. The stream asks for the
+  display, and every `remote_devices.input` carries it, so the person's input reaches the display they watch even
+  when another session's viewer moved the shared stream. In "All displays" a press in the gap between monitors that do
+  not touch is dropped in the app (`actionOnDisplays` in `client/model.ts`); typing goes to whichever window has focus
+  on the device. The grid tile shows the primary display and says "2 displays".
 - **Uploads** go through `client.uploadFile` (the daemon stages the file) and then `files.upload` with the staged path.
   `uploadFile` sends the binary frames right behind its JSON request without waiting; on a local socket they can reach
   the daemon's upload store first, so the store holds them (≤ 10 s) until the request registers

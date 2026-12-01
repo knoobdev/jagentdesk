@@ -71,6 +71,12 @@ func save(name string, data []byte) {
 
 func start(t *testing.T) (*box, *simdaemon.Daemon, string) {
 	t.Helper()
+	return startWith(t)
+}
+
+// startWith runs the container with extra environment for session.sh (XVFB_SCREEN, XVFB_MONITORS).
+func startWith(t *testing.T, extraEnv ...string) (*box, *simdaemon.Daemon, string) {
+	t.Helper()
 	binDir := t.TempDir()
 	build := exec.Command("go", "build", "-tags", "notray", "-o", filepath.Join(binDir, "jagentdesk-device-agent"), "./cmd/jagentdesk-device-agent")
 	build.Dir = "../.."
@@ -95,8 +101,13 @@ func start(t *testing.T) (*box, *simdaemon.Daemon, string) {
 	script := "mkdir -p " + home + " && " +
 		agent + " --home " + home + " settings --name 'Xvfb desktop' --mode ask --shell on --files on --folder /home/owner --auto-update off >/dev/null && " +
 		"exec " + agent + " --home " + home + " run --headless --backend x11 >/tmp/agent.out 2>&1"
-	run := exec.Command("docker", "run", "-d", "--rm", "--name", name, "--add-host", "host.docker.internal:host-gateway",
-		"-v", binDir+":/opt/agent:ro", image, "/usr/local/bin/session.sh", "sh", "-c", script)
+	args := []string{"run", "-d", "--rm", "--name", name, "--add-host", "host.docker.internal:host-gateway",
+		"-v", binDir + ":/opt/agent:ro"}
+	for _, e := range extraEnv {
+		args = append(args, "-e", e)
+	}
+	args = append(args, image, "/usr/local/bin/session.sh", "sh", "-c", script)
+	run := exec.Command("docker", args...)
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}

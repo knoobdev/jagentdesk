@@ -4,7 +4,7 @@
 FROM debian:bookworm-slim
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       xvfb openbox mousepad xterm dbus dbus-x11 at-spi2-core libatk-adaptor libgail-common \
-      x11-utils xdotool zenity fonts-dejavu-core ca-certificates procps locales \
+      x11-utils x11-xserver-utils xdotool zenity fonts-dejavu-core ca-certificates procps locales \
   && sed -i 's/# en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
   && rm -rf /var/lib/apt/lists/*
 ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 DISPLAY=:99 NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge
