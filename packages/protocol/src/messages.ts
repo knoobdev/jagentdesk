@@ -5713,6 +5713,12 @@ export const ServerInfoStatusPayloadSchema = z
         // clipboard.* RPCs. Older daemons stream JPEG only and refuse the new RPCs.
         // COMPAT(remoteDevicesVideo): added in v0.12.7, remove gate after 2027-06-01.
         remoteDevicesVideo: z.boolean().optional(),
+        // Sims smooth screen and direct typing (ADR-0080): simulator/screen/subscribe takes
+        // `codecs` and maxFps ≤ 30, H.264 video frames (opcode 0x21),
+        // simulator.screen.request_keyframe and simulator.input.press_key. The app types named keys
+        // into the live view only with it; older daemons send JPEG at ≤ 15 fps.
+        // COMPAT(simsSmoothScreen): added in v0.12.8, remove gate after 2027-06-01.
+        simsSmoothScreen: z.boolean().optional(),
         // Sideload (spec 26 / ADR-0032): the Sims "Sideload" tab and sideload.* / android.* RPCs.
         sideload: z.boolean().optional(),
         // Sideload "Browse host…" (26.9 / ADR-0032 §9): sideload.host.browse. The app shows the

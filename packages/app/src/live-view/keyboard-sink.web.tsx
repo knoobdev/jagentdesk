@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { TextInput } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { liveKeyDown } from "./model";
+import { liveKeyDown } from "./live-keys";
 import type { KeyboardSinkHandle, KeyboardSinkProps } from "./keyboard-sink";
 
 export type { KeyboardSinkHandle, KeyboardSinkProps } from "./keyboard-sink";

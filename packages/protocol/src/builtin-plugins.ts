@@ -76,7 +76,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
     "remoteDevicesLive15",
     "remoteDevicesVideo",
   ],
-  devices: ["devices", "sideload", "sideloadHostBrowse"],
+  devices: ["devices", "sideload", "sideloadHostBrowse", "simsSmoothScreen"],
   workbench: ["workbench"],
   "forge-hub": [
     "forgeHub",

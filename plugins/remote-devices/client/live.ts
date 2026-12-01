@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { RemoteDevicesApi } from "./api";
 import { errorMessage } from "./api";
-import { base64ToBytes } from "./h264";
 import type { RemoteDeviceLiveFrame } from "./types";
-import type { LiveCodec, VideoPacket } from "./video";
+import type { LiveCodec, VideoPacket } from "../../../packages/app/src/plugins/builtin/host-api";
+
+// Type-only imports from the host API: this module stays free of the app at runtime, so its unit
+// tests do not load every built-in through the host API.
+function decodeBase64(base64: string): Uint8Array {
+  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+}
 
 // Live view (spec 45.2, ADR-0074 §2, ADR-0076): only while something shows it. The daemon keeps one
 // stream per (session, device), so the device page and the grid share it here: the stream runs at
@@ -139,7 +144,7 @@ function onVideoPush(stream: Stream, push: VideoPush): void {
     seq: push.seq,
     tsUs: push.tsUs,
     keyframe: push.keyframe,
-    data: base64ToBytes(push.dataBase64),
+    data: decodeBase64(push.dataBase64),
     width: push.width,
     height: push.height,
     ...(push.codecString ? { codecString: push.codecString } : {}),

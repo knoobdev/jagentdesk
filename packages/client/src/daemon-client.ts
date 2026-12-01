@@ -397,8 +397,11 @@ import {
   encodeFileTransferFrame,
   decodeTerminalStreamFrame,
   decodeScreenFrame,
+  decodeScreenVideoFrame,
   type ScreenFrame,
+  type ScreenVideoFrame,
   ScreenFrameOpcode,
+  ScreenVideoOpcode,
   FileTransferOpcode,
   TerminalStreamOpcode,
   type FileTransferFrame,
@@ -2676,6 +2679,7 @@ export class DaemonClient {
 
   // Spec 27.5: live device screens arrive as binary frames keyed by subscriptionId.
   private readonly screenFrameHandlers = new Map<string, (frame: ScreenFrame) => void>();
+  private readonly screenVideoHandlers = new Map<string, (frame: ScreenVideoFrame) => void>();
 
   private pendingBinaryFileReads = new Map<string, PendingBinaryFileRead>();
 
@@ -12199,10 +12203,24 @@ export class DaemonClient {
     };
   }
 
+  // ADR-0080: H.264 access units of a subscription that listed "h264" in `codecs`.
+  onSimulatorScreenVideo(
+    subscriptionId: string,
+    handler: (frame: ScreenVideoFrame) => void,
+  ): () => void {
+    this.screenVideoHandlers.set(subscriptionId, handler);
+    return () => {
+      if (this.screenVideoHandlers.get(subscriptionId) === handler) {
+        this.screenVideoHandlers.delete(subscriptionId);
+      }
+    };
+  }
+
   async simulatorScreenSubscribe(options: {
     subscriptionId: string;
     udid: string;
     maxFps?: number;
+    codecs?: string[];
     requestId?: string;
   }): Promise<SimScreenSubscribePayload> {
     return this.sendCorrelatedSessionRequest({
@@ -12212,14 +12230,47 @@ export class DaemonClient {
         subscriptionId: options.subscriptionId,
         udid: options.udid,
         ...(options.maxFps ? { maxFps: options.maxFps } : {}),
+        ...(options.codecs ? { codecs: options.codecs } : {}),
       },
       responseType: "simulator/screen/subscribe/response",
       timeout: 60_000,
     });
   }
 
+  // ADR-0080: the H.264 viewer needs an IDR (gated on server_info.features.simsSmoothScreen,
+  // which every daemon that sends video frames has).
+  async simulatorScreenRequestKeyframe(options: {
+    subscriptionId: string;
+    reason?: string;
+    requestId?: string;
+  }): Promise<{ requestId: string; error: string | null; subscriptionId: string }> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options.requestId,
+      message: {
+        type: "simulator.screen.request_keyframe.request",
+        subscriptionId: options.subscriptionId,
+        ...(options.reason ? { reason: options.reason } : {}),
+      },
+      responseType: "simulator.screen.request_keyframe.response",
+    });
+  }
+
+  // ADR-0080: a named key typed into the live view (gated on features.simsSmoothScreen).
+  async simulatorPressKey(options: {
+    udid: string;
+    key: string;
+    requestId?: string;
+  }): Promise<{ requestId: string; error: string | null; udid: string }> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options.requestId,
+      message: { type: "simulator.input.press_key.request", udid: options.udid, key: options.key },
+      responseType: "simulator.input.press_key.response",
+    });
+  }
+
   simulatorScreenUnsubscribe(options: { subscriptionId: string }): void {
     this.screenFrameHandlers.delete(options.subscriptionId);
+    this.screenVideoHandlers.delete(options.subscriptionId);
     this.sendSessionMessage({
       type: "simulator/screen/unsubscribe",
       requestId: this.createRequestId(),
@@ -13741,14 +13792,26 @@ export class DaemonClient {
     }
   }
 
-  private tryHandleBinaryFrame(rawBytes: Uint8Array): boolean {
-    if (rawBytes[0] === ScreenFrameOpcode) {
+  // Live device screens (spec 27.5): JPEG frames (0x20) and H.264 video (0x21, ADR-0080).
+  private tryHandleScreenFrame(rawBytes: Uint8Array): boolean {
+    if (rawBytes[0] === ScreenVideoOpcode) {
+      const videoFrame = decodeScreenVideoFrame(rawBytes);
+      if (!videoFrame) return false;
+      this.consecutiveLivenessFailures = 0;
+      this.screenVideoHandlers.get(videoFrame.subscriptionId)?.(videoFrame);
+    } else {
       const screenFrame = decodeScreenFrame(rawBytes);
       if (!screenFrame) return false;
       this.consecutiveLivenessFailures = 0;
       this.screenFrameHandlers.get(screenFrame.subscriptionId)?.(screenFrame);
-      this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
-      return true;
+    }
+    this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
+    return true;
+  }
+
+  private tryHandleBinaryFrame(rawBytes: Uint8Array): boolean {
+    if (rawBytes[0] === ScreenFrameOpcode || rawBytes[0] === ScreenVideoOpcode) {
+      return this.tryHandleScreenFrame(rawBytes);
     }
     if (isPluginFrameOpcode(rawBytes[0])) {
       this.handlePluginFrame(rawBytes);

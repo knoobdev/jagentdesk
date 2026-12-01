@@ -4504,8 +4504,8 @@ export class Session {
       await this.workspaceFilesSession.handleFileTransferFrame(binaryFrame.frame);
       return;
     }
-    // Screen frames only flow daemon → client.
-    if (binaryFrame.kind === "screen") return;
+    // Screen frames and screen video only flow daemon → client.
+    if (binaryFrame.kind === "screen" || binaryFrame.kind === "screen_video") return;
     this.terminalStreamControllerForSource(source).handleBinaryFrame(binaryFrame.frame);
   }
 

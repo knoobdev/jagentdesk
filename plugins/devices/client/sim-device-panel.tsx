@@ -1,11 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   type GestureResponderEvent,
   type GestureResponderHandlers,
+  Image,
   type LayoutChangeEvent,
   Pressable,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import {
@@ -16,7 +16,6 @@ import {
   Pointer,
   Power,
   RotateCw,
-  Send,
   ShieldCheck,
   ShieldOff,
   Volume1,
@@ -25,28 +24,30 @@ import {
 } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
+import type { DeviceInputAction } from "@jagentdesk/protocol/remote-devices/wire";
 import type { SimButton, SimDevice } from "@jagentdesk/protocol/simulator/rpc-schemas";
 import {
   Button,
+  LiveRateBadge,
+  LiveTyping,
   SegmentedControl,
   Skeleton,
+  VideoSurface,
   confirmDialog,
+  isNative,
+  isWeb,
+  useIsCompactFormFactor,
+  useSessionStore,
+  type KeyboardSinkHandle,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import type {
   SegmentedControlOption,
   Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { LogsTab, useDeviceLogs } from "./sim-drive-panel";
-import {
-  DRIVE_LIVE_FPS,
-  DRIVE_MAX_DIM,
-  DRIVE_POLL_MS,
-  PhoneScreen,
-  isDeviceLive,
-  needsControlSwitch,
-  needsTouchSetup,
-  useDeviceScreen,
-} from "./sim-phone";
+import { useDriveScreen, type DriveScreen } from "./sim-live-screen";
+import { PhoneScreen, isDeviceLive, needsControlSwitch, needsTouchSetup } from "./sim-phone";
+import { TypingQueue, simTyped, type SimTyped } from "./sim-typing";
 import { READINESS_COPY, connectionLabel, deviceErrorCopy } from "./sim-device-errors";
 import { opensTouchSetup } from "./sim-touch-setup";
 import { TouchSetupDialog, type TouchAction } from "./sim-touch-setup-dialog";
@@ -54,6 +55,8 @@ import { TouchSetupDialog, type TouchAction } from "./sim-touch-setup-dialog";
 // Detail rail / sheet for a physical device or adb emulator (spec 27): the control switch, the
 // readiness steps, and a live screen driven by tap, long press and swipe. An iPhone shows its
 // screen before touch is set up; the first touch opens the in-place Enable touch dialog (27.4).
+// ADR-0080: the screen is the Remote devices viewer (H.264 or JPEG, up to 30 fps, corner badge)
+// and typing goes straight in — click or tap the screen, then type; no separate text field.
 
 const muted = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const ThemedX = withUnistyles(X);
@@ -90,7 +93,7 @@ const IOS_BUTTONS: ButtonSpec[] = [
   { button: "volume-up", label: "Vol +", icon: Volume2 },
 ];
 
-type Pending = "enable" | "disable" | "type" | SimButton | null;
+type Pending = "enable" | "disable" | SimButton | null;
 
 // Sends a touch; one the daemon answers wda_required with goes through Enable touch first.
 type DriveTouch = (action: TouchAction) => Promise<string | null>;
@@ -106,6 +109,9 @@ function useScreenGestures(
   udid: string,
   drive: DriveTouch,
   onError: (message: string) => void,
+  // A press ended on the screen: the typing field takes the focus inside the gesture, so a phone
+  // browser opens its keyboard (ADR-0080).
+  onPressed: () => void,
 ): { gestures: GestureResponderHandlers; onLayout: (e: LayoutChangeEvent) => void } {
   const layout = useRef({ w: 0, h: 0 });
   const start = useRef<{ x: number; y: number; t: number } | null>(null);
@@ -122,6 +128,7 @@ function useScreenGestures(
       onResponderRelease: (e: GestureResponderEvent) => {
         const from = start.current;
         start.current = null;
+        onPressed();
         const { w, h } = layout.current;
         if (!client || !from || !w || !h) return;
         const to = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
@@ -157,7 +164,7 @@ function useScreenGestures(
         start.current = null;
       },
     }),
-    [client, udid, drive, onError],
+    [client, udid, drive, onError, onPressed],
   );
   return { gestures, onLayout };
 }
@@ -270,50 +277,98 @@ function HardwareButton({
   );
 }
 
-function TypeBar({ onSend, pending }: { onSend: (text: string) => void; pending: Pending }) {
-  const [text, setText] = useState("");
-  const send = useCallback(() => {
-    if (!text) return;
-    onSend(text);
-    setText("");
-  }, [onSend, text]);
+// The frame rate is in the screen's corner badge; this line says what the screen takes.
+function screenStatusText(mode: DriveScreen["mode"], touchNeeded: boolean): string {
+  let status = "Waiting for the first frame";
+  if (mode === "live") status = "Live";
+  if (mode === "poll") status = "Screenshots (live stream unavailable)";
+  const hint = touchNeeded
+    ? "Tap the screen to turn on touch."
+    : "Tap, hold or drag on the screen. Click it to type.";
+  return `${status}. ${hint}`;
+}
+
+// The picture inside the device frame: the shared H.264 surface (mounted before the first
+// keyframe) and, on the JPEG path, the latest frame.
+function LiveScreenContent({ screen }: { screen: DriveScreen }) {
   return (
-    <View style={styles.typeRow}>
-      <TextInput
-        value={text}
-        onChangeText={setText}
-        onSubmitEditing={send}
-        placeholder="Type into the focused field"
-        autoCapitalize="none"
-        autoCorrect={false}
-        style={styles.typeInput}
-        testID="device-type-input"
-      />
-      <Button
-        size="sm"
-        leftIcon={Send}
-        onPress={send}
-        loading={pending === "type"}
-        disabled={!text}
-        testID="device-type-send"
-      >
-        Send
-      </Button>
-    </View>
+    <>
+      {screen.video ? (
+        <View style={screen.codec === "h264" ? styles.layer : styles.hiddenLayer}>
+          <VideoSurface
+            ref={screen.surface}
+            fit="contain"
+            onKeyframeNeeded={screen.onKeyframeNeeded}
+            onRendered={screen.onRendered}
+            onUnsupported={screen.onUnsupported}
+            testID="device-live-video"
+          />
+        </View>
+      ) : null}
+      {screen.codec !== "h264" && screen.jpeg ? (
+        <Image
+          source={screen.jpeg}
+          style={styles.layer}
+          resizeMode="cover"
+          fadeDuration={0}
+          testID="device-live-jpeg"
+        />
+      ) : null}
+    </>
   );
 }
 
-function screenStatusText(
-  screen: { mode: "live" | "poll" | "off"; fps: number | null },
-  touchNeeded: boolean,
-): string {
-  let status = "Waiting for the first frame";
-  if (screen.mode === "live") status = `Live · ${screen.fps ?? 0} fps`;
-  if (screen.mode === "poll") status = "Screenshots (live stream unavailable)";
-  const hint = touchNeeded
-    ? "Tap the screen to turn on touch."
-    : "Tap, hold or drag on the screen.";
-  return `${status}. ${hint}`;
+// Typing straight into the device (ADR-0080): text through simulator/input-text, named keys
+// through simulator.input.press_key (daemons with features.simsSmoothScreen), in typed order; a
+// touch that needs WebDriverAgent first opens Enable touch like a tap does.
+function useLiveTyping(
+  client: DaemonClient | null,
+  serverId: string,
+  udid: string,
+  drive: DriveTouch,
+  onError: (message: string) => void,
+) {
+  const pressesKeys = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.simsSmoothScreen === true,
+  );
+  const queue = useMemo(
+    () =>
+      new TypingQueue(async (typed: SimTyped) => {
+        if (!client) return null;
+        return drive(() =>
+          typed.kind === "text"
+            ? client.simulatorInputText({ udid, text: typed.text })
+            : client.simulatorPressKey({ udid, key: typed.key }),
+        );
+      }, onError),
+    [client, drive, onError, udid],
+  );
+  return useCallback(
+    (action: DeviceInputAction) => {
+      const typed = simTyped(action, pressesKeys);
+      if (typed) void queue.push(typed);
+    },
+    [pressesKeys, queue],
+  );
+}
+
+// Web: a press on the screen must not take the focus from the typing field (the field would
+// blur and refocus on every tap).
+function useHoldTypingFocus(
+  stage: RefObject<View | null>,
+  typing: RefObject<KeyboardSinkHandle | null>,
+  active: boolean,
+) {
+  useEffect(() => {
+    if (!isWeb || !active) return undefined;
+    const element = stage.current as unknown as HTMLElement | null;
+    if (!element) return undefined;
+    const keep = (event: MouseEvent) => {
+      if (typing.current?.isFocused()) event.preventDefault();
+    };
+    element.addEventListener("mousedown", keep);
+    return () => element.removeEventListener("mousedown", keep);
+  }, [active, stage, typing]);
 }
 
 // Spec 27.4: a touch on an iPhone without WebDriverAgent opens the in-place Enable touch dialog
@@ -360,6 +415,97 @@ function useTouchSetup(
   return { setup, needed, drive, open, close, finished };
 }
 
+// The Screen tab: the device frame with the live picture, its corner badge, the Preview label of
+// a screenshot-backed iPhone, and typing straight into the device (ADR-0080).
+function ScreenStage({
+  client,
+  serverId,
+  device,
+  typable,
+  touchNeeded,
+  drive,
+  onError,
+}: {
+  client: DaemonClient | null;
+  serverId: string;
+  device: SimDevice;
+  // Typing needs touch: an iPhone without WebDriverAgent asks for Enable touch on the first tap.
+  typable: boolean;
+  touchNeeded: boolean;
+  drive: DriveTouch;
+  onError: (message: string) => void;
+}) {
+  const [stage, setStage] = useState({ w: 0, h: 0 });
+  const screen = useDriveScreen(client, device);
+  const compact = useIsCompactFormFactor();
+  const typing = useRef<KeyboardSinkHandle>(null);
+  const stageRef = useRef<View>(null);
+  const canType = typable && client !== null;
+  const focusTyping = useCallback(() => {
+    if (canType) typing.current?.focus();
+  }, [canType]);
+  const { gestures, onLayout } = useScreenGestures(
+    client,
+    device.udid,
+    drive,
+    onError,
+    focusTyping,
+  );
+  const onTyped = useLiveTyping(client, serverId, device.udid, drive, onError);
+  useHoldTypingFocus(stageRef, typing, canType);
+  const onStageLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    setStage((prev) => (prev.w === width && prev.h === height ? prev : { w: width, h: height }));
+  }, []);
+  const liveContent = useMemo(() => <LiveScreenContent screen={screen} />, [screen]);
+  return (
+    <>
+      <View ref={stageRef} style={styles.stage} onLayout={onStageLayout}>
+        {stage.w > 0 ? (
+          <PhoneScreen
+            name={device.name}
+            typeName={device.model || device.deviceType || device.name}
+            booted
+            source={screen.jpeg}
+            shotAspect={screen.aspect}
+            maxW={stage.w}
+            maxH={stage.h}
+            onLayout={onLayout}
+            gestures={gestures}
+            waitingLabel="Starting the screen…"
+            liveContent={liveContent}
+            liveReady={screen.ready}
+          />
+        ) : (
+          <Skeleton width="60%" height="90%" radius={24} />
+        )}
+        {screen.mode === "live" ? (
+          <LiveRateBadge badge={screen.badge} testID="device-live-rate" />
+        ) : null}
+        {screen.preview ? (
+          <View style={styles.noticeRow}>
+            <Text style={styles.notice} testID="device-screen-preview">
+              Preview — touch to enable smooth view
+            </Text>
+          </View>
+        ) : null}
+        {canType ? (
+          <LiveTyping
+            ref={typing}
+            device={device.name}
+            onAction={onTyped}
+            toggle={isNative || compact}
+            testIDPrefix="device"
+          />
+        ) : null}
+      </View>
+      <Text style={styles.hint} testID="device-screen-status">
+        {screenStatusText(screen.mode, touchNeeded)}
+      </Text>
+    </>
+  );
+}
+
 export function SimDevicePanel({
   serverId,
   device,
@@ -376,18 +522,11 @@ export function SimDevicePanel({
   const [tab, setTab] = useState<Tab>("screen");
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState<string | null>(null);
-  const [stage, setStage] = useState({ w: 0, h: 0 });
   const live = isDeviceLive(device);
-  const screen = useDeviceScreen(client, device, {
-    maxFps: DRIVE_LIVE_FPS,
-    pollMs: DRIVE_POLL_MS,
-    maxDim: DRIVE_MAX_DIM,
-  });
   const logs = useDeviceLogs(client, device.udid, live);
   const reportError = useCallback((message: string) => setError(message), []);
   const touch = useTouchSetup(device, setError, onChanged);
   const { drive } = touch;
-  const { gestures, onLayout } = useScreenGestures(client, device.udid, drive, reportError);
   const switchable = needsControlSwitch(device);
   const enabled = !switchable || device.controlEnabled === true;
 
@@ -444,17 +583,6 @@ export function SimDevicePanel({
     },
     [client, device.udid, runTouch],
   );
-  const type = useCallback(
-    (text: string) => {
-      if (!client) return;
-      void runTouch("type", () => client.simulatorInputText({ udid: device.udid, text }));
-    },
-    [client, device.udid, runTouch],
-  );
-  const onStageLayout = useCallback((e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
-    setStage((prev) => (prev.w === width && prev.h === height ? prev : { w: width, h: height }));
-  }, []);
 
   const subtitle = [device.model || device.deviceType, device.runtime, connectionLabel(device)]
     .filter(Boolean)
@@ -505,28 +633,15 @@ export function SimDevicePanel({
           {tab === "screen" ? (
             <>
               <HardwareButtons device={device} pending={pending} onPress={press} />
-              <View style={styles.stage} onLayout={onStageLayout}>
-                {stage.w > 0 ? (
-                  <PhoneScreen
-                    name={device.name}
-                    typeName={device.model || device.deviceType || device.name}
-                    booted
-                    source={screen.shot?.source ?? null}
-                    shotAspect={screen.shot?.aspect ?? null}
-                    maxW={stage.w}
-                    maxH={stage.h}
-                    onLayout={onLayout}
-                    gestures={gestures}
-                    waitingLabel="Starting the screen…"
-                  />
-                ) : (
-                  <Skeleton width="60%" height="90%" radius={24} />
-                )}
-              </View>
-              <Text style={styles.hint} testID="device-screen-status">
-                {screenStatusText(screen, touch.needed)}
-              </Text>
-              <TypeBar onSend={type} pending={pending} />
+              <ScreenStage
+                client={client}
+                serverId={serverId}
+                device={device}
+                typable={enabled && !touch.needed}
+                touchNeeded={touch.needed}
+                drive={drive}
+                onError={reportError}
+              />
             </>
           ) : (
             <LogsTab logs={logs} active={live} idleText="Enable control to stream logs." />
@@ -570,18 +685,27 @@ const styles = StyleSheet.create((theme) => ({
   cardText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: theme.spacing[2] },
   stage: { flex: 1, minHeight: 260, alignItems: "center", justifyContent: "center" },
+  layer: { ...StyleSheet.absoluteFillObject },
+  hiddenLayer: { ...StyleSheet.absoluteFillObject, opacity: 0 },
+  // The Preview label sits where the typing notice does (they never show together: typing needs
+  // touch), in the same muted style.
+  noticeRow: {
+    position: "absolute",
+    left: 48,
+    right: 48,
+    bottom: theme.spacing[2],
+    alignItems: "center",
+    pointerEvents: "none",
+  },
+  notice: {
+    textAlign: "center",
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: 2,
+    borderRadius: 6,
+    fontSize: 11,
+    color: theme.colors.foregroundMuted,
+    backgroundColor: theme.colors.surface1,
+  },
   hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.xs },
   error: { color: theme.colors.destructive, fontSize: theme.fontSize.sm },
-  typeRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
-  typeInput: {
-    flex: 1,
-    minWidth: 0,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.md,
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[2],
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.foreground,
-  },
 }));

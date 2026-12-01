@@ -18,9 +18,15 @@ import { ANDROID_KEYCODES, AndroidDevice } from "./android.js";
 import { DeviceError } from "./errors.js";
 import { cabledIosDevices, GoIos, resolveGoIos, type GoIosDevice } from "./go-ios.js";
 import { SCREEN_MAX_DIM, encodeJpeg, jpegFrame, type JpegFrame } from "./image.js";
-import { IosDevice, IosTunnelAgent, iosMajorVersion } from "./ios.js";
+import { IOS_UDID_PREFIX, IosDevice, IosTunnelAgent, iosMajorVersion } from "./ios.js";
 import { PolledScreen, iosScreenPlan, screenAvailable } from "./ios-screen.js";
-import { MotionAction, ScrcpySession, resolveScrcpyServer } from "./scrcpy.js";
+import { ANDROID_KEY_CODES, IOS_KEY_TEXT, isSimKey } from "./keys.js";
+import {
+  MotionAction,
+  ScrcpySession,
+  resolveScrcpyServer,
+  type ScrcpyVideoPacket,
+} from "./scrcpy.js";
 import { PhysicalDeviceStore } from "./store.js";
 import { WDA_BUTTONS, openMjpegStream, type WdaClient } from "./wda.js";
 import { chooseSignerAccount, iosTouchPlan, type TouchCaller } from "./wda-auto-prepare.js";
@@ -36,7 +42,7 @@ import {
 // Simulators stay with SimulatorService; this hub only answers for `android:serial:*`/`ios:*`.
 
 export const ANDROID_UDID_PREFIX = "android:serial:";
-export const IOS_UDID_PREFIX = "ios:";
+export { IOS_UDID_PREFIX } from "./ios.js";
 
 export function isPhysicalUdid(udid: string): boolean {
   return udid.startsWith(ANDROID_UDID_PREFIX) || udid.startsWith(IOS_UDID_PREFIX);
@@ -62,15 +68,32 @@ export interface ScreenFrameEvent extends JpegFrame {
   timestamp_ms: number;
 }
 
+/** One H.264 access unit of an H.264 source (Android scrcpy, ADR-0080). */
+export interface ScreenVideoEvent extends ScrcpyVideoPacket {
+  timestamp_ms: number;
+}
+
 export interface ScreenListener {
   onFrame(frame: ScreenFrameEvent): void;
   onEnd(reason: string): void;
+  /**
+   * Set when the viewer decodes H.264 (ADR-0080): an H.264 source hands it every access unit and
+   * no JPEG; JPEG sources (WDA MJPEG, screenshots, screencap) still call onFrame.
+   */
+  onVideo?(packet: ScreenVideoEvent): void;
 }
+
+export type ScreenCodec = "h264" | "jpeg";
 
 interface ScreenSourceHandle {
   kind: SimScreenSource;
   scrcpy: ScrcpySession | null;
   stop(): void;
+}
+
+// A listener gets video while its source makes video; everything else gets JPEG.
+function takesVideo(listener: ScreenListener, source: ScreenSourceHandle | null): boolean {
+  return listener.onVideo !== undefined && source?.scrcpy != null;
 }
 
 interface DeviceScreen {
@@ -80,6 +103,7 @@ interface DeviceScreen {
   starting: Promise<ScreenSourceHandle> | null;
   latest: ScreenFrameEvent | null;
   restartTimer: ReturnType<typeof setTimeout> | null;
+  keyframeAskedAt: number;
 }
 
 interface HostTools {
@@ -97,6 +121,8 @@ const TOOLS_RETRY_MS = 30_000;
 const SOURCE_RESTART_MS = 2_500;
 const SCREENCAP_MAX_FPS = 15;
 const LATEST_FRAME_FRESH_MS = 1_000;
+// One encoder reset per device this often at most, however many viewers ask.
+const KEYFRAME_RETRY_MS = 500;
 const SWIPE_STEP_MS = 16;
 
 const ANDROID_STATE_LABEL: Record<AdbDeviceEntry["state"], string> = {
@@ -492,7 +518,7 @@ export class PhysicalDeviceHub {
   async subscribeScreen(
     udid: string,
     listener: ScreenListener,
-  ): Promise<{ source: SimScreenSource; unsubscribe: () => void }> {
+  ): Promise<{ source: SimScreenSource; codec: ScreenCodec; unsubscribe: () => void }> {
     await this.requireReady(udid);
     let screen = this.screens.get(udid);
     if (!screen) {
@@ -503,6 +529,7 @@ export class PhysicalDeviceHub {
         starting: null,
         latest: null,
         restartTimer: null,
+        keyframeAskedAt: Number.NEGATIVE_INFINITY,
       };
       this.screens.set(udid, screen);
     }
@@ -510,11 +537,19 @@ export class PhysicalDeviceHub {
     const owned = screen;
     try {
       const source = owned.source ?? (await this.startSource(owned));
-      // scrcpy only encodes when the screen changes: a late subscriber starts from the last frame.
-      const latest = owned.latest;
-      if (latest) queueMicrotask(() => listener.onFrame(latest));
+      const video = takesVideo(listener, source);
+      if (video) {
+        // A decoder can only start on an IDR: the encoder sends a fresh one.
+        this.requestKeyframe(udid);
+      } else {
+        // scrcpy only encodes when the screen changes: a late subscriber starts from the last frame.
+        const latest = owned.latest;
+        if (latest) queueMicrotask(() => listener.onFrame(latest));
+      }
+      this.updateJpegDemand(owned);
       return {
         source: source.kind,
+        codec: video ? "h264" : "jpeg",
         unsubscribe: () => this.removeListener(owned, listener),
       };
     } catch (error) {
@@ -523,8 +558,29 @@ export class PhysicalDeviceHub {
     }
   }
 
+  /** An H.264 viewer joined or lost its place: the encoder restarts on an IDR (rate-limited). */
+  requestKeyframe(udid: string): void {
+    const screen = this.screens.get(udid);
+    const scrcpy = screen?.source?.scrcpy;
+    if (!screen || !scrcpy) return;
+    const now = this.now();
+    if (now - screen.keyframeAskedAt < KEYFRAME_RETRY_MS) return;
+    screen.keyframeAskedAt = now;
+    scrcpy.resetVideo();
+  }
+
+  // ffmpeg decodes to JPEG only while someone watches in JPEG (ADR-0080: H.264 passes through).
+  private updateJpegDemand(screen: DeviceScreen): void {
+    const scrcpy = screen.source?.scrcpy;
+    if (!scrcpy) return;
+    let jpeg = false;
+    for (const listener of screen.listeners) if (!listener.onVideo) jpeg = true;
+    scrcpy.setJpeg(jpeg);
+  }
+
   private removeListener(screen: DeviceScreen, listener: ScreenListener): void {
     screen.listeners.delete(listener);
+    this.updateJpegDemand(screen);
     if (screen.listeners.size > 0) return;
     if (screen.restartTimer) clearTimeout(screen.restartTimer);
     screen.source?.stop();
@@ -637,7 +693,16 @@ export class PhysicalDeviceHub {
   private emit(screen: DeviceScreen, frame: JpegFrame): void {
     const event: ScreenFrameEvent = { ...frame, timestamp_ms: this.now() };
     screen.latest = event;
-    for (const listener of screen.listeners) listener.onFrame(event);
+    for (const listener of screen.listeners) {
+      if (!takesVideo(listener, screen.source)) listener.onFrame(event);
+    }
+  }
+
+  private emitVideo(screen: DeviceScreen, packet: ScrcpyVideoPacket): void {
+    const event: ScreenVideoEvent = { ...packet, timestamp_ms: this.now() };
+    for (const listener of screen.listeners) {
+      if (takesVideo(listener, screen.source)) listener.onVideo?.(event);
+    }
   }
 
   private onSourceExit(screen: DeviceScreen, handle: ScreenSourceHandle, reason: string): void {
@@ -677,12 +742,16 @@ export class PhysicalDeviceHub {
     if (tools.adb && tools.ffmpeg && resolveScrcpyServer()) {
       try {
         let handle: ScreenSourceHandle | null = null;
+        let jpeg = false;
+        for (const listener of screen.listeners) if (!listener.onVideo) jpeg = true;
         const session = await ScrcpySession.start({
           adb: tools.adb,
           serial: backend.serial,
           ffmpeg: tools.ffmpeg,
           logger: this.logger,
+          jpeg,
           onFrame: (frame) => this.emit(screen, frame),
+          onVideo: (packet) => this.emitVideo(screen, packet),
           onExit: (reason) => {
             if (handle) this.onSourceExit(screen, handle, reason);
           },
@@ -734,6 +803,10 @@ export class PhysicalDeviceHub {
     const client = await backend.wda();
     const port = backend.mjpegPort;
     if (port === null) throw new DeviceError("device_not_ready", "WebDriverAgent is not running");
+    // 30 fps from the first frame (ADR-0080), not WDA's default 10 until the first touch.
+    await client.configureMjpeg().catch((error: unknown) => {
+      this.logger.debug({ err: error, udid: device.udid }, "WDA MJPEG settings failed");
+    });
     let fitted = false;
     let handle: ScreenSourceHandle | null = null;
     const stream = openMjpegStream({
@@ -955,6 +1028,20 @@ export class PhysicalDeviceHub {
     const scrcpy = this.liveScrcpy(udid);
     if (scrcpy) scrcpy.text(text);
     else await this.android(device).text(text);
+  }
+
+  // ADR-0080: a named key typed into the live view (Enter, Backspace, Tab, arrows…).
+  async pressKey(udid: string, key: string, caller: TouchCaller = "app"): Promise<void> {
+    if (!isSimKey(key)) throw new DeviceError("unsupported_key", `Unknown key ${key}`);
+    const device = await this.requireReady(udid);
+    if (device.platform === "ios") {
+      await (await this.iosDriver(device, caller)).type(IOS_KEY_TEXT[key]);
+      return;
+    }
+    const keycode = ANDROID_KEY_CODES[key];
+    const scrcpy = this.liveScrcpy(udid);
+    if (scrcpy) scrcpy.key(keycode);
+    else await this.android(device).key(keycode);
   }
 
   async button(udid: string, button: SimButton, caller: TouchCaller = "app"): Promise<void> {

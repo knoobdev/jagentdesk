@@ -8,6 +8,25 @@ import { JpegStreamSplitter, SCREEN_JPEG_QUALITY, SCREEN_MAX_DIM } from "./image
 export const WDA_VERSION = "16.15.3";
 export const WDA_DEVICE_PORT = 8100;
 export const WDA_MJPEG_DEVICE_PORT = 9100;
+// ADR-0080: the MJPEG stream a single-device view gets (WDA's own cap; the daemon paces per client).
+export const WDA_MJPEG_FPS = 30;
+
+// The settings a new WDA session gets: MJPEG at WDA_MJPEG_FPS, quality 70, full size until
+// fitMjpeg scales the long edge down to SCREEN_MAX_DIM.
+export function wdaMjpegSettings(): Record<string, number> {
+  return {
+    mjpegServerFramerate: WDA_MJPEG_FPS,
+    mjpegServerScreenshotQuality: SCREEN_JPEG_QUALITY,
+    mjpegScalingFactor: 100,
+  };
+}
+
+// Percent of the screen's pixel size that keeps the long edge ≤ SCREEN_MAX_DIM; null when it fits.
+export function mjpegScalingFactor(frameWidth: number, frameHeight: number): number | null {
+  const longEdge = Math.max(frameWidth, frameHeight);
+  if (longEdge <= SCREEN_MAX_DIM) return null;
+  return Math.floor((SCREEN_MAX_DIM / longEdge) * 100);
+}
 
 export class WdaError extends Error {
   constructor(
@@ -130,11 +149,7 @@ export class WdaClient {
     }
     this.sessionId = value.sessionId;
     await this.request("POST", `/session/${this.sessionId}/appium/settings`, {
-      settings: {
-        mjpegServerFramerate: 15,
-        mjpegServerScreenshotQuality: SCREEN_JPEG_QUALITY,
-        mjpegScalingFactor: 100,
-      },
+      settings: wdaMjpegSettings(),
     });
     return this.sessionId;
   }
@@ -144,12 +159,18 @@ export class WdaClient {
     return this.request(method, `/session/${id}${route}`, body);
   }
 
+  // Opens the session, which applies wdaMjpegSettings(): without it WDA streams at its default
+  // 10 fps until the first touch.
+  async configureMjpeg(): Promise<void> {
+    await this.session();
+  }
+
   // WDA streams at the screen's pixel size; scale it down so the long edge stays ≤ SCREEN_MAX_DIM.
   async fitMjpeg(frameWidth: number, frameHeight: number): Promise<void> {
-    const longEdge = Math.max(frameWidth, frameHeight);
-    if (longEdge <= SCREEN_MAX_DIM) return;
+    const factor = mjpegScalingFactor(frameWidth, frameHeight);
+    if (factor === null) return;
     await this.sessionCall("POST", "/appium/settings", {
-      settings: { mjpegScalingFactor: Math.floor((SCREEN_MAX_DIM / longEdge) * 100) },
+      settings: { mjpegScalingFactor: factor },
     });
   }
 

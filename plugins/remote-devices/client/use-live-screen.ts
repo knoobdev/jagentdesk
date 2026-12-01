@@ -9,8 +9,14 @@ import {
   type LiveWatch,
 } from "./live";
 import type { RemoteDeviceLiveFrame, RemoteDeviceView } from "./types";
-import { frameLatencyMs, VideoStats, type LiveBadge, type LiveCodec } from "./video";
-import { videoDecodeSupport, type VideoSurfaceHandle } from "./video-surface";
+import {
+  frameLatencyMs,
+  videoDecodeSupport,
+  VideoStats,
+  type LiveBadge,
+  type LiveCodec,
+  type VideoSurfaceHandle,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 
 // The device page's live view state (ADR-0076): asks for H.264 when this app decodes it (else, or
 // after a decoder gives up, JPEG), feeds video packets straight to the surface without React state,

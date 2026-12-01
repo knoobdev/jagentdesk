@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   FileTransferOpcode,
+  PluginFrameOpcode,
   ScreenFrameOpcode,
+  ScreenVideoOpcode,
   TerminalStreamOpcode,
   decodeBinaryFrame,
   decodeScreenFrame,
+  decodeScreenVideoFrame,
   encodeScreenFrame,
+  encodeScreenVideoFrame,
 } from "./index.js";
 
 describe("screen binary frames", () => {
@@ -61,5 +65,64 @@ describe("screen binary frames", () => {
     });
     expect(decodeScreenFrame(encoded.subarray(0, 10))).toBeNull();
     expect(decodeScreenFrame(new Uint8Array([0x20, 0]))).toBeNull();
+  });
+});
+
+describe("screen video binary frames (ADR-0080)", () => {
+  const annexB = new Uint8Array([0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0, 0, 0, 1, 0x65, 0x88]);
+
+  it("uses an opcode no other binary frame family uses", () => {
+    expect(ScreenVideoOpcode).not.toBe(ScreenFrameOpcode);
+    expect(Object.values(TerminalStreamOpcode)).not.toContain(ScreenVideoOpcode);
+    expect(Object.values(FileTransferOpcode)).not.toContain(ScreenVideoOpcode);
+    expect(Object.values(PluginFrameOpcode)).not.toContain(ScreenVideoOpcode);
+  });
+
+  it("round-trips header, flags and the Annex-B bytes", () => {
+    const frame = {
+      subscriptionId: "screen-v1",
+      seq: 42,
+      width: 576,
+      height: 1280,
+      timestamp_ms: 1_793_000_000_123.5,
+      pts_us: 123_456_789,
+      keyframe: true,
+      data: annexB,
+    };
+    const encoded = encodeScreenVideoFrame(frame);
+    expect(encoded[0]).toBe(0x21);
+    expect(encoded.byteLength).toBe(2 + "screen-v1".length + 25 + annexB.byteLength);
+    expect(decodeScreenVideoFrame(encoded)).toEqual(frame);
+    expect(decodeScreenVideoFrame(encodeScreenVideoFrame({ ...frame, keyframe: false }))).toEqual({
+      ...frame,
+      keyframe: false,
+    });
+    expect(decodeBinaryFrame(encoded)).toEqual({ kind: "screen_video", frame });
+  });
+
+  it("rejects truncated frames and a JPEG frame", () => {
+    const encoded = encodeScreenVideoFrame({
+      subscriptionId: "s",
+      seq: 1,
+      width: 2,
+      height: 2,
+      timestamp_ms: 1,
+      pts_us: 1,
+      keyframe: false,
+      data: annexB,
+    });
+    expect(decodeScreenVideoFrame(encoded.subarray(0, 10))).toBeNull();
+    expect(
+      decodeScreenVideoFrame(
+        encodeScreenFrame({
+          subscriptionId: "s",
+          seq: 1,
+          width: 2,
+          height: 2,
+          timestamp_ms: 1,
+          jpeg: annexB,
+        }),
+      ),
+    ).toBeNull();
   });
 });

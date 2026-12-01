@@ -414,20 +414,31 @@ export type SimPhysicalPrepareProgressPayload = z.infer<
 // ── live screen (spec 27.5, ADR-0033) ──
 // JPEG frames arrive as binary WebSocket frames (binary-frames/screen.ts) tagged with this
 // subscriptionId. Only clients that advertise the `binary_screen_frames` capability subscribe;
-// others keep polling simulator/screenshot. maxFps ≤ 15, maxDim ≤ 1280 (the daemon clamps).
+// others keep polling simulator/screenshot. maxFps ≤ 30 (ADR-0080; daemons before it clamp to
+// 15), maxDim ≤ 1280 (the daemon clamps).
 // "screencap" is any polled capture: Android screencap, and an iPhone without WebDriverAgent
 // (the device's screenshot service over the cable, spec 27.5).
 export const SimScreenSourceSchema = z.enum(["scrcpy", "screencap", "wda-mjpeg"]);
 export type SimScreenSource = z.infer<typeof SimScreenSourceSchema>;
+// ADR-0080: `codecs` lists what the client decodes, preferred first ("h264", "jpeg"). A device
+// whose source is H.264 (Android scrcpy) streams it as binary video frames (opcode 0x21) to a
+// client listing "h264"; everyone else gets JPEG frames (0x20). Strings, not an enum, so a later
+// codec name does not make an older daemon refuse the request; unknown names are ignored. The
+// response's `codec` says which one the stream starts with; a source restart can change it, and
+// the frame opcode always tells.
+export const SimScreenCodecSchema = z.enum(["h264", "jpeg"]);
+export type SimScreenCodec = z.infer<typeof SimScreenCodecSchema>;
 export const SimScreenSubscribeRequestSchema = req("simulator/screen/subscribe", {
   subscriptionId: z.string(),
   udid: z.string(),
   maxFps: z.number().int().positive().optional(),
   maxDim: z.number().int().positive().optional(),
+  codecs: z.array(z.string()).optional(),
 });
 export const SimScreenSubscribeResponseSchema = resp("simulator/screen/subscribe/response", {
   subscriptionId: z.string(),
   source: SimScreenSourceSchema.nullable(),
+  codec: z.string().optional(),
 });
 export type SimScreenSubscribePayload = z.infer<typeof SimScreenSubscribeResponseSchema>["payload"];
 export const SimScreenUnsubscribeRequestSchema = req("simulator/screen/unsubscribe", {
@@ -435,6 +446,45 @@ export const SimScreenUnsubscribeRequestSchema = req("simulator/screen/unsubscri
 });
 export const SimScreenUnsubscribeResponseSchema = resp("simulator/screen/unsubscribe/response", {
   subscriptionId: z.string(),
+});
+
+// ADR-0080: the H.264 viewer lost its place (joined late, a decode error, the decoder fell
+// behind) and needs an IDR. Answered at once; the keyframe follows on the stream.
+export const SimScreenRequestKeyframeRequestSchema = req(
+  "simulator.screen.request_keyframe.request",
+  { subscriptionId: z.string(), reason: z.string().optional() },
+);
+export const SimScreenRequestKeyframeResponseSchema = resp(
+  "simulator.screen.request_keyframe.response",
+  { subscriptionId: z.string() },
+);
+
+// ADR-0080: a named key typed straight into the live view (Enter, Backspace, Tab, arrows…). Text
+// still goes through simulator/input-text. iOS presses it through WebDriverAgent, Android through
+// scrcpy's control socket or adb. Unknown names answer `unsupported_key`.
+export const SIM_KEYS = [
+  "enter",
+  "backspace",
+  "delete",
+  "tab",
+  "escape",
+  "up",
+  "down",
+  "left",
+  "right",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  "space",
+] as const;
+export type SimKey = (typeof SIM_KEYS)[number];
+export const SimPressKeyRequestSchema = req("simulator.input.press_key.request", {
+  udid: z.string(),
+  key: z.string(),
+});
+export const SimPressKeyResponseSchema = resp("simulator.input.press_key.response", {
+  udid: z.string(),
 });
 
 export const SimulatorRequestSchemas = [
@@ -464,6 +514,8 @@ export const SimulatorRequestSchemas = [
   SimPhysicalPrepareRequestSchema,
   SimScreenSubscribeRequestSchema,
   SimScreenUnsubscribeRequestSchema,
+  SimScreenRequestKeyframeRequestSchema,
+  SimPressKeyRequestSchema,
 ] as const;
 
 export const SimulatorResponseSchemas = [
@@ -493,6 +545,8 @@ export const SimulatorResponseSchemas = [
   SimPhysicalPrepareResponseSchema,
   SimScreenSubscribeResponseSchema,
   SimScreenUnsubscribeResponseSchema,
+  SimScreenRequestKeyframeResponseSchema,
+  SimPressKeyResponseSchema,
 ] as const;
 
 export const SimulatorPushSchemas = [

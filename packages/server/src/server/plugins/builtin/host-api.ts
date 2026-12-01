@@ -172,3 +172,14 @@ export type { DeviceSocket, DeviceSocketMetadata } from "../../remote-devices/de
 export type { RemoteDevicesHost } from "./services.js";
 export { getHostName } from "../../host-name.js";
 export type { DeviceExecFile, DeviceExecPort, DeviceExecTarget } from "./host.js";
+// H.264 live video to one app session (ADR-0076 §4, ADR-0080): drops to the next keyframe under
+// backpressure. Shared by remote-devices and devices (Sims).
+export {
+  LiveVideoPusher,
+  LIVE_VIDEO_HIGH_WATER_BYTES,
+  LIVE_VIDEO_HOLD_LATENCY_MS,
+  LIVE_VIDEO_HOLD_MS,
+  LIVE_VIDEO_KEYFRAME_RETRY_MS,
+  type LiveVideoPacketLike,
+  type LiveVideoPusherDeps,
+} from "../../live-video/live-video-push.js";
