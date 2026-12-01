@@ -1927,7 +1927,7 @@ const styles = StyleSheet.create((theme) => ({
     width: "100%",
     alignItems: "center",
     paddingHorizontal: theme.spacing[4],
-    paddingTop: theme.spacing[2],
+    paddingVertical: theme.spacing[2],
   },
   // Matches the Gumloop composer's input-area padding.
   timelineSyncCalloutRailGumloop: {
