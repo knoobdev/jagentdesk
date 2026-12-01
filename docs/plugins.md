@@ -216,6 +216,16 @@ visibility on this device; the Built-in switches control discovery on the host. 
 while Usage, a context popover, or the visible sidebar summary needs them. Per-turn token and cost
 history belongs to the `insights` built-in.
 
+The `cloudflared-tunnel` and `tailscale-funnel` built-ins register tunnel providers through
+`server.registerTunnelProvider()` and start off (ADR-0079): putting a local service on the Internet
+is something the user turns on. Both start without installed binaries or credentials and report
+availability through `status()`. `cloudflared-tunnel` runs quick tunnels only, with `--url` set to
+the exposure target; a named Cloudflare tunnel routes through the dashboard, so its URL would not
+serve the target. `tailscale-funnel` runs `tailscale funnel` in the foreground: with `--bg`,
+tailscaled keeps the Funnel public after a crash with no owner. The daemon's `TunnelManager` refuses
+any target on this machine at one of its own listener ports (the WebSocket/HTTP API and the agent
+endpoint) with `reserved_target`; `tunnel.exposure.open/close` need `daemon.manage`.
+
 Plugin tools are captured once per agent, including stateless HTTP MCP access, so a toggle changes
 new agents' catalogs only. Session subscriptions and background services still stop on disable. Do
 not clear push listeners while stopping a service: the same WebSocket sessions must work when it is

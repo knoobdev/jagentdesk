@@ -1,4 +1,5 @@
 import { createBuiltinCoreServices } from "./plugins/builtin/services.js";
+import { TunnelSession, type TunnelManager } from "./tunnels/index.js";
 import { builtinServerRegistry } from "./plugins/builtin/loaded.js";
 import type { BuiltinDaemonScope, BuiltinServerSession } from "./plugins/builtin/host.js";
 import {
@@ -640,6 +641,8 @@ export interface SessionOptions {
   };
 
   pushNotifications: PushNotifications;
+  /** Plugin tunnel providers (ADR-0079); absent when the daemon runs without plugins. */
+  tunnelManager?: TunnelManager | null;
 
   /** The host's notification list (ADR-0063); absent in tests that do not need it. */
   notificationFeed?: NotificationFeed;
@@ -1026,6 +1029,7 @@ const pendingAgentRefreshes = new WeakMap<AgentManager, Map<string, Promise<Mana
 export class Session {
   private readonly authorization: SessionAuthorization;
   private readonly connectedHostSession: ConnectedHostSession | null;
+  private readonly tunnelSession: TunnelSession | null;
   private routed = false;
   private hostSourceId: string;
   isRouted(): boolean {
@@ -1370,6 +1374,7 @@ export class Session {
     this.authorization = new SessionAuthorization(resolveSessionPermissions(options, scopes));
     this.hostSourceId = resolveHostSource(options);
     this.connectedHostSession = createHostSession(options, this);
+    this.tunnelSession = createTunnelSession(options, this);
     this.onMessage = onMessage;
     this.onMessageToSource = onMessageToSource
       ? (source, message) =>
@@ -3135,6 +3140,7 @@ export class Session {
     // left-to-right `??` short-circuit chain exactly.
     const dispatchers: Array<() => Promise<void> | undefined> = [
       () => this.connectedHostSession?.dispatch(msg),
+      () => this.tunnelSession?.dispatch(msg),
       () =>
         msg.type === "workspace.setup.subscribe.request"
           ? this.subscribeWorkspaceSetup(msg)
@@ -11041,6 +11047,13 @@ function dedupeSlashCommands<T extends { name: string }>(commands: readonly T[])
     unique.push(command);
   }
   return unique;
+}
+
+function createTunnelSession(options: SessionOptions, session: Session): TunnelSession | null {
+  if (!options.tunnelManager) return null;
+  return new TunnelSession(options.tunnelManager, session.delivery, (message) =>
+    session.publish(message),
+  );
 }
 
 function createHostSession(options: SessionOptions, session: Session): ConnectedHostSession | null {

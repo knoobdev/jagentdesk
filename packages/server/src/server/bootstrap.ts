@@ -237,6 +237,7 @@ import { createBuiltinWorktreeAccess } from "./plugins/builtin/worktree-access.j
 import { TunnelManager } from "./tunnels/tunnel-manager.js";
 import { DaemonConfigStore, type MutableDaemonConfig } from "./daemon-config-store.js";
 import { PluginService } from "./plugins/index.js";
+import { TunnelManager as PluginTunnelManager } from "./tunnels/index.js";
 import { ManagedPluginSources } from "./plugins/managed-source.js";
 import { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
@@ -579,6 +580,7 @@ export interface JAgentDeskDaemon {
   agentStorage: AgentStorage;
   terminalManager: TerminalManager;
   serviceProxy: ServiceProxySubsystem;
+  tunnelManager: PluginTunnelManager;
   scriptRuntimeStore: WorkspaceScriptRuntimeStore;
   browserToolsBroker: BrowserToolsBroker;
   start(): Promise<void>;
@@ -757,9 +759,15 @@ export async function createJAgentDeskDaemon(
     },
   );
   const browserToolsBroker = new BrowserToolsBroker({});
+  // Plugin tunnels (ADR-0079): exposures never target the daemon's own listeners.
+  const tunnelManager = new PluginTunnelManager({
+    logger,
+    reservedPorts: () => daemonControlPorts(boundListenTarget, loopbackAgentEndpoint),
+  });
   // Built-ins load independently of the user-plugin switch. Managed git sources
   // back marketplace installs and are rebranded before compilation.
   const pluginRuntime = new PluginService(logger, daemonConfigStore, daemonVersion, {
+    tunnelManager,
     resolveUsageLaunch: (provider) => providerSnapshotManager.resolveUsageLaunch(provider),
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
@@ -2588,6 +2596,7 @@ export async function createJAgentDeskDaemon(
               sshService,
               workspaceArchiveOperations,
               config.pushNotifications,
+              tunnelManager,
             );
             wsServer.setHostDial(async (target) => {
               const proxy = tsnetListener?.getTailnetSocks();
@@ -2734,6 +2743,7 @@ export async function createJAgentDeskDaemon(
       scriptHealthMonitor.start();
     } catch (error) {
       unsubscribePluginProviders();
+      await tunnelManager.closeAll().catch(() => undefined);
       await pluginRuntime.stopAllPlugins().catch(() => undefined);
       await serviceProxy.stopStandalone().catch(() => undefined);
       await agentProviderRuntime.shutdown().catch(() => undefined);
@@ -2797,6 +2807,11 @@ export async function createJAgentDeskDaemon(
       );
       await agentStorage.flush().catch(() => undefined);
     }
+    await withTimeout({
+      promise: tunnelManager.closeAll(),
+      timeoutMs: TUNNEL_CLOSE_TIMEOUT_MS,
+      label: "close active tunnels",
+    }).catch((error) => logger.warn({ err: error }, "Failed to close active tunnels"));
     await pluginRuntime.stopAllPlugins().catch(() => undefined);
     try {
       if (keepTerminals) {
@@ -2857,6 +2872,7 @@ export async function createJAgentDeskDaemon(
     agentStorage,
     terminalManager,
     serviceProxy,
+    tunnelManager,
     scriptRuntimeStore,
     browserToolsBroker,
     start,
@@ -2881,6 +2897,20 @@ function resolveBundledShareAppDist(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+const TUNNEL_CLOSE_TIMEOUT_MS = 10_000;
+
+/** The TCP ports this daemon listens on: its API/WebSocket listener and the agent endpoint. */
+function daemonControlPorts(
+  listen: ListenTarget | null,
+  agentEndpoint: LoopbackAgentEndpoint | null,
+): number[] {
+  const ports: number[] = [];
+  if (listen?.type === "tcp") ports.push(listen.port);
+  const endpoint = agentEndpoint?.getTarget();
+  if (endpoint) ports.push(endpoint.port);
+  return ports;
 }
 
 async function closeAllAgents(logger: Logger, agentManager: AgentManager): Promise<void> {

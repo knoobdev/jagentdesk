@@ -1,4 +1,5 @@
 import { SasPairing } from "./pairing/sas.js";
+import type { TunnelManager } from "./tunnels/index.js";
 import type { HostDial } from "@jagentdesk/client/node";
 import { ConnectedHosts, DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
@@ -769,6 +770,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly daemonConfigStore: DaemonConfigStore;
 
   private readonly pushNotifications: PushNotifications;
+  private readonly tunnelManager: TunnelManager | null;
 
   private readonly pushNotificationSender: PushNotificationSender;
 
@@ -953,8 +955,10 @@ export class VoiceAssistantWebSocketServer {
     sshService?: SshService | null,
     private readonly workspaceArchiveOperations: WorkspaceArchiveOperations = new WorkspaceArchiveOperations(),
     pushNotifications?: PushNotifications,
+    tunnelManager?: TunnelManager | null,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
+    this.tunnelManager = tunnelManager ?? null;
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
     this.serverId = serverId;
     if (typeof daemonVersion !== "string" || daemonVersion.trim().length === 0) {
@@ -2334,6 +2338,7 @@ export class VoiceAssistantWebSocketServer {
           permissions,
         }),
       pushNotifications: this.pushNotifications,
+      tunnelManager: this.tunnelManager,
       notificationFeed: this.notificationFeed,
       browserTabViewers: this.browserTabViewers,
       hostStats: this.hostStats,
@@ -2854,6 +2859,8 @@ export class VoiceAssistantWebSocketServer {
         providerShownModels: true,
         // COMPAT(uploadedImageAttachments): added in v0.12.8, remove gate after 2027-06-01.
         uploadedImageAttachments: true,
+        // COMPAT(tunnelProviders): added in v0.12.8, remove gate after 2027-06-01.
+        ...(this.tunnelManager ? { tunnelProviders: true } : {}),
         creationLifecycle: true,
         workspaceSetupObservation: true,
         providerInstallation: true,

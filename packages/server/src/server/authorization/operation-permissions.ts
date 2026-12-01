@@ -8,6 +8,12 @@ type InboundOperation = SessionInboundMessage["type"];
 type OutboundOperation = SessionOutboundMessage["type"];
 
 const INBOUND_PERMISSION = {
+  // Plugin tunnels (ADR-0079 §4): listing needs daemon.read; opening or closing a public
+  // exposure manages the daemon.
+  "tunnel.providers.list.request": "daemon.read",
+  "tunnel.exposures.list.request": "daemon.read",
+  "tunnel.exposure.open.request": "daemon.manage",
+  "tunnel.exposure.close.request": "daemon.manage",
   "bots.slack.manifest.request": "daemon.manage",
   "bots.slack.connect.request": "daemon.manage",
   "bots.slack.status.request": "daemon.manage",
@@ -910,6 +916,11 @@ const INBOUND_PERMISSION = {
 } as const satisfies Record<InboundOperation, PermissionRequirement>;
 
 const OUTBOUND_PERMISSION = {
+  "tunnel.providers.list.response": "daemon.read",
+  "tunnel.exposures.list.response": "daemon.read",
+  "tunnel.exposure.changed": "daemon.read",
+  "tunnel.exposure.open.response": "daemon.manage",
+  "tunnel.exposure.close.response": "daemon.manage",
   "bots.slack.manifest.response": "daemon.manage",
   "bots.slack.connect.response": "daemon.manage",
   "bots.slack.status.response": "daemon.manage",

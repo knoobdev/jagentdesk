@@ -25,6 +25,18 @@ import {
 } from "./agent-types.js";
 import { AgentMessageSchema } from "./agent-message.js";
 import {
+  TunnelProvidersListRequestSchema,
+  TunnelProvidersListResponseSchema,
+  TunnelExposuresListRequestSchema,
+  TunnelExposuresListResponseSchema,
+  TunnelExposureChangedSchema,
+  TunnelExposureOpenRequestSchema,
+  TunnelExposureOpenResponseSchema,
+  TunnelExposureCloseRequestSchema,
+  TunnelExposureCloseResponseSchema,
+} from "./tunnels.js";
+export * from "./tunnels.js";
+import {
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -4882,6 +4894,10 @@ export const SubscriptionReleaseResponseSchema = z.object({
 
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...HostPairingRequestSchemas,
+  TunnelProvidersListRequestSchema,
+  TunnelExposuresListRequestSchema,
+  TunnelExposureOpenRequestSchema,
+  TunnelExposureCloseRequestSchema,
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -5637,6 +5653,9 @@ export const ServerInfoStatusPayloadSchema = z
         // Older hosts strip `role: "image"` from `uploaded_file` attachments and render them
         // as plain file-path text instead of vision blocks.
         uploadedImageAttachments: z.boolean().optional(),
+        // Plugin tunnel providers (ADR-0079): tunnel.* RPCs for exposing a local HTTP service.
+        // COMPAT(tunnelProviders): added in v0.12.8, remove gate after 2027-06-01.
+        tunnelProviders: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         workspaceSetupObservation: z.boolean().optional(),
@@ -10338,6 +10357,11 @@ const SessionOutboundCoreOptions = [
 ] as const;
 
 const SessionOutboundPluginOptions = [
+  TunnelProvidersListResponseSchema,
+  TunnelExposuresListResponseSchema,
+  TunnelExposureChangedSchema,
+  TunnelExposureOpenResponseSchema,
+  TunnelExposureCloseResponseSchema,
   ...SentryResponseSchemas,
   ...SentryPushSchemas,
   ...SpecModeResponseSchemas,
