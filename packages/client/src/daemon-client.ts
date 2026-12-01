@@ -6917,6 +6917,12 @@ export class DaemonClient {
     });
   }
 
+  /** Whether the connected host can include background workspaces and agents in listings. */
+  supportsBackgroundWorkspaces(): boolean {
+    // COMPAT(backgroundWorkspaces): added in v0.9.59, remove after 2027-05-23 once host floor supports it.
+    return this.lastServerInfoMessage?.features?.backgroundWorkspaces === true;
+  }
+
   private assertBackgroundWorkspacesSupported(): void {
     // COMPAT(backgroundWorkspaces): added in v0.9.59, remove after 2027-05-23 once host floor supports it.
     if (this.lastServerInfoMessage?.features?.backgroundWorkspaces !== true) {

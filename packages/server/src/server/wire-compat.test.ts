@@ -10,6 +10,7 @@ import {
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
   type SessionOutboundMessage,
+  type UsageReportEntry,
 } from "@jagentdesk/protocol/messages";
 import { Session, type SessionOptions } from "./session.js";
 import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
@@ -193,6 +194,8 @@ function createSessionForWireCompatTest(options?: {
   clientCapabilities?: Record<string, unknown> | null;
   messages?: SessionOutboundMessage[];
   rows?: AgentTimelineRow[];
+  pluginRuntime?: SessionOptions["pluginRuntime"];
+  onMessageToSource?: SessionOptions["onMessageToSource"];
 }): Session {
   const messages = options?.messages ?? [];
   const rows: AgentTimelineRow[] = [
@@ -277,6 +280,8 @@ function createSessionForWireCompatTest(options?: {
     tts: null,
     providerSnapshotManager: createProviderSnapshotManagerStub().manager,
     terminalManager: null,
+    ...(options?.pluginRuntime ? { pluginRuntime: options.pluginRuntime } : {}),
+    ...(options?.onMessageToSource ? { onMessageToSource: options.onMessageToSource } : {}),
   });
 
   return session;
@@ -312,6 +317,45 @@ async function emitTimelineResponse(options?: {
   }
   return response;
 }
+
+test("oversized timeline replies return a correlated error to the requesting source", async () => {
+  const source = {};
+  const replies: SessionOutboundMessage[] = [];
+  let session!: Session;
+  session = createSessionForWireCompatTest({
+    onMessageToSource: async (target, message) => {
+      expect(target).toBe(source);
+      replies.push(message);
+      if (replies.length === 1) throw new Error("Logical message too large");
+    },
+  });
+  session.updateClientCapabilities({ owned_subscriptions: true }, source);
+  try {
+    await session.handleMessage(
+      {
+        type: "fetch_agent_timeline_request",
+        requestId: "oversized-request",
+        agentId: "agent-1",
+        direction: "tail",
+        limit: 200,
+        projection: "projected",
+      },
+      source,
+    );
+    expect(replies).toHaveLength(2);
+    expect(replies[1]).toMatchObject({
+      type: "fetch_agent_timeline_response",
+      payload: {
+        requestId: "oversized-request",
+        agentId: "agent-1",
+        entries: [],
+        error: "Logical message too large",
+      },
+    });
+  } finally {
+    await session.cleanup();
+  }
+});
 
 describe("wire compatibility", () => {
   test("sends project updates only to clients that declare support", async () => {
@@ -592,4 +636,75 @@ describe("wire compatibility", () => {
       jagentdeskHome: "/tmp/jagentdesk-home",
     });
   });
+});
+
+// Paseo #11170: live usage reports reach only sources that subscribe to them.
+test("pushes reports the daemon updates on its own only to sources that subscribe to them", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const listeners = new Set<(report: UsageReportEntry) => void>();
+  const pluginRuntime = {
+    subscribe: () => () => {},
+    subscribeUsageReports: (listener: (report: UsageReportEntry) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  } as unknown as NonNullable<SessionOptions["pluginRuntime"]>;
+  const session = createSessionForWireCompatTest({
+    messages,
+    pluginRuntime,
+    clientCapabilities: { [CLIENT_CAPS.explicitEventSubscriptions]: true },
+  });
+  const report: UsageReportEntry = {
+    id: "claude:account",
+    account: {},
+    fetchedAt: "2026-11-27T12:00:00.000Z",
+    sourceId: "claude",
+    sourceLabel: "Claude",
+    report: { status: "available", windows: [{ id: "five_hour", label: "Session", usedPct: 73 }] },
+  };
+  const usageMessages = () =>
+    messages.filter(
+      (message) => message.type === "status" && message.payload.status === "usage_report_changed",
+    );
+
+  for (const listener of listeners) listener(report);
+  expect(usageMessages()).toEqual([]);
+
+  await session.handleMessage({
+    type: "session.events.set_subscription.request",
+    requestId: "usage",
+    events: ["status.usage_report_changed"],
+  });
+  for (const listener of listeners) listener(report);
+  expect(usageMessages()).toEqual([
+    { type: "status", payload: { status: "usage_report_changed", report } },
+  ]);
+
+  await session.cleanup();
+  expect(listeners.size).toBe(0);
+});
+
+test("never pushes live usage reports to apps without explicit event subscriptions", () => {
+  const messages: SessionOutboundMessage[] = [];
+  const listeners = new Set<(report: UsageReportEntry) => void>();
+  createSessionForWireCompatTest({
+    messages,
+    pluginRuntime: {
+      subscribe: () => () => {},
+      subscribeUsageReports: (listener: (report: UsageReportEntry) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    } as unknown as NonNullable<SessionOptions["pluginRuntime"]>,
+  });
+  for (const listener of listeners)
+    listener({
+      id: "codex:account",
+      account: {},
+      fetchedAt: "2026-11-27T12:00:00.000Z",
+      sourceId: "codex",
+      sourceLabel: "Codex",
+      report: { status: "available", windows: [] },
+    });
+  expect(messages.filter((message) => message.type === "status")).toEqual([]);
 });

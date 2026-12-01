@@ -1,4 +1,9 @@
-import type { AgentUsageLookup, ListUsageReportsOptions } from "./usage-sources/index.js";
+import type {
+  AgentUsageLookup,
+  ListUsageReportsOptions,
+  UsageObservation,
+} from "./usage-sources/index.js";
+import type { UsageReportEntry } from "@jagentdesk/protocol/messages";
 import { UsageSourceRegistry } from "./usage-sources/index.js";
 import type { PluginUsageSourceMetadata } from "./plugin-process-protocol.js";
 import { findExecutable } from "../../executable-resolution/executable-resolution.js";
@@ -300,6 +305,17 @@ export class PluginService {
 
   listLegacyUsage() {
     return this.usageSources.listLegacyUsage();
+  }
+
+  subscribeUsageReports(listener: (entry: UsageReportEntry) => void): () => void {
+    return this.usageSources.subscribe(listener);
+  }
+
+  /** Merges usage an agent observed into its account's report; see UsageSourceRegistry. */
+  observeUsage(agentId: string, observation: UsageObservation): void {
+    void this.usageSources.observeUsage(agentId, observation).catch((error) => {
+      this.logger.warn({ err: error, agentId }, "Failed to apply observed usage");
+    });
   }
 
   subscribeProviderRegistrations(listener: () => void): () => void {

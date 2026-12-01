@@ -826,6 +826,9 @@ export interface SessionOptions {
     removePlugin(pluginId: string): Promise<void>;
     subscribe(listener: (pluginId: string) => void): () => void;
     subscribeSettings?(listener: (pluginId: string, settingsId: string) => void): () => void;
+    subscribeUsageReports?(
+      listener: (report: import("@jagentdesk/protocol/messages").UsageReportEntry) => void,
+    ): () => void;
     catalog: import("./plugins/index.js").PluginService["catalog"];
     invokePluginRpc(pluginId: string, method: string, input: unknown): Promise<unknown>;
     subscribePluginRpc(
@@ -1191,6 +1194,7 @@ export class Session {
   }
 
   private unsubscribePluginChanges: (() => void) | null = null;
+  private unsubscribeUsageReports: (() => void) | null = null;
 
   private registryMutationQueue: Promise<void> = Promise.resolve();
 
@@ -1823,6 +1827,7 @@ export class Session {
     this.pluginRuntime = pluginRuntime;
     this.builtinSession = this.createBuiltinSession(pluginRuntime);
     this.unsubscribePluginChanges = this.subscribeToPluginChanges(pluginRuntime);
+    this.unsubscribeUsageReports = this.subscribeToUsageReports(pluginRuntime);
 
     this.sessionLogger.trace({}, "agent.session.lifecycle.created");
   }
@@ -3518,6 +3523,17 @@ export class Session {
   private stopDisabledBuiltinStreams(): void {
     const builtin = this.pluginRuntime?.builtin;
     if (!builtin) return;
+  }
+
+  /** Live usage (Claude/Codex rate-limit events). emit() delivers it only to subscribed sources. */
+  private subscribeToUsageReports(
+    pluginRuntime: SessionOptions["pluginRuntime"],
+  ): (() => void) | null {
+    return (
+      pluginRuntime?.subscribeUsageReports?.((report) => {
+        this.emit({ type: "status", payload: { status: "usage_report_changed", report } });
+      }) ?? null
+    );
   }
 
   private subscribeToPluginChanges(
@@ -9216,49 +9232,57 @@ export class Session {
           ? { epoch: selectedTimeline.timeline.epoch, seq: selectedTimeline.endSeq }
           : null;
 
-      this.emitForSource(
-        {
-          type: "fetch_agent_timeline_response",
-          payload: {
-            requestId: msg.requestId,
-            agentId: msg.agentId,
-            agent: agentPayload,
-            direction,
-            projection,
-            epoch: selectedTimeline.timeline.epoch,
-            reset: fetchedControlTimeline.reset,
-            staleCursor: fetchedControlTimeline.staleCursor,
-            gap: fetchedControlTimeline.gap,
-            window: selectedTimeline.timeline.window,
-            startCursor,
-            endCursor,
-            hasOlder: selectedTimeline.hasOlder,
-            hasNewer: selectedTimeline.hasNewer,
-            ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
-            entries: selectedTimeline.entries
-              .filter((entry) => this.supportsTimelineItem(entry.item, source))
-              .map((entry) => ({
-                provider: snapshot.provider,
-                item: entry.item,
-                timestamp: entry.timestamp,
-                turnId: entry.turnId,
-                seqStart: entry.seqStart,
-                seqEnd: entry.seqEnd,
-                sourceSeqRanges: entry.sourceSeqRanges,
-                turnMetrics: entry.turnMetrics,
-                collapsed: (
-                  source
-                    ? this.supportsForSource(CLIENT_CAPS.reasoningMergeEnum, source)
-                    : this.supports(CLIENT_CAPS.reasoningMergeEnum)
-                )
-                  ? entry.collapsed
-                  : entry.collapsed.filter((value) => value !== "reasoning_merge"),
-              })),
-            error: null,
-          },
+      const response: SessionOutboundMessage = {
+        type: "fetch_agent_timeline_response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          agent: agentPayload,
+          direction,
+          projection,
+          epoch: selectedTimeline.timeline.epoch,
+          reset: fetchedControlTimeline.reset,
+          staleCursor: fetchedControlTimeline.staleCursor,
+          gap: fetchedControlTimeline.gap,
+          window: selectedTimeline.timeline.window,
+          startCursor,
+          endCursor,
+          hasOlder: selectedTimeline.hasOlder,
+          hasNewer: selectedTimeline.hasNewer,
+          ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
+          entries: selectedTimeline.entries
+            .filter((entry) => this.supportsTimelineItem(entry.item, source))
+            .map((entry) => ({
+              provider: snapshot.provider,
+              item: entry.item,
+              timestamp: entry.timestamp,
+              turnId: entry.turnId,
+              seqStart: entry.seqStart,
+              seqEnd: entry.seqEnd,
+              sourceSeqRanges: entry.sourceSeqRanges,
+              turnMetrics: entry.turnMetrics,
+              collapsed: (
+                source
+                  ? this.supportsForSource(CLIENT_CAPS.reasoningMergeEnum, source)
+                  : this.supports(CLIENT_CAPS.reasoningMergeEnum)
+              )
+                ? entry.collapsed
+                : entry.collapsed.filter((value) => value !== "reasoning_merge"),
+            })),
+          error: null,
         },
-        source,
-      );
+      };
+      if (source && this.onMessageToSource) {
+        try {
+          await this.onMessageToSource(source, this.delivery.authorizeReply(response, source));
+        } catch (error) {
+          // A reply too large for the transport becomes a correlated error, so the caller can page.
+          if (error instanceof Error && error.message === "Logical message too large") throw error;
+          return;
+        }
+      } else {
+        this.emit(response);
+      }
     } catch (error) {
       this.sessionLogger.error(
         { err: error, agentId: msg.agentId },
@@ -10781,7 +10805,9 @@ export class Session {
         event !== "plugin.notification" &&
         event !== "notifications.feed.changed" &&
         event !== "worktrees.changed" &&
-        event !== "browser.tabs.changed"
+        event !== "browser.tabs.changed" &&
+        // Older apps poll usage instead; this event only reaches sources that ask for it.
+        event !== "status.usage_report_changed"
       );
     return [...this.eventSubscriptions.values()].some(
       ({ owner, events }) =>
@@ -10931,6 +10957,8 @@ export class Session {
     this.unsubscribeBeforeWorkspacePublish = null;
     this.unsubscribePluginChanges?.();
     this.unsubscribePluginChanges = null;
+    this.unsubscribeUsageReports?.();
+    this.unsubscribeUsageReports = null;
     this.agentUpdates.dispose();
     await this.hubExecutionController?.cleanup();
     if (this.unsubscribeTerminalWorkspaceContributionEvents) {
