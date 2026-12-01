@@ -45,6 +45,8 @@ interface PreparedLaunch {
   launch: AgentLaunchContext | undefined;
   /** The complete shell environment, when the launch sets one. */
   environment: Record<string, string> | undefined;
+  /** The complete environment the session runs under, for usage discovery. */
+  harnessEnvironment: Record<string, string>;
   mcp?: SessionMcp;
   /** Spec 33.7 legacy path: `mcp.add` on a server of the agent's own. */
   legacy?: boolean;
@@ -244,7 +246,12 @@ export class OpenCodeV2AgentClient implements AgentClient {
         }
         return {
           connection,
-          prepared: { launch, environment: this.launchEnvironment(launch), legacy: true },
+          prepared: {
+            launch,
+            environment: this.launchEnvironment(launch),
+            harnessEnvironment: this.harnessEnvironment(launch),
+            legacy: true,
+          },
         };
       }
       return { connection, prepared: await this.prepareLaunch(config, launch, historyOnly) };
@@ -260,6 +267,10 @@ export class OpenCodeV2AgentClient implements AgentClient {
       ? createProviderEnv({ runtimeSettings: this.options.settings, overlays: [launch.env] })
       : undefined;
   }
+  /** The environment the session's provider runs under, with or without a launch env. */
+  private harnessEnvironment(launch: AgentLaunchContext | undefined) {
+    return createProviderEnv({ runtimeSettings: this.options.settings, overlays: [launch?.env] });
+  }
   /**
    * Resolves what the session receives from its launch. OpenCode's own MCP servers are shared by
    * a location, so JAgentDesk hosts each session's servers itself, before OpenCode sees the session.
@@ -269,9 +280,11 @@ export class OpenCodeV2AgentClient implements AgentClient {
     launch: AgentLaunchContext | undefined,
     historyOnly: boolean,
   ): Promise<PreparedLaunch> {
-    const environment = this.launchEnvironment(launch);
+    const harnessEnvironment = this.harnessEnvironment(launch);
+    const environment = launch?.env ? harnessEnvironment : undefined;
     const servers = config.mcpServers ?? {};
-    if (historyOnly || Object.keys(servers).length === 0) return { launch, environment };
+    if (historyOnly || Object.keys(servers).length === 0)
+      return { launch, environment, harnessEnvironment };
     if (!this.options.bridge)
       throw new Error(
         "OpenCode MCP servers require the JAgentDesk tool bridge, which is not running",
@@ -279,16 +292,16 @@ export class OpenCodeV2AgentClient implements AgentClient {
     const mcp = await SessionMcp.connect({
       servers,
       cwd: config.cwd,
-      env: environment ?? createProviderEnv({ runtimeSettings: this.options.settings }),
+      env: harnessEnvironment,
       wrap: launch?.wrap,
     });
-    return { launch, environment, mcp };
+    return { launch, environment, harnessEnvironment, mcp };
   }
   private async attach(
     connection: V2Connection,
     info: SessionInfo,
     config: AgentSessionConfig,
-    { launch, environment, mcp, legacy }: PreparedLaunch,
+    { launch, environment, harnessEnvironment, mcp, legacy }: PreparedLaunch,
     persist: boolean,
     historyOnly = false,
   ) {
@@ -338,6 +351,7 @@ export class OpenCodeV2AgentClient implements AgentClient {
       persist,
       requiresJAgentDeskPlugin: Boolean(bridge),
       environment,
+      harnessEnvironment,
       mcp,
       legacyMcp: legacy,
       unbind: releaseBindings,

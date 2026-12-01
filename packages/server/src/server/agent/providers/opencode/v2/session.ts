@@ -4,6 +4,7 @@ import { SessionTurns } from "./turns.js";
 import { V2Timeline } from "./timeline.js";
 import { waitForLocationReady, awaitJAgentDeskPlugin } from "./readiness.js";
 import { type SessionInfo, type SessionMessageInfo } from "@opencode/client";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Logger } from "pino";
 import {
@@ -15,10 +16,12 @@ import {
   type AgentSession,
   type AgentSessionConfig,
   type AgentStreamEvent,
+  type AgentUsageSession,
   type JAgentDeskToolsHealth,
   type SteerActiveTurnOptions,
   type SteerResult,
 } from "../../../agent-sdk-types.js";
+import { createProviderEnv } from "../../../provider-launch-config.js";
 import { toDiagnosticErrorMessage } from "../../diagnostic-utils.js";
 import { runProviderTurn } from "../../provider-runner.js";
 import { composeSystemPromptParts } from "../../../system-prompt.js";
@@ -56,6 +59,8 @@ export interface OpenCodeV2SessionOptions {
   requiresJAgentDeskPlugin: boolean;
   /** The complete shell environment for this session and its descendants. */
   environment?: Record<string, string>;
+  /** Effective provider environment for usage discovery. */
+  harnessEnvironment?: Record<string, string>;
   /** MCP servers JAgentDesk hosts for this session; the session closes them. */
   mcp?: SessionMcp;
   /**
@@ -127,6 +132,8 @@ export class OpenCodeV2Session implements AgentSession {
   private readonly requiresJAgentDeskPlugin: boolean;
   // OpenCode replaces the whole local shell environment, rather than overlaying it.
   private readonly environment: Record<string, string> | undefined;
+  private readonly harnessEnvironment: Record<string, string>;
+  private readonly usageSessionKey = randomUUID();
   private readonly mcp: SessionMcp | undefined;
   private readonly legacyMcp: boolean;
   private readonly unbind: (() => void) | undefined;
@@ -143,6 +150,8 @@ export class OpenCodeV2Session implements AgentSession {
     this.persist = options.persist;
     this.requiresJAgentDeskPlugin = options.requiresJAgentDeskPlugin;
     this.environment = options.environment;
+    this.harnessEnvironment =
+      options.harnessEnvironment ?? options.environment ?? createProviderEnv();
     this.mcp = options.mcp;
     this.legacyMcp = options.legacyMcp ?? false;
     this.unbind = options.unbind;
@@ -230,6 +239,18 @@ export class OpenCodeV2Session implements AgentSession {
     return this.info.id;
   }
 
+  usageSession(): AgentUsageSession | null {
+    if (this.closed) return null;
+    const model = this.info.model
+      ? `${this.info.model.providerID}/${this.info.model.id}`
+      : this.config.model;
+    return {
+      provider: "opencode",
+      model,
+      env: this.harnessEnvironment,
+      sessionKey: this.usageSessionKey,
+    };
+  }
   get controls() {
     return controls;
   }
