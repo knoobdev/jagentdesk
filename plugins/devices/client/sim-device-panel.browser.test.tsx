@@ -123,8 +123,14 @@ interface Scripted {
   stop: () => void;
 }
 
-// The DaemonClient surface the panel uses, scripted: a JPEG stream at 30 fps and recorded input.
-function scriptedClient(jpeg: Uint8Array): Scripted {
+// The DaemonClient surface the panel uses, scripted: a JPEG stream and recorded input.
+function scriptedClient(
+  jpeg: Uint8Array,
+  stream: { fps: number; source: "scrcpy" | "screencap" | "wda-mjpeg" } = {
+    fps: 30,
+    source: "scrcpy",
+  },
+): Scripted {
   const typed: string[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
   const handlers = new Map<string, (frame: ScreenFrame) => void>();
@@ -147,12 +153,12 @@ function scriptedClient(jpeg: Uint8Array): Scripted {
           timestamp_ms: Date.now(),
           jpeg,
         });
-      }, 1000 / 30);
+      }, 1000 / stream.fps);
       return {
         requestId: "r",
         error: null,
         subscriptionId: options.subscriptionId,
-        source: "scrcpy",
+        source: stream.source,
         codec: "jpeg",
       };
     },
@@ -196,6 +202,34 @@ afterEach(() => {
   }
 });
 
+function mountPanel(
+  SimDevicePanel: typeof SimDevicePanelType,
+  device: SimDevice,
+  scripted: Scripted,
+) {
+  const container = document.createElement("div");
+  container.style.width = "420px";
+  container.style.height = "860px";
+  container.style.display = "flex";
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SimDevicePanel
+          serverId={SERVER}
+          device={device}
+          client={scripted.client}
+          onClose={noop}
+          onChanged={noop}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  mounted.push({ root, container, stop: scripted.stop });
+  return within(container);
+}
+
 async function settle(ms = 50): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
@@ -216,27 +250,7 @@ describe("Sims device panel (ADR-0080)", () => {
       } as typeof state.sessions,
     }));
     const scripted = scriptedClient(await jpegBytes());
-    const container = document.createElement("div");
-    container.style.width = "420px";
-    container.style.height = "860px";
-    container.style.display = "flex";
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    act(() =>
-      root.render(
-        <QueryClientProvider client={new QueryClient()}>
-          <SimDevicePanel
-            serverId={SERVER}
-            device={DEVICE}
-            client={scripted.client}
-            onClose={noop}
-            onChanged={noop}
-          />
-        </QueryClientProvider>,
-      ),
-    );
-    mounted.push({ root, container, stop: scripted.stop });
-    const view = within(container);
+    const view = mountPanel(SimDevicePanel, DEVICE, scripted);
 
     // No "Type into the focused field" box and no Send button.
     expect(view.queryByPlaceholderText("Type into the focused field")).toBeNull();
@@ -286,5 +300,32 @@ describe("Sims device panel (ADR-0080)", () => {
     });
     await settle();
     expect(view.queryByTestId("device-typing")).toBeNull();
+  }, 180_000);
+
+  it("labels an iPhone on screenshots as a preview, and types only once touch is on", async () => {
+    const SimDevicePanel = await loadPanel();
+    const iphone: SimDevice = {
+      ...DEVICE,
+      udid: "ios:00008110-001A2B3C4D5E6F70",
+      name: "iPhone 13",
+      platform: "ios",
+      runtime: "iOS 18.5",
+      deviceType: "iPhone 13",
+      model: "iPhone 13",
+      readiness: "needs_wda",
+    };
+    const scripted = scriptedClient(await jpegBytes(), { fps: 2, source: "screencap" });
+    const view = mountPanel(SimDevicePanel, iphone, scripted);
+    await vi.waitFor(() => expect(view.getByTestId("device-live-jpeg")).toBeTruthy(), {
+      timeout: 5_000,
+    });
+    expect(view.getByTestId("device-screen-preview").textContent).toBe(
+      "Preview — touch to enable smooth view",
+    );
+    // No typing before Enable touch: the first tap opens the setup instead.
+    expect(view.queryByTestId("device-keyboard-sink")).toBeNull();
+    expect(view.getByTestId("device-screen-status").textContent).toContain(
+      "Tap the screen to turn on touch",
+    );
   }, 180_000);
 });

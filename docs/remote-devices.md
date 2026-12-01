@@ -139,6 +139,11 @@ localPath }`. Live view and terminals end when the app session closes.
 Tools → **Devices** (`/h/:serverId/remote-devices?device=<key>&tab=<tab>`). The Gumloop sidebar used to label
 Simulators "Devices"; that name belongs to this section now and Simulators keep their own title.
 
+The H.264 viewer, its keyframe gate and stats, the corner badge and the typing field live in core
+(`packages/app/src/live-view/`, exported by the app host API; the daemon's video pusher in
+`packages/server/src/server/live-video/`) because Sims shows phones with the same viewer
+([simulators.md](simulators.md#physical-devices-phones-tablets-adb-emulators)).
+
 - **One live stream per device per session.** The device page and the grid (0.5 fps) share it in `live.ts`; it runs
   at the highest rate asked for, in H.264 only when every viewer decodes it (the grid's thumbnails are JPEG, so an open
   grid keeps the stream on JPEG), and stops with the last viewer. Ask for more than 4 fps only when
@@ -150,14 +155,14 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   sends JPEG frames in the same stream; the app follows whichever arrives. A Linux device that streams JPEG for lack
   of an encoder gets a muted line in the View menu pointing at the agent's tray (`showsOpenH264Hint` in
   `client/model.ts`); the app cannot turn the codec on ([device-agent.md](device-agent.md#h264-live-view)). Electron and browsers decode with WebCodecs onto a canvas
-  (`client/video-surface.web.tsx`, `optimizeForLatency`, each frame drawn as it leaves the decoder). The phone app
-  has no decoder of its own, so it hosts the same decoder in a WebView page (`client/video-surface.tsx`): iOS 17+
+  (`packages/app/src/live-view/video-surface.web.tsx`, `optimizeForLatency`, each frame drawn as it leaves the decoder). The phone app
+  has no decoder of its own, so it hosts the same decoder in a WebView page (`packages/app/src/live-view/video-surface.tsx`): iOS 17+
   WKWebView and Android's WebView have WebCodecs, the page says so at load, and without it the view goes back to
   JPEG. A native decoder module would save the base64 hop through the bridge but costs a native build per platform;
   the WebView is the cheapest path that works.
 - **A P-frame needs every packet since its keyframe.** Nobody drops one H.264 packet: the daemon's per-session pusher
-  (`server/live-video-push.ts`) drops everything up to the next keyframe once more than 256 KB wait on the app
-  socket, and asks the device for a keyframe; the app's `VideoGate` (`client/video.ts`) does the same after a join,
+  (`packages/server/src/server/live-video/live-video-push.ts`) drops everything up to the next keyframe once more than 256 KB wait on the app
+  socket, and asks the device for a keyframe; the app's `VideoGate` (`packages/app/src/live-view/video.ts`) does the same after a join,
   a gap in `seq`, a decode error or a decoder more than 4 frames behind. A viewer that joins a running stream gets a
   keyframe request at once and the last pointer image from the daemon's cache.
 - **A slow app link fills queues the daemon cannot see.** Kernel socket buffers and the relay hold seconds of video
@@ -195,7 +200,7 @@ Simulators "Devices"; that name belongs to this section now and Simulators keep 
   context line (`client/chat-model.ts`) as a text attachment through the pane's `composerHiddenAttachments`: the
   agent gets it, the user's bubble does not show it (the daemon leaves attachment text out of `user_message`).
   Messages queued while the agent runs are sent later without it; the system prompt still names the device.
-- **Typing goes straight into the live view** (`client/keyboard-sink*.tsx`, ADR-0074 §3). A click or tap on the view
+- **Typing goes straight into the live view** (`packages/app/src/live-view/keyboard-sink*.tsx`, ADR-0074 §3). A click or tap on the view
   focuses a hidden text field inside it; a muted chip "Typing goes to <device> — click outside to stop" at the bottom
   edge of the view is the only sign (no colored border); focus anywhere else ends it. There is no type box and no capture button. On web, named keys and chords leave from keydown
   (`liveKeyDown`, so Tab, Esc and Enter stay out of the page); printable keys, IME composition and paste land in the

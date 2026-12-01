@@ -1,9 +1,25 @@
 import { execFileSync } from "node:child_process";
 import http from "node:http";
 import net from "node:net";
-import { JpegStreamSplitter } from "../image.js";
 import { encodeUsbmuxMessage, parsePlist, usbmuxPort, type PlistValue } from "../usbmux.js";
-import { WDA_DEVICE_PORT, WDA_MJPEG_DEVICE_PORT } from "../wda.js";
+
+// Self-contained apart from usbmux.ts (no server host API): the Sims e2e spec loads this file in
+// Playwright's CommonJS runner, where the daemon's ESM-only modules do not load.
+const WDA_DEVICE_PORT = 8100;
+const WDA_MJPEG_DEVICE_PORT = 9100;
+
+function splitJpegs(stream: Buffer): Buffer[] {
+  const frames: Buffer[] = [];
+  let offset = 0;
+  for (;;) {
+    const start = stream.indexOf(Buffer.from([0xff, 0xd8]), offset);
+    if (start < 0) return frames;
+    const end = stream.indexOf(Buffer.from([0xff, 0xd9]), start + 2);
+    if (end < 0) return frames;
+    frames.push(Buffer.from(stream.subarray(start, end + 2)));
+    offset = end + 2;
+  }
+}
 
 // Test-only stand-ins for an iPhone with WebDriverAgent running (ADR-0080 tests and the Sims
 // e2e): WDA's HTTP routes the hub uses, its MJPEG server (WDA's default 10 fps until the session
@@ -40,7 +56,7 @@ export function makeJpegFrames(
     ],
     { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 },
   );
-  return new JpegStreamSplitter().push(out);
+  return splitJpegs(out);
 }
 
 export interface FakeWda {
