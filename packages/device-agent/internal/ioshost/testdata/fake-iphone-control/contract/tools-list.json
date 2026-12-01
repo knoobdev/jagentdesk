@@ -1,0 +1,819 @@
+{
+ "_source": "iphone-control 0.3.3 mcp --local, tools/list (descriptions dropped)",
+ "serverInfo": {
+  "name": "rmcp",
+  "version": "3.11.0"
+ },
+ "tools": [
+  {
+   "name": "iphone_status",
+   "inputSchema": {
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "查看状态",
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "iphone_screenshot",
+   "inputSchema": {
+    "properties": {
+     "height": {
+      "type": "number"
+     },
+     "width": {
+      "type": "number"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "截图",
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "iphone_list_elements",
+   "inputSchema": {
+    "properties": {
+     "filter": {
+      "default": "",
+      "type": "string"
+     },
+     "limit": {
+      "default": 150,
+      "type": "integer"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "elements": {
+      "items": {
+       "properties": {
+        "height": {
+         "type": "number"
+        },
+        "label": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string"
+        },
+        "width": {
+         "type": "number"
+        },
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "incomplete": {
+      "type": "boolean"
+     },
+     "incomplete_reason": {
+      "type": "string"
+     },
+     "matched_count": {
+      "type": "integer"
+     },
+     "truncated": {
+      "type": "boolean"
+     },
+     "type": {
+      "const": "elements"
+     }
+    },
+    "required": [
+     "elements"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "列出界面元素",
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "iphone_scroll_collect",
+   "inputSchema": {
+    "properties": {
+     "filter": {
+      "type": "string"
+     },
+     "limit": {
+      "default": 150,
+      "maximum": 150,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "max_scrolls": {
+      "default": 8,
+      "maximum": 15,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "scroll": {
+      "default": "down",
+      "enum": [
+       "down",
+       "up"
+      ],
+      "type": "string"
+     },
+     "until": {
+      "type": "string"
+     },
+     "x": {
+      "minimum": 0,
+      "type": "number"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "滚动收集文字",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_tap",
+   "inputSchema": {
+    "properties": {
+     "count": {
+      "default": 1,
+      "maximum": 10,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "x",
+     "y"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "点击坐标",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_tap_element",
+   "inputSchema": {
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "index": {
+      "default": 0,
+      "type": "integer"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "match": {
+      "default": "auto",
+      "enum": [
+       "auto",
+       "exact",
+       "contains"
+      ],
+      "type": "string"
+     },
+     "max_scrolls": {
+      "default": 8,
+      "maximum": 15,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "scroll": {
+      "enum": [
+       "down",
+       "up"
+      ],
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "按文字点击",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_long_press",
+   "inputSchema": {
+    "properties": {
+     "seconds": {
+      "default": 1.0,
+      "type": "number"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "x",
+     "y"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "长按",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_swipe",
+   "inputSchema": {
+    "properties": {
+     "from_x": {
+      "type": "number"
+     },
+     "from_y": {
+      "type": "number"
+     },
+     "hold": {
+      "default": 0,
+      "minimum": 0,
+      "type": "number"
+     },
+     "seconds": {
+      "default": 0.3,
+      "type": "number"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     },
+     "to_x": {
+      "type": "number"
+     },
+     "to_y": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "from_x",
+     "from_y",
+     "to_x",
+     "to_y"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "滑动",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_type_text",
+   "inputSchema": {
+    "properties": {
+     "replace": {
+      "default": false,
+      "type": "boolean"
+     },
+     "submit": {
+      "default": false,
+      "type": "boolean"
+     },
+     "text": {
+      "type": "string"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "输入文字",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_press_button",
+   "inputSchema": {
+    "properties": {
+     "button": {
+      "enum": [
+       "home",
+       "volume_up",
+       "volume_down",
+       "lock"
+      ],
+      "type": "string"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     }
+    },
+    "required": [
+     "button"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "按硬件键",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_list_apps",
+   "inputSchema": {
+    "properties": {
+     "include_system": {
+      "default": false,
+      "type": "boolean"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "列出 App",
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "iphone_launch_app",
+   "inputSchema": {
+    "properties": {
+     "app": {
+      "type": "string"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     }
+    },
+    "required": [
+     "app"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "启动 App",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_terminate_app",
+   "inputSchema": {
+    "properties": {
+     "app": {
+      "type": "string"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     }
+    },
+    "required": [
+     "app"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "结束 App",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_open_url",
+   "inputSchema": {
+    "properties": {
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     },
+     "url": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "url"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "打开链接",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "iphone_wait_for",
+   "inputSchema": {
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "match": {
+      "default": "auto",
+      "enum": [
+       "auto",
+       "exact",
+       "contains"
+      ],
+      "type": "string"
+     },
+     "state": {
+      "default": "appeared",
+      "enum": [
+       "appeared",
+       "disappeared"
+      ],
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "timeout": {
+      "default": 5,
+      "type": "number"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "等文字出现",
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "iphone_list_devices",
+   "inputSchema": {
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "列出设备",
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "iphone_select_device",
+   "inputSchema": {
+    "properties": {
+     "device": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "device"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "切换设备",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "iphone_batch",
+   "inputSchema": {
+    "properties": {
+     "one_gesture": {
+      "default": false,
+      "type": "boolean"
+     },
+     "reuse_elements": {
+      "default": false,
+      "type": "boolean"
+     },
+     "steps": {
+      "items": {
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "then": {
+      "default": "none",
+      "enum": [
+       "none",
+       "elements",
+       "screenshot"
+      ],
+      "type": "string"
+     },
+     "then_filter": {
+      "default": "",
+      "type": "string"
+     },
+     "then_region": {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "then_settle": {
+      "default": 1.5,
+      "type": "number"
+     }
+    },
+    "required": [
+     "steps"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "title": "批量操作",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+   }
+  }
+ ]
+}

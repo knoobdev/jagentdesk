@@ -1,0 +1,12 @@
+{
+ "_source": "iphone-control 0.3.3 MCP tools/call iphone_status, no device on USB",
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "WDA 不可用(手机未连接);接上设备后守护进程会自动拉起 WDA\n读界面元素、按名字点击、启动 App 要等 WDA 恢复；输入中文改经剪贴板粘贴，要点手机弹出的「允许粘贴」\n守护进程: 手机未连接"
+   }
+  ],
+  "isError": false
+ }
+}

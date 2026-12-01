@@ -1,0 +1,12 @@
+{
+ "_source": "iphone-control 0.3.3 MCP tools/call iphone_list_devices, one iPhone, WDA unsigned (device name redacted)",
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "接着 1 台,自动选(正在控制的那台断开才换):\n→ 正在控制 iPhone(iPhone14,5 iOS 18.5,00008110-000000000000001E) 自动解锁密码没设"
+   }
+  ],
+  "isError": false
+ }
+}

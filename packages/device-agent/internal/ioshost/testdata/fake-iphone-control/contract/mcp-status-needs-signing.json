@@ -1,0 +1,12 @@
+{
+ "_source": "iphone-control 0.3.3 MCP tools/call iphone_status, WDA unsigned, iOS 18.5",
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "WDA 不可用(WDA 还没签名安装：运行 iphone-control sign),守护进程一般 1~2 分钟内会拉起;这台手机 iOS 低于 27,没有 HID 后备路线,WDA 恢复前截图、点击等操作都用不了\n读界面元素、按名字点击、启动 App 要等 WDA 恢复；输入中文改经剪贴板粘贴，要点手机弹出的「允许粘贴」\n守护进程: WDA 还没签名安装：运行 iphone-control sign"
+   }
+  ],
+  "isError": false
+ }
+}

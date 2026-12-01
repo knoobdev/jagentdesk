@@ -1,0 +1,7 @@
+{
+ "_source": "iphone-control 0.3.3 control socket, request {\"op\":\"daemon\"}, after the iPhone was unplugged",
+ "response": {
+  "kind": "text",
+  "text": "{\n  \"version\": \"0.3.3\",\n  \"pid\": 4242,\n  \"maintenance\": false,\n  \"state\": {\n    \"state\": \"absent\"\n  },\n  \"device\": null,\n  \"devices\": [],\n  \"display\": null,\n  \"pinned\": null,\n  \"pinned_by_env\": false,\n  \"persisted\": {\n    \"team_id\": null,\n    \"wda_bundle\": null,\n    \"profile_expires\": null,\n    \"screen\": null,\n    \"screen_udid\": null,\n    \"last_resign\": null,\n    \"selected_udid\": null\n  },\n  \"device_profile\": \"NotChecked\",\n  \"native\": false,\n  \"auto_unlock\": false,\n  \"unlock_disabled\": false,\n  \"notify_configured\": false,\n  \"log_tail\": [\n    \"2026-12-01 11:19:48 +07:00 守护进程启动\",\n    \"2026-12-01 11:19:48 +07:00 手机在线 iPhone14,5 iOS 18.5\",\n    \"2026-12-01 11:19:48 +07:00 状态：WDA 还没签名安装：运行 iphone-control sign\",\n    \"2026-12-01 11:23:53 +07:00 手机离线\",\n    \"2026-12-01 11:23:53 +07:00 状态：手机未连接\"\n  ],\n  \"instance\": {\n    \"name\": \"default\",\n    \"id\": \"default\",\n    \"data_dir\": \"/tmp/ictl/data\",\n    \"root\": \"/tmp/ictl/data\",\n    \"registry\": \"/tmp/ictl/home/.config/iphone-control/instances\",\n    \"socket\": \"/tmp/ictl/run/ctl.sock\",\n    \"boot_id\": \"00000000-0000-4000-8000-000000000000\",\n    \"selection_generation\": 0\n  },\n  \"task_opening\": 0,\n  \"no_auto\": false,\n  \"no_switch\": false\n}"
+ }
+}
