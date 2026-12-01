@@ -924,7 +924,12 @@ function tokenLookup(accessToken: string) {
   const directory = mkdtempSync(join(tmpdir(), "claude-profile-token-"));
   tokenDirectories.push(directory);
   writeClaudeCredentials(directory, accessToken);
-  return { claudeHome: directory, home: directory };
+  // Never fall through to the developer's real macOS Keychain.
+  return { claudeHome: directory, home: directory, readKeychainCredentials: noKeychain };
+}
+
+async function noKeychain(): Promise<null> {
+  return null;
 }
 
 it("discovers a Pi OAuth login independently of the CLI login", async () => {
@@ -996,7 +1001,11 @@ async function accountFor(
   now: () => number,
   lookup: Parameters<typeof discover>[0] = {},
 ) {
-  const accounts = await discover({ kind: "global" }, { ...lookup, now }, fetchApi);
+  const accounts = await discover(
+    { kind: "global" },
+    { readKeychainCredentials: noKeychain, ...lookup, now },
+    fetchApi,
+  );
   const account = accounts.find((candidate) =>
     isDeepStrictEqual(inputSchema.parse(candidate.input).route, input.route),
   );
