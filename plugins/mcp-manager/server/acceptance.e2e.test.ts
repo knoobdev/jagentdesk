@@ -403,6 +403,62 @@ describe("MCP Manager acceptance (spec 46.7)", () => {
     expect(allowed.tool("mcp_call").output).toBe("deleted n1");
   });
 
+  test("installed once per host: the same command or candidate is not installed again; another version is an update", async () => {
+    const second = await createAgent("mock");
+    const again = await turn(
+      second,
+      [
+        `mcp-script: call mcp_install {"command":"node ${STDIO_SERVER}"}`,
+        'mcp-script: call mcp_use {"id":"stdio_server"}',
+        'mcp-script: call mcp_call {"id":"stdio_server","tool":"echo","arguments":{"text":"again"}}',
+      ].join("\n"),
+    );
+    expect(again.cards).toEqual([]);
+    expect(again.tool("mcp_install").status).toBe("completed");
+    expect(again.tool("mcp_install").output).toContain(
+      'Stdio Server is already installed — call mcp_use("stdio_server")',
+    );
+    expect(again.tool("mcp_call").output).toBe("echo: again");
+
+    // Settings → "Add MCP server" with the same command offers the installed server.
+    const resolved = await client.mcpManager("mcp_manager.install.resolve.request", {
+      input: `node ${STDIO_SERVER}`,
+    });
+    expect(resolved).toMatchObject({ token: null, card: null, installed: { id: "stdio_server" } });
+    const sameRemote = await client.mcpManager("mcp_manager.install.resolve.request", {
+      input: `${plain.mcpUrl}/`,
+    });
+    expect(sameRemote).toMatchObject({ token: null, installed: { id: "test_design" } });
+
+    // The registry publishes 1.5.0: installing the candidate is an update of test_design.
+    const entry = registry.entries.find((candidate) => candidate.name === "com.testdesign/mcp")!;
+    entry.version = "1.5.0";
+    try {
+      const update = await turn(
+        second,
+        'mcp-script: call mcp_install {"candidate":"com.testdesign/mcp"}',
+        ["allow"],
+      );
+      expect(update.cards[0]!.title).toBe("Update Test Design MCP to 1.5.0?");
+      expect(update.cards[0]!.metadata?.mcpInstall).toMatchObject({
+        id: "test_design",
+        replaces: true,
+        version: "1.5.0",
+        previousVersion: "1.4.0",
+      });
+      expect(update.cards[0]!.actions?.map((action) => action.id)).toEqual(["install", "cancel"]);
+      expect(update.tool("mcp_install").output).toContain("Updated Test Design (test_design)");
+      const servers = (await client.mcpManager("mcp_manager.servers.list.request", {})).servers;
+      expect(servers.map((server) => server.id).sort()).toEqual(["stdio_server", "test_design"]);
+      expect(servers.find((server) => server.id === "test_design")).toMatchObject({
+        version: "1.5.0",
+        status: "ready",
+      });
+    } finally {
+      entry.version = "1.4.0";
+    }
+  });
+
   test("A46.3: OAuth via loopback → connected row, the agent continues on its own", async () => {
     const agentId = await createAgent("mock");
     const finished: unknown[] = [];

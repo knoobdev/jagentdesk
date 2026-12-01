@@ -155,6 +155,8 @@ const McpInstallCardObject = z.object({
   host: z.string(),
   /** Installing replaces an installed server with this id (an update). */
   replaces: z.boolean(),
+  /** The installed version an update replaces; the title reads "Update {{name}} MCP to {{version}}?". */
+  previousVersion: z.string().nullable().optional(),
 });
 export type McpInstallCard = z.infer<typeof McpInstallCardObject>;
 export const McpInstallCardSchema: z.ZodType<McpInstallCard> = McpInstallCardObject;
@@ -306,6 +308,8 @@ export const McpManagerInstallResolveResponseSchema = response(
     /** Pass to `install.confirm` / `install.cancel`; valid for 10 minutes. */
     token: z.string().nullable(),
     card: McpInstallCardSchema.nullable(),
+    /** Already installed on this host (same source and version): no card, token and card are null. */
+    installed: McpServerSummarySchema.nullable().optional(),
   },
 );
 

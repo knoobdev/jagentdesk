@@ -26,7 +26,7 @@ import {
 import { McpServerDetailPage } from "./detail-page";
 import { useMcpServers } from "./hooks";
 import { McpInstallCardBody } from "./install-card";
-import { sourceLabel } from "./model";
+import { isUpdateCard, sourceLabel } from "./model";
 import { mcpStatusBucket, mcpStatusKey } from "./status";
 import { errorText, mcpHostStore, mcpRequest } from "./store";
 
@@ -161,6 +161,15 @@ function AddMcpServerSheet({ serverId, onClose }: { serverId: string; onClose: (
       const payload = await mcpRequest(client, "mcp_manager.install.resolve.request", {
         input: input.trim(),
       });
+      if (payload.installed) {
+        // Installed once per host: the same source and version opens the installed server.
+        mcpHostStore(client).applyServer(payload.installed);
+        onClose();
+        router.navigate(
+          buildSettingsHostSectionItemRoute(serverId, "mcp-servers", payload.installed.id),
+        );
+        return;
+      }
       if (!payload.token || !payload.card) throw new Error(t("mcpManager.settings.notFound"));
       setStep({ kind: "card", token: payload.token, card: payload.card });
     } catch (caught) {
@@ -168,7 +177,7 @@ function AddMcpServerSheet({ serverId, onClose }: { serverId: string; onClose: (
     } finally {
       setBusy(false);
     }
-  }, [client, input, t]);
+  }, [client, input, onClose, serverId, t]);
 
   const install = useCallback(async () => {
     if (!client || step.kind !== "card") return;
@@ -250,12 +259,23 @@ function AddMcpServerSheet({ serverId, onClose }: { serverId: string; onClose: (
         </Field>
       ) : (
         <ChatActionCard
-          title={t("mcpManager.install.title", { name: step.card.name })}
+          title={
+            isUpdateCard(step.card)
+              ? t("mcpManager.install.updateTitle", {
+                  name: step.card.name,
+                  version: step.card.version,
+                })
+              : t("mcpManager.install.title", { name: step.card.name })
+          }
           testID="mcp-add-card"
           actions={
             <>
               <ChatCardButton
-                label={t("mcpManager.install.install")}
+                label={
+                  isUpdateCard(step.card)
+                    ? t("mcpManager.install.update")
+                    : t("mcpManager.install.install")
+                }
                 icon="check"
                 primary
                 loading={step.kind === "installing"}

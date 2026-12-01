@@ -1,5 +1,6 @@
 import type { AgentPermissionRequest } from "@jagentdesk/protocol/agent-types";
 import {
+  type McpInstallCard,
   McpInstallPermissionMetadataSchema,
   type McpServerSummary,
   type McpTool,
@@ -15,6 +16,11 @@ export type ConnectCardView =
   | { kind: "connected" }
   | { kind: "timed_out" }
   | { kind: "failed"; message: string };
+
+/** The card replaces an installed server with another pinned version: "Update {{name}} MCP to {{version}}?". */
+export function isUpdateCard(card: McpInstallCard): card is McpInstallCard & { version: string } {
+  return card.replaces && card.version !== null && card.version !== card.previousVersion;
+}
 
 /** What the card shows: the flow in progress wins, then the server's stored sign-in. */
 export function connectCardView(

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { McpConnectState } from "./store";
-import { connectCardView, readInstallCard, readOAuthState, sourceLabel, toolHints } from "./model";
+import {
+  connectCardView,
+  isUpdateCard,
+  readInstallCard,
+  readOAuthState,
+  sourceLabel,
+  toolHints,
+} from "./model";
 import { mcpPillBucket, mcpStatusBucket, mcpStatusKey } from "./status";
 
 const card = {
@@ -25,6 +32,12 @@ describe("install card", () => {
   it("ignores other permission requests", () => {
     expect(readInstallCard({ metadata: { botCard: {} } })).toBeNull();
     expect(readInstallCard({})).toBeNull();
+  });
+  it("titles another pinned version of an installed server as an update", () => {
+    expect(isUpdateCard(card)).toBe(false);
+    expect(isUpdateCard({ ...card, replaces: true, previousVersion: "1.2.0" })).toBe(true);
+    expect(isUpdateCard({ ...card, replaces: true, previousVersion: "1.2.3" })).toBe(false);
+    expect(isUpdateCard({ ...card, replaces: true, version: null })).toBe(false);
   });
 });
 

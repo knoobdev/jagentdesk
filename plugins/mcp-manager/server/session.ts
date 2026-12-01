@@ -125,7 +125,12 @@ const HANDLERS: Handlers = {
     candidates: await service.candidates(message.query, message.limit),
   }),
   "mcp_manager.install.resolve.request": async (service, message) => {
-    const proposal = service.propose(await service.resolve(message.input));
+    const plan = await service.resolve(message.input);
+    // Installed once per host: the same source and version is offered as the installed server.
+    const match = service.installedMatch(plan);
+    if (match?.kind === "same")
+      return { token: null, card: null, installed: service.summary(match.record) };
+    const proposal = service.propose(plan);
     return { token: proposal.token, card: proposal.card };
   },
   "mcp_manager.install.confirm.request": async (service, message) => ({
