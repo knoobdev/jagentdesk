@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { SessionOutboundMessage } from "@jagentdesk/protocol/messages";
 import { useSessionStore } from "@/stores/session-store";
+import type { CachedDirectory, DirectoryReplicaMutation } from "@/runtime/replica-cache";
 import { DirectoryRefreshSupersededError, DirectorySync } from "./index";
 
 type WorkspaceFetchResult = Awaited<ReturnType<DaemonClient["fetchWorkspaces"]>>;
@@ -366,4 +367,172 @@ it("reattaches released directory listeners on the same connection", () => {
     }),
   ).toBe(false);
   directory.dispose();
+});
+
+function workspacePayload(id: string, name: string) {
+  return {
+    id,
+    projectId: "project-burst",
+    projectDisplayName: "burst",
+    projectRootPath: "/repo/burst",
+    workspaceDirectory: `/repo/burst/${id}`,
+    projectKind: "git" as const,
+    workspaceKind: "local_checkout" as const,
+    name,
+    status: "done" as const,
+    statusEnteredAt: null,
+    archivingAt: null,
+    activityAt: null,
+    diffStat: null,
+    scripts: [],
+  };
+}
+
+async function createHydratedDirectoryWithCheckpoints(serverId: string) {
+  serverIds.add(serverId);
+  const client = new FakeDirectoryClient();
+  const checkpointWrites: DirectoryReplicaMutation[][] = [];
+  const directory = new DirectorySync(
+    serverId,
+    {
+      onAgentStoppedRunning: () => undefined,
+      markAgentLoading: () => undefined,
+      markAgentReady: () => undefined,
+      markAgentError: () => undefined,
+    },
+    {
+      readAgent: async () => undefined,
+      readWorkspace: async () => undefined,
+      readDirectory: async (): Promise<CachedDirectory> => ({
+        agents: new Map(),
+        workspaces: new Map(),
+        projects: new Map(),
+      }),
+      commitDirectoryMutations: (_serverId, mutations) => {
+        checkpointWrites.push([...mutations]);
+      },
+      replaceDirectoryBaseline: () => undefined,
+    },
+  );
+  const store = useSessionStore.getState();
+  store.initializeSession(serverId, client as unknown as DaemonClient, 1);
+  store.updateSessionServerInfo(serverId, {
+    serverId,
+    hostname: null,
+    version: "test",
+    features: { workspaceMultiplicity: true },
+  });
+  directory.connectionChanged({
+    client: client as unknown as DaemonClient,
+    status: "online",
+    source: { clientGeneration: 1, connectionEpoch: 1 },
+  });
+  directory.setDemand({}, true);
+  await directory.refreshDemand();
+  checkpointWrites.length = 0;
+  return { client, directory, checkpointWrites };
+}
+
+it("batches a burst of 200 workspace_update frames into one store commit and one checkpoint write", async () => {
+  const serverId = "workspace-update-burst-batching";
+  const { client, directory, checkpointWrites } =
+    await createHydratedDirectoryWithCheckpoints(serverId);
+  let workspaceStoreCommits = 0;
+  let lastWorkspaces = useSessionStore.getState().sessions[serverId]?.workspaces;
+  const unsubscribeStore = useSessionStore.subscribe((state) => {
+    const next = state.sessions[serverId]?.workspaces;
+    if (next !== lastWorkspaces) {
+      lastWorkspaces = next;
+      workspaceStoreCommits += 1;
+    }
+  });
+
+  try {
+    for (let index = 0; index < 200; index += 1) {
+      client.emit({
+        type: "workspace_update",
+        payload: { kind: "upsert", workspace: workspacePayload(`ws-burst-${index}`, `${index}`) },
+      });
+    }
+
+    await expect
+      .poll(() => useSessionStore.getState().sessions[serverId]?.workspaces.size)
+      .toBe(200);
+    expect(workspaceStoreCommits).toBe(1);
+    expect(checkpointWrites).toHaveLength(1);
+    expect(checkpointWrites[0]).toHaveLength(200);
+    expect(
+      useSessionStore.getState().sessions[serverId]?.workspaces.get("ws-burst-199")?.name,
+    ).toBe("199");
+  } finally {
+    unsubscribeStore();
+    directory.dispose();
+  }
+});
+
+it("applies duplicate upserts and removals within one workspace_update batch in arrival order", async () => {
+  const serverId = "workspace-update-batch-ordering";
+  const { client, directory, checkpointWrites } =
+    await createHydratedDirectoryWithCheckpoints(serverId);
+
+  try {
+    client.emit({
+      type: "workspace_update",
+      payload: { kind: "upsert", workspace: workspacePayload("ws-1", "v1") },
+    });
+    client.emit({
+      type: "workspace_update",
+      payload: { kind: "upsert", workspace: workspacePayload("ws-1", "v2") },
+    });
+    client.emit({
+      type: "workspace_update",
+      payload: { kind: "upsert", workspace: workspacePayload("ws-2", "ephemeral") },
+    });
+    client.emit({ type: "workspace_update", payload: { kind: "remove", id: "ws-2" } });
+    client.emit({
+      type: "workspace_update",
+      payload: { kind: "upsert", workspace: workspacePayload("ws-3", "kept") },
+    });
+
+    await expect
+      .poll(() => useSessionStore.getState().sessions[serverId]?.workspaces.get("ws-3")?.name)
+      .toBe("kept");
+    const workspaces = useSessionStore.getState().sessions[serverId]?.workspaces;
+    expect(workspaces?.get("ws-1")?.name).toBe("v2");
+    expect(workspaces?.has("ws-2")).toBe(false);
+    expect(checkpointWrites).toHaveLength(1);
+  } finally {
+    directory.dispose();
+  }
+});
+
+it("applies a queued workspace_update before a project.update that follows it", async () => {
+  const serverId = "workspace-update-then-project";
+  const { client, directory } = await createHydratedDirectoryWithCheckpoints(serverId);
+
+  try {
+    client.emit({
+      type: "workspace_update",
+      payload: { kind: "upsert", workspace: workspacePayload("ws-ordered", "before") },
+    });
+    client.emit({
+      type: "project.update",
+      payload: {
+        kind: "upsert",
+        project: {
+          projectId: "project-burst",
+          projectDisplayName: "renamed",
+          projectRootPath: "/repo/burst",
+          projectKind: "git",
+        },
+      },
+    });
+
+    // The project update applies synchronously and must see the workspace it renames.
+    expect(
+      useSessionStore.getState().sessions[serverId]?.workspaces.get("ws-ordered"),
+    ).toMatchObject({ name: "before", projectDisplayName: "renamed" });
+  } finally {
+    directory.dispose();
+  }
 });

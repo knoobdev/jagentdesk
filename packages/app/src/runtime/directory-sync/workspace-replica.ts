@@ -78,8 +78,16 @@ export class WorkspaceDirectoryReplica {
   constructor(private readonly serverId: string) {}
 
   applyDelta(delta: WorkspaceDirectoryDelta): void {
-    const state = this.reconcile(this.read(), [delta]);
-    this.commit(state, delta.kind === "remove" && "id" in delta ? [delta.id] : []);
+    this.applyDeltas([delta]);
+  }
+
+  /** Applies deltas in arrival order as one store commit. */
+  applyDeltas(deltas: readonly WorkspaceDirectoryDelta[]): void {
+    if (deltas.length === 0) return;
+    const removedWorkspaceIds = deltas.flatMap((delta) =>
+      delta.kind === "remove" && "id" in delta ? [delta.id] : [],
+    );
+    this.commit(this.reconcile(this.read(), deltas), removedWorkspaceIds);
   }
 
   commitCached(input: {
