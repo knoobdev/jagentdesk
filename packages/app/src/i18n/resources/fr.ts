@@ -274,6 +274,9 @@ export const fr: TranslationResources = {
       searchPlaceholder: "Rechercher un mode\u2026",
       selectWithValue: "Choisir le mode de l\u2019agent ({{value}})",
     },
+    sheet: {
+      title: "Réglages de l'agent",
+    },
     hints: {
       thinking: "Mode de r\u00E9flexion",
       model: "Changer de modèle",
@@ -1901,6 +1904,11 @@ export const fr: TranslationResources = {
     providers: "Fournisseurs",
     models: "Modèles",
     model: "Modèle",
+    searchModelsAndProfilesPlaceholder: "Rechercher des modèles et des profils…",
+    olderModels: "Modèles plus anciens ({{count}})",
+    allModels: "Tous les modèles ({{count}})",
+    olderTag: "Ancien",
+    allModelsTag: "Tous les modèles",
   },
   providerCatalog: {
     title: "Ajouter un fournisseur",
@@ -3262,6 +3270,15 @@ export const fr: TranslationResources = {
         noSearchMatches: "Aucun modèle ne correspond à votre recherche",
         noneDetected: "Aucun modèle détecté",
         discovered: "D\u00E9tect\u00E9s",
+        shownInfo:
+          "Les modèles cochés apparaissent en premier dans les sélecteurs. La recherche trouve toujours les autres.",
+        shownCount: "Affichés ({{count}})",
+        allShown: "Tous les modèles affichés",
+        resetShown: "Réinitialiser",
+        resetShownLabel: "Afficher tous les modèles dans les sélecteurs",
+        shownReset: "Tous les modèles sont affichés",
+        failedToSaveShown: "Impossible d'enregistrer les modèles affichés",
+        noCustom: "Aucun modèle personnalisé",
         custom: "Modèles personnalisés",
         updated: "Mis \u00E0 jour {{time}}",
       },

@@ -270,6 +270,9 @@ export const ptBR: TranslationResources = {
       searchPlaceholder: "Buscar modos...",
       selectWithValue: "Selecionar modo do agente ({{value}})",
     },
+    sheet: {
+      title: "Configurações do agente",
+    },
     hints: {
       thinking: "Modo de raciocínio",
       model: "Alterar modelo",
@@ -1864,6 +1867,11 @@ export const ptBR: TranslationResources = {
     providers: "Provedores",
     models: "Modelos",
     model: "Modelo",
+    searchModelsAndProfilesPlaceholder: "Buscar modelos e perfis...",
+    olderModels: "Modelos anteriores ({{count}})",
+    allModels: "Todos os modelos ({{count}})",
+    olderTag: "Anterior",
+    allModelsTag: "Todos os modelos",
   },
   providerCatalog: {
     title: "Adicionar provedor",
@@ -3201,6 +3209,15 @@ export const ptBR: TranslationResources = {
         noSearchMatches: "Nenhum modelo corresponde à sua busca",
         noneDetected: "Nenhum modelo detectado",
         discovered: "Descobertos",
+        shownInfo:
+          "Os modelos marcados aparecem primeiro nos seletores. A busca ainda encontra o restante.",
+        shownCount: "Exibidos ({{count}})",
+        allShown: "Todos os modelos exibidos",
+        resetShown: "Redefinir",
+        resetShownLabel: "Exibir todos os modelos nos seletores",
+        shownReset: "Exibindo todos os modelos",
+        failedToSaveShown: "Não foi possível salvar os modelos exibidos",
+        noCustom: "Nenhum modelo personalizado",
         custom: "Modelos personalizados",
         updated: "Atualizado {{time}}",
       },

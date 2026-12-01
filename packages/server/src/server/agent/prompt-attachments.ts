@@ -1,12 +1,23 @@
 import { getForgeDefinitionOrNeutral } from "@jagentdesk/protocol/forge-manifest";
-import type { AgentAttachment } from "@jagentdesk/protocol/messages";
+import type {
+  AgentAttachment,
+  UploadedFileAttachment,
+  UploadedImage,
+} from "@jagentdesk/protocol/messages";
+import { readUploadedImageFile } from "../file-upload/index.js";
 import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-types.js";
 
 const REVIEW_LINE_MARKERS = { add: "+", remove: "-", context: " " } as const;
 
+export interface ResolvedPromptImage {
+  data: string;
+  mimeType: string;
+  uploadedImage?: UploadedImage;
+}
+
 export function buildAgentPrompt(
   text: string,
-  images?: Array<{ data: string; mimeType: string }>,
+  images?: Array<ResolvedPromptImage>,
   attachments?: AgentAttachment[],
 ): AgentPromptInput {
   const normalized = text.trim();
@@ -31,10 +42,68 @@ export function buildAgentPrompt(
     blocks.push({ type: "text", text: normalized });
   }
   for (const image of images ?? []) {
-    blocks.push({ type: "image", data: image.data, mimeType: image.mimeType });
+    blocks.push({
+      type: "image",
+      data: image.data,
+      mimeType: image.mimeType,
+      ...(image.uploadedImage ? { uploadedImage: image.uploadedImage } : {}),
+    });
   }
   blocks.push(...otherAttachments);
   return blocks;
+}
+
+function isUploadedImageAttachment(
+  attachment: AgentAttachment,
+): attachment is UploadedFileAttachment & { role: "image" } {
+  return attachment.type === "uploaded_file" && attachment.role === "image";
+}
+
+export async function resolveAgentPrompt(input: {
+  jagentdeskHome?: string;
+  text: string;
+  images?: Array<{ data: string; mimeType: string }>;
+  attachments?: AgentAttachment[];
+}): Promise<AgentPromptInput> {
+  const resolvedImages: ResolvedPromptImage[] = [...(input.images ?? [])];
+  const uploadedImageAttachments: Array<UploadedFileAttachment & { role: "image" }> = [];
+  const remainingAttachments: AgentAttachment[] = [];
+  for (const attachment of input.attachments ?? []) {
+    if (isUploadedImageAttachment(attachment)) {
+      uploadedImageAttachments.push(attachment);
+    } else {
+      remainingAttachments.push(attachment);
+    }
+  }
+
+  if (uploadedImageAttachments.length > 0) {
+    if (!input.jagentdeskHome) {
+      throw new Error("jagentdeskHome is required to resolve uploaded image attachments.");
+    }
+    for (const attachment of uploadedImageAttachments) {
+      const uploadedImage: UploadedImage = {
+        id: attachment.id,
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType,
+        size: attachment.size,
+        path: attachment.path,
+      };
+      const file = await readUploadedImageFile({
+        jagentdeskHome: input.jagentdeskHome,
+        uploadedImage,
+      });
+      resolvedImages.push({
+        data: file.bytes.toString("base64"),
+        mimeType: attachment.mimeType,
+        uploadedImage: {
+          ...uploadedImage,
+          size: file.size,
+          path: file.resolvedPath,
+        },
+      });
+    }
+  }
+  return buildAgentPrompt(input.text, resolvedImages, remainingAttachments);
 }
 
 export function renderPromptAttachmentAsText(attachment: AgentAttachment): string {
@@ -228,4 +297,17 @@ export function buildAgentBranchNameSeed(
     parts.push(["<attachments>", renderedAttachments.join("\n\n"), "</attachments>"].join("\n"));
   }
   return parts.length > 0 ? parts.join("\n\n") : undefined;
+}
+
+/**
+ * The prompt a provider receives: image blocks keep only their bytes and type. `uploadedImage`
+ * is daemon-only metadata for the timeline thumbnail; plugin providers validate their input
+ * strictly and reject it.
+ */
+export function toProviderPrompt(prompt: AgentPromptInput): AgentPromptInput {
+  if (typeof prompt === "string") return prompt;
+  if (!prompt.some((block) => block.type === "image" && block.uploadedImage)) return prompt;
+  return prompt.map((block) =>
+    block.type === "image" ? { type: "image", data: block.data, mimeType: block.mimeType } : block,
+  );
 }

@@ -237,6 +237,7 @@ import { createBuiltinWorktreeAccess } from "./plugins/builtin/worktree-access.j
 import { TunnelManager } from "./tunnels/tunnel-manager.js";
 import { DaemonConfigStore, type MutableDaemonConfig } from "./daemon-config-store.js";
 import { PluginService } from "./plugins/index.js";
+import { TunnelManager as PluginTunnelManager } from "./tunnels/index.js";
 import { ManagedPluginSources } from "./plugins/managed-source.js";
 import { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
@@ -334,6 +335,12 @@ import {
 } from "./hub/relationship-remote.js";
 import { DaemonExecutions } from "./hub/daemon-executions.js";
 import { hubScopesForPermissions } from "./authorization/index.js";
+import {
+  createLoopbackAgentEndpoint,
+  formatHostForHttpUrl,
+  isLoopbackRemoteAddress,
+  type LoopbackAgentEndpoint,
+} from "./loopback-agent-endpoint.js";
 
 const MAX_MCP_DEBUG_BATCH_ITEMS = 10;
 /** How long an agent's MCP tool list may lag state outside its catalog fingerprint. */
@@ -341,10 +348,6 @@ const AGENT_TOOL_CATALOG_TTL_MS = 15_000;
 const REDACTED_LOG_VALUE = "[redacted]";
 const DOWNLOAD_OPEN_FLAGS =
   process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
-
-function formatHostForHttpUrl(host: string): string {
-  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-}
 
 function resolveAgentMcpClientHost(host: string): string {
   if (host === "0.0.0.0") {
@@ -356,34 +359,12 @@ function resolveAgentMcpClientHost(host: string): string {
   return host;
 }
 
-function createAgentMcpBaseUrl(listenTarget: ListenTarget | null): string | null {
-  if (!listenTarget || listenTarget.type !== "tcp") {
-    return null;
-  }
-  const host = resolveAgentMcpClientHost(listenTarget.host);
-  return new URL(
-    "/mcp/agents",
-    `http://${formatHostForHttpUrl(host)}:${listenTarget.port}`,
-  ).toString();
-}
-
 function createLoopbackBaseUrl(listenTarget: ListenTarget | null): string | null {
   if (!listenTarget || listenTarget.type !== "tcp") {
     return null;
   }
   const host = resolveAgentMcpClientHost(listenTarget.host);
   return `http://${formatHostForHttpUrl(host)}:${listenTarget.port}`;
-}
-
-function createTerminalActivityUrl(listenTarget: ListenTarget | null): string | null {
-  if (!listenTarget || listenTarget.type !== "tcp") {
-    return null;
-  }
-  const host = resolveAgentMcpClientHost(listenTarget.host);
-  return new URL(
-    "/api/terminal-activity",
-    `http://${formatHostForHttpUrl(host)}:${listenTarget.port}`,
-  ).toString();
 }
 
 const TerminalActivityReportSchema = z.object({
@@ -397,12 +378,6 @@ const TERMINAL_ACTIVITY_STATE_MAP = {
   idle: "idle",
   "needs-input": "attention",
 } as const;
-
-const LOOPBACK_REMOTE_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
-
-function isLoopbackRemoteAddress(remoteAddress: string | undefined): boolean {
-  return remoteAddress !== undefined && LOOPBACK_REMOTE_ADDRESSES.has(remoteAddress);
-}
 
 export function createTerminalActivityRouteHandler(
   terminalManager: TerminalManager,
@@ -605,6 +580,7 @@ export interface JAgentDeskDaemon {
   agentStorage: AgentStorage;
   terminalManager: TerminalManager;
   serviceProxy: ServiceProxySubsystem;
+  tunnelManager: PluginTunnelManager;
   scriptRuntimeStore: WorkspaceScriptRuntimeStore;
   browserToolsBroker: BrowserToolsBroker;
   start(): Promise<void>;
@@ -783,13 +759,20 @@ export async function createJAgentDeskDaemon(
     },
   );
   const browserToolsBroker = new BrowserToolsBroker({});
+  // Plugin tunnels (ADR-0079): exposures never target the daemon's own listeners.
+  const tunnelManager = new PluginTunnelManager({
+    logger,
+    reservedPorts: () => daemonControlPorts(boundListenTarget, loopbackAgentEndpoint),
+  });
   // Built-ins load independently of the user-plugin switch. Managed git sources
   // back marketplace installs and are rebranded before compilation.
   const pluginRuntime = new PluginService(logger, daemonConfigStore, daemonVersion, {
+    tunnelManager,
     resolveUsageLaunch: (provider) => providerSnapshotManager.resolveUsageLaunch(provider),
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
       usageSession: (id) => agentManager.usageSession(id),
+      providerEnvironments: () => providerSnapshotManager.listProviderEnvironments(),
       resolveLaunch: (provider) => providerSnapshotManager.resolveUsageLaunch(provider),
       isProviderActive: (provider, options) =>
         providerSnapshotManager.isProviderActiveForUsage(provider, options),
@@ -866,6 +849,7 @@ export async function createJAgentDeskDaemon(
   const app = express();
   app.set("trust proxy", resolveExpressTrustProxySetting(config));
   let boundListenTarget: ListenTarget | null = null;
+  let loopbackAgentEndpoint: LoopbackAgentEndpoint | null = null;
   let workspaceRegistry: FileBackedWorkspaceRegistry | null = null;
   // SSH servers (spec 25 / ADR-0027): storage under <home>/ssh, secrets in its encrypted
   // store, prompts + connection state fan out to every connected client (wsServer is
@@ -886,7 +870,7 @@ export async function createJAgentDeskDaemon(
     jagentdeskHome: config.jagentdeskHome,
     jagentdeskVersion: daemonVersion,
     logger,
-    getTerminalActivityUrl: () => createTerminalActivityUrl(boundListenTarget),
+    getTerminalActivityUrl: () => loopbackAgentEndpoint?.getTerminalActivityUrl() ?? null,
   });
   // SSH terminals run on the remote host, where a plugin's launch wrap does not exist; only local
   // terminals run through terminal.create.before.
@@ -982,12 +966,10 @@ export async function createJAgentDeskDaemon(
     next();
   });
 
+  const handleTerminalActivityRequest = createTerminalActivityRouteHandler(terminalManager);
+
   // Local, harmless, and token-gated; deliberately skips daemon auth.
-  app.post(
-    "/api/terminal-activity",
-    express.json(),
-    createTerminalActivityRouteHandler(terminalManager),
-  );
+  app.post("/api/terminal-activity", express.json(), handleTerminalActivityRequest);
 
   // Spec 04 §27b item 3b: the agent shims (`open`, `xdg-open`, BROWSER) post web targets here and
   // the in-app tab loads opened local files from the file route. Loopback only; the open route
@@ -1302,6 +1284,9 @@ export async function createJAgentDeskDaemon(
       providerSnapshotManager.replacePluginProviders(pluginRuntime.getProviderRegistrations()),
     );
   });
+  const unsubscribeObservedUsage = agentManager.onUsageObserved((agentId, observation) =>
+    pluginRuntime.observeUsage(agentId, observation),
+  );
 
   const detachAgentStoragePersistence = attachAgentStoragePersistence(
     logger,
@@ -2246,6 +2231,7 @@ export async function createJAgentDeskDaemon(
 
   const mcpEnabled = config.mcpEnabled ?? true;
   let agentMcpBaseUrl: string | null = null;
+  let agentMcpRequestHandler: express.RequestHandler | null = null;
   if (mcpEnabled) {
     const agentMcpRoute = "/mcp/agents";
     const normalizeAgentMcpProtocol = createAgentMcpProtocolNormalizer(logger);
@@ -2397,9 +2383,21 @@ export async function createJAgentDeskDaemon(
     app.get(agentMcpRoute, handleAgentMcpRequest);
     app.delete(agentMcpRoute, handleAgentMcpRequest);
     logger.info({ route: agentMcpRoute }, "Agent MCP server mounted on main app");
+    agentMcpRequestHandler = handleAgentMcpRequest;
   } else {
     logger.info("Agent MCP HTTP endpoint disabled");
   }
+
+  // Local agents reach /mcp/agents and /api/terminal-activity over HTTP loopback. Unix-socket,
+  // named-pipe, and non-loopback daemons get a dedicated 127.0.0.1:0 endpoint for just those routes.
+  loopbackAgentEndpoint = createLoopbackAgentEndpoint({
+    handleAgentMcpRequest:
+      agentMcpRequestHandler ??
+      ((_req, res) => {
+        res.status(404).json({ error: "Agent MCP endpoint disabled" });
+      }),
+    handleTerminalActivityRequest,
+  });
 
   logger.info({ elapsed: elapsed() }, "Bootstrap complete, ready to start listening");
 
@@ -2479,7 +2477,21 @@ export async function createJAgentDeskDaemon(
             }).catch((error: unknown) => {
               logger.warn({ err: error }, "Could not write the agent shim endpoint");
             });
-            const mcpBaseUrl = mcpEnabled ? createAgentMcpBaseUrl(boundListenTarget) : null;
+            if (!loopbackAgentEndpoint) {
+              throw new Error("Loopback agent endpoint was not initialized");
+            }
+            const startedAgentEndpoint = await loopbackAgentEndpoint.start(boundListenTarget);
+            if (startedAgentEndpoint.dedicated) {
+              logger.info(
+                {
+                  host: startedAgentEndpoint.target.host,
+                  port: startedAgentEndpoint.target.port,
+                  elapsed: elapsed(),
+                },
+                `Internal loopback agent endpoint listening on http://${startedAgentEndpoint.target.host}:${startedAgentEndpoint.target.port}`,
+              );
+            }
+            const mcpBaseUrl = mcpEnabled ? loopbackAgentEndpoint.getMcpBaseUrl() : null;
             agentMcpBaseUrl = config.mcpInjectIntoAgents === false ? null : mcpBaseUrl;
             agentManager.setMcpBaseUrl(agentMcpBaseUrl);
             agentManager.setJAgentDeskToolsEnabled(config.mcpInjectIntoAgents !== false);
@@ -2594,6 +2606,7 @@ export async function createJAgentDeskDaemon(
               sshService,
               workspaceArchiveOperations,
               config.pushNotifications,
+              tunnelManager,
             );
             wsServer.setHostDial(async (target) => {
               const proxy = tsnetListener?.getTailnetSocks();
@@ -2740,9 +2753,12 @@ export async function createJAgentDeskDaemon(
       scriptHealthMonitor.start();
     } catch (error) {
       unsubscribePluginProviders();
+      unsubscribeObservedUsage();
+      await tunnelManager.closeAll().catch(() => undefined);
       await pluginRuntime.stopAllPlugins().catch(() => undefined);
       await serviceProxy.stopStandalone().catch(() => undefined);
       await agentProviderRuntime.shutdown().catch(() => undefined);
+      await loopbackAgentEndpoint?.stop().catch(() => undefined);
       if (mainStarted) {
         httpServer.closeAllConnections();
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
@@ -2755,6 +2771,7 @@ export async function createJAgentDeskDaemon(
     const keepTerminals = options?.keepTerminals === true;
     let terminalShutdownError: unknown = null;
     unsubscribePluginProviders();
+    unsubscribeObservedUsage();
     await hubRelationships.stop();
     workspaceReconciliation.dispose();
     scriptHealthMonitor.stop();
@@ -2802,6 +2819,11 @@ export async function createJAgentDeskDaemon(
       );
       await agentStorage.flush().catch(() => undefined);
     }
+    await withTimeout({
+      promise: tunnelManager.closeAll(),
+      timeoutMs: TUNNEL_CLOSE_TIMEOUT_MS,
+      label: "close active tunnels",
+    }).catch((error) => logger.warn({ err: error }, "Failed to close active tunnels"));
     await pluginRuntime.stopAllPlugins().catch(() => undefined);
     try {
       if (keepTerminals) {
@@ -2835,6 +2857,7 @@ export async function createJAgentDeskDaemon(
     }
     forgeResolver.dispose();
     await serviceProxy.stopStandalone();
+    await loopbackAgentEndpoint?.stop();
     // Force-drop remaining sockets so httpServer.close() resolves promptly.
     // We've already closed wsServer (which sent ws-layer close frames) and
     // stopped every other service, so anything still attached is a TCP
@@ -2861,6 +2884,7 @@ export async function createJAgentDeskDaemon(
     agentStorage,
     terminalManager,
     serviceProxy,
+    tunnelManager,
     scriptRuntimeStore,
     browserToolsBroker,
     start,
@@ -2885,6 +2909,20 @@ function resolveBundledShareAppDist(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+const TUNNEL_CLOSE_TIMEOUT_MS = 10_000;
+
+/** The TCP ports this daemon listens on: its API/WebSocket listener and the agent endpoint. */
+function daemonControlPorts(
+  listen: ListenTarget | null,
+  agentEndpoint: LoopbackAgentEndpoint | null,
+): number[] {
+  const ports: number[] = [];
+  if (listen?.type === "tcp") ports.push(listen.port);
+  const endpoint = agentEndpoint?.getTarget();
+  if (endpoint) ports.push(endpoint.port);
+  return ports;
 }
 
 async function closeAllAgents(logger: Logger, agentManager: AgentManager): Promise<void> {

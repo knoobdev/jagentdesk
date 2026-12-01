@@ -26,6 +26,7 @@ export function createPluginWorkspaceSnapshot(
     statusEnteredAt: workspace.statusEnteredAt?.toISOString() ?? null,
     archivingAt: workspace.archivingAt,
     diffStat,
+    metadata: cloneAndFreeze(workspace.metadata ?? {}),
     parentWorkspaceId: workspace.parentWorkspaceId ?? null,
   });
   workspaceSnapshots.set(workspace, snapshot);

@@ -60,6 +60,9 @@ export const BUILTIN_PLUGIN_FEATURES = {
   "antigravity-provider": [],
   "muse-provider": [],
   "worktree-include": [],
+  // Plugin tunnel providers (ADR-0079): server_info carries `tunnelProviders` when any is on.
+  "cloudflared-tunnel": [],
+  "tailscale-funnel": [],
   docker: ["docker"],
   clusters: ["clusters"],
   databases: ["databases"],

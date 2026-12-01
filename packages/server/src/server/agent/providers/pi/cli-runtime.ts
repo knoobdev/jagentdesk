@@ -3,7 +3,7 @@ import { readPiTranscript, type PiTranscript } from "./transcript.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Logger } from "pino";
 
-import type { ProviderRuntimeSettings } from "../../provider-launch-config.js";
+import { createProviderEnv, type ProviderRuntimeSettings } from "../../provider-launch-config.js";
 import {
   JSONL_RPC_NO_TIMEOUT,
   JsonlRpcProcess,
@@ -56,6 +56,11 @@ export class PiCliRuntime implements PiRuntime {
       command: this.command,
       runtimeSettings: this.options.runtimeSettings,
       session: input,
+    });
+    // Full provider env so loopback NO_PROXY reaches the JAgentDesk MCP server through user proxies.
+    launch.env = createProviderEnv({
+      baseEnv: globalThis.process.env,
+      overlays: [launch.env],
     });
     const [command, ...args] = launch.argv;
     const processLaunch: JsonlRpcLaunch = {

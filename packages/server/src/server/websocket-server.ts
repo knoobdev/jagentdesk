@@ -1,4 +1,5 @@
 import { SasPairing } from "./pairing/sas.js";
+import type { TunnelManager } from "./tunnels/index.js";
 import type { HostDial } from "@jagentdesk/client/node";
 import { ConnectedHosts, DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
@@ -769,6 +770,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly daemonConfigStore: DaemonConfigStore;
 
   private readonly pushNotifications: PushNotifications;
+  private readonly tunnelManager: TunnelManager | null;
 
   private readonly pushNotificationSender: PushNotificationSender;
 
@@ -953,8 +955,10 @@ export class VoiceAssistantWebSocketServer {
     sshService?: SshService | null,
     private readonly workspaceArchiveOperations: WorkspaceArchiveOperations = new WorkspaceArchiveOperations(),
     pushNotifications?: PushNotifications,
+    tunnelManager?: TunnelManager | null,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
+    this.tunnelManager = tunnelManager ?? null;
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
     this.serverId = serverId;
     if (typeof daemonVersion !== "string" || daemonVersion.trim().length === 0) {
@@ -2334,6 +2338,7 @@ export class VoiceAssistantWebSocketServer {
           permissions,
         }),
       pushNotifications: this.pushNotifications,
+      tunnelManager: this.tunnelManager,
       notificationFeed: this.notificationFeed,
       browserTabViewers: this.browserTabViewers,
       hostStats: this.hostStats,
@@ -2850,6 +2855,12 @@ export class VoiceAssistantWebSocketServer {
         agentConfigApply: true,
         // COMPAT(networkTunnel): added in v0.12.4, remove gate after 2027-05-26.
         networkTunnel: true,
+        // COMPAT(providerShownModels): added in v0.12.8, remove gate after 2027-06-01.
+        providerShownModels: true,
+        // COMPAT(uploadedImageAttachments): added in v0.12.8, remove gate after 2027-06-01.
+        uploadedImageAttachments: true,
+        // COMPAT(tunnelProviders): added in v0.12.8, remove gate after 2027-06-01.
+        ...(this.tunnelManager ? { tunnelProviders: true } : {}),
         creationLifecycle: true,
         workspaceSetupObservation: true,
         providerInstallation: true,
@@ -3001,6 +3012,8 @@ export class VoiceAssistantWebSocketServer {
         agentMessageBatching: true,
         // COMPAT(agentActiveTurnBehaviors): added in v0.9.59, remove gate after 2027-05-24.
         agentActiveTurnBehaviors: true,
+        // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+        nonAgentMessageQueue: true,
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
         stableProjectIdentity: true,
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
@@ -3065,6 +3078,8 @@ export class VoiceAssistantWebSocketServer {
               explicitEventSubscriptions: true,
             }
           : {}),
+        // COMPAT(usageReportUpdates): added in v0.12.8 (Paseo v0.18.2), remove gate after 2027-05-27.
+        usageReportUpdates: true,
         // Relay second path (spec 35 / ADR-0048): with it the pairing offer
         // carries `relay` and server_info carries the descriptor above.
         relay: this.daemonRuntimeConfig?.getRelayConfig?.()?.enabled === true,

@@ -88,7 +88,7 @@ function deliverPendingAsk(
     agentId,
     text: message,
     attachments: [],
-    encodeImages: async () => undefined,
+    uploadImages: async () => undefined,
     submission: createMessageSubmissionWriter(serverId),
     skillIds: turnSkills.skillIds,
   })

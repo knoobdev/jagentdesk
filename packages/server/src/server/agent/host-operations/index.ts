@@ -1,4 +1,5 @@
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
+import type { JsonValue } from "@jagentdesk/protocol/agent-types";
 import { parentAddressLabels } from "@jagentdesk/protocol/agent-labels";
 import type { AgentActiveTurnBehavior, AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import { randomUUID } from "node:crypto";
@@ -22,7 +23,12 @@ import {
   type BackgroundCaller,
 } from "../create-agent/intent.js";
 import { expandUserPath } from "../../path-utils.js";
-import type { JAgentDeskToolExecutionContext, JAgentDeskToolResult } from "../tools/types.js";
+import { applyRecordPatch } from "../../record-patch.js";
+import {
+  JAgentDeskToolInputError,
+  type JAgentDeskToolExecutionContext,
+  type JAgentDeskToolResult,
+} from "../tools/types.js";
 
 export class HostOperationRejectedError extends Error {
   readonly code: unknown;
@@ -45,6 +51,7 @@ export interface HostOperations {
   createAgent: HostOperation;
   createWorkspace: HostOperation;
   listWorkspaces: HostOperation;
+  updateWorkspace: HostOperation;
   sendPrompt: HostOperation;
   getStatus: HostOperation;
   getActivity: HostOperation;
@@ -374,6 +381,14 @@ export function createHostResolver(input: {
                       worktreeSlug: args.worktreeSlug as string | undefined,
                     },
               title: args.title as string | undefined,
+              ...(args.metadata !== undefined
+                ? {
+                    metadata: applyRecordPatch<JsonValue>(
+                      {},
+                      args.metadata as Record<string, JsonValue>,
+                    ),
+                  }
+                : {}),
               background: inheritWorkspaceBackground(
                 args.background as boolean | undefined,
                 input.caller(),
@@ -382,6 +397,31 @@ export function createHostResolver(input: {
             if (response.error || !response.workspace)
               throw new Error(response.error ?? "Workspace creation failed");
             return result(workspaceSummary(response.workspace));
+          },
+          async updateWorkspace(args) {
+            const workspaceId = typeof args.workspaceId === "string" ? args.workspaceId.trim() : "";
+            if (!workspaceId) {
+              throw new JAgentDeskToolInputError(
+                "workspaceId is required when targeting a remote host",
+              );
+            }
+            const title = args.title as string | null | undefined;
+            const metadata = args.metadata as Record<string, JsonValue> | undefined;
+            if (title === undefined && metadata === undefined) {
+              throw new JAgentDeskToolInputError(
+                "Specify at least one field to update: title or metadata",
+              );
+            }
+            // Apply metadata first so a host without entityMetadata fails before touching title.
+            if (metadata !== undefined) {
+              await client.setWorkspaceMetadata(workspaceId, metadata);
+            }
+            if (title !== undefined) {
+              await client.setWorkspaceTitle(workspaceId, title);
+            }
+            const updated = await client.findWorkspace(workspaceId);
+            if (!updated) throw new JAgentDeskToolInputError(`Workspace ${workspaceId} not found`);
+            return result(workspaceSummary(updated));
           },
         }),
       );
@@ -397,6 +437,7 @@ function workspaceSummary(workspace: FetchWorkspacesEntry) {
     kind: workspace.workspaceKind === "checkout" ? "local_checkout" : workspace.workspaceKind,
     title: workspace.title,
     background: workspace.background,
+    metadata: workspace.metadata ?? {},
   };
 }
 

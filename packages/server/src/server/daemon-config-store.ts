@@ -235,13 +235,50 @@ export function applyMutableProviderConfigToOverrides(
 
   const nextOverrides: Record<string, ProviderOverride> = { ...baseOverrides };
   for (const [providerId, providerConfig] of Object.entries(mutableProviders ?? {})) {
-    nextOverrides[providerId] = {
+    nextOverrides[providerId] = withNormalizedShownModels({
       ...nextOverrides[providerId],
       ...ProviderOverrideSchema.strip().parse(providerConfig),
-    };
+    });
   }
 
   return nextOverrides;
+}
+
+/** Shown models keep their first-picked order; an empty list means show every model. */
+function withNormalizedShownModels<T extends { shownModels?: string[] }>(provider: T): T {
+  if (provider.shownModels === undefined) return provider;
+  const { shownModels, ...rest } = provider;
+  const unique = [...new Set(shownModels)];
+  return (unique.length > 0 ? { ...rest, shownModels: unique } : rest) as T;
+}
+
+function withoutClearedShownModels(
+  overrides: Record<string, ProviderOverride> | undefined,
+  mutableProviders: MutableDaemonConfig["providers"] | undefined,
+): Record<string, ProviderOverride> | undefined {
+  if (!overrides || !mutableProviders) return overrides;
+  let next: Record<string, ProviderOverride> | undefined;
+  for (const [providerId, override] of Object.entries(overrides)) {
+    const mutable = mutableProviders[providerId];
+    if (!mutable || mutable.shownModels !== undefined || override.shownModels === undefined) {
+      continue;
+    }
+    const { shownModels: _cleared, ...rest } = override;
+    next ??= { ...overrides };
+    next[providerId] = rest;
+  }
+  return next ?? overrides;
+}
+
+function withNormalizedProvidersShownModels(
+  providers: MutableDaemonConfig["providers"],
+): MutableDaemonConfig["providers"] {
+  return Object.fromEntries(
+    Object.entries(providers).map(([providerId, provider]) => [
+      providerId,
+      withNormalizedShownModels(provider),
+    ]),
+  );
 }
 
 export class DaemonConfigStore {
@@ -352,6 +389,11 @@ export class DaemonConfigStore {
       configPatch.orchestration = orchestrationRest;
     }
     const merged = omitOrchestrationRoles(deepMerge(this.current, configPatch), removedRoleIds);
+    if (isRecord(merged.providers)) {
+      merged.providers = withNormalizedProvidersShownModels(
+        merged.providers as MutableDaemonConfig["providers"],
+      );
+    }
     const speechPersisted = this.readPatchedSpeech(speechPatch, merged);
     const next = MutableDaemonConfigSchema.parse(
       omitPluginsFromConfig(
@@ -501,8 +543,10 @@ function mergeMutableConfigIntoPersistedConfig(params: {
     persisted.agents?.providers as Record<string, ProviderOverride> | undefined,
     removeProviders,
   );
+  // The mutable config is the whole live config, so a provider it lists without shown models
+  // has none; the persisted list must not survive a clear.
   const providerOverrides = applyMutableProviderConfigToOverrides(
-    persistedProviderOverrides,
+    withoutClearedShownModels(persistedProviderOverrides, mutable.providers),
     mutable.providers,
   );
   const persistedAgents = omitProvidersFromPersistedAgents(persisted.agents);

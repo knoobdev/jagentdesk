@@ -31,6 +31,8 @@ interface SegmentedControlProps<T extends string> {
   hideLabels?: boolean;
   /** Share the container's width equally between the segments, for a control that heads a surface. */
   fill?: boolean;
+  /** Let the segments run onto more lines when they do not fit on one. */
+  wrap?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -63,6 +65,7 @@ export function SegmentedControl<T extends string>({
   size = "md",
   hideLabels = false,
   fill = false,
+  wrap = false,
   style,
   testID,
 }: SegmentedControlProps<T>) {
@@ -79,8 +82,14 @@ export function SegmentedControl<T extends string>({
   // Gumloop shows these choices as underlined text tabs (To Do / Done / Delegated).
   const underline = useIsGumloopTheme();
   const containerStyle = useMemo(
-    () => [styles.container, containerSizeStyle, underline && styles.containerUnderline, style],
-    [containerSizeStyle, style, underline],
+    () => [
+      styles.container,
+      containerSizeStyle,
+      underline && styles.containerUnderline,
+      wrap && styles.containerWrap,
+      style,
+    ],
+    [containerSizeStyle, style, underline, wrap],
   );
 
   return (
@@ -213,6 +222,9 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       backgroundColor: "transparent",
       gap: theme.spacing[1],
+    },
+    containerWrap: {
+      flexWrap: "wrap",
     },
     containerXs: {
       ...geometry.segmentedContainerXs,

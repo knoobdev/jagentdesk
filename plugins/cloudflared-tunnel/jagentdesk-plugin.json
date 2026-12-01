@@ -1,0 +1,12 @@
+{
+  "id": "cloudflared-tunnel",
+  "requirements": {
+    "jagentdesk": ">=0.12.7"
+  },
+  "kind": "builtin",
+  "name": "Cloudflare quick tunnels",
+  "description": "Expose a local HTTP service at a public trycloudflare.com URL through cloudflared.",
+  "defaultEnabled": false,
+  "requires": [],
+  "builtinOrder": 38
+}

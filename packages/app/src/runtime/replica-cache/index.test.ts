@@ -7,7 +7,10 @@ import {
 } from "@/stores/session-store";
 import type { StreamItem } from "@/types/stream";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
-import { createPluginAgentSnapshot } from "@/plugins/client-state/snapshots";
+import {
+  createPluginAgentSnapshot,
+  createPluginWorkspaceSnapshot,
+} from "@/plugins/client-state/snapshots";
 import { ReplicaCache } from ".";
 import type { DirectoryCheckpoint } from "@/runtime/replica-cache";
 import { replicaPayloadBytes } from "./payload-bytes";
@@ -1046,4 +1049,57 @@ it("restores agent metadata for plugins when the directory cache reopens", async
     createPluginAgentSnapshot(restored.agents.get("agent-1")!, "workspace-1").metadata,
   ).toEqual(metadata);
   expect(restored.checkpoint).toEqual(baseline.checkpoint);
+});
+
+it("retains workspace metadata across replica-cache reload and invalidates pre-metadata rows", async () => {
+  const storage = new MemoryStorage();
+  const writer = createCache(storage);
+  const checkpoint: DirectoryCheckpoint = {
+    agents: { generation: "g", afterSeq: 12 },
+    projects: { generation: "g", afterSeq: 4 },
+    workspaces: { generation: "g", afterSeq: 8 },
+  };
+  const baseline = directory(checkpoint);
+  const withMetadata = normalizeWorkspaceDescriptor({
+    ...workspacePayload(),
+    metadata: {
+      issues: ["https://github.com/jagentdesk/jagentdesk/issues/42"],
+      body: "Persisted across app restart",
+    },
+  });
+  baseline.workspaces.set(withMetadata.id, withMetadata);
+  commitDirectory(writer, SERVER_ID, baseline);
+  await writer.flush();
+
+  const restoredDirectory = await createCache(storage).readDirectory(SERVER_ID);
+  const restoredWorkspace = restoredDirectory.workspaces.get(withMetadata.id);
+  expect(restoredWorkspace?.metadata).toEqual({
+    issues: ["https://github.com/jagentdesk/jagentdesk/issues/42"],
+    body: "Persisted across app restart",
+  });
+  expect(createPluginWorkspaceSnapshot(restoredWorkspace!).metadata).toEqual({
+    issues: ["https://github.com/jagentdesk/jagentdesk/issues/42"],
+    body: "Persisted across app restart",
+  });
+
+  const restoredSingle = await createCache(storage).readWorkspace(SERVER_ID, withMetadata.id);
+  expect(restoredSingle?.workspace.metadata).toEqual({
+    issues: ["https://github.com/jagentdesk/jagentdesk/issues/42"],
+    body: "Persisted across app restart",
+  });
+
+  // Simulate a cached workspace row written before metadata was stored: it must invalidate
+  // the workspace cursor so the daemon resends workspaces with their metadata on reconnect.
+  const key = `${SERVER_ID}:workspace:${withMetadata.id}`;
+  const row = storage.rows.get(key)!;
+  const legacyPayload = JSON.parse(row.payload) as Record<string, unknown>;
+  delete legacyPayload.metadata;
+  storage.rows.set(key, { ...row, payload: JSON.stringify(legacyPayload) });
+
+  const afterLegacy = await createCache(storage).readDirectory(SERVER_ID);
+  expect(afterLegacy.workspaces.size).toBe(0);
+  expect(afterLegacy.checkpoint).toEqual({
+    agents: checkpoint.agents,
+    projects: checkpoint.projects,
+  });
 });

@@ -43,6 +43,8 @@ export const BUNDLED_PLUGIN_IDS = [
   "opencode-go-usage-source",
   "openrouter-host-usage-source",
   "zai-usage-source",
+  "cloudflared-tunnel",
+  "tailscale-funnel",
 ] as const;
 export const BUILTIN_PLUGIN_IDS = [...STATIC_BUILTIN_PLUGIN_IDS, ...BUNDLED_PLUGIN_IDS] as const;
 export const GENERATED_BUILTIN_MANIFESTS = [
@@ -346,6 +348,21 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     name: "Remote devices",
     description: "Let agents control computers and phones through a device agent over the relay.",
     defaultEnabled: true,
+    requires: [],
+  },
+  {
+    id: "cloudflared-tunnel",
+    name: "Cloudflare quick tunnels",
+    description:
+      "Expose a local HTTP service at a public trycloudflare.com URL through cloudflared.",
+    defaultEnabled: false,
+    requires: [],
+  },
+  {
+    id: "tailscale-funnel",
+    name: "Tailscale Funnel",
+    description: "Expose a local HTTP service at a public URL through Tailscale Funnel.",
+    defaultEnabled: false,
     requires: [],
   },
 ] as const;

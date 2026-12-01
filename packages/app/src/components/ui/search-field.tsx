@@ -24,6 +24,13 @@ export interface SearchFieldProps {
   /** Falls back to `placeholder`, which already names the field. */
   accessibilityLabel?: string;
   clearAccessibilityLabel: string;
+  /** Fill the container, for a search that heads one list. Defaults to the filter rail's width. */
+  fullWidth?: boolean;
+  /**
+   * `card` matches a compact `SettingsCard` row's height, corner radius, horizontal inset, and
+   * leading glyph rail so a docked sheet search aligns with the cards above it.
+   */
+  variant?: "default" | "card";
   testID?: string;
   clearTestID?: string;
 }
@@ -41,6 +48,8 @@ export function SearchField({
   placeholder,
   accessibilityLabel,
   clearAccessibilityLabel,
+  fullWidth = false,
+  variant = "default",
   testID,
   clearTestID,
 }: SearchFieldProps): ReactElement {
@@ -52,10 +61,19 @@ export function SearchField({
     inputRef.current?.clear();
     onChangeText("");
   }, [onChangeText]);
+  const card = variant === "card";
+  const leadingIcon = <ThemedSearch uniProps={mutedColorMapping} />;
 
   return (
-    <View style={[styles.field, isFocused && styles.fieldFocused]}>
-      <ThemedSearch uniProps={mutedColorMapping} />
+    <View
+      style={[
+        styles.field,
+        card && styles.fieldCard,
+        fullWidth && styles.fieldFullWidth,
+        isFocused && styles.fieldFocused,
+      ]}
+    >
+      {card ? <View style={styles.leadingSlot}>{leadingIcon}</View> : leadingIcon}
       <ThemedTextInput
         testID={testID}
         ref={inputRef}
@@ -77,6 +95,7 @@ export function SearchField({
           accessibilityRole="button"
           accessibilityLabel={clearAccessibilityLabel}
           hitSlop={8}
+          style={card ? styles.clearSlot : undefined}
         >
           <ThemedX size={14} uniProps={mutedColorMapping} />
         </Pressable>
@@ -103,6 +122,28 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.border,
   },
+  fieldCard: {
+    // Matches a collapsed SettingsCard row: 44pt inner row height + 1px top/bottom border = 46pt.
+    height: 46,
+    paddingVertical: 0,
+    paddingHorizontal: { xs: theme.spacing[4], md: theme.spacing[3] },
+    borderRadius: theme.borderRadius.lg,
+  },
+  leadingSlot: {
+    width: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  clearSlot: {
+    width: 18,
+    height: 18,
+    marginRight: -theme.spacing[1],
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  fieldFullWidth: {
+    maxWidth: "100%",
+  },
   fieldFocused: {
     borderColor: theme.colors.borderAccent,
     backgroundColor: theme.colors.surface2,
@@ -111,7 +152,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     padding: 0,
-    height: 20,
+    minHeight: 20,
     // The browser's focus ring would sit inside the field's own focus border.
     // `outlineWidth` is typed on ViewStyle since RN 0.81 and is a no-op on
     // native, so this needs neither a cast nor a platform branch.
