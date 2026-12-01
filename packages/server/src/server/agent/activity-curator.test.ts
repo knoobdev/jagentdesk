@@ -1,3 +1,4 @@
+import { formatAgentMessage } from "./agent-messages/envelope.js";
 import { describe, expect, it } from "vitest";
 import { buildAgentForkContextAttachment, curateAgentActivity } from "./activity-curator.js";
 import type { AgentTimelineItem } from "./agent-sdk-types.js";
@@ -95,7 +96,30 @@ describe("curateAgentActivity", () => {
     ];
 
     expect(curateAgentActivity(timeline)).toBe(
-      "[Message from CI lead] CI lead\nTake ownership.\nRead the handoff.\n[agt_child finished] agt_child\nChild is done.",
+      "[Message from CI lead] CI lead\nTake ownership.\nRead the handoff.\n[Agent finished] agt_child\nChild is done.",
+    );
+  });
+
+  it("reads rows that still hold a raw v1 envelope or trailing marker as delivered messages", () => {
+    const v1 =
+      '<jagentdesk-system version="1" kind="agent-message" source-agent-id="agt_lead" message-id="m1" source-agent-title="CI lead">\nTake &lt;ownership&gt;.\n</jagentdesk-system>';
+    const marked = formatAgentMessage({
+      id: "m2",
+      source: {
+        kind: "agent-notification",
+        agentId: "agt_child",
+        title: "Child",
+        event: "finished",
+      },
+      text: "Child is done.",
+    });
+    const result = curateAgentActivity([
+      { type: "user_message", text: v1 },
+      { type: "user_message", text: marked },
+      { type: "user_message", text: "Plain request" },
+    ]);
+    expect(result).toBe(
+      "[Message from CI lead] CI lead\nTake <ownership>.\n[Agent finished] Child\nChild is done.\n[User] Plain request",
     );
   });
 
