@@ -89,6 +89,10 @@ describe("OpenCodeServerManager generations", () => {
     const acquisition = await manager.acquireCurrent();
 
     expect(runtime.spawnCalls[0]?.options.baseEnv).toEqual(baseEnv);
+    // Loopback hosts bypass any user HTTP proxy so the server reaches the JAgentDesk MCP endpoint.
+    expect(runtime.spawnCalls[0]?.options.envOverlay).toMatchObject({
+      NO_PROXY: "127.0.0.1,localhost,::1",
+    });
     await acquisition.release();
   });
 
