@@ -48,7 +48,7 @@ export async function terminateWithTreeKill(
   if (launcherExited && processGroupId !== undefined) {
     signalGroup(processGroupId, gracefulSignal);
   } else {
-    await signalTreeOrChild(child, gracefulSignal);
+    await signalProcessTree(child, gracefulSignal);
   }
   if (await waitForExit(options.gracefulTimeoutMs)) {
     return "terminated";
@@ -56,7 +56,7 @@ export async function terminateWithTreeKill(
 
   options.onForceSignal?.();
   const forceSignal = options.forceSignal ?? "SIGKILL";
-  await signalTreeOrChild(child, forceSignal);
+  await signalProcessTree(child, forceSignal);
   if (processGroupId !== undefined) {
     // The tree walk loses sight of children once their launcher exits.
     signalGroup(processGroupId, forceSignal);
@@ -98,7 +98,7 @@ async function waitForProcessGroupExit(groupId: number, timeoutMs: number): Prom
   return true;
 }
 
-function signalTreeOrChild(child: TreeKillTarget, signal: NodeJS.Signals): Promise<void> {
+export function signalProcessTree(child: TreeKillTarget, signal: NodeJS.Signals): Promise<void> {
   if (isProcessExited(child)) {
     return Promise.resolve();
   }
