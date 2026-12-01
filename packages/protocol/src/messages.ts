@@ -801,19 +801,15 @@ const ProviderOptionsSchema = z.record(z.string(), z.unknown());
 
 export type ProviderOptions = z.infer<typeof ProviderOptionsSchema>;
 
-const McpToolRefSchema = z
-  .object({
-    kind: z.literal("mcp"),
-    server: z.string().trim().min(1),
-    tool: z.string().trim().min(1),
-  })
-  .strict();
+const McpToolRefSchema = z.object({
+  kind: z.literal("mcp"),
+  server: z.string().trim().min(1),
+  tool: z.string().trim().min(1),
+});
 
-const ToolPolicySchema = z
-  .object({
-    preapproved: z.array(McpToolRefSchema),
-  })
-  .strict();
+const ToolPolicySchema = z.object({
+  preapproved: z.array(McpToolRefSchema),
+});
 
 export type ToolPolicy = z.infer<typeof ToolPolicySchema>;
 
@@ -4571,9 +4567,9 @@ const WorkspaceLabelSyncMetadataSchema = z.object({
 });
 
 export const AgentSkillOperationSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("add"), name: z.string() }).strict(),
-  z.object({ kind: z.literal("update"), name: z.string() }).strict(),
-  z.object({ kind: z.literal("delete"), name: z.string() }).strict(),
+  z.object({ kind: z.literal("add"), name: z.string() }),
+  z.object({ kind: z.literal("update"), name: z.string() }),
+  z.object({ kind: z.literal("delete"), name: z.string() }),
 ]);
 
 export type AgentSkillOperation = z.infer<typeof AgentSkillOperationSchema>;
@@ -4588,7 +4584,7 @@ export const AgentSkillsStatusSchema = z.object({
 
 export type AgentSkillsStatus = z.infer<typeof AgentSkillsStatusSchema>;
 
-export const AgentSkillsConfirmationSchema = z.object({ removals: z.array(z.string()) }).strict();
+export const AgentSkillsConfirmationSchema = z.object({ removals: z.array(z.string()) });
 
 export type AgentSkillsConfirmation = z.infer<typeof AgentSkillsConfirmationSchema>;
 
@@ -4713,7 +4709,7 @@ export const HubManagementDaemonPermissionsUpdateRequestSchema = z.object({
 });
 
 function agentSkillsRequest<const Type extends string>(type: Type) {
-  return z.object({ type: z.literal(type), requestId: z.string() }).strict();
+  return z.object({ type: z.literal(type), requestId: z.string() });
 }
 
 export const AgentSkillsGetStatusRequestSchema = agentSkillsRequest(
@@ -4728,22 +4724,18 @@ export const AgentSkillsUninstallRequestSchema = agentSkillsRequest(
   "agent.skills.uninstall.request",
 );
 
-export const AgentSkillsSaveSelectionRequestSchema = z
-  .object({
-    type: z.literal("agent.skills.save_selection.request"),
-    requestId: z.string(),
-    selection: AgentSkillSelectionSchema,
-    confirmedRemovals: z.array(z.string()).optional(),
-  })
-  .strict();
+export const AgentSkillsSaveSelectionRequestSchema = z.object({
+  type: z.literal("agent.skills.save_selection.request"),
+  requestId: z.string(),
+  selection: AgentSkillSelectionSchema,
+  confirmedRemovals: z.array(z.string()).optional(),
+});
 
-export const AgentSkillsImportLegacySelectionRequestSchema = z
-  .object({
-    type: z.literal("agent.skills.import_legacy_selection.request"),
-    requestId: z.string(),
-    selection: AgentSkillSelectionSchema,
-  })
-  .strict();
+export const AgentSkillsImportLegacySelectionRequestSchema = z.object({
+  type: z.literal("agent.skills.import_legacy_selection.request"),
+  requestId: z.string(),
+  selection: AgentSkillSelectionSchema,
+});
 
 export const CheckoutDiscardChangesRequestSchema = z.object({
   type: z.literal("checkout.discard_changes.request"),
@@ -7466,7 +7458,7 @@ export const PluginDisableResponseSchema = pluginActionResponse("plugin.disable.
 
 export const PluginRemoveResponseSchema = z.object({
   type: z.literal("plugin.remove.response"),
-  payload: z.object({ requestId: z.string() }).strict(),
+  payload: z.object({ requestId: z.string() }),
 });
 
 export const PluginRpcSubscribeResponseSchema = z.object({

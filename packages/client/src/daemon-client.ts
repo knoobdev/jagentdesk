@@ -174,6 +174,7 @@ import {
   type CreationSnapshot,
   type ProviderControlsListResponseMessage,
   type AgentConfigApply,
+  type WSOutboundMessage,
 } from "@jagentdesk/protocol/messages";
 
 import type {
@@ -350,6 +351,7 @@ import {
   type JiraResponseTypeFor,
 } from "@jagentdesk/protocol/jira/rpc-schemas";
 import { validateWSOutboundMessage } from "@jagentdesk/protocol/validation/ws-outbound";
+import type { WirePath } from "@jagentdesk/protocol/validation/unknown-variants";
 import {
   type AgentPermissionRequest,
   type AgentPermissionResponse,
@@ -13702,6 +13704,17 @@ export class DaemonClient {
     this.handleJsonPayload(payload, rawBytes?.byteLength);
   }
 
+  private logSkippedElements(message: WSOutboundMessage, skipped: readonly WirePath[]): void {
+    if (skipped.length === 0) return;
+    this.logger.warn(
+      {
+        msgType: message.type === "session" ? message.message.type : message.type,
+        skipped: skipped.map((path) => path.join(".")),
+      },
+      "Skipped message elements this client does not recognize",
+    );
+  }
+
   private handleJsonPayload(payload: string, rawBytesLength: number | undefined): void {
     const bytes = rawBytesLength ?? payload.length;
     const startMs = perfNow();
@@ -13739,6 +13752,7 @@ export class DaemonClient {
     }
 
     this.consecutiveLivenessFailures = 0;
+    this.logSkippedElements(parsed.data, parsed.skipped);
 
     if (parsed.data.type === "pong") {
       this.resolvePingProbe();

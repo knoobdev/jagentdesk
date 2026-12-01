@@ -9,9 +9,9 @@ import { type ProviderInstallationInspection } from "@jagentdesk/protocol/messag
 import {
   PROVIDER_CAPABILITIES,
   PROVIDER_PROTOCOL_VERSION,
-  ProviderEventSchema,
   ProviderInputSchema,
   ProviderStatusSchema,
+  parseProviderEvent,
   type ProviderCatalogRefreshMode,
   type ProviderClientInfo,
   type ProviderStatus,
@@ -1069,7 +1069,11 @@ function normalizeConnection(connection: ProviderConnection): ProviderConnection
     capabilities,
     send: (input) => connection.send(ProviderInputSchema.parse(input)),
     onEvent: (listener) =>
-      connection.onEvent((event) => listener(ProviderEventSchema.parse(event))),
+      connection.onEvent((event) => {
+        // An event kind this daemon does not know is dropped; the connection stays open.
+        const parsed = parseProviderEvent(event);
+        if (parsed) listener(parsed);
+      }),
     close: () => connection.close(),
   };
 }

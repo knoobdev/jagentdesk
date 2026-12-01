@@ -111,6 +111,13 @@ A reload retires their native sessions; the next prompt reopens a resumable sess
 an already closed provider session does not issue another native close. Provider launch
 configuration preserves custom-provider environment overlays and internal MCP approval rules.
 
+Both sides of the provider protocol ignore fields they do not know. A list element of an unknown
+kind, such as a prompt content block, a command kind, or a timeline item, is dropped and the rest of
+the input or event is kept. The daemon drops an event of a kind it does not know and keeps the
+connection open. JAgentDesk supplies the SDK at runtime, so both sides read with the daemon's
+parser. An input the provider must act on still needs a connection capability, as
+`session.launch_wrap` does.
+
 `agent.open.before` can attach per-agent tools, MCP servers and instructions. These are launch
 state, not persisted user configuration. Tools are filtered through the provider's
 `jagentdeskTools` policy. Tool and MCP name collisions fail before the session opens.

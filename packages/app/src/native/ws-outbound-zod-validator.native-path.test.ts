@@ -125,3 +125,68 @@ describe("native (Hermes) ws-outbound validator path", () => {
     expect(result.success && result.data).toEqual({ type: "session", message });
   });
 });
+
+describe("native (Hermes) path reads messages from a newer daemon", () => {
+  const entry = (seq: number, item: Record<string, unknown>) => ({
+    provider: "claude",
+    item,
+    timestamp: "2026-11-29T00:00:00.000Z",
+    seqStart: seq,
+    seqEnd: seq,
+    sourceSeqRanges: [{ startSeq: seq, endSeq: seq }],
+    collapsed: [],
+  });
+  const page = (entries: unknown[]) => ({
+    type: "session",
+    message: {
+      type: "fetch_agent_timeline_response",
+      payload: {
+        requestId: "request-1",
+        agentId: "agent-1",
+        agent: null,
+        direction: "tail",
+        projection: "projected",
+        epoch: "epoch-1",
+        reset: false,
+        staleCursor: false,
+        gap: false,
+        window: { minSeq: 1, maxSeq: 3, nextSeq: 4 },
+        startCursor: null,
+        endCursor: null,
+        hasOlder: false,
+        hasNewer: false,
+        entries,
+        error: null,
+        // A field this client has never heard of.
+        cacheHint: "from a newer daemon",
+      },
+    },
+  });
+
+  it("keeps the message, ignores the unknown field and skips the unknown list item", async () => {
+    const { validateWSOutboundMessage } =
+      await import("@jagentdesk/protocol/validation/ws-outbound");
+    const before = entry(1, { type: "assistant_message", text: "Before" });
+    const after = entry(3, { type: "assistant_message", text: "After" });
+
+    const result = validateWSOutboundMessage(
+      page([before, entry(2, { type: "hologram", frames: 3 }), after]),
+    );
+
+    expect(result.success).toBe(true);
+    if (!result.success || result.data.type !== "session") throw new Error("expected a session");
+    const message = result.data.message;
+    if (message.type !== "fetch_agent_timeline_response") throw new Error(message.type);
+    expect(message.payload.entries).toEqual([before, after]);
+    expect(result.skipped).toEqual([["message", "payload", "entries", 1]]);
+  });
+
+  it("still rejects a known item that is missing a required field", async () => {
+    const { validateWSOutboundMessage } =
+      await import("@jagentdesk/protocol/validation/ws-outbound");
+
+    const result = validateWSOutboundMessage(page([entry(1, { type: "assistant_message" })]));
+
+    expect(result).toMatchObject({ success: false, unknownVariant: false });
+  });
+});
