@@ -18,7 +18,7 @@ export function createBuiltinHostToolSet(input: {
   state: BuiltinPluginState;
   registry: Pick<BuiltinServerRegistry, "agentToolPluginIds">;
   /** Launch hints of the adopted built-ins (instructions, replaced provider connectors). */
-  launchHints?: (ids: ReadonlySet<string>) => BuiltinAgentLaunchHints;
+  launchHints?: (ids: ReadonlySet<string>, agentId: string) => BuiltinAgentLaunchHints;
 }): { source: HostToolSetSource; groups: HostToolGroups } {
   const { state } = input;
   const toolGroupIds = new Set<string>([
@@ -61,10 +61,10 @@ export function createBuiltinHostToolSet(input: {
     },
     instructions: (agentId) => [
       ...buildHostToolInstructions(groups.list(agentId)),
-      ...(input.launchHints?.(state.forAgent(agentId)).instructions ?? []),
+      ...(input.launchHints?.(state.forAgent(agentId), agentId).instructions ?? []),
     ],
     replacedProviderConnectors: (agentId) =>
-      input.launchHints?.(state.forAgent(agentId)).replacesProviderConnectors ?? [],
+      input.launchHints?.(state.forAgent(agentId), agentId).replacesProviderConnectors ?? [],
     inAppBrowser: (agentId) => state.forAgent(agentId).has(BROWSER_TOOLS_GROUP_ID),
   };
   return { source, groups };
