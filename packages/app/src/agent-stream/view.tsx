@@ -66,6 +66,7 @@ import type { PendingPermission } from "@/types/shared";
 import type {
   AgentCapabilityFlags,
   AgentPermissionAction,
+  AgentPermissionRequest,
   AgentPermissionResponse,
 } from "@jagentdesk/protocol/agent-types";
 import { type AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
@@ -1746,6 +1747,16 @@ function PermissionActionButton({
   );
 }
 
+/** A feature card body replaces the plain-text description older apps read. */
+function permissionCardDescription(
+  hasFeatureCard: boolean,
+  botCard: { description: string } | null,
+  request: AgentPermissionRequest,
+): string {
+  if (hasFeatureCard) return "";
+  return botCard?.description ?? request.description ?? "";
+}
+
 export function PermissionRequestCard({
   permission,
   client,
@@ -1764,7 +1775,7 @@ export function PermissionRequestCard({
   if (isPlanRequest) title = t("agentStream.permission.plan");
   else
     title = botCard?.title ?? request.title ?? request.name ?? t("agentStream.permission.required");
-  const description = botCard?.description ?? request.description ?? "";
+  const description = permissionCardDescription(featureCard !== null, botCard, request);
   const resolvedToolCallDetail = useMemo(
     () =>
       permissionRequestDetail({ detail: botCard?.detail ?? request.detail, input: request.input }),
