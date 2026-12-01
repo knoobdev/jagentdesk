@@ -24,6 +24,13 @@ func startPTY(cmd *exec.Cmd, cols, rows int) (ptyHandle, error) {
 	return unixPTY{f}, nil
 }
 
+func terminalCommand(command string) *exec.Cmd { return jobCommand(command) }
+
+func waitTerminal(cmd *exec.Cmd) { _ = cmd.Wait() }
+
+// killTerminal signals the pty session's process group like a job.
+func killTerminal(cmd *exec.Cmd, _ ptyHandle, signal string) error { return killProcess(cmd, signal) }
+
 // setProcessGroup lets kill reach the whole job (sh -c children included).
 func setProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

@@ -85,15 +85,9 @@ func (m *Manager) Start(o StartOptions) (int, *wire.Error) {
 	}
 	m.mu.Unlock()
 
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd.exe", "/d", "/s", "/c", o.Command)
-	} else {
-		sh := os.Getenv("SHELL")
-		if sh == "" {
-			sh = "/bin/sh"
-		}
-		cmd = exec.Command(sh, "-c", o.Command)
+	cmd := jobCommand(o.Command)
+	if o.PTY != nil {
+		cmd = terminalCommand(o.Command)
 	}
 	if o.Cwd != "" {
 		if fi, err := os.Stat(o.Cwd); err != nil || !fi.IsDir() {
@@ -164,7 +158,7 @@ func (m *Manager) pump(s *Shell, r io.Reader) {
 		}
 	}
 	if s.pty != nil {
-		_ = s.cmd.Wait()
+		waitTerminal(s.cmd)
 		s.pty.Close()
 	}
 	code, sig := exitStatus(s.cmd.ProcessState)
@@ -231,10 +225,17 @@ func (m *Manager) Kill(id, signal string) *wire.Error {
 	if !running {
 		return nil
 	}
-	if err := killProcess(s.cmd, signal); err != nil {
+	if err := s.kill(signal); err != nil {
 		return wire.Errorf(wire.ErrIO, "%v", err)
 	}
 	return nil
+}
+
+func (s *Shell) kill(signal string) error {
+	if s.pty != nil {
+		return killTerminal(s.cmd, s.pty, signal)
+	}
+	return killProcess(s.cmd, signal)
 }
 
 // ReadResult is the device.shell.read.response header data.
@@ -316,12 +317,24 @@ func (m *Manager) KillAll() {
 		running := s.running
 		s.mu.Unlock()
 		if running {
-			_ = killProcess(s.cmd, "SIGTERM")
+			_ = s.kill("SIGTERM")
 		}
 	}
 }
 
 var errUnknownSignal = errors.New("unknown signal")
+
+// jobCommand runs a command through the platform shell.
+func jobCommand(command string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		return exec.Command("cmd.exe", "/d", "/s", "/c", command)
+	}
+	sh := os.Getenv("SHELL")
+	if sh == "" {
+		sh = "/bin/sh"
+	}
+	return exec.Command(sh, "-c", command)
+}
 
 type ptyHandle interface {
 	io.ReadWriteCloser
