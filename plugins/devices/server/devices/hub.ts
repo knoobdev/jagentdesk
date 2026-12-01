@@ -18,7 +18,7 @@ import { ANDROID_KEYCODES, AndroidDevice } from "./android.js";
 import { DeviceError } from "./errors.js";
 import { cabledIosDevices, GoIos, resolveGoIos, type GoIosDevice } from "./go-ios.js";
 import { SCREEN_MAX_DIM, encodeJpeg, jpegFrame, type JpegFrame } from "./image.js";
-import { IosDevice, IosTunnelAgent, iosMajorVersion } from "./ios.js";
+import { IOS_UDID_PREFIX, IosDevice, IosTunnelAgent, iosMajorVersion } from "./ios.js";
 import { PolledScreen, iosScreenPlan, screenAvailable } from "./ios-screen.js";
 import { MotionAction, ScrcpySession, resolveScrcpyServer } from "./scrcpy.js";
 import { PhysicalDeviceStore } from "./store.js";
@@ -36,7 +36,7 @@ import {
 // Simulators stay with SimulatorService; this hub only answers for `android:serial:*`/`ios:*`.
 
 export const ANDROID_UDID_PREFIX = "android:serial:";
-export const IOS_UDID_PREFIX = "ios:";
+export { IOS_UDID_PREFIX } from "./ios.js";
 
 export function isPhysicalUdid(udid: string): boolean {
   return udid.startsWith(ANDROID_UDID_PREFIX) || udid.startsWith(IOS_UDID_PREFIX);
