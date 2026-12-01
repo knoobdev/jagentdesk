@@ -173,6 +173,11 @@ import {
   type AgentDeepLinkTarget,
 } from "@jagentdesk/protocol/agent-deep-link";
 import { AgentNavigationInbox, parseAgentDeepLinkFromArgv } from "./agent-navigation.js";
+import {
+  deliverMcpOAuthDeepLink,
+  findMcpOAuthDeepLinkInArgv,
+  isMcpOAuthDeepLink,
+} from "./mcp-oauth-link.js";
 import { isRunningUnderARM64Translation } from "./system/arm64-translation.js";
 
 const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
@@ -530,6 +535,7 @@ let pendingOpenProjectPath = parseOpenProjectPathFromArgv({
   isDefaultApp: process.defaultApp,
 });
 let pendingAgentNavigation = parseAgentDeepLinkFromArgv(process.argv);
+const launchMcpOAuthLink = findMcpOAuthDeepLinkInArgv(process.argv);
 
 // ADR-0075 §5: who opened the app. Logged on every start, debug or not.
 log.info(
@@ -539,7 +545,10 @@ log.info(
     cwd: process.cwd(),
     ppid: process.ppid,
     openProjectPath: pendingOpenProjectPath,
-    agentLink: process.argv.find((arg) => arg.startsWith("jagentdesk:")) ?? null,
+    // An MCP sign-in redirect carries an authorization code: name it, never log it.
+    agentLink: launchMcpOAuthLink
+      ? "jagentdesk://mcp/oauth (redacted)"
+      : (process.argv.find((arg) => arg.startsWith("jagentdesk:")) ?? null),
     parentCommand: readParentCommand(process.ppid),
   }),
 );
@@ -551,7 +560,12 @@ log.info(
 const pendingOpenProjectStore = new PendingOpenProjectStore();
 
 if (JAGENTDESK_DEBUG) {
-  log.info("[open-project] argv:", process.argv);
+  log.info(
+    "[open-project] argv:",
+    process.argv.map((arg) =>
+      isMcpOAuthDeepLink(arg) ? "jagentdesk://mcp/oauth (redacted)" : arg,
+    ),
+  );
   log.info("[open-project] isDefaultApp:", process.defaultApp);
   log.info("[open-project] pendingOpenProjectPath:", pendingOpenProjectPath);
 }
@@ -1442,8 +1456,26 @@ function receiveAgentDeepLink(input: string): void {
   });
 }
 
+if (launchMcpOAuthLink) receiveMcpOAuthDeepLink(launchMcpOAuthLink);
+
+function receiveMcpOAuthDeepLink(url: string): void {
+  // Never log the URL: it carries the authorization code.
+  log.info("[launch] mcp sign-in redirect");
+  void bootstrapComplete.then(() => {
+    if (
+      !deliverMcpOAuthDeepLink(url, BrowserWindow.getFocusedWindow(), BrowserWindow.getAllWindows())
+    )
+      log.warn("[launch] mcp sign-in redirect arrived without a window");
+    return undefined;
+  });
+}
+
 app.on("open-url", (event, url) => {
   event.preventDefault();
+  if (isMcpOAuthDeepLink(url)) {
+    receiveMcpOAuthDeepLink(url);
+    return;
+  }
   log.info("[launch] open-url", { url });
   receiveAgentDeepLink(url);
 });
@@ -1461,6 +1493,11 @@ function setupSingleInstanceLock(): boolean {
   }
 
   app.on("second-instance", (_event, commandLine) => {
+    const mcpOAuthLink = findMcpOAuthDeepLinkInArgv(commandLine);
+    if (mcpOAuthLink) {
+      receiveMcpOAuthDeepLink(mcpOAuthLink);
+      return;
+    }
     const agentTarget = parseAgentDeepLinkFromArgv(commandLine);
     if (agentTarget) {
       void bootstrapComplete.then(() => focusExistingWindowOnAgent(agentTarget));
