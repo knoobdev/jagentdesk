@@ -264,8 +264,10 @@ export function createAgentMessageDelivery(
 
   async function resolveSources(messages: Admitted[]): Promise<void> {
     if (!dependencies.resolveSource) return;
-    for (const message of messages)
-      message.source = await dependencies.resolveSource(message.source);
+    for (const message of messages) {
+      // A non-agent queued message has no source to resolve.
+      if (message.source) message.source = await dependencies.resolveSource(message.source);
+    }
   }
 
   function requestFor(
