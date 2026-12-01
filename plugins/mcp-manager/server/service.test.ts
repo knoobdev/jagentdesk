@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FileSecretStore } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import { mcpManagerInstruction } from "./agent-tools.js";
+import { installTitle, mcpManagerInstruction } from "./agent-tools.js";
 import { agentToolName, toolNeedsApproval, uniqueServerId } from "./names.js";
-import { McpManagerService } from "./service.js";
+import type { InstallPlan } from "./registry.js";
+import { McpManagerService, normalizeServerUrl, packageOf } from "./service.js";
 import { type FakeRegistry, startFakeRegistry } from "./test-support/fake-registry.js";
 import { type OAuthMcpServer, startOAuthMcpServer } from "./test-support/oauth-mcp-server.js";
 
@@ -53,6 +54,37 @@ describe("names", () => {
     expect(toolNeedsApproval("list_screens", undefined)).toBe(false);
     expect(toolNeedsApproval("delete_note", { idempotentHint: true })).toBe(true);
     expect(toolNeedsApproval("delete_note", { destructiveHint: false })).toBe(false);
+  });
+});
+
+describe("install identity", () => {
+  it("reads the pinned package of npx, uvx and docker launches", () => {
+    const stdio = (command: string, args: string[]) =>
+      packageOf({ transport: "stdio", command, args, env: {} });
+    expect(stdio("npx", ["-y", "@acme/notes-mcp@2.3.1", "--flag"])).toEqual({
+      kind: "npm",
+      name: "@acme/notes-mcp",
+      version: "2.3.1",
+    });
+    expect(stdio("uvx", ["notes-mcp==0.4.0"])).toEqual({
+      kind: "pypi",
+      name: "notes-mcp",
+      version: "0.4.0",
+    });
+    expect(
+      stdio("docker", ["run", "-i", "--rm", "-e", "KEY", "-v", "/a:/b", "acme/notes:1.2", "x"]),
+    ).toEqual({ kind: "oci", name: "acme/notes", version: "1.2" });
+    expect(stdio("node", ["server.mjs"])).toBeNull();
+  });
+
+  it("normalizes server URLs", () => {
+    expect(normalizeServerUrl("https://MCP.Example.com:443/mcp/#x")).toBe(
+      "https://mcp.example.com/mcp",
+    );
+    expect(normalizeServerUrl("https://mcp.example.com/")).toBe("https://mcp.example.com");
+    expect(normalizeServerUrl("https://mcp.example.com/mcp?tenant=a")).not.toBe(
+      normalizeServerUrl("https://mcp.example.com/mcp?tenant=b"),
+    );
   });
 });
 
@@ -421,6 +453,100 @@ describe("McpManagerService", () => {
     await expect(service.callTool("broken", "echo", {})).rejects.toThrow(
       /Broken|broken|failed to start/u,
     );
+  });
+
+  /** A record as an install of this plan writes it, without starting the server. */
+  async function putInstalled(service: McpManagerService, plan: InstallPlan, id: string) {
+    await service.store.put({
+      id,
+      name: plan.name,
+      publisher: plan.publisher,
+      sourceUrl: plan.sourceUrl,
+      sourceKind: plan.sourceKind,
+      official: plan.official,
+      registryName: plan.registryName,
+      version: plan.version,
+      launch: plan.launch,
+      fields: plan.fields,
+      authKind: "none",
+      description: plan.description,
+      autoUseWhen: "",
+      userUseWhen: null,
+      tools: [],
+      instructions: null,
+      installedAt_ms: Date.now(),
+    });
+  }
+
+  it("installs a server once per host: the same command, package or URL matches it", async () => {
+    const service = create();
+    await service.initialize();
+    const plan = await service.resolve(`node ${STDIO_SERVER}`);
+    const first = await service.install(plan);
+    expect(first.id).toBe("stdio_server");
+    const again = await service.resolve(`node  ${STDIO_SERVER}`);
+    expect(service.installedMatch(again)).toMatchObject({
+      kind: "same",
+      record: { id: "stdio_server" },
+    });
+    expect(service.idFor(again)).toBe("stdio_server");
+    expect(service.installedMatch(await service.resolve(`node ${STDIO_SERVER} --other`))).toBe(
+      null,
+    );
+
+    registry.npm["@acme/notes-mcp"] = "2.3.1";
+    await putInstalled(service, await service.resolve("npx @acme/notes-mcp"), "notes");
+    expect(
+      service.installedMatch(await service.resolve("npx -y @acme/notes-mcp@2.3.1")),
+    ).toMatchObject({ kind: "same", record: { id: "notes" } });
+    expect(service.installedMatch(await service.resolve("bunx @acme/notes-mcp@2.3.1"))?.kind).toBe(
+      "same",
+    );
+
+    const remote = await service.resolve(plain.mcpUrl);
+    await putInstalled(service, remote, "remote");
+    expect(service.installedMatch(await service.resolve(`${plain.mcpUrl}/`))).toMatchObject({
+      kind: "same",
+      record: { id: "remote" },
+    });
+    expect(service.list()).toHaveLength(3);
+  });
+
+  it("treats another pinned version of an installed package as an update", async () => {
+    const service = create();
+    await service.initialize();
+    registry.npm["@acme/notes-mcp"] = "2.3.1";
+    await putInstalled(service, await service.resolve("npx @acme/notes-mcp"), "notes");
+    registry.npm["@acme/notes-mcp"] = "2.4.0";
+    const newer = await service.resolve("npx @acme/notes-mcp");
+    expect(service.installedMatch(newer)).toMatchObject({
+      kind: "update",
+      record: { id: "notes" },
+    });
+    const card = service.propose(newer).card;
+    expect(card).toMatchObject({
+      id: "notes",
+      replaces: true,
+      version: "2.4.0",
+      previousVersion: "2.3.1",
+    });
+    expect(installTitle(card)).toBe("Update Notes MCP to 2.4.0?");
+    expect(installTitle(service.propose(await service.resolve(`node ${STDIO_SERVER}`)).card)).toBe(
+      "Install Stdio Server MCP?",
+    );
+  });
+
+  it("an approved registry update replaces the installed entry", async () => {
+    const service = create();
+    await service.initialize();
+    await service.install(await service.resolve("com.testdesign/mcp"));
+    expect(service.installedMatch(await service.resolve("com.testdesign/mcp"))?.kind).toBe("same");
+    registry.entries[0]!.version = "1.5.0";
+    const proposal = service.propose(await service.resolve("com.testdesign/mcp"));
+    expect(proposal.card).toMatchObject({ id: "test_design", replaces: true, version: "1.5.0" });
+    const updated = await service.confirm(proposal.token);
+    expect(updated).toMatchObject({ id: "test_design", version: "1.5.0", status: "ready" });
+    expect(service.list().map((server) => server.id)).toEqual(["test_design"]);
   });
 
   it("resolves links and commands; unofficial sources are flagged (A46.2)", async () => {

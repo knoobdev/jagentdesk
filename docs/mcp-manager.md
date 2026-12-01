@@ -29,7 +29,7 @@ Secrets travel only inbound: `connect.api_key` values and the one-time OAuth `co
 | `servers.remove`            | `id`                                          | —                                                  | `daemon.manage`   |
 | `servers.disconnect`        | `id`                                          | `server` (now `needs_sign_in`)                     | `daemon.manage`   |
 | `registry.search`           | `query, limit?`                               | `candidates: {registryName, verified, card}[]`     | `daemon.read`     |
-| `install.resolve`           | `input` (registry name/link, URL, command)    | `token, card: McpInstallCard`                      | `daemon.manage`   |
+| `install.resolve`           | `input` (registry name/link, URL, command)    | `token, card: McpInstallCard`, or `installed`      | `daemon.manage`   |
 | `install.confirm`           | `token`                                       | `server`                                           | `daemon.manage`   |
 | `install.cancel`            | `token`                                       | —                                                  | `daemon.manage`   |
 | `connect.start`             | `id, redirect: loopback\|deep_link, agentId?` | `flowId, authorizeUrl, redirectKind, expiresAt_ms` | `daemon.manage`   |
@@ -116,10 +116,17 @@ The system block is built from stored data only: registry description, the serve
 `registry.ts` reads the official MCP Registry: `GET /v0.1/servers?search=&limit=&version=latest`
 and `GET /v0.1/servers/<url-encoded name>/versions/latest`. A remote entry wins over packages;
 packages prefer npm, then PyPI, then OCI. An entry without a version gets the current npm
-(`/<name>/latest`) or PyPI (`/pypi/<name>/json`) version pinned at install; updating is a new
-install and a new card. `official` is true for registry entries and for a server URL whose origin
+(`/<name>/latest`) or PyPI (`/pypi/<name>/json`) version pinned at install. `official` is true for registry entries and for a server URL whose origin
 the registry lists; everything else shows "Not from an official source". `verified` (search
 results only) means the namespace matches the server's domain or GitHub owner.
+
+A server is installed once per host. Before any card, `installedMatch` in `service.ts` compares
+the plan with every record: registry name, then normalized remote URL, then the pinned stdio
+package (`npx`/`bunx`, `uvx`, `docker` image), then the exact command and arguments. Same source
+and version: no card; `mcp_install` answers "{{name}} is already installed — call mcp_use" and
+`install.resolve` returns `installed` (Settings opens that server). Another pinned version is an
+update: the card keeps the installed id, sets `replaces` and `previousVersion`, is titled "Update
+{{name}} MCP to {{version}}?", and approving it replaces the record.
 
 ## Testing
 

@@ -52,6 +52,7 @@ export const mcpManagerStrings = {
   },
   install: {
     title: "Install {{name}} MCP?",
+    updateTitle: "Update {{name}} MCP to {{version}}?",
     publisher: "Publisher",
     source: "Source",
     type: "Type",
@@ -63,6 +64,7 @@ export const mcpManagerStrings = {
     runsOn: "Runs on {{host}}",
     notOfficial: "Not from an official source",
     install: "Install",
+    update: "Update",
     cancel: "Cancel",
   },
   connect: {

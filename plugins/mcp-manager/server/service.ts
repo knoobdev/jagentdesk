@@ -25,7 +25,7 @@ import {
   type RegistryEndpoints,
 } from "./registry.js";
 import { McpSecrets } from "./secrets.js";
-import { McpStore, type CachedTool, type ServerRecord } from "./store.js";
+import { McpStore, type CachedTool, type LaunchSpec, type ServerRecord } from "./store.js";
 
 // The MCP Manager's daemon-wide state (spec 46, ADR-0078): installed servers (per host), their
 // live sessions, install proposals, sign-in flows and each agent's "using" list.
@@ -66,6 +66,11 @@ export interface McpManagerServiceOptions {
   fetchFn?: typeof fetch;
   idleStopMs?: number;
   flowTimeoutMs?: number;
+}
+
+export interface InstalledMatch {
+  kind: "same" | "update";
+  record: ServerRecord;
 }
 
 interface Proposal {
@@ -365,21 +370,26 @@ export class McpManagerService {
       needs,
       host: this.options.hostName(),
       replaces: this.store.get(id) !== undefined,
+      previousVersion: this.store.get(id)?.version ?? null,
     };
+  }
+
+  /**
+   * The installed server this plan is (ADR-0078 §2: installed once per host). `same` → nothing
+   * to install, the caller points at `mcp_use`; `update` → the plan pins another version of it,
+   * and installing replaces that record.
+   */
+  installedMatch(plan: InstallPlan): InstalledMatch | null {
+    for (const record of this.store.list()) {
+      const kind = matchKind(record, plan);
+      if (kind) return { kind, record };
+    }
+    return null;
   }
 
   /** The installed id an install of this plan uses: same source → same id (an update). */
   idFor(plan: InstallPlan): string {
-    const same = this.store
-      .list()
-      .find(
-        (record) =>
-          (plan.registryName && record.registryName === plan.registryName) ||
-          (record.launch.transport === "remote" &&
-            plan.launch.transport === "remote" &&
-            record.launch.url === plan.launch.url),
-      );
-    return same?.id ?? uniqueServerId(plan.name, this.store.ids());
+    return this.installedMatch(plan)?.record.id ?? uniqueServerId(plan.name, this.store.ids());
   }
 
   async candidates(query: string, limit?: number): Promise<McpCandidate[]> {
@@ -774,6 +784,72 @@ export class McpManagerService {
       );
     }
   }
+}
+
+function matchKind(record: ServerRecord, plan: InstallPlan): InstalledMatch["kind"] | null {
+  const byVersion = (): InstalledMatch["kind"] =>
+    plan.version && record.version && plan.version !== record.version ? "update" : "same";
+  if (plan.registryName && record.registryName === plan.registryName) return byVersion();
+  const a = record.launch;
+  const b = plan.launch;
+  if (a.transport === "remote" && b.transport === "remote")
+    return normalizeServerUrl(a.url) === normalizeServerUrl(b.url) ? byVersion() : null;
+  if (a.transport !== "stdio" || b.transport !== "stdio") return null;
+  const installed = packageOf(a);
+  const wanted = packageOf(b);
+  if (installed && wanted && installed.kind === wanted.kind && installed.name === wanted.name)
+    return installed.version === wanted.version ? "same" : "update";
+  return a.command === b.command && sameWords(a.args, b.args) ? "same" : null;
+}
+
+function sameWords(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((word, index) => word === b[index]);
+}
+
+/** Host lowercased, default port, fragment and trailing slash dropped. */
+export function normalizeServerUrl(text: string): string {
+  try {
+    const url = new URL(text);
+    url.hash = "";
+    url.pathname = url.pathname.replace(/\/+$/u, "");
+    return url.toString().replace(/\/(\?|$)/u, "$1");
+  } catch {
+    return text.trim();
+  }
+}
+
+/** The pinned package a stdio launch runs: `npx pkg@1`, `uvx pkg==1`, `docker run image:tag`. */
+export function packageOf(
+  launch: Extract<LaunchSpec, { transport: "stdio" }>,
+): { kind: "npm" | "pypi" | "oci"; name: string; version: string | null } | null {
+  const words = launch.args.filter((arg) => !arg.startsWith("-"));
+  if (launch.command === "npx" || launch.command === "bunx") {
+    const spec = words[0];
+    if (!spec) return null;
+    const at = spec.lastIndexOf("@");
+    return at > 0
+      ? { kind: "npm", name: spec.slice(0, at), version: spec.slice(at + 1) }
+      : { kind: "npm", name: spec, version: null };
+  }
+  if (launch.command === "uvx") {
+    const spec = words[0];
+    if (!spec) return null;
+    const [name, version] = spec.split("==");
+    return { kind: "pypi", name: name!, version: version ?? null };
+  }
+  if (launch.command === "docker") {
+    // Volumes (`/a:/b`) and env pairs (`A=b`) also carry a colon; the image does not start a path.
+    const image = words.find(
+      (word) =>
+        word !== "run" && /[:@]/u.test(word) && !/^[/.~]/u.test(word) && !word.includes("="),
+    );
+    if (!image) return null;
+    const at = image.indexOf("@");
+    if (at > 0) return { kind: "oci", name: image.slice(0, at), version: image.slice(at + 1) };
+    const colon = image.lastIndexOf(":");
+    return { kind: "oci", name: image.slice(0, colon), version: image.slice(colon + 1) };
+  }
+  return null;
 }
 
 function initialAuthKind(

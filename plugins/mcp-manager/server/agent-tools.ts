@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { McpInstallCard } from "@jagentdesk/protocol/mcp-manager/rpc-schemas";
 import type {
   BuiltinAgentToolContext,
   JAgentDeskToolResult,
@@ -58,10 +59,18 @@ function catalogLine(service: McpManagerService, record: ServerRecord, using: bo
   } · use when: ${readUseWhen(record)}`;
 }
 
+/** "Install {{name}} MCP?", or "Update {{name}} MCP to {{version}}?" when it replaces an install. */
+export function installTitle(card: McpInstallCard): string {
+  return card.replaces && card.version && card.version !== card.previousVersion
+    ? `Update ${card.name} MCP to ${card.version}?`
+    : `Install ${card.name} MCP?`;
+}
+
 function cardText(service: McpManagerService, plan: InstallPlan, id: string): string {
   const card = service.card(plan, id);
   return [
-    `Install ${card.name} MCP?`,
+    installTitle(card),
+    ...(card.replaces && card.previousVersion ? [`Installed: ${card.previousVersion}`] : []),
     `Publisher: ${card.publisher ?? "unknown"}`,
     `Source: ${card.sourceUrl ?? "not given"}`,
     `Type: ${card.transport === "stdio" ? "Local command" : "Remote server"}`,
@@ -202,7 +211,7 @@ export function registerMcpManagerTools(
     {
       title: "Install an MCP server",
       description:
-        "Ask the user to install an MCP server on this host. Always shows an approval card with the exact command or URL. Give exactly one of: candidate (registryName from mcp_search), link (registry/GitHub/vendor page the user sent), command (npx/uvx/docker command) or url (remote server URL). After install the server is added to your tools.",
+        "Ask the user to install an MCP server on this host. Always shows an approval card with the exact command or URL. Give exactly one of: candidate (registryName from mcp_search), link (registry/GitHub/vendor page the user sent), command (npx/uvx/docker command) or url (remote server URL). After install the server is added to your tools. A server already installed on this host is not installed again: the answer names its id for mcp_use; another pinned version of it is an update.",
       inputSchema: {
         candidate: z.string().optional(),
         link: z.string().optional(),
@@ -217,26 +226,40 @@ export function registerMcpManagerTools(
       );
       if (given.length !== 1) return failure("Give exactly one of candidate, link, command or url");
       const plan = await service.resolve(given[0]!);
-      const id = service.idFor(plan);
+      const match = service.installedMatch(plan);
+      if (match?.kind === "same") {
+        const { record } = match;
+        return text(
+          `${record.name} is already installed — call mcp_use("${record.id}") to add it to your tools.`,
+          { server: service.summary(record) },
+        );
+      }
+      const id = match?.record.id ?? service.idFor(plan);
       const card = service.card(plan, id);
+      const update = card.replaces;
       const decision = await context.requestPermission(caller, {
         name: "mcp_install",
         kind: "tool",
-        title: `Install ${card.name} MCP?`,
+        title: installTitle(card),
         description: cardText(service, plan, id),
         input: Object.fromEntries(
           Object.entries(args).filter(([, value]) => typeof value === "string" && value.trim()),
         ),
         metadata: { mcpInstall: card },
         actions: [
-          { id: "install", label: "Install", behavior: "allow", variant: "primary" },
+          {
+            id: "install",
+            label: update ? "Update" : "Install",
+            behavior: "allow",
+            variant: "primary",
+          },
           { id: "cancel", label: "Cancel", behavior: "deny" },
         ],
         alwaysAsk: true,
       });
       if (decision.behavior !== "allow")
         return failure(
-          `The user declined installing ${card.name}. Do not try to install it again unless the user asks.`,
+          `The user declined ${update ? "updating" : "installing"} ${card.name}. Do not try to install it again unless the user asks.`,
         );
       const summary = await service.install(plan, id);
       await service.use(caller, id);
@@ -250,7 +273,7 @@ export function registerMcpManagerTools(
       if (summary.status === "error")
         return failure(`${summary.name} failed to start: ${summary.lastError ?? "unknown error"}`);
       return text(
-        `Installed ${summary.name} (${id}) · ${summary.toolCount} tools. Call them now with mcp_call("${id}", tool, arguments); from your next turn they are real tools mcp__${id}__<tool>.\nTools: ${service
+        `${update ? "Updated" : "Installed"} ${summary.name} (${id}) · ${summary.toolCount} tools. Call them now with mcp_call("${id}", tool, arguments); from your next turn they are real tools mcp__${id}__<tool>.\nTools: ${service
           .tools(service.store.get(id)!)
           .map((tool) => tool.name)
           .join(", ")}`,
