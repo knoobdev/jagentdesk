@@ -433,6 +433,14 @@ describe("McpManagerService", () => {
     expect(url.official).toBe(false);
     await expect(service.resolve("http://example.invalid/mcp")).rejects.toThrow(/HTTPS/u);
     await expect(service.resolve("docker run -i acme/notes")).rejects.toThrow(/Pin the image/u);
+    // Registry remotes over plain HTTP on another host are not offered (spec 46.5).
+    registry.entries.push({
+      name: "com.insecure/mcp",
+      description: "Plain HTTP remote.",
+      version: "1.0.0",
+      remotes: [{ type: "streamable-http", url: "http://insecure.example.test/mcp" }],
+    });
+    await expect(service.resolve("com.insecure/mcp")).rejects.toThrow(/no runnable package/u);
     const registryLink = await service.resolve(
       `${registry.url}/v0.1/servers/com.testdesign%2Fmcp/versions/latest`,
     );
