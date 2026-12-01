@@ -4131,6 +4131,31 @@ export class DaemonClient {
     });
   }
 
+  /** Page through the host's workspaces (background ones included when supported) for one id. */
+  async findWorkspace(
+    workspaceId: string,
+    options?: { requestId?: string },
+  ): Promise<FetchWorkspacesEntry | null> {
+    const filter =
+      this.lastServerInfoMessage?.features?.backgroundWorkspaces === true
+        ? { includeBackground: true }
+        : {};
+    let cursor: string | undefined;
+    let requestId = options?.requestId;
+    do {
+      const result = await this.fetchWorkspaces({
+        requestId,
+        filter,
+        page: { limit: 200, ...(cursor ? { cursor } : {}) },
+      });
+      const match = result.entries.find((entry) => entry.id === workspaceId);
+      if (match) return match;
+      cursor = result.pageInfo.nextCursor ?? undefined;
+      requestId = undefined;
+    } while (cursor);
+    return null;
+  }
+
   async fetchWorkspaces(options?: FetchWorkspacesOptions): Promise<FetchWorkspacesPayload> {
     if (options?.includeBackground || options?.filter?.includeBackground)
       this.assertBackgroundWorkspacesSupported();
