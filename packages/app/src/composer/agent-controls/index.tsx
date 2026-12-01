@@ -16,7 +16,6 @@ import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import {
   buildProviderSelectorProviders,
-  buildSelectableProviderSelectorProviders,
   type ProviderSelectorProvider,
 } from "@/provider-selection/provider-selection";
 import { useSessionStore } from "@/stores/session-store";
@@ -64,6 +63,12 @@ import {
 import { ComposerControlLayoutProvider } from "@/composer/agent-controls/layout-context";
 import { ComposerToolbarGlyph } from "@/composer/agent-controls/glyph";
 import { CompactModelSheet } from "@/composer/agent-controls/model-sheet";
+import {
+  applyLiveAgentModelPick,
+  buildLiveAgentModelSelectorProviders,
+  resolveLiveAgentModelPick,
+  resolveLiveAgentSwitchFrom,
+} from "@/composer/agent-controls/provider-switch";
 import { router } from "expo-router";
 import { readSelectOption, type ComposerOptionControls } from "@/agent-controls/option-controls";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
@@ -427,7 +432,7 @@ function densityFolds(density: ComposerControlDensity): boolean {
   return resolveComposerControlPresentation(density).foldControls;
 }
 
-function ControlledAgentControls({
+export function ControlledAgentControls({
   provider,
   modelOptions,
   selectedModelId,
@@ -1043,20 +1048,18 @@ export const AgentControls = memo(function AgentControls({
   // provider moves this agent there and keeps its context (spec 40 §3).
   const canSwitchProvider = useHostFeature(serverId, "crossProviderContinuity");
   const agentModelSelectorProviders = useMemo(() => {
-    if (canSwitchProvider && snapshotEntries && snapshotEntries.length > 0) {
-      return buildSelectableProviderSelectorProviders(snapshotEntries, {
-        selectedProvider: agent?.provider ?? null,
-      });
-    }
-    if (snapshotSelectedEntry) {
-      return buildSelectableProviderSelectorProviders([snapshotSelectedEntry], {
-        selectedProvider: agent?.provider ?? null,
-      });
-    }
-    return buildProviderSelectorProviders({
-      providerDefinitions: agentProviderDefinitions,
-      modelsByProvider: agentProviderModels,
-    });
+    return (
+      buildLiveAgentModelSelectorProviders({
+        canSwitchProvider,
+        agentProvider: agent?.provider ?? null,
+        snapshotEntries,
+        agentSnapshotEntry: snapshotSelectedEntry,
+      }) ??
+      buildProviderSelectorProviders({
+        providerDefinitions: agentProviderDefinitions,
+        modelsByProvider: agentProviderModels,
+      })
+    );
   }, [
     agentProviderDefinitions,
     agentProviderModels,
@@ -1114,12 +1117,12 @@ export const AgentControls = memo(function AgentControls({
       if (!client || !agentProvider) {
         return;
       }
-      if (provider === agentProvider) {
+      if (resolveLiveAgentModelPick(agentProvider, provider) === "model") {
         await handleSelectModel(modelId);
         return;
       }
       try {
-        await client.switchAgentProvider(agentId, provider, modelId);
+        await applyLiveAgentModelPick({ client, agentId, agentProvider, provider, modelId });
         await updatePreferences((current) =>
           mergeProviderPreferences({
             preferences: current,
@@ -1134,13 +1137,12 @@ export const AgentControls = memo(function AgentControls({
     },
     [agentId, agentProvider, client, handleSelectModel, toast, updatePreferences],
   );
-  const providerSwitch = useMemo(
-    () =>
-      canSwitchProvider && agentProvider
-        ? { from: agentProvider, onSelect: handleSelectProviderAndModel }
-        : { from: null, onSelect: undefined },
-    [agentProvider, canSwitchProvider, handleSelectProviderAndModel],
-  );
+  const providerSwitch = useMemo(() => {
+    const from = resolveLiveAgentSwitchFrom(canSwitchProvider, agentProvider);
+    return from
+      ? { from, onSelect: handleSelectProviderAndModel }
+      : { from: null, onSelect: undefined };
+  }, [agentProvider, canSwitchProvider, handleSelectProviderAndModel]);
   const handleSelectCommandCenterModel = useCallback(
     (provider: AgentProvider, modelId: string) =>
       canSwitchProvider
