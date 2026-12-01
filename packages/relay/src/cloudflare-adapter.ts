@@ -8,6 +8,7 @@ import {
   SHARE_SERVER_HEADER,
   type ShareBucket,
 } from "./shares.js";
+import { mcpOAuthHandoff } from "./mcp-oauth-handoff.js";
 /**
  * Cloudflare Durable Objects adapter for the relay (spec 35.2).
  *
@@ -1153,16 +1154,22 @@ async function routeShare(request: Request, env: Env, shareId: string | null): P
   return new Response("Unknown share", { status: 404 });
 }
 
+/** Routes that need no Durable Object: health, and the MCP sign-in hand-off (spec 46.4). */
+function fixedRoute(request: Request, url: URL): Response | null {
+  if (url.pathname === "/health")
+    return new Response(JSON.stringify({ status: "ok" }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  // Redirect-only, nothing stored.
+  return mcpOAuthHandoff(request);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    // Health check
-    if (url.pathname === "/health") {
-      return new Response(JSON.stringify({ status: "ok" }), {
-        headers: { "Content-Type": "application/json" },
-      });
-    }
+    const fixed = fixedRoute(request, url);
+    if (fixed) return fixed;
 
     const hook = hookPath(url.pathname);
     if (hook) {
