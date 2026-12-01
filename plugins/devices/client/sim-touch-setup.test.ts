@@ -105,6 +105,13 @@ describe("Enable touch in place (spec 27.4)", () => {
     });
   });
 
+  it("says why touch failed when iOS would not load WebDriverAgent", () => {
+    expect(stepAfterPrepare({ error: "wda_failed", accounts: [] })).toEqual({
+      kind: "failed",
+      message: "WebDriverAgent could not start on the phone. Tap Enable touch to sign it again.",
+    });
+  });
+
   it("opens the dialog on wda_required only", () => {
     expect(opensTouchSetup("wda_required")).toBe(true);
     expect(opensTouchSetup("control_disabled")).toBe(false);

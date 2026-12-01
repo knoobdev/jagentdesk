@@ -13,12 +13,23 @@ import { WDA_DEVICE_PORT, WDA_MJPEG_DEVICE_PORT, WdaClient } from "./wda.js";
 
 // iPhone / iPad over go-ios + WebDriverAgent (spec 27.1, 27.4).
 
-export type IosFailure = "untrusted" | "locked" | "expired" | "developer_mode" | "other";
+export type IosFailure =
+  | "untrusted"
+  | "locked"
+  | "expired"
+  | "developer_mode"
+  // The runner launched but iOS would not load WebDriverAgentRunner.xctest into it (XCTest error
+  // 103): the bundle's signature is missing or not the runner's team. Signing again fixes it.
+  | "wda_rejected"
+  | "other";
 
 // Classifies go-ios / testmanagerd error text. Lockdown answers PairingDialogResponsePending while
 // "Trust This Computer" is up, InvalidHostID/no pair record when it was never accepted; a locked
 // device refuses developer services; an expired free-account profile fails the runner's signature.
 export function classifyIosFailure(output: string): IosFailure {
+  if (/Failed to load the test bundle|Error code: 103, XCTestErrorDomain/i.test(output)) {
+    return "wda_rejected";
+  }
   if (
     /PairingDialogResponsePending|InvalidHostID|UserDeniedPairing|PairRecord|not paired|pair record/i.test(
       output,
@@ -65,7 +76,11 @@ export function iosReadiness(input: IosReadinessInput): SimReadiness {
     return "needs_developer_mode";
   }
   if (!input.wda || input.wdaInstalled === false) return "needs_wda";
-  if (input.wda.expiresAt_ms <= input.now_ms || input.lastWdaFailure === "expired") {
+  if (
+    input.wda.expiresAt_ms <= input.now_ms ||
+    input.lastWdaFailure === "expired" ||
+    input.lastWdaFailure === "wda_rejected"
+  ) {
     return "wda_expired";
   }
   return "ready";
@@ -378,6 +393,12 @@ export class IosDevice {
     mjpeg.close();
     const failure = classifyIosFailure(output);
     this.lastWdaFailure = failure;
+    if (failure === "wda_rejected") {
+      throw new DeviceError(
+        "wda_failed",
+        "WebDriverAgent could not start on the phone. Tap Enable touch to sign it again.",
+      );
+    }
     throw new DeviceError(
       "device_not_ready",
       failure === "locked"

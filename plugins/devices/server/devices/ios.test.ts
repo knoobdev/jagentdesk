@@ -91,6 +91,8 @@ describe("iOS readiness (spec 27.4)", () => {
     expect(iosReadiness(input({ wdaInstalled: false }))).toBe("needs_wda");
     expect(iosReadiness(input({ wda: { ...WDA, expiresAt_ms: NOW } }))).toBe("wda_expired");
     expect(iosReadiness(input({ lastWdaFailure: "expired" }))).toBe("wda_expired");
+    // A test bundle iOS would not load: Enable touch shows and signs WDA again.
+    expect(iosReadiness(input({ lastWdaFailure: "wda_rejected" }))).toBe("wda_expired");
     // The screen without WDA (27.5) also stops at Developer Mode; a lock is reported per attempt.
     expect(iosReadiness(input({ wda: null, lastScreenFailure: "developer_mode" }))).toBe(
       "needs_developer_mode",
@@ -106,6 +108,10 @@ describe("iOS readiness (spec 27.4)", () => {
     expect(classifyIosFailure("The device is locked; unlock it to continue")).toBe("locked");
     expect(classifyIosFailure("The provisioning profile has expired")).toBe("expired");
     expect(classifyIosFailure("Developer Mode is disabled")).toBe("developer_mode");
+    // go-ios when the runner starts but AMFI rejects the unsigned WebDriverAgentRunner.xctest.
+    expect(
+      classifyIosFailure("Failed to load the test bundle (Error code: 103, XCTestErrorDomain)"),
+    ).toBe("wda_rejected");
     expect(classifyIosFailure("connection reset")).toBe("other");
   });
 

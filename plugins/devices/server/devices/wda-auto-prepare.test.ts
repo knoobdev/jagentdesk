@@ -36,6 +36,15 @@ describe("touch on an iPhone (spec 27.4)", () => {
     expect(iosTouchPlan({ ...base, caller: "app", lastWdaFailure: "expired" })).toBe("ask_app");
   });
 
+  it("signs WDA again after iOS refused its test bundle", () => {
+    expect(iosTouchPlan({ ...base, caller: "app", lastWdaFailure: "wda_rejected" })).toBe(
+      "ask_app",
+    );
+    expect(iosTouchPlan({ ...base, caller: "agent", lastWdaFailure: "wda_rejected" })).toBe(
+      "prepare",
+    );
+  });
+
   it("lets an agent prepare WDA itself", () => {
     expect(iosTouchPlan({ ...base, caller: "agent", install: null })).toBe("prepare");
     expect(iosTouchPlan({ ...base, caller: "agent" })).toBe("use_wda");
