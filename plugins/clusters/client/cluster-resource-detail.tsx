@@ -522,7 +522,7 @@ export function ClusterResourceDetail({
         agentId: chatAgentId,
         text: askMessage,
         attachments: [],
-        encodeImages: async () => undefined,
+        uploadImages: async () => undefined,
         submission: createMessageSubmissionWriter(serverId),
         skillIds: turnSkills.skillIds,
       })

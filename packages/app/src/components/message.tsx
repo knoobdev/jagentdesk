@@ -72,7 +72,13 @@ import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from "reac
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
-import type { TodoEntry, UserMessageImageAttachment } from "@/types/stream";
+import type {
+  DaemonUploadedImageAttachment,
+  TodoEntry,
+  UserMessageImageAttachment,
+} from "@/types/stream";
+import type { AttachmentMetadata } from "@/attachments/types";
+import { useDaemonUploadedImage } from "@/attachments/use-daemon-uploaded-image";
 import type { AgentAttachment } from "@jagentdesk/protocol/messages";
 import type { ToolCallDetail } from "@jagentdesk/protocol/agent-types";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
@@ -325,6 +331,11 @@ function shouldStopDetailWheelPropagation(detailRoot: HTMLElement, event: WheelE
 }
 
 const userMessageStylesheet = StyleSheet.create((theme) => ({
+  daemonImagePlaceholder: {
+    width: 48,
+    height: 48,
+    backgroundColor: theme.colors.surface1,
+  },
   container: {
     flexDirection: "row",
     justifyContent: "flex-end",
@@ -416,13 +427,17 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   },
 }));
 
-interface UserMessageImagePillProps {
-  image: UserMessageImageAttachment;
-  onOpen: (image: UserMessageImageAttachment) => void;
+interface LocalUserMessageImagePillProps {
+  image: AttachmentMetadata;
+  onOpen: (image: AttachmentMetadata) => void;
   accessibilityLabel: string;
 }
 
-function UserMessageImagePill({ image, onOpen, accessibilityLabel }: UserMessageImagePillProps) {
+function LocalUserMessageImagePill({
+  image,
+  onOpen,
+  accessibilityLabel,
+}: LocalUserMessageImagePillProps) {
   const handlePress = useCallback(() => {
     onOpen(image);
   }, [onOpen, image]);
@@ -430,6 +445,77 @@ function UserMessageImagePill({ image, onOpen, accessibilityLabel }: UserMessage
     <AttachmentFrame onPress={handlePress} accessibilityLabel={accessibilityLabel}>
       <AttachmentThumbnail metadata={image} />
     </AttachmentFrame>
+  );
+}
+
+interface DaemonUserMessageImagePillProps {
+  image: DaemonUploadedImageAttachment;
+  client?: DaemonClient | null;
+  serverId?: string;
+  onOpen: (image: AttachmentMetadata) => void;
+  accessibilityLabel: string;
+}
+
+/** An image the daemon keeps in its uploads directory, fetched for display on any device. */
+function DaemonUserMessageImagePill({
+  image,
+  client,
+  serverId,
+  onOpen,
+  accessibilityLabel,
+}: DaemonUserMessageImagePillProps) {
+  const resolved = useDaemonUploadedImage({ image, client, serverId });
+  const handlePress = useCallback(() => {
+    if (resolved) {
+      onOpen(resolved);
+    }
+  }, [onOpen, resolved]);
+  if (!resolved) {
+    return (
+      <AttachmentFrame accessibilityLabel={accessibilityLabel}>
+        <View style={userMessageStylesheet.daemonImagePlaceholder} />
+      </AttachmentFrame>
+    );
+  }
+  return (
+    <AttachmentFrame onPress={handlePress} accessibilityLabel={accessibilityLabel}>
+      <AttachmentThumbnail metadata={resolved} />
+    </AttachmentFrame>
+  );
+}
+
+interface UserMessageImagePillProps {
+  image: UserMessageImageAttachment;
+  client?: DaemonClient | null;
+  serverId?: string;
+  onOpen: (image: AttachmentMetadata) => void;
+  accessibilityLabel: string;
+}
+
+function UserMessageImagePill({
+  image,
+  client,
+  serverId,
+  onOpen,
+  accessibilityLabel,
+}: UserMessageImagePillProps) {
+  if (image.storageType === "daemon-upload") {
+    return (
+      <DaemonUserMessageImagePill
+        image={image}
+        client={client}
+        serverId={serverId}
+        onOpen={onOpen}
+        accessibilityLabel={accessibilityLabel}
+      />
+    );
+  }
+  return (
+    <LocalUserMessageImagePill
+      image={image}
+      onOpen={onOpen}
+      accessibilityLabel={accessibilityLabel}
+    />
   );
 }
 
@@ -497,7 +583,7 @@ export const UserMessage = memo(function UserMessage({
   const isCompact = useIsCompactFormFactor();
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
-  const [lightboxMetadata, setLightboxMetadata] = useState<UserMessageImageAttachment | null>(null);
+  const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
   const handleLightboxClose = useCallback(() => setLightboxMetadata(null), []);
   const lightboxSource = useMemo<ImageLightboxSource | null>(
     () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
@@ -573,6 +659,8 @@ export const UserMessage = memo(function UserMessage({
             <UserMessageImagePill
               key={image.id}
               image={image}
+              client={client}
+              serverId={serverId}
               onOpen={setLightboxMetadata}
               accessibilityLabel={t("composer.attachments.openImage")}
             />

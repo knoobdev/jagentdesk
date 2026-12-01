@@ -260,6 +260,17 @@ function hostHintsSignature(instructions: readonly string[], hidden: readonly st
   return JSON.stringify({ instructions, hidden });
 }
 
+function submittedPromptImages(
+  prompt: AgentPromptInput,
+): import("@jagentdesk/protocol/agent-types").UploadedImage[] {
+  if (typeof prompt === "string") {
+    return [];
+  }
+  return prompt.flatMap((block) =>
+    block.type === "image" && block.uploadedImage ? [block.uploadedImage] : [],
+  );
+}
+
 export class AgentManagerShuttingDownError extends Error {
   constructor() {
     super("Agent manager is shutting down");
@@ -7808,10 +7819,12 @@ export class AgentManager {
     clientMessageId: string,
     options?: { messageId?: string; providerMessageId?: string; turnId?: string },
   ): void {
+    const images = submittedPromptImages(prompt);
     const items = projectAgentMessages({
       type: "user_message",
       text: submittedPromptText(prompt),
       clientMessageId,
+      ...(images.length > 0 ? { images } : {}),
       ...(options?.messageId ? { messageId: options.messageId } : {}),
     });
     for (const item of items) this.recordSubmittedPromptItem(agent, item, options);

@@ -185,7 +185,7 @@ import {
   toAgentPayload,
 } from "./agent/agent-projections.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
-import { buildAgentPrompt } from "./agent/prompt-attachments.js";
+import { buildAgentPrompt, resolveAgentPrompt } from "./agent/prompt-attachments.js";
 import {
   startsWithCommand,
   withMemoryBlock,
@@ -947,7 +947,7 @@ function hasInitialCreationPrompt(
   return Boolean(
     request &&
     buildAgentPrompt(request.initialPrompt?.trim() ?? "", request.images, request.attachments)
-      .length,
+      .length > 0,
   );
 }
 
@@ -10366,8 +10366,15 @@ export class Session {
       specPhaseText !== null ||
       Boolean(this.messageSkillIds(msg.skillIds, false)?.length) ||
       startsWithCommand(msg.text);
+    // Images uploaded with file.upload.request arrive as uploaded_file attachments with
+    // role "image"; they are read from $JAGENTDESK_HOME/uploads into native image blocks.
     const prompt = withMemoryBlock(
-      buildAgentPrompt(specPhaseText ?? msg.text, msg.images, msg.attachments),
+      await resolveAgentPrompt({
+        jagentdeskHome: this.jagentdeskHome,
+        text: specPhaseText ?? msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+      }),
       memory,
       { commandFirst },
     );

@@ -104,7 +104,6 @@ import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/co
 import { prepareBuiltinTurn } from "@/plugins/builtin/surfaces";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
-import { encodeImages } from "@/utils/encode-images";
 import { DirectorySync, type RefreshAgentDirectoryResult } from "@/runtime/directory-sync";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import { revokePushNotifications } from "@/push-notifications";
@@ -2899,7 +2898,6 @@ export class HostRuntimeStore {
           attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
             supportsForgeAttachments,
           }),
-          encodeImages,
           submission: createMessageSubmissionWriter(serverId),
           skillIds: turnSkills.skillIds,
           // The queue drains when the agent goes idle, but the agent can start a turn of its own
