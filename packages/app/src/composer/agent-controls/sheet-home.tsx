@@ -22,6 +22,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { ScrollView as SheetScrollView } from "@/components/ui/scroll-view";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { SteppedSlider, type SteppedSliderOption } from "@/components/ui/stepped-slider";
+import { TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { isNative } from "@/constants/platform";
 import { ICON_SIZE } from "@/styles/theme";
 import {
@@ -666,7 +667,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
   },
   radioRow: {
-    minHeight: 44,
+    minHeight: TOUCH_TARGET,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: theme.spacing[4],
