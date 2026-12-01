@@ -13,6 +13,8 @@ export type DeviceErrorCode =
   // "Enable touch" dialog; an agent gets apple_account_required when no account is saved.
   | "wda_required"
   | "apple_account_required"
+  // WebDriverAgent was installed but iOS refused to load its test bundle; Enable touch signs again.
+  | "wda_failed"
   | "tool_missing"
   // ADR-0080: simulator.input.press_key with a key name this daemon does not know.
   | "unsupported_key";

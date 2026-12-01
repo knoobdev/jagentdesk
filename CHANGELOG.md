@@ -1,9 +1,16 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.8`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.9`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.9 — 2026-12-01
+
+Fix release: agents open again in the desktop app (chat view seeded with the real connection state after the relay →
+local switch, Paseo #11029); iPhone touch in Sims (the codesign path now signs nested `.xctest` bundles and their
+frameworks); clearer WebDriverAgent start errors with re-sign from Enable touch; WebDriverAgent exit output logged.
+Full notes: [docs/releases/v0.12.9.md](docs/releases/v0.12.9.md).
 
 ## v0.12.8 — 2026-12-01
 

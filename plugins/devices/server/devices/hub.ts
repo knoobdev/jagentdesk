@@ -897,8 +897,9 @@ export class PhysicalDeviceHub {
     try {
       client = await backend.wda();
     } catch (error) {
-      // The signature ran out between probes: the next touch sets WDA up again.
-      if (backend.lastWdaFailure === "expired") {
+      // The signature ran out between probes, or iOS refused the test bundle: the next touch
+      // sets WDA up again.
+      if (backend.lastWdaFailure === "expired" || backend.lastWdaFailure === "wda_rejected") {
         this.patchDevice(device.udid, { readiness: "wda_expired" });
         if (caller === "agent") {
           await this.agentPrepare(device);
@@ -906,6 +907,8 @@ export class PhysicalDeviceHub {
           void this.upgradeToWda(device.udid);
           return client;
         }
+        // wda_failed says why; the card's Enable touch (or the next tap) signs WDA again.
+        if (backend.lastWdaFailure === "wda_rejected") throw error;
         throw new DeviceError("wda_required", `Touch on ${device.name} expired.`);
       }
       throw error;
