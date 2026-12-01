@@ -243,7 +243,7 @@ function renderChatAgentNonReadyView(args: {
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{t("agentPanel.states.failedToLoad")}</Text>
           <Text style={styles.statusText}>{viewState.message}</Text>
-          <SidebarCallout actions={[{ label: t("common.retry"), onPress: args.retryAgentLoad }]} />
+          <SidebarCallout actions={[{ label: t("common.actions.retry"), onPress: args.retryAgentLoad }]} />
         </View>
       </View>
     );
@@ -1247,7 +1247,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         {showHistorySyncError ? (
           <SidebarCallout
             title={t("agentPanel.states.timelineSyncFailed")}
-            actions={[{ label: t("common.retry"), onPress: retryTimelineSync }]}
+            actions={[{ label: t("common.actions.retry"), onPress: retryTimelineSync }]}
             variant="error"
             testID="agent-timeline-sync-error"
           />
