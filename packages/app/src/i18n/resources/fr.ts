@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const fr: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.fr,
   progress: progressStrings.fr,
   detached: detachedStrings.fr,
@@ -299,7 +301,8 @@ export const fr: TranslationResources = {
       notFound: "Agent introuvable",
       failedToLoad: "Impossible de charger l\u2019agent",
       reconnecting: "Reconnexion \u00E0 l\u2019h\u00F4te\u2026",
-      timelineSyncFailed: "Impossible d’actualiser l’historique de l’agent. Nouvelle tentative…",
+      timelineSyncFailed: "Impossible d’actualiser l’historique de l’agent.",
+      timelineSyncRetrying: "Nouvelle tentative…",
       archivingTitle: "Archivage de l\u2019agent\u2026",
       archivingSubtitle: "Veuillez patienter pendant l\u2019archivage de cet agent.",
     },

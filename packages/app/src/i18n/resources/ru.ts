@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const ru: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.ru,
   progress: progressStrings.ru,
   detached: detachedStrings.ru,
@@ -315,7 +317,8 @@ export const ru: TranslationResources = {
       notFound: "Agent не найден",
       failedToLoad: "Не удалось загрузить агент",
       reconnecting: "Повторное подключение...",
-      timelineSyncFailed: "Не удалось обновить историю агента. Повторная попытка…",
+      timelineSyncFailed: "Не удалось обновить историю агента.",
+      timelineSyncRetrying: "Повторная попытка…",
       archivingTitle: "Архивный агент...",
       archivingSubtitle: "Пожалуйста, подождите, пока мы архивируем этого агента.",
     },

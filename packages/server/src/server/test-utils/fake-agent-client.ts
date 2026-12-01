@@ -1,4 +1,12 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import {
+  callMockMcpTool,
+  listMockMcpTools,
+  mockLaunchInstructions,
+  mockMcpLaunch,
+  parseMockMcpScript,
+  type MockMcpStep,
+} from "../agent/providers/mock-mcp-script.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
@@ -837,6 +845,11 @@ class FakeAgentSession implements AgentSession {
         return;
       }
 
+      // `mcp-script:` lines call JAgentDesk tools through the MCP server the daemon injected into
+      // this launch (the same `/mcp/agents` path a real provider's MCP client uses).
+      const mcpSteps = parseMockMcpScript(typeof prompt === "string" ? prompt : textPrompt);
+      if (mcpSteps.length) await this.emitMcpScript(mcpSteps);
+
       const backgroundShell = /^Start background shell: ([\s\S]+)$/.exec(textPrompt);
       if (backgroundShell) this.startBackgroundShell(backgroundShell[1]);
       const shellCall = /^Run shell: ([\s\S]+)$/.exec(textPrompt);
@@ -1022,6 +1035,54 @@ class FakeAgentSession implements AgentSession {
   }
 
   /** "Run shell: <command>" runs the command and reports it as a completed shell call. */
+  private async emitMcpScript(steps: MockMcpStep[]): Promise<void> {
+    const launch = mockMcpLaunch(this.config);
+    for (const step of steps) {
+      if (step.kind === "instructions") {
+        const text = mockLaunchInstructions(this.config);
+        const event: AgentStreamEvent = {
+          type: "timeline",
+          provider: this.providerName,
+          item: { type: "assistant_message", text: text || "(no instructions)" },
+        };
+        await this.appendHistoryEvent(event);
+        this.notifySubscribers(event);
+        continue;
+      }
+      const callId = randomUUID();
+      const name = step.kind === "list" ? "list_tools" : step.tool;
+      const input = step.kind === "call" ? step.args : {};
+      let output: string;
+      let failed = false;
+      try {
+        if (!launch) throw new Error("No JAgentDesk tools in this launch");
+        if (step.kind === "list") output = (await listMockMcpTools(launch)).join("\n");
+        else {
+          const result = await callMockMcpTool(launch, step.tool, step.args);
+          output = result.text;
+          failed = result.isError;
+        }
+      } catch (error) {
+        output = error instanceof Error ? error.message : String(error);
+        failed = true;
+      }
+      const completed: AgentStreamEvent = {
+        type: "timeline",
+        provider: this.providerName,
+        item: {
+          type: "tool_call",
+          name,
+          callId,
+          status: failed ? "failed" : "completed",
+          detail: { type: "unknown", input, output },
+          error: null,
+        },
+      };
+      await this.appendHistoryEvent(completed);
+      this.notifySubscribers(completed);
+    }
+  }
+
   private async emitShellCall(command: string): Promise<void> {
     const callId = randomUUID();
     const cwd = this.config.cwd;

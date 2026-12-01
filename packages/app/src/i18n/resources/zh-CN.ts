@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -16,6 +17,7 @@ import { pluginSettings } from "./plugin-settings";
 export const zhCN: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.zhCN,
   progress: progressStrings.zhCN,
   detached: detachedStrings.zhCN,
@@ -296,7 +298,8 @@ export const zhCN: TranslationResources = {
       notFound: "未找到 Agent",
       failedToLoad: "加载 Agent 失败",
       reconnecting: "正在重连...",
-      timelineSyncFailed: "无法刷新代理历史记录。正在重试…",
+      timelineSyncFailed: "无法刷新代理历史记录。",
+      timelineSyncRetrying: "正在重试…",
       archivingTitle: "正在归档 Agent...",
       archivingSubtitle: "请稍候，我们正在归档这个 Agent。",
     },

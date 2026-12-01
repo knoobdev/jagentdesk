@@ -11,6 +11,7 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "argocd",
   "signoz",
   "sentry",
+  "mcp-manager",
   "devices",
   "workbench",
   "forge-hub",
@@ -121,6 +122,14 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     description:
       "Search Sentry issues, events, traces, releases, alerts, crons, dashboards and replays.",
     defaultEnabled: false,
+    requires: [],
+  },
+  {
+    id: "mcp-manager",
+    name: "MCP servers",
+    description:
+      "Agents find, install (with your approval), sign in to and use any MCP server, on every provider.",
+    defaultEnabled: true,
     requires: [],
   },
   {

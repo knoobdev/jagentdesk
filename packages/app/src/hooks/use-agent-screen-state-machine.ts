@@ -84,7 +84,7 @@ export type AgentScreenReadySyncState =
       status: "catching_up";
       ui: "overlay" | "silent";
     }
-  | { status: "sync_error" };
+  | { status: "sync_error"; isRetrying: boolean };
 
 export type AgentScreenViewState =
   | {
@@ -182,10 +182,10 @@ function resolveAgentScreenSync(args: {
     return { status: "reconnecting" };
   }
   if (input.missingAgentState.kind === "error") {
-    return { status: "sync_error" };
+    return { status: "sync_error", isRetrying: input.visibilityCatchUpStatus === "retrying" };
   }
-  if (input.visibilityCatchUpStatus === "error") {
-    return { status: "sync_error" };
+  if (input.visibilityCatchUpStatus === "error" || input.visibilityCatchUpStatus === "retrying") {
+    return { status: "sync_error", isRetrying: input.visibilityCatchUpStatus === "retrying" };
   }
   if (
     input.visibilityCatchUpStatus === "pending" ||

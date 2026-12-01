@@ -98,6 +98,7 @@ import { useSettingsRouteEntry } from "@/navigation/settings-presentation";
 import { ThemedStack } from "@/navigation/themed-stack";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { AgentNavigationListener } from "@/desktop/agent-navigation";
+import { McpOAuthDesktopListener } from "@/desktop/mcp-oauth-listener";
 import { listenToDesktopEvent } from "@/desktop/electron/events";
 import { updateDesktopWindowControls } from "@/desktop/electron/window";
 import { getDesktopHost } from "@/desktop/host";
@@ -1096,6 +1097,7 @@ function RootStack() {
       <Stack.Screen name="pair-scan" />
       <Stack.Screen name="pair-link" />
       <Stack.Screen name="pair-verify" />
+      <Stack.Screen name="mcp/oauth" />
       {/* A phone reaches the main screens once it has paired (which records a
           tailnet mode); the desktop and the browser never wait for onboarding. */}
       <Stack.Protected guard={storeReady && (!isNative || tailnetMode !== null)}>
@@ -1115,6 +1117,8 @@ function RootStack() {
       <Stack.Screen name="settings/hosts/[serverId]/[hostSection]" />
       <Stack.Screen name="settings/hosts/[serverId]/projects/index" />
       <Stack.Screen name="settings/hosts/[serverId]/projects/[projectId]" />
+      <Stack.Screen name="settings/hosts/[serverId]/mcp-servers/index" />
+      <Stack.Screen name="settings/hosts/[serverId]/mcp-servers/[mcpId]" />
     </ThemedStack>
   );
 }
@@ -1136,6 +1140,7 @@ function AppShell() {
         <OpenProjectListener />
         <ReverseMigrationListener />
         <AgentNavigationListener />
+        <McpOAuthDesktopListener />
         <AppWithSidebar>
           <WorkspaceRouteNavigationBridge />
           <RootStack />

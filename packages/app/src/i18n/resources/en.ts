@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { detachedStrings } from "./detached";
@@ -15,6 +16,7 @@ import { pluginSettings } from "./plugin-settings";
 export const en = {
   bots: botsStrings,
   memory: memoryStrings,
+  mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.en,
   progress: progressStrings.en,
   detached: detachedStrings.en,
@@ -289,7 +291,8 @@ export const en = {
       notFound: "Agent not found",
       failedToLoad: "Failed to load agent",
       reconnecting: "Reconnecting...",
-      timelineSyncFailed: "Couldn't refresh agent history. Retrying…",
+      timelineSyncFailed: "Couldn't refresh agent history.",
+      timelineSyncRetrying: "Retrying…",
       archivingTitle: "Archiving agent...",
       archivingSubtitle: "Please wait while we archive this agent.",
     },

@@ -680,6 +680,7 @@ export const HOST_SECTION_SLUGS = [
   "usage",
   "terminals",
   "plugins",
+  "mcp-servers",
   "pair-device",
   "daemon",
 ] as const;
@@ -738,6 +739,19 @@ export function buildSettingsHostSectionRoute(serverId: string, section: HostSec
     throw new Error("buildSettingsHostSectionRoute requires a non-empty serverId");
   }
   return `/settings/hosts/${encodeSegment(normalized)}/${section}` as const;
+}
+
+/** One item of a feature-owned host section, such as an installed MCP server (spec 46.6). */
+export function buildSettingsHostSectionItemRoute(
+  serverId: string,
+  section: HostSectionSlug,
+  itemId: string,
+) {
+  const normalized = trimNonEmpty(serverId);
+  if (!normalized || !itemId.trim()) {
+    throw new Error("buildSettingsHostSectionItemRoute requires a serverId and itemId");
+  }
+  return `/settings/hosts/${encodeSegment(normalized)}/${section}/${encodeSegment(itemId)}` as const;
 }
 
 export function buildProjectsSettingsRoute(serverId: string) {

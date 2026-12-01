@@ -8,6 +8,7 @@ import { AgentRemoteBrowserTabsPill } from "@/browser-tabs-view/composer-pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { PluginComposerPills } from "@/plugins";
+import { BuiltinAgentTracks } from "@/plugins/builtin/surfaces";
 import { ProgressTrack } from "@/progress/track";
 import { DetachedTrack } from "@/detached/track";
 import { usePanelStore } from "@/stores/panel-store";
@@ -119,6 +120,7 @@ export const AgentTracks = memo(function AgentTracks({
       />
       <AgentBrowserTabsPill serverId={serverId} agentId={agentId} />
       <AgentRemoteBrowserTabsPill serverId={serverId} agentId={agentId} />
+      <BuiltinAgentTracks serverId={serverId} agentId={agentId} />
       <PluginComposerPills
         serverId={serverId}
         workspaceId={workspaceId}

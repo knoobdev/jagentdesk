@@ -334,3 +334,24 @@ export {
 export { keyEventToAction, liveKeyDown, textEditToActions } from "@/live-view/live-keys";
 export { LiveRateBadge } from "@/live-view/live-badge";
 export { LiveTyping, type LiveTypingProps } from "@/live-view/live-typing";
+
+// mcp-manager: the sign-in redirect inbox, the system-browser opener, the tracker rail and the
+// chat permission card frame it reuses.
+export { onMcpOAuthCallback, type McpOAuthCallback } from "@/mcp-oauth/callback";
+export { beginMcpSignIn, type McpSignInWindow } from "@/mcp-oauth/open-sign-in";
+export {
+  ComposerTrackPill,
+  ComposerTrackRow,
+  ComposerTrackActions,
+  ComposerTrackMark,
+} from "@/composer/tracks";
+export { getHostRuntimeStore } from "@/runtime/host-runtime";
+export { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
+export { buildSettingsHostSectionItemRoute } from "@/utils/host-routes";
+export type {
+  BuiltinHostSettingsPageProps,
+  BuiltinPermissionCard,
+  BuiltinTimelineRendererProps,
+} from "./host";
+export { ChatActionCard, ChatCardButton } from "@/agent-stream/view";
+export { SettingsCard, SettingsRow } from "@/components/settings";

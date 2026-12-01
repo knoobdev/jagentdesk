@@ -291,6 +291,11 @@ import {
   SentryPushSchemas,
 } from "./sentry/rpc-schemas.js";
 import {
+  McpManagerRequestSchemas,
+  McpManagerResponseSchemas,
+  McpManagerPushSchemas,
+} from "./mcp-manager/rpc-schemas.js";
+import {
   SideloadRequestSchemas,
   SideloadResponseSchemas,
   SideloadPushSchemas,
@@ -4887,6 +4892,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...SignozRequestSchemas,
   ...RemoteDevicesRequestSchemas,
   ...SentryRequestSchemas,
+  ...McpManagerRequestSchemas,
   ...BotsRequestSchemas,
   ...JiraRequestSchemas,
   ...SshRequestSchemas,
@@ -5696,6 +5702,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Sentry settings and cockpit on it.
         // COMPAT(sentry): added in v0.12.5, remove gate after 2027-06-01.
         sentry: z.boolean().optional(),
+        // MCP Manager built-in (spec 46 / ADR-0078); follows the plugin switch. The app gates the
+        // MCP pill, the install/Connect cards and Settings → MCP servers on it.
+        // COMPAT(mcpManager): added in v0.12.8, remove gate after 2027-06-01.
+        mcpManager: z.boolean().optional(),
         // Remote devices built-in (spec 45 / ADR-0072); follows the plugin switch. The app gates
         // the Devices section and remote_devices.* RPCs on it.
         // COMPAT(remoteDevices): added in v0.12.6, remove gate after 2027-06-01.
@@ -10324,6 +10334,8 @@ const SessionOutboundCoreOptions = [
 const SessionOutboundPluginOptions = [
   ...SentryResponseSchemas,
   ...SentryPushSchemas,
+  ...McpManagerResponseSchemas,
+  ...McpManagerPushSchemas,
   ...SpecModeResponseSchemas,
   ...DatabaseResponseSchemas,
   ...ArgoCdResponseSchemas,

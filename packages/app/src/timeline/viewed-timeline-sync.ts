@@ -413,7 +413,14 @@ export interface ViewedTimelineSyncPorts {
 export type TimelineDeliveryMode = "legacy" | "selective";
 type FreshnessCheckReason = "open" | "reconnect" | "resume";
 
-export type ViewedTimelineStatus = "ready" | "checking" | "reattaching" | "pending" | "error";
+export type ViewedTimelineStatus =
+  | "ready"
+  | "checking"
+  | "reattaching"
+  | "pending"
+  | "error"
+  // A retry the user asked for and that has not settled yet.
+  | "retrying";
 
 export interface ViewedTimelineUiBridge {
   replaceVisibleAgentIds(sourceId: string, agentIds: string[]): void;
@@ -693,7 +700,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     ports.onCatchUpSettled(agentId);
     const wasPending = visibilityCatchUpPending.delete(agentId);
     const hadError = visibilityCatchUpErrors.delete(agentId);
-    if (wasPending || hadError) notifyListeners();
+    const wasRetrying = manualRetries.delete(agentId);
+    if (wasPending || hadError || wasRetrying) notifyListeners();
   };
 
   const setVisibilityCatchUpError = (agentIds: string[], error: unknown) => {
@@ -1171,7 +1179,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       return () => listeners.delete(listener);
     },
     getAgentTimelineStatus(agentId) {
-      if (manualRetries.has(agentId)) return "pending";
+      if (manualRetries.has(agentId)) return "retrying";
       if (visibilityCatchUpErrors.has(agentId)) return "error";
       if (isDesired(agentId) && !visibilityCatchUpPending.has(agentId)) return "ready";
       return getUnconfirmedStatus(agentId);

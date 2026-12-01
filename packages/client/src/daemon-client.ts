@@ -2207,6 +2207,25 @@ export type SentryResponsePayload<T extends SentryRequestType> = CorrelatedRespo
   SentryResponseTypeOf<T>
 >;
 
+// MCP Manager (spec 46 / ADR-0078): one typed entry point for every `mcp_manager.*.request`.
+export type McpManagerRequestType = Extract<
+  SessionInboundMessage["type"],
+  `mcp_manager.${string}.request`
+>;
+
+export type McpManagerRequestParams<T extends McpManagerRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type McpManagerResponseTypeOf<T extends McpManagerRequestType> = T extends `${infer Prefix}.request`
+  ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+  : never;
+
+export type McpManagerResponsePayload<T extends McpManagerRequestType> = CorrelatedResponsePayload<
+  McpManagerResponseTypeOf<T>
+>;
+
 /**
  * The request could not complete because the daemon connection was lost, not
  * established, or timed out. Callers may retry once the connection recovers.
@@ -11221,6 +11240,26 @@ export class DaemonClient {
     return this.sendNamespacedCorrelatedSessionRequest<
       SentryResponseTypeOf<T>,
       SentryResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
+  // ── MCP Manager (spec 46 / ADR-0078) ──
+  // Gated on `server_info.features.mcpManager`. Secrets never come back; failures arrive as
+  // `{ error, errorCode }` on the response payload. A turned-off plugin rejects with
+  // `plugin_disabled`.
+  async mcpManager<T extends McpManagerRequestType>(
+    type: T,
+    params: McpManagerRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<McpManagerResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.mcpManager !== true)
+      throw new Error("Update the host or turn on MCP servers to use MCP servers");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      McpManagerResponseTypeOf<T>,
+      McpManagerResponsePayload<T>
     >({
       message: { ...params, type },
       timeout: options?.timeout,

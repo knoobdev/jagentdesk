@@ -84,6 +84,10 @@ the latest tail as a replacement (`fetchLatestTail`, read as `reset`) instead of
 missed page. Older history, including what the replacement skipped, stays user-driven by scrolling
 upward. A retry of a failed resume keeps this bound; only live gap recovery pages until current.
 
+Background retries are silent. The Retry the user presses in the sync-error callout owns its pending
+state: `retrying` is a status the sync model publishes, not a React boolean, so the button shows
+"Retrying…" while the attempt runs and the callout returns to `error` when it fails.
+
 Do not page a resume to the head. After hours on another device the backlog is dozens of serial
 pages: over the relay the chat sits short of its end until the last one lands, and the native list
 takes all of it as one large append. The 0.7.2 merge dropped this bound once.
