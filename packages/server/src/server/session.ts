@@ -823,6 +823,9 @@ export interface SessionOptions {
     removePlugin(pluginId: string): Promise<void>;
     subscribe(listener: (pluginId: string) => void): () => void;
     subscribeSettings?(listener: (pluginId: string, settingsId: string) => void): () => void;
+    subscribeUsageReports?(
+      listener: (report: import("@jagentdesk/protocol/messages").UsageReportEntry) => void,
+    ): () => void;
     catalog: import("./plugins/index.js").PluginService["catalog"];
     invokePluginRpc(pluginId: string, method: string, input: unknown): Promise<unknown>;
     subscribePluginRpc(
@@ -1187,6 +1190,7 @@ export class Session {
   }
 
   private unsubscribePluginChanges: (() => void) | null = null;
+  private unsubscribeUsageReports: (() => void) | null = null;
 
   private registryMutationQueue: Promise<void> = Promise.resolve();
 
@@ -1818,6 +1822,7 @@ export class Session {
     this.pluginRuntime = pluginRuntime;
     this.builtinSession = this.createBuiltinSession(pluginRuntime);
     this.unsubscribePluginChanges = this.subscribeToPluginChanges(pluginRuntime);
+    this.unsubscribeUsageReports = this.subscribeToUsageReports(pluginRuntime);
 
     this.sessionLogger.trace({}, "agent.session.lifecycle.created");
   }
@@ -3512,6 +3517,17 @@ export class Session {
   private stopDisabledBuiltinStreams(): void {
     const builtin = this.pluginRuntime?.builtin;
     if (!builtin) return;
+  }
+
+  /** Live usage (Claude/Codex rate-limit events). emit() delivers it only to subscribed sources. */
+  private subscribeToUsageReports(
+    pluginRuntime: SessionOptions["pluginRuntime"],
+  ): (() => void) | null {
+    return (
+      pluginRuntime?.subscribeUsageReports?.((report) => {
+        this.emit({ type: "status", payload: { status: "usage_report_changed", report } });
+      }) ?? null
+    );
   }
 
   private subscribeToPluginChanges(
@@ -10768,7 +10784,9 @@ export class Session {
         event !== "plugin.notification" &&
         event !== "notifications.feed.changed" &&
         event !== "worktrees.changed" &&
-        event !== "browser.tabs.changed"
+        event !== "browser.tabs.changed" &&
+        // Older apps poll usage instead; this event only reaches sources that ask for it.
+        event !== "status.usage_report_changed"
       );
     return [...this.eventSubscriptions.values()].some(
       ({ owner, events }) =>
@@ -10918,6 +10936,8 @@ export class Session {
     this.unsubscribeBeforeWorkspacePublish = null;
     this.unsubscribePluginChanges?.();
     this.unsubscribePluginChanges = null;
+    this.unsubscribeUsageReports?.();
+    this.unsubscribeUsageReports = null;
     this.agentUpdates.dispose();
     await this.hubExecutionController?.cleanup();
     if (this.unsubscribeTerminalWorkspaceContributionEvents) {

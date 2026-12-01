@@ -3061,6 +3061,8 @@ export class VoiceAssistantWebSocketServer {
               explicitEventSubscriptions: true,
             }
           : {}),
+        // COMPAT(usageReportUpdates): added in v0.12.8 (Paseo v0.18.2), remove gate after 2027-05-27.
+        usageReportUpdates: true,
         // Relay second path (spec 35 / ADR-0048): with it the pairing offer
         // carries `relay` and server_info carries the descriptor above.
         relay: this.daemonRuntimeConfig?.getRelayConfig?.()?.enabled === true,
