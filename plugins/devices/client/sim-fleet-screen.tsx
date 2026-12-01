@@ -16,7 +16,15 @@ import {
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { SimChatDock } from "./sim-chat-dock";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import {
+  BackHandler,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import Animated, {
   runOnJS,
   useAnimatedStyle,
@@ -302,7 +310,9 @@ function useDriveSheet(open: boolean, screenWidth: number, close: () => void) {
   }, [open, screenWidth, slideX]);
   const slideAnim = useAnimatedStyle(() => ({ transform: [{ translateX: slideX.value }] }));
   useEffect(() => {
-    if (!open) return;
+    // Only Android has a hardware Back press; react-native-web's BackHandler logs an error as soon
+    // as anything subscribes.
+    if (!open || Platform.OS !== "android") return;
     const handler = BackHandler.addEventListener("hardwareBackPress", () => {
       close();
       return true;

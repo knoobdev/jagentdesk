@@ -19,7 +19,15 @@ import type {
   Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { SIM_AGENT_LABEL, SimDraftChat } from "./sim-draft-chat";
-import { BackHandler, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import {
+  BackHandler,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Animated, {
   runOnJS,
@@ -333,7 +341,9 @@ export function SimChatDock({
   // chat is open, consume back to just close the overlay, leaving the user on
   // the fleet they came from.
   useEffect(() => {
-    if (!open || !isCompact) return;
+    // Only Android has a hardware Back press; react-native-web's BackHandler logs an error as soon
+    // as anything subscribes.
+    if (!open || !isCompact || Platform.OS !== "android") return;
     const handler = BackHandler.addEventListener("hardwareBackPress", () => {
       hideChat();
       return true;
