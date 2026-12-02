@@ -614,12 +614,15 @@ async function connectInspector(url) {
   };
 }
 
-/** Heap snapshot of the Electron main process through its inspector (guard `/inspector`). */
-export async function profileMainProcess({ inspectorUrl, outDir, label, phase }) {
+/**
+ * Heap snapshot of a Node process through its inspector: the Electron main process (guard
+ * `/inspector`) or the daemon (SIGUSR1, see bench.mjs).
+ */
+export async function profileMainProcess({ inspectorUrl, outDir, label, phase, process = "main" }) {
   const cdp = await connectInspector(inspectorUrl);
   try {
     const usage = await cdp.send("Runtime.getHeapUsage");
-    const file = path.join(outDir, `${label}-main-${phase}.heapsnapshot`);
+    const file = path.join(outDir, `${label}-${process}-${phase}.heapsnapshot`);
     await takeHeapSnapshot(cdp, file);
     return {
       phase,

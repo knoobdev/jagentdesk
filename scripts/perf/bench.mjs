@@ -717,6 +717,9 @@ async function main() {
         label: `${product.id}-${stamp}`,
         phase: "end",
       });
+      // Last: SIGUSR1 opens the daemon's inspector on 127.0.0.1:9229. If the runtime did not
+      // handle the signal the daemon would exit, so nothing is measured after this.
+      result.profile.daemonEnd = await profileDaemon({ port, prof: profiler.prof });
     }
 
     result.windowsAtEnd = await launched.control("/windows");
@@ -745,6 +748,29 @@ async function main() {
   log(`wrote ${jsonPath}`);
   log(`wrote ${mdPath}`);
   console.log(readFileSync(mdPath, "utf8"));
+}
+
+async function profileDaemon({ port, prof }) {
+  const { daemonPid } = daemonIds(port);
+  if (!daemonPid) return { error: "daemon not found" };
+  if (listenerPid(9229)) return { error: "port 9229 is taken; skipped" };
+  process.kill(daemonPid, "SIGUSR1");
+  try {
+    await waitFor(() => listenerPid(9229) === daemonPid, {
+      timeoutMs: 10_000,
+      label: "the daemon inspector",
+    });
+  } catch (error) {
+    return { error: String(error) };
+  }
+  const [target] = await (await fetch("http://127.0.0.1:9229/json/list")).json();
+  return await prof.profileMainProcess({
+    inspectorUrl: target.webSocketDebuggerUrl,
+    outDir,
+    label: `${product.id}-${stamp}`,
+    phase: "end",
+    process: "daemon",
+  });
 }
 
 function sendNoWait(cliPath, env, agentId, prompt) {
