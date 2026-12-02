@@ -3,10 +3,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 import {
   handOffToDesktopApp,
-  spawnProcess,
   type DesktopHandoffRequest,
   type DesktopHandoffResult,
-} from "@jagentdesk/server";
+} from "@jagentdesk/server/desktop-handoff";
+import { spawnProcess } from "@jagentdesk/server/process";
 import { buildAgentDeepLink, type AgentDeepLinkTarget } from "@jagentdesk/protocol/agent-deep-link";
 
 function findDesktopApp(): string | null {

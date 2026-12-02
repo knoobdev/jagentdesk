@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Command } from "commander";
-import { isBearerTokenValid } from "@jagentdesk/server";
+import { isBearerTokenValid } from "@jagentdesk/server/auth";
 import { runLocalJAgentDesk } from "./helpers/local-cli.ts";
 import {
   runSetPasswordCommand,

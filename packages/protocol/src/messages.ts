@@ -58,6 +58,8 @@ import {
 } from "./hosts.js";
 import { PluginIdSchema, PluginRequirementsSchema, PluginSourceSchema } from "./plugin-config.js";
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
+import { TerminalProfileSchema } from "./terminal-profile.js";
+export { TerminalProfileSchema, type TerminalProfile } from "./terminal-profile.js";
 export {
   DEFAULT_NOTIFICATION_PREFERENCES,
   NotificationEventsPreferencesSchema,
@@ -462,18 +464,6 @@ const MutableMetadataGenerationConfigPatchSchema = z
     instructions: z.string().optional(),
   })
   .passthrough();
-
-export const TerminalProfileSchema = z
-  .object({
-    id: z.string(),
-    name: z.string(),
-    command: z.string(),
-    args: z.array(z.string()).optional(),
-    icon: z.string().optional(),
-  })
-  .passthrough();
-
-export type TerminalProfile = z.infer<typeof TerminalProfileSchema>;
 
 const MutableBrowserToolsConfigSchema = z
   .object({

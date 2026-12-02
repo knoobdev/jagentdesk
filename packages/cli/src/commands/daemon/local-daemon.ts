@@ -3,13 +3,10 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { uptime } from "node:os";
 import path from "node:path";
-import {
-  loadConfig,
-  resolveJAgentDeskHome,
-  spawnProcess,
-  reapTerminalWorkers,
-  stripAppImageRuntimeEnv,
-} from "@jagentdesk/server";
+import { loadConfig } from "@jagentdesk/server/configuration";
+import { resolveJAgentDeskHome } from "@jagentdesk/server/daemon-files";
+import { spawnProcess, stripAppImageRuntimeEnv } from "@jagentdesk/server/process";
+import { reapTerminalWorkers } from "@jagentdesk/server/terminal-workers";
 import treeKill from "tree-kill";
 import { requireTerminalKeepCapability } from "@jagentdesk/client/internal/daemon-client";
 import { tryConnectToDaemon } from "../../utils/client.js";

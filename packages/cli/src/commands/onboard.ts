@@ -2,7 +2,7 @@ import { cancel, confirm, intro, isCancel, log, note, outro, spinner } from "@cl
 import { Command, Option } from "commander";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { loadPersistedConfig, type PersistedConfig } from "@jagentdesk/server";
+import { loadPersistedConfig, type PersistedConfig } from "@jagentdesk/server/configuration";
 import { DEFAULT_JAGENTDESK_DAEMON_PORT } from "@jagentdesk/protocol/defaults";
 import {
   resolveLocalJAgentDeskHome,

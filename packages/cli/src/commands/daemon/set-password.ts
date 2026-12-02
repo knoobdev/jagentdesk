@@ -1,12 +1,12 @@
 import path from "node:path";
 import type { Command } from "commander";
 import { isCancel, password as passwordPrompt } from "@clack/prompts";
+import { hashDaemonPassword } from "@jagentdesk/server/auth";
 import {
-  hashDaemonPassword,
   loadPersistedConfig,
   savePersistedConfig,
   type PersistedConfig,
-} from "@jagentdesk/server";
+} from "@jagentdesk/server/configuration";
 import type {
   CommandError,
   CommandOptions,

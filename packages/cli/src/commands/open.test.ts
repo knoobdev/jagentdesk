@@ -2,7 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DesktopHandoffRequest, DesktopHandoffResult } from "@jagentdesk/server";
+import type {
+  DesktopHandoffRequest,
+  DesktopHandoffResult,
+} from "@jagentdesk/server/desktop-handoff";
 import {
   DESKTOP_NOT_RUNNING_MESSAGE,
   mayLaunchDesktop,

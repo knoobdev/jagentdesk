@@ -1,5 +1,8 @@
 import { Command, Option } from "commander";
-import { getStructuredAgentResponse, StructuredAgentResponseError } from "@jagentdesk/server";
+import {
+  getStructuredAgentResponse,
+  StructuredAgentResponseError,
+} from "@jagentdesk/server/agent-response";
 import type { AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import { connectToDaemon, getDaemonHost } from "../../utils/client.js";
 import type {

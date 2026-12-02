@@ -124,7 +124,7 @@ import {
   type DesktopHandoffServer,
 } from "./features/desktop-handoff-server.js";
 import { startBundleWatch } from "./system/bundle-watch.js";
-import type { DesktopHandoffRequest } from "@jagentdesk/server";
+import type { DesktopHandoffRequest } from "@jagentdesk/server/desktop-handoff";
 import {
   createQuitLifecycle,
   stopDesktopManagedDaemonOnQuitIfNeeded,

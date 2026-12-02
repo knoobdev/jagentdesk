@@ -21,7 +21,7 @@ vi.mock("electron-log/main", () => ({
   default: { warn: vi.fn() },
 }));
 
-vi.mock("@jagentdesk/server", () => ({
+vi.mock("@jagentdesk/server/process", () => ({
   spawnProcess: vi.fn(),
 }));
 

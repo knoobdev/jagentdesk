@@ -4,7 +4,7 @@ import { existsSync as nodeExistsSync, readdirSync as nodeReaddirSync } from "no
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path, { posix, win32 } from "node:path";
-import { stripAppImageRuntimeEnv } from "@jagentdesk/server";
+import { stripAppImageRuntimeEnv } from "@jagentdesk/server/process";
 import { app, shell } from "electron";
 
 import type {

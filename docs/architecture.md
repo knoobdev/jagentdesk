@@ -56,6 +56,17 @@ The heart of JAgentDesk. A Node.js process that:
 
 All paths are under `packages/server/src/`.
 
+Desktop main and the CLI import server code through narrow subpaths: `@jagentdesk/server/process`,
+`/daemon-files`, `/configuration`, `/device-signature`, `/desktop-handoff`, `/auth`, `/pairing`,
+`/agent-activity`, `/agent-response`, `/executable-resolution`, `/terminal-workers`. Never import
+the package root from them: it loads daemon bootstrap (every provider SDK, the Kubernetes client,
+the zod-aot wire validator) into a process that only manages a daemon, which cost the desktop main
+process ~290 MB. Config schemas that `config.json` readers need live in protocol leaf modules
+(`terminal-profile`, `agent-profile`, `plugin-config`) that `messages` re-exports. The CLI answers
+`--version` and `hooks` from `packages/cli/src/fast-path.ts` before it loads the command tree and
+the daemon client. `packages/server/src/server/exports.test.ts` guards these dependency trees with
+tree-shaking off, as production runs the modules unbundled.
+
 Project identity is daemon-global rather than session-owned. After registry bootstrap, the daemon's
 project Git observer keeps one non-recursive watch on each lexically equivalent active project root
 and listens only for the root `.git` entry, with a slow rescan as a missed-event fallback. It runs

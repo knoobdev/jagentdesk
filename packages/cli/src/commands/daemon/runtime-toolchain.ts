@@ -1,5 +1,5 @@
 import { platform } from "node:os";
-import { execCommand } from "@jagentdesk/server";
+import { execCommand } from "@jagentdesk/server/process";
 
 export interface NodePathFromPidResult {
   nodePath: string | null;

@@ -14,7 +14,7 @@ import {
   type AgentProviderRuntimeSettingsMap,
 } from "./agent/provider-launch-config.js";
 import { ensurePrivateFile, writePrivateFileAtomicSync } from "./private-files.js";
-import { TerminalProfileSchema } from "@jagentdesk/protocol/messages";
+import { TerminalProfileSchema } from "@jagentdesk/protocol/terminal-profile";
 import { DirectoryPluginSourceSchema, PluginIdSchema } from "@jagentdesk/protocol/plugin-config";
 import { BrowserFingerprintProfileSchema } from "@jagentdesk/protocol/browser-automation/fingerprint-profile";
 import { JAgentDeskServicePortAllocationSchema } from "@jagentdesk/protocol/jagentdesk-config-schema";

@@ -1,6 +1,8 @@
 import type { Command } from "commander";
 import { createRequire } from "node:module";
-import { getOrCreateServerId, findExecutable, execCommand } from "@jagentdesk/server";
+import { getOrCreateServerId } from "@jagentdesk/server/daemon-files";
+import { findExecutable } from "@jagentdesk/server/executable-resolution";
+import { execCommand } from "@jagentdesk/server/process";
 import { connectToDaemon } from "../../utils/client.js";
 import type { CommandOptions, ListResult, OutputSchema } from "../../output/index.js";
 import { resolveLocalDaemonState, resolveTcpHostFromListen } from "./local-daemon.js";
@@ -373,22 +375,16 @@ export async function runStatusCommand(
 
   if (daemonTarget) {
     const probe = await probeDaemonOverWebsocket({ host: daemonTarget, state });
-    ({
-      connectedDaemon,
-      localDaemon,
-      daemonNode,
-      daemonVersion,
-      daemonProviders,
-      note,
-    } = applyProbeToStatus({
-      probe,
-      connectedDaemon,
-      localDaemon,
-      daemonNode,
-      daemonVersion,
-      daemonProviders,
-      note,
-    }));
+    ({ connectedDaemon, localDaemon, daemonNode, daemonVersion, daemonProviders, note } =
+      applyProbeToStatus({
+        probe,
+        connectedDaemon,
+        localDaemon,
+        daemonNode,
+        daemonVersion,
+        daemonProviders,
+        note,
+      }));
   }
 
   const cliVersion = resolveCliVersion();

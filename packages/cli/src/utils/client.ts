@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
-import { loadConfig, resolveJAgentDeskHome } from "@jagentdesk/server";
+import { loadConfig } from "@jagentdesk/server/configuration";
+import { resolveJAgentDeskHome } from "@jagentdesk/server/daemon-files";
 import {
   buildDaemonWebSocketUrl,
   buildRelayWebSocketUrl,

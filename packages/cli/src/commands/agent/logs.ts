@@ -18,7 +18,7 @@ import type {
 } from "@jagentdesk/client/internal/daemon-client";
 import type { AgentTimelineItem } from "@jagentdesk/protocol/agent-types";
 import { waitForStop } from "../../utils/wait-for-stop.js";
-import { curateAgentActivity } from "@jagentdesk/server";
+import { curateAgentActivity } from "@jagentdesk/server/agent-activity";
 
 export function addLogsOptions(cmd: Command): Command {
   return cmd

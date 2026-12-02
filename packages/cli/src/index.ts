@@ -1,6 +1,12 @@
-import { runCli } from "./run.js";
+import { runFastPath } from "./fast-path.js";
 
-const exitCode = await runCli(process.argv.slice(2), {
-  nodeArgv: [process.argv[0] ?? "node", process.argv[1] ?? "jagentdesk"],
-});
-process.exitCode = exitCode;
+const argv = process.argv.slice(2);
+const fastExitCode = await runFastPath(argv);
+if (fastExitCode !== null) {
+  process.exitCode = fastExitCode;
+} else {
+  const { runCli } = await import("./run.js");
+  process.exitCode = await runCli(argv, {
+    nodeArgv: [process.argv[0] ?? "node", process.argv[1] ?? "jagentdesk"],
+  });
+}

@@ -3,7 +3,7 @@ import { request as httpRequest } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { DesktopHandoffRequest } from "@jagentdesk/server";
+import type { DesktopHandoffRequest } from "@jagentdesk/server/desktop-handoff";
 import { startDesktopHandoffServer, type DesktopHandoffServer } from "./desktop-handoff-server";
 
 function post(input: {

@@ -27,6 +27,61 @@
       "types": "./dist/server/terminal/agent-hooks/provider-registry.d.ts",
       "source": "./src/terminal/agent-hooks/provider-registry.ts",
       "default": "./dist/server/terminal/agent-hooks/provider-registry.js"
+    },
+    "./process": {
+      "types": "./dist/server/utils/spawn.d.ts",
+      "source": "./src/utils/spawn.ts",
+      "default": "./dist/server/utils/spawn.js"
+    },
+    "./daemon-files": {
+      "types": "./dist/server/server/daemon-files.d.ts",
+      "source": "./src/server/daemon-files.ts",
+      "default": "./dist/server/server/daemon-files.js"
+    },
+    "./device-signature": {
+      "types": "./dist/server/server/pairing/device-signature-crypto.d.ts",
+      "source": "./src/server/pairing/device-signature-crypto.ts",
+      "default": "./dist/server/server/pairing/device-signature-crypto.js"
+    },
+    "./desktop-handoff": {
+      "types": "./dist/server/server/desktop-handoff.d.ts",
+      "source": "./src/server/desktop-handoff.ts",
+      "default": "./dist/server/server/desktop-handoff.js"
+    },
+    "./configuration": {
+      "types": "./dist/server/server/config.d.ts",
+      "source": "./src/server/config.ts",
+      "default": "./dist/server/server/config.js"
+    },
+    "./auth": {
+      "types": "./dist/server/server/auth.d.ts",
+      "source": "./src/server/auth.ts",
+      "default": "./dist/server/server/auth.js"
+    },
+    "./pairing": {
+      "types": "./dist/server/server/pairing-offer.d.ts",
+      "source": "./src/server/pairing-offer.ts",
+      "default": "./dist/server/server/pairing-offer.js"
+    },
+    "./agent-activity": {
+      "types": "./dist/server/server/agent/activity-curator.d.ts",
+      "source": "./src/server/agent/activity-curator.ts",
+      "default": "./dist/server/server/agent/activity-curator.js"
+    },
+    "./agent-response": {
+      "types": "./dist/server/server/agent/agent-response-loop.d.ts",
+      "source": "./src/server/agent/agent-response-loop.ts",
+      "default": "./dist/server/server/agent/agent-response-loop.js"
+    },
+    "./executable-resolution": {
+      "types": "./dist/server/executable-resolution/executable-resolution.d.ts",
+      "source": "./src/executable-resolution/executable-resolution.ts",
+      "default": "./dist/server/executable-resolution/executable-resolution.js"
+    },
+    "./terminal-workers": {
+      "types": "./dist/server/terminal/terminal-worker-reaper.d.ts",
+      "source": "./src/terminal/terminal-worker-reaper.ts",
+      "default": "./dist/server/terminal/terminal-worker-reaper.js"
     }
   },
   "publishConfig": {

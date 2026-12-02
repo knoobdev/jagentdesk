@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
 import WsWebSocket from "ws";
+import { loadConfig } from "@jagentdesk/server/configuration";
 import {
-  loadConfig,
   loadExistingRelayIdentity,
   parseRelayChallenge,
   resolveJAgentDeskHome,
-} from "@jagentdesk/server";
+} from "@jagentdesk/server/daemon-files";
 import { buildRelayWebSocketUrl } from "@jagentdesk/protocol/daemon-endpoints";
 
 export interface RelayResetInput {

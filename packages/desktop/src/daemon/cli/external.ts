@@ -1,4 +1,4 @@
-import { spawnProcess } from "@jagentdesk/server";
+import { spawnProcess } from "@jagentdesk/server/process";
 import log from "electron-log/main";
 import type { NodeEntrypointInvocation } from "../node-entrypoint-launcher.js";
 import { createNodeEntrypointInvocation } from "../runtime-paths.js";

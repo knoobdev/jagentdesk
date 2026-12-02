@@ -6,7 +6,7 @@ import {
   validatePort,
   validateSshHost,
 } from "@jagentdesk/protocol/ssh-transport";
-import { stripAppImageRuntimeEnv } from "@jagentdesk/server";
+import { stripAppImageRuntimeEnv } from "@jagentdesk/server/process";
 import { BrowserWindow } from "electron";
 import { WebSocket, type RawData } from "ws";
 

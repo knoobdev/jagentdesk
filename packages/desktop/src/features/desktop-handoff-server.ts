@@ -7,7 +7,7 @@ import {
   removeDesktopHandoffRecord,
   writeDesktopHandoffRecord,
   type DesktopHandoffRequest,
-} from "@jagentdesk/server";
+} from "@jagentdesk/server/desktop-handoff";
 
 export type DesktopHandoffOutcome = { ok: true } | { ok: false; message: string };
 

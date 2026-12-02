@@ -1,12 +1,9 @@
 import { log } from "@clack/prompts";
 import { Command } from "commander";
 import chalk from "chalk";
-import {
-  generateLocalPairingOffer,
-  getOrCreateServerId,
-  loadConfig,
-  resolveJAgentDeskHome,
-} from "@jagentdesk/server";
+import { loadConfig } from "@jagentdesk/server/configuration";
+import { getOrCreateServerId, resolveJAgentDeskHome } from "@jagentdesk/server/daemon-files";
+import { generateLocalPairingOffer } from "@jagentdesk/server/pairing";
 import { tryConnectToDaemon } from "../../utils/client.js";
 import { resolveLocalDaemonState, resolveTcpHostFromListen } from "./local-daemon.js";
 import { addJsonOption } from "../../utils/command-options.js";

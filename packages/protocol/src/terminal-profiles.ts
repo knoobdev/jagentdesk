@@ -1,4 +1,4 @@
-import type { TerminalProfile } from "./messages.js";
+import type { TerminalProfile } from "./terminal-profile.js";
 import { KNOWN_PROVIDER_ICON_NAMES } from "./provider-icon-names.js";
 
 /**

@@ -11,12 +11,11 @@ import {
   generateDeviceKeyPair,
   importDevicePublicKey,
   importDeviceSecretKey,
-  resolveJAgentDeskHome,
   signNonce as signDeviceNonce,
-  spawnProcess,
-  stripAppImageRuntimeEnv,
   type DeviceKeyPair,
-} from "@jagentdesk/server";
+} from "@jagentdesk/server/device-signature";
+import { resolveJAgentDeskHome } from "@jagentdesk/server/daemon-files";
+import { spawnProcess, stripAppImageRuntimeEnv } from "@jagentdesk/server/process";
 import {
   copyAttachmentFileToManagedStorage,
   deleteManagedAttachmentFile,

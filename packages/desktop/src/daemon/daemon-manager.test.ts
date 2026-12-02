@@ -57,9 +57,16 @@ vi.mock("node:http", () => ({
   request: mocks.httpRequest,
 }));
 
-vi.mock("@jagentdesk/server", () => ({
+vi.mock("@jagentdesk/server/daemon-files", () => ({
   resolveJAgentDeskHome: vi.fn(() => mocks.jagentdeskHome),
+}));
+
+vi.mock("@jagentdesk/server/process", () => ({
   spawnProcess: mocks.spawnProcess,
+  stripAppImageRuntimeEnv: vi.fn(),
+}));
+
+vi.mock("@jagentdesk/server/device-signature", () => ({
   generateDeviceKeyPair: vi.fn(() => ({
     publicKey: new Uint8Array(32),
     secretKey: new Uint8Array(64),
@@ -69,7 +76,6 @@ vi.mock("@jagentdesk/server", () => ({
   importDevicePublicKey: vi.fn(() => new Uint8Array(32)),
   importDeviceSecretKey: vi.fn(() => new Uint8Array(64)),
   signNonce: vi.fn(() => "desktop-signature"),
-  stripAppImageRuntimeEnv: vi.fn(),
 }));
 
 vi.mock("../settings/desktop-settings-electron.js", () => ({

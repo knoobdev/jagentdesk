@@ -27,6 +27,13 @@ import { DEFAULT_JAGENTDESK_DAEMON_PORT } from "@jagentdesk/protocol/defaults";
 
 const DEFAULT_APP_BASE_URL = "jagentdesk://app";
 
+// Desktop and CLI read and write config.json through `@jagentdesk/server/configuration`.
+export {
+  loadPersistedConfig,
+  savePersistedConfig,
+  type PersistedConfig,
+} from "./persisted-config.js";
+
 export const DEFAULT_RELAY_ENDPOINT = "desk-relay.jagents.workers.dev";
 const DEFAULT_TRUSTED_PROXIES = ["loopback"];
 
