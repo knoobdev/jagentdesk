@@ -16,7 +16,7 @@ Android and iOS bundles swap the generated module for `packages/app/src/native/w
 
 Generated validators preserve unknown keys where Zod object parsing strips them. The client dispatch path uses known `type` and payload fields, so either result is accepted for inbound messages. The wire format is unchanged.
 
-Every client builds the Zod schemas of the whole protocol (`messages.ts`), tens of thousands of schema objects. The repo patches zod (`patches/zod+4.4.3.patch`, see `scripts/postinstall-patches.mjs`) so a schema carries no per-instance closures: 4–7 KB per schema became ~1 KB, and the renderer's JS heap on the Welcome screen went from 103 to 57 MB.
+Every client builds the Zod schemas of the whole protocol (`messages.ts`), tens of thousands of schema objects. The repo patches zod (`patches/zod+4.4.3.patch`, see `scripts/postinstall-patches.mjs`) so a schema carries no per-instance closures and shares its traits set: a string or number schema went from 4–7 KB to ~0.5 KB, and the renderer's JS heap on the Welcome screen went from 103 to 57 MB.
 
 Provider model normalization is a parser-side compatibility shim in the client consumers that need it. Newer daemons normalize at the provider registry source.
 

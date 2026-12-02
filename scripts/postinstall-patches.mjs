@@ -62,7 +62,8 @@ const patchedPackages = [
     patchPrefix: "react-native+",
   },
   // Every classic schema carried ~40 own closures (parse family, string formats, unwrap,
-  // ~standard, toJSONSchema, description): 4-7 KB per schema. The protocol builds tens of
+  // ~standard, toJSONSchema, description) and its own traits Set: 4-7 KB per schema (now ~0.5 KB
+  // for a string or number). The protocol builds tens of
   // thousands, so they were half of the renderer's JS heap (103 -> 57 MB at idle) and a large
   // part of the daemon's. The patch moves them to prototype getters that bind on first use, as
   // zod 4.4 already does for the builder methods. Upstream keeps the parse family eager on

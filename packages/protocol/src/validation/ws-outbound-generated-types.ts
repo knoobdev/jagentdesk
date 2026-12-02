@@ -13,7 +13,6 @@
 export const GENERATED_SESSION_OUTBOUND_MESSAGE_TYPES = [
   // Streaming
   "agent_stream",
-  "hub.execution.agent.stream",
   // Timelines
   "fetch_agent_timeline_response",
   "agent.timeline.set_subscription.response",
@@ -21,8 +20,6 @@ export const GENERATED_SESSION_OUTBOUND_MESSAGE_TYPES = [
   "agent.provider_subagents.update",
   // Agent snapshots and lists
   "fetch_agents_response",
-  "fetch_agent_response",
-  "fetch_agent_history_response",
   "agent_update",
   "agent_status",
   // Workspaces, checkouts, files
