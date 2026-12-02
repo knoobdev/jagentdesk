@@ -1,6 +1,7 @@
 export type WorkspaceSort = "manual" | "created" | "lastPrompt";
 import type { ProjectDescriptor, WorkspaceDescriptor } from "@/stores/session-store";
 import { projectDisplayNameFromProjectId } from "@/utils/project-display-name";
+import { compareNames, compareText, compareTextIgnoringCase } from "@/utils/collation";
 
 export interface WorkspaceStructureHostPlacement {
   serverId: string;
@@ -116,10 +117,8 @@ export function buildWorkspaceStructureProjects(input: {
     }))
     .sort(
       (left, right) =>
-        left.projectName.localeCompare(right.projectName, undefined, {
-          numeric: true,
-          sensitivity: "base",
-        }) || left.viewKey.localeCompare(right.viewKey),
+        compareNames(left.projectName, right.projectName) ||
+        compareText(left.viewKey, right.viewKey),
     );
 }
 
@@ -211,10 +210,8 @@ function compareWorkspaceStructureItems(
   right: { workspaceId: string; workspaceName: string },
 ): number {
   return (
-    left.workspaceName.localeCompare(right.workspaceName, undefined, {
-      numeric: true,
-      sensitivity: "base",
-    }) || left.workspaceId.localeCompare(right.workspaceId, undefined, { sensitivity: "base" })
+    compareNames(left.workspaceName, right.workspaceName) ||
+    compareTextIgnoringCase(left.workspaceId, right.workspaceId)
   );
 }
 
@@ -232,5 +229,5 @@ function compareWorkspaceTimes(
   left: { sortTime: number; workspaceKey: string },
   right: { sortTime: number; workspaceKey: string },
 ): number {
-  return right.sortTime - left.sortTime || left.workspaceKey.localeCompare(right.workspaceKey);
+  return right.sortTime - left.sortTime || compareText(left.workspaceKey, right.workspaceKey);
 }

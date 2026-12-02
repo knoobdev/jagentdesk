@@ -1,0 +1,20 @@
+// `String.prototype.localeCompare` builds a collator on every call. On Hermes that construction
+// dominates a sort over a few hundred names, so comparisons that run in bulk share one collator.
+const textCollator = new Intl.Collator();
+const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const baseCollator = new Intl.Collator(undefined, { sensitivity: "base" });
+
+/** The order of `left.localeCompare(right)`. */
+export function compareText(left: string, right: string): number {
+  return textCollator.compare(left, right);
+}
+
+/** Display-name order: ignores case and accents, and sorts embedded numbers by value. */
+export function compareNames(left: string, right: string): number {
+  return nameCollator.compare(left, right);
+}
+
+/** The order of `left.localeCompare(right, undefined, { sensitivity: "base" })`. */
+export function compareTextIgnoringCase(left: string, right: string): number {
+  return baseCollator.compare(left, right);
+}
