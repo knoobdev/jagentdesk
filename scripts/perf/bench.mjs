@@ -580,7 +580,14 @@ async function main() {
           phase: "idle",
         }),
       };
-      profiler = { prof, cdp: await page.context().newCDPSession(page) };
+      const { url: inspectorUrl } = await launched.control("/inspector");
+      result.profile.mainIdle = await prof.profileMainProcess({
+        inspectorUrl,
+        outDir,
+        label: `${product.id}-${stamp}`,
+        phase: "idle",
+      });
+      profiler = { prof, inspectorUrl, cdp: await page.context().newCDPSession(page) };
       await prof.startAllocationSampling(profiler.cdp);
     }
 
@@ -690,6 +697,12 @@ async function main() {
         outDir,
         label: `${product.id}-${stamp}`,
         appDistDir,
+        phase: "end",
+      });
+      result.profile.mainEnd = await profiler.prof.profileMainProcess({
+        inspectorUrl: profiler.inspectorUrl,
+        outDir,
+        label: `${product.id}-${stamp}`,
         phase: "end",
       });
     }

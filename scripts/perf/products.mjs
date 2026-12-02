@@ -32,6 +32,8 @@ export const PRODUCTS = {
     envPrefix: "JAGENTDESK",
     cliName: "jagentdesk",
     pidFile: "jagentdesk.pid",
+    // Home and host: the host pins the bench daemon, the home keeps the CLI's own files there.
+    cliTargetsHost: true,
     userDataGuard: "Application Support/JAgentDesk",
     /** Written before the daemon's first start: no real provider, no usage source, no relay. */
     config(listen) {
@@ -53,6 +55,8 @@ export const PRODUCTS = {
     envPrefix: "PASEO",
     cliName: "paseo",
     pidFile: "paseo.pid",
+    // Paseo's CLI refuses PASEO_HOME with PASEO_HOST; the home's pid lock names the bench daemon.
+    cliTargetsHost: false,
     userDataGuard: "Application Support/Paseo",
     config(listen) {
       return {
@@ -114,6 +118,6 @@ export function buildAppEnv({ product, home, userData, listen, runDir, baseEnv }
 export function cliEnv({ product, home, listen, runDir, baseEnv }) {
   const env = buildAppEnv({ product, home, userData: "", listen, runDir, baseEnv });
   delete env[`${product.envPrefix}_ELECTRON_USER_DATA_DIR`];
-  env[`${product.envPrefix}_HOST`] = listen;
+  if (product.cliTargetsHost) env[`${product.envPrefix}_HOST`] = listen;
   return env;
 }

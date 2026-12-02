@@ -10,7 +10,8 @@
 //   flag only gates the provider list (provider-registry.ts); everything else about the spawn
 //   (binary, runner, env, device key) stays the app's own.
 // - GET /webcontents → [{ type, pid, url }]; GET /windows → [{ bounds, visible, focused }];
-//   GET /hide and /show hide or reveal every window.
+//   GET /hide and /show hide or reveal every window; GET /inspector opens the main process's V8
+//   inspector on loopback for --profile.
 //
 // The PERFBENCH_* variables are removed from the environment right away so the daemon and the
 // agents the app spawns never see them.
@@ -89,6 +90,13 @@ app.once("ready", () => {
     }
     if (req.url === "/debug") {
       reply({ ...guardState, showPatched: BrowserWindow.prototype.show === proto.show });
+      return;
+    }
+    if (req.url === "/inspector") {
+      // Profiling only (--profile): the main process's own V8 inspector, loopback only.
+      const inspector = require("node:inspector");
+      if (!inspector.url()) inspector.open(0, "127.0.0.1", false);
+      reply({ url: inspector.url() });
       return;
     }
     if (req.url === "/hide") {

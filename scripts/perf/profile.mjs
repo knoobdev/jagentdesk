@@ -7,6 +7,7 @@ import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { WebSocket } from "ws";
 
 // ---------------------------------------------------------------------------------------------
 // Source maps
@@ -491,6 +492,48 @@ export function summarizeTrace(events, mapper, seconds) {
   };
 }
 
+function frameType(payload) {
+  if (typeof payload !== "string" || !payload.startsWith("{")) return "(binary)";
+  try {
+    const msg = JSON.parse(payload);
+    const inner = msg.message ?? msg.payload ?? msg;
+    return String(inner.type ?? inner.method ?? msg.type ?? "(untyped)");
+  } catch {
+    return "(unparsed)";
+  }
+}
+
+/** WebSocket frames the renderer sends and receives, per message type, over `seconds`. */
+export async function webSocketTraffic(cdp, { seconds = 60 } = {}) {
+  const sent = new Map();
+  const received = new Map();
+  const count = (map, params) => {
+    const type = frameType(params.response?.payloadData);
+    const c = map.get(type) ?? { count: 0, bytes: 0 };
+    c.count += 1;
+    c.bytes += params.response?.payloadData?.length ?? 0;
+    map.set(type, c);
+  };
+  const onSent = (params) => count(sent, params);
+  const onReceived = (params) => count(received, params);
+  cdp.on("Network.webSocketFrameSent", onSent);
+  cdp.on("Network.webSocketFrameReceived", onReceived);
+  await cdp.send("Network.enable");
+  await delay(seconds * 1000);
+  cdp.off("Network.webSocketFrameSent", onSent);
+  cdp.off("Network.webSocketFrameReceived", onReceived);
+  await cdp.send("Network.disable");
+  const list = (map) =>
+    [...map.entries()]
+      .map(([type, v]) => ({
+        type,
+        perMinute: (v.count * 60) / seconds,
+        kbPerMinute: (v.bytes * 60) / seconds / 1024,
+      }))
+      .sort((a, b) => b.perMinute - a.perMinute);
+  return { seconds, sent: list(sent), received: list(received) };
+}
+
 export async function runningAnimations(page) {
   return await page.evaluate(() => {
     const describe = (el) => {
@@ -516,12 +559,73 @@ export async function profileRenderer({ page, outDir, label, appDistDir, phase }
   const cdp = await page.context().newCDPSession(page);
   const mapper = await createSourceMapper(appDistDir);
   const trace = await traceIdle(cdp, mapper, { seconds: 10 });
+  const traffic = await webSocketTraffic(cdp, { seconds: 60 });
   const animations = await runningAnimations(page);
   const file = path.join(outDir, `${label}-${phase}.heapsnapshot`);
   await takeHeapSnapshot(cdp, file);
   const heap = analyzeHeapSnapshot(file);
   await cdp.detach();
-  return { phase, trace, animations, heap, heapSnapshot: file };
+  return { phase, trace, traffic, animations, heap, heapSnapshot: file };
+}
+
+/** Minimal CDP client over a V8 inspector WebSocket (the Electron main process). */
+async function connectInspector(url) {
+  const ws = new WebSocket(url, { perMessageDeflate: false, maxPayload: 1024 * 1024 * 1024 });
+  await new Promise((resolve, reject) => {
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+  let nextId = 0;
+  const pending = new Map();
+  const listeners = new Map();
+  ws.on("message", (data) => {
+    const msg = JSON.parse(data.toString());
+    if (msg.id !== undefined) {
+      const call = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) call?.reject(new Error(msg.error.message));
+      else call?.resolve(msg.result);
+      return;
+    }
+    for (const fn of listeners.get(msg.method) ?? []) fn(msg.params);
+  });
+  return {
+    send(method, params = {}) {
+      nextId += 1;
+      const id = nextId;
+      ws.send(JSON.stringify({ id, method, params }));
+      return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+    },
+    on(method, fn) {
+      if (!listeners.has(method)) listeners.set(method, new Set());
+      listeners.get(method).add(fn);
+    },
+    off(method, fn) {
+      listeners.get(method)?.delete(fn);
+    },
+    detach() {
+      ws.close();
+    },
+  };
+}
+
+/** Heap snapshot of the Electron main process through its inspector (guard `/inspector`). */
+export async function profileMainProcess({ inspectorUrl, outDir, label, phase }) {
+  const cdp = await connectInspector(inspectorUrl);
+  try {
+    const usage = await cdp.send("Runtime.getHeapUsage");
+    const file = path.join(outDir, `${label}-main-${phase}.heapsnapshot`);
+    await takeHeapSnapshot(cdp, file);
+    return {
+      phase,
+      usedMb: usage.usedSize / MB,
+      totalMb: usage.totalSize / MB,
+      heap: analyzeHeapSnapshot(file),
+      heapSnapshot: file,
+    };
+  } finally {
+    cdp.detach();
+  }
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
