@@ -37,10 +37,26 @@ So arrival sets a _target_ and the reveal rate is derived from the backlog inste
   whose group, expansion, or breakpoint changed. Add new layout fields to
   `areLayoutItemsEquivalent`, or sharing silently stops.
 - **Markdown uses one engine across chat and file previews.** Keep pacing in the reveal hook.
-  Native splits only the immutable streaming prefix from the mutable tail, and keeps synchronous
-  updates to populated views in the enriched-markdown fork. Web parses new rows synchronously
+  While streaming, the renderer splits closed blocks from the mutable tail on every platform (see
+  [Markdown parsing cost](#markdown-parsing-cost)), and native keeps synchronous updates to
+  populated views in the enriched-markdown fork. Web parses new rows synchronously
   after WASM initialization so an empty measurement cannot move the reading anchor.
 - **Do not rebrand embedded WASM bytes.** See [the Markdown fork](markdown-renderer.md#the-fork).
+
+## Markdown parsing cost
+
+Both engines reparse their entire `markdown` prop on each update: md4c in C++ on native, md4c in WASM plus a JSON tree on web. Source adaptation adds a full mdast parse for some text, such as any `&`, at about 1 µs per character. Rendering a growing reply whole on each reveal frame therefore makes the reply quadratic to stream.
+
+While streaming, `createStreamingMarkdownSplitter` in `components/markdown/streaming.ts` splits the message into head parts and a tail, on every platform. The tail is the last block and the unfinished line, so list continuation, setext headings, tables and open fences render as they will when complete. Rules that keep the cost per frame flat as the reply grows:
+
+- **Discovery is incremental.** The boundary moves only when a line completes, and each time the splitter parses only the source after the boundary. Blocks before it are closed and need no document context.
+- **Head parts are sealed at 2,000 characters.** Each completed block re-renders the head part it lands in. Only the last part grows, so that work stays bounded. A single head would re-render all closed blocks each time a block completes.
+- **The first part keeps its React key from the first frame to the completed message.** Completion re-renders it in place instead of remounting it, and the parts share one image occurrence key, so an image keeps its acquisition when its block moves into the head.
+- **A part followed by another keeps its trailing block margin** (`allowTrailingMargin`), so the parts are spaced like one text.
+
+Two kinds of source fall back to a growing render, because later source can change how earlier source reads. A link definition can turn an earlier `[label]` into a link, so a message with one renders as one document until it completes. HTML needs its enclosing source, so HTML and every block after it stay in the tail. A single long block also carries its full cost.
+
+Completion renders one view per Mermaid-delimited segment, so native selection crosses prose paragraphs again; while streaming it crosses only within a part. JS reveal remains the pacing source; native opacity animation stays disabled.
 
 ## Measuring
 
