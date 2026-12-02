@@ -1,9 +1,13 @@
 import { Server } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { SidebarServersNav } from "./ui/sidebar-servers-nav";
-import { ServersScreen } from "./screen";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { SshRunCard } from "./ssh-run/ssh-run-card";
 import { readSshRunToolResult, type SshRunToolResult } from "./ssh-run/ssh-run-detection";
+
+const SidebarServersNav = lazyBuiltin(() => import("./surfaces").then((m) => m.SidebarServersNav));
+const ServersScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.ServersScreen));
 export function register(app: BuiltinClientHost) {
   const destination = {
     id: "servers",

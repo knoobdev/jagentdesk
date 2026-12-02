@@ -1,6 +1,12 @@
 import { GitPullRequest } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { ForgeHubScreen } from "./forge-hub-screen";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+
+const ForgeHubScreen = lazyBuiltin(() =>
+  import("./forge-hub-screen").then((m) => m.ForgeHubScreen),
+);
 
 export function register(app: BuiltinClientHost) {
   const destination = {

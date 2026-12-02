@@ -1,10 +1,14 @@
 import { Sparkles } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { SkillsScreen } from "./screen";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { SkillsControl } from "./skills-control";
 import { SkillsSyncBinder } from "./skills-sync-binder";
 import { AgentSkillTrainBar } from "./train-bar";
 import { prepareTurnSkills } from "./turn-skills";
+
+const SkillsScreen = lazyBuiltin(() => import("./screen").then((m) => m.SkillsScreen));
 
 export function register(app: BuiltinClientHost) {
   const destination = {

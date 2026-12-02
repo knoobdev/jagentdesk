@@ -1,4 +1,5 @@
 export { PageHeader } from "@/components/headers/page-header";
+export { lazyComponent as lazyBuiltin } from "@/utils/lazy-component";
 export type { CompactPageAction as PageHeaderPrimaryAction } from "@/components/gumloop-shell/compact-page-action";
 export { usePageScroll } from "@/components/headers/use-page-scroll";
 export {
@@ -76,8 +77,8 @@ export { SidebarResizeHandle } from "@/components/sidebar-resize-handle";
 export { AdaptiveTextInput, AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 export { HighlightedLines } from "@/components/highlighted-content";
 export { highlightToKeyedLines } from "@/utils/highlight-cache";
-export { default as TerminalEmulator } from "@/components/terminal-emulator";
-export type { TerminalEmulatorHandle } from "@/components/terminal-emulator";
+export { default as TerminalEmulator } from "@/components/terminal-emulator-lazy";
+export type { TerminalEmulatorHandle } from "@/components/terminal-emulator-lazy";
 export { KindIcon } from "@/components/cluster-kind-icon";
 export { usePanelStore } from "@/stores/panel-store";
 export { buildClustersRoute, buildClusterWorkloadsRoute } from "@/utils/host-routes";
@@ -145,7 +146,7 @@ export type {
 } from "@/file-pane/editor/model";
 export { FileConflictAlert } from "@/file-pane/conflict-alert";
 export type { FileConflictAlertState } from "@/file-pane/conflict-alert";
-export { FileEditorView } from "@/file-pane/editor/view";
+export { FileEditorView } from "@/file-pane/editor/lazy-view";
 export { AdaptiveRenameModal } from "@/components/rename-modal";
 export {
   gumloopDarkTheme,

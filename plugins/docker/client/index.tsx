@@ -1,7 +1,14 @@
 import { Container } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { DockerSidebar } from "./sidebar";
-import { DockerScreen } from "./screen";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+  type SshDockerTarget,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+
+const DockerSidebar = lazyBuiltin(() => import("./surfaces").then((m) => m.DockerSidebar));
+const DockerScreen = lazyBuiltin<{ sshDocker?: SshDockerTarget; hostServerId?: string }>(() =>
+  import("./surfaces").then((m) => m.DockerScreen),
+);
 export function register(app: BuiltinClientHost) {
   const destination = {
     id: "docker",

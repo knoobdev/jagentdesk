@@ -1,6 +1,10 @@
 import { BarChart3 } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { InsightsScreen } from "./screen";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+
+const InsightsScreen = lazyBuiltin(() => import("./screen").then((m) => m.InsightsScreen));
 
 export function register(app: BuiltinClientHost) {
   const destination = {

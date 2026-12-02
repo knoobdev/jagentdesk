@@ -1,8 +1,16 @@
 import { Bug } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { SentryCockpitPanel } from "./cockpit/panel";
-import { SentryScreen } from "./cockpit/screen";
-import { SentrySettingsSection } from "./settings-section";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+
+const SentryCockpitPanel = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.SentryCockpitPanel),
+);
+const SentryScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.SentryScreen));
+const SentrySettingsSection = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.SentrySettingsSection),
+);
 
 // Sentry built-in client (spec 44). This package owns the connection settings and the cockpit
 // (spec 44.3) on top of the `sentry.*` RPCs documented in docs/sentry.md.

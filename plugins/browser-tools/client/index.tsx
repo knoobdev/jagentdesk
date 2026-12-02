@@ -1,10 +1,16 @@
 import {
+  lazyBuiltin,
   useHostFeature,
   type BuiltinClientHost,
   type BuiltinClientProps,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import { BrowserFingerprintProfilesCard } from "./fingerprint-profiles-card";
-import { BrowserToolsOptInCard } from "./settings-card";
+
+const BrowserFingerprintProfilesCard = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.BrowserFingerprintProfilesCard),
+);
+const BrowserToolsOptInCard = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.BrowserToolsOptInCard),
+);
 
 // The opt-in card serves daemons older than built-in plugin state; newer hosts turn the
 // feature on in Settings → Plugins.

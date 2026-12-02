@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import * as Clipboard from "expo-clipboard";
 import { ArrowDown } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import TerminalEmulator, { type TerminalEmulatorHandle } from "@/components/terminal-emulator";
+import TerminalEmulator, { type TerminalEmulatorHandle } from "@/components/terminal-emulator-lazy";
 import { composerPillStyles } from "@/composer/pill-styles";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { useAppSettings } from "@/hooks/use-settings";
