@@ -21,15 +21,15 @@ declare global {
 describe("native (Hermes) ws-outbound validator path", () => {
   it("exports every name the generated module exports", async () => {
     await import("@jagentdesk/protocol/validation/ws-outbound");
-    const realExports = Object.keys(globalThis.__realWsOutboundAot ?? generated).filter(
-      (name) => name === "WSOutboundEnvelope" || name === "SessionOutboundMessageValidators",
+    const real = globalThis.__realWsOutboundAot ?? generated;
+    const realExports = Object.keys(real).filter(
+      (name) => !/^SessionOutboundMessage\d+$/.test(name),
     );
-    expect(realExports.sort()).toEqual(["SessionOutboundMessageValidators", "WSOutboundEnvelope"]);
+    expect(realExports).toEqual(["SessionOutboundMessageValidators"]);
     for (const name of realExports) expect(shim).toHaveProperty(name);
-    const realTags = Object.keys(
-      (globalThis.__realWsOutboundAot ?? generated).SessionOutboundMessageValidators as object,
-    ).sort();
-    expect(Object.keys(shim.SessionOutboundMessageValidators).sort()).toEqual(realTags);
+    // Phones validate every message with zod; desktop has generated validators for the hot ones.
+    expect(Object.keys(shim.SessionOutboundMessageValidators)).toEqual([]);
+    expect(Object.keys(real.SessionOutboundMessageValidators as object).length).toBeGreaterThan(0);
   });
 
   it("accepts the relay/tailnet challenge and session messages through validateWSOutboundMessage", async () => {
