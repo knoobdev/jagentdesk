@@ -9,6 +9,7 @@ import type { AgentBackgroundWorkSummary } from "@jagentdesk/protocol/messages";
 import { backgroundWorkText } from "./presentation";
 import { formatBackgroundElapsed } from "./format";
 import { requestBackgroundWorkTrackOpen, useBackgroundWorkSnapshot } from "./shared";
+import { useAppVisible } from "@/hooks/use-app-visible";
 
 /** Running tasks according to the directory summary, which is all a list row has for free. */
 export function countRunningBackgroundWork(
@@ -17,12 +18,16 @@ export function countRunningBackgroundWork(
   return summary?.runningCount ?? summary?.count ?? 0;
 }
 
-function useNow(active: boolean, startedAtMs: number | null): number {
+function useNow(running: boolean, startedAtMs: number | null): number {
   const [now, setNow] = useState(() => Date.now());
+  // Spec 47.1: a clock that only feeds the UI stops while the window is hidden.
+  const appVisible = useAppVisible();
+  const active = running && appVisible;
   // Seconds only show for the first minute; after that the line changes once a minute at most.
   const firstMinute = startedAtMs !== null && now - startedAtMs < 60_000;
   useEffect(() => {
     if (!active || startedAtMs === null) return;
+    setNow(Date.now());
     const handle = setInterval(() => setNow(Date.now()), firstMinute ? 1000 : 15_000);
     return () => clearInterval(handle);
   }, [active, startedAtMs, firstMinute]);

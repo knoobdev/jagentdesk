@@ -24,6 +24,7 @@ import {
   usageLine,
 } from "./present";
 import { useBackgroundWorkActivity, type BackgroundWorkActivityState } from "./use-activity";
+import { useAppVisible } from "@/hooks/use-app-visible";
 
 const ThemedX = withUnistyles(X, mutedIconColorMapping);
 
@@ -192,7 +193,9 @@ function TreeArea({
 /** Run times tick between pushes while something runs. */
 function useNow(state: BackgroundWorkActivityState): number {
   const [now, setNow] = useState(() => Date.now());
+  const appVisible = useAppVisible();
   const running =
+    appVisible &&
     state.status === "live" &&
     state.activity.tree.processes.some((process) => process.state === "running");
   useEffect(() => {

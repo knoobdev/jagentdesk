@@ -1,4 +1,5 @@
 import type { RelativeTimeResolution } from "./time";
+import { readAppVisible, subscribeAppVisible } from "@/hooks/use-app-visible";
 
 /**
  * The shared clock behind relative timestamps.
@@ -51,8 +52,30 @@ function notify(tier: Tier): void {
   }
 }
 
+// Spec 47.1: labels nobody can see do not tick. A hidden window stops every tier; showing it
+// again refreshes each label once and restarts the tiers that have subscribers.
+let visibilitySubscription: (() => void) | null = null;
+
+function ensureVisibilitySubscription(): void {
+  if (visibilitySubscription) return;
+  visibilitySubscription = subscribeAppVisible(() => {
+    for (const resolution of Object.keys(tiers) as TickResolution[]) {
+      const tier = tiers[resolution];
+      if (tier.listeners.size === 0) continue;
+      if (readAppVisible()) {
+        notify(tier);
+        start(resolution);
+      } else {
+        stop(resolution);
+      }
+    }
+  });
+}
+
 function start(resolution: TickResolution): void {
   const tier = tiers[resolution];
+  ensureVisibilitySubscription();
+  if (!readAppVisible()) return;
   if (tier.handle !== null || tier.interval !== null) return;
 
   // Aligned to the wall clock so every row flips together rather than each on the anniversary of

@@ -116,6 +116,7 @@ import { isGuestShareMode } from "@/screens/share/guest-share-mode";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 
 import { capAssistantMessageForRender, getUtf8ByteLength } from "./assistant-message-render-limit";
+import { useAppVisible } from "@/hooks/use-app-visible";
 export type { InlinePathTarget } from "@/assistant-file-links/parse";
 export type { AssistantForkTarget };
 
@@ -900,9 +901,12 @@ export const LiveElapsed = memo(function LiveElapsed({
   const startedAtMs = startedAt.getTime();
   const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - startedAtMs));
   const visibleElapsedMs = active ? Math.max(0, Date.now() - startedAtMs) : elapsedMs;
+  // Spec 47.1: the elapsed clock stops while the window is hidden and catches up on show.
+  const appVisible = useAppVisible();
+  const ticking = active && appVisible;
 
   useEffect(() => {
-    if (!active) {
+    if (!ticking) {
       return;
     }
     setElapsedMs(Math.max(0, Date.now() - startedAtMs));
@@ -910,7 +914,7 @@ export const LiveElapsed = memo(function LiveElapsed({
       setElapsedMs(Math.max(0, Date.now() - startedAtMs));
     }, 1000);
     return () => clearInterval(handle);
-  }, [active, startedAtMs]);
+  }, [ticking, startedAtMs]);
 
   return (
     <Text style={style} testID={testID}>
