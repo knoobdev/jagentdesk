@@ -2221,8 +2221,8 @@ export async function createJAgentDeskDaemon(
   const createAgentToolCatalog = (runtime: JAgentDeskToolRuntimeContext) =>
     createJAgentDeskToolCatalog(createAgentToolHostDependencies(runtime));
   const setAgentProviderToolsEnabled = (enabled: boolean) => {
-    agentProviderRuntime.setJAgentDeskToolCatalog(
-      enabled ? createJAgentDeskAgentToolManifest(createAgentToolHostDependencies({})) : null,
+    agentProviderRuntime.setJAgentDeskToolCatalogFactory(
+      enabled ? () => createJAgentDeskAgentToolManifest(createAgentToolHostDependencies({})) : null,
     );
   };
   agentManager.setJAgentDeskToolCatalogFactory(createAgentToolCatalog);

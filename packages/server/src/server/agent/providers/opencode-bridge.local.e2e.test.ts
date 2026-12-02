@@ -42,7 +42,7 @@ test("real OpenCode server advertises agent-scoped notification descriptions", a
     logger,
   };
   const bridge = new OpenCodeBridge({ jagentdeskHome: root, logger });
-  bridge.setManifestCatalog(createJAgentDeskAgentToolManifest(dependencies));
+  bridge.setManifestCatalogFactory(() => createJAgentDeskAgentToolManifest(dependencies));
   const manager = new OpenCodeServerManager({
     logger,
     resolveHomeDir: () => root,
@@ -141,7 +141,7 @@ test("real OpenCode server shares one process while shell.env stays session-scop
   await bridge.start();
   const firstTools = createCallerCatalog("real-agent-one");
   const secondTools = createCallerCatalog("real-agent-two");
-  bridge.setManifestCatalog(firstTools);
+  bridge.setManifestCatalogFactory(() => firstTools);
   const manager = new OpenCodeServerManager({
     logger,
     resolveHomeDir: () => root,
@@ -273,7 +273,7 @@ test("real OpenCode server asks before running a JAgentDesk tool with an ask rul
   const bridge = new OpenCodeBridge({ jagentdeskHome: root, logger });
   await bridge.start();
   const catalog = createCallerCatalog("ask-rule-agent");
-  bridge.setManifestCatalog(catalog);
+  bridge.setManifestCatalogFactory(() => catalog);
   const realSettings = getRealProviderRuntimeSettings("opencode");
   const runtimeSettings = {
     ...realSettings,
@@ -359,7 +359,7 @@ test("v2 native tool bridge preserves caller identity", async () => {
   const logger = createTestLogger();
   const bridge = new OpenCodeBridge({ jagentdeskHome: root, logger });
   const catalog = createCallerCatalog("jagentdesk-v2-caller");
-  bridge.setManifestCatalog(catalog);
+  bridge.setManifestCatalogFactory(() => catalog);
   await bridge.start();
   const client = new OpenCodeV2AgentClient({ logger, bridge });
   let session: Awaited<ReturnType<typeof client.createSession>> | undefined;

@@ -10,7 +10,9 @@ import type { JAgentDeskToolCatalog } from "./tools/types.js";
 
 export interface AgentProviderRuntime {
   snapshotManager: ProviderSnapshotManager;
-  setJAgentDeskToolCatalog(catalog: Pick<JAgentDeskToolCatalog, "tools"> | null): void;
+  setJAgentDeskToolCatalogFactory(
+    factory: (() => Pick<JAgentDeskToolCatalog, "tools">) | null,
+  ): void;
   shutdown(): Promise<void>;
 }
 
@@ -44,7 +46,7 @@ export async function createAgentProviderRuntime(
     let shutdownPromise: Promise<void> | null = null;
     return {
       snapshotManager,
-      setJAgentDeskToolCatalog: (catalog) => bridge.setManifestCatalog(catalog),
+      setJAgentDeskToolCatalogFactory: (factory) => bridge.setManifestCatalogFactory(factory),
       shutdown: () => {
         shutdownPromise ??= shutdownProviderRuntime(snapshotManager, bridge);
         return shutdownPromise;
