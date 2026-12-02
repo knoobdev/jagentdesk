@@ -39,7 +39,7 @@
   },
   "scripts": {
     "clean": "node ../../scripts/clean-package-dist.mjs",
-    "build": "npm run build --workspace=@jagentdesk/protocol && tsc -p tsconfig.json --incremental false",
+    "build": "npm run build --workspace=@jagentdesk/protocol && tsc -p tsconfig.json --incremental false && node ../../scripts/latin1-js-output.mjs dist",
     "build:clean": "npm run clean && npm run build",
     "prepack": "npm run build:clean",
     "typecheck": "tsgo --noEmit",
