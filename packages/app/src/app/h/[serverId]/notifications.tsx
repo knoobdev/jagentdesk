@@ -1,5 +1,10 @@
 import { useHostRouteServerId } from "@/navigation/host-route-context";
-import { NotificationFeedScreen } from "@/notification-feed/page";
+import { lazyComponent } from "@/utils/lazy-component";
+
+// The notification feed loads when opened (spec 47.1).
+const NotificationFeedScreen = lazyComponent(() =>
+  import("@/notification-feed/page").then((module) => module.NotificationFeedScreen),
+);
 
 export default function HostNotificationsRoute() {
   const serverId = useHostRouteServerId();

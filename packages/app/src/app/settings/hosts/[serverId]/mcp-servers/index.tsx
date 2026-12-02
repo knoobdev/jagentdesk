@@ -1,7 +1,7 @@
 import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
-import SettingsScreen from "@/screens/settings-screen";
+import SettingsScreen from "@/screens/settings-screen-lazy";
 import { normalizeProjectSettingsRouteId } from "@/utils/host-routes";
 
 // Settings → host → MCP servers (spec 46.6): the MCP Manager built-in renders the page.

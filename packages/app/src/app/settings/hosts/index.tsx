@@ -1,5 +1,5 @@
 import { useLocalSearchParams } from "expo-router";
-import SettingsScreen from "@/screens/settings-screen";
+import SettingsScreen from "@/screens/settings-screen-lazy";
 
 const HOSTS_VIEW = { kind: "section" as const, section: "hosts" as const };
 
