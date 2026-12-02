@@ -28,6 +28,14 @@ const only = (name) => (role) => role === name;
 const renderers = (role) => role.startsWith("renderer");
 const webviews = (role) => role === "renderer-webview";
 
+/** Renderer + GPU + daemon side CPU, the B3 sum. */
+function renderGpuDaemonCpu(roles) {
+  if (!roles) return null;
+  return [only("renderer-main"), only("gpu"), DAEMON_ROLES]
+    .map((pick) => sum(roles, pick, "cpuPct") ?? 0)
+    .reduce((a, b) => a + b, 0);
+}
+
 function memoryAndCpu(phases) {
   const idle = phases?.idle?.roles;
   const stream = phases?.stream?.roles;
@@ -37,11 +45,7 @@ function memoryAndCpu(phases) {
     B1_totalRssIdleMb: sum(idle, (role) => !webviews(role), "rssMb"),
     B2_rendererMemoryIdleMb: sum(idle, only("renderer-main"), "footprintMb"),
     B2_rendererRssIdleMb: sum(idle, only("renderer-main"), "rssMb"),
-    B3_idleCpuPct: idle
-      ? [only("renderer-main"), only("gpu"), DAEMON_ROLES]
-          .map((pick) => cpu(idle, pick) ?? 0)
-          .reduce((a, b) => a + b, 0)
-      : null,
+    B3_idleCpuPct: renderGpuDaemonCpu(idle),
     B3_idleGpuCpuPct: cpu(idle, only("gpu")),
     B3_idleRendererCpuPct: cpu(idle, only("renderer-main")),
     B3_idleDaemonCpuPct: cpu(idle, DAEMON_ROLES),
@@ -49,6 +53,9 @@ function memoryAndCpu(phases) {
     B4_hiddenCpuPct: cpu(phases?.hidden?.roles, all),
     B6_streamRendererCpuPct: cpu(stream, only("renderer-main")),
     B6_streamGpuCpuPct: cpu(stream, only("gpu")),
+    B3b_backgroundAgentCpuPct: renderGpuDaemonCpu(phases?.backgroundAgent?.roles),
+    B3b_backgroundAgentGpuCpuPct: cpu(phases?.backgroundAgent?.roles, only("gpu")),
+    B3b_backgroundAgentRendererCpuPct: cpu(phases?.backgroundAgent?.roles, only("renderer-main")),
     B8_daemonMemoryIdleMb: sum(idle, DAEMON_ROLES, "footprintMb"),
     B8_daemonRssIdleMb: sum(idle, DAEMON_ROLES, "rssMb"),
   };
@@ -140,6 +147,7 @@ function metricRows(s) {
     `| B1 | Total memory, idle 2 min, no browser tab | ${mb(s.B1_totalMemoryIdleMb)} (RSS ${mb(s.B1_totalRssIdleMb)}) |`,
     `| B2 | Main renderer memory, idle | ${mb(s.B2_rendererMemoryIdleMb)} (RSS ${mb(s.B2_rendererRssIdleMb)}) |`,
     `| B3 | Idle CPU renderer + GPU + daemon (60 s, visible) | ${fmt(s.B3_idleCpuPct, 1, " %")} (renderer ${fmt(s.B3_idleRendererCpuPct, 1)}, GPU ${fmt(s.B3_idleGpuCpuPct, 1)}, daemon ${fmt(s.B3_idleDaemonCpuPct, 1)}) |`,
+    `| B3b | Same, while one agent streams in another workspace | ${fmt(s.B3b_backgroundAgentCpuPct, 1, " %")} (renderer ${fmt(s.B3b_backgroundAgentRendererCpuPct, 1)}, GPU ${fmt(s.B3b_backgroundAgentGpuCpuPct, 1)}) |`,
     `| B4 | CPU with window hidden (all processes) | ${fmt(s.B4_hiddenCpuPct, 1, " %")} |`,
     `| B5 | Open 8,000-row agent until content shows | ${fmt(s.B5_openLongAgentMs, 0, " ms")} |`,
     `| B6 | Renderer CPU while one turn streams | ${fmt(s.B6_streamRendererCpuPct, 1, " %")} (GPU ${fmt(s.B6_streamGpuCpuPct, 1)}) |`,
@@ -162,6 +170,7 @@ export function renderMarkdown(result) {
     roleTable("Idle (last 60 s)", phases.idle?.roles),
     roleTable("Streaming one turn", phases.stream?.roles),
     roleTable("Window hidden", phases.hidden?.roles),
+    roleTable("One agent streaming in another workspace", phases.backgroundAgent?.roles),
     roleTable("End of use loop", phases.loop?.end),
   ];
   return `${lines.join("\n")}\n`;
@@ -200,6 +209,14 @@ export function renderComparison(ours, paseo) {
       b.B3_idleCpuPct,
       "≤ 2 %, GPU ≤ 1 %",
       (x) => x <= 2 && (a.B3_idleGpuCpuPct ?? 0) <= 1,
+    ],
+    [
+      "B3b",
+      "CPU r+g+d, agent streaming elsewhere (%)",
+      a.B3b_backgroundAgentCpuPct,
+      b.B3b_backgroundAgentCpuPct,
+      "informative",
+      () => null,
     ],
     ["B4", "Hidden CPU (%)", a.B4_hiddenCpuPct, b.B4_hiddenCpuPct, "≤ 0.5 %", (x) => x <= 0.5],
     [

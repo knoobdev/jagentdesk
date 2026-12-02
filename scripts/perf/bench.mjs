@@ -6,7 +6,7 @@
 //   node scripts/perf/bench.mjs --product jagentdesk --app /abs/JAgentDesk.app --quick
 //
 // See docs/perf/README.md.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -69,6 +69,7 @@ const plan = {
   idleMs: quick ? 60_000 : 120_000,
   idleCpuWindowMs: 60_000,
   streamMs: 60_000,
+  backgroundAgentMs: 40_000,
   switchCount: 10,
   switchGapMs: 3_000,
   hiddenMs: quick ? 30_000 : 60_000,
@@ -606,24 +607,13 @@ async function main() {
 
     // One streamed turn while the agent is open.
     log("stream");
-    const { execFile } = await import("node:child_process");
-    const stream = await recorder.phase(
-      "stream",
-      plan.streamMs,
-      () =>
-        new Promise((resolve) => {
-          execFile(
-            cli,
-            [
-              "send",
-              "--no-wait",
-              dataset.longAgentId,
-              "Fixture: stream a long synthetic reply for the bench",
-            ],
-            { env: cliProcessEnv },
-            () => resolve(),
-          );
-        }),
+    const stream = await recorder.phase("stream", plan.streamMs, () =>
+      sendNoWait(
+        cli,
+        cliProcessEnv,
+        dataset.longAgentId,
+        "Fixture: stream a long synthetic reply for the bench",
+      ),
     );
     result.phases.stream = phaseStats(stream);
     await delay(5_000);
@@ -653,6 +643,28 @@ async function main() {
     result.phases.hidden = phaseStats(hidden);
     await launched.control("/show");
     await delay(5_000);
+
+    // An agent streams in another workspace while the window stays visible: what users see
+    // most of the day (sidebar status dots, unread markers), and where idle GPU time goes.
+    log("agent running in another workspace");
+    await navigate(page, `/h/${serverId}/workspace/${workspaceIds[1]}`);
+    await delay(3_000);
+    const background = await recorder.phase(
+      "background-agent",
+      plan.backgroundAgentMs,
+      async () => {
+        await sendNoWait(cli, cliProcessEnv, dataset.longAgentId, "Fixture: stream another reply");
+        if (!profiler) return;
+        await delay(10_000);
+        const mapper = await profiler.prof.createSourceMapper(appDistDir);
+        result.profile.backgroundAgent = {
+          trace: await profiler.prof.traceIdle(profiler.cdp, mapper, { seconds: 10 }),
+          animations: await profiler.prof.runningAnimations(page),
+        };
+      },
+    );
+    result.phases.backgroundAgent = phaseStats(background);
+    await delay(plan.streamMs - plan.backgroundAgentMs + 5_000);
 
     // Continuous use: switch workspaces, open and leave agents.
     log(`loop ${plan.loopMs / 60_000} min`);
@@ -733,6 +745,12 @@ async function main() {
   log(`wrote ${jsonPath}`);
   log(`wrote ${mdPath}`);
   console.log(readFileSync(mdPath, "utf8"));
+}
+
+function sendNoWait(cliPath, env, agentId, prompt) {
+  return new Promise((resolve) => {
+    execFile(cliPath, ["send", "--no-wait", agentId, prompt], { env }, () => resolve());
+  });
 }
 
 function workspaceIdList(workspaces) {
