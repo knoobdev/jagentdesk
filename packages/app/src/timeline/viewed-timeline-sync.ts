@@ -471,12 +471,36 @@ export function createViewedTimelineOwner(input: {
 }): ViewedTimelineOwner {
   const isArchived = (agentId: string) =>
     isAgentArchived(useSessionStore.getState().sessions[input.serverId], agentId);
-  // Active chats stay resident while hidden so switching back needs no fetch. An archived
-  // chat is resident only while it is shown, as when it is open from History.
-  const isResident = (agentId: string) => sync.isVisible(agentId) || !isArchived(agentId);
+  // Active chats stay resident while hidden so switching back needs no fetch, but only the
+  // most recently shown ones (spec 47.1 "bounded data"): one session of opening agents must not
+  // keep every timeline it touched. A chat pushed past the cap is released like a hidden archived
+  // one, and showing it again paints it from the replica cache and catches up from its cursor.
+  // An archived chat is resident only while it is shown, as when it is open from History.
+  const recentlyShown = new Set<string>();
+  const pushedOut = new Set<string>();
+  const markShown = (agentIds: readonly string[]) => {
+    for (const agentId of agentIds) {
+      recentlyShown.delete(agentId);
+      recentlyShown.add(agentId);
+      pushedOut.delete(agentId);
+    }
+    for (const agentId of recentlyShown) {
+      if (recentlyShown.size <= RESIDENT_HIDDEN_TIMELINE_CAP) break;
+      if (sync.isVisible(agentId)) continue;
+      recentlyShown.delete(agentId);
+      pushedOut.add(agentId);
+    }
+  };
+  const hasSendingMessage = (agentId: string) =>
+    getSendingClientMessageIds(
+      useSessionStore.getState().sessions[input.serverId]?.messageSubmissions.get(agentId),
+    ).length > 0;
+  const isReleasable = (agentId: string) =>
+    isArchived(agentId) || (pushedOut.has(agentId) && !hasSendingMessage(agentId));
+  const isResident = (agentId: string) => sync.isVisible(agentId) || !isReleasable(agentId);
   const sync = createViewedTimelineSync({
     ...input.ports,
-    isArchived,
+    isArchived: isReleasable,
     prepare: async (agentId) => {
       await input.replica.prepare(agentId);
       // A cache read that lands after its archived chat was left paints a chat nobody shows.
@@ -535,6 +559,7 @@ export function createViewedTimelineOwner(input: {
   return {
     ...sync,
     replaceVisibleAgentIds(sourceId, agentIds) {
+      markShown(agentIds);
       sync.replaceVisibleAgentIds(sourceId, agentIds);
       releaseHiddenArchivedTimelines();
     },
@@ -591,6 +616,8 @@ function selectResidentTimelineAgentIds(session: SessionState): Set<string> {
 }
 
 const RETRY_DELAY_MS = 1_000;
+/** Hidden active chats whose timelines stay in memory; older ones reload from the replica cache. */
+export const RESIDENT_HIDDEN_TIMELINE_CAP = 16;
 export const VIEWED_TIMELINE_UNSUBSCRIBE_GRACE_MS = 30_000;
 
 type CatchUpStatus = "running" | "complete" | "error";

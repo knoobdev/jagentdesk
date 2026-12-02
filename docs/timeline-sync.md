@@ -45,6 +45,15 @@ to 64 KiB, and the same bounded item is used for durable timeline rows and live 
 Provider history hydration applies the same rule so reopening an agent cannot restore an oversized
 tool payload.
 
+## Resident chats
+
+Hidden chats keep their timeline in memory so switching back needs no fetch, but only the 16 most
+recently shown (`RESIDENT_HIDDEN_TIMELINE_CAP` in `packages/app/src/timeline/viewed-timeline-sync.ts`).
+A chat pushed past that is released like a hidden archived chat; showing it again paints it from
+the replica cache and catches up from its cursor. A chat with an unacknowledged message stays
+resident. A chat that was never shown in this session, such as the one restored at startup, is not
+counted.
+
 ## Presence is not delivery
 
 Client heartbeat reports presence:
