@@ -6,6 +6,7 @@ import {
   frameLatencyMs,
   videoDecodeSupport,
   VideoStats,
+  useSurfaceInView,
   type LiveBadge,
   type LiveCodec,
   type VideoSurfaceHandle,
@@ -81,7 +82,9 @@ export function useDriveScreen(client: DaemonClient | null, device: SimDevice): 
     };
   }, []);
 
-  const live = isDeviceLive(device);
+  // Spec 47.1: the live view stops while the screen is off view or the window hidden.
+  const inView = useSurfaceInView();
+  const live = isDeviceLive(device) && inView;
   const udid = device.udid;
   // Only Android sources are H.264; an iPhone's stream is JPEG whatever the client decodes.
   const video = decodes === true && !fellBack && device.platform === "android";

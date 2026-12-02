@@ -269,6 +269,20 @@ if (rest[0] === "version") {
 } else if (rest[0] === "devices") {
   console.log("List of devices attached");
   console.log(SERIAL + "         device usb:1-1 product:shiba model:Pixel_8 device:shiba transport_id:1");
+} else if (rest[0] === "track-devices") {
+  // The current list, then one more list per line the test appends to track-events.
+  const block = () => {
+    const list = SERIAL + "\tdevice\n";
+    process.stdout.write(list.length.toString(16).padStart(4, "0") + list);
+  };
+  block();
+  const events = path.join(dir, "track-events");
+  let seen = 0;
+  setInterval(() => {
+    const count = fs.existsSync(events) ? fs.readFileSync(events, "utf8").split("\n").filter(Boolean).length : 0;
+    for (; seen < count; seen += 1) block();
+  }, 25);
+  process.on("SIGTERM", () => process.exit(0));
 } else if (rest[0] === "push") {
   console.log("1 file pushed");
 } else if (rest[0] === "forward" && rest[1] === "--remove") {

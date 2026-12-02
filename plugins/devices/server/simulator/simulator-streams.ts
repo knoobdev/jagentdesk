@@ -8,6 +8,8 @@ const FLEET_POLL_MS = 2500;
 interface FleetSub {
   timer: ReturnType<typeof setInterval>;
   inFlight: boolean;
+  /** Ends the hub's attach/detach watch for this subscriber. */
+  releaseWatch: () => void;
 }
 
 // Simulators plus, when the daemon has the physical-device hub, every adb/usbmux device (spec 27).
@@ -45,6 +47,7 @@ export class SimulatorStreams {
     emit(await fleetSnapshot(this.service, this.hub));
     const sub: FleetSub = {
       inFlight: false,
+      releaseWatch: this.hub?.watchFleet() ?? (() => {}),
       timer: setInterval(() => {
         if (sub.inFlight) return;
         sub.inFlight = true;
@@ -63,6 +66,7 @@ export class SimulatorStreams {
     const sub = this.fleet.get(subscriptionId);
     if (!sub) return;
     clearInterval(sub.timer);
+    sub.releaseWatch();
     this.fleet.delete(subscriptionId);
   }
 

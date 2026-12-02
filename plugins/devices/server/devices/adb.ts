@@ -199,6 +199,32 @@ export class Adb {
     return spawnProcess(this.binary, args, { stdio: ["pipe", "pipe", "pipe"] });
   }
 
+  /**
+   * `adb track-devices` prints the device list each time it changes (spec 47.1: the hub re-lists
+   * Android devices on change instead of every sweep). `onEnd` runs when the child exits on its
+   * own, not after `stop()`.
+   */
+  trackDevices(handlers: { onChange(): void; onEnd(): void }): { stop(): void } {
+    const child = spawnProcess(this.binary, ["track-devices"], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let stopped = false;
+    const end = () => {
+      if (stopped) return;
+      stopped = true;
+      handlers.onEnd();
+    };
+    child.stdout?.on("data", () => handlers.onChange());
+    child.once("error", end);
+    child.once("exit", end);
+    return {
+      stop: () => {
+        stopped = true;
+        child.kill();
+      },
+    };
+  }
+
   async devices(): Promise<AdbDeviceEntry[]> {
     return parseAdbDevices(await this.run(["devices", "-l"], 10_000));
   }

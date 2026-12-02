@@ -1,4 +1,7 @@
-import { useGumloopPageGutterStyle } from "../../../../packages/app/src/plugins/builtin/host-api";
+import {
+  useGumloopPageGutterStyle,
+  useSurfaceInView,
+} from "../../../../packages/app/src/plugins/builtin/host-api";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { RefreshCw } from "lucide-react-native";
@@ -36,10 +39,14 @@ export function countdown(expiresAt_ms: number, now: number): string {
 
 function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now());
+  // Spec 47.1: a clock that only feeds the UI stops while nobody sees it.
+  const inView = useSurfaceInView();
   useEffect(() => {
+    if (!inView) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [inView]);
   return now;
 }
 

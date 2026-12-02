@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { BuiltinPluginScreenBoundary, builtinPluginScreenLayout } from "./route-boundary";
 import { HostRouteProvider } from "@/navigation/host-route-context";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 
 void i18n;
 const state = vi.hoisted(() => ({
@@ -18,13 +19,16 @@ const state = vi.hoisted(() => ({
   set: vi.fn(),
   connected: true,
   isError: false,
+  focused: true,
 }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => state.focused }));
 vi.mock("./hooks", () => ({
   useBuiltinPluginEnabled: () => state.enabled,
   useBuiltinPlugins: () => state,
 }));
 beforeEach(() => {
   state.enabled = false;
+  state.focused = true;
   state.data.canManage = true;
   state.set.mockReset().mockResolvedValue(undefined);
 });
@@ -85,4 +89,21 @@ it("gates a feature leaf without replacing the host navigator or core screen con
     </HostRouteProvider>,
   );
   expect(screen.getByText("Workspace screen").textContent).toBe("Workspace screen");
+});
+
+it("marks a plugin screen under another route inactive, so its polls stop (spec 47.1)", () => {
+  state.enabled = true;
+  function ActiveProbe() {
+    return <span>{useRetainedPanelActive() ? "active" : "inactive"}</span>;
+  }
+  const layout = () => (
+    <HostRouteProvider serverId="host">
+      {builtinPluginScreenLayout({ route: { name: "docker" }, children: <ActiveProbe /> })}
+    </HostRouteProvider>
+  );
+  const { rerender } = render(layout(), { wrapper });
+  expect(screen.getByText("active").textContent).toBe("active");
+  state.focused = false;
+  rerender(layout());
+  expect(screen.getByText("inactive").textContent).toBe("inactive");
 });

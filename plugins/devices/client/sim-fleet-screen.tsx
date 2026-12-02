@@ -12,6 +12,7 @@ import {
   useGumloopPageGutterStyle,
   SegmentedControl,
   useSessionStore,
+  useSurfaceInView,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { SimChatDock } from "./sim-chat-dock";
@@ -231,14 +232,20 @@ function useSimFleet(client: DaemonClient | null) {
   const [devices, setDevices] = useState<SimDevice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Spec 47.1: the fleet sweep (simctl, go-ios, adb every few seconds on the daemon) runs only
+  // while this screen is on view in a visible window; showing it again resubscribes and the
+  // daemon pushes the current fleet at once.
+  const inView = useSurfaceInView();
+  const hasSnapshotRef = useRef(false);
 
   // Stay in the loading state until the first fleet snapshot (or a real failure) arrives — a
   // host client that is still connecting is not "loaded with zero devices".
   useEffect(() => {
-    setLoading(true);
-    if (!client) return;
+    if (!hasSnapshotRef.current) setLoading(true);
+    if (!client || !inView) return;
     const subscriptionId = randomId("sim");
     const off = client.onSimulatorSnapshot(subscriptionId, (snap) => {
+      hasSnapshotRef.current = true;
       setAvailability(snap.availability);
       setDevices(snap.devices);
       setError(null);
@@ -252,7 +259,7 @@ function useSimFleet(client: DaemonClient | null) {
       off();
       client.simulatorUnsubscribe({ subscriptionId });
     };
-  }, [client]);
+  }, [client, inView]);
 
   // The fleet push only sweeps every few seconds; after our own change, refresh right away so the
   // UI never lingers on the old state.

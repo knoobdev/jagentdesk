@@ -13,7 +13,11 @@ import { Play, Smartphone, Tablet } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { SimDevice } from "@jagentdesk/protocol/simulator/rpc-schemas";
-import { bytesToBase64, Skeleton } from "../../../packages/app/src/plugins/builtin/host-api";
+import {
+  bytesToBase64,
+  Skeleton,
+  useSurfaceInView,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { deviceAspect, deviceSpec, isTablet, pngAspect } from "./sim-device-spec";
 
 export const TILE_POLL_MS = 2000;
@@ -49,11 +53,15 @@ export function useScreenshot(
   maxDim: number,
 ): Screenshot | null {
   const [shot, setShot] = useState<Screenshot | null>(null);
+  // Spec 47.1: no screenshots while the screen is off view or the window hidden; the last frame
+  // stays until the next one lands.
+  const inView = useSurfaceInView();
   useEffect(() => {
     if (!client || !udid || !isBooted) {
       setShot(null);
       return;
     }
+    if (!inView) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const grab = async () => {
@@ -76,7 +84,7 @@ export function useScreenshot(
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [client, udid, isBooted, pollMs, maxDim]);
+  }, [client, udid, isBooted, inView, pollMs, maxDim]);
   return shot;
 }
 
@@ -138,7 +146,8 @@ export function useDeviceScreen(
     options.pollMs,
     options.maxDim,
   );
-  const live = isDeviceLive(device);
+  const inView = useSurfaceInView();
+  const live = isDeviceLive(device) && inView;
   const [screen, setScreen] = useState<LiveScreen>(LIVE_OFF);
   const { maxFps, pollMs, maxDim } = options;
   const udid = device.udid;

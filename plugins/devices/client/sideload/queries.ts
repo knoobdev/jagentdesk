@@ -6,7 +6,10 @@ import type {
   SideloadInstallProgress,
   SideloadNotice,
 } from "@jagentdesk/client/internal/daemon-client";
-import { useFetchQuery } from "../../../../packages/app/src/plugins/builtin/host-api";
+import {
+  useFetchQuery,
+  useSurfaceInView,
+} from "../../../../packages/app/src/plugins/builtin/host-api";
 
 // Sideload server state (spec 26): accounts, installed apps and devices are fetched; jobs,
 // 2FA prompts and notices arrive as pushes. A finished job refreshes the lists.
@@ -45,12 +48,15 @@ export function useSideloadApps(client: DaemonClient | null, serverId: string) {
 }
 
 export function useSideloadDevices(client: DaemonClient | null, serverId: string) {
+  // Spec 47.1: each refresh runs `go-ios list` and `adb devices` on the daemon; poll only while
+  // the Sideload screen is on view in a visible window.
+  const inView = useSurfaceInView();
   return useFetchQuery({
     queryKey: sideloadKey(serverId, "devices"),
-    enabled: client !== null,
+    enabled: client !== null && inView,
     dataShape: "value",
     staleTimeMs: 5_000,
-    refetchInterval: 8_000,
+    refetchInterval: inView ? 8_000 : false,
     queryFn: async () => unwrap(await client!.sideloadCall("sideload.devices.list.request", {})),
   });
 }
