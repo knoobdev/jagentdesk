@@ -85,6 +85,13 @@ function workspaceHoverTitle(link: Link, markup: string, workspaceRoot?: string)
   return link.url.slice(workspaceRoot.length + 1);
 }
 
+// Only a link into the workspace gets an edit, its hover title. A link's URL differs from its
+// source text only by backslash escapes and character references, and `&` already takes the parse.
+function mayLinkIntoWorkspace(source: string, workspaceRoot?: string): boolean {
+  if (!workspaceRoot || !source.includes("](")) return false;
+  return source.includes(`${workspaceRoot}/`) || source.includes("\\");
+}
+
 /** Preserve source spelling; adapt workspace images, spoiler delimiters, and entity text. */
 export function prepareMarkdownSource(
   source: string,
@@ -108,7 +115,7 @@ export function prepareMarkdownSource(
     !/^[\t >]*[^\t >\r\n][^\r\n]*(?:\r\n|\r|\n)[^\r\n]+(?:\r\n|\r|\n)(?=[\t >:|-]*\|)[\t >|]*:?-[-\t :|]*$/m.test(
       source,
     ) &&
-    !(workspaceRoot && source.includes("]("))
+    !mayLinkIntoWorkspace(source, workspaceRoot)
   ) {
     return { images, ...linkMetadata(), render: () => source };
   }
