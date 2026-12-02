@@ -265,6 +265,7 @@ import type { PushNotifications } from "./push/index.js";
 import type { NotificationFeed } from "./notification-feed/feed.js";
 import type { BrowserTabViewer, BrowserTabViewers } from "./browser-tools/tab-viewers.js";
 import type { HostStatsSampler } from "./host-stats/sampler.js";
+import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
 import {
   archivePersistedWorkspaceRecord,
   archiveWorkspaceContents,
@@ -394,6 +395,13 @@ const MAX_BACKGROUND_WORK_OUTPUTS_PER_SESSION = 8;
 /** ADR-0068: each one samples a process tree every 2 s, so a session keeps few open. */
 const MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION = 4;
 const MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION = 8;
+
+/** A viewer's subscription to an agent's sampled state; `paused` while its client is hidden. */
+interface ViewStream {
+  agentId: string;
+  release: () => void;
+  paused: boolean;
+}
 
 type AgentWorkEvent = Extract<AgentManagerEvent, { type: "agent_progress" | "background_work" }>;
 
@@ -1212,8 +1220,14 @@ export class Session {
   private readonly backgroundWorkOutputs = new Map<string, { stop: StopFollowing | null }>();
   private readonly backgroundWorkActivities = new Map<string, { stop: StopFollowing | null }>();
   /** ADR-0073: open progress subscriptions by id. */
-  private readonly agentProgressSubscriptions = new Map<string, () => void>();
-  private readonly agentDetachedSubscriptions = new Map<string, () => void>();
+  private readonly agentProgressSubscriptions = new Map<string, ViewStream>();
+  private readonly agentDetachedSubscriptions = new Map<string, ViewStream>();
+  /**
+   * Spec 47.1 (B4): this client reported its app hidden (`client_heartbeat`). Streams that only
+   * feed its screen stay registered but stop sampling until it shows again.
+   */
+  private viewStreamsHidden = false;
+  private readonly pausedHostStats = new Set<string>();
 
   private viewedTimelineAgentIds = new Set<string>();
 
@@ -4444,9 +4458,26 @@ export class Session {
   private async subscribeHostStats(
     msg: Extract<SessionInboundMessage, { type: "host.stats.subscribe.request" }>,
   ): Promise<void> {
-    const sampler = this.hostStats;
-    if (!sampler) throw new Error("Host stats are not available on this host");
+    if (!this.hostStats) throw new Error("Host stats are not available on this host");
     const { subscriptionId } = msg;
+    let sample: HostStatsSample | null = null;
+    if (this.viewStreamsHidden) {
+      // Hidden client: keep the id; sampling starts when it shows again (spec 47.1).
+      this.stopHostStats(subscriptionId);
+      this.pausedHostStats.add(subscriptionId);
+    } else {
+      sample = await this.openHostStats(subscriptionId);
+    }
+    this.emit({
+      type: "host.stats.subscribe.response",
+      payload: { requestId: msg.requestId, subscriptionId, sample },
+    });
+  }
+
+  /** Subscribes `subscriptionId` to the shared sampler; resolves with its latest reading. */
+  private async openHostStats(subscriptionId: string): Promise<HostStatsSample | null> {
+    const sampler = this.hostStats;
+    if (!sampler) return null;
     this.stopHostStats(subscriptionId);
     // An unsubscribe (or the session closing) can land while the first reading is in flight.
     let cancelled = false;
@@ -4456,15 +4487,16 @@ export class Session {
     const subscription = await sampler.subscribe((sample) =>
       this.emit({ type: "host.stats", payload: { subscriptionId, sample } }),
     );
-    if (cancelled || this.isCleanedUp) subscription.unsubscribe();
-    else this.hostStatsSubscriptions.set(subscriptionId, subscription.unsubscribe);
-    this.emit({
-      type: "host.stats.subscribe.response",
-      payload: { requestId: msg.requestId, subscriptionId, sample: subscription.sample },
-    });
+    if (cancelled || this.isCleanedUp) {
+      subscription.unsubscribe();
+      return null;
+    }
+    this.hostStatsSubscriptions.set(subscriptionId, subscription.unsubscribe);
+    return subscription.sample;
   }
 
   private stopHostStats(subscriptionId: string): void {
+    this.pausedHostStats.delete(subscriptionId);
     this.hostStatsSubscriptions.get(subscriptionId)?.();
     this.hostStatsSubscriptions.delete(subscriptionId);
   }
@@ -6430,6 +6462,7 @@ export class Session {
       appVisible: msg.appVisible,
       appVisibilityChangedAt,
     };
+    this.setViewStreamsHidden(!msg.appVisible);
     if (msg.appVisible && focusedTerminalId) {
       void this.clearFocusedTerminalAttention(focusedTerminalId);
     }
@@ -9893,9 +9926,12 @@ export class Session {
           payload: { subscriptionId, agentId, progress },
         });
       });
-      this.agentProgressSubscriptions.set(subscriptionId, release);
+      this.agentProgressSubscriptions.set(subscriptionId, { agentId, release, paused: false });
       const progress = await this.agentManager.progress.get(agentId);
-      if (this.agentProgressSubscriptions.get(subscriptionId) !== release || this.isCleanedUp) {
+      if (
+        this.agentProgressSubscriptions.get(subscriptionId)?.release !== release ||
+        this.isCleanedUp
+      ) {
         release();
         fail("Progress subscription was closed");
         return;
@@ -9906,6 +9942,8 @@ export class Session {
         payload: { requestId, subscriptionId, agentId, progress, error: null },
       });
       answered = true;
+      if (this.viewStreamsHidden)
+        this.pauseViewStream(this.agentProgressSubscriptions, subscriptionId);
     } catch (error) {
       this.stopAgentProgress(subscriptionId);
       fail(error instanceof Error ? error.message : String(error));
@@ -9948,9 +9986,12 @@ export class Session {
           payload: { subscriptionId, agentId, detached },
         });
       });
-      this.agentDetachedSubscriptions.set(subscriptionId, release);
+      this.agentDetachedSubscriptions.set(subscriptionId, { agentId, release, paused: false });
       const detached = await this.agentManager.detached.get(agentId);
-      if (this.agentDetachedSubscriptions.get(subscriptionId) !== release || this.isCleanedUp) {
+      if (
+        this.agentDetachedSubscriptions.get(subscriptionId)?.release !== release ||
+        this.isCleanedUp
+      ) {
         release();
         fail("Detached process subscription was closed");
         return;
@@ -9961,6 +10002,8 @@ export class Session {
         payload: { requestId, subscriptionId, agentId, detached, error: null },
       });
       answered = true;
+      if (this.viewStreamsHidden)
+        this.pauseViewStream(this.agentDetachedSubscriptions, subscriptionId);
     } catch (error) {
       this.stopAgentDetached(subscriptionId);
       fail(error instanceof Error ? error.message : String(error));
@@ -10029,17 +10072,92 @@ export class Session {
   }
 
   private stopAgentDetached(subscriptionId: string): void {
-    const release = this.agentDetachedSubscriptions.get(subscriptionId);
-    if (!release) return;
+    const stream = this.agentDetachedSubscriptions.get(subscriptionId);
+    if (!stream) return;
     this.agentDetachedSubscriptions.delete(subscriptionId);
-    release();
+    if (!stream.paused) stream.release();
   }
 
   private stopAgentProgress(subscriptionId: string): void {
-    const release = this.agentProgressSubscriptions.get(subscriptionId);
-    if (!release) return;
+    const stream = this.agentProgressSubscriptions.get(subscriptionId);
+    if (!stream) return;
     this.agentProgressSubscriptions.delete(subscriptionId);
-    release();
+    if (!stream.paused) stream.release();
+  }
+
+  /**
+   * Spec 47.1 (B4): sampling that only feeds this client's screen (host stats, progress boards,
+   * detached processes) stops while the client reports its app hidden and restarts, with a fresh
+   * value pushed, when it shows again. Agents keep working; only the viewer's sampling pauses.
+   * Clients that never send a heartbeat (CLI, MCP) count as visible.
+   */
+  private setViewStreamsHidden(hidden: boolean): void {
+    if (hidden === this.viewStreamsHidden || this.isCleanedUp) return;
+    this.viewStreamsHidden = hidden;
+    if (hidden) {
+      for (const subscriptionId of this.hostStatsSubscriptions.keys()) {
+        this.stopHostStats(subscriptionId);
+        this.pausedHostStats.add(subscriptionId);
+      }
+      for (const subscriptionId of this.agentProgressSubscriptions.keys())
+        this.pauseViewStream(this.agentProgressSubscriptions, subscriptionId);
+      for (const subscriptionId of this.agentDetachedSubscriptions.keys())
+        this.pauseViewStream(this.agentDetachedSubscriptions, subscriptionId);
+      return;
+    }
+    for (const subscriptionId of this.pausedHostStats) void this.resumeHostStats(subscriptionId);
+    this.pausedHostStats.clear();
+    for (const [subscriptionId, stream] of this.agentProgressSubscriptions)
+      if (stream.paused) void this.resumeAgentProgress(subscriptionId, stream.agentId);
+    for (const [subscriptionId, stream] of this.agentDetachedSubscriptions)
+      if (stream.paused) void this.resumeAgentDetached(subscriptionId, stream.agentId);
+  }
+
+  private pauseViewStream(streams: Map<string, ViewStream>, subscriptionId: string): void {
+    const stream = streams.get(subscriptionId);
+    if (!stream || stream.paused) return;
+    stream.release();
+    streams.set(subscriptionId, { agentId: stream.agentId, release: () => {}, paused: true });
+  }
+
+  private async resumeHostStats(subscriptionId: string): Promise<void> {
+    try {
+      const sample = await this.openHostStats(subscriptionId);
+      if (sample && this.hostStatsSubscriptions.has(subscriptionId))
+        this.emit({ type: "host.stats", payload: { subscriptionId, sample } });
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "Host stats did not resume");
+    }
+  }
+
+  private async resumeAgentProgress(subscriptionId: string, agentId: string): Promise<void> {
+    const release = this.agentManager.progress.subscribe(agentId, (progress) =>
+      this.emit({ type: "agent.progress.changed", payload: { subscriptionId, agentId, progress } }),
+    );
+    this.agentProgressSubscriptions.set(subscriptionId, { agentId, release, paused: false });
+    try {
+      const progress = await this.agentManager.progress.get(agentId);
+      if (this.agentProgressSubscriptions.get(subscriptionId)?.release !== release) return;
+      this.agentManager.progress.primed(agentId, progress);
+      this.emit({ type: "agent.progress.changed", payload: { subscriptionId, agentId, progress } });
+    } catch (error) {
+      this.sessionLogger.warn({ err: error, agentId }, "Agent progress did not resume");
+    }
+  }
+
+  private async resumeAgentDetached(subscriptionId: string, agentId: string): Promise<void> {
+    const release = this.agentManager.detached.subscribe(agentId, (detached) =>
+      this.emit({ type: "agent.detached.changed", payload: { subscriptionId, agentId, detached } }),
+    );
+    this.agentDetachedSubscriptions.set(subscriptionId, { agentId, release, paused: false });
+    try {
+      const detached = await this.agentManager.detached.get(agentId);
+      if (this.agentDetachedSubscriptions.get(subscriptionId)?.release !== release) return;
+      this.agentManager.detached.primed(agentId, detached);
+      this.emit({ type: "agent.detached.changed", payload: { subscriptionId, agentId, detached } });
+    } catch (error) {
+      this.sessionLogger.warn({ err: error, agentId }, "Detached processes did not resume");
+    }
   }
 
   private stopBackgroundWorkActivity(subscriptionId: string): void {
