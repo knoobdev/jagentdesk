@@ -4121,6 +4121,7 @@ function WorkspaceScreenContent({
             {!compactHeader ? (
               <WorkspaceActions
                 serverId={normalizedServerId}
+                workspaceId={normalizedWorkspaceId}
                 cwd={workspaceDirectory}
                 hideLabels={gumloopDesktop || showCompactButtonLabels}
               />

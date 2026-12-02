@@ -2893,6 +2893,7 @@ export function GitDiffPane({
   );
   const { gitActions, branchLabel } = useGitActions({
     serverId,
+    workspaceId,
     cwd,
     icons: GIT_ACTION_ICONS,
   });

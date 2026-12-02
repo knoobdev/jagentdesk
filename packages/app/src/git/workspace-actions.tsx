@@ -4,13 +4,20 @@ import { GIT_ACTION_ICONS } from "@/git/action-icons";
 
 interface WorkspaceActionsProps {
   serverId: string;
+  workspaceId: string;
   cwd: string;
   hideLabels?: boolean;
 }
 
-export function WorkspaceActions({ serverId, cwd, hideLabels }: WorkspaceActionsProps) {
+export function WorkspaceActions({
+  serverId,
+  workspaceId,
+  cwd,
+  hideLabels,
+}: WorkspaceActionsProps) {
   const { gitActions } = useGitActions({
     serverId,
+    workspaceId,
     cwd,
     icons: GIT_ACTION_ICONS,
   });
