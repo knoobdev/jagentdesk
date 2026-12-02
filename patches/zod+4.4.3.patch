@@ -1,0 +1,1834 @@
+diff --git a/node_modules/zod/v4/classic/schemas.cjs b/node_modules/zod/v4/classic/schemas.cjs
+index 1a9c25b..2563b22 100644
+--- a/node_modules/zod/v4/classic/schemas.cjs
++++ b/node_modules/zod/v4/classic/schemas.cjs
+@@ -139,6 +139,53 @@ const parse = __importStar(require("./parse.cjs"));
+ //
+ // One install per (prototype, group), memoized by `_installedGroups`.
+ const _installedGroups = /* @__PURE__ */ new WeakMap();
++// JAgentDesk patch (patches/zod+4.4.3.patch): every schema used to carry ~40 own closures (parse family,
++// string formats, unwrap, ~standard, toJSONSchema, description); the protocol builds tens of thousands of
++// schemas, so they were most of a renderer's heap. They are prototype getters now, bound on first use.
++function _installLazyValues(inst, group, factories) {
++    const proto = Object.getPrototypeOf(inst);
++    let installed = _installedGroups.get(proto);
++    if (!installed) {
++        installed = new Set();
++        _installedGroups.set(proto, installed);
++    }
++    if (installed.has(group))
++        return;
++    installed.add(group);
++    for (const key in factories) {
++        const factory = factories[key];
++        const own = (self, value) => Object.defineProperty(self, key, {
++            configurable: true,
++            writable: true,
++            enumerable: key !== "~standard",
++            value,
++        });
++        Object.defineProperty(proto, key, {
++            configurable: true,
++            enumerable: false,
++            get() {
++                const value = factory(this);
++                own(this, value);
++                return value;
++            },
++            set(v) {
++                own(this, v);
++            },
++        });
++    }
++}
++function _installGetter(inst, key, get) {
++    const proto = Object.getPrototypeOf(inst);
++    let installed = _installedGroups.get(proto);
++    if (!installed) {
++        installed = new Set();
++        _installedGroups.set(proto, installed);
++    }
++    if (installed.has(`getter:${key}`))
++        return;
++    installed.add(`getter:${key}`);
++    Object.defineProperty(proto, key, { configurable: true, enumerable: false, get });
++}
+ function _installLazyMethods(inst, group, methods) {
+     const proto = Object.getPrototypeOf(inst);
+     let installed = _installedGroups.get(proto);
+@@ -177,34 +224,62 @@ function _installLazyMethods(inst, group, methods) {
+ }
+ exports.ZodType = core.$constructor("ZodType", (inst, def) => {
+     core.$ZodType.init(inst, def);
+-    Object.assign(inst["~standard"], {
+-        jsonSchema: {
+-            input: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(inst, "input"),
+-            output: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(inst, "output"),
+-        },
++    _installLazyValues(inst, "ZodType:values", {
++        "~standard": (self) => ({
++            ...core._standardProps(self),
++            jsonSchema: {
++                input: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(self, "input"),
++                output: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(self, "output"),
++            },
++        }),
++        toJSONSchema: (self) => (0, to_json_schema_js_1.createToJSONSchemaMethod)(self, {}),
+     });
+-    inst.toJSONSchema = (0, to_json_schema_js_1.createToJSONSchemaMethod)(inst, {});
+     inst.def = def;
+     inst.type = def.type;
+     Object.defineProperty(inst, "_def", { value: def });
+-    // Parse-family is intentionally kept as per-instance closures: these are
+-    // the hot path AND the most-detached methods (`arr.map(schema.parse)`,
+-    // `const { parse } = schema`, etc.). Eager closures here mean callers pay
+-    // ~12 closure allocations per schema but get monomorphic call sites and
+-    // detached usage that "just works".
+-    inst.parse = (data, params) => parse.parse(inst, data, params, { callee: inst.parse });
+-    inst.safeParse = (data, params) => parse.safeParse(inst, data, params);
+-    inst.parseAsync = async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync });
+-    inst.safeParseAsync = async (data, params) => parse.safeParseAsync(inst, data, params);
+-    inst.spa = inst.safeParseAsync;
+-    inst.encode = (data, params) => parse.encode(inst, data, params);
+-    inst.decode = (data, params) => parse.decode(inst, data, params);
+-    inst.encodeAsync = async (data, params) => parse.encodeAsync(inst, data, params);
+-    inst.decodeAsync = async (data, params) => parse.decodeAsync(inst, data, params);
+-    inst.safeEncode = (data, params) => parse.safeEncode(inst, data, params);
+-    inst.safeDecode = (data, params) => parse.safeDecode(inst, data, params);
+-    inst.safeEncodeAsync = async (data, params) => parse.safeEncodeAsync(inst, data, params);
+-    inst.safeDecodeAsync = async (data, params) => parse.safeDecodeAsync(inst, data, params);
++    // JAgentDesk patch: the parse family is lazy-bound like the builders below, so
++    // detached use (`arr.map(schema.parse)`) still works without 13 closures per schema.
++    _installLazyMethods(inst, "ZodType:closures", {
++        parse(data, params) {
++            return parse.parse(this, data, params, { callee: this.parse });
++        },
++        safeParse(data, params) {
++            return parse.safeParse(this, data, params);
++        },
++        async parseAsync(data, params) {
++            return parse.parseAsync(this, data, params, { callee: this.parseAsync });
++        },
++        async safeParseAsync(data, params) {
++            return parse.safeParseAsync(this, data, params);
++        },
++        async spa(data, params) {
++            return parse.safeParseAsync(this, data, params);
++        },
++        encode(data, params) {
++            return parse.encode(this, data, params);
++        },
++        decode(data, params) {
++            return parse.decode(this, data, params);
++        },
++        async encodeAsync(data, params) {
++            return parse.encodeAsync(this, data, params);
++        },
++        async decodeAsync(data, params) {
++            return parse.decodeAsync(this, data, params);
++        },
++        safeEncode(data, params) {
++            return parse.safeEncode(this, data, params);
++        },
++        safeDecode(data, params) {
++            return parse.safeDecode(this, data, params);
++        },
++        async safeEncodeAsync(data, params) {
++            return parse.safeEncodeAsync(this, data, params);
++        },
++        async safeDecodeAsync(data, params) {
++            return parse.safeDecodeAsync(this, data, params);
++        },
++    });
+     // All builder methods are placed on the internal prototype as lazy-bind
+     // getters. On first access per-instance, a bound thunk is allocated and
+     // cached as an own property; subsequent accesses skip the getter. This
+@@ -311,11 +386,8 @@ exports.ZodType = core.$constructor("ZodType", (inst, def) => {
+             return fn(this);
+         },
+     });
+-    Object.defineProperty(inst, "description", {
+-        get() {
+-            return core.globalRegistry.get(inst)?.description;
+-        },
+-        configurable: true,
++    _installGetter(inst, "description", function () {
++        return core.globalRegistry.get(this)?.description;
+     });
+     return inst;
+ });
+@@ -323,7 +395,7 @@ exports.ZodType = core.$constructor("ZodType", (inst, def) => {
+ exports._ZodString = core.$constructor("_ZodString", (inst, def) => {
+     core.$ZodString.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.stringProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.stringProcessor;
+     const bag = inst._zod.bag;
+     inst.format = bag.format ?? null;
+     inst.minLength = bag.minimum ?? null;
+@@ -379,34 +451,87 @@ exports._ZodString = core.$constructor("_ZodString", (inst, def) => {
+ exports.ZodString = core.$constructor("ZodString", (inst, def) => {
+     core.$ZodString.init(inst, def);
+     exports._ZodString.init(inst, def);
+-    inst.email = (params) => inst.check(core._email(exports.ZodEmail, params));
+-    inst.url = (params) => inst.check(core._url(exports.ZodURL, params));
+-    inst.jwt = (params) => inst.check(core._jwt(exports.ZodJWT, params));
+-    inst.emoji = (params) => inst.check(core._emoji(exports.ZodEmoji, params));
+-    inst.guid = (params) => inst.check(core._guid(exports.ZodGUID, params));
+-    inst.uuid = (params) => inst.check(core._uuid(exports.ZodUUID, params));
+-    inst.uuidv4 = (params) => inst.check(core._uuidv4(exports.ZodUUID, params));
+-    inst.uuidv6 = (params) => inst.check(core._uuidv6(exports.ZodUUID, params));
+-    inst.uuidv7 = (params) => inst.check(core._uuidv7(exports.ZodUUID, params));
+-    inst.nanoid = (params) => inst.check(core._nanoid(exports.ZodNanoID, params));
+-    inst.guid = (params) => inst.check(core._guid(exports.ZodGUID, params));
+-    inst.cuid = (params) => inst.check(core._cuid(exports.ZodCUID, params));
+-    inst.cuid2 = (params) => inst.check(core._cuid2(exports.ZodCUID2, params));
+-    inst.ulid = (params) => inst.check(core._ulid(exports.ZodULID, params));
+-    inst.base64 = (params) => inst.check(core._base64(exports.ZodBase64, params));
+-    inst.base64url = (params) => inst.check(core._base64url(exports.ZodBase64URL, params));
+-    inst.xid = (params) => inst.check(core._xid(exports.ZodXID, params));
+-    inst.ksuid = (params) => inst.check(core._ksuid(exports.ZodKSUID, params));
+-    inst.ipv4 = (params) => inst.check(core._ipv4(exports.ZodIPv4, params));
+-    inst.ipv6 = (params) => inst.check(core._ipv6(exports.ZodIPv6, params));
+-    inst.cidrv4 = (params) => inst.check(core._cidrv4(exports.ZodCIDRv4, params));
+-    inst.cidrv6 = (params) => inst.check(core._cidrv6(exports.ZodCIDRv6, params));
+-    inst.e164 = (params) => inst.check(core._e164(exports.ZodE164, params));
++    _installLazyMethods(inst, "ZodString:closures", {
++        email(params) {
++            return this.check(core._email(exports.ZodEmail, params));
++        },
++        url(params) {
++            return this.check(core._url(exports.ZodURL, params));
++        },
++        jwt(params) {
++            return this.check(core._jwt(exports.ZodJWT, params));
++        },
++        emoji(params) {
++            return this.check(core._emoji(exports.ZodEmoji, params));
++        },
++        uuid(params) {
++            return this.check(core._uuid(exports.ZodUUID, params));
++        },
++        uuidv4(params) {
++            return this.check(core._uuidv4(exports.ZodUUID, params));
++        },
++        uuidv6(params) {
++            return this.check(core._uuidv6(exports.ZodUUID, params));
++        },
++        uuidv7(params) {
++            return this.check(core._uuidv7(exports.ZodUUID, params));
++        },
++        nanoid(params) {
++            return this.check(core._nanoid(exports.ZodNanoID, params));
++        },
++        guid(params) {
++            return this.check(core._guid(exports.ZodGUID, params));
++        },
++        cuid(params) {
++            return this.check(core._cuid(exports.ZodCUID, params));
++        },
++        cuid2(params) {
++            return this.check(core._cuid2(exports.ZodCUID2, params));
++        },
++        ulid(params) {
++            return this.check(core._ulid(exports.ZodULID, params));
++        },
++        base64(params) {
++            return this.check(core._base64(exports.ZodBase64, params));
++        },
++        base64url(params) {
++            return this.check(core._base64url(exports.ZodBase64URL, params));
++        },
++        xid(params) {
++            return this.check(core._xid(exports.ZodXID, params));
++        },
++        ksuid(params) {
++            return this.check(core._ksuid(exports.ZodKSUID, params));
++        },
++        ipv4(params) {
++            return this.check(core._ipv4(exports.ZodIPv4, params));
++        },
++        ipv6(params) {
++            return this.check(core._ipv6(exports.ZodIPv6, params));
++        },
++        cidrv4(params) {
++            return this.check(core._cidrv4(exports.ZodCIDRv4, params));
++        },
++        cidrv6(params) {
++            return this.check(core._cidrv6(exports.ZodCIDRv6, params));
++        },
++        e164(params) {
++            return this.check(core._e164(exports.ZodE164, params));
++        },
++        datetime(params) {
++            return this.check(iso.datetime(params));
++        },
++        date(params) {
++            return this.check(iso.date(params));
++        },
++        time(params) {
++            return this.check(iso.time(params));
++        },
++        duration(params) {
++            return this.check(iso.duration(params));
++        },
++    });
+     // iso
+-    inst.datetime = (params) => inst.check(iso.datetime(params));
+-    inst.date = (params) => inst.check(iso.date(params));
+-    inst.time = (params) => inst.check(iso.time(params));
+-    inst.duration = (params) => inst.check(iso.duration(params));
+ });
+ function string(params) {
+     return core._string(exports.ZodString, params);
+@@ -628,7 +753,7 @@ function hash(alg, params) {
+ exports.ZodNumber = core.$constructor("ZodNumber", (inst, def) => {
+     core.$ZodNumber.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.numberProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.numberProcessor;
+     _installLazyMethods(inst, "ZodNumber", {
+         gt(value, params) {
+             return this.check(checks.gt(value, params));
+@@ -710,7 +835,7 @@ function uint32(params) {
+ exports.ZodBoolean = core.$constructor("ZodBoolean", (inst, def) => {
+     core.$ZodBoolean.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.booleanProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.booleanProcessor;
+ });
+ function boolean(params) {
+     return core._boolean(exports.ZodBoolean, params);
+@@ -718,20 +843,42 @@ function boolean(params) {
+ exports.ZodBigInt = core.$constructor("ZodBigInt", (inst, def) => {
+     core.$ZodBigInt.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.bigintProcessor(inst, ctx, json, params);
+-    inst.gte = (value, params) => inst.check(checks.gte(value, params));
+-    inst.min = (value, params) => inst.check(checks.gte(value, params));
+-    inst.gt = (value, params) => inst.check(checks.gt(value, params));
+-    inst.gte = (value, params) => inst.check(checks.gte(value, params));
+-    inst.min = (value, params) => inst.check(checks.gte(value, params));
+-    inst.lt = (value, params) => inst.check(checks.lt(value, params));
+-    inst.lte = (value, params) => inst.check(checks.lte(value, params));
+-    inst.max = (value, params) => inst.check(checks.lte(value, params));
+-    inst.positive = (params) => inst.check(checks.gt(BigInt(0), params));
+-    inst.negative = (params) => inst.check(checks.lt(BigInt(0), params));
+-    inst.nonpositive = (params) => inst.check(checks.lte(BigInt(0), params));
+-    inst.nonnegative = (params) => inst.check(checks.gte(BigInt(0), params));
+-    inst.multipleOf = (value, params) => inst.check(checks.multipleOf(value, params));
++    inst._zod.jsonSchemaProcessor = processors.bigintProcessor;
++    _installLazyMethods(inst, "ZodBigInt:closures", {
++        gt(value, params) {
++            return this.check(checks.gt(value, params));
++        },
++        gte(value, params) {
++            return this.check(checks.gte(value, params));
++        },
++        min(value, params) {
++            return this.check(checks.gte(value, params));
++        },
++        lt(value, params) {
++            return this.check(checks.lt(value, params));
++        },
++        lte(value, params) {
++            return this.check(checks.lte(value, params));
++        },
++        max(value, params) {
++            return this.check(checks.lte(value, params));
++        },
++        positive(params) {
++            return this.check(checks.gt(BigInt(0), params));
++        },
++        negative(params) {
++            return this.check(checks.lt(BigInt(0), params));
++        },
++        nonpositive(params) {
++            return this.check(checks.lte(BigInt(0), params));
++        },
++        nonnegative(params) {
++            return this.check(checks.gte(BigInt(0), params));
++        },
++        multipleOf(value, params) {
++            return this.check(checks.multipleOf(value, params));
++        },
++    });
+     const bag = inst._zod.bag;
+     inst.minValue = bag.minimum ?? null;
+     inst.maxValue = bag.maximum ?? null;
+@@ -755,7 +902,7 @@ function uint64(params) {
+ exports.ZodSymbol = core.$constructor("ZodSymbol", (inst, def) => {
+     core.$ZodSymbol.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.symbolProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.symbolProcessor;
+ });
+ function symbol(params) {
+     return core._symbol(exports.ZodSymbol, params);
+@@ -763,7 +910,7 @@ function symbol(params) {
+ exports.ZodUndefined = core.$constructor("ZodUndefined", (inst, def) => {
+     core.$ZodUndefined.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.undefinedProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.undefinedProcessor;
+ });
+ function _undefined(params) {
+     return core._undefined(exports.ZodUndefined, params);
+@@ -771,7 +918,7 @@ function _undefined(params) {
+ exports.ZodNull = core.$constructor("ZodNull", (inst, def) => {
+     core.$ZodNull.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.nullProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.nullProcessor;
+ });
+ function _null(params) {
+     return core._null(exports.ZodNull, params);
+@@ -779,7 +926,7 @@ function _null(params) {
+ exports.ZodAny = core.$constructor("ZodAny", (inst, def) => {
+     core.$ZodAny.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.anyProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.anyProcessor;
+ });
+ function any() {
+     return core._any(exports.ZodAny);
+@@ -787,7 +934,7 @@ function any() {
+ exports.ZodUnknown = core.$constructor("ZodUnknown", (inst, def) => {
+     core.$ZodUnknown.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.unknownProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.unknownProcessor;
+ });
+ function unknown() {
+     return core._unknown(exports.ZodUnknown);
+@@ -795,7 +942,7 @@ function unknown() {
+ exports.ZodNever = core.$constructor("ZodNever", (inst, def) => {
+     core.$ZodNever.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.neverProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.neverProcessor;
+ });
+ function never(params) {
+     return core._never(exports.ZodNever, params);
+@@ -803,7 +950,7 @@ function never(params) {
+ exports.ZodVoid = core.$constructor("ZodVoid", (inst, def) => {
+     core.$ZodVoid.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.voidProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.voidProcessor;
+ });
+ function _void(params) {
+     return core._void(exports.ZodVoid, params);
+@@ -811,9 +958,15 @@ function _void(params) {
+ exports.ZodDate = core.$constructor("ZodDate", (inst, def) => {
+     core.$ZodDate.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.dateProcessor(inst, ctx, json, params);
+-    inst.min = (value, params) => inst.check(checks.gte(value, params));
+-    inst.max = (value, params) => inst.check(checks.lte(value, params));
++    inst._zod.jsonSchemaProcessor = processors.dateProcessor;
++    _installLazyMethods(inst, "ZodDate:closures", {
++        min(value, params) {
++            return this.check(checks.gte(value, params));
++        },
++        max(value, params) {
++            return this.check(checks.lte(value, params));
++        },
++    });
+     const c = inst._zod.bag;
+     inst.minDate = c.minimum ? new Date(c.minimum) : null;
+     inst.maxDate = c.maximum ? new Date(c.maximum) : null;
+@@ -824,7 +977,7 @@ function date(params) {
+ exports.ZodArray = core.$constructor("ZodArray", (inst, def) => {
+     core.$ZodArray.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.arrayProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.arrayProcessor;
+     inst.element = def.element;
+     _installLazyMethods(inst, "ZodArray", {
+         min(n, params) {
+@@ -855,7 +1008,7 @@ function keyof(schema) {
+ exports.ZodObject = core.$constructor("ZodObject", (inst, def) => {
+     core.$ZodObjectJIT.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.objectProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.objectProcessor;
+     index_js_1.util.defineLazy(inst, "shape", () => {
+         return def.shape;
+     });
+@@ -930,7 +1083,7 @@ function looseObject(shape, params) {
+ exports.ZodUnion = core.$constructor("ZodUnion", (inst, def) => {
+     core.$ZodUnion.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.unionProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.unionProcessor;
+     inst.options = def.options;
+ });
+ function union(options, params) {
+@@ -943,7 +1096,7 @@ function union(options, params) {
+ exports.ZodXor = core.$constructor("ZodXor", (inst, def) => {
+     exports.ZodUnion.init(inst, def);
+     core.$ZodXor.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.unionProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.unionProcessor;
+     inst.options = def.options;
+ });
+ /** Creates an exclusive union (XOR) where exactly one option must match.
+@@ -973,7 +1126,7 @@ function discriminatedUnion(discriminator, options, params) {
+ exports.ZodIntersection = core.$constructor("ZodIntersection", (inst, def) => {
+     core.$ZodIntersection.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.intersectionProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.intersectionProcessor;
+ });
+ function intersection(left, right) {
+     return new exports.ZodIntersection({
+@@ -985,7 +1138,7 @@ function intersection(left, right) {
+ exports.ZodTuple = core.$constructor("ZodTuple", (inst, def) => {
+     core.$ZodTuple.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.tupleProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.tupleProcessor;
+     inst.rest = (rest) => inst.clone({
+         ...inst._zod.def,
+         rest: rest,
+@@ -1005,7 +1158,7 @@ function tuple(items, _paramsOrRest, _params) {
+ exports.ZodRecord = core.$constructor("ZodRecord", (inst, def) => {
+     core.$ZodRecord.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.recordProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.recordProcessor;
+     inst.keyType = def.keyType;
+     inst.valueType = def.valueType;
+ });
+@@ -1049,13 +1202,23 @@ function looseRecord(keyType, valueType, params) {
+ exports.ZodMap = core.$constructor("ZodMap", (inst, def) => {
+     core.$ZodMap.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.mapProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.mapProcessor;
+     inst.keyType = def.keyType;
+     inst.valueType = def.valueType;
+-    inst.min = (...args) => inst.check(core._minSize(...args));
+-    inst.nonempty = (params) => inst.check(core._minSize(1, params));
+-    inst.max = (...args) => inst.check(core._maxSize(...args));
+-    inst.size = (...args) => inst.check(core._size(...args));
++    _installLazyMethods(inst, "ZodMap:closures", {
++        min(...args) {
++            return this.check(core._minSize(...args));
++        },
++        nonempty(params) {
++            return this.check(core._minSize(1, params));
++        },
++        max(...args) {
++            return this.check(core._maxSize(...args));
++        },
++        size(...args) {
++            return this.check(core._size(...args));
++        },
++    });
+ });
+ function map(keyType, valueType, params) {
+     return new exports.ZodMap({
+@@ -1068,11 +1231,21 @@ function map(keyType, valueType, params) {
+ exports.ZodSet = core.$constructor("ZodSet", (inst, def) => {
+     core.$ZodSet.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.setProcessor(inst, ctx, json, params);
+-    inst.min = (...args) => inst.check(core._minSize(...args));
+-    inst.nonempty = (params) => inst.check(core._minSize(1, params));
+-    inst.max = (...args) => inst.check(core._maxSize(...args));
+-    inst.size = (...args) => inst.check(core._size(...args));
++    inst._zod.jsonSchemaProcessor = processors.setProcessor;
++    _installLazyMethods(inst, "ZodSet:closures", {
++        min(...args) {
++            return this.check(core._minSize(...args));
++        },
++        nonempty(params) {
++            return this.check(core._minSize(1, params));
++        },
++        max(...args) {
++            return this.check(core._maxSize(...args));
++        },
++        size(...args) {
++            return this.check(core._size(...args));
++        },
++    });
+ });
+ function set(valueType, params) {
+     return new exports.ZodSet({
+@@ -1084,7 +1257,7 @@ function set(valueType, params) {
+ exports.ZodEnum = core.$constructor("ZodEnum", (inst, def) => {
+     core.$ZodEnum.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.enumProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.enumProcessor;
+     inst.enum = def.entries;
+     inst.options = Object.values(def.entries);
+     const keys = new Set(Object.keys(def.entries));
+@@ -1146,7 +1319,7 @@ function nativeEnum(entries, params) {
+ exports.ZodLiteral = core.$constructor("ZodLiteral", (inst, def) => {
+     core.$ZodLiteral.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.literalProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.literalProcessor;
+     inst.values = new Set(def.values);
+     Object.defineProperty(inst, "value", {
+         get() {
+@@ -1167,10 +1340,18 @@ function literal(value, params) {
+ exports.ZodFile = core.$constructor("ZodFile", (inst, def) => {
+     core.$ZodFile.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.fileProcessor(inst, ctx, json, params);
+-    inst.min = (size, params) => inst.check(core._minSize(size, params));
+-    inst.max = (size, params) => inst.check(core._maxSize(size, params));
+-    inst.mime = (types, params) => inst.check(core._mime(Array.isArray(types) ? types : [types], params));
++    inst._zod.jsonSchemaProcessor = processors.fileProcessor;
++    _installLazyMethods(inst, "ZodFile:closures", {
++        min(size, params) {
++            return this.check(core._minSize(size, params));
++        },
++        max(size, params) {
++            return this.check(core._maxSize(size, params));
++        },
++        mime(types, params) {
++            return this.check(core._mime(Array.isArray(types) ? types : [types], params));
++        },
++    });
+ });
+ function file(params) {
+     return core._file(exports.ZodFile, params);
+@@ -1178,7 +1359,7 @@ function file(params) {
+ exports.ZodTransform = core.$constructor("ZodTransform", (inst, def) => {
+     core.$ZodTransform.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.transformProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.transformProcessor;
+     inst._zod.parse = (payload, _ctx) => {
+         if (_ctx.direction === "backward") {
+             throw new core.$ZodEncodeError(inst.constructor.name);
+@@ -1221,8 +1402,12 @@ function transform(fn) {
+ exports.ZodOptional = core.$constructor("ZodOptional", (inst, def) => {
+     core.$ZodOptional.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.optionalProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.optionalProcessor;
++    _installLazyMethods(inst, "ZodOptional:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function optional(innerType) {
+     return new exports.ZodOptional({
+@@ -1233,8 +1418,12 @@ function optional(innerType) {
+ exports.ZodExactOptional = core.$constructor("ZodExactOptional", (inst, def) => {
+     core.$ZodExactOptional.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.optionalProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.optionalProcessor;
++    _installLazyMethods(inst, "ZodExactOptional:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function exactOptional(innerType) {
+     return new exports.ZodExactOptional({
+@@ -1245,8 +1434,12 @@ function exactOptional(innerType) {
+ exports.ZodNullable = core.$constructor("ZodNullable", (inst, def) => {
+     core.$ZodNullable.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.nullableProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.nullableProcessor;
++    _installLazyMethods(inst, "ZodNullable:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function nullable(innerType) {
+     return new exports.ZodNullable({
+@@ -1261,9 +1454,15 @@ function nullish(innerType) {
+ exports.ZodDefault = core.$constructor("ZodDefault", (inst, def) => {
+     core.$ZodDefault.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.defaultProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
+-    inst.removeDefault = inst.unwrap;
++    inst._zod.jsonSchemaProcessor = processors.defaultProcessor;
++    _installLazyMethods(inst, "ZodDefault:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++        removeDefault() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function _default(innerType, defaultValue) {
+     return new exports.ZodDefault({
+@@ -1277,8 +1476,12 @@ function _default(innerType, defaultValue) {
+ exports.ZodPrefault = core.$constructor("ZodPrefault", (inst, def) => {
+     core.$ZodPrefault.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.prefaultProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.prefaultProcessor;
++    _installLazyMethods(inst, "ZodPrefault:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function prefault(innerType, defaultValue) {
+     return new exports.ZodPrefault({
+@@ -1292,8 +1495,12 @@ function prefault(innerType, defaultValue) {
+ exports.ZodNonOptional = core.$constructor("ZodNonOptional", (inst, def) => {
+     core.$ZodNonOptional.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.nonoptionalProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.nonoptionalProcessor;
++    _installLazyMethods(inst, "ZodNonOptional:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function nonoptional(innerType, params) {
+     return new exports.ZodNonOptional({
+@@ -1305,8 +1512,12 @@ function nonoptional(innerType, params) {
+ exports.ZodSuccess = core.$constructor("ZodSuccess", (inst, def) => {
+     core.$ZodSuccess.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.successProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.successProcessor;
++    _installLazyMethods(inst, "ZodSuccess:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function success(innerType) {
+     return new exports.ZodSuccess({
+@@ -1317,9 +1528,15 @@ function success(innerType) {
+ exports.ZodCatch = core.$constructor("ZodCatch", (inst, def) => {
+     core.$ZodCatch.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.catchProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
+-    inst.removeCatch = inst.unwrap;
++    inst._zod.jsonSchemaProcessor = processors.catchProcessor;
++    _installLazyMethods(inst, "ZodCatch:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++        removeCatch() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function _catch(innerType, catchValue) {
+     return new exports.ZodCatch({
+@@ -1331,7 +1548,7 @@ function _catch(innerType, catchValue) {
+ exports.ZodNaN = core.$constructor("ZodNaN", (inst, def) => {
+     core.$ZodNaN.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.nanProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.nanProcessor;
+ });
+ function nan(params) {
+     return core._nan(exports.ZodNaN, params);
+@@ -1339,7 +1556,7 @@ function nan(params) {
+ exports.ZodPipe = core.$constructor("ZodPipe", (inst, def) => {
+     core.$ZodPipe.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.pipeProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.pipeProcessor;
+     inst.in = def.in;
+     inst.out = def.out;
+ });
+@@ -1381,8 +1598,12 @@ exports.ZodPreprocess = core.$constructor("ZodPreprocess", (inst, def) => {
+ exports.ZodReadonly = core.$constructor("ZodReadonly", (inst, def) => {
+     core.$ZodReadonly.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.readonlyProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.readonlyProcessor;
++    _installLazyMethods(inst, "ZodReadonly:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function readonly(innerType) {
+     return new exports.ZodReadonly({
+@@ -1393,7 +1614,7 @@ function readonly(innerType) {
+ exports.ZodTemplateLiteral = core.$constructor("ZodTemplateLiteral", (inst, def) => {
+     core.$ZodTemplateLiteral.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.templateLiteralProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.templateLiteralProcessor;
+ });
+ function templateLiteral(parts, params) {
+     return new exports.ZodTemplateLiteral({
+@@ -1405,8 +1626,12 @@ function templateLiteral(parts, params) {
+ exports.ZodLazy = core.$constructor("ZodLazy", (inst, def) => {
+     core.$ZodLazy.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.lazyProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.getter();
++    inst._zod.jsonSchemaProcessor = processors.lazyProcessor;
++    _installLazyMethods(inst, "ZodLazy:closures", {
++        unwrap() {
++            return this._zod.def.getter();
++        },
++    });
+ });
+ function lazy(getter) {
+     return new exports.ZodLazy({
+@@ -1417,8 +1642,12 @@ function lazy(getter) {
+ exports.ZodPromise = core.$constructor("ZodPromise", (inst, def) => {
+     core.$ZodPromise.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.promiseProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.promiseProcessor;
++    _installLazyMethods(inst, "ZodPromise:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function promise(innerType) {
+     return new exports.ZodPromise({
+@@ -1429,7 +1658,7 @@ function promise(innerType) {
+ exports.ZodFunction = core.$constructor("ZodFunction", (inst, def) => {
+     core.$ZodFunction.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.functionProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.functionProcessor;
+ });
+ function _function(params) {
+     return new exports.ZodFunction({
+@@ -1441,7 +1670,7 @@ function _function(params) {
+ exports.ZodCustom = core.$constructor("ZodCustom", (inst, def) => {
+     core.$ZodCustom.init(inst, def);
+     exports.ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.customProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.customProcessor;
+ });
+ // custom checks
+ function check(fn) {
+diff --git a/node_modules/zod/v4/classic/schemas.js b/node_modules/zod/v4/classic/schemas.js
+index 451199f..e0f0a88 100644
+--- a/node_modules/zod/v4/classic/schemas.js
++++ b/node_modules/zod/v4/classic/schemas.js
+@@ -17,6 +17,53 @@ import * as parse from "./parse.js";
+ //
+ // One install per (prototype, group), memoized by `_installedGroups`.
+ const _installedGroups = /* @__PURE__ */ new WeakMap();
++// JAgentDesk patch (patches/zod+4.4.3.patch): every schema used to carry ~40 own closures (parse family,
++// string formats, unwrap, ~standard, toJSONSchema, description); the protocol builds tens of thousands of
++// schemas, so they were most of a renderer's heap. They are prototype getters now, bound on first use.
++function _installLazyValues(inst, group, factories) {
++    const proto = Object.getPrototypeOf(inst);
++    let installed = _installedGroups.get(proto);
++    if (!installed) {
++        installed = new Set();
++        _installedGroups.set(proto, installed);
++    }
++    if (installed.has(group))
++        return;
++    installed.add(group);
++    for (const key in factories) {
++        const factory = factories[key];
++        const own = (self, value) => Object.defineProperty(self, key, {
++            configurable: true,
++            writable: true,
++            enumerable: key !== "~standard",
++            value,
++        });
++        Object.defineProperty(proto, key, {
++            configurable: true,
++            enumerable: false,
++            get() {
++                const value = factory(this);
++                own(this, value);
++                return value;
++            },
++            set(v) {
++                own(this, v);
++            },
++        });
++    }
++}
++function _installGetter(inst, key, get) {
++    const proto = Object.getPrototypeOf(inst);
++    let installed = _installedGroups.get(proto);
++    if (!installed) {
++        installed = new Set();
++        _installedGroups.set(proto, installed);
++    }
++    if (installed.has(`getter:${key}`))
++        return;
++    installed.add(`getter:${key}`);
++    Object.defineProperty(proto, key, { configurable: true, enumerable: false, get });
++}
+ function _installLazyMethods(inst, group, methods) {
+     const proto = Object.getPrototypeOf(inst);
+     let installed = _installedGroups.get(proto);
+@@ -55,34 +102,62 @@ function _installLazyMethods(inst, group, methods) {
+ }
+ export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) => {
+     core.$ZodType.init(inst, def);
+-    Object.assign(inst["~standard"], {
+-        jsonSchema: {
+-            input: createStandardJSONSchemaMethod(inst, "input"),
+-            output: createStandardJSONSchemaMethod(inst, "output"),
+-        },
++    _installLazyValues(inst, "ZodType:values", {
++        "~standard": (self) => ({
++            ...core._standardProps(self),
++            jsonSchema: {
++                input: createStandardJSONSchemaMethod(self, "input"),
++                output: createStandardJSONSchemaMethod(self, "output"),
++            },
++        }),
++        toJSONSchema: (self) => createToJSONSchemaMethod(self, {}),
+     });
+-    inst.toJSONSchema = createToJSONSchemaMethod(inst, {});
+     inst.def = def;
+     inst.type = def.type;
+     Object.defineProperty(inst, "_def", { value: def });
+-    // Parse-family is intentionally kept as per-instance closures: these are
+-    // the hot path AND the most-detached methods (`arr.map(schema.parse)`,
+-    // `const { parse } = schema`, etc.). Eager closures here mean callers pay
+-    // ~12 closure allocations per schema but get monomorphic call sites and
+-    // detached usage that "just works".
+-    inst.parse = (data, params) => parse.parse(inst, data, params, { callee: inst.parse });
+-    inst.safeParse = (data, params) => parse.safeParse(inst, data, params);
+-    inst.parseAsync = async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync });
+-    inst.safeParseAsync = async (data, params) => parse.safeParseAsync(inst, data, params);
+-    inst.spa = inst.safeParseAsync;
+-    inst.encode = (data, params) => parse.encode(inst, data, params);
+-    inst.decode = (data, params) => parse.decode(inst, data, params);
+-    inst.encodeAsync = async (data, params) => parse.encodeAsync(inst, data, params);
+-    inst.decodeAsync = async (data, params) => parse.decodeAsync(inst, data, params);
+-    inst.safeEncode = (data, params) => parse.safeEncode(inst, data, params);
+-    inst.safeDecode = (data, params) => parse.safeDecode(inst, data, params);
+-    inst.safeEncodeAsync = async (data, params) => parse.safeEncodeAsync(inst, data, params);
+-    inst.safeDecodeAsync = async (data, params) => parse.safeDecodeAsync(inst, data, params);
++    // JAgentDesk patch: the parse family is lazy-bound like the builders below, so
++    // detached use (`arr.map(schema.parse)`) still works without 13 closures per schema.
++    _installLazyMethods(inst, "ZodType:closures", {
++        parse(data, params) {
++            return parse.parse(this, data, params, { callee: this.parse });
++        },
++        safeParse(data, params) {
++            return parse.safeParse(this, data, params);
++        },
++        async parseAsync(data, params) {
++            return parse.parseAsync(this, data, params, { callee: this.parseAsync });
++        },
++        async safeParseAsync(data, params) {
++            return parse.safeParseAsync(this, data, params);
++        },
++        async spa(data, params) {
++            return parse.safeParseAsync(this, data, params);
++        },
++        encode(data, params) {
++            return parse.encode(this, data, params);
++        },
++        decode(data, params) {
++            return parse.decode(this, data, params);
++        },
++        async encodeAsync(data, params) {
++            return parse.encodeAsync(this, data, params);
++        },
++        async decodeAsync(data, params) {
++            return parse.decodeAsync(this, data, params);
++        },
++        safeEncode(data, params) {
++            return parse.safeEncode(this, data, params);
++        },
++        safeDecode(data, params) {
++            return parse.safeDecode(this, data, params);
++        },
++        async safeEncodeAsync(data, params) {
++            return parse.safeEncodeAsync(this, data, params);
++        },
++        async safeDecodeAsync(data, params) {
++            return parse.safeDecodeAsync(this, data, params);
++        },
++    });
+     // All builder methods are placed on the internal prototype as lazy-bind
+     // getters. On first access per-instance, a bound thunk is allocated and
+     // cached as an own property; subsequent accesses skip the getter. This
+@@ -189,11 +264,8 @@ export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) =>
+             return fn(this);
+         },
+     });
+-    Object.defineProperty(inst, "description", {
+-        get() {
+-            return core.globalRegistry.get(inst)?.description;
+-        },
+-        configurable: true,
++    _installGetter(inst, "description", function () {
++        return core.globalRegistry.get(this)?.description;
+     });
+     return inst;
+ });
+@@ -201,7 +273,7 @@ export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) =>
+ export const _ZodString = /*@__PURE__*/ core.$constructor("_ZodString", (inst, def) => {
+     core.$ZodString.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.stringProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.stringProcessor;
+     const bag = inst._zod.bag;
+     inst.format = bag.format ?? null;
+     inst.minLength = bag.minimum ?? null;
+@@ -257,34 +329,87 @@ export const _ZodString = /*@__PURE__*/ core.$constructor("_ZodString", (inst, d
+ export const ZodString = /*@__PURE__*/ core.$constructor("ZodString", (inst, def) => {
+     core.$ZodString.init(inst, def);
+     _ZodString.init(inst, def);
+-    inst.email = (params) => inst.check(core._email(ZodEmail, params));
+-    inst.url = (params) => inst.check(core._url(ZodURL, params));
+-    inst.jwt = (params) => inst.check(core._jwt(ZodJWT, params));
+-    inst.emoji = (params) => inst.check(core._emoji(ZodEmoji, params));
+-    inst.guid = (params) => inst.check(core._guid(ZodGUID, params));
+-    inst.uuid = (params) => inst.check(core._uuid(ZodUUID, params));
+-    inst.uuidv4 = (params) => inst.check(core._uuidv4(ZodUUID, params));
+-    inst.uuidv6 = (params) => inst.check(core._uuidv6(ZodUUID, params));
+-    inst.uuidv7 = (params) => inst.check(core._uuidv7(ZodUUID, params));
+-    inst.nanoid = (params) => inst.check(core._nanoid(ZodNanoID, params));
+-    inst.guid = (params) => inst.check(core._guid(ZodGUID, params));
+-    inst.cuid = (params) => inst.check(core._cuid(ZodCUID, params));
+-    inst.cuid2 = (params) => inst.check(core._cuid2(ZodCUID2, params));
+-    inst.ulid = (params) => inst.check(core._ulid(ZodULID, params));
+-    inst.base64 = (params) => inst.check(core._base64(ZodBase64, params));
+-    inst.base64url = (params) => inst.check(core._base64url(ZodBase64URL, params));
+-    inst.xid = (params) => inst.check(core._xid(ZodXID, params));
+-    inst.ksuid = (params) => inst.check(core._ksuid(ZodKSUID, params));
+-    inst.ipv4 = (params) => inst.check(core._ipv4(ZodIPv4, params));
+-    inst.ipv6 = (params) => inst.check(core._ipv6(ZodIPv6, params));
+-    inst.cidrv4 = (params) => inst.check(core._cidrv4(ZodCIDRv4, params));
+-    inst.cidrv6 = (params) => inst.check(core._cidrv6(ZodCIDRv6, params));
+-    inst.e164 = (params) => inst.check(core._e164(ZodE164, params));
++    _installLazyMethods(inst, "ZodString:closures", {
++        email(params) {
++            return this.check(core._email(ZodEmail, params));
++        },
++        url(params) {
++            return this.check(core._url(ZodURL, params));
++        },
++        jwt(params) {
++            return this.check(core._jwt(ZodJWT, params));
++        },
++        emoji(params) {
++            return this.check(core._emoji(ZodEmoji, params));
++        },
++        uuid(params) {
++            return this.check(core._uuid(ZodUUID, params));
++        },
++        uuidv4(params) {
++            return this.check(core._uuidv4(ZodUUID, params));
++        },
++        uuidv6(params) {
++            return this.check(core._uuidv6(ZodUUID, params));
++        },
++        uuidv7(params) {
++            return this.check(core._uuidv7(ZodUUID, params));
++        },
++        nanoid(params) {
++            return this.check(core._nanoid(ZodNanoID, params));
++        },
++        guid(params) {
++            return this.check(core._guid(ZodGUID, params));
++        },
++        cuid(params) {
++            return this.check(core._cuid(ZodCUID, params));
++        },
++        cuid2(params) {
++            return this.check(core._cuid2(ZodCUID2, params));
++        },
++        ulid(params) {
++            return this.check(core._ulid(ZodULID, params));
++        },
++        base64(params) {
++            return this.check(core._base64(ZodBase64, params));
++        },
++        base64url(params) {
++            return this.check(core._base64url(ZodBase64URL, params));
++        },
++        xid(params) {
++            return this.check(core._xid(ZodXID, params));
++        },
++        ksuid(params) {
++            return this.check(core._ksuid(ZodKSUID, params));
++        },
++        ipv4(params) {
++            return this.check(core._ipv4(ZodIPv4, params));
++        },
++        ipv6(params) {
++            return this.check(core._ipv6(ZodIPv6, params));
++        },
++        cidrv4(params) {
++            return this.check(core._cidrv4(ZodCIDRv4, params));
++        },
++        cidrv6(params) {
++            return this.check(core._cidrv6(ZodCIDRv6, params));
++        },
++        e164(params) {
++            return this.check(core._e164(ZodE164, params));
++        },
++        datetime(params) {
++            return this.check(iso.datetime(params));
++        },
++        date(params) {
++            return this.check(iso.date(params));
++        },
++        time(params) {
++            return this.check(iso.time(params));
++        },
++        duration(params) {
++            return this.check(iso.duration(params));
++        },
++    });
+     // iso
+-    inst.datetime = (params) => inst.check(iso.datetime(params));
+-    inst.date = (params) => inst.check(iso.date(params));
+-    inst.time = (params) => inst.check(iso.time(params));
+-    inst.duration = (params) => inst.check(iso.duration(params));
+ });
+ export function string(params) {
+     return core._string(ZodString, params);
+@@ -506,7 +631,7 @@ export function hash(alg, params) {
+ export const ZodNumber = /*@__PURE__*/ core.$constructor("ZodNumber", (inst, def) => {
+     core.$ZodNumber.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.numberProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.numberProcessor;
+     _installLazyMethods(inst, "ZodNumber", {
+         gt(value, params) {
+             return this.check(checks.gt(value, params));
+@@ -588,7 +713,7 @@ export function uint32(params) {
+ export const ZodBoolean = /*@__PURE__*/ core.$constructor("ZodBoolean", (inst, def) => {
+     core.$ZodBoolean.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.booleanProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.booleanProcessor;
+ });
+ export function boolean(params) {
+     return core._boolean(ZodBoolean, params);
+@@ -596,20 +721,42 @@ export function boolean(params) {
+ export const ZodBigInt = /*@__PURE__*/ core.$constructor("ZodBigInt", (inst, def) => {
+     core.$ZodBigInt.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.bigintProcessor(inst, ctx, json, params);
+-    inst.gte = (value, params) => inst.check(checks.gte(value, params));
+-    inst.min = (value, params) => inst.check(checks.gte(value, params));
+-    inst.gt = (value, params) => inst.check(checks.gt(value, params));
+-    inst.gte = (value, params) => inst.check(checks.gte(value, params));
+-    inst.min = (value, params) => inst.check(checks.gte(value, params));
+-    inst.lt = (value, params) => inst.check(checks.lt(value, params));
+-    inst.lte = (value, params) => inst.check(checks.lte(value, params));
+-    inst.max = (value, params) => inst.check(checks.lte(value, params));
+-    inst.positive = (params) => inst.check(checks.gt(BigInt(0), params));
+-    inst.negative = (params) => inst.check(checks.lt(BigInt(0), params));
+-    inst.nonpositive = (params) => inst.check(checks.lte(BigInt(0), params));
+-    inst.nonnegative = (params) => inst.check(checks.gte(BigInt(0), params));
+-    inst.multipleOf = (value, params) => inst.check(checks.multipleOf(value, params));
++    inst._zod.jsonSchemaProcessor = processors.bigintProcessor;
++    _installLazyMethods(inst, "ZodBigInt:closures", {
++        gt(value, params) {
++            return this.check(checks.gt(value, params));
++        },
++        gte(value, params) {
++            return this.check(checks.gte(value, params));
++        },
++        min(value, params) {
++            return this.check(checks.gte(value, params));
++        },
++        lt(value, params) {
++            return this.check(checks.lt(value, params));
++        },
++        lte(value, params) {
++            return this.check(checks.lte(value, params));
++        },
++        max(value, params) {
++            return this.check(checks.lte(value, params));
++        },
++        positive(params) {
++            return this.check(checks.gt(BigInt(0), params));
++        },
++        negative(params) {
++            return this.check(checks.lt(BigInt(0), params));
++        },
++        nonpositive(params) {
++            return this.check(checks.lte(BigInt(0), params));
++        },
++        nonnegative(params) {
++            return this.check(checks.gte(BigInt(0), params));
++        },
++        multipleOf(value, params) {
++            return this.check(checks.multipleOf(value, params));
++        },
++    });
+     const bag = inst._zod.bag;
+     inst.minValue = bag.minimum ?? null;
+     inst.maxValue = bag.maximum ?? null;
+@@ -633,7 +780,7 @@ export function uint64(params) {
+ export const ZodSymbol = /*@__PURE__*/ core.$constructor("ZodSymbol", (inst, def) => {
+     core.$ZodSymbol.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.symbolProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.symbolProcessor;
+ });
+ export function symbol(params) {
+     return core._symbol(ZodSymbol, params);
+@@ -641,7 +788,7 @@ export function symbol(params) {
+ export const ZodUndefined = /*@__PURE__*/ core.$constructor("ZodUndefined", (inst, def) => {
+     core.$ZodUndefined.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.undefinedProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.undefinedProcessor;
+ });
+ function _undefined(params) {
+     return core._undefined(ZodUndefined, params);
+@@ -650,7 +797,7 @@ export { _undefined as undefined };
+ export const ZodNull = /*@__PURE__*/ core.$constructor("ZodNull", (inst, def) => {
+     core.$ZodNull.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.nullProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.nullProcessor;
+ });
+ function _null(params) {
+     return core._null(ZodNull, params);
+@@ -659,7 +806,7 @@ export { _null as null };
+ export const ZodAny = /*@__PURE__*/ core.$constructor("ZodAny", (inst, def) => {
+     core.$ZodAny.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.anyProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.anyProcessor;
+ });
+ export function any() {
+     return core._any(ZodAny);
+@@ -667,7 +814,7 @@ export function any() {
+ export const ZodUnknown = /*@__PURE__*/ core.$constructor("ZodUnknown", (inst, def) => {
+     core.$ZodUnknown.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.unknownProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.unknownProcessor;
+ });
+ export function unknown() {
+     return core._unknown(ZodUnknown);
+@@ -675,7 +822,7 @@ export function unknown() {
+ export const ZodNever = /*@__PURE__*/ core.$constructor("ZodNever", (inst, def) => {
+     core.$ZodNever.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.neverProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.neverProcessor;
+ });
+ export function never(params) {
+     return core._never(ZodNever, params);
+@@ -683,7 +830,7 @@ export function never(params) {
+ export const ZodVoid = /*@__PURE__*/ core.$constructor("ZodVoid", (inst, def) => {
+     core.$ZodVoid.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.voidProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.voidProcessor;
+ });
+ function _void(params) {
+     return core._void(ZodVoid, params);
+@@ -692,9 +839,15 @@ export { _void as void };
+ export const ZodDate = /*@__PURE__*/ core.$constructor("ZodDate", (inst, def) => {
+     core.$ZodDate.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.dateProcessor(inst, ctx, json, params);
+-    inst.min = (value, params) => inst.check(checks.gte(value, params));
+-    inst.max = (value, params) => inst.check(checks.lte(value, params));
++    inst._zod.jsonSchemaProcessor = processors.dateProcessor;
++    _installLazyMethods(inst, "ZodDate:closures", {
++        min(value, params) {
++            return this.check(checks.gte(value, params));
++        },
++        max(value, params) {
++            return this.check(checks.lte(value, params));
++        },
++    });
+     const c = inst._zod.bag;
+     inst.minDate = c.minimum ? new Date(c.minimum) : null;
+     inst.maxDate = c.maximum ? new Date(c.maximum) : null;
+@@ -705,7 +858,7 @@ export function date(params) {
+ export const ZodArray = /*@__PURE__*/ core.$constructor("ZodArray", (inst, def) => {
+     core.$ZodArray.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.arrayProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.arrayProcessor;
+     inst.element = def.element;
+     _installLazyMethods(inst, "ZodArray", {
+         min(n, params) {
+@@ -736,7 +889,7 @@ export function keyof(schema) {
+ export const ZodObject = /*@__PURE__*/ core.$constructor("ZodObject", (inst, def) => {
+     core.$ZodObjectJIT.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.objectProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.objectProcessor;
+     util.defineLazy(inst, "shape", () => {
+         return def.shape;
+     });
+@@ -811,7 +964,7 @@ export function looseObject(shape, params) {
+ export const ZodUnion = /*@__PURE__*/ core.$constructor("ZodUnion", (inst, def) => {
+     core.$ZodUnion.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.unionProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.unionProcessor;
+     inst.options = def.options;
+ });
+ export function union(options, params) {
+@@ -824,7 +977,7 @@ export function union(options, params) {
+ export const ZodXor = /*@__PURE__*/ core.$constructor("ZodXor", (inst, def) => {
+     ZodUnion.init(inst, def);
+     core.$ZodXor.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.unionProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.unionProcessor;
+     inst.options = def.options;
+ });
+ /** Creates an exclusive union (XOR) where exactly one option must match.
+@@ -854,7 +1007,7 @@ export function discriminatedUnion(discriminator, options, params) {
+ export const ZodIntersection = /*@__PURE__*/ core.$constructor("ZodIntersection", (inst, def) => {
+     core.$ZodIntersection.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.intersectionProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.intersectionProcessor;
+ });
+ export function intersection(left, right) {
+     return new ZodIntersection({
+@@ -866,7 +1019,7 @@ export function intersection(left, right) {
+ export const ZodTuple = /*@__PURE__*/ core.$constructor("ZodTuple", (inst, def) => {
+     core.$ZodTuple.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.tupleProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.tupleProcessor;
+     inst.rest = (rest) => inst.clone({
+         ...inst._zod.def,
+         rest: rest,
+@@ -886,7 +1039,7 @@ export function tuple(items, _paramsOrRest, _params) {
+ export const ZodRecord = /*@__PURE__*/ core.$constructor("ZodRecord", (inst, def) => {
+     core.$ZodRecord.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.recordProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.recordProcessor;
+     inst.keyType = def.keyType;
+     inst.valueType = def.valueType;
+ });
+@@ -930,13 +1083,23 @@ export function looseRecord(keyType, valueType, params) {
+ export const ZodMap = /*@__PURE__*/ core.$constructor("ZodMap", (inst, def) => {
+     core.$ZodMap.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.mapProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.mapProcessor;
+     inst.keyType = def.keyType;
+     inst.valueType = def.valueType;
+-    inst.min = (...args) => inst.check(core._minSize(...args));
+-    inst.nonempty = (params) => inst.check(core._minSize(1, params));
+-    inst.max = (...args) => inst.check(core._maxSize(...args));
+-    inst.size = (...args) => inst.check(core._size(...args));
++    _installLazyMethods(inst, "ZodMap:closures", {
++        min(...args) {
++            return this.check(core._minSize(...args));
++        },
++        nonempty(params) {
++            return this.check(core._minSize(1, params));
++        },
++        max(...args) {
++            return this.check(core._maxSize(...args));
++        },
++        size(...args) {
++            return this.check(core._size(...args));
++        },
++    });
+ });
+ export function map(keyType, valueType, params) {
+     return new ZodMap({
+@@ -949,11 +1112,21 @@ export function map(keyType, valueType, params) {
+ export const ZodSet = /*@__PURE__*/ core.$constructor("ZodSet", (inst, def) => {
+     core.$ZodSet.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.setProcessor(inst, ctx, json, params);
+-    inst.min = (...args) => inst.check(core._minSize(...args));
+-    inst.nonempty = (params) => inst.check(core._minSize(1, params));
+-    inst.max = (...args) => inst.check(core._maxSize(...args));
+-    inst.size = (...args) => inst.check(core._size(...args));
++    inst._zod.jsonSchemaProcessor = processors.setProcessor;
++    _installLazyMethods(inst, "ZodSet:closures", {
++        min(...args) {
++            return this.check(core._minSize(...args));
++        },
++        nonempty(params) {
++            return this.check(core._minSize(1, params));
++        },
++        max(...args) {
++            return this.check(core._maxSize(...args));
++        },
++        size(...args) {
++            return this.check(core._size(...args));
++        },
++    });
+ });
+ export function set(valueType, params) {
+     return new ZodSet({
+@@ -965,7 +1138,7 @@ export function set(valueType, params) {
+ export const ZodEnum = /*@__PURE__*/ core.$constructor("ZodEnum", (inst, def) => {
+     core.$ZodEnum.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.enumProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.enumProcessor;
+     inst.enum = def.entries;
+     inst.options = Object.values(def.entries);
+     const keys = new Set(Object.keys(def.entries));
+@@ -1028,7 +1201,7 @@ export function nativeEnum(entries, params) {
+ export const ZodLiteral = /*@__PURE__*/ core.$constructor("ZodLiteral", (inst, def) => {
+     core.$ZodLiteral.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.literalProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.literalProcessor;
+     inst.values = new Set(def.values);
+     Object.defineProperty(inst, "value", {
+         get() {
+@@ -1049,10 +1222,18 @@ export function literal(value, params) {
+ export const ZodFile = /*@__PURE__*/ core.$constructor("ZodFile", (inst, def) => {
+     core.$ZodFile.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.fileProcessor(inst, ctx, json, params);
+-    inst.min = (size, params) => inst.check(core._minSize(size, params));
+-    inst.max = (size, params) => inst.check(core._maxSize(size, params));
+-    inst.mime = (types, params) => inst.check(core._mime(Array.isArray(types) ? types : [types], params));
++    inst._zod.jsonSchemaProcessor = processors.fileProcessor;
++    _installLazyMethods(inst, "ZodFile:closures", {
++        min(size, params) {
++            return this.check(core._minSize(size, params));
++        },
++        max(size, params) {
++            return this.check(core._maxSize(size, params));
++        },
++        mime(types, params) {
++            return this.check(core._mime(Array.isArray(types) ? types : [types], params));
++        },
++    });
+ });
+ export function file(params) {
+     return core._file(ZodFile, params);
+@@ -1060,7 +1241,7 @@ export function file(params) {
+ export const ZodTransform = /*@__PURE__*/ core.$constructor("ZodTransform", (inst, def) => {
+     core.$ZodTransform.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.transformProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.transformProcessor;
+     inst._zod.parse = (payload, _ctx) => {
+         if (_ctx.direction === "backward") {
+             throw new core.$ZodEncodeError(inst.constructor.name);
+@@ -1103,8 +1284,12 @@ export function transform(fn) {
+ export const ZodOptional = /*@__PURE__*/ core.$constructor("ZodOptional", (inst, def) => {
+     core.$ZodOptional.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.optionalProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.optionalProcessor;
++    _installLazyMethods(inst, "ZodOptional:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function optional(innerType) {
+     return new ZodOptional({
+@@ -1115,8 +1300,12 @@ export function optional(innerType) {
+ export const ZodExactOptional = /*@__PURE__*/ core.$constructor("ZodExactOptional", (inst, def) => {
+     core.$ZodExactOptional.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.optionalProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.optionalProcessor;
++    _installLazyMethods(inst, "ZodExactOptional:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function exactOptional(innerType) {
+     return new ZodExactOptional({
+@@ -1127,8 +1316,12 @@ export function exactOptional(innerType) {
+ export const ZodNullable = /*@__PURE__*/ core.$constructor("ZodNullable", (inst, def) => {
+     core.$ZodNullable.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.nullableProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.nullableProcessor;
++    _installLazyMethods(inst, "ZodNullable:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function nullable(innerType) {
+     return new ZodNullable({
+@@ -1143,9 +1336,15 @@ export function nullish(innerType) {
+ export const ZodDefault = /*@__PURE__*/ core.$constructor("ZodDefault", (inst, def) => {
+     core.$ZodDefault.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.defaultProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
+-    inst.removeDefault = inst.unwrap;
++    inst._zod.jsonSchemaProcessor = processors.defaultProcessor;
++    _installLazyMethods(inst, "ZodDefault:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++        removeDefault() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function _default(innerType, defaultValue) {
+     return new ZodDefault({
+@@ -1159,8 +1358,12 @@ export function _default(innerType, defaultValue) {
+ export const ZodPrefault = /*@__PURE__*/ core.$constructor("ZodPrefault", (inst, def) => {
+     core.$ZodPrefault.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.prefaultProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.prefaultProcessor;
++    _installLazyMethods(inst, "ZodPrefault:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function prefault(innerType, defaultValue) {
+     return new ZodPrefault({
+@@ -1174,8 +1377,12 @@ export function prefault(innerType, defaultValue) {
+ export const ZodNonOptional = /*@__PURE__*/ core.$constructor("ZodNonOptional", (inst, def) => {
+     core.$ZodNonOptional.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.nonoptionalProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.nonoptionalProcessor;
++    _installLazyMethods(inst, "ZodNonOptional:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function nonoptional(innerType, params) {
+     return new ZodNonOptional({
+@@ -1187,8 +1394,12 @@ export function nonoptional(innerType, params) {
+ export const ZodSuccess = /*@__PURE__*/ core.$constructor("ZodSuccess", (inst, def) => {
+     core.$ZodSuccess.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.successProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.successProcessor;
++    _installLazyMethods(inst, "ZodSuccess:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function success(innerType) {
+     return new ZodSuccess({
+@@ -1199,9 +1410,15 @@ export function success(innerType) {
+ export const ZodCatch = /*@__PURE__*/ core.$constructor("ZodCatch", (inst, def) => {
+     core.$ZodCatch.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.catchProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
+-    inst.removeCatch = inst.unwrap;
++    inst._zod.jsonSchemaProcessor = processors.catchProcessor;
++    _installLazyMethods(inst, "ZodCatch:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++        removeCatch() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ function _catch(innerType, catchValue) {
+     return new ZodCatch({
+@@ -1214,7 +1431,7 @@ export { _catch as catch };
+ export const ZodNaN = /*@__PURE__*/ core.$constructor("ZodNaN", (inst, def) => {
+     core.$ZodNaN.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.nanProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.nanProcessor;
+ });
+ export function nan(params) {
+     return core._nan(ZodNaN, params);
+@@ -1222,7 +1439,7 @@ export function nan(params) {
+ export const ZodPipe = /*@__PURE__*/ core.$constructor("ZodPipe", (inst, def) => {
+     core.$ZodPipe.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.pipeProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.pipeProcessor;
+     inst.in = def.in;
+     inst.out = def.out;
+ });
+@@ -1264,8 +1481,12 @@ export const ZodPreprocess = /*@__PURE__*/ core.$constructor("ZodPreprocess", (i
+ export const ZodReadonly = /*@__PURE__*/ core.$constructor("ZodReadonly", (inst, def) => {
+     core.$ZodReadonly.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.readonlyProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.readonlyProcessor;
++    _installLazyMethods(inst, "ZodReadonly:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function readonly(innerType) {
+     return new ZodReadonly({
+@@ -1276,7 +1497,7 @@ export function readonly(innerType) {
+ export const ZodTemplateLiteral = /*@__PURE__*/ core.$constructor("ZodTemplateLiteral", (inst, def) => {
+     core.$ZodTemplateLiteral.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.templateLiteralProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.templateLiteralProcessor;
+ });
+ export function templateLiteral(parts, params) {
+     return new ZodTemplateLiteral({
+@@ -1288,8 +1509,12 @@ export function templateLiteral(parts, params) {
+ export const ZodLazy = /*@__PURE__*/ core.$constructor("ZodLazy", (inst, def) => {
+     core.$ZodLazy.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.lazyProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.getter();
++    inst._zod.jsonSchemaProcessor = processors.lazyProcessor;
++    _installLazyMethods(inst, "ZodLazy:closures", {
++        unwrap() {
++            return this._zod.def.getter();
++        },
++    });
+ });
+ export function lazy(getter) {
+     return new ZodLazy({
+@@ -1300,8 +1525,12 @@ export function lazy(getter) {
+ export const ZodPromise = /*@__PURE__*/ core.$constructor("ZodPromise", (inst, def) => {
+     core.$ZodPromise.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.promiseProcessor(inst, ctx, json, params);
+-    inst.unwrap = () => inst._zod.def.innerType;
++    inst._zod.jsonSchemaProcessor = processors.promiseProcessor;
++    _installLazyMethods(inst, "ZodPromise:closures", {
++        unwrap() {
++            return this._zod.def.innerType;
++        },
++    });
+ });
+ export function promise(innerType) {
+     return new ZodPromise({
+@@ -1312,7 +1541,7 @@ export function promise(innerType) {
+ export const ZodFunction = /*@__PURE__*/ core.$constructor("ZodFunction", (inst, def) => {
+     core.$ZodFunction.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.functionProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.functionProcessor;
+ });
+ export function _function(params) {
+     return new ZodFunction({
+@@ -1325,7 +1554,7 @@ export { _function as function };
+ export const ZodCustom = /*@__PURE__*/ core.$constructor("ZodCustom", (inst, def) => {
+     core.$ZodCustom.init(inst, def);
+     ZodType.init(inst, def);
+-    inst._zod.processJSONSchema = (ctx, json, params) => processors.customProcessor(inst, ctx, json, params);
++    inst._zod.jsonSchemaProcessor = processors.customProcessor;
+ });
+ // custom checks
+ export function check(fn) {
+diff --git a/node_modules/zod/v4/core/schemas.cjs b/node_modules/zod/v4/core/schemas.cjs
+index 1d5ac01..a0783d9 100644
+--- a/node_modules/zod/v4/core/schemas.cjs
++++ b/node_modules/zod/v4/core/schemas.cjs
+@@ -35,6 +35,47 @@ const parse_js_1 = require("./parse.cjs");
+ const regexes = __importStar(require("./regexes.cjs"));
+ const util = __importStar(require("./util.cjs"));
+ const versions_js_1 = require("./versions.cjs");
++// JAgentDesk patch: the ~standard object of a schema, built on first use.
++function _standardProps(self) {
++    return {
++        validate: (value) => {
++            try {
++                const r = (0, parse_js_1.safeParse)(self, value);
++                return r.success ? { value: r.data } : { issues: r.error?.issues };
++            }
++            catch (_) {
++                return (0, parse_js_1.safeParseAsync)(self, value).then((r) => (r.success ? { value: r.data } : { issues: r.error?.issues }));
++            }
++        },
++        vendor: "zod",
++        version: 1,
++    };
++}
++const _standardProtos = /* @__PURE__ */ new WeakSet();
++function _installStandard(inst) {
++    const proto = Object.getPrototypeOf(inst);
++    if (proto === null || proto === Object.prototype) {
++        util.defineLazy(inst, "~standard", () => _standardProps(inst));
++        return;
++    }
++    if (_standardProtos.has(proto))
++        return;
++    _standardProtos.add(proto);
++    const own = (self, value) => Object.defineProperty(self, "~standard", { configurable: true, writable: true, value });
++    Object.defineProperty(proto, "~standard", {
++        configurable: true,
++        enumerable: false,
++        get() {
++            const value = _standardProps(this);
++            own(this, value);
++            return value;
++        },
++        set(v) {
++            own(this, v);
++        },
++    });
++}
++exports._standardProps = _standardProps;
+ exports.$ZodType = core.$constructor("$ZodType", (inst, def) => {
+     var _a;
+     inst ?? (inst = {});
+@@ -144,20 +185,8 @@ exports.$ZodType = core.$constructor("$ZodType", (inst, def) => {
+             return runChecks(result, checks, ctx);
+         };
+     }
+-    // Lazy initialize ~standard to avoid creating objects for every schema
+-    util.defineLazy(inst, "~standard", () => ({
+-        validate: (value) => {
+-            try {
+-                const r = (0, parse_js_1.safeParse)(inst, value);
+-                return r.success ? { value: r.data } : { issues: r.error?.issues };
+-            }
+-            catch (_) {
+-                return (0, parse_js_1.safeParseAsync)(inst, value).then((r) => (r.success ? { value: r.data } : { issues: r.error?.issues }));
+-            }
+-        },
+-        vendor: "zod",
+-        version: 1,
+-    }));
++    // JAgentDesk patch (patches/zod+4.4.3.patch): ~standard is a shared prototype getter, not a per-instance accessor.
++    _installStandard(inst);
+ });
+ var util_js_1 = require("./util.cjs");
+ Object.defineProperty(exports, "clone", { enumerable: true, get: function () { return util_js_1.clone; } });
+diff --git a/node_modules/zod/v4/core/schemas.js b/node_modules/zod/v4/core/schemas.js
+index cfc4b1e..f15e5c4 100644
+--- a/node_modules/zod/v4/core/schemas.js
++++ b/node_modules/zod/v4/core/schemas.js
+@@ -5,6 +5,47 @@ import { parse, parseAsync, safeParse, safeParseAsync } from "./parse.js";
+ import * as regexes from "./regexes.js";
+ import * as util from "./util.js";
+ import { version } from "./versions.js";
++// JAgentDesk patch: the ~standard object of a schema, built on first use.
++function _standardProps(self) {
++    return {
++        validate: (value) => {
++            try {
++                const r = safeParse(self, value);
++                return r.success ? { value: r.data } : { issues: r.error?.issues };
++            }
++            catch (_) {
++                return safeParseAsync(self, value).then((r) => (r.success ? { value: r.data } : { issues: r.error?.issues }));
++            }
++        },
++        vendor: "zod",
++        version: 1,
++    };
++}
++const _standardProtos = /* @__PURE__ */ new WeakSet();
++function _installStandard(inst) {
++    const proto = Object.getPrototypeOf(inst);
++    if (proto === null || proto === Object.prototype) {
++        util.defineLazy(inst, "~standard", () => _standardProps(inst));
++        return;
++    }
++    if (_standardProtos.has(proto))
++        return;
++    _standardProtos.add(proto);
++    const own = (self, value) => Object.defineProperty(self, "~standard", { configurable: true, writable: true, value });
++    Object.defineProperty(proto, "~standard", {
++        configurable: true,
++        enumerable: false,
++        get() {
++            const value = _standardProps(this);
++            own(this, value);
++            return value;
++        },
++        set(v) {
++            own(this, v);
++        },
++    });
++}
++export { _standardProps };
+ export const $ZodType = /*@__PURE__*/ core.$constructor("$ZodType", (inst, def) => {
+     var _a;
+     inst ?? (inst = {});
+@@ -114,20 +155,8 @@ export const $ZodType = /*@__PURE__*/ core.$constructor("$ZodType", (inst, def)
+             return runChecks(result, checks, ctx);
+         };
+     }
+-    // Lazy initialize ~standard to avoid creating objects for every schema
+-    util.defineLazy(inst, "~standard", () => ({
+-        validate: (value) => {
+-            try {
+-                const r = safeParse(inst, value);
+-                return r.success ? { value: r.data } : { issues: r.error?.issues };
+-            }
+-            catch (_) {
+-                return safeParseAsync(inst, value).then((r) => (r.success ? { value: r.data } : { issues: r.error?.issues }));
+-            }
+-        },
+-        vendor: "zod",
+-        version: 1,
+-    }));
++    // JAgentDesk patch (patches/zod+4.4.3.patch): ~standard is a shared prototype getter, not a per-instance accessor.
++    _installStandard(inst);
+ });
+ export { clone } from "./util.js";
+ export const $ZodString = /*@__PURE__*/ core.$constructor("$ZodString", (inst, def) => {
+diff --git a/node_modules/zod/v4/core/to-json-schema.cjs b/node_modules/zod/v4/core/to-json-schema.cjs
+index 9f1f62c..752c049 100644
+--- a/node_modules/zod/v4/core/to-json-schema.cjs
++++ b/node_modules/zod/v4/core/to-json-schema.cjs
+@@ -66,6 +66,10 @@ function process(schema, ctx, _params = { path: [], schemaPath: [] }) {
+         if (schema._zod.processJSONSchema) {
+             schema._zod.processJSONSchema(ctx, result.schema, params);
+         }
++        else if (schema._zod.jsonSchemaProcessor) {
++            // JAgentDesk patch: classic schemas share one processor per type.
++            schema._zod.jsonSchemaProcessor(schema, ctx, result.schema, params);
++        }
+         else {
+             const _json = result.schema;
+             const processor = ctx.processors[def.type];
+diff --git a/node_modules/zod/v4/core/to-json-schema.js b/node_modules/zod/v4/core/to-json-schema.js
+index 68d49aa..1b13d9a 100644
+--- a/node_modules/zod/v4/core/to-json-schema.js
++++ b/node_modules/zod/v4/core/to-json-schema.js
+@@ -59,6 +59,10 @@ export function process(schema, ctx, _params = { path: [], schemaPath: [] }) {
+         if (schema._zod.processJSONSchema) {
+             schema._zod.processJSONSchema(ctx, result.schema, params);
+         }
++        else if (schema._zod.jsonSchemaProcessor) {
++            // JAgentDesk patch: classic schemas share one processor per type.
++            schema._zod.jsonSchemaProcessor(schema, ctx, result.schema, params);
++        }
+         else {
+             const _json = result.schema;
+             const processor = ctx.processors[def.type];
