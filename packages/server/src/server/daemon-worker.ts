@@ -7,8 +7,10 @@ import { resolveJAgentDeskHome } from "./jagentdesk-home.js";
 import { createRootLogger } from "./logger.js";
 import type { DaemonLifecycleIntent } from "./bootstrap.js";
 import { getProcessDiagnostics } from "./process-diagnostics.js";
+import { installOutboundValidatorSwap } from "./outbound-validator-swap.js";
 
 process.title = "JAgentDesk Daemon";
+installOutboundValidatorSwap();
 
 type SupervisorLifecycleMessage =
   | {

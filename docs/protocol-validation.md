@@ -18,6 +18,12 @@ Generated validators preserve unknown keys where Zod object parsing strips them.
 
 Every client builds the Zod schemas of the whole protocol (`messages.ts`), tens of thousands of schema objects. The repo patches zod (`patches/zod+4.4.3.patch`, see `scripts/postinstall-patches.mjs`) so a schema carries no per-instance closures and shares its traits set: a string or number schema went from 4–7 KB to ~0.5 KB, and the renderer's JS heap on the Welcome screen went from 103 to 57 MB.
 
+The built daemon makes the same swap. Its only `DaemonClient`s are the in-process plugin workers and connected-host links, both low traffic, and the generated module costs it about 26 MB of heap and 0.8 s of startup. `packages/server/src/server/outbound-validator-swap.ts`, installed first thing in `daemon-worker.ts`, redirects the generated module to `ws-outbound-zod-validators.ts` with `module.registerHooks` (Node 22.15+; older Node and tsx dev runs keep the generated module). Hooks see only modules resolved after registration, so the daemon must load `@jagentdesk/client` through dynamic imports (`host-client-runtime.ts`, the built-in plugin child in `plugins/runtime.ts`). A static import of the client anywhere in the daemon graph brings the generated module back.
+
+Keep the generated output Latin-1. V8 holds a module's source as one string, and one character above U+00FF stores the whole 23 MB file two bytes per character; zod-aot's own header comment did that. The generator escapes such characters, and the protocol, client and server builds run `scripts/latin1-js-output.mjs` over their emitted JavaScript for the same reason.
+
+Generated validators preserve unknown keys where Zod object parsing strips them. The client dispatch path uses known `type` and payload fields, so this passthrough behavior is accepted for inbound messages. The wire format is unchanged.
+
 Provider model normalization is a parser-side compatibility shim in the client consumers that need it. Newer daemons normalize at the provider registry source.
 
 ## Codegen Ownership

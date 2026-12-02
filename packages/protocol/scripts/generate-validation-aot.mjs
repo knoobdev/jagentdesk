@@ -175,8 +175,19 @@ const sessionMessageValidators = [
   "",
 ].join("\n");
 
+// V8 stores a script's source as one string, and a single character above U+00FF makes it a
+// two-byte string: zod-aot's own header (an em dash) doubled the ~23 MB validator source to 46 MB
+// in every process that loads it. Escaping is lossless in comments, strings, regexes and
+// identifiers alike, so keep the output Latin-1.
+function escapeWideCharacters(text) {
+  return text.replace(
+    /[\u0100-\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 await mkdir(dirname(output), { recursive: true });
-await writeFile(output, `${content}\n${sessionMessageValidators}`);
+await writeFile(output, escapeWideCharacters(`${content}\n${sessionMessageValidators}`));
 
 console.info(
   `generated ${relative(packageRoot, output)}: ${compiledSessions.length} of ${sessionTags.length} session message validators`,

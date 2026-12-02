@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { manifestToYaml, unifiedDiff } from "./diff.js";
+import { loadManifestToYaml, unifiedDiff } from "./diff.js";
 
 describe("unifiedDiff", () => {
-  it("renders a hunk with context for a changed field", () => {
+  it("renders a hunk with context for a changed field", async () => {
+    const manifestToYaml = await loadManifestToYaml();
     const before = manifestToYaml(
       JSON.stringify({ kind: "Deployment", metadata: { name: "ui" }, spec: { replicas: 1 } }),
     );

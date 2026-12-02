@@ -1,7 +1,8 @@
 import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { KubeConfig, type Cluster, type User } from "@kubernetes/client-node";
+import type { Cluster, KubeConfig, User } from "@kubernetes/client-node";
+import { loadKubernetesClient } from "../../cluster/kube-client.js";
 import type {
   RemoteK8sClusterInput,
   RemoteK8sErrorCode,
@@ -118,7 +119,8 @@ async function inlineFiles(
   return { context: selected.context, cluster, user };
 }
 
-function parseKubeconfig(yaml: string, remotePath: string): KubeConfig {
+async function parseKubeconfig(yaml: string, remotePath: string): Promise<KubeConfig> {
+  const { KubeConfig } = await loadKubernetesClient();
   const config = new KubeConfig();
   try {
     config.loadFromString(yaml);
@@ -150,7 +152,7 @@ export class RemoteK8sClusters {
     const lease = await this.acquire(input.serverId);
     let selected: SelectedContext;
     try {
-      const source = parseKubeconfig(
+      const source = await parseKubeconfig(
         await readText(lease, input.kubeconfigPath),
         input.kubeconfigPath,
       );
@@ -171,7 +173,7 @@ export class RemoteK8sClusters {
     const contextName = remoteContextName(input.serverId, input.context);
     await this.options.secrets.set(
       `${SECRET_PREFIX}${contextName}`,
-      singleContextKubeconfig(selected),
+      await singleContextKubeconfig(selected),
     );
     await this.deactivate(contextName);
     await this.activate(contextName);
@@ -191,6 +193,7 @@ export class RemoteK8sClusters {
     if (serverId === null || stored === null) {
       throw new Error(`no remote Kubernetes context ${contextName}`);
     }
+    const { KubeConfig } = await loadKubernetesClient();
     const source = new KubeConfig();
     source.loadFromString(stored);
     const selected = selectContext(source, source.getCurrentContext());
@@ -207,7 +210,7 @@ export class RemoteK8sClusters {
       const file = path.join(this.options.runDirectory, fileName(contextName));
       writePrivateFileAtomicSync(
         file,
-        forwardedKubeconfig({ selected, serverId, localPort: tunnel.port }),
+        await forwardedKubeconfig({ selected, serverId, localPort: tunnel.port }),
       );
       includeInKubeconfigPath(file);
       this.active.set(contextName, { serverId, lease, tunnel, file });

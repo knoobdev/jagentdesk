@@ -42,11 +42,11 @@ function load(yaml: string): KubeConfig {
 }
 
 describe("forwardedKubeconfig", () => {
-  it("points the context at the local forward and keeps verifying the original host name", () => {
+  it("points the context at the local forward and keeps verifying the original host name", async () => {
     const selected = selectContext(load(SERVER_KUBECONFIG), "prod");
 
     const forwarded = load(
-      forwardedKubeconfig({ selected, serverId: "srv_a1b2c3", localPort: 51234 }),
+      await forwardedKubeconfig({ selected, serverId: "srv_a1b2c3", localPort: 51234 }),
     );
 
     expect(forwarded.getContexts()).toEqual([
@@ -69,16 +69,18 @@ describe("forwardedKubeconfig", () => {
     expect(serverIdOfContext("docker-desktop")).toBeNull();
   });
 
-  it("verifies an IP API server against its IP (no TLS server name)", () => {
+  it("verifies an IP API server against its IP (no TLS server name)", async () => {
     const selected = selectContext(load(SERVER_KUBECONFIG), "k3s");
 
-    const forwarded = load(forwardedKubeconfig({ selected, serverId: "srv_x", localPort: 40000 }));
+    const forwarded = load(
+      await forwardedKubeconfig({ selected, serverId: "srv_x", localPort: 40000 }),
+    );
 
     expect(apiServerTarget(selected.cluster)).toEqual({ host: "127.0.0.1", port: 6443 });
     expect(forwarded.getCluster("ssh-srv_x-k3s-cluster")?.tlsServerName).toBeUndefined();
   });
 
-  it("rejects a context the kubeconfig does not have", () => {
+  it("rejects a context the kubeconfig does not have", async () => {
     expect(() => selectContext(load(SERVER_KUBECONFIG), "staging")).toThrow(
       new ContextNotFoundError("staging"),
     );

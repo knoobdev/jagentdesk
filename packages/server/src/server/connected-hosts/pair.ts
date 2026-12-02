@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { createHostTransportFactory, type HostDial } from "@jagentdesk/client/node";
+import type { HostDial } from "@jagentdesk/client/node";
+import { loadHostClientNode } from "../host-client-runtime.js";
 import { parseHostTarget } from "@jagentdesk/protocol/host-target";
 import { ephemeralKey, sasCode } from "../pairing/sas.js";
 import {
@@ -22,6 +23,7 @@ export async function pairHost(connection: string, label: string, dial?: HostDia
   const key = ephemeralKey();
   const pkClient = key.publicKey.toString("base64url");
   const nonce = randomBytes(32).toString("base64url");
+  const { createHostTransportFactory } = await loadHostClientNode();
   const socket = createHostTransportFactory(connection, undefined, dial)({ url: target.url });
   let challenge!: (value: string) => void;
   let challengeError!: (error: Error) => void;

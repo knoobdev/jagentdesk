@@ -1,5 +1,4 @@
 import type { PluginUsageSourceMetadata } from "./plugin-process-protocol.js";
-import { InternalPluginChild } from "./internal-child.js";
 import { evaluateBundle } from "./bundle-evaluator.js";
 import {
   ProviderInspectionSchema,
@@ -1203,6 +1202,9 @@ export class PluginRuntime {
     if (bundles.manifest.id !== input.id)
       throw new Error(`Built-in plugin ${input.id} has manifest ID ${bundles.manifest.id}`);
     if (!bundles.serverBundle) throw new Error(`Built-in plugin ${input.id} needs a server entry`);
+    // The in-process worker brings @jagentdesk/client; load it with the first built-in plugin so
+    // the daemon's module graph does not hold the client (see outbound-validator-swap.ts).
+    const { InternalPluginChild } = await import("./internal-child.js");
     const loaded = await this.launchPlugin({
       pluginId: input.id,
       directory,

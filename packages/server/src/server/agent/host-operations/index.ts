@@ -4,12 +4,12 @@ import { parentAddressLabels } from "@jagentdesk/protocol/agent-labels";
 import type { AgentActiveTurnBehavior, AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import {
+import type {
   DaemonClient,
-  DaemonConnectionError,
-  type FetchWorkspacesEntry,
-  type WaitForFinishResult,
+  FetchWorkspacesEntry,
+  WaitForFinishResult,
 } from "@jagentdesk/client/internal/daemon-client";
+import { loadDaemonClient, loadedDaemonClient } from "../../host-client-runtime.js";
 import type { DaemonTransportFactory } from "@jagentdesk/client/internal/daemon-client-transport-types";
 import type { HostDirectory } from "@jagentdesk/protocol/hosts";
 import { OWNER_PERMISSIONS } from "../../authorization/index.js";
@@ -39,7 +39,8 @@ export class HostOperationRejectedError extends Error {
   }
 }
 function isAmbiguousPromptFailure(error: unknown): boolean {
-  if (error instanceof DaemonConnectionError)
+  const DaemonConnectionError = loadedDaemonClient()?.DaemonConnectionError;
+  if (DaemonConnectionError && error instanceof DaemonConnectionError)
     return error.outcome === "unknown" || error.code === "DAEMON_REQUEST_TIMEOUT";
   return error instanceof Error && error.message.startsWith("Timeout waiting for message");
 }
@@ -158,6 +159,7 @@ export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
           },
         };
       };
+      const { DaemonClient } = await loadDaemonClient();
       const client = new DaemonClient({
         url: "ws://host-route/ws",
         clientId: randomUUID(),

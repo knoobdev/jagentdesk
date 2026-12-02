@@ -42,7 +42,43 @@ test.each([
   expect(inputs.filter((file) => forbidden.test(file))).toEqual([]);
 });
 
+// Spec 47.1: the daemon loads these on first use (a cluster, a database, an SSH server, a host
+// link or a built-in plugin worker). A static import anywhere in the daemon graph puts them in
+// every idle daemon: tens of MB, and the wire validator also defeats outbound-validator-swap.ts.
+const ON_DEMAND_PACKAGES = [
+  "@kubernetes/client-node",
+  "ssh2",
+  "mongodb",
+  "mssql",
+  "oracledb",
+  "mysql2",
+  "pg",
+  "@clickhouse/client",
+];
+
+test("the daemon entry loads Kubernetes, SSH, database drivers and the wire client on demand", async () => {
+  const { inputs, externals } = await staticDependencies("./daemon-worker.ts");
+  expect(inputs.filter((file) => WIRE_VALIDATOR.test(file))).toEqual([]);
+  expect(
+    ON_DEMAND_PACKAGES.filter((name) =>
+      externals.some((path) => path === name || path.startsWith(`${name}/`)),
+    ),
+  ).toEqual([]);
+});
+
 async function runtimeDependencies(entry: string): Promise<string[]> {
+  return (await bundleGraph(entry, { staticOnly: false })).inputs;
+}
+
+function staticDependencies(entry: string) {
+  return bundleGraph(entry, { staticOnly: true });
+}
+
+async function bundleGraph(
+  entry: string,
+  options: { staticOnly: boolean },
+): Promise<{ inputs: string[]; externals: string[] }> {
+  const externals: string[] = [];
   const { build } = await import("esbuild");
   const { fileURLToPath } = await import("node:url");
   const { isAbsolute } = await import("node:path");
@@ -63,8 +99,15 @@ async function runtimeDependencies(entry: string): Promise<string[]> {
       {
         name: "external-vendors",
         setup(builder) {
+          if (options.staticOnly) {
+            // A dynamic import is the on-demand boundary: do not follow it.
+            builder.onResolve({ filter: /.*/ }, ({ path, kind }) =>
+              kind === "dynamic-import" ? { path, external: true } : undefined,
+            );
+          }
           builder.onResolve({ filter: /^[^./]/ }, ({ path }) => {
             if (!isAbsolute(path) && !path.startsWith("@jagentdesk/")) {
+              externals.push(path);
               return { path, external: true };
             }
             return undefined;
@@ -75,5 +118,5 @@ async function runtimeDependencies(entry: string): Promise<string[]> {
   });
   const inputs = Object.keys(result.metafile.inputs);
   expect(inputs.length).toBeGreaterThan(1);
-  return inputs;
+  return { inputs, externals };
 }

@@ -1,5 +1,5 @@
-import ssh2 from "ssh2";
 import type { SshModules } from "./modules.js";
+import { ssh2 } from "./ssh2-runtime.js";
 import type { SshModules as SshSessionModules } from "./ssh-modules.js";
 import type { Client, ClientChannel, ParsedKey } from "ssh2";
 import type { Logger } from "pino";
@@ -54,9 +54,6 @@ import {
   type RemoteShell,
 } from "./ssh-terminal-session.js";
 import { wrapRemoteSession, type RemoteSessionHandle } from "./tapped-session.js";
-
-// ssh2 is CommonJS: Node ESM cannot bind its named exports, so read them off the default.
-const { utils } = ssh2;
 
 // Daemon-side SSH service (spec 25, ADR-0027). Owns storage, the prompt broker, the
 // connection pool, and the SSH terminal sessions (other protocols, e.g. Telnet, plug in
@@ -496,7 +493,7 @@ export class SshService {
         : {}),
     };
     const pair = await new Promise<{ private: string; public: string }>((resolve, reject) => {
-      const generate = utils.generateKeyPair as unknown as (
+      const generate = ssh2().utils.generateKeyPair as unknown as (
         type: string,
         opts: Record<string, unknown>,
         cb: (err: Error | null, keys: { private: string; public: string }) => void,
@@ -524,7 +521,7 @@ export class SshService {
   }): Promise<SshKey> {
     const text = input.privateKey.trim();
     if (!text) throw new Error("Paste a private key.");
-    const parsed = utils.parseKey(text, input.passphrase || undefined);
+    const parsed = ssh2().utils.parseKey(text, input.passphrase || undefined);
     if (parsed instanceof Error) {
       if (/passphrase|encrypted|bad decrypt|integrity/i.test(parsed.message)) {
         throw new Error(
@@ -537,7 +534,7 @@ export class SshService {
     }
     const key = Array.isArray(parsed) ? (parsed[0] as ParsedKey) : parsed;
     if (!key.isPrivateKey()) throw new Error("That is a public key. Paste the private key.");
-    const encrypted = utils.parseKey(text) instanceof Error;
+    const encrypted = ssh2().utils.parseKey(text) instanceof Error;
     const blob = key.getPublicSSH();
     return this.storeKey({
       label: input.label.trim() || key.comment || "Imported key",
@@ -559,7 +556,7 @@ export class SshService {
     hasPassphrase: boolean;
     certificate?: string;
   }): Promise<SshKey> {
-    const parsed = utils.parseKey(input.publicOpenSsh);
+    const parsed = ssh2().utils.parseKey(input.publicOpenSsh);
     if (parsed instanceof Error) throw new Error("The public key could not be parsed.");
     const publicKey = Array.isArray(parsed) ? (parsed[0] as ParsedKey) : parsed;
     const blob = publicKey.getPublicSSH();
@@ -586,7 +583,7 @@ export class SshService {
     const key = this.storage.getKey(id);
     if (!key) return null;
     if (format === "openssh") return `${key.publicKey} ${key.label}`.trim();
-    const parsed = utils.parseKey(key.publicKey);
+    const parsed = ssh2().utils.parseKey(key.publicKey);
     if (parsed instanceof Error) throw new Error("Stored public key could not be parsed.");
     return (Array.isArray(parsed) ? (parsed[0] as ParsedKey) : parsed).getPublicPEM();
   }

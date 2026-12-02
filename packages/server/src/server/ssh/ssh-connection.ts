@@ -1,4 +1,3 @@
-import ssh2 from "ssh2";
 import type { Client } from "ssh2";
 import type {
   BaseAgent,
@@ -12,13 +11,11 @@ import type {
 import type { Duplex } from "node:stream";
 import type { SshKnownHost, SshServerState } from "@jagentdesk/protocol/ssh/rpc-schemas";
 import type { ResolvedSshConfig } from "./config-resolution.js";
-import { DaemonSshAgent } from "./daemon-agent.js";
+import { createDaemonSshAgent, isDaemonSshAgent, type DaemonSshAgent } from "./daemon-agent.js";
+import { ssh2 } from "./ssh2-runtime.js";
 import { evaluateHostKey, publicKeyAlgo } from "./known-hosts.js";
 import { connectThroughProxy, ProxyError, type ProxyTarget } from "./proxy-socket.js";
 import type { SshPromptBroker } from "./ssh-prompts.js";
-
-// ssh2 is CommonJS: Node ESM cannot bind its named exports, so read them off the default.
-const { Client: Ssh2Client, utils } = ssh2;
 
 // Spec 25.3 connect sequence, per hop of the jump chain (jump hosts first, the target
 // last; each later hop rides a `direct-tcpip` channel of the previous one, the first
@@ -144,7 +141,7 @@ function stopAuth(next: NextAuthHandler): void {
 }
 
 function parsePrivateKey(privateKey: string, passphrase?: string): ParsedKey | Error {
-  const parsed = utils.parseKey(privateKey, passphrase);
+  const parsed = ssh2().utils.parseKey(privateKey, passphrase);
   if (parsed instanceof Error) return parsed;
   return Array.isArray(parsed) ? (parsed[0] as ParsedKey) : parsed;
 }
@@ -182,7 +179,7 @@ function connectHop(ctx: HopContext): Promise<Client> {
   const { hop, input, index, count } = ctx;
   const { config, credentials } = hop;
   const isTarget = index === count - 1;
-  const client = new Ssh2Client();
+  const client = new (ssh2().Client)();
   const username = config.username ?? "";
   const promptBase = {
     serverId: input.serverId,
@@ -505,7 +502,7 @@ export function buildDaemonAgent(credentials: SshConnectCredentials): DaemonSshA
   if (!credentials.privateKey) return undefined;
   const parsed = parsePrivateKey(credentials.privateKey, credentials.keyPassphrase);
   if (parsed instanceof Error) return undefined;
-  return new DaemonSshAgent([parsed]);
+  return createDaemonSshAgent([parsed]);
 }
 
 export async function connectSshChain(input: ConnectChainInput): Promise<SshChainConnection> {
@@ -612,7 +609,7 @@ export async function connectSshChain(input: ConnectChainInput): Promise<SshChai
 }
 
 function agentHasKeys(agent: BaseAgent): boolean {
-  return !(agent instanceof DaemonSshAgent) || agent.hasKeys();
+  return !isDaemonSshAgent(agent) || agent.hasKeys();
 }
 
 /** Run `task` with a timeout that stops counting while paused (prompt on screen). */

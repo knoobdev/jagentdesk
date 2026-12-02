@@ -13,13 +13,8 @@ import { randomUUID, createHash } from "node:crypto";
 import { chmod, stat, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import {
-  createHostClient,
-  createHostTransportFactory,
-  createHostChannelTransport,
-  parseHostTarget,
-  HostTransportBudget,
-} from "@jagentdesk/client/node";
+import { parseHostTarget } from "@jagentdesk/protocol/host-target";
+import { hostClientNode, loadHostClientNode } from "../host-client-runtime.js";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import {
   HostSummarySchema,
@@ -155,6 +150,7 @@ export class ConnectedHosts {
         // oxlint-disable-next-line preserve-caught-error -- Zod failures may retain credential values.
         throw new Error("Cannot read saved connected hosts");
     }
+    if (this.rows.some((row) => row.enabled)) await loadHostClientNode();
     if (this.closed) return;
     for (const row of this.rows) {
       row.status = row.enabled ? "connecting" : "disabled";
@@ -222,6 +218,7 @@ export class ConnectedHosts {
     return this.mutate(async () => {
       input = HostAddSchema.parse(input);
       const target = parseHostTarget(input.connection);
+      await loadHostClientNode();
       if (registrationId) {
         const previous = this.require(registrationId);
         const row: Saved = {
@@ -285,6 +282,7 @@ export class ConnectedHosts {
   update(id: string, patch: HostUpdate, _actor: HostActor): Promise<HostSummary> {
     return this.mutate(async () => {
       patch = HostUpdateSchema.parse(patch);
+      await loadHostClientNode();
       if (patch.connection !== undefined)
         throw new HostError("pairing_required", "Changing a connection requires two-sided pairing");
       const previous = this.require(id);
@@ -344,6 +342,7 @@ export class ConnectedHosts {
   }
   private start(row: Saved, failures = 0, transports?: DaemonTransportFactory): void {
     if (!row.enabled || this.closed) return;
+    const { createHostClient, createHostTransportFactory, HostTransportBudget } = hostClientNode();
     let stopped = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const factory =
@@ -536,7 +535,7 @@ export class ConnectedHosts {
     const client = live?.client;
     if (!live?.accepted || !client?.isConnected)
       throw new HostError("host_offline", "Host is offline", input.serverId);
-    const transport = createHostChannelTransport(
+    const transport = hostClientNode().createHostChannelTransport(
       client,
       input.serverId,
       randomUUID(),

@@ -103,7 +103,7 @@ export class ClusterSession {
     try {
       let clusters;
       if (request.kubeconfigYaml) {
-        clusters = this.clusterRegistry.importKubeconfigString(
+        clusters = await this.clusterRegistry.importKubeconfigString(
           request.kubeconfigYaml,
           request.displayName,
         );
