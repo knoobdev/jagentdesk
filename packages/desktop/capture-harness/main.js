@@ -2665,7 +2665,7 @@ async function main() {
     const tabSleepResults = await runTabSleepGroup({
       pass,
       fail,
-      createWindow: () => createTabSleepWindow(createInactiveHarnessWindow),
+      createWindow: createTabSleepWindow,
     });
     await fsp.writeFile(
       path.join(OUT_DIR, "results.json"),

@@ -185,16 +185,17 @@ async function runTabSleepGroup({ pass, fail, createWindow }) {
   }
 }
 
-async function createTabSleepWindow(createInactiveHarnessWindow) {
-  const handle = createInactiveHarnessWindow({
+// Never shown: memory does not need paint, and the run must not take the user's screen.
+async function createTabSleepWindow() {
+  const win = new BrowserWindow({
     width: 320,
     height: 240,
-    backgroundColor: "#202020",
+    show: false,
+    skipTaskbar: true,
     webPreferences: { webviewTag: true, contextIsolation: true, nodeIntegration: false },
   });
-  await handle.win.loadURL("data:text/html,<!doctype html><title>tab sleep</title><body></body>");
-  await handle.readyToShow;
-  return handle.win;
+  await win.loadURL("data:text/html,<!doctype html><title>tab sleep</title><body></body>");
+  return win;
 }
 
-module.exports = { runTabSleepGroup, createTabSleepWindow, BrowserWindow };
+module.exports = { runTabSleepGroup, createTabSleepWindow };
