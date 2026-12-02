@@ -79,6 +79,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/timeline-sync.md](docs/timeline-sync.md)                         | Agent chat delivery paths, replica cache ranges, restore freshness                                                                     |
 | [docs/terminal-worker.md](docs/terminal-worker.md)                     | Persistent local terminal worker ownership, restart, upgrade, and cleanup                                                              |
 | [docs/terminal-performance.md](docs/terminal-performance.md)           | Terminal latency pipeline, coalescing/backpressure invariants, benchmark + perf spec usage                                             |
+| [docs/perf/README.md](docs/perf/README.md)                             | Desktop performance bench (spec 47.3): build, run, B1–B10, the main-process guard, Paseo baseline; results per release in `docs/perf/` |
 | [docs/terminal-activity.md](docs/terminal-activity.md)                 | Terminal activity indicators — source-agnostic tracker, agent hook reporting, adding a new hook provider                               |
 | [docs/agent-stream-performance.md](docs/agent-stream-performance.md)   | Assistant text pipeline — coalescing window, paced reveal, why arrival lumps are smoothed at render                                    |
 | [docs/markdown-renderer.md](docs/markdown-renderer.md)                 | Markdown engine — the vendored `react-native-enriched-markdown` fork, its layout, backports, native tests                              |

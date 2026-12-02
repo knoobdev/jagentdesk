@@ -32,6 +32,7 @@ release notes live in [`releases/`](releases/v0.12.9.md).
 - [timeline-sync.md](timeline-sync.md) — how chat reaches clients and the replica cache.
 - [terminal-worker.md](terminal-worker.md) — the persistent terminal worker.
 - [terminal-performance.md](terminal-performance.md) — terminal latency, coalescing and backpressure.
+- [perf/README.md](perf/README.md) — desktop performance bench (B1–B10 against Paseo) and per-release results.
 - [terminal-activity.md](terminal-activity.md) — terminal activity indicators and hook providers.
 - [agent-stream-performance.md](agent-stream-performance.md) — assistant text coalescing and paced reveal.
 - [markdown-renderer.md](markdown-renderer.md) — the vendored Markdown engine fork, its layout and backports.
