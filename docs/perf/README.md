@@ -66,6 +66,7 @@ The guard:
 - `emit N tool agent stream updates` in a mock prompt creates N tool-call rows at once (max 5,000 per turn), in both products; the long agent uses four 2,000-row turns.
 - `npm run build:server:clean` does not build `@jagentdesk/plugin`, so the server build fails from a clean tree. `build-desktop.sh` uses `npm run build:server`.
 - The machine's load changes the numbers. Record `uptime` (the JSON carries load at start and end) and repeat key runs when the machine is quiet.
+- While Playwright is attached over CDP, `win.hide()` leaves `document.visibilityState` at `"visible"`, so the app never runs its hidden-window path. The hidden phase detaches Playwright, reads CPU from `ps` only, records the page's visibility through the guard's `/visibility` (`phases.hidden.visibility` must be `["hidden"]`), and reattaches after `/show`. Runs before this change (v0.12.10 and older, Paseo 0.18.2 baseline) measured B4 with a page that thought it was visible. A raw CDP session (Profiler only) does not have this effect.
 - `--profile` forces garbage collection and runs the sampling profiler, so numbers after the idle phase of a profiled run are not budget numbers.
 
 ## Profiling
@@ -73,6 +74,6 @@ The guard:
 `--profile` writes `<product>-<stamp>-idle.heapsnapshot` and `…-end.heapsnapshot` next to the results (open them in Chrome DevTools) and adds to the JSON:
 
 - `profile.idle` / `profile.end`: largest objects by retained size with their dominator path, self size per constructor, detached DOM size; a 10 s trace summarised as events per second per process/thread and JS callbacks by trigger (`FireAnimationFrame`, `timer N ms`, events); `document.getAnimations()` at that moment.
-- `profile.allocations`: live sampled allocations from the end of idle to the end of the scenario, by source location and by module.
+- `profile.allocations`: live sampled allocations from the end of the hidden phase to the end of the scenario, by source location and by module; `profile.allocationsBeforeHidden` covers the end of idle to the hidden phase (the CDP session ends when the bench detaches, see Gotchas).
 
 Bundle positions map to source files when the renderer was exported with `--source-maps` (`build-desktop.sh` does this for JAgentDesk). `node scripts/perf/profile.mjs <file.heapsnapshot>` re-runs the snapshot analysis.

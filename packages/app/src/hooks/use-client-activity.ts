@@ -75,12 +75,13 @@ export function useClientActivity({
       tracker.maybeSendImmediateHeartbeat();
     };
 
+    // Every visibility change goes out right away, unthrottled: the daemon pauses the sampling
+    // that only feeds this screen (host stats, progress, detached processes) while the app is
+    // hidden and resumes it on the visible heartbeat (spec 47.1, B4).
     const handleVisibilityChange = () => {
       const visible = document.visibilityState === "visible";
       const { changed } = tracker.notifyAppVisibility(visible);
-      if (changed && visible) {
-        tracker.maybeSendImmediateHeartbeat();
-      }
+      if (changed) tracker.sendHeartbeat();
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);

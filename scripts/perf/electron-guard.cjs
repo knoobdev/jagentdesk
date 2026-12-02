@@ -10,8 +10,9 @@
 //   flag only gates the provider list (provider-registry.ts); everything else about the spawn
 //   (binary, runner, env, device key) stays the app's own.
 // - GET /webcontents → [{ type, pid, url }]; GET /windows → [{ bounds, visible, focused }];
-//   GET /hide and /show hide or reveal every window; GET /inspector opens the main process's V8
-//   inspector on loopback for --profile.
+//   GET /hide and /show hide or reveal every window; GET /visibility → each window's
+//   document.visibilityState, read from the main process (no CDP client attached); GET
+//   /inspector opens the main process's V8 inspector on loopback for --profile.
 //
 // The PERFBENCH_* variables are removed from the environment right away so the daemon and the
 // agents the app spawns never see them.
@@ -41,6 +42,13 @@ childProcess.ChildProcess.prototype.spawn = function benchSpawn(options) {
 };
 
 const guardState = { showCalls: 0 };
+
+/** The page's own view of its visibility, read without a CDP client attached. */
+function readVisibility(win) {
+  return win.webContents
+    .executeJavaScript("document.visibilityState")
+    .catch((error) => String(error));
+}
 const proto = BrowserWindow.prototype;
 // macOS moves a window placed off screen back into view, so the bench window stays at its
 // normal size and place but fully transparent and click-through: nothing to see or hit.
@@ -97,6 +105,10 @@ app.once("ready", () => {
       const inspector = require("node:inspector");
       if (!inspector.url()) inspector.open(0, "127.0.0.1", false);
       reply({ url: inspector.url() });
+      return;
+    }
+    if (req.url === "/visibility") {
+      Promise.all(BrowserWindow.getAllWindows().map(readVisibility)).then(reply);
       return;
     }
     if (req.url === "/hide") {

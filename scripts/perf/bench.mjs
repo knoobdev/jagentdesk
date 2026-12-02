@@ -256,6 +256,23 @@ async function launchApp(env, logName) {
   child.stdout.pipe(logStream);
   child.stderr.pipe(logStream);
   const exited = new Promise((resolve) => child.once("exit", resolve));
+  const { browser, page } = await connectPage(cdpPort, child);
+  const control = async (route) => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${controlPort}${route}`);
+        return await res.json();
+      } catch (error) {
+        if (attempt >= 3) throw error;
+        await delay(200);
+      }
+    }
+  };
+  return { child, exited, browser, page, startedAt, control, cdpPort };
+}
+
+/** Attaches Playwright to the app window over CDP (again after the hidden phase). */
+async function connectPage(cdpPort, child) {
   const browser = await waitFor(
     async () => {
       if (child.exitCode !== null) throw new Error(`${product.label} exited (${child.exitCode})`);
@@ -276,18 +293,7 @@ async function launchApp(env, logName) {
         .find((p) => p.url().startsWith(scheme)),
     { timeoutMs: 120_000, intervalMs: 250, label: "the app window" },
   );
-  const control = async (route) => {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        const res = await fetch(`http://127.0.0.1:${controlPort}${route}`);
-        return await res.json();
-      } catch (error) {
-        if (attempt >= 3) throw error;
-        await delay(200);
-      }
-    }
-  };
-  return { child, exited, browser, page, startedAt, control, controlPort };
+  return { browser, page };
 }
 
 async function rendererPids(app) {
@@ -341,6 +347,12 @@ class Recorder {
     await this.cdp.send("Performance.enable");
   }
 
+  /** The page after Playwright reattached (hidden phase). */
+  async attach(page) {
+    this.page = page;
+    await this.init();
+  }
+
   async ids() {
     return {
       mainPid: this.mainPid,
@@ -379,9 +391,9 @@ class Recorder {
   }
 
   /** Samples for `durationMs`; returns the phase window. */
-  async phase(name, durationMs, during) {
+  async phase(name, durationMs, during, { heap = true } = {}) {
     const start = await this.sample(name, { footprint: true });
-    await this.heapSample(name);
+    if (heap) await this.heapSample(name);
     const startedAt = Date.now();
     const work = during ? during() : null;
     while (Date.now() - startedAt < durationMs) {
@@ -390,7 +402,7 @@ class Recorder {
     }
     if (work) await work;
     const end = await this.sample(name, { footprint: true });
-    await this.heapSample(name);
+    if (heap) await this.heapSample(name);
     return { name, start, end };
   }
 }
@@ -550,7 +562,7 @@ async function main() {
     log("measured launch");
     const launched = await launchApp(env, "app-measured");
     running = launched;
-    const { page } = launched;
+    let { page } = launched;
     await page
       .getByText(WORKSPACE_NAMES[0], { exact: false })
       .first()
@@ -643,13 +655,32 @@ async function main() {
     result.phases.switch = phaseStats(switchWindow);
     result.timings.switchTotalMs = Date.now() - switchStartedAt;
 
-    // Hidden window.
+    // Hidden window. While Playwright is attached the page stays "visible" after hide(), so the
+    // app would never learn it is hidden; the bench detaches for the phase (CPU comes from ps,
+    // not CDP) and reattaches to the same page after /show.
     log("hidden");
+    if (profiler) {
+      const mapper = await profiler.prof.createSourceMapper(appDistDir);
+      result.profile.allocationsBeforeHidden = await profiler.prof.stopAllocationSampling(
+        profiler.cdp,
+        mapper,
+      );
+    }
+    await launched.browser.close();
     await launched.control("/hide");
     await delay(5_000);
-    const hidden = await recorder.phase("hidden", plan.hiddenMs);
+    const hidden = await recorder.phase("hidden", plan.hiddenMs, null, { heap: false });
     result.phases.hidden = phaseStats(hidden);
+    result.phases.hidden.visibility = await launched.control("/visibility");
     await launched.control("/show");
+    Object.assign(launched, await connectPage(launched.cdpPort, launched.child));
+    page = launched.page;
+    await recorder.attach(page);
+    await assertNoReload(page, "the hidden phase");
+    if (profiler) {
+      profiler.cdp = await page.context().newCDPSession(page);
+      await profiler.prof.startAllocationSampling(profiler.cdp);
+    }
     await delay(5_000);
 
     // An agent streams in another workspace while the window stays visible: what users see
