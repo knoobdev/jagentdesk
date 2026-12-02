@@ -40,6 +40,7 @@ npm run capture-harness --workspace=@jagentdesk/desktop
 | `automation`                  | Guest ref contract, page evaluation, keyboard containment                      |
 | `browser-profile`             | Persistent session shared across tabs and process restarts                     |
 | `titlebar-drag`               | macOS only: native window drag and click-through on the titlebar overlays      |
+| `tab-sleep`                   | B9: a sleeping tab's renderer memory is released; wake keeps cookies, scroll   |
 
 Build the desktop main process before the automation group so its production guest
 preload is available:
@@ -83,7 +84,9 @@ mouse events, because CDP mouse events do not move Electron windows. It loads th
 production `index.html` CSS so a regression in the global no-drag rule reproduces.
 
 The harness writes PNG evidence and `results.json` to
-`packages/desktop/capture-harness/out/`, or to `JAGENTDESK_CAPTURE_HARNESS_OUT_DIR` when set.
+`packages/desktop/capture-harness/out/`, or to `JAGENTDESK_CAPTURE_HARNESS_OUT_DIR` when set. Set
+`JAGENTDESK_CAPTURE_HARNESS_USER_DATA` to an absolute path to keep the run out of Electron's default
+profile.
 
 A passing `permanent-parking` run prints `PASS` lines for the fresh, settled, soak
 (75 seconds; override with `JAGENTDESK_CAPTURE_HARNESS_SOAK_MS`), multi-tab, viewport,

@@ -191,6 +191,10 @@ export interface DesktopLiveBrowserTab {
   status: "ready" | "loading" | "notResponding" | "crashed";
 }
 
+export type DesktopBrowserTabSleepPreparation =
+  | { ok: true; url: string; title: string }
+  | { ok: false; reason: string };
+
 export interface DesktopBrowserBridge {
   setShortcutPolicy?: (input: BrowserKeyboardPolicy) => Promise<void>;
   readonly profilePartition?: string;
@@ -199,6 +203,15 @@ export interface DesktopBrowserBridge {
   listLiveTabs?: () => Promise<DesktopLiveBrowserTab[]>;
   /** The tab's pending JavaScript dialog (ADR-0025); answered by the user or the agent. */
   getDialog?: (browserId: string) => Promise<BrowserAutomationPendingDialog | null>;
+  /** Spec 47.1: how long a parked tab stays awake unused; unset means the default 5 minutes. */
+  readonly tabSleepAfterMs?: number;
+  /**
+   * Asks main whether a parked tab may give its renderer back (no pending dialog, download,
+   * live view, audio or DevTools) and remembers its scroll position.
+   */
+  prepareSleep?: (browserId: string) => Promise<DesktopBrowserTabSleepPreparation>;
+  /** Scrolls the guest that woke a sleeping tab back to where the tab was. */
+  finishWake?: (browserId: string) => Promise<boolean>;
   answerDialog?: (
     browserId: string,
     answer: { action: "accept" | "dismiss"; text?: string },

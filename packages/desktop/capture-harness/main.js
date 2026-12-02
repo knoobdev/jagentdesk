@@ -138,6 +138,11 @@ function applyMacHarnessActivationPolicyBeforeWindows() {
 
 applyEarlyMacHarnessActivationPolicy();
 
+// A harness run must not share Electron's default profile; perf and CI runs pass their own.
+if (process.env.JAGENTDESK_CAPTURE_HARNESS_USER_DATA) {
+  app.setPath("userData", path.resolve(process.env.JAGENTDESK_CAPTURE_HARNESS_USER_DATA));
+}
+
 function fileUrl(filePath, params = {}) {
   const url = new URL(`file://${filePath}`);
   for (const [key, value] of Object.entries(params)) {
@@ -2642,6 +2647,7 @@ async function main() {
       "automation",
       "browser-profile",
       "titlebar-drag",
+      "tab-sleep",
     ].includes(HARNESS_GROUP)
   ) {
     fail(`unknown harness group ${HARNESS_GROUP}`);
@@ -2651,6 +2657,21 @@ async function main() {
     const { runTitlebarDragGroup } = require("./titlebar-drag.js");
     await runTitlebarDragGroup(OUT_DIR);
     pass(`capture harness titlebar-drag complete output=${OUT_DIR}`);
+    return;
+  }
+
+  if (HARNESS_GROUP === "tab-sleep") {
+    const { runTabSleepGroup, createTabSleepWindow } = require("./tab-sleep.js");
+    const tabSleepResults = await runTabSleepGroup({
+      pass,
+      fail,
+      createWindow: () => createTabSleepWindow(createInactiveHarnessWindow),
+    });
+    await fsp.writeFile(
+      path.join(OUT_DIR, "results.json"),
+      `${JSON.stringify({ generatedAt: new Date().toISOString(), tabSleepResults }, null, 2)}\n`,
+    );
+    pass(`capture harness tab-sleep complete output=${OUT_DIR}`);
     return;
   }
 

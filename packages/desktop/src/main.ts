@@ -74,6 +74,9 @@ import {
   listRegisteredJAgentDeskBrowserIds,
   isJAgentDeskBrowserWebviewAttach,
   prepareJAgentDeskBrowserWebContents,
+  prepareJAgentDeskBrowserTabSleep,
+  watchJAgentDeskBrowserDownloads,
+  finishJAgentDeskBrowserTabWake,
   PendingBrowserWindowOpenRequests,
   registerBrowserWebviewNavigationGuards,
   unregisterJAgentDeskBrowserFromHost,
@@ -128,7 +131,10 @@ import {
 } from "./daemon/quit-lifecycle.js";
 import { runDesktopStartup } from "./desktop-startup.js";
 import { autoUpdateInstalledSkills } from "./integrations/skills/index.js";
-import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.js";
+import {
+  isBrowserScreencastRunning,
+  registerBrowserAutomationIpc,
+} from "./features/browser-automation/ipc.js";
 import { applyIpGeo, IpGeoResolver, type IpGeo } from "./features/browser-geo/index.js";
 import {
   answerDialog,
@@ -887,6 +893,25 @@ onDialogsChanged(({ contentsId, pendingDialog }) => {
   host.send(BROWSER_DIALOG_EVENT, { browserId, pendingDialog });
 });
 
+// Spec 47.1: a parked tab nobody used for 5 minutes sleeps; the window asks first, then destroys
+// its webview, and scrolls the woken guest back (browser-webviews/tab-sleep.ts).
+ipcMain.handle("jagentdesk:browser:prepare-sleep", (event, browserId: unknown) => {
+  if (typeof browserId !== "string" || browserId.trim().length === 0) {
+    return { ok: false, reason: "not-found" };
+  }
+  return prepareJAgentDeskBrowserTabSleep({
+    browserId,
+    hostWebContentsId: event.sender.id,
+    pendingDialog: (contentsId) => getPendingDialog(contentsId) !== null,
+    screencast: isBrowserScreencastRunning,
+  });
+});
+
+ipcMain.handle("jagentdesk:browser:finish-wake", (event, browserId: unknown) => {
+  if (typeof browserId !== "string" || browserId.trim().length === 0) return false;
+  return finishJAgentDeskBrowserTabWake(browserId, event.sender.id);
+});
+
 ipcMain.handle("jagentdesk:browser:list-live-tabs", (event) =>
   listLiveJAgentDeskBrowserTabs(event.sender.id),
 );
@@ -1339,6 +1364,7 @@ async function createWindow(
     applyProxiedWebContentsPolicy(contents, browserProxy.manager);
     prepareJAgentDeskBrowserWebContents(contents);
     trackJAgentDeskBrowserLiveTab(contents);
+    watchJAgentDeskBrowserDownloads(contents);
     // alert/confirm/prompt wait for the agent or the tab's dialog bar, not a native box.
     installGuestDialogHandler(contents);
     // Anti-detection: the guest's identity (UA, Client Hints, timezone, locale, init

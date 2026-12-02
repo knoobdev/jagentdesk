@@ -11,9 +11,12 @@ import {
 } from "./window-open.js";
 import { JAgentDeskBrowserWebviewRegistry } from "./registry.js";
 import { BROWSER_LIVE_TABS_EVENT, LiveBrowserTabs, type LiveBrowserTab } from "./live-tabs.js";
+import type { BrowserTabSleepPreparation } from "./tab-sleep.js";
 import { GuestFaviconFetcher } from "./favicons.js";
+import { BrowserTabSleepState, GuestDownloadTracker } from "./tab-sleep.js";
 
 export type { LiveBrowserTab, LiveBrowserTabStatus } from "./live-tabs.js";
+export type { BrowserTabSleepPreparation } from "./tab-sleep.js";
 
 export {
   BROWSER_LIVE_TABS_EVENT,
@@ -25,6 +28,8 @@ export {
 };
 
 const browserRegistry = new JAgentDeskBrowserWebviewRegistry();
+const browserTabSleep = new BrowserTabSleepState();
+const guestDownloads = new GuestDownloadTracker();
 const LIVE_TABS_PUBLISH_DELAY_MS = 50;
 const liveBrowserTabs = new LiveBrowserTabs({
   registry: browserRegistry,
@@ -238,13 +243,52 @@ export function getJAgentDeskBrowserIdForWebContents(
 }
 
 export function unregisterJAgentDeskBrowser(browserId: string): void {
+  browserTabSleep.forget(browserId);
   browserRegistry.unregisterBrowser(browserId);
+}
+
+/** Spec 47.1: a tab with an unfinished download stays awake. */
+export function watchJAgentDeskBrowserDownloads(contents: WebContents): void {
+  guestDownloads.watch(contents.session);
+}
+
+/**
+ * Spec 47.1: checks a parked tab may give its renderer back and remembers its scroll position.
+ * The window destroys the webview only after `ok: true`.
+ */
+export function prepareJAgentDeskBrowserTabSleep(input: {
+  browserId: string;
+  hostWebContentsId: number;
+  pendingDialog: (webContentsId: number) => boolean;
+  screencast: (browserId: string) => boolean;
+}): Promise<BrowserTabSleepPreparation> {
+  const guest = getJAgentDeskBrowserWebContentsForHostWindow(
+    input.browserId,
+    input.hostWebContentsId,
+  );
+  return browserTabSleep.prepare(input.browserId, guest, {
+    pendingDialog: guest ? input.pendingDialog(guest.id) : false,
+    downloading: guest ? guestDownloads.isDownloading(guest.id) : false,
+    screencast: input.screencast(input.browserId),
+  });
+}
+
+/** Scrolls the guest that woke a sleeping tab back to where the tab was. */
+export function finishJAgentDeskBrowserTabWake(
+  browserId: string,
+  hostWebContentsId: number,
+): Promise<boolean> {
+  return browserTabSleep.restore(
+    browserId,
+    getJAgentDeskBrowserWebContentsForHostWindow(browserId, hostWebContentsId),
+  );
 }
 
 export function unregisterJAgentDeskBrowserFromHost(
   hostWebContentsId: number,
   browserId: string,
 ): void {
+  browserTabSleep.forget(browserId);
   browserRegistry.unregisterBrowserFromHost(hostWebContentsId, browserId);
 }
 
