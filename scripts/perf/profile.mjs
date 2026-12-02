@@ -426,10 +426,20 @@ function timerInstalls(events, mapper) {
     installs.set(data.timerId, {
       timeout: data.timeout,
       singleShot: data.singleShot,
-      stack: (data.stackTrace ?? []).slice(0, 4).map((f) => where(mapper, f)),
+      stack: (data.stackTrace ?? []).slice(0, 4).map((f) => where(mapper, traceFrame(f))),
     });
   }
   return installs;
+}
+
+/** Trace events carry 1-based lines and columns; CDP call frames are 0-based. */
+function traceFrame(data) {
+  return {
+    url: data.url,
+    functionName: data.functionName,
+    lineNumber: Math.max(0, (data.lineNumber ?? 1) - 1),
+    columnNumber: Math.max(0, (data.columnNumber ?? 1) - 1),
+  };
 }
 
 function triggerLabel(trigger, installs) {
@@ -449,12 +459,7 @@ function threadCallbacks(threadEvents, { mapper, installs, into }) {
     if (ev.name === "FunctionCall") {
       const trigger = open.toReversed().find((o) => CALLBACK_TRIGGERS.has(o.name));
       const data = ev.args?.data ?? {};
-      const frame = {
-        url: data.url,
-        functionName: data.functionName,
-        lineNumber: data.lineNumber ?? 0,
-        columnNumber: data.columnNumber ?? 0,
-      };
+      const frame = traceFrame(data);
       tally(into, `${triggerLabel(trigger, installs)} → ${where(mapper, frame)}`, ev.dur);
     }
     open.push(ev);
