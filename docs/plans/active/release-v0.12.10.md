@@ -17,13 +17,13 @@ Tiếp tục yêu cầu phát hành đã được duyệt trong agent `842cff9d-
 
 - Commit phát hành: `8cc1f252434814fbe57e75b049f14b6b3edd4811`.
 - Đã đẩy atomic nhánh `main`, `release/v0.12.10` và tag annotated `v0.12.10`; kiểm tra remote xác nhận tag trỏ đúng commit.
-- [GitHub release](https://github.com/knoobdev/jagentdesk/releases/tag/v0.12.10) đã công bố (`isDraft: false`), có release notes; chưa đặt làm latest trong khi bộ cài đang build.
+- [GitHub release](https://github.com/knoobdev/jagentdesk/releases/tag/v0.12.10) đã công bố (`isDraft: false`), có release notes; đã đặt làm latest theo yêu cầu của người dùng và xác nhận qua GitHub API.
 - [Release workflow](https://github.com/knoobdev/jagentdesk/actions/runs/46838048213), [Device agent](https://github.com/knoobdev/jagentdesk/actions/runs/46838048461), [Device agent Android](https://github.com/knoobdev/jagentdesk/actions/runs/46838048186): đã xác nhận đang chạy. Lúc kiểm tra, release chưa có asset.
 - Browser guard cần tải Chromium headless shell trước khi chạy; sau khi cài, 8 test đều qua.
 
 ## Các bước còn lại
 
-Theo dõi ba workflow, kiểm tra các bộ cài đã đính kèm và chỉ đánh dấu latest sau khi xác minh asset. Chưa có bằng chứng build CI thành công; plan giữ active cho đến khi có kết quả đó.
+Theo dõi ba workflow và kiểm tra các bộ cài đã đính kèm. Chưa có bằng chứng build CI thành công; plan giữ active cho đến khi có kết quả đó.
 
 ## Giới hạn và khôi phục
 

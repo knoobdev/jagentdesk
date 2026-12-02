@@ -7,9 +7,10 @@ do not correspond to JAgentDesk releases.
 
 ## v0.12.10 — 2026-12-02
 
-Tối ưu bộ nhớ và khởi động desktop/CLI; nạp giao diện plugin, Kubernetes, SSH và driver database khi cần;
-giảm công việc nền khi cửa sổ bị ẩn; giới hạn cache timeline và highlight; cải thiện Markdown khi streaming,
-chuyển workspace và giải phóng microphone. Ghi chú: [docs/releases/v0.12.10.md](docs/releases/v0.12.10.md).
+Performance release: lighter desktop/CLI startup, on-demand plugin surfaces and Kubernetes/SSH/database drivers,
+less background work while hidden, bounded timeline and highlight caches, and smoother Markdown streaming and
+workspace switching. Voice mode releases the microphone after a disconnect.
+Full notes: [docs/releases/v0.12.10.md](docs/releases/v0.12.10.md).
 
 ## v0.12.9 — 2026-12-01
 
