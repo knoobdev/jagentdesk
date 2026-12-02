@@ -6761,6 +6761,16 @@ export class Session {
       return { ok: false, notFound: false, error: "Agent identifier cannot be empty" };
     }
 
+    // A complete agent ID names one agent. When none has it, no prefix or
+    // title answers for it, so a command never acts on a different agent.
+    // Look it up directly instead of listing every stored agent.
+    if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
+      if (this.agentManager.getAgent(trimmed)) return { ok: true, agentId: trimmed };
+      const record = await this.agentStorage.get(trimmed);
+      if (record && !record.internal) return { ok: true, agentId: trimmed };
+      return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
+    }
+
     const stored = await this.agentStorage.list();
     const storedRecords = stored.filter((record) => !record.internal);
     const knownIds = new Set<string>();
@@ -6773,12 +6783,6 @@ export class Session {
 
     if (knownIds.has(trimmed)) {
       return { ok: true, agentId: trimmed };
-    }
-
-    // A complete agent ID names one agent. When none has it, no prefix or
-    // title answers for it, so a command never acts on a different agent.
-    if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
-      return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
     }
 
     const prefixMatches = Array.from(knownIds).filter((id) => id.startsWith(trimmed));

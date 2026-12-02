@@ -4,7 +4,10 @@ import path from "node:path";
 import { expect, test } from "vitest";
 
 import { DaemonClient } from "../test-utils/daemon-client.js";
-import { createTestJAgentDeskDaemon, type TestJAgentDeskDaemon } from "../test-utils/jagentdesk-daemon.js";
+import {
+  createTestJAgentDeskDaemon,
+  type TestJAgentDeskDaemon,
+} from "../test-utils/jagentdesk-daemon.js";
 
 const CREATED_AT = "2026-06-29T11:12:42.000Z";
 const HEALTHY_UPDATED_AT = "2026-06-29T11:40:00.000Z";
@@ -26,7 +29,10 @@ test("agent fetch RPCs tolerate an agent whose workspace project record is gone"
   let client: DaemonClient | null = null;
 
   try {
-    daemon = await createTestJAgentDeskDaemon({ jagentdeskHomeRoot: fixture.jagentdeskHomeRoot, cleanup: false });
+    daemon = await createTestJAgentDeskDaemon({
+      jagentdeskHomeRoot: fixture.jagentdeskHomeRoot,
+      cleanup: false,
+    });
     client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
     await client.connect();
 
@@ -86,7 +92,7 @@ function seedStaleAgentFixture(): StaleAgentFixture {
   const orphanWorkspaceId = "c:\\Users\\jagentdesk\\stale-project";
   const orphanProjectId = "proj-removed-agent-rpc";
   const healthyAgentId = "agent-healthy-rpc";
-  const orphanAgentId = "agent-orphan-rpc";
+  const orphanAgentId = "a41e87d0-3847-4e20-b8f0-9783be8a29aa";
 
   mkdirSync(projectsDir, { recursive: true });
   mkdirSync(agentsDir, { recursive: true });

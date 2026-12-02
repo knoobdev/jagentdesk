@@ -22,6 +22,7 @@ class FakeAgentClient implements AgentArchiveClient, AgentReloadClient, AgentDet
   readonly refreshed: string[] = [];
   readonly detached: string[] = [];
   readonly fetchAgentCalls: string[] = [];
+  fetchAgentsCallCount = 0;
   fetchAgentError: Error | null = null;
   closed = false;
 
@@ -31,6 +32,7 @@ class FakeAgentClient implements AgentArchiveClient, AgentReloadClient, AgentDet
   ) {}
 
   async fetchAgents() {
+    this.fetchAgentsCallCount += 1;
     return { entries: this.listed.map((agent) => ({ agent })), pageInfo: { nextCursor: null } };
   }
 
@@ -78,6 +80,7 @@ describe("unlisted agent resolution", () => {
       archivedAt: "2026-11-15T00:00:00.000Z",
     });
     expect(client.fetchAgentCalls).toEqual([unlistedId]);
+    expect(client.fetchAgentsCallCount).toBe(0);
     expect(client.archived).toEqual([unlistedId]);
     expect(client.closed).toBe(true);
   });
