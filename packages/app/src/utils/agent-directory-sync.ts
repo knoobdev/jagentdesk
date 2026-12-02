@@ -1,4 +1,6 @@
+import equal from "fast-deep-equal";
 import type { FetchAgentsEntry } from "@jagentdesk/client/internal/daemon-client";
+import type { PendingPermission } from "@/types/shared";
 import { type Agent, useSessionStore } from "@/stores/session-store";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { resolveProjectPlacement } from "@/utils/project-placement";
@@ -96,18 +98,28 @@ function applyAgentTurnSnapshot(serverId: string, agent: Agent): void {
   });
 }
 
+/** Most agent updates carry the same permissions; those leave the store untouched. */
 export function replaceAgentPendingPermissions(serverId: string, agent: Agent): void {
-  const pendingPermissions = new Map(
-    useSessionStore.getState().sessions[serverId]?.pendingPermissions,
+  useSessionStore.getState().setPendingPermissions(serverId, (current) => {
+    if (holdsExactly(current, agent)) return current;
+    const pending = new Map(current);
+    for (const [key, entry] of pending) if (entry.agentId === agent.id) pending.delete(key);
+    for (const request of agent.pendingPermissions) {
+      const key = derivePendingPermissionKey(agent.id, request);
+      pending.set(key, { key, agentId: agent.id, request });
+    }
+    return pending;
+  });
+}
+
+/** Whether the store's pending permissions for the agent are exactly the ones it carries. */
+function holdsExactly(pending: ReadonlyMap<string, PendingPermission>, agent: Agent): boolean {
+  let held = 0;
+  for (const entry of pending.values()) if (entry.agentId === agent.id) held += 1;
+  if (held !== agent.pendingPermissions.length) return false;
+  return agent.pendingPermissions.every((request) =>
+    equal(pending.get(derivePendingPermissionKey(agent.id, request))?.request, request),
   );
-  for (const [key, pending] of pendingPermissions) {
-    if (pending.agentId === agent.id) pendingPermissions.delete(key);
-  }
-  for (const request of agent.pendingPermissions) {
-    const key = derivePendingPermissionKey(agent.id, request);
-    pendingPermissions.set(key, { key, agentId: agent.id, request });
-  }
-  useSessionStore.getState().setPendingPermissions(serverId, pendingPermissions);
 }
 
 export function removeAgentDirectoryReplica(serverId: string, agentId: string): void {

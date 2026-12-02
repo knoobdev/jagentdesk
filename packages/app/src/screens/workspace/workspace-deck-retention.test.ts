@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import {
-  resolveWorkspaceDeckRetentionLimit,
+  getNextWorkspaceDeckExpirationDelay,
   orderWorkspaceSelectionsForStableRender,
-  pruneMountedWorkspaceSelections,
+  reconcileRetainedWorkspaceSelections,
+  resolveWorkspaceDeckRetentionLimit,
   resolveWorkspaceDeckEntries,
   shouldKeepWorkspaceDeckEntryMounted,
+  WORKSPACE_DECK_INACTIVE_TTL_MS,
   WORKSPACE_DECK_MAX_MOUNTED_WORKSPACES,
 } from "@/screens/workspace/workspace-deck-retention";
 
@@ -17,81 +19,148 @@ function mountedWorkspaceIds(selections: ActiveWorkspaceSelection[]): string[] {
   return selections.map((selection) => selection.workspaceId);
 }
 
-describe("pruneMountedWorkspaceSelections", () => {
+function retained(workspaceId: string, inactiveSince: number | null) {
+  return { selection: workspace(workspaceId), inactiveSince };
+}
+
+function retainedWorkspaceIds(
+  entries: ReturnType<typeof reconcileRetainedWorkspaceSelections>,
+): string[] {
+  return entries.map((entry) => entry.selection.workspaceId);
+}
+
+describe("reconcileRetainedWorkspaceSelections", () => {
   it("retains only the active workspace on native", () => {
-    const selections = pruneMountedWorkspaceSelections({
-      currentSelections: [workspace("A")],
+    const entries = reconcileRetainedWorkspaceSelections({
+      currentEntries: [retained("A", null)],
       activeSelection: workspace("B"),
+      now: 2,
       maxMountedWorkspaces: resolveWorkspaceDeckRetentionLimit({ isNative: true }),
     });
 
-    expect(mountedWorkspaceIds(selections)).toEqual(["B"]);
+    expect(retainedWorkspaceIds(entries)).toEqual(["B"]);
   });
 
-  it("keeps the desktop deck limit on web", () => {
+  it("retains the desktop deck limit on web", () => {
     expect(resolveWorkspaceDeckRetentionLimit({ isNative: false })).toBe(
       WORKSPACE_DECK_MAX_MOUNTED_WORKSPACES,
     );
   });
 
-  it("retains the deck while an app-wide route temporarily clears the active workspace", () => {
-    const mountedSelections = [workspace("A"), workspace("B")];
+  it("unmounts a workspace left for five minutes", () => {
+    expect(WORKSPACE_DECK_INACTIVE_TTL_MS).toBe(5 * 60 * 1000);
+  });
+
+  it("retains inactive workspaces until the TTL across app-wide routes", () => {
+    const retainedEntries = [retained("A", 1_000), retained("B", 2_000)];
 
     expect(
-      pruneMountedWorkspaceSelections({
-        currentSelections: mountedSelections,
+      reconcileRetainedWorkspaceSelections({
+        currentEntries: retainedEntries,
         activeSelection: null,
+        now: 2_000 + WORKSPACE_DECK_INACTIVE_TTL_MS - 1,
       }),
-    ).toBe(mountedSelections);
+    ).toEqual([retained("B", 2_000)]);
   });
 
-  it("keeps the active workspace and the two most recent inactive workspaces", () => {
-    const mountedAfterA = pruneMountedWorkspaceSelections({
-      currentSelections: [],
-      activeSelection: workspace("A"),
-    });
-    const mountedAfterB = pruneMountedWorkspaceSelections({
-      currentSelections: mountedAfterA,
+  it("keeps the active workspace and the two most recently activated inactive workspaces", () => {
+    let retainedEntries = [retained("A", null)];
+    let now = 1;
+    for (const workspaceId of ["B", "C", "D"]) {
+      now += 1;
+      retainedEntries = reconcileRetainedWorkspaceSelections({
+        currentEntries: retainedEntries,
+        activeSelection: workspace(workspaceId),
+        now,
+      });
+    }
+
+    expect(retainedWorkspaceIds(retainedEntries)).toEqual(["D", "C", "B"]);
+  });
+
+  it("starts the TTL when the active workspace becomes inactive", () => {
+    const retainedEntries = reconcileRetainedWorkspaceSelections({
+      currentEntries: [retained("A", null), retained("B", 2_000)],
       activeSelection: workspace("B"),
-    });
-    const mountedAfterC = pruneMountedWorkspaceSelections({
-      currentSelections: mountedAfterB,
-      activeSelection: workspace("C"),
-    });
-    const mountedAfterD = pruneMountedWorkspaceSelections({
-      currentSelections: mountedAfterC,
-      activeSelection: workspace("D"),
+      now: 3_000,
     });
 
-    expect(mountedWorkspaceIds(mountedAfterD)).toEqual(["D", "C", "B"]);
+    expect(retainedEntries).toEqual([retained("B", null), retained("A", 3_000)]);
   });
 
-  it("retains the active workspace", () => {
-    const mountedSelections = pruneMountedWorkspaceSelections({
-      currentSelections: [workspace("A")],
+  it("never expires the active workspace", () => {
+    const retainedEntries = reconcileRetainedWorkspaceSelections({
+      currentEntries: [retained("A", 0)],
       activeSelection: workspace("A"),
+      now: WORKSPACE_DECK_INACTIVE_TTL_MS,
     });
 
-    expect(mountedWorkspaceIds(mountedSelections)).toEqual(["A"]);
+    expect(retainedEntries).toEqual([retained("A", null)]);
+  });
+
+  it("expires an inactive workspace at the TTL boundary", () => {
+    const retainedEntries = reconcileRetainedWorkspaceSelections({
+      currentEntries: [retained("B", null), retained("A", 0)],
+      activeSelection: workspace("B"),
+      now: WORKSPACE_DECK_INACTIVE_TTL_MS,
+    });
+
+    expect(retainedEntries).toEqual([retained("B", null)]);
   });
 
   it("deduplicates retained workspace selections", () => {
-    const mountedSelections = pruneMountedWorkspaceSelections({
-      currentSelections: [workspace("B"), workspace("A"), workspace("B")],
+    const retainedEntries = reconcileRetainedWorkspaceSelections({
+      currentEntries: [retained("B", 2), retained("A", 1), retained("B", 0)],
       activeSelection: workspace("A"),
+      now: 3,
     });
 
-    expect(mountedWorkspaceIds(mountedSelections)).toEqual(["A", "B"]);
+    expect(retainedWorkspaceIds(retainedEntries)).toEqual(["A", "B"]);
   });
 
   it("always allows at least the active workspace", () => {
-    const mountedSelections = pruneMountedWorkspaceSelections({
-      currentSelections: [workspace("A"), workspace("B")],
+    const retainedEntries = reconcileRetainedWorkspaceSelections({
+      currentEntries: [retained("A", 1), retained("B", 2)],
       activeSelection: workspace("C"),
+      now: 3,
       maxMountedWorkspaces: 0,
     });
 
-    expect(mountedWorkspaceIds(mountedSelections)).toEqual(["C"]);
+    expect(retainedWorkspaceIds(retainedEntries)).toEqual(["C"]);
+  });
+
+  it("returns the same entries when nothing changes", () => {
+    const retainedEntries = [retained("A", null), retained("B", 2)];
+
+    expect(
+      reconcileRetainedWorkspaceSelections({
+        currentEntries: retainedEntries,
+        activeSelection: workspace("A"),
+        now: 3,
+      }),
+    ).toBe(retainedEntries);
+  });
+});
+
+describe("getNextWorkspaceDeckExpirationDelay", () => {
+  it("returns the remaining lifetime of the oldest inactive workspace", () => {
+    expect(
+      getNextWorkspaceDeckExpirationDelay({
+        entries: [retained("C", null), retained("B", 2_000), retained("A", 1_000)],
+        activeSelection: workspace("C"),
+        now: 4_000,
+      }),
+    ).toBe(WORKSPACE_DECK_INACTIVE_TTL_MS - 3_000);
+  });
+
+  it("does not schedule expiration for the active workspace", () => {
+    expect(
+      getNextWorkspaceDeckExpirationDelay({
+        entries: [retained("A", null)],
+        activeSelection: workspace("A"),
+        now: 4_000,
+      }),
+    ).toBeNull();
   });
 });
 

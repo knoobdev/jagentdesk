@@ -35,8 +35,14 @@ export interface MarkdownImageContext {
   filePath?: string;
 }
 
-export function useMarkdownSource(text: string, context: MarkdownImageContext) {
-  const occurrenceKey = useId();
+export function useMarkdownSource(
+  text: string,
+  context: MarkdownImageContext,
+  /** Identity of this occurrence's image acquisitions. Defaults to one per call site. */
+  occurrence?: string,
+) {
+  const ownOccurrence = useId();
+  const occurrenceKey = occurrence ?? ownOccurrence;
   const prepared = useMemo(
     () => prepareMarkdownSource(text, context.workspaceRoot, { supportsSvg: isWeb }),
     [text, context.workspaceRoot],

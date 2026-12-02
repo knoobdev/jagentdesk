@@ -1,6 +1,6 @@
 import { MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE } from "@/assistant-selection-copy/markup";
 import { Text } from "react-native";
-import { forwardRef, useMemo, type ComponentProps } from "react";
+import { forwardRef, useContext, useMemo, type ComponentProps } from "react";
 import type {
   CodeBlockRendererProps,
   LinkRendererProps,
@@ -13,6 +13,8 @@ import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
 import type { Theme } from "@/styles/theme";
 import { MermaidFence } from "./fence/mermaid";
 import { isRecognizedLink, markdownLinkSource } from "./source";
+import { PENDING_MARKDOWN_LINK } from "./streaming";
+import { MarkdownStreamingContext } from "./streaming-context";
 import { WebBlockquote } from "./quote-block.web";
 
 const ThemedCodeBlock = withUnistyles(HighlightedCodeBlock);
@@ -29,7 +31,26 @@ function WebCodeBlock({ code, language }: CodeBlockRendererProps) {
   return <ThemedCodeBlock code={code} language={language} uniProps={codeStyle} />;
 }
 
-function WebLink({ link, anchorProps, children }: LinkRendererProps) {
+function PendingWebLink({
+  anchorProps,
+  children,
+}: Pick<LinkRendererProps, "anchorProps" | "children">) {
+  const style = useMemo(
+    () => ({ ...anchorProps.style, overflowWrap: "anywhere" as const }),
+    [anchorProps.style],
+  );
+  return <span style={style}>{children}</span>;
+}
+
+function WebLink(props: LinkRendererProps) {
+  const streaming = useContext(MarkdownStreamingContext);
+  if (streaming && props.link.url === PENDING_MARKDOWN_LINK) {
+    return <PendingWebLink anchorProps={props.anchorProps}>{props.children}</PendingWebLink>;
+  }
+  return <InteractiveWebLink {...props} />;
+}
+
+function InteractiveWebLink({ link, anchorProps, children }: LinkRendererProps) {
   const { tooltipPath, onHoverIn } = useFileLink(markdownLinkSource(link.url, link.sourceType));
   const anchorStyle = useMemo(
     () => ({ ...anchorProps.style, overflowWrap: "anywhere" as const }),

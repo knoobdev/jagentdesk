@@ -101,7 +101,7 @@ afterEach(async () => {
 async function setup(withPermissionAssert: boolean) {
   const home = await mkdtemp(path.join(tmpdir(), "jagentdesk-mcp-path-"));
   const bridge = new OpenCodeBridge({ jagentdeskHome: home, logger: createTestLogger() });
-  bridge.setManifestCatalog({ tools: new Map() });
+  bridge.setManifestCatalogFactory(() => ({ tools: new Map() }));
   await bridge.start();
   const plugin = await loadPlugin(bridge, home, withPermissionAssert);
   cleanups.push(async () => {

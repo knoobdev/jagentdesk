@@ -9,7 +9,7 @@ import { darkTheme, lightTheme } from "@/styles/theme";
 import { createMarkdownStyles } from "./styles";
 import { prepareMarkdownSource, PENDING_MARKDOWN_IMAGE } from "./source";
 import { normalizeMarkdownHtml } from "./html";
-import { splitStreamingMarkdown } from "./streaming";
+import { createStreamingMarkdownSplitter } from "./streaming";
 
 describe("shared Markdown source adaptation", () => {
   it("keeps paragraphs, fences and quotes together for the library", () => {
@@ -284,12 +284,13 @@ it("renders every streamed prefix of the reported reply without literal delimite
   function text(node: ASTNode): string {
     return (node.content ?? "") + (node.children ?? []).map(text).join("");
   }
+  // Streaming renders closed blocks and the mutable tail separately.
+  const split = createStreamingMarkdownSplitter();
   for (let length = 1; length <= USER_TABLE_REPLY.length; length++) {
     const prefix = USER_TABLE_REPLY.slice(0, length);
-    // Native streaming renders closed blocks and the mutable tail separately.
-    const { head, tail } = splitStreamingMarkdown(prefix, true);
+    const { head, tail } = split(prefix);
     const parts = await Promise.all(
-      [head, tail]
+      [...head, tail]
         .filter(Boolean)
         .map((part) => parseMarkdown(prepareMarkdownSource(part).render(), flags)),
     );
@@ -401,6 +402,32 @@ it("keeps workspace-relative hover titles on explicit absolute file links", () =
   expect(prepareMarkdownSource("[Open](/repo/src/file.ts:42-45)", "/repo").render()).toBe(
     '[Open](/repo/src/file.ts:42-45 "src/file.ts:42-45")',
   );
+});
+
+it.each([
+  [
+    "an angle-bracket destination",
+    "[Open](</repo/src/file.ts>)",
+    '[Open](</repo/src/file.ts> "src/file.ts")',
+  ],
+  ["an escaped slash", "[Open](\\/repo/src/file.ts)", '[Open](\\/repo/src/file.ts "src/file.ts")'],
+  [
+    "an escaped separator",
+    "[Open](/repo\\/src/file.ts)",
+    '[Open](/repo\\/src/file.ts "src/file.ts")',
+  ],
+  [
+    "a character reference",
+    "[Open](&#x2F;repo/src/file.ts)",
+    '[Open](&#x2F;repo/src/file.ts "src/file.ts")',
+  ],
+])("keeps the workspace hover title on a link written with %s", (_form, source, rendered) => {
+  expect(prepareMarkdownSource(source, "/repo").render()).toBe(rendered);
+});
+
+it("leaves links outside the workspace as written", () => {
+  const source = "[Docs](https://example.com/repo/x) and [Other](/repository/x) near /repo/x";
+  expect(prepareMarkdownSource(source, "/repo").render()).toBe(source);
 });
 
 it.each(['""', "''", "()"])("preserves an authored empty link title: %s", (title) => {
