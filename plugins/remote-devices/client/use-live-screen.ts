@@ -13,6 +13,7 @@ import {
   frameLatencyMs,
   videoDecodeSupport,
   VideoStats,
+  useSurfaceInView,
   type LiveBadge,
   type LiveCodec,
   type VideoSurfaceHandle,
@@ -142,7 +143,9 @@ export function useLiveScreen(input: {
   }, []);
 
   const key = device.key;
-  const ready = active && device.online && decodes !== null && api !== null;
+  // Spec 47.1: the live view stops while the screen is off view or the window hidden.
+  const inView = useSurfaceInView();
+  const ready = active && inView && device.online && decodes !== null && api !== null;
   useEffect(() => {
     if (!ready || !api) return undefined;
     const accept = (next: RemoteDeviceLiveFrame) => {

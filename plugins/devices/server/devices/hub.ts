@@ -28,6 +28,7 @@ import {
   type ScrcpyVideoPacket,
 } from "./scrcpy.js";
 import { PhysicalDeviceStore } from "./store.js";
+import { listenUsbmuxDeviceChanges, type DeviceChangeWatch } from "./usbmux.js";
 import { WDA_BUTTONS, openMjpegStream, type WdaClient } from "./wda.js";
 import { chooseSignerAccount, iosTouchPlan, type TouchCaller } from "./wda-auto-prepare.js";
 import {
@@ -116,6 +117,9 @@ interface HostTools {
 export type AgentDecision = "allow" | "deny";
 
 const LIST_CACHE_MS = 1_500;
+// Spec 47.1: while usbmuxd and `adb track-devices` report attach/detach, a watched fleet re-lists
+// on change and otherwise only this often (readiness probes, e.g. a phone that was unlocked).
+const WATCHED_LIST_MAX_AGE_MS = 15_000;
 const IOS_PROBE_CACHE_MS = 2_000;
 const TOOLS_RETRY_MS = 30_000;
 const SOURCE_RESTART_MS = 2_500;
@@ -198,6 +202,10 @@ export class PhysicalDeviceHub {
   private devices: SimDevice[] = [];
   private listedAt = 0;
   private listing: Promise<SimDevice[]> | null = null;
+  private fleetWatchers = 0;
+  private changeWatches: DeviceChangeWatch[] = [];
+  private changeWatchesHealthy = false;
+  private changedSinceList = true;
   private readonly screens = new Map<string, DeviceScreen>();
   private readonly logChildren = new Map<string, Set<ChildProcess>>();
   private readonly agentDecisions = new Map<string, Map<string, AgentDecision>>();
@@ -258,8 +266,51 @@ export class PhysicalDeviceHub {
 
   // ── discovery ──
 
+  /**
+   * A client watches the fleet (its Sims screen is on view). While at least one does, attach and
+   * detach events from usbmuxd and adb replace re-listing every sweep. Returns the release.
+   */
+  watchFleet(): () => void {
+    this.fleetWatchers += 1;
+    if (this.fleetWatchers === 1) void this.startChangeWatches();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.fleetWatchers -= 1;
+      if (this.fleetWatchers === 0) this.stopChangeWatches();
+    };
+  }
+
+  private async startChangeWatches(): Promise<void> {
+    const tools = await this.hostTools().catch(() => null);
+    if (!tools || this.fleetWatchers === 0 || this.changeWatches.length > 0) return;
+    const onChange = () => {
+      this.changedSinceList = true;
+    };
+    const onEnd = () => {
+      // A watch that died falls back to listing every sweep.
+      this.changeWatchesHealthy = false;
+      this.changedSinceList = true;
+    };
+    const watches: DeviceChangeWatch[] = [];
+    if (tools.goIos) watches.push(listenUsbmuxDeviceChanges({ onChange, onEnd }));
+    if (tools.adb) watches.push(tools.adb.trackDevices({ onChange, onEnd }));
+    this.changeWatches = watches;
+    this.changeWatchesHealthy = watches.length > 0;
+  }
+
+  private stopChangeWatches(): void {
+    for (const watch of this.changeWatches) watch.stop();
+    this.changeWatches = [];
+    this.changeWatchesHealthy = false;
+    this.changedSinceList = true;
+  }
+
   list(): Promise<SimDevice[]> {
-    if (this.now() - this.listedAt < LIST_CACHE_MS) return Promise.resolve(this.devices);
+    const maxAge =
+      this.changeWatchesHealthy && !this.changedSinceList ? WATCHED_LIST_MAX_AGE_MS : LIST_CACHE_MS;
+    if (this.now() - this.listedAt < maxAge) return Promise.resolve(this.devices);
     this.listing ??= this.discover().finally(() => {
       this.listing = null;
     });
@@ -267,6 +318,8 @@ export class PhysicalDeviceHub {
   }
 
   private async discover(): Promise<SimDevice[]> {
+    // A change reported while this listing runs makes the next list() run again.
+    this.changedSinceList = false;
     const tools = await this.hostTools();
     const [android, ios] = await Promise.all([
       tools.adb ? this.discoverAndroid(tools.adb) : Promise.resolve([]),
@@ -1323,6 +1376,8 @@ export class PhysicalDeviceHub {
   }
 
   dispose(): void {
+    this.fleetWatchers = 0;
+    this.stopChangeWatches();
     for (const udid of new Set([...this.screens.keys(), ...this.logChildren.keys()]))
       this.forgetDevice(udid, "daemon stopping");
     for (const device of this.ioses.values()) device.stop();

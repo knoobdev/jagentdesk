@@ -47,6 +47,7 @@ export { Gesture, GestureDetector } from "react-native-gesture-handler";
 export { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export { isWeb } from "@/constants/platform";
+export { useSurfaceInView } from "@/hooks/use-surface-in-view";
 export { useClusterNavStore } from "@/stores/cluster-nav-store";
 export { useClusterViewStore } from "@/stores/cluster-view-store";
 export { createDockWorkspace } from "@/components/dock-workspace";

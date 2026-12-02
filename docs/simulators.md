@@ -76,6 +76,17 @@ own actions (boot, create, delete…) the UI re-lists immediately rather than wa
 sweep. The sweep deliberately does not read the "slim" state: that spawns `launchctl` per
 booted device on every tick. `sim_slim` / `sim_unslim` report the state they leave behind.
 
+Nothing polls while nobody watches (spec 47.1). The host stack keeps a plugin screen mounted under
+the route the user moved to, so `builtinPluginScreenLayout` marks it inactive until its route is
+focused again, and `useSurfaceInView()` is also false while the window is hidden or minimised. The
+fleet subscription, screenshots, live screens and Sideload's device list
+(`sideload.devices.list`, which runs `go-ios list` and `adb devices`) all stop on it.
+
+While a fleet subscription runs, physical devices are re-listed when usbmuxd (`Listen`) or
+`adb track-devices` reports a change, and otherwise every 15 s for readiness that has no event (a
+phone unlocked, WebDriverAgent installed). A watch that ends falls back to listing every sweep
+(`watchFleet()` in `server/devices/hub.ts`).
+
 ## Verifying changes
 
 Drive the real app through CDP (`--remote-debugging-port`), never the host mouse. The desktop

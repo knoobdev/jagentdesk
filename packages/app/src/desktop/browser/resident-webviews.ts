@@ -12,6 +12,7 @@ import { WEB_SURFACE_PLANE } from "@/lib/overlay-root";
 const RESIDENT_BROWSER_HOST_ID = "jagentdesk-browser-resident-webviews";
 const BROWSER_ID_ATTRIBUTE = "data-jagentdesk-browser-id";
 const BROWSER_SURFACE_ATTRIBUTE = "data-jagentdesk-browser-surface";
+const BROWSER_WORKSPACE_ATTRIBUTE = "data-jagentdesk-browser-workspace-id";
 const RESIDENT_VIEWPORT_WIDTH = 1280;
 const RESIDENT_VIEWPORT_HEIGHT = 800;
 
@@ -20,6 +21,9 @@ const residentSurfacesByBrowserId = new Map<string, HTMLElement>();
 let pointerSuspensions = 0;
 const residentWebviewSizesByBrowserId = new Map<string, { width: number; height: number }>();
 const browserWebviewListeners = new Set<() => void>();
+// Spec 47.1: tabs whose webview was destroyed to give the renderer process back (tab-sleep.ts).
+// A pane releasing its old element must not re-attach it, which would start a new guest.
+const sleepingBrowserIds = new Set<string>();
 
 /** Called when a browser webview is created or removed by this module or the pane. */
 export function subscribeBrowserWebviews(listener: () => void): () => void {
@@ -88,6 +92,7 @@ export function removeBrowserWebviewElement(input: {
     }
   }
   if (input.browserId) {
+    sleepingBrowserIds.delete(input.browserId);
     residentWebviewsByBrowserId.delete(input.browserId);
     residentWebviewSizesByBrowserId.delete(input.browserId);
     residentSurfacesByBrowserId.get(input.browserId)?.remove();
@@ -445,7 +450,10 @@ export function prepareBrowserWebview(
 ): void {
   const browser = getBrowserBridge(input.profileHost);
   const targetPartition = input.partition ?? browser.profilePartition;
+  // A new guest for this tab means it is awake again.
+  sleepingBrowserIds.delete(input.browserId);
   webview.setAttribute(BROWSER_ID_ATTRIBUTE, input.browserId);
+  webview.setAttribute(BROWSER_WORKSPACE_ATTRIBUTE, input.workspaceId);
   webview.setAttribute("partition", targetPartition);
   webview.setAttribute("allowpopups", "true");
   webview.setAttribute("spellcheck", "false");
@@ -560,6 +568,9 @@ export function releaseResidentBrowserWebview(browserId: string, webview: HTMLEl
     webview.remove();
     return;
   }
+  if (sleepingBrowserIds.has(normalizedBrowserId)) {
+    return;
+  }
   const ownerDocument = readDocument();
   if (!ownerDocument) {
     return;
@@ -605,6 +616,7 @@ export function removeResidentBrowserWebview(browserId: string): void {
 
   const resident = residentWebviewsByBrowserId.get(normalizedBrowserId) ?? null;
   const surface = residentSurfacesByBrowserId.get(normalizedBrowserId) ?? null;
+  sleepingBrowserIds.delete(normalizedBrowserId);
   residentWebviewsByBrowserId.delete(normalizedBrowserId);
   residentSurfacesByBrowserId.delete(normalizedBrowserId);
   residentWebviewSizesByBrowserId.delete(normalizedBrowserId);
@@ -613,7 +625,53 @@ export function removeResidentBrowserWebview(browserId: string): void {
   notifyBrowserWebviewsChanged();
 }
 
+/**
+ * Destroys a parked tab's webview to give its renderer process back (spec 47.1), keeping its
+ * size. The tab stays asleep until a new webview is prepared for it.
+ */
+export function sleepResidentBrowserWebview(browserId: string): boolean {
+  const normalizedBrowserId = trimNonEmpty(browserId);
+  if (!normalizedBrowserId) {
+    return false;
+  }
+  const ownerDocument = readDocument();
+  const webview =
+    residentWebviewsByBrowserId.get(normalizedBrowserId) ??
+    (ownerDocument ? findBrowserWebview(normalizedBrowserId, ownerDocument) : null);
+  if (!webview) {
+    return false;
+  }
+  sleepingBrowserIds.add(normalizedBrowserId);
+  residentWebviewsByBrowserId.delete(normalizedBrowserId);
+  webview.remove();
+  residentSurfacesByBrowserId.get(normalizedBrowserId)?.remove();
+  residentSurfacesByBrowserId.delete(normalizedBrowserId);
+  notifyBrowserWebviewsChanged();
+  return true;
+}
+
+export function isBrowserWebviewAsleep(browserId: string): boolean {
+  return sleepingBrowserIds.has(browserId);
+}
+
+/** True while a pane shows the tab's surface; parked surfaces are 1 × 1 and aria-hidden. */
+export function isResidentBrowserWebviewPresented(browserId: string): boolean {
+  return residentSurfacesByBrowserId.get(browserId)?.getAttribute("aria-hidden") === "false";
+}
+
+/** Browser ids with a live webview element in this window. */
+export function listResidentBrowserWebviewIds(): string[] {
+  return Array.from(residentWebviewsByBrowserId, ([browserId, webview]) =>
+    webview.isConnected ? browserId : null,
+  ).filter((browserId): browserId is string => browserId !== null);
+}
+
+export function getBrowserWebviewWorkspaceId(webview: HTMLElement): string | null {
+  return trimNonEmpty(webview.getAttribute(BROWSER_WORKSPACE_ATTRIBUTE));
+}
+
 export function clearResidentBrowserWebviewsForTests(): void {
+  sleepingBrowserIds.clear();
   for (const webview of residentWebviewsByBrowserId.values()) {
     webview.remove();
   }

@@ -23,6 +23,13 @@ import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layo
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { useBrowserActivityStore } from "@/desktop/browser/automation/activity-store";
 import { isShownWorkspace, openWorkspaceInspector } from "@/desktop/browser/inspector";
+import {
+  holdBrowserTabAwake,
+  installBrowserTabSleep,
+  listSleepingBrowserTabs,
+  setBrowserTabWatchCheck,
+  wakeBrowserTab,
+} from "@/desktop/browser/tab-sleep";
 
 function readArgBrowserId(request: BrowserAutomationExecuteRequest): string | null {
   const args = request.command.args as Record<string, unknown> | undefined;
@@ -109,6 +116,9 @@ export function mountBrowserAutomationHandler(
   installBrowserFocusGuardBridge();
   const getHost = options.getHost ?? getDesktopHost;
   installScreencastBridge(getHost);
+  // A tab someone watches on a phone stays awake (spec 47.1).
+  setBrowserTabWatchCheck((browserId) => screencastClientsByBrowserId.has(browserId));
+  installBrowserTabSleep();
   const activity = useBrowserActivityStore.getState();
   const unsubscribe = options.client.on("browser.automation.execute.request", (request) => {
     // A phone watching a tab is not an agent step: keep it out of the cockpit timeline.
@@ -204,7 +214,90 @@ export function mountBrowserAutomationDaemonClientHandler(
   });
 }
 
-async function handleBrowserAutomationRequest(params: {
+type BrowserAutomationRequestParams = Parameters<typeof runBrowserAutomationRequest>[0];
+
+/** Commands that need the tab's page; closing, resizing or stopping a live view do not. */
+function commandNeedsAwakeTab(request: BrowserAutomationExecuteRequest): boolean {
+  const { command } = request;
+  if (command.command === "close_tab" || command.command === "resize") return false;
+  if (command.command === "view_screencast") return command.args.action === "start";
+  return true;
+}
+
+/**
+ * Spec 47.1: a sleeping tab keeps its id. `list_tabs` still lists it, and any command that needs
+ * the page wakes it first and runs once the page has loaded again.
+ */
+async function handleBrowserAutomationRequest(params: BrowserAutomationRequestParams) {
+  const { request } = params;
+  if (request.command.command === "list_tabs") {
+    await runBrowserAutomationRequest({
+      ...params,
+      client: withSleepingTabsListed(params.client, request),
+    });
+    return;
+  }
+  const browserId = readArgBrowserId(request);
+  if (!browserId) {
+    await runBrowserAutomationRequest(params);
+    return;
+  }
+  const release = holdBrowserTabAwake(browserId);
+  try {
+    if (commandNeedsAwakeTab(request) && !(await wakeBrowserTab(browserId))) {
+      params.client.sendBrowserAutomationExecuteResponse({
+        type: "browser.automation.execute.response",
+        payload: browserAutomationFailure({
+          requestId: request.requestId,
+          code: "browser_timeout",
+          message: `Browser tab ${browserId} was asleep and did not load again in time. Try the command again.`,
+          retryable: true,
+        }),
+      });
+      return;
+    }
+    await runBrowserAutomationRequest(params);
+  } finally {
+    release();
+  }
+}
+
+function withSleepingTabsListed(
+  client: BrowserAutomationClient,
+  request: BrowserAutomationExecuteRequest,
+): BrowserAutomationClient {
+  return {
+    on: client.on.bind(client),
+    sendBrowserAutomationExecuteResponse: (response) => {
+      const payload = response.payload;
+      if (!payload.ok || payload.result.command !== "list_tabs") {
+        client.sendBrowserAutomationExecuteResponse(response);
+        return;
+      }
+      const listed = new Set(payload.result.tabs.map((tab) => tab.browserId));
+      const sleeping = listSleepingBrowserTabs()
+        .filter((tab) => !listed.has(tab.browserId))
+        .filter((tab) => !request.workspaceId || tab.workspaceId === request.workspaceId)
+        .map((tab) => ({
+          browserId: tab.browserId,
+          workspaceId: tab.workspaceId,
+          url: tab.url,
+          title: tab.title,
+          isActive: false,
+          isLoading: false,
+        }));
+      client.sendBrowserAutomationExecuteResponse({
+        ...response,
+        payload: {
+          ...payload,
+          result: { ...payload.result, tabs: [...payload.result.tabs, ...sleeping] },
+        },
+      });
+    },
+  };
+}
+
+async function runBrowserAutomationRequest(params: {
   client: BrowserAutomationHandlerOptions["client"];
   getHost: () => DesktopHostBridge | null;
   request: BrowserAutomationExecuteRequest;

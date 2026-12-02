@@ -28,6 +28,7 @@ vi.mock("../../../packages/app/src/plugins/builtin/host-api", async () => {
     badge,
     typing,
     features,
+    surfaceInView,
   ] = await Promise.all([
     import("@/components/ui/alert"),
     import("@/components/ui/button"),
@@ -41,6 +42,7 @@ vi.mock("../../../packages/app/src/plugins/builtin/host-api", async () => {
     import("@/live-view/live-badge"),
     import("@/live-view/live-typing"),
     import("@/runtime/host-features"),
+    import("@/hooks/use-surface-in-view"),
   ]);
   return {
     Alert: alert.Alert,
@@ -57,6 +59,7 @@ vi.mock("../../../packages/app/src/plugins/builtin/host-api", async () => {
     useIsCompactFormFactor: layout.useIsCompactFormFactor,
     useToast: toast.useToast,
     useHostFeature: features.useHostFeature,
+    useSurfaceInView: surfaceInView.useSurfaceInView,
     frameLatencyMs: video.frameLatencyMs,
     VideoStats: video.VideoStats,
     VideoSurface: surface.VideoSurface,

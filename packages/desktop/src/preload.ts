@@ -19,6 +19,11 @@ function readArgValue(prefix: string): string | undefined {
   return process.argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length);
 }
 
+function readPositiveIntegerEnv(name: string): number | undefined {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
 interface AttachedBrowserRegistration {
   browserId: string;
   workspaceId: string;
@@ -187,6 +192,13 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
       ipcRenderer.invoke("jagentdesk:browser:delete-connected-login", domain),
     getDialog: (browserId: string) =>
       ipcRenderer.invoke("jagentdesk:browser:get-dialog", browserId),
+    // Spec 47.1: a parked tab sleeps after this long unused. The env value lets tests and the
+    // perf bench shorten it.
+    tabSleepAfterMs: readPositiveIntegerEnv("JAGENTDESK_BROWSER_TAB_SLEEP_MS"),
+    prepareSleep: (browserId: string) =>
+      ipcRenderer.invoke("jagentdesk:browser:prepare-sleep", browserId),
+    finishWake: (browserId: string) =>
+      ipcRenderer.invoke("jagentdesk:browser:finish-wake", browserId),
     answerDialog: (browserId: string, answer: { action: "accept" | "dismiss"; text?: string }) =>
       ipcRenderer.invoke("jagentdesk:browser:answer-dialog", browserId, answer),
   },

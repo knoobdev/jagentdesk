@@ -90,6 +90,11 @@ const screencasts = new TabScreencasts({
 });
 const screencastWindows = new Set<number>();
 
+/** A phone or the web app is watching this tab (spec 04 §27f); it must not sleep. */
+export function isBrowserScreencastRunning(browserId: string): boolean {
+  return screencasts.isRunning(browserId);
+}
+
 /** Spec 04 §27f: start or stop the live view of a tab in this window. */
 async function runViewScreencast(input: {
   requestId: string;

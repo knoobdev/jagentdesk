@@ -35,6 +35,7 @@ vi.mock("../../../packages/app/src/plugins/builtin/host-api", async () => {
     keys,
     badge,
     typing,
+    surfaceInView,
   ] = await Promise.all([
     import("@/components/ui/button"),
     import("@/components/ui/segmented-control"),
@@ -53,6 +54,7 @@ vi.mock("../../../packages/app/src/plugins/builtin/host-api", async () => {
     import("@/live-view/keyboard-sink"),
     import("@/live-view/live-badge"),
     import("@/live-view/live-typing"),
+    import("@/hooks/use-surface-in-view"),
   ]);
   return {
     Button: button.Button,
@@ -77,6 +79,7 @@ vi.mock("../../../packages/app/src/plugins/builtin/host-api", async () => {
     KeyboardSink: keys.KeyboardSink,
     LiveRateBadge: badge.LiveRateBadge,
     LiveTyping: typing.LiveTyping,
+    useSurfaceInView: surfaceInView.useSurfaceInView,
   };
 });
 

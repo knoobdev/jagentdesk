@@ -171,6 +171,61 @@ export async function usbmuxDeviceIds(): Promise<Map<string, number>> {
   return ids;
 }
 
+export interface DeviceChangeWatch {
+  stop(): void;
+}
+
+/**
+ * usbmuxd's attach/detach stream (the `Listen` request). Spec 47.1: while the fleet is watched
+ * the hub re-lists iOS devices when this says something changed instead of running `go-ios list`
+ * every sweep. `onEnd` runs when usbmuxd refuses or the socket closes, not after `stop()`.
+ */
+export function listenUsbmuxDeviceChanges(handlers: {
+  onChange(): void;
+  onEnd(): void;
+}): DeviceChangeWatch {
+  const socket = net.connect(usbmuxAddress());
+  let buffer = Buffer.alloc(0);
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    socket.destroy();
+    handlers.onEnd();
+  };
+  socket.on("data", (chunk: Buffer) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (buffer.length >= 16) {
+      const length = buffer.readUInt32LE(0);
+      if (length < 16) {
+        end();
+        return;
+      }
+      if (buffer.length < length) return;
+      const message = parsePlist(buffer.subarray(16, length).toString("utf8"));
+      buffer = buffer.subarray(length);
+      if (!message || typeof message !== "object" || Array.isArray(message)) continue;
+      const type = message.MessageType;
+      if (type === "Result" && message.Number !== 0) {
+        end();
+        return;
+      }
+      if (type === "Attached" || type === "Detached" || type === "Paired") handlers.onChange();
+    }
+  });
+  socket.once("error", end);
+  socket.once("close", end);
+  socket.once("connect", () =>
+    socket.write(encodeUsbmuxMessage({ MessageType: "Listen", ...CLIENT_FIELDS }, 1)),
+  );
+  return {
+    stop: () => {
+      ended = true;
+      socket.destroy();
+    },
+  };
+}
+
 export async function usbmuxConnect(deviceId: number, port: number): Promise<net.Socket> {
   const { socket, reply } = await request({
     MessageType: "Connect",

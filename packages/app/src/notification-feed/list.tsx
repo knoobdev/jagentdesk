@@ -42,6 +42,7 @@ import {
   markNotificationFeedRead,
   useNotificationFeed,
 } from "./store";
+import { useAppVisible } from "@/hooks/use-app-visible";
 
 const ThemedCheck = withUnistyles(CircleCheck);
 const ThemedHand = withUnistyles(Hand);
@@ -75,10 +76,14 @@ export function useNotificationFeedUnreadCount(serverId: string): number {
 
 function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now());
+  // Spec 47.1: a clock that only feeds the UI stops while the window is hidden.
+  const appVisible = useAppVisible();
   useEffect(() => {
+    if (!appVisible) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [appVisible]);
   return now;
 }
 

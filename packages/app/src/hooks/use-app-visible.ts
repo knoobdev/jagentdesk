@@ -52,6 +52,15 @@ function getActiveVisibilitySnapshot(): boolean {
   return activelyVisible;
 }
 
+/** Non-React access for module-level clocks (spec 47.1: they pause while the window is hidden). */
+export function subscribeAppVisible(listener: () => void): () => void {
+  return subscribeToVisibility(listener);
+}
+
+export function readAppVisible(): boolean {
+  return visible;
+}
+
 export function useAppVisible(): boolean {
   return useSyncExternalStore(subscribeToVisibility, getVisibilitySnapshot, getVisibilitySnapshot);
 }

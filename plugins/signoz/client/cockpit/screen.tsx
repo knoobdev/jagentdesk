@@ -13,6 +13,7 @@ import {
   useHostFeature,
   useHostRuntimeIsConnected,
   useIsCompactFormFactor,
+  useSurfaceInView,
   type Href,
   type Theme,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
@@ -50,7 +51,9 @@ export function SignozScreen({
   const view = useCockpitView(serverId);
   const { connections, connection, loading } = useActiveConnection(serverId);
   const range = useRange(serverId);
-  useAutoRefresh(serverId, focused && Boolean(connection));
+  // Spec 47.1: no auto refresh while the cockpit is off view or the window hidden.
+  const inView = useSurfaceInView();
+  useAutoRefresh(serverId, focused && inView && Boolean(connection));
   const openSettings = useCallback(
     () => router.navigate(buildSettingsHostSectionRoute(serverId, "plugins") as Href),
     [serverId],

@@ -98,9 +98,9 @@ and instance identity survive a renderer reload or daemon reconnect in that wind
 ## Open tabs list and per-tab profiles
 
 Spec 04 §27d. Tabs the user is not looking at stay alive as webviews parked 1 × 1 px in the main
-window (`packages/app/src/desktop/browser/resident-webviews.ts`), so the desktop app lists every
-live webview, with Show, Close and Close all. Two entry points open the same popover
-(`packages/app/src/desktop/browser/live-tabs/`):
+window (`packages/app/src/desktop/browser/resident-webviews.ts`) until they sleep (below), so the
+desktop app lists every live webview, with Show, Close and Close all. Two entry points open the
+same popover (`packages/app/src/desktop/browser/live-tabs/`):
 
 - A globe button with a count badge in the sidebar host row, right before Notifications, listing
   every live tab. It is absent while no webview is alive. The badge turns warning or danger when a
@@ -124,6 +124,28 @@ Usage summary as easy to miss and crowding Usage.
   the explorer's own effect has focused Files or Changes.
 - A hung CDP command marks its row "Not responding" through `setJAgentDeskBrowserNotResponding`
   (`browser-webviews/index.ts`).
+
+## Sleeping tabs (spec 47.1, B9)
+
+A tab no pane shows and no agent command touches for 5 minutes sleeps: the window destroys its
+webview, which ends the tab's renderer process. The tab keeps its id, workspace tab, URL, title,
+favicon and partition (cookies and storage live in the partition), and main keeps its scroll
+position. Showing the tab, or any browser tool that needs the page, wakes it: the command waits
+until main has registered the new guest and the page stopped loading, then runs. `list_tabs` keeps
+listing a sleeping tab, so the broker does not drop the agent's tab id. A sleeping tab has no
+webview, so the open tabs list leaves it out.
+
+- **Who decides.** The window sweeps every 30 s (`packages/app/src/desktop/browser/tab-sleep.ts`).
+  Main refuses while the tab has a pending dialog (ADR-0025), an unfinished download, a live view,
+  audio or DevTools open (`packages/desktop/src/features/browser-webviews/tab-sleep.ts`).
+- **Identity.** A woken tab is a new guest, so it goes through the identity apply before its first
+  request like any other tab. The scroll position is read and restored in an isolated world; the
+  page never sees it.
+- **Lost on sleep.** Back/forward history and in-page state that is not in the partition (form
+  input, JS memory). A tab the user or an agent keeps using never sleeps.
+- `JAGENTDESK_BROWSER_TAB_SLEEP_MS` shortens the 5 minutes for tests and the perf bench. The
+  `tab-sleep` group of the capture harness measures B9 in real Electron
+  ([browser-capture-harness.md](browser-capture-harness.md)).
 
 Before v0.1.108 every tab had its own partition, `persist:jagentdesk-browser-<id>`. Closing a tab still
 clears that legacy partition, and `session.fromPartition` creates the directory when it is missing,

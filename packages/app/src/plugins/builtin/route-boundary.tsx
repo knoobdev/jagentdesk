@@ -1,5 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { useHostRouteServerId } from "@/navigation/host-route-context";
+import { useIsFocused } from "expo-router/react-navigation";
+import { RetainedPanelActivity } from "@/components/retained-panel";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -86,10 +88,19 @@ function BuiltinHostScreenLayout({
   const id = builtinPluginForRoute(`/h/_/${routeName}`);
   if (!serverId || !id) return children;
   return (
-    <BuiltinPluginScreenBoundary serverId={serverId} id={id}>
-      {children}
-    </BuiltinPluginScreenBoundary>
+    <BuiltinPluginScreenActivity>
+      <BuiltinPluginScreenBoundary serverId={serverId} id={id}>
+        {children}
+      </BuiltinPluginScreenBoundary>
+    </BuiltinPluginScreenActivity>
   );
+}
+
+// The host stack keeps a plugin screen mounted under the route the user moved to. Spec 47.1:
+// its polls and live views (useSurfaceInView) stop until the route is focused again.
+function BuiltinPluginScreenActivity({ children }: { children: ReactNode }) {
+  const focused = useIsFocused();
+  return <RetainedPanelActivity active={focused}>{children}</RetainedPanelActivity>;
 }
 
 // Keep the host navigator mounted: removing it drops its local serverId params on native/web.

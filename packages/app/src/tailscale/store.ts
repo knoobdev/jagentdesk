@@ -25,6 +25,8 @@ function notify(): void {
 }
 
 function setStatus(next: TailscaleLoginStatus): void {
+  // The status is polled every few seconds; an unchanged answer must not re-render subscribers.
+  if (JSON.stringify(next) === JSON.stringify(status)) return;
   status = next;
   notify();
 }

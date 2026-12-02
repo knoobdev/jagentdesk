@@ -86,6 +86,12 @@ import {
   takeResidentBrowserWebview,
   type BrowserViewport,
 } from "../resident-webviews";
+import {
+  installBrowserTabSleep,
+  noteBrowserTabUsed,
+  useBrowserTabSleeping,
+  wakeBrowserTab,
+} from "../tab-sleep";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { OverlayPlaneLayer } from "@/components/overlay-plane-layer";
 import { useHostBrowserProxy, type BrowserProxyPaneState } from "../proxy";
@@ -878,6 +884,8 @@ export function BrowserPane({
   const isPresented = useRetainedPanelActive();
   const isPresentedRef = useRef(isPresented);
   isPresentedRef.current = isPresented;
+  // Spec 47.1: an unused parked tab sleeps without a webview; showing it wakes it.
+  const isAsleep = useBrowserTabSleeping(browserId);
   // Stealth state lives in the stealth store (read inside the cockpit controls).
   // Connected-logins count comes from the vault (Phase 5); 0 until saved.
   const connectedLogins = 0;
@@ -1027,6 +1035,12 @@ export function BrowserPane({
     }
 
     host.replaceChildren();
+
+    if (isAsleep) {
+      webviewRef.current = null;
+      domReadyRef.current = false;
+      return;
+    }
 
     const currentUrl = browserRef.current?.url ?? initialUrlRef.current;
     const initialUnsafeNavigationMessage = getUnsafeNavigationMessage(
@@ -1226,10 +1240,21 @@ export function BrowserPane({
       domReadyRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePartition, browserId, onFocusPane, workspaceId]);
+  }, [activePartition, browserId, isAsleep, onFocusPane, workspaceId]);
+
+  useEffect(() => {
+    installBrowserTabSleep();
+  }, []);
+
+  useEffect(() => {
+    if (isAsleep && isPresented) {
+      void wakeBrowserTab(browserId);
+    }
+  }, [browserId, isAsleep, isPresented]);
 
   // Present or park as the pane shows or hides (inactive tab, closed inspector, other workspace).
   useEffect(() => {
+    noteBrowserTabUsed(browserId);
     const webview = webviewRef.current;
     if (!webview) {
       return;

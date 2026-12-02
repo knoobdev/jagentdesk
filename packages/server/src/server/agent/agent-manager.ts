@@ -679,6 +679,8 @@ function createSessionContinuity(options: AgentManagerOptions): SessionContinuit
 
 /** Coders started earlier than this many timeline rows ago are no longer inferred. */
 const PROGRESS_TIMELINE_ROWS = 2000;
+// Spec 47.1 (B8): how many closed agents keep their timeline in memory for a fast re-open.
+export const MAX_RETAINED_CLOSED_TIMELINES = 16;
 
 const DURABLE_CONTEXT_OFF: DurableContextSettings = {
   regroundAfterCompaction: false,
@@ -1276,6 +1278,12 @@ export class AgentManager {
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
 
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
+  /**
+   * Spec 47.1 (B8): closed agents whose projected timeline stays in memory, oldest first. Older
+   * ones are dropped; re-opening one rebuilds it from its snapshot (same epoch) or the durable
+   * store, as after a daemon restart.
+   */
+  private readonly closedTimelines = new Set<string>();
 
   private readonly reloadedSessionCloses = new WeakMap<AgentSession, Promise<void>>();
 
@@ -3179,6 +3187,7 @@ export class AgentManager {
       persist: false,
       emitState: persistError !== undefined || closeError !== undefined ? true : options?.emitState,
     });
+    this.retainClosedTimeline(agentId);
     this.logger.trace(
       {
         agentId,
@@ -6316,6 +6325,8 @@ export class AgentManager {
       );
 
       const now = new Date();
+      // Loading again: its timeline is no longer a closed one that may be dropped.
+      this.closedTimelines.delete(resolvedAgentId);
       const { durableTimelineHasRows } = await this.initializeAgentTimelineForRegister({
         agentId: resolvedAgentId,
         now,
@@ -6613,7 +6624,18 @@ export class AgentManager {
     };
   }
 
+  private retainClosedTimeline(agentId: string): void {
+    this.closedTimelines.delete(agentId);
+    this.closedTimelines.add(agentId);
+    for (const oldest of this.closedTimelines) {
+      if (this.closedTimelines.size <= MAX_RETAINED_CLOSED_TIMELINES) break;
+      this.closedTimelines.delete(oldest);
+      if (!this.agents.has(oldest)) this.timelineStore.delete(oldest);
+    }
+  }
+
   private discardRetainedAgentState(agentId: string): void {
+    this.closedTimelines.delete(agentId);
     this.jagentdeskToolPolicies.delete(agentId);
     this.hostToolInstructions.delete(agentId);
     this.unappliedHostToolSets.delete(agentId);
