@@ -1,9 +1,15 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.9`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.10`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.10 — 2026-12-02
+
+Tối ưu bộ nhớ và khởi động desktop/CLI; nạp giao diện plugin, Kubernetes, SSH và driver database khi cần;
+giảm công việc nền khi cửa sổ bị ẩn; giới hạn cache timeline và highlight; cải thiện Markdown khi streaming,
+chuyển workspace và giải phóng microphone. Ghi chú: [docs/releases/v0.12.10.md](docs/releases/v0.12.10.md).
 
 ## v0.12.9 — 2026-12-01
 
