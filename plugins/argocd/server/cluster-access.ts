@@ -1,4 +1,3 @@
-import { loadYaml } from "@kubernetes/client-node";
 import type { ClusterRegistry } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { detectKubeContexts } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type { ArgoCdClusterAccess } from "./service.js";
@@ -20,6 +19,7 @@ export function createArgoCdClusterAccess(registry: ClusterRegistry): ArgoCdClus
       if (!client) return null;
       try {
         const yaml = await client.getGeneric(resource.kind, resource.namespace, resource.name);
+        const { loadYaml } = await import("@kubernetes/client-node");
         const object = loadYaml<{ metadata?: { uid?: unknown } }>(yaml);
         return typeof object.metadata?.uid === "string" ? object.metadata.uid : null;
       } catch {

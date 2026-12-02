@@ -1,19 +1,12 @@
 import crypto from "node:crypto";
-import {
+import type {
   KubeConfig,
   CoreV1Api,
   AppsV1Api,
   KubernetesObjectApi,
   ApiextensionsV1Api,
-  Metrics,
-  Log,
-  Exec,
-  PortForward,
-  loadYaml,
-  dumpYaml,
-  PatchStrategy,
+  KubernetesObject,
 } from "@kubernetes/client-node";
-import type { KubernetesObject } from "@kubernetes/client-node";
 import { PassThrough } from "node:stream";
 import type {
   PodDTO,
@@ -24,7 +17,16 @@ import type {
   WriteResult,
 } from "./cluster-dto.js";
 
+type KubernetesClientModule = typeof import("@kubernetes/client-node");
+
+// @kubernetes/client-node loads on the first connect: its generated API modules are about
+// 15 MB of source that an idle daemon without clusters would hold.
+export function loadKubernetesClient(): Promise<KubernetesClientModule> {
+  return import("@kubernetes/client-node");
+}
+
 export class KubeClient {
+  private k8s: KubernetesClientModule | undefined;
   private kc: KubeConfig | undefined;
   private coreApi: CoreV1Api | undefined;
   private appsApi: AppsV1Api | undefined;
@@ -41,6 +43,8 @@ export class KubeClient {
   }
 
   async connect(): Promise<void> {
+    const { KubeConfig, CoreV1Api, AppsV1Api, KubernetesObjectApi, ApiextensionsV1Api } =
+      (this.k8s ??= await loadKubernetesClient());
     this.kc = new KubeConfig();
     this.kc.loadFromDefault();
     this.kc.setCurrentContext(this.contextName);
@@ -154,7 +158,7 @@ export class KubeClient {
       return this.getGeneric(kind, namespace, name);
     }
 
-    return dumpYaml(obj);
+    return this.lib().dumpYaml(obj);
   }
 
   async getPodLogs(
@@ -184,7 +188,7 @@ export class KubeClient {
   ): Promise<() => void> {
     this.ensureConnected();
     const stream = new PassThrough();
-    const log = new Log(this.kc!);
+    const log = new (this.lib().Log)(this.kc!);
     const controller = await log.log(namespace, pod, container ?? "", stream, {
       follow: true,
       tailLines: 100,
@@ -212,7 +216,7 @@ export class KubeClient {
     const stderrStream = new PassThrough();
     const stdinStream = new PassThrough();
 
-    const exec = new Exec(this.kc!);
+    const exec = new (this.lib().Exec)(this.kc!);
     let ws: import("ws").WebSocket | null = null;
 
     const dataHandler = (d: Buffer) => onData(d.toString());
@@ -268,10 +272,8 @@ export class KubeClient {
     if (!selector || Object.keys(selector).length === 0) {
       throw new Error(`Service ${service} has no pod selector to port-forward to`);
     }
-    const portSpec =
-      svc.spec?.ports?.find((p) => p.port === servicePort) ?? svc.spec?.ports?.[0];
-    const targetPort =
-      typeof portSpec?.targetPort === "number" ? portSpec.targetPort : servicePort;
+    const portSpec = svc.spec?.ports?.find((p) => p.port === servicePort) ?? svc.spec?.ports?.[0];
+    const targetPort = typeof portSpec?.targetPort === "number" ? portSpec.targetPort : servicePort;
     const labelSelector = Object.entries(selector)
       .map(([k, v]) => `${k}=${v}`)
       .join(",");
@@ -293,7 +295,7 @@ export class KubeClient {
     this.ensureConnected();
     const outStream = new PassThrough();
     const inStream = new PassThrough();
-    const pf = new PortForward(this.kc!);
+    const pf = new (this.lib().PortForward)(this.kc!);
     outStream.on("data", (d: Buffer) => onData(d));
     const conn = await pf.portForward(namespace, pod, [podPort], outStream, null, inStream);
     return {
@@ -355,7 +357,7 @@ export class KubeClient {
             dryRunOption,
             undefined,
             undefined,
-            PatchStrategy.MergePatch,
+            this.lib().PatchStrategy.MergePatch,
           );
           break;
         }
@@ -402,7 +404,7 @@ export class KubeClient {
             dryRunOption,
             undefined,
             undefined,
-            PatchStrategy.StrategicMergePatch,
+            this.lib().PatchStrategy.StrategicMergePatch,
           );
           break;
         }
@@ -447,13 +449,13 @@ export class KubeClient {
       metadata: { name, namespace: entry.namespaced ? (namespace ?? "default") : undefined },
     } as unknown as Parameters<KubernetesObjectApi["read"]>[0];
     const obj = await this.objectApi!.read(spec);
-    return dumpYaml(obj);
+    return this.lib().dumpYaml(obj);
   }
 
   async applyGeneric(manifestYaml: string, dryRun: boolean): Promise<WriteResult> {
     this.ensureConnected();
     const dryRunOption = dryRun ? "All" : undefined;
-    const obj = loadYaml<KubernetesObject>(manifestYaml);
+    const obj = this.lib().loadYaml<KubernetesObject>(manifestYaml);
     if (!obj.apiVersion || !obj.kind) {
       return { ok: false, dryRun, message: "manifest missing apiVersion or kind" };
     }
@@ -464,7 +466,7 @@ export class KubeClient {
         dryRunOption,
         "jagentdesk",
         true,
-        PatchStrategy.ServerSideApply,
+        this.lib().PatchStrategy.ServerSideApply,
       );
       return { ok: true, dryRun, message: `applied ${obj.kind}/${obj.metadata?.name as string}` };
     } catch (patchErr) {
@@ -581,7 +583,7 @@ export class KubeClient {
         undefined,
         "jagentdesk",
         true,
-        PatchStrategy.ServerSideApply,
+        this.lib().PatchStrategy.ServerSideApply,
       );
       const action = unschedulable ? "cordoned" : "uncordoned";
       return { ok: true, dryRun: false, message: `node ${name} ${action}` };
@@ -652,7 +654,7 @@ export class KubeClient {
         undefined,
         undefined,
         undefined,
-        PatchStrategy.StrategicMergePatch,
+        this.lib().PatchStrategy.StrategicMergePatch,
       );
       return { ok: true, dryRun: false, message: `Rolled back ${name} to revision ${target.rev}.` };
     } catch (err) {
@@ -668,7 +670,7 @@ export class KubeClient {
     this.ensureConnected();
     try {
       const yaml = await this.getGeneric("CronJob", namespace, name);
-      const cronJob = loadYaml<Record<string, unknown>>(yaml);
+      const cronJob = this.lib().loadYaml<Record<string, unknown>>(yaml);
       const jobTemplate = (cronJob.spec as Record<string, unknown> | undefined)?.jobTemplate as
         | Record<string, unknown>
         | undefined;
@@ -735,7 +737,7 @@ export class KubeClient {
         undefined,
         "jagentdesk",
         true,
-        PatchStrategy.ServerSideApply,
+        this.lib().PatchStrategy.ServerSideApply,
       );
       const action = suspend ? "suspended" : "resumed";
       return { ok: true, dryRun: false, message: `CronJob ${name} ${action}` };
@@ -750,7 +752,7 @@ export class KubeClient {
 
   async getNodeMetrics(): Promise<Array<{ name: string; cpuNano: number; memoryBytes: number }>> {
     this.ensureConnected();
-    const metrics = new Metrics(this.kc!);
+    const metrics = new (this.lib().Metrics)(this.kc!);
     try {
       const list = await metrics.getNodeMetrics();
       return list.items.map((item) => ({
@@ -771,7 +773,7 @@ export class KubeClient {
     namespace?: string,
   ): Promise<Array<{ name: string; namespace: string; cpuNano: number; memoryBytes: number }>> {
     this.ensureConnected();
-    const metrics = new Metrics(this.kc!);
+    const metrics = new (this.lib().Metrics)(this.kc!);
     try {
       const list = await metrics.getPodMetrics(namespace);
       return list.items.map((item) => {
@@ -798,6 +800,13 @@ export class KubeClient {
     this.kc = undefined;
     this.coreApi = undefined;
     this.appsApi = undefined;
+  }
+
+  private lib(): KubernetesClientModule {
+    if (!this.k8s) {
+      throw new Error("KubeClient not connected. Call connect() first.");
+    }
+    return this.k8s;
   }
 
   private ensureConnected(): void {

@@ -37,7 +37,7 @@ import {
   toResourceTree,
   toRevisionMetadata,
 } from "./dto.js";
-import { manifestToYaml, unifiedDiff } from "./diff.js";
+import { loadManifestToYaml, unifiedDiff } from "./diff.js";
 import { ArgoCdError, toArgoCdError } from "./errors.js";
 import { ArgoCdRegistry, newInstanceId, type StoredArgoCdInstance } from "./registry.js";
 import { ArgoCdSsoFlows, type SsoBegin } from "./sso.js";
@@ -536,6 +536,7 @@ export class ArgoCdService {
         path: appPath(ref, "/managed-resources"),
         query: appQuery(ref),
       });
+      const manifestToYaml = await loadManifestToYaml();
       return itemsOf(body).map((raw) => {
         const item = raw as Record<string, unknown>;
         const key = {
@@ -574,6 +575,7 @@ export class ArgoCdService {
     options: { resource?: ArgoCdResourceRef; revision?: string },
   ): Promise<string[]> {
     return this.call(instanceId, async (connection) => {
+      const manifestToYaml = await loadManifestToYaml();
       if (options.resource) {
         const body = (await connection.request({
           method: "GET",

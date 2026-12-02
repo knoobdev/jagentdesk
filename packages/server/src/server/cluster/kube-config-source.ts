@@ -1,13 +1,16 @@
-import { KubeConfig } from "@kubernetes/client-node";
+import type { KubeConfig } from "@kubernetes/client-node";
+import { loadKubernetesClient } from "./kube-client.js";
 import type { KubeContextInfo } from "./cluster-dto.js";
 
 export async function detectKubeContexts(): Promise<KubeContextInfo[]> {
+  const { KubeConfig } = await loadKubernetesClient();
   const kc = new KubeConfig();
   kc.loadFromDefault();
   return mapContexts(kc);
 }
 
-export function contextsFromKubeconfigString(yaml: string): KubeContextInfo[] {
+export async function contextsFromKubeconfigString(yaml: string): Promise<KubeContextInfo[]> {
+  const { KubeConfig } = await loadKubernetesClient();
   const kc = new KubeConfig();
   kc.loadFromString(yaml);
   return mapContexts(kc);

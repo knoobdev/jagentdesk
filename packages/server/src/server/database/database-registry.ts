@@ -11,13 +11,6 @@ import type {
   DbDatabaseName,
 } from "./database-dto.js";
 import type { DbClient, DbConnectionConfig } from "./db-client.js";
-import { SqliteDbClient } from "./adapters/sqlite.js";
-import { PostgresDbClient } from "./adapters/postgres.js";
-import { MysqlDbClient } from "./adapters/mysql.js";
-import { MssqlDbClient } from "./adapters/mssql.js";
-import { OracleDbClient } from "./adapters/oracle.js";
-import { MongoDbClient } from "./adapters/mongodb.js";
-import { ClickhouseDbClient } from "./adapters/clickhouse.js";
 import { FileSecretStore, MemorySecretStore, type SecretStore } from "./secret-store.js";
 
 interface StoredConnection {
@@ -173,7 +166,7 @@ export class DatabaseRegistry {
         options: parent.options,
         ...secretFields(secret, database),
       };
-      const client = createClient(parent.engine, config);
+      const client = await createClient(parent.engine, config);
       await client.connect();
       const version = await client.serverVersion().catch(() => undefined);
       this.clients.set(childId, client);
@@ -207,7 +200,7 @@ export class DatabaseRegistry {
         options: entry.options,
         ...secretFields(secret, database),
       };
-      const client = createClient(entry.engine, config);
+      const client = await createClient(entry.engine, config);
       await client.connect();
       entry.serverVersion = await client.serverVersion().catch(() => undefined);
       entry.state = "connected";
@@ -256,22 +249,25 @@ export class DatabaseRegistry {
   }
 }
 
-function createClient(engine: DatabaseEngine, config: DbConnectionConfig): DbClient {
+// Each engine's driver loads on its first connection. Loading them all at startup cost the idle
+// daemon tens of MB (mongodb's BSON allocates a 17 MB buffer at import; tedious, oracledb and
+// @azure/msal-node are large modules).
+async function createClient(engine: DatabaseEngine, config: DbConnectionConfig): Promise<DbClient> {
   switch (engine) {
     case "sqlite":
-      return new SqliteDbClient(config);
+      return new (await import("./adapters/sqlite.js")).SqliteDbClient(config);
     case "postgres":
-      return new PostgresDbClient(config);
+      return new (await import("./adapters/postgres.js")).PostgresDbClient(config);
     case "mysql":
-      return new MysqlDbClient(config);
+      return new (await import("./adapters/mysql.js")).MysqlDbClient(config);
     case "mssql":
-      return new MssqlDbClient(config);
+      return new (await import("./adapters/mssql.js")).MssqlDbClient(config);
     case "oracle":
-      return new OracleDbClient(config);
+      return new (await import("./adapters/oracle.js")).OracleDbClient(config);
     case "mongodb":
-      return new MongoDbClient(config);
+      return new (await import("./adapters/mongodb.js")).MongoDbClient(config);
     case "clickhouse":
-      return new ClickhouseDbClient(config);
+      return new (await import("./adapters/clickhouse.js")).ClickhouseDbClient(config);
     default:
       throw new Error(`database engine not yet supported: ${engine}`);
   }

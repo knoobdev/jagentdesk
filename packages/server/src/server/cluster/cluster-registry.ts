@@ -90,8 +90,8 @@ export class ClusterRegistry {
     return toClusterInfo(entry);
   }
 
-  importKubeconfigString(yaml: string, displayName?: string): ClusterInfo[] {
-    const contexts = contextsFromKubeconfigString(yaml);
+  async importKubeconfigString(yaml: string, displayName?: string): Promise<ClusterInfo[]> {
+    const contexts = await contextsFromKubeconfigString(yaml);
     return contexts.map((ctx) => this.importContext(ctx.name, displayName));
   }
 

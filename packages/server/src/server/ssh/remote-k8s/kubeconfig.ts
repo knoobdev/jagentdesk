@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
-import { KubeConfig, type Cluster, type Context, type User } from "@kubernetes/client-node";
+import type { Cluster, Context, KubeConfig, User } from "@kubernetes/client-node";
+import { loadKubernetesClient } from "../../cluster/kube-client.js";
 
 // Pure kubeconfig work for Kubernetes through an SSH server (spec 25.10): pick one context of
 // the server's kubeconfig and rewrite its API server to a local forward while TLS keeps
@@ -61,7 +62,8 @@ export function tlsServerNameFor(cluster: Cluster): string | null {
 }
 
 /** Single-context kubeconfig (JSON, valid YAML) holding `selected` with every file inlined. */
-export function singleContextKubeconfig(selected: SelectedContext): string {
+export async function singleContextKubeconfig(selected: SelectedContext): Promise<string> {
+  const { KubeConfig } = await loadKubernetesClient();
   const config = new KubeConfig();
   config.loadFromOptions({
     clusters: [selected.cluster],
@@ -76,11 +78,11 @@ export function singleContextKubeconfig(selected: SelectedContext): string {
  * What KubeClient loads: the context renamed to `remoteContextName`, its API server replaced by
  * https://127.0.0.1:<localPort>, TLS still verifying the original host name.
  */
-export function forwardedKubeconfig(input: {
+export async function forwardedKubeconfig(input: {
   selected: SelectedContext;
   serverId: string;
   localPort: number;
-}): string {
+}): Promise<string> {
   const { cluster, user, context } = input.selected;
   const name = remoteContextName(input.serverId, context.name);
   const url = new URL(cluster.server);
@@ -99,6 +101,7 @@ export function forwardedKubeconfig(input: {
     user: forwardedUser.name,
     ...(context.namespace ? { namespace: context.namespace } : {}),
   };
+  const { KubeConfig } = await loadKubernetesClient();
   const config = new KubeConfig();
   config.loadFromOptions({
     clusters: [forwardedCluster],

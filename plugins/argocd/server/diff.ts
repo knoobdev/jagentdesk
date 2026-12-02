@@ -1,5 +1,3 @@
-import { dumpYaml } from "@kubernetes/client-node";
-
 // Unified diff of a managed resource, the way Argo CD's Diff tab compares normalizedLiveState
 // (a) with predictedLiveState (b) as YAML (reference §3.4). Computed in the daemon so the app and
 // the agent see the same text.
@@ -8,9 +6,18 @@ const CONTEXT_LINES = 3;
 // The LCS table is lines(a) × lines(b); beyond this the diff is reported as too large.
 const MAX_DIFF_CELLS = 4_000_000;
 
-export function manifestToYaml(manifestJson: string | null | undefined): string {
-  if (!manifestJson || manifestJson === "null") return "";
-  return dumpYaml(JSON.parse(manifestJson));
+export type ManifestToYaml = (manifestJson: string | null | undefined) => string;
+
+/**
+ * Converter from a manifest's JSON to the YAML Argo CD shows. @kubernetes/client-node loads on
+ * first use; an idle daemon does not need its 15 MB of generated API modules.
+ */
+export async function loadManifestToYaml(): Promise<ManifestToYaml> {
+  const { dumpYaml } = await import("@kubernetes/client-node");
+  return (manifestJson) => {
+    if (!manifestJson || manifestJson === "null") return "";
+    return dumpYaml(JSON.parse(manifestJson));
+  };
 }
 
 interface Op {
