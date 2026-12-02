@@ -66,7 +66,7 @@ export const LabelShimmer = memo(function LabelShimmer({
   trailing,
 }: LabelShimmerProps) {
   const { labelSpan, secondarySpan } = measurements;
-  const moving = useIndicatorMotion();
+  const moving = useIndicatorMotion() === "moving";
   const { durationMs, steps } = getShimmerCycle(label, secondaryLabel);
   const sweep = getTextSweep({ labelSpan, secondarySpan: secondaryLabel ? secondarySpan : null });
 
