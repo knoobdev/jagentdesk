@@ -1219,7 +1219,10 @@ function getWindowIconPath(): string | null {
 }
 
 function applyAppIcon(): void {
-  if (process.platform !== "darwin") {
+  // Packaged apps keep the bundle icon (and its macOS system appearance). Setting the dock icon
+  // decodes the 1024 px PNG into ~32 MB of CoreGraphics images that the main process keeps for
+  // its lifetime (spec 47.1). Dev runs still need it: their bundle is Electron's.
+  if (app.isPackaged || process.platform !== "darwin") {
     return;
   }
 
