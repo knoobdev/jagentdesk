@@ -53,6 +53,8 @@ const { values: args } = parseArgs({
     "loop-minutes": { type: "string" },
     profile: { type: "boolean", default: false },
     probe: { type: "boolean", default: false },
+    // With --probe: keep the app running N seconds after the check (vmmap, heap snapshots).
+    hold: { type: "string" },
   },
 });
 
@@ -285,7 +287,7 @@ async function launchApp(env, logName) {
       }
     }
   };
-  return { child, exited, browser, page, startedAt, control };
+  return { child, exited, browser, page, startedAt, control, controlPort };
 }
 
 async function rendererPids(app) {
@@ -480,6 +482,12 @@ async function main() {
           1,
         ),
       );
+      if (args.hold) {
+        log(
+          `holding ${args.hold} s: main pid ${probe.child.pid}, control http://127.0.0.1:${probe.controlPort}`,
+        );
+        await delay(Number(args.hold) * 1000);
+      }
     } finally {
       await killApp(probe);
       await stopDaemon(port);

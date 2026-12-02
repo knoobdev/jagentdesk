@@ -48,7 +48,7 @@ The guard:
 - starts the app's own daemon with `<PREFIX>_NODE_ENV=development`. Packaged apps force `production` (`packages/desktop/src/daemon/node-entrypoint-launcher.ts`), and the development `mock` provider is listed only in development; nothing else reads the flag.
 - serves `/webcontents`, `/windows`, `/hide` and `/show` on a loopback port for the bench.
 
-`--probe` launches the app with the guard, prints the window state, frame rate and visibility, and quits. Use it after changing the guard.
+`--probe` launches the app with the guard, prints the window state, frame rate and visibility, and quits. Use it after changing the guard. `--probe --hold N` keeps that app running N more seconds and prints the main process pid and the guard's control URL, for `vmmap -summary <pid>` or a main-process heap snapshot (`GET /inspector`, then `profileMainProcess` in `profile.mjs`).
 
 ## Metrics
 
