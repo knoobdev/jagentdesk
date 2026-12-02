@@ -1,5 +1,5 @@
 import { AppearanceStyleBoundary } from "@/components/appearance-style-boundary";
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import { withUnistyles } from "react-native-unistyles";
 import {
@@ -14,10 +14,15 @@ import { MarkdownRendererFrame } from "./frame";
 import { WEB_RENDERERS } from "./renderers";
 import { createMarkdownStyles } from "./styles";
 import { PENDING_MARKDOWN_IMAGE } from "./source";
-import { splitStreamingMarkdown } from "./streaming";
+import {
+  createStreamingMarkdownStabilizer,
+  PENDING_MARKDOWN_LINK,
+  splitStreamingMarkdown,
+} from "./streaming";
+import { MarkdownStreamingContext } from "./streaming-context";
 import { useMarkdownSource, type MarkdownImageContext } from "./images";
 
-import { MermaidFence, MermaidStreamingContext, splitMermaidFences } from "./fence/mermaid";
+import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
 
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
 const MD4C_FLAGS = { latexMath: false, hardSoftBreaks: true, admonitions: true };
@@ -39,18 +44,32 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
 
 /** All Markdown surfaces share the same engine and source adaptation. */
 export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRendererProps) {
-  const streaming = !isWeb && !!props.streaming;
+  const nativeStreaming = !isWeb && !!props.streaming;
   // Only completed lines affect block closure. Do not run mdast on every reveal frame.
-  const completeLines = streaming ? props.text.slice(0, props.text.lastIndexOf("\n") + 1) : "";
+  const completeLines = nativeStreaming
+    ? props.text.slice(0, props.text.lastIndexOf("\n") + 1)
+    : "";
   const boundary = useMemo(
     () => splitStreamingMarkdown(completeLines, true).head.length,
     [completeLines],
   );
-  if (!streaming || boundary === 0) return <MarkdownPart {...props} />;
+  const tailStabilizerRef = useRef<ReturnType<typeof createStreamingMarkdownStabilizer> | null>(
+    null,
+  );
+  if (!nativeStreaming || boundary === 0) return <MarkdownPart {...props} />;
+  const tail = (tailStabilizerRef.current ??= createStreamingMarkdownStabilizer()).stabilize(
+    props.text.slice(boundary),
+  );
+  const hasTail = tail.trim().length > 0;
   return (
     <>
-      <MarkdownPart {...props} text={props.text.slice(0, boundary)} continues />
-      <MarkdownPart {...props} text={props.text.slice(boundary)} />
+      <MarkdownPart
+        {...props}
+        text={props.text.slice(0, boundary)}
+        streaming={false}
+        continues={hasTail}
+      />
+      {hasTail ? <MarkdownPart {...props} text={tail} streaming preStabilized /> : null}
     </>
   );
 });
@@ -62,9 +81,10 @@ const MarkdownPart = memo(function MarkdownPart({
   muted = false,
   selectable = true,
   streaming = false,
+  preStabilized = false,
   onLinkPress,
   ...imageContext
-}: MarkdownRendererProps & { continues?: boolean }) {
+}: MarkdownRendererProps & { continues?: boolean; preStabilized?: boolean }) {
   const environment = useAssistantFileLinkEnvironment();
   const actions = useAssistantFileLinkActions();
   const environmentMatchesHost =
@@ -74,14 +94,23 @@ const MarkdownPart = memo(function MarkdownPart({
     (environmentMatchesHost && environment.client?.readFile
       ? { readFile: environment.client.readFile.bind(environment.client) }
       : undefined);
-  const { markdown, imageSources, linkRecognition, linkSource } = useMarkdownSource(text, {
-    workspaceRoot: environmentMatchesHost ? environment.workspaceRoot : undefined,
-    serverId: environment.serverId,
-    ...imageContext,
-    client,
-  });
+  const stabilizerRef = useRef<ReturnType<typeof createStreamingMarkdownStabilizer> | null>(null);
+  const stabilizedText = useMemo(() => {
+    if (!streaming || preStabilized) return text;
+    return (stabilizerRef.current ??= createStreamingMarkdownStabilizer()).stabilize(text);
+  }, [streaming, preStabilized, text]);
+  const { markdown, imageSources, linkRecognition, linkSource } = useMarkdownSource(
+    stabilizedText,
+    {
+      workspaceRoot: environmentMatchesHost ? environment.workspaceRoot : undefined,
+      serverId: environment.serverId,
+      ...imageContext,
+      client,
+    },
+  );
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
   const pressLink = useStableEvent(({ url, sourceType }: LinkPressEvent) => {
+    if (streaming && url === PENDING_MARKDOWN_LINK) return;
     const source = linkSource(url, sourceType);
     if (onLinkPress && !actions.canResolveFile(source)) onLinkPress(url);
     else actions.open(source, "main");
@@ -98,7 +127,7 @@ const MarkdownPart = memo(function MarkdownPart({
   let styleMapping = compact ? compactStyle : regularStyle;
   if (muted) styleMapping = compact ? compactMutedStyle : mutedStyle;
   const content = (
-    <MermaidStreamingContext.Provider value={streaming}>
+    <MarkdownStreamingContext.Provider value={streaming}>
       {segments.map((segment) =>
         segment.kind === "mermaid" ? (
           <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
@@ -125,7 +154,7 @@ const MarkdownPart = memo(function MarkdownPart({
         ),
       )}
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
-    </MermaidStreamingContext.Provider>
+    </MarkdownStreamingContext.Provider>
   );
   return (
     <AppearanceStyleBoundary>
