@@ -228,6 +228,16 @@ Read the interface for each signature.
   blurred.
 - Expo route files stay in `packages/app/src/app` as small adapters to `BuiltinScreen`, so URLs and
   route ownership do not move. See [Expo Router](expo-router.md).
+- Register screens, left panels, settings sections, settings cards and inspector tabs through
+  `lazyBuiltin(() => import("./surfaces").then((m) => m.X))`, with `client/surfaces.ts` re-exporting
+  them. The web export then puts the feature's surfaces in one chunk that loads when one first
+  opens. Every surface of a feature imports the same `surfaces` module because Metro moves code that
+  two async chunks share into `__common.js`, which loads at startup. A module that `index.tsx`
+  imports statically stays in the startup bundle, so keep destinations, `route()` stores, host
+  mounts, composer and agent controls, timeline rows and tool cards light.
+- A host screen left for five minutes unmounts (`UnmountWhenLeft` in `route-boundary.tsx`) and
+  mounts again on focus. Keep what it must come back to (selection, last opened item) in a module
+  store, not component state.
 - A turn preparer adds message fields such as `skillIds`. Only enabled features' preparers run, so
   a disabled feature does not consume its pending state.
 - State that another feature or core drives stays in core and is exported through the host API:
