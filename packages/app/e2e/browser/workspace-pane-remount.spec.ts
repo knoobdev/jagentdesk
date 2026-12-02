@@ -3,12 +3,17 @@ import type { Locator } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
 import { createIdleAgent } from "../support/helpers/archive-tab";
 import { expectComposerVisible } from "../support/helpers/composer";
-import { clickNewTerminal, terminalSurfaceLocator } from "../support/helpers/launcher";
+import {
+  clickNewChat,
+  clickNewTerminal,
+  terminalSurfaceLocator,
+} from "../support/helpers/launcher";
 import { renameModalInput } from "../support/helpers/rename";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { clickSettingsBackToWorkspace, openCompactSettings } from "../support/helpers/settings";
-import { openSettings } from "../support/helpers/app";
+import { gotoAppShell, openSettings } from "../support/helpers/app";
+import { selectWorkspaceInSidebar } from "../support/helpers/sidebar";
 import {
   clickFirstTerminalTab,
   waitForWorkspaceTabsVisible,
@@ -34,7 +39,39 @@ async function expectSameRenderedNode(
   );
 }
 
+function isRenderedNodeConnected(node: Awaited<ReturnType<typeof captureRenderedNode>>) {
+  return node.evaluate((candidate) => candidate.isConnected);
+}
+
 test.describe("Workspace pane mounting", () => {
+  test("inactive composers expire while switching between other workspaces", async ({
+    page,
+    withWorkspace,
+  }) => {
+    const first = await withWorkspace({ prefix: "deck-expiry-first-" });
+    const second = await withWorkspace({ prefix: "deck-expiry-second-" });
+    const third = await withWorkspace({ prefix: "deck-expiry-third-" });
+    const oneMinute = 60_000;
+
+    await page.clock.install();
+    await gotoAppShell(page);
+    await selectWorkspaceInSidebar(page, first.workspaceId);
+    await clickNewChat(page);
+    const composer = await captureRenderedNode(
+      page.getByTestId("message-input-root").filter({ visible: true }),
+    );
+
+    await selectWorkspaceInSidebar(page, second.workspaceId);
+    await expect(page).toHaveURL(buildHostWorkspaceRoute(getServerId(), second.workspaceId));
+    await page.clock.fastForward(4 * oneMinute);
+    expect(await isRenderedNodeConnected(composer)).toBe(true);
+
+    await selectWorkspaceInSidebar(page, third.workspaceId);
+    await expect(page).toHaveURL(buildHostWorkspaceRoute(getServerId(), third.workspaceId));
+    await page.clock.fastForward(2 * oneMinute);
+    await expect.poll(() => isRenderedNodeConnected(composer)).toBe(false);
+  });
+
   test("opening the first split pane keeps the existing agent composer mounted", async ({
     page,
   }) => {
