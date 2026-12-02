@@ -2,6 +2,16 @@ import { describe, expect, it } from "vitest";
 import { highlightToKeyedLines, MAX_HIGHLIGHT_CHARS, tokenizeToLines } from "./highlight-cache";
 
 describe("tokenizeToLines", () => {
+  it("evicts the oldest blocks once the cached source passes its size budget", () => {
+    const first = tokenizeToLines("first block", "unknownext");
+    expect(tokenizeToLines("first block", "unknownext")).toBe(first);
+    const large = "x".repeat(MAX_HIGHLIGHT_CHARS - 100);
+    for (let index = 0; index < 25; index += 1) {
+      tokenizeToLines(`${index}${large}`, "unknownext");
+    }
+    expect(tokenizeToLines("first block", "unknownext")).not.toBe(first);
+  });
+
   it("returns one token array per line for a supported language", () => {
     const lines = tokenizeToLines("const a = 1;\nconst b = 2;", "ts");
     expect(lines).not.toBeNull();
