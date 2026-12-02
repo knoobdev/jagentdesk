@@ -21,6 +21,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const COMMAND_TIMEOUT_MS = 1500;
+export const MEMORY_REFRESH_MS = 10_000;
 
 export interface VolumeUsage extends DiskUsage {
   volume: string;
@@ -45,12 +46,14 @@ async function run(command: string, args: string[]): Promise<string> {
 
 /**
  * The OS sources per ADR-0066. Linux reads `/proc` only. macOS has no `/proc`, so it runs
- * `vm_stat` and `netstat -ibn` once per reading; Windows runs `netstat -e`. The disk is the volume
+ * `netstat -ibn` once per reading and `vm_stat` at most every `MEMORY_REFRESH_MS`; Windows runs
+ * `netstat -e`. The disk is the volume
  * holding `diskPath` (the daemon's home); its mount point is looked up once.
  */
 export function createPlatformHostStatsSource(input: {
   diskPath: string;
   platform?: NodeJS.Platform;
+  now?: () => number;
 }): HostStatsSource {
   const platform = input.platform ?? process.platform;
   let volume: Promise<string> | null = null;
@@ -58,9 +61,12 @@ export function createPlatformHostStatsSource(input: {
     volume ??= findVolume(input.diskPath, platform);
     return volume;
   };
+  // Spec 47.1: memory moves slowly and on macOS each reading spawns `vm_stat`, so it is read at
+  // most every MEMORY_REFRESH_MS; CPU (no spawn) and network (a rate) are read every interval.
+  const memory = reuseFor(MEMORY_REFRESH_MS, () => readMemory(platform), input.now ?? Date.now);
   return {
     cpuTimes: () => sumCpuTimes(os.cpus()),
-    memory: () => readMemory(platform),
+    memory: platform === "linux" ? () => readMemory(platform) : memory,
     network: () => readNetwork(platform),
     disk: async () => {
       const usage = diskFromStatfs(await statfs(input.diskPath));
@@ -89,4 +95,29 @@ async function findVolume(diskPath: string, platform: NodeJS.Platform): Promise<
   } catch {
     return diskPath;
   }
+}
+
+/**
+ * `read`, answered from its last successful result until that is `maxAgeMs` old. Concurrent
+ * calls share one read; a failed read is not kept.
+ */
+export function reuseFor<T>(
+  maxAgeMs: number,
+  read: () => Promise<T>,
+  now: () => number = Date.now,
+): () => Promise<T> {
+  let last: { atMs: number; value: T } | null = null;
+  let pending: Promise<T> | null = null;
+  return () => {
+    if (last && now() - last.atMs < maxAgeMs) return Promise.resolve(last.value);
+    pending ??= read()
+      .then((value) => {
+        last = { atMs: now(), value };
+        return value;
+      })
+      .finally(() => {
+        pending = null;
+      });
+    return pending;
+  };
 }
