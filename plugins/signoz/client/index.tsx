@@ -1,8 +1,16 @@
 import { Activity } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { SignozCockpitPanel } from "./cockpit/panel";
-import { SignozScreen } from "./cockpit/screen";
-import { SignozSettingsSection } from "./settings-section";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+
+const SignozCockpitPanel = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.SignozCockpitPanel),
+);
+const SignozScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.SignozScreen));
+const SignozSettingsSection = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.SignozSettingsSection),
+);
 
 // SigNoz built-in client (spec 43). This package owns the connection settings and the cockpit
 // (spec 43.3) on top of the `signoz.*` RPCs documented in docs/signoz.md.

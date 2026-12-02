@@ -1,6 +1,10 @@
 import { Radar } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { ProxyScreen } from "./proxy-screen";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+
+const ProxyScreen = lazyBuiltin(() => import("./proxy-screen").then((m) => m.ProxyScreen));
 
 export function register(app: BuiltinClientHost) {
   const destination = {

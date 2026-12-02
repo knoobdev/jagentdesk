@@ -4,15 +4,19 @@ import {
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { Boxes } from "lucide-react-native";
 import {
+  lazyBuiltin,
   buildClusterWorkloadsRoute,
   buildClustersRoute,
   useClusterNavStore,
   type BuiltinClientHost,
   type BuiltinClientProps,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import { ClustersScreen } from "./clusters-screen";
-import { ClusterWorkloadsScreen } from "./cluster-workloads-screen";
-import { SidebarClusterNav } from "./sidebar-cluster-nav";
+
+const ClustersScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.ClustersScreen));
+const ClusterWorkloadsScreen = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.ClusterWorkloadsScreen),
+);
+const SidebarClusterNav = lazyBuiltin(() => import("./surfaces").then((m) => m.SidebarClusterNav));
 
 // The entry jumps straight back to the cluster the user last had open on that host.
 function clustersRoute(serverId: string): string {

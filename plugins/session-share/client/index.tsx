@@ -1,5 +1,6 @@
 import { Share2 } from "lucide-react-native";
 import {
+  lazyBuiltin,
   useGumloopDesktopShell,
   useHostFeature,
   useSessionStore,
@@ -7,9 +8,14 @@ import {
   type BuiltinClientHost,
   type BuiltinClientProps,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import { SharedSessionsScreen } from "./screen";
-import { SessionShareOptInCard } from "./settings-card";
 import { SessionShareControl } from "./share-control";
+
+const SharedSessionsScreen = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.SharedSessionsScreen),
+);
+const SessionShareOptInCard = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.SessionShareOptInCard),
+);
 
 // The agent chat header carries the share control except in the Gumloop desktop shell, where the
 // workspace header shows it for the focused agent.

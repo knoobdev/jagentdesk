@@ -29,7 +29,7 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 import { usePublishPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
 import { FileEditorModel, getFileConflictCallout, type FileConflictCallout } from "./editor/model";
 import { createFileObservationSource } from "./editor/observation-source";
-import { FileEditorView } from "./editor/view";
+import { FileEditorView } from "./editor/lazy-view";
 import { FileConflictAlert, type FileConflictAlertState } from "./conflict-alert";
 import type { LiveFileModel } from "./live-file/model";
 import type { AttachmentMetadata } from "@/attachments/types";

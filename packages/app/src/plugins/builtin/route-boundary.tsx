@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useHostRouteServerId } from "@/navigation/host-route-context";
 import { useIsFocused } from "expo-router/react-navigation";
 import { RetainedPanelActivity } from "@/components/retained-panel";
@@ -103,16 +103,71 @@ function BuiltinPluginScreenActivity({ children }: { children: ReactNode }) {
   return <RetainedPanelActivity active={focused}>{children}</RetainedPanelActivity>;
 }
 
+// Spec 47.1: a screen the user left more than five minutes ago gives its tree back. Module stores
+// keep what the screen needs to come back (selection, last opened item); only component state and
+// the subscriptions its components hold are dropped. Workspace and agent screens keep their tree:
+// they hold chats and terminals whose own residency rules apply.
+export const LEFT_SCREEN_UNMOUNT_MS = 5 * 60_000;
+const RETAINED_HOST_ROUTES = new Set(["index", "workspace/[workspaceId]/index", "agent/[agentId]"]);
+
+interface ScreenFocusEvents {
+  isFocused(): boolean;
+  addListener(type: "focus" | "blur", callback: () => void): () => void;
+}
+
+export function UnmountWhenLeft({
+  navigation,
+  children,
+}: {
+  navigation: ScreenFocusEvents;
+  children: ReactNode;
+}) {
+  const [left, setLeft] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cancel = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
+    const arm = () => {
+      cancel();
+      timer = setTimeout(() => setLeft(true), LEFT_SCREEN_UNMOUNT_MS);
+    };
+    const show = () => {
+      cancel();
+      setLeft(false);
+    };
+    if (!navigation.isFocused()) arm();
+    const offFocus = navigation.addListener("focus", show);
+    const offBlur = navigation.addListener("blur", arm);
+    return () => {
+      cancel();
+      offFocus();
+      offBlur();
+    };
+  }, [navigation]);
+  return left ? null : children;
+}
+
 // Keep the host navigator mounted: removing it drops its local serverId params on native/web.
 // Gate each screen's content so hidden workspace screens retain their own route and state.
 export function builtinPluginScreenLayout({
   children,
   route,
+  navigation,
 }: {
   children: ReactNode;
   route: { name: string };
+  navigation: ScreenFocusEvents;
 }) {
-  return <BuiltinHostScreenLayout routeName={route.name}>{children}</BuiltinHostScreenLayout>;
+  const screen = (
+    <BuiltinHostScreenLayout routeName={route.name}>{children}</BuiltinHostScreenLayout>
+  );
+  return RETAINED_HOST_ROUTES.has(route.name) ? (
+    screen
+  ) : (
+    <UnmountWhenLeft navigation={navigation}>{screen}</UnmountWhenLeft>
+  );
 }
 const styles = StyleSheet.create((theme) => ({
   container: {

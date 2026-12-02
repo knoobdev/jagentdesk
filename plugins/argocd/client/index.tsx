@@ -4,15 +4,21 @@ import {
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { Ship } from "lucide-react-native";
 import {
+  lazyBuiltin,
   buildArgoCdRoute,
   type BuiltinClientHost,
   type BuiltinClientProps,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import { ArgoCdInstancesScreen } from "./instances-screen";
-import { ArgoCdAppsScreen } from "./apps-screen";
-import { ArgoCdAppDetailScreen } from "./app-detail-screen";
-import { SidebarArgoCdNav } from "./sidebar-argocd-nav";
 import { ArgoCdSsoDelegatePrompt } from "./sso-delegate-prompt";
+
+const ArgoCdInstancesScreen = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.ArgoCdInstancesScreen),
+);
+const ArgoCdAppsScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.ArgoCdAppsScreen));
+const ArgoCdAppDetailScreen = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.ArgoCdAppDetailScreen),
+);
+const SidebarArgoCdNav = lazyBuiltin(() => import("./surfaces").then((m) => m.SidebarArgoCdNav));
 
 function InstanceRouteScreen({ serverId }: BuiltinClientProps) {
   const params = useLocalSearchParams<{ instanceId?: string }>();

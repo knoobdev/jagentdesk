@@ -4,15 +4,21 @@ import {
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { Database } from "lucide-react-native";
 import {
+  lazyBuiltin,
   buildDatabaseBrowseRoute,
   buildDatabasesRoute,
   type BuiltinClientHost,
   type BuiltinClientProps,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import { DatabasesScreen } from "./databases-screen";
-import { DatabaseBrowseScreen } from "./database-browse-screen";
-import { SidebarDatabaseNav } from "./sidebar-database-nav";
 import { useDatabaseNavStore } from "./database-nav-store";
+
+const DatabasesScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.DatabasesScreen));
+const DatabaseBrowseScreen = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.DatabaseBrowseScreen),
+);
+const SidebarDatabaseNav = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.SidebarDatabaseNav),
+);
 
 // The entry jumps straight back to the database the user last had open on that host.
 function databasesRoute(serverId: string): string {

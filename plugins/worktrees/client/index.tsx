@@ -1,8 +1,16 @@
 import { GitFork } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { WorktreesInspectorTab } from "./inspector-tab";
-import { WorktreesProjectPanel } from "./project-panel";
-import { WorktreesScreen } from "./screen";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+
+const WorktreesInspectorTab = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.WorktreesInspectorTab),
+);
+const WorktreesProjectPanel = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.WorktreesProjectPanel),
+);
+const WorktreesScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.WorktreesScreen));
 
 export function register(app: BuiltinClientHost) {
   const destination = {

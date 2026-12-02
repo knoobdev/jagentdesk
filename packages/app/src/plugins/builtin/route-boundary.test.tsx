@@ -2,10 +2,14 @@
 import React from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/data/query-client";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
-import { BuiltinPluginScreenBoundary, builtinPluginScreenLayout } from "./route-boundary";
+import {
+  BuiltinPluginScreenBoundary,
+  builtinPluginScreenLayout,
+  LEFT_SCREEN_UNMOUNT_MS,
+} from "./route-boundary";
 import { HostRouteProvider } from "@/navigation/host-route-context";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 
@@ -32,7 +36,27 @@ beforeEach(() => {
   state.data.canManage = true;
   state.set.mockReset().mockResolvedValue(undefined);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+function fakeNavigation(focused: boolean) {
+  const listeners = { focus: new Set<() => void>(), blur: new Set<() => void>() };
+  const navigation = {
+    focused,
+    isFocused: () => navigation.focused,
+    addListener(type: "focus" | "blur", callback: () => void) {
+      listeners[type].add(callback);
+      return () => listeners[type].delete(callback);
+    },
+    emit(type: "focus" | "blur") {
+      navigation.focused = type === "focus";
+      for (const callback of listeners[type]) callback();
+    },
+  };
+  return navigation;
+}
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 );
@@ -74,6 +98,7 @@ it("gates a feature leaf without replacing the host navigator or core screen con
     <HostRouteProvider serverId="host">
       {builtinPluginScreenLayout({
         route: { name: "docker" },
+        navigation: fakeNavigation(true),
         children: <span>Docker screen</span>,
       })}
     </HostRouteProvider>,
@@ -84,6 +109,7 @@ it("gates a feature leaf without replacing the host navigator or core screen con
     <HostRouteProvider serverId="host">
       {builtinPluginScreenLayout({
         route: { name: "workspace/[workspaceId]/index" },
+        navigation: fakeNavigation(true),
         children: <span>Workspace screen</span>,
       })}
     </HostRouteProvider>,
@@ -98,7 +124,11 @@ it("marks a plugin screen under another route inactive, so its polls stop (spec 
   }
   const layout = () => (
     <HostRouteProvider serverId="host">
-      {builtinPluginScreenLayout({ route: { name: "docker" }, children: <ActiveProbe /> })}
+      {builtinPluginScreenLayout({
+        route: { name: "docker" },
+        navigation: fakeNavigation(true),
+        children: <ActiveProbe />,
+      })}
     </HostRouteProvider>
   );
   const { rerender } = render(layout(), { wrapper });
@@ -106,4 +136,48 @@ it("marks a plugin screen under another route inactive, so its polls stop (spec 
   state.focused = false;
   rerender(layout());
   expect(screen.getByText("inactive").textContent).toBe("inactive");
+});
+it("unmounts a screen left for five minutes and brings it back on focus", () => {
+  vi.useFakeTimers();
+  state.enabled = true;
+  const navigation = fakeNavigation(true);
+  render(
+    <HostRouteProvider serverId="host">
+      {builtinPluginScreenLayout({
+        route: { name: "docker" },
+        navigation,
+        children: <span>Docker screen</span>,
+      })}
+    </HostRouteProvider>,
+    { wrapper },
+  );
+  expect(screen.queryByText("Docker screen")).not.toBe(null);
+  act(() => navigation.emit("blur"));
+  act(() => vi.advanceTimersByTime(LEFT_SCREEN_UNMOUNT_MS - 1));
+  expect(screen.queryByText("Docker screen")).not.toBe(null);
+  // Coming back before the deadline restarts it.
+  act(() => navigation.emit("focus"));
+  act(() => navigation.emit("blur"));
+  act(() => vi.advanceTimersByTime(LEFT_SCREEN_UNMOUNT_MS - 1));
+  expect(screen.queryByText("Docker screen")).not.toBe(null);
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByText("Docker screen")).toBe(null);
+  act(() => navigation.emit("focus"));
+  expect(screen.queryByText("Docker screen")).not.toBe(null);
+});
+it("keeps workspace screens mounted while they are left", () => {
+  vi.useFakeTimers();
+  const navigation = fakeNavigation(false);
+  render(
+    <HostRouteProvider serverId="host">
+      {builtinPluginScreenLayout({
+        route: { name: "workspace/[workspaceId]/index" },
+        navigation,
+        children: <span>Workspace screen</span>,
+      })}
+    </HostRouteProvider>,
+    { wrapper },
+  );
+  act(() => vi.advanceTimersByTime(LEFT_SCREEN_UNMOUNT_MS * 2));
+  expect(screen.queryByText("Workspace screen")).not.toBe(null);
 });

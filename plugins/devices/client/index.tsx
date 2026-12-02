@@ -1,6 +1,12 @@
 import { Smartphone } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
-import { SimFleetScreen } from "./sim-fleet-screen";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
+
+const SimFleetScreen = lazyBuiltin(() =>
+  import("./sim-fleet-screen").then((m) => m.SimFleetScreen),
+);
 
 export function register(app: BuiltinClientHost) {
   // Simulators, physical phones (spec 27.2) and Sideload (26.9) share one fleet screen; it

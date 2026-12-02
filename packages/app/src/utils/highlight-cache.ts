@@ -20,29 +20,50 @@ export interface KeyedLine {
 // monospace text. Generous enough to cover the vast majority of real blocks.
 export const MAX_HIGHLIGHT_CHARS = 100_000;
 
+// Bounded by entry count and by the total source length held (spec 47.1 "bounded data"): token
+// arrays cost several times their source, so 200 blocks near MAX_HIGHLIGHT_CHARS would otherwise
+// keep hundreds of megabytes alive.
+const TOKENIZATION_CACHE_ENTRIES = 200;
+const TOKENIZATION_CACHE_CHARS = 2_000_000;
+
 class LRUCache<K, V> {
-  private readonly map = new Map<K, V>();
-  constructor(private readonly max: number) {}
+  private readonly map = new Map<K, { value: V; weight: number }>();
+  private weight = 0;
+  constructor(
+    private readonly maxEntries: number,
+    private readonly maxWeight: number,
+  ) {}
 
   get(key: K): V | undefined {
-    const value = this.map.get(key);
-    if (value === undefined) return undefined;
+    const entry = this.map.get(key);
+    if (entry === undefined) return undefined;
     this.map.delete(key);
-    this.map.set(key, value);
-    return value;
+    this.map.set(key, entry);
+    return entry.value;
   }
 
-  set(key: K, value: V): void {
-    if (this.map.has(key)) this.map.delete(key);
-    else if (this.map.size >= this.max) {
-      const oldest = this.map.keys().next().value;
-      if (oldest !== undefined) this.map.delete(oldest);
+  set(key: K, value: V, weight: number): void {
+    const existing = this.map.get(key);
+    if (existing) {
+      this.map.delete(key);
+      this.weight -= existing.weight;
     }
-    this.map.set(key, value);
+    this.map.set(key, { value, weight });
+    this.weight += weight;
+    while (this.map.size > this.maxEntries || (this.weight > this.maxWeight && this.map.size > 1)) {
+      const oldest = this.map.keys().next();
+      if (oldest.done) break;
+      const evicted = this.map.get(oldest.value);
+      this.map.delete(oldest.value);
+      this.weight -= evicted?.weight ?? 0;
+    }
   }
 }
 
-const tokenizationCache = new LRUCache<string, HighlightToken[][]>(200);
+const tokenizationCache = new LRUCache<string, HighlightToken[][]>(
+  TOKENIZATION_CACHE_ENTRIES,
+  TOKENIZATION_CACHE_CHARS,
+);
 
 // Tokenize `code` to per-line tokens, cached. Returns null when the filename is absent,
 // the input exceeds the size cap, or parsing throws.
@@ -58,7 +79,7 @@ export function tokenizeToLines(code: string, filename: string | null): Highligh
   } catch {
     return null;
   }
-  tokenizationCache.set(cacheKey, lines);
+  tokenizationCache.set(cacheKey, lines, cacheKey.length);
   return lines;
 }
 

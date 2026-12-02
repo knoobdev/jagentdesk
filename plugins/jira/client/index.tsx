@@ -1,14 +1,20 @@
 import { KanbanSquare } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import {
   JiraIssueAutoAttach,
   JiraIssuePill,
   type JiraComposerAttachment,
 } from "./composer/jira-issue-attachment";
 import { JiraOAuthDelegationBinder } from "./connections/oauth-delegation-binder";
-import { JiraProviderConnectorsCard } from "./connections/provider-connectors-card";
-import { JiraScreen } from "./jira-screen";
-import { SidebarJiraNav } from "./sidebar-jira-nav";
+
+const JiraProviderConnectorsCard = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.JiraProviderConnectorsCard),
+);
+const JiraScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.JiraScreen));
+const SidebarJiraNav = lazyBuiltin(() => import("./surfaces").then((m) => m.SidebarJiraNav));
 
 export function register(app: BuiltinClientHost) {
   const destination = {

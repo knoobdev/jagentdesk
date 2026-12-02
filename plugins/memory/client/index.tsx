@@ -1,12 +1,20 @@
 import { Brain } from "lucide-react-native";
-import type { BuiltinClientHost } from "../../../packages/app/src/plugins/builtin/host-api";
+import {
+  lazyBuiltin,
+  type BuiltinClientHost,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { MEMORY_REMEMBERED_ITEM_KIND, MEMORY_USED_ITEM_KIND } from "../shared/types";
-import { MemoryInspectorTab } from "./inspector-tab";
 import { RememberThisAction } from "./remember-action";
 import { RememberedRow } from "./remembered-card";
-import { MemoryScreen } from "./screen";
-import { MemorySettingsSection } from "./settings-section";
 import { MemoryUsedChip } from "./used-chip";
+
+const MemoryInspectorTab = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.MemoryInspectorTab),
+);
+const MemoryScreen = lazyBuiltin(() => import("./surfaces").then((m) => m.MemoryScreen));
+const MemorySettingsSection = lazyBuiltin(() =>
+  import("./surfaces").then((m) => m.MemorySettingsSection),
+);
 
 export function register(app: BuiltinClientHost) {
   const destination = {

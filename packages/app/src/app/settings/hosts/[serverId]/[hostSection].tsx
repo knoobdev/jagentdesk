@@ -1,7 +1,7 @@
 import { Redirect, useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
-import SettingsScreen from "@/screens/settings-screen";
+import SettingsScreen from "@/screens/settings-screen-lazy";
 import {
   buildClientHostSettingsRoute,
   buildSettingsHostSectionRoute,

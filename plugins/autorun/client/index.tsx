@@ -1,10 +1,14 @@
 import {
+  lazyBuiltin,
   useHostFeature,
   type BuiltinClientHost,
   type BuiltinClientProps,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { AutonomousControl } from "./autonomous-control";
-import { AutorunOptInCard } from "./settings-card";
+
+const AutorunOptInCard = lazyBuiltin(() =>
+  import("./settings-card").then((m) => m.AutorunOptInCard),
+);
 
 // The opt-in card serves daemons older than built-in plugin state; newer hosts turn the
 // feature on in Settings → Plugins.
