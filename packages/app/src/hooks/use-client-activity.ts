@@ -7,7 +7,6 @@ import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 import {
   type ClientActivityTracker,
   createClientActivityTracker,
-  DESKTOP_IDLE_POLL_INTERVAL_MS,
   HEARTBEAT_INTERVAL_MS,
 } from "./client-activity-tracker";
 import { subscribeNativeUserActivity } from "./native-user-activity";
@@ -101,27 +100,6 @@ export function useClientActivity({
     };
   }, [tracker]);
 
-  // Track OS-wide activity in Electron so backgrounded desktop windows still report presence.
-  useEffect(() => {
-    if (!getIsElectron()) return;
-
-    let disposed = false;
-    const pollSystemIdleTime = async () => {
-      const systemIdleMs = await readDesktopSystemIdleTimeMs(invokeDesktopCommand);
-      if (disposed) return;
-      tracker.notifySystemIdleMs(systemIdleMs);
-    };
-
-    const interval = setInterval(() => {
-      void pollSystemIdleTime();
-    }, DESKTOP_IDLE_POLL_INTERVAL_MS);
-
-    return () => {
-      disposed = true;
-      clearInterval(interval);
-    };
-  }, [tracker]);
-
   // Send heartbeat on focused agent change.
   useEffect(() => {
     tracker.setFocusedAgentId(focusedAgentId);
@@ -136,10 +114,27 @@ export function useClientActivity({
   useEffect(() => {
     let intervalId: ReturnType<typeof setInterval> | null = null;
 
+    let disposed = false;
+    // Electron: a backgrounded desktop window still reports presence from OS-wide activity. The
+    // system idle time only feeds the heartbeat, so read it right before each periodic heartbeat
+    // instead of polling it on its own timer (spec 47.1: no idle IPC every few seconds).
+    const periodicHeartbeat = () => {
+      if (!getIsElectron()) {
+        tracker.sendHeartbeat();
+        return;
+      }
+      void readDesktopSystemIdleTimeMs(invokeDesktopCommand).then((systemIdleMs) => {
+        if (disposed) return;
+        tracker.notifySystemIdleMs(systemIdleMs);
+        tracker.sendHeartbeat();
+        return;
+      });
+    };
+
     const start = () => {
       if (intervalId) clearInterval(intervalId);
       tracker.sendHeartbeat();
-      intervalId = setInterval(() => tracker.sendHeartbeat(), HEARTBEAT_INTERVAL_MS);
+      intervalId = setInterval(periodicHeartbeat, HEARTBEAT_INTERVAL_MS);
     };
 
     const stop = () => {
@@ -158,6 +153,7 @@ export function useClientActivity({
     });
 
     return () => {
+      disposed = true;
       unsubscribe();
       stop();
     };

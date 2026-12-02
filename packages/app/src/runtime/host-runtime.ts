@@ -71,6 +71,7 @@ import { resolveAppVersion } from "@/utils/app-version";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@jagentdesk/protocol/connection-offer";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { isWeb, isNative } from "@/constants/platform";
+import { getIsAppVisible } from "@/utils/app-visibility";
 import { connectToDaemon } from "@/utils/test-daemon-connection";
 import { getOrCreateClientId } from "@/utils/client-id";
 import {
@@ -907,6 +908,10 @@ export class HostRuntimeController {
     }
     if (options?.autoProbe !== false) {
       this.probeIntervalHandle = setInterval(() => {
+        // Spec 47.1: a hidden window does not sample the routes of a host that is online; a host
+        // that is not online keeps reconnecting. Showing the window runs a cycle right away
+        // (TailscaleHealthMonitor's AppState listener).
+        if (this.snapshot.connectionStatus === "online" && !getIsAppVisible()) return;
         void this.runProbeCycleNow();
       }, PROBE_TICK_MS);
     }

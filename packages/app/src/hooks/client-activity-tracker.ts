@@ -1,6 +1,5 @@
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 export const ACTIVITY_HEARTBEAT_THROTTLE_MS = 5_000;
-export const DESKTOP_IDLE_POLL_INTERVAL_MS = 5_000;
 
 export interface HeartbeatPayload {
   deviceType: "web" | "mobile";
