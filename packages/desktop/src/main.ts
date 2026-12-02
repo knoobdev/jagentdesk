@@ -134,8 +134,8 @@ import { autoUpdateInstalledSkills } from "./integrations/skills/index.js";
 import {
   isBrowserScreencastRunning,
   registerBrowserAutomationIpc,
-} from "./features/browser-automation/ipc.js";
-import { applyIpGeo, IpGeoResolver, type IpGeo } from "./features/browser-geo/index.js";
+} from "./features/browser-automation/lazy-ipc.js";
+import type { IpGeo, IpGeoResolver } from "./features/browser-geo/index.js";
 import {
   answerDialog,
   getPendingDialog,
@@ -799,14 +799,22 @@ ipcMain.handle("jagentdesk:browser:open-devtools", (event, browserId: unknown) =
 });
 
 const IP_GEO_WAIT_MS = 4_000;
-let ipGeoResolver: IpGeoResolver | null = null;
+// The geo database reader and the timezone table load with the first profile that is located
+// from its exit IP, not at launch (spec 47.1).
+let ipGeo: Promise<{
+  resolver: IpGeoResolver;
+  applyIpGeo: typeof import("./features/browser-geo/index.js").applyIpGeo;
+}> | null = null;
 
-function getIpGeoResolver(): IpGeoResolver {
-  ipGeoResolver ??= new IpGeoResolver({
-    dataDir: path.join(app.getPath("userData"), "geoip"),
-    download: (url, init) => net.fetch(url, init),
-  });
-  return ipGeoResolver;
+function loadIpGeo() {
+  ipGeo ??= import("./features/browser-geo/index.js").then(({ IpGeoResolver, applyIpGeo }) => ({
+    resolver: new IpGeoResolver({
+      dataDir: path.join(app.getPath("userData"), "geoip"),
+      download: (url, init) => net.fetch(url, init),
+    }),
+    applyIpGeo,
+  }));
+  return ipGeo;
 }
 
 /**
@@ -819,7 +827,8 @@ async function locateProfile(
   profile: BrowserFingerprintProfile,
 ): Promise<BrowserFingerprintProfile> {
   if (profile.geoFromIp === false) return profile;
-  const lookup = getIpGeoResolver().resolve((url, init) => browserSession.fetch(url, init));
+  const { resolver, applyIpGeo } = await loadIpGeo();
+  const lookup = resolver.resolve((url, init) => browserSession.fetch(url, init));
   const geo = await Promise.race([
     lookup,
     new Promise<undefined>((resolve) => setTimeout(resolve, IP_GEO_WAIT_MS)),
@@ -839,6 +848,7 @@ async function applyLateIpGeo(
   late: IpGeo | null,
 ): Promise<void> {
   if (!late || getActiveFingerprintProfile()?.id !== profile.id) return;
+  const { applyIpGeo } = await loadIpGeo();
   setActiveFingerprintProfile(applyIpGeo(profile, late));
   for (const agenticSession of listAgenticBrowserSessions()) {
     applySessionIdentity(agenticSession);

@@ -1,5 +1,5 @@
 import type { Rectangle } from "electron";
-import { ipcMain, nativeImage } from "electron";
+import { nativeImage } from "electron";
 import { BrowserAutomationExecuteRequestSchema } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
 import type { BrowserAutomationConsoleLogEntry } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
 import type { TabContents, BrowserRegistry, TabImage } from "./service.js";
@@ -37,10 +37,6 @@ const MAX_CONSOLE_MESSAGES_PER_TAB = 200;
 const consoleMessagesByContentsId = new Map<number, BrowserAutomationConsoleLogEntry[]>();
 const cdpQueuesByContentsId = new Map<number, CdpSessionQueue>();
 const observedContentsIds = new Set<number>();
-
-interface IpcHandlerRegistry {
-  handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
-}
 
 interface SnapshotHostWebContents {
   readonly id: number;
@@ -340,63 +336,60 @@ function createRegistry(hostContents: FocusGuardHostWebContents): BrowserRegistr
   };
 }
 
-export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistry }): void {
-  const ipc = options?.ipc ?? ipcMain;
-
-  ipc.handle(
-    "jagentdesk:browser:execute-automation-command",
-    async (event, rawRequest: unknown) => {
-      const hostContents = (event as { sender?: FocusGuardHostWebContents }).sender;
-      const hostWebContentsId = hostContents?.id;
-      if (!hostContents || typeof hostWebContentsId !== "number") {
-        return {
-          requestId: readRequestId(rawRequest),
-          ok: false as const,
-          error: {
-            code: "browser_unsupported" as const,
-            message: "Browser automation requires a host window.",
-          },
-        };
-      }
-      const registry = createRegistry(hostContents);
-      const parsed = BrowserAutomationExecuteRequestSchema.safeParse(rawRequest);
-      if (!parsed.success) {
-        return {
-          requestId: readRequestId(rawRequest),
-          ok: false as const,
-          error: {
-            code: "browser_unsupported" as const,
-            message: `Invalid automation request: ${parsed.error.message}`,
-            retryable: false,
-          },
-        };
-      }
-      const command = parsed.data.command;
-      if (command.command === "view_screencast") {
-        try {
-          return await runViewScreencast({
-            requestId: parsed.data.requestId,
-            browserId: command.args.browserId,
-            action: command.args.action,
-            hostContents: hostContents as FocusGuardHostWebContents & ScreencastWindow,
-          });
-        } catch (error) {
-          return {
-            requestId: parsed.data.requestId,
-            ok: false as const,
-            error: {
-              code: "browser_unknown_error" as const,
-              message: error instanceof Error ? error.message : String(error),
-              retryable: false,
-            },
-          };
-        }
-      }
-      return executeAutomationCommand(parsed.data, registry, {
-        snapshotEngine: hostSnapshotEngines.get(hostContents),
+/**
+ * The `jagentdesk:browser:execute-automation-command` handler. Main registers it through
+ * `lazy-ipc.ts`, which loads this module on the first command (spec 47.1).
+ */
+export async function handleBrowserAutomationCommand(event: unknown, rawRequest: unknown) {
+  const hostContents = (event as { sender?: FocusGuardHostWebContents }).sender;
+  const hostWebContentsId = hostContents?.id;
+  if (!hostContents || typeof hostWebContentsId !== "number") {
+    return {
+      requestId: readRequestId(rawRequest),
+      ok: false as const,
+      error: {
+        code: "browser_unsupported" as const,
+        message: "Browser automation requires a host window.",
+      },
+    };
+  }
+  const registry = createRegistry(hostContents);
+  const parsed = BrowserAutomationExecuteRequestSchema.safeParse(rawRequest);
+  if (!parsed.success) {
+    return {
+      requestId: readRequestId(rawRequest),
+      ok: false as const,
+      error: {
+        code: "browser_unsupported" as const,
+        message: `Invalid automation request: ${parsed.error.message}`,
+        retryable: false,
+      },
+    };
+  }
+  const command = parsed.data.command;
+  if (command.command === "view_screencast") {
+    try {
+      return await runViewScreencast({
+        requestId: parsed.data.requestId,
+        browserId: command.args.browserId,
+        action: command.args.action,
+        hostContents: hostContents as FocusGuardHostWebContents & ScreencastWindow,
       });
-    },
-  );
+    } catch (error) {
+      return {
+        requestId: parsed.data.requestId,
+        ok: false as const,
+        error: {
+          code: "browser_unknown_error" as const,
+          message: error instanceof Error ? error.message : String(error),
+          retryable: false,
+        },
+      };
+    }
+  }
+  return executeAutomationCommand(parsed.data, registry, {
+    snapshotEngine: hostSnapshotEngines.get(hostContents),
+  });
 }
 
 function readRequestId(rawRequest: unknown): string {

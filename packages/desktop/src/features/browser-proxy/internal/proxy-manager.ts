@@ -9,11 +9,7 @@ import {
   writeSocks5Reply,
 } from "./socks5.js";
 import { TunnelMuxClient } from "./tunnel-mux.js";
-import {
-  openTunnelWireConnection,
-  type BrowserProxyTarget,
-  type TunnelWireConnection,
-} from "./tunnel-transport.js";
+import type { BrowserProxyTarget, TunnelWireConnection } from "./tunnel-transport.js";
 import {
   connectThroughUpstream,
   UpstreamConnectError,
@@ -151,7 +147,12 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
   const connectUpstream = deps.connectUpstream ?? connectThroughUpstream;
   const openTunnelWire =
     deps.openTunnelWire ??
-    ((input) => openTunnelWireConnection({ target: input.target, ticket: input.ticket }));
+    // Loaded on the first tunnel: the transport pulls the wire schemas, relay E2EE and `ws` into
+    // the main process, which most sessions never need (spec 47.1).
+    (async (input) => {
+      const { openTunnelWireConnection } = await import("./tunnel-transport.js");
+      return await openTunnelWireConnection({ target: input.target, ticket: input.ticket });
+    });
 
   const entriesByServerId = new Map<string, HostProxyEntry>();
   const allowedPartitions = new Set<string>();

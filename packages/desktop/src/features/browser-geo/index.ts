@@ -56,9 +56,12 @@ export function applyIpGeo(
   return { ...profile, timezone: geo.timezone, locale, languages, acceptLanguage };
 }
 
+/**
+ * The database is ~130 MB once unzipped. It is read for a lookup and let go afterwards: an
+ * exit IP changes only with the profile or its proxy, and the answers stay cached by IP, so
+ * holding the reader would keep 130 MB in the main process for nothing (spec 47.1).
+ */
 export class IpGeoResolver {
-  private reader: Reader<CityResponse> | null = null;
-  private readerMonth: string | null = null;
   private loading: Promise<Reader<CityResponse> | null> | null = null;
   private readonly byIp = new Map<string, IpGeo>();
 
@@ -104,7 +107,6 @@ export class IpGeoResolver {
 
   private async loadReader(): Promise<Reader<CityResponse> | null> {
     const months = databaseMonths(this.options.now?.() ?? Date.now());
-    if (this.reader && this.readerMonth && months.includes(this.readerMonth)) return this.reader;
     this.loading ??= this.openDatabase(months).finally(() => {
       this.loading = null;
     });
@@ -118,10 +120,9 @@ export class IpGeoResolver {
       const buffer =
         (await fs.readFile(file).catch(() => null)) ?? (await this.download(month, file));
       if (buffer) {
-        this.reader = new Reader<CityResponse>(buffer);
-        this.readerMonth = month;
+        const reader = new Reader<CityResponse>(buffer);
         await this.removeOtherMonths(month);
-        return this.reader;
+        return reader;
       }
     }
     return null;
