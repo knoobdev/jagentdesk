@@ -161,6 +161,7 @@ export interface SeedDaemonClient {
     agentId: string,
     timeout?: number,
   ): Promise<{ status: string; final?: { lastError?: string | null } | null }>;
+  cancelAgent(agentId: string): Promise<void>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   refreshAgent(agentId: string): Promise<unknown>;
   fetchAgent(options: {

@@ -22,6 +22,7 @@
     "test": "vitest run",
     "test:browser": "vitest run --project browser",
     "test:e2e": "playwright test --project=browser",
+    "test:e2e:agent-update-cost": "cross-env JAGENTDESK_AGENT_UPDATE_PERF_E2E=1 playwright test --project=browser e2e/browser/agent-update-cost.spec.ts",
     "test:e2e:real": "cross-env E2E_FORK_JAGENTDESK_HOME_FROM=../../.dev/jagentdesk-home playwright test --project=real-provider",
     "test:e2e:ui": "playwright test --ui",
     "build": "npm run build:web",
