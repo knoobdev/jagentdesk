@@ -41,6 +41,11 @@ files:
   - "!node_modules/@unrs/**"
   - "!node_modules/@parcel/**"
   - "!node_modules/lightningcss*/**"
+  # Vendor files no process loads: TypeScript sources and declarations, docs, C/C++ sources of
+  # native add-ons (spec 47.1). Every process that runs from app.asar (main, supervisor, daemon)
+  # parses the archive header and keeps it, about 1 KB per file. @jagentdesk/* keeps its .md and
+  # .ts: skills, spec-kit templates and built-in plugin sources are read at runtime.
+  - "!node_modules/!(@jagentdesk)/**/*.{ts,mts,cts,tsx,md,markdown,c,cc,cpp,h,hpp}"
 asarUnpack:
   - dist/daemon/node-entrypoint-runner.js
   - node_modules/@jagentdesk/server/dist/server/terminal/shell-integration/**/*
