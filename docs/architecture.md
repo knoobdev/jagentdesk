@@ -67,6 +67,15 @@ process ~290 MB. Config schemas that `config.json` readers need live in protocol
 the daemon client. `packages/server/src/server/exports.test.ts` guards these dependency trees with
 tree-shaking off, as production runs the modules unbundled.
 
+Inside desktop main, a feature most sessions never use loads at its first IPC call through
+`import()`: browser automation (`features/browser-automation/lazy-ipc.ts`), exit-IP geolocation,
+the browser-proxy tunnel (wire schemas, relay E2EE). `packages/desktop/src/main-module-graph.test.ts`
+guards the eager graph. Most of main's memory is native, not JS (~13 MB of JS heap at idle); measure
+it with `footprint <pid>` (see [perf/README.md](perf/README.md)). Two native costs to know: a
+packaged app must not set a dock icon (the decoded PNG stays as 32 MB of CoreGraphics images), and
+every process that runs from `app.asar` keeps the archive header, about 1 KB per file, so vendor
+files no process loads stay out of the archive (`packages/desktop/electron-builder.yml`).
+
 Project identity is daemon-global rather than session-owned. After registry bootstrap, the daemon's
 project Git observer keeps one non-recursive watch on each lexically equivalent active project root
 and listens only for the root `.git` entry, with a slow rescan as a missed-event fallback. It runs
