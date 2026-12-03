@@ -1739,8 +1739,11 @@ it("leaves a worker from a newer JAgentDesk running, reports it incompatible, an
 
   await manager.closeTerminals();
 
-  expect(isProcessAlive(newer.workerPid)).toBe(false);
-  expect(isProcessAlive(newer.programPid)).toBe(false);
+  // The worker can close its socket before the OS reports both processes gone.
+  await waitForCondition(
+    () => !isProcessAlive(newer.programPid) && !isProcessAlive(newer.workerPid),
+    5000,
+  );
   expect(await workerRecords(jagentdeskHome)).toEqual([]);
 });
 
