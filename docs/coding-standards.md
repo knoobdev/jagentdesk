@@ -73,6 +73,7 @@ For testing rules, see [testing.md](testing.md).
 - Centralize policy. The same discriminator (`plan`, `provider`, `kind`, `status`) branched in 3+ files → policy table, not another `else if` per case.
 - New features get a home before implementation. A feature smeared across 5 shared files is the same slop as a flat-peer namespace.
 - Don't drop new files at the nearest root just because placement is unclear — say so and ask.
+- The app bundle is not tree-shaken: whatever a startup module imports, the renderer keeps as source for its whole life. Import Lucide icons by name from `lucide-react-native`; `packages/app/babel/lucide-icon-imports.cjs` turns each into its own module. Never `import * as` Lucide outside `plugins/lucide-icon-set*.ts`, which loads the full set only for icons a plugin names by string. After a Lucide upgrade run `node packages/app/scripts/generate-lucide-icon-names.mjs`.
 
 ## Refactoring is a bolt-on test
 
