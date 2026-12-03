@@ -277,7 +277,7 @@ describe("FigCraft with a Figma account", () => {
   });
 });
 
-describe("FigCraft without Claude Code or Codex", () => {
+describe("FigCraft without Codex", () => {
   it("says Save to Figma is unavailable and still saves the working copy (A48.3b)", async () => {
     const account = await unavailable.accounts.connectToken(FAKE_TOKEN);
     const opened = await unavailable.figma.open({ accountId: account.id, fileKey: FAKE_FILE_KEY });
@@ -286,7 +286,7 @@ describe("FigCraft without Claude Code or Codex", () => {
       onProgress: () => undefined,
     });
     expect(result.outcome).toBe("unavailable");
-    expect(result.error).toBe(`Unavailable: install Claude Code or Codex on ${host}`);
+    expect(result.error).toBe(`Unavailable: install Codex on ${host}`);
     const before = await unavailable.readFile(opened.path);
     const written = await unavailable.writeFile({
       path: opened.path,

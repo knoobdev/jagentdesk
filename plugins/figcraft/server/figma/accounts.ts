@@ -44,6 +44,20 @@ interface AccountRecord {
   teams: { id: string; name: string }[];
   lastError: string | null;
   createdAt_ms: number;
+  /** Live sync (spec 48.2b): absent means off. */
+  liveSync?: LiveSyncRecord;
+}
+
+/** `off` · `sign_in_again` (on, no usable sign-in) · `on` · `unavailable` (failed; waits). */
+export type LiveSyncState = "off" | "sign_in_again" | "on" | "unavailable";
+
+interface LiveSyncRecord {
+  state: LiveSyncState;
+  error: string | null;
+  /** When the user accepted the risk dialog. */
+  acceptedRisk_ms: number;
+  /** After a failure, Live sync is not tried again before this (no retry storm). */
+  retryAfter_ms: number | null;
 }
 
 interface OAuthTokens {
@@ -119,7 +133,25 @@ export class FigmaAccounts implements FigmaTokenSource {
       teams: record.teams,
       lastError: record.lastError,
       createdAt_ms: record.createdAt_ms,
+      liveSync: record.liveSync?.state ?? "off",
+      liveSyncError: record.liveSync?.error ?? null,
     }));
+  }
+
+  // ── Live sync state (credentials live in the secret store, see live/credentials) ──
+
+  liveSync(accountId: string): LiveSyncRecord | null {
+    return this.records.find((entry) => entry.id === accountId)?.liveSync ?? null;
+  }
+
+  async setLiveSync(accountId: string, liveSync: LiveSyncRecord | null): Promise<void> {
+    this.get(accountId);
+    this.records = this.records.map((record) => {
+      if (record.id !== accountId) return record;
+      const { liveSync: _old, ...rest } = record;
+      return liveSync ? { ...rest, liveSync } : rest;
+    });
+    await this.save();
   }
 
   get(accountId: string): FigcraftFigmaAccount {
@@ -236,7 +268,7 @@ export class FigmaAccounts implements FigmaTokenSource {
 
   async remove(accountId: string): Promise<void> {
     this.get(accountId);
-    for (const name of ["token", "client_id", "client_secret", "tokens"])
+    for (const name of ["token", "client_id", "client_secret", "tokens", "live"])
       await this.secrets.delete(key(accountId, name));
     this.cache.delete(accountId);
     this.records = this.records.filter((record) => record.id !== accountId);

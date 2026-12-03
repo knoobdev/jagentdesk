@@ -8,6 +8,7 @@ import {
   AdaptiveModalSheet,
   Button,
   useHostRuntimeClient,
+  useToast,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { errorText, useFigcraftViewStore, useFigmaAccounts } from "./data";
@@ -36,6 +37,7 @@ interface Level {
 export function FigmaBrowserModal({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
+  const toast = useToast();
   const visible = useFigmaBrowserStore((state) => state.visible);
   const close = useFigmaBrowserStore((state) => state.close);
   const { accounts } = useFigmaAccounts(serverId);
@@ -88,6 +90,7 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
           { timeout: 300_000 },
         );
         if (payload.error || !payload.file) throw new Error(payload.error ?? "");
+        if (payload.notice) toast.show(payload.notice);
         bump(serverId);
         update(serverId, { selectedPath: payload.file.path, mode: "grid" });
         close();
@@ -97,7 +100,7 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
         setBusy(false);
       }
     },
-    [account, bump, client, close, serverId, update],
+    [account, bump, client, close, serverId, toast, update],
   );
 
   const addTeam = useCallback(async () => {

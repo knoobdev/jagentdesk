@@ -79,12 +79,51 @@ declined approval is reported as an unknown outcome to check in Figma before ret
 The MCP client is a private `codex app-server` (`codex-native-mcp.ts`, CODEX_HOME under the
 plugin's data, OAuth tokens in its own file store) driven only by native MCP methods on an
 ephemeral thread, never `turn/start` (ADR-0040). Claude Code is not used: it has no way to call an
-MCP tool without a model turn.
+MCP tool without a model turn. Without Codex, Save to Figma says `Unavailable: install Codex on
+<host>` (an account with Live sync on does not need Codex).
+
+## Live sync (unofficial, opt-in)
+
+"Live sync like the Figma app (unofficial)" is a per-account switch, off by default. It uses
+Figma's private multiplayer protocol, so Figma can break it at any time and its Acceptable Use
+Policy may get the account suspended; the daemon refuses to turn it on without `acceptRisk`,
+which the app sends only after the risk dialog. Code: `plugins/figcraft/server/figma/live/`
+(protocol notes ported from allan-simon/figma-kiwi-protocol, MIT; the Kiwi codec from craft-libs
+`crates/kiwi`, MIT OR Apache-2.0).
+
+- Sign-in: the desktop "Sign in to Figma" window (`packages/desktop/src/features/figma-live-sign-in.ts`)
+  runs figma.com on a throwaway partition. The user signs in and opens any file; the page's
+  `wss://www.figma.com/api/multiplayer/<key>?…` request gives the sync address and the partition's
+  figma.com cookies the session. Both go inbound to `figcraft.figma.live.sign_in` and live only in
+  the secret store (`figcraft/figma/<id>/live`). No response, push, file or log carries them.
+  Phones and plain web say to sign in on the desktop app.
+- Keep the captured query string byte for byte: Figma rejects a re-serialized one. Only the file
+  key and `tracking_session_id` are swapped (`multiplayerTemplate`, `urlForFile`).
+- Frames: the first is `fig-wire` + version + the compressed binary schema; every later one is a
+  zstd Kiwi `Message`. Read the schema from that frame on every connection; never ship one.
+  zstd comes from `node:zlib` (Node 22.15+).
+- Open: the initial NODE_CHANGES become a `.fig` canvas (`fig-kiwi`, version 101, deflated schema
+  and message) that `figcraft-cli convert` imports. Name and version still come from one REST
+  `?depth=1` call, so the version dialog works as on the official path.
+- Save to Figma: the same diff as the official path, as NodeChanges (`live/plan.ts`), sent in
+  batches on one connection; each resolves when the server echoes its `ackID`. Created layers get
+  the sending connection's `sessionID` at send time, so a Retry on a new connection still creates
+  them in its own namespace. Fields missing from the server's `NodeChange` go to "Not saved to
+  Figma". A save Live sync began always finishes over Live sync, so the official path never
+  replays its batches.
+- Failure: a refused cookie (401/403) → `sign_in_again` and the cookie is deleted; anything else
+  → `unavailable` for 10 minutes, during which open and save use the official path without
+  trying Live sync (the notice says why). Turning the switch off and on, or signing in again,
+  clears the wait.
+- Phase 2 of ADR-0086 (other people's changes appearing live in an open FigCraft) is not built:
+  connections close after each open or save.
 
 ## Test seams
 
 Environment variables read when the service starts: `JAGENTDESK_FIGCRAFT_RELEASE_URL` (release
 downloads), `JAGENTDESK_FIGCRAFT_FIGMA_API_URL` and `_FIGMA_AUTH_URL` (Figma REST and OAuth),
-`JAGENTDESK_FIGCRAFT_FIGMA_MCP_URL` (the endpoint given to the Codex client). Tests use the real
-pinned release (downloaded once into the OS temp dir), `server/test-support/fake-figma.ts` and
-`fake-codex.ts`; never the real Figma API.
+`JAGENTDESK_FIGCRAFT_FIGMA_MCP_URL` (the endpoint given to the Codex client),
+`JAGENTDESK_FIGCRAFT_FIGMA_MULTIPLAYER_ORIGIN` (a local multiplayer origin Live sync may accept
+besides figma.com). Tests use the real pinned release (downloaded once into the OS temp dir),
+`server/test-support/fake-figma.ts`, `fake-codex.ts` and `fake-multiplayer.ts`; never the real
+Figma API, figma.com or a real cookie.

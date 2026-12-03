@@ -9,6 +9,8 @@ import type {
 import { writeJsonFileAtomic } from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type { FigcraftCli, FigcraftDocumentJson } from "../cli.js";
 import type { FigmaAccounts } from "./accounts.js";
+import { planLiveSave, type LiveOp } from "./live/plan.js";
+import { splitLiveBatches, type LiveSync } from "./live/live-sync.js";
 import { FigmaRemoteOutcomeUnknownError, type FigmaRemote } from "./remote.js";
 import { FigmaError, parseFigmaFileKey, parseFigmaTeamId, type FigmaRestClient } from "./rest.js";
 import {
@@ -35,6 +37,8 @@ interface PendingSave {
   /** mtime of the working copy the plan was made from. */
   sourceMtime_ms: number;
   batches: SaveOp[][];
+  /** Set for a save going over Live sync (NodeChanges batches instead of scripts). */
+  live?: LiveOp[][];
   done: number;
   notSaved: FigcraftFigmaNotSaved[];
 }
@@ -50,6 +54,8 @@ export interface FigmaFileMeta {
   /** FigCraft id → Figma id (grows as Save to Figma creates layers). */
   idMap: Record<string, string>;
   pending: PendingSave | null;
+  /** How the file was opened: Figma's multiplayer scenegraph or the REST API. */
+  via?: "live" | "official";
 }
 
 export interface FigmaSaveResult {
@@ -59,6 +65,8 @@ export interface FigmaSaveResult {
   notSaved: FigcraftFigmaNotSaved[];
   fileUrl: string | null;
   error: string | null;
+  /** "Live sync is unavailable: …" when Live sync failed and the official path ran. */
+  notice?: string | null;
 }
 
 export class FigmaWorkspace {
@@ -69,6 +77,7 @@ export class FigmaWorkspace {
     private readonly cli: FigcraftCli,
     private readonly remote: FigmaRemote,
     private readonly hostName: () => string,
+    private readonly live: LiveSync | null = null,
   ) {}
 
   private fileDir(accountId: string, fileKey: string): string {
@@ -157,9 +166,17 @@ export class FigmaWorkspace {
     fileKey: string;
     pageIds?: string[];
     teamName?: string | null;
-  }): Promise<{ path: string; notes: string[] }> {
+  }): Promise<{ path: string; notes: string[]; notice: string | null }> {
     const fileKey = parseFigmaFileKey(input.fileKey);
     if (!fileKey) throw new FigmaError("invalid_input", "Paste a Figma file URL or file key.");
+    let notice: string | null = null;
+    if (this.live?.usable(input.accountId)) {
+      try {
+        return { ...(await this.openLive({ ...input, fileKey })), notice: null };
+      } catch (error) {
+        notice = await this.live.failed(input.accountId, error);
+      }
+    }
     const dir = this.fileDir(input.accountId, fileKey);
     const rest = await this.rest.getJson<FigmaRestFile>(input.accountId, `/v1/files/${fileKey}`, {
       ids: input.pageIds?.length ? input.pageIds.join(",") : undefined,
@@ -185,8 +202,50 @@ export class FigmaWorkspace {
       openedAt_ms: Date.now(),
       idMap: mapFigmaIds(rest, baseline),
       pending: null,
+      via: "official",
     };
     await writeMeta(dir, meta);
+    return { path: working, notes, notice };
+  }
+
+  /** Live sync: the multiplayer scenegraph as a `.fig`, imported by FigCraft (no REST limits). */
+  private async openLive(input: {
+    accountId: string;
+    fileKey: string;
+    teamName?: string | null;
+  }): Promise<{ path: string; notes: string[] }> {
+    const live = this.live as LiveSync;
+    const scene = await live.openScene(input.accountId, input.fileKey);
+    // Name and version come from the REST API (one light call): the scenegraph has neither.
+    const head = await this.rest.getJson<FigmaRestFile>(
+      input.accountId,
+      `/v1/files/${input.fileKey}`,
+      {
+        depth: 1,
+      },
+    );
+    const dir = this.fileDir(input.accountId, input.fileKey);
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+    const source = path.join(dir, "source.fig");
+    await writeFile(source, scene.canvas);
+    const name = safeName(head.name ?? input.fileKey);
+    const working = path.join(dir, `${name}.figcraft`);
+    const notes = await this.cli.convert(source, working);
+    const baseline = await this.cli.toJson(working);
+    await writeFile(path.join(dir, "baseline.json"), JSON.stringify(baseline));
+    await writeMeta(dir, {
+      accountId: input.accountId,
+      fileKey: input.fileKey,
+      name,
+      teamName: input.teamName ?? this.accounts.get(input.accountId).teams[0]?.name ?? null,
+      version: head.version ?? "",
+      lastModified: head.lastModified ?? null,
+      openedAt_ms: Date.now(),
+      idMap: mapFigmaIds(scene.tree, baseline),
+      pending: null,
+      via: "live",
+    });
     return { path: working, notes };
   }
 
@@ -253,6 +312,7 @@ export class FigmaWorkspace {
 
   // ── Save to Figma ──
 
+  // oxlint-disable-next-line complexity -- Live sync first, then the official path with its checks
   async save(
     file: string,
     options: { force: boolean; onProgress: (done: number, total: number) => void },
@@ -269,14 +329,26 @@ export class FigmaWorkspace {
       error: null,
       ...patch,
     });
+    // Live sync first when the account has it; a save it began always finishes over it (Retry),
+    // so the official path never replays batches Live sync already applied.
+    let notice: string | null = null;
+    const resumingLive = Boolean(meta.pending?.live);
+    const resumingOfficial = Boolean(meta.pending && !meta.pending.live && meta.pending.done > 0);
+    if (this.live && !resumingOfficial && (resumingLive || this.live.usable(meta.accountId))) {
+      const live = await this.saveLive(file, meta, options);
+      if (live.outcome !== "live_failed_before_start") return live;
+      notice = live.notice ?? null;
+    }
     const access = await this.remote.status();
     if (access.state === "unavailable")
       return result("unavailable", {
-        error: `Unavailable: install Claude Code or Codex on ${this.hostName()}`,
+        error: `Unavailable: install Codex on ${this.hostName()}`,
+        notice,
       });
     if (access.state !== "ready")
       return result("needs_sign_in", {
         error: "Allow saving to Figma first (Settings → FigCraft).",
+        notice,
       });
 
     const latest = await this.rest.getJson<FigmaRestFile>(
@@ -360,8 +432,144 @@ export class FigmaWorkspace {
     meta.lastModified = after.lastModified ?? meta.lastModified;
     meta.pending = null;
     await writeMeta(dir, meta);
-    return { outcome: "saved", ...done, fileUrl, error: null };
+    return { outcome: "saved", ...done, fileUrl, error: null, notice };
   }
+
+  /**
+   * Save to Figma over Live sync: same version check and "Not saved to Figma" list, NodeChanges
+   * batches on one multiplayer connection, no Codex. A failure before the first batch reports
+   * `live_failed_before_start` so the caller falls back to the official path.
+   */
+  private async saveLive(
+    file: string,
+    meta: FigmaFileMeta,
+    options: { force: boolean; onProgress: (done: number, total: number) => void },
+  ): Promise<FigmaSaveResult> {
+    const live = this.live as LiveSync;
+    const dir = path.dirname(file);
+    const fileUrl = `https://www.figma.com/design/${meta.fileKey}`;
+    const latest = await this.rest.getJson<FigmaRestFile>(
+      meta.accountId,
+      `/v1/files/${meta.fileKey}`,
+      {
+        depth: 1,
+      },
+    );
+    const base = {
+      batchesDone: 0,
+      batchesTotal: 0,
+      notSaved: [] as FigcraftFigmaNotSaved[],
+      fileUrl: null,
+    };
+    if (!meta.pending && !options.force && latest.version && latest.version !== meta.version)
+      return {
+        outcome: "version_changed",
+        ...base,
+        error: "This file changed in Figma since you opened it.",
+      };
+    const mtime = (await stat(file)).mtimeMs;
+    if (!meta.pending?.live || meta.pending.sourceMtime_ms !== mtime) {
+      if (meta.pending?.live && meta.pending.done > 0)
+        return {
+          outcome: "failed",
+          ...base,
+          batchesDone: meta.pending.done,
+          batchesTotal: meta.pending.live.length,
+          error: "Retry the Live sync save that stopped before changing the design again.",
+        };
+      const baseline = JSON.parse(
+        await readFile(path.join(dir, "baseline.json"), "utf8"),
+      ) as FigcraftDocumentJson;
+      const plan = planLiveSave({
+        baseline,
+        current: await this.cli.toJson(file),
+        idMap: meta.idMap,
+      });
+      if (plan.ops.length === 0)
+        return {
+          outcome: "nothing_to_save",
+          ...base,
+          notSaved: plan.notSaved,
+          fileUrl,
+          error: null,
+        };
+      meta.pending = {
+        sourceMtime_ms: mtime,
+        batches: [],
+        live: splitLiveBatches(plan.ops),
+        done: 0,
+        notSaved: plan.notSaved,
+      };
+      await writeMeta(dir, meta);
+    }
+    const pending = meta.pending as PendingSave & { live: LiveOp[][] };
+    const total = pending.live.length;
+    const startedAt = pending.done;
+    options.onProgress(pending.done, total);
+    try {
+      await live.send({
+        accountId: meta.accountId,
+        fileKey: meta.fileKey,
+        batches: pending.live,
+        start: pending.done,
+        created: meta.idMap,
+        notSaved: pending.notSaved,
+        onBatch: async (index, made) => {
+          Object.assign(meta.idMap, made);
+          pending.done = index + 1;
+          await writeMeta(dir, meta);
+          options.onProgress(pending.done, total);
+        },
+      });
+    } catch (error) {
+      const notice = await live.failed(meta.accountId, error);
+      if (pending.done === 0 && startedAt === 0) {
+        // Nothing reached Figma: drop the Live plan so the official path plans its own.
+        meta.pending = null;
+        await writeMeta(dir, meta);
+        return { outcome: "live_failed_before_start", ...base, error: notice, notice };
+      }
+      await writeMeta(dir, meta);
+      return {
+        outcome: "failed",
+        ...base,
+        batchesDone: pending.done,
+        batchesTotal: total,
+        notSaved: dedupe(pending.notSaved),
+        error: notice,
+        notice,
+      };
+    }
+    const current = await this.cli.toJson(file);
+    await writeFile(path.join(dir, "baseline.json"), JSON.stringify(current));
+    const after = await this.rest
+      .getJson<FigmaRestFile>(meta.accountId, `/v1/files/${meta.fileKey}`, { depth: 1 })
+      .catch(() => latest);
+    meta.version = after.version ?? meta.version;
+    meta.lastModified = after.lastModified ?? meta.lastModified;
+    const notSaved = dedupe(pending.notSaved);
+    meta.pending = null;
+    await writeMeta(dir, meta);
+    return {
+      outcome: "saved",
+      batchesDone: total,
+      batchesTotal: total,
+      notSaved,
+      fileUrl,
+      error: null,
+      notice: null,
+    };
+  }
+}
+
+function dedupe(items: FigcraftFigmaNotSaved[]): FigcraftFigmaNotSaved[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = `${item.nodeId ?? ""}\u0000${item.nodeName}\u0000${item.reason}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 interface RestComment {

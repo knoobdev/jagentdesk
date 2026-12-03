@@ -161,6 +161,8 @@ const INBOUND_PERMISSION = {
   "figcraft.figma.comments.add.request": "daemon.manage",
   "figcraft.figma.write_access.get_status.request": "daemon.read",
   "figcraft.figma.write_access.begin.request": "daemon.manage",
+  "figcraft.figma.live.set_enabled.request": "daemon.manage",
+  "figcraft.figma.live.sign_in.request": "daemon.manage",
   // MCP Manager (spec 46 / ADR-0078): reads need daemon.read; installs, sign-in and removal
   // daemon.manage; an agent's "using" list is the agent's workspace state.
   "mcp_manager.servers.list.request": "daemon.read",
@@ -1131,6 +1133,8 @@ const OUTBOUND_PERMISSION = {
   "figcraft.figma.comments.add.response": "daemon.manage",
   "figcraft.figma.write_access.get_status.response": "daemon.read",
   "figcraft.figma.write_access.begin.response": "daemon.manage",
+  "figcraft.figma.live.set_enabled.response": "daemon.manage",
+  "figcraft.figma.live.sign_in.response": "daemon.manage",
   // MCP Manager (spec 46 / ADR-0078).
   "mcp_manager.servers.list.response": "daemon.read",
   "mcp_manager.servers.get.response": "daemon.read",

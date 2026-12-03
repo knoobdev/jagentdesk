@@ -222,13 +222,15 @@ function PreviewGrid({
 type FigmaSaveState =
   | { kind: "idle" }
   | { kind: "saving"; done: number; total: number }
-  | { kind: "saved"; url: string | null; notSaved: FigcraftFigmaNotSaved[] }
+  | { kind: "saved"; url: string | null; notSaved: FigcraftFigmaNotSaved[]; notice: string | null }
   | {
       kind: "failed";
       message: string;
       done: number;
       total: number;
       notSaved: FigcraftFigmaNotSaved[];
+      /** "Live sync is unavailable: …" when Live sync failed and the official path ran. */
+      notice: string | null;
     };
 
 function useFigmaSave(serverId: string, file: FigcraftFile) {
@@ -260,6 +262,7 @@ function useFigmaSave(serverId: string, file: FigcraftFile) {
           batchesTotal: 0,
           notSaved: [] as FigcraftFigmaNotSaved[],
           fileUrl: null,
+          notice: null,
         }));
       if (payload.outcome === "version_changed") {
         setState({ kind: "idle" });
@@ -273,7 +276,12 @@ function useFigmaSave(serverId: string, file: FigcraftFile) {
         return;
       }
       if (payload.outcome === "saved" || payload.outcome === "nothing_to_save") {
-        setState({ kind: "saved", url: payload.fileUrl, notSaved: payload.notSaved });
+        setState({
+          kind: "saved",
+          url: payload.fileUrl,
+          notSaved: payload.notSaved,
+          notice: payload.notice ?? null,
+        });
         return;
       }
       setState({
@@ -282,6 +290,7 @@ function useFigmaSave(serverId: string, file: FigcraftFile) {
         done: payload.batchesDone,
         total: payload.batchesTotal,
         notSaved: payload.notSaved,
+        notice: payload.notice ?? null,
       });
     },
     [client, file.path, t],
@@ -397,6 +406,7 @@ function SaveOutcome({ state, onRetry }: { state: FigmaSaveState; onRetry: () =>
           ) : null}
         </Alert>
         <NotSavedList items={state.notSaved} />
+        {state.notice ? <Alert variant="warning" title={state.notice} /> : null}
       </View>
     );
   if (state.kind === "failed")
@@ -410,6 +420,11 @@ function SaveOutcome({ state, onRetry }: { state: FigmaSaveState; onRetry: () =>
           ) : null}
         </Alert>
         <NotSavedList items={state.notSaved} />
+        {state.notice ? (
+          <View testID="figcraft-live-notice">
+            <Alert variant="warning" title={state.notice} />
+          </View>
+        ) : null}
       </View>
     );
   return null;

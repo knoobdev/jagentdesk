@@ -309,7 +309,7 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 /** Every node id in tree order (pages, then depth-first). */
-function treeOrder(doc: FigcraftDocumentJson): number[] {
+export function treeOrder(doc: FigcraftDocumentJson): number[] {
   const order: number[] = [];
   const visit = (id: number) => {
     const node = doc.nodes[String(id)];

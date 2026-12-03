@@ -59,6 +59,7 @@ import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { registerDialogHandlers } from "./features/dialogs.js";
 import { registerArgoCdSsoHandlers } from "./features/argocd-sso.js";
 import { registerSignozSignInHandlers } from "./features/signoz-sign-in.js";
+import { registerFigmaLiveSignInHandlers } from "./features/figma-live-sign-in.js";
 import { registerNotificationHandlers } from "./features/notifications.js";
 import { registerOpenerHandlers } from "./features/opener.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
@@ -1675,6 +1676,7 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerArgoCdSsoHandlers();
   registerSignozSignInHandlers();
+  registerFigmaLiveSignInHandlers();
   registerNotificationHandlers();
   registerOpenerHandlers();
   registerEditorTargetHandlers();

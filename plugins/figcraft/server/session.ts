@@ -51,6 +51,8 @@ const EMPTY: Record<string, Record<string, unknown>> = {
   "figcraft.figma.comments.add.request": { comment: null },
   "figcraft.figma.write_access.get_status.request": { access: null },
   "figcraft.figma.write_access.begin.request": { access: null, authorizationUrl: null },
+  "figcraft.figma.live.set_enabled.request": { account: null },
+  "figcraft.figma.live.sign_in.request": { account: null },
 };
 
 function errorPayload(error: unknown): { error: string; errorCode: string } {
@@ -153,7 +155,7 @@ export class FigcraftSession {
       host: this.service.hostName(),
       message:
         status.state === "unavailable"
-          ? `Unavailable: install Claude Code or Codex on ${this.service.hostName()}`
+          ? `Unavailable: install Codex on ${this.service.hostName()}`
           : status.message,
     };
   }
@@ -251,7 +253,7 @@ export class FigcraftSession {
         service.touched();
         const file =
           (await service.listFiles({})).find((entry) => entry.path === opened.path) ?? null;
-        return { file, notes: opened.notes };
+        return { file, notes: opened.notes, notice: opened.notice };
       }
       case "figcraft.figma.save.request": {
         const file = await service.resolveDesignPath(message.path);
@@ -273,6 +275,7 @@ export class FigcraftSession {
             batchesTotal: saved.batchesTotal,
             notSaved: saved.notSaved,
             fileUrl: saved.fileUrl,
+            notice: saved.notice ?? null,
           });
           throw new HandledError();
         }
@@ -282,6 +285,7 @@ export class FigcraftSession {
           batchesTotal: saved.batchesTotal,
           notSaved: saved.notSaved,
           fileUrl: saved.fileUrl,
+          notice: saved.notice ?? null,
         };
       }
       case "figcraft.figma.comments.list.request":
@@ -298,6 +302,20 @@ export class FigcraftSession {
         };
       case "figcraft.figma.write_access.get_status.request":
         return { access: await this.writeAccess() };
+      case "figcraft.figma.live.set_enabled.request":
+        await service.live.setEnabled(
+          message.accountId,
+          message.enabled,
+          message.acceptRisk === true,
+        );
+        return { account: service.accounts.get(message.accountId) };
+      case "figcraft.figma.live.sign_in.request":
+        await service.live.signIn(message.accountId, {
+          cookies: message.cookies,
+          multiplayerUrl: message.multiplayerUrl,
+          userAgent: message.userAgent,
+        });
+        return { account: service.accounts.get(message.accountId) };
       case "figcraft.figma.write_access.begin.request": {
         const begun = await service.remote.begin();
         return { access: await this.writeAccess(), authorizationUrl: begun.authorizationUrl };

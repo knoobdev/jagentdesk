@@ -318,6 +318,20 @@ export interface DesktopSignozBridge {
   browserSignIn: (input: { url: string; timeoutMs?: number }) => Promise<DesktopSignozSignInResult>;
 }
 
+export type DesktopFigmaLiveSignInResult =
+  | {
+      ok: true;
+      cookies: { name: string; value: string }[];
+      multiplayerUrl: string;
+      userAgent: string;
+    }
+  | { ok: false; errorCode: "cancelled" | "timeout" | "busy" | "no_session"; message: string };
+
+/** FigCraft Live sync "Sign in to Figma" (spec 48.2b): Electron only, isolated partition. */
+export interface DesktopFigmaLiveBridge {
+  signIn: (input?: { timeoutMs?: number }) => Promise<DesktopFigmaLiveSignInResult>;
+}
+
 /** Sentry "Sign in with browser" (spec 44.1): Electron only; opens the system browser. */
 export interface DesktopSentryBridge {
   openSignIn: (url: string) => Promise<void>;
@@ -327,6 +341,7 @@ export interface DesktopHostBridge {
   platform?: string;
   argocd?: DesktopArgoCdBridge;
   signoz?: DesktopSignozBridge;
+  figmaLive?: DesktopFigmaLiveBridge;
   sentry?: DesktopSentryBridge;
   browserHostLabel?: string;
   browserHostInstanceId?: string;

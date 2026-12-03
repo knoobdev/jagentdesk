@@ -11,6 +11,9 @@ import {
   Alert,
   Button,
   SegmentedControl,
+  Switch,
+  confirmDialog,
+  getDesktopHost,
   openExternalUrl,
   useHostFeature,
   useHostRuntimeClient,
@@ -209,6 +212,107 @@ function WriteAccessRow({ serverId }: { serverId: string }) {
   );
 }
 
+/**
+ * Live sync like the Figma app (spec 48.2b, unofficial, opt-in): the switch asks with the risk
+ * dialog first, then the desktop "Sign in to Figma" window hands the session to the daemon.
+ * Other clients say to sign in on the desktop app connected to this host.
+ */
+function LiveSyncRow({ serverId, account }: { serverId: string; account: FigcraftFigmaAccount }) {
+  const { t } = useTranslation();
+  const client = useHostRuntimeClient(serverId);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const desktop = getDesktopHost()?.figmaLive ?? null;
+  const state = account.liveSync ?? "off";
+  const signIn = useCallback(async () => {
+    if (!client || !desktop) return;
+    const result = await desktop.signIn();
+    if (!result.ok) {
+      if (result.errorCode !== "cancelled") setError(result.message);
+      return;
+    }
+    const payload = await client.figcraft("figcraft.figma.live.sign_in.request", {
+      accountId: account.id,
+      cookies: result.cookies,
+      multiplayerUrl: result.multiplayerUrl,
+      userAgent: result.userAgent,
+    });
+    setError(payload.error);
+  }, [account.id, client, desktop]);
+  const toggle = useCallback(
+    async (on: boolean) => {
+      if (!client) return;
+      setError(null);
+      setBusy(true);
+      try {
+        if (!on) {
+          await client.figcraft("figcraft.figma.live.set_enabled.request", {
+            accountId: account.id,
+            enabled: false,
+          });
+          return;
+        }
+        const accepted = await confirmDialog({
+          title: t("figcraft.live.title"),
+          message: t("figcraft.live.risk"),
+          confirmLabel: t("figcraft.live.accept"),
+          cancelLabel: t("figcraft.live.cancel"),
+        });
+        if (!accepted) return;
+        const payload = await client.figcraft("figcraft.figma.live.set_enabled.request", {
+          accountId: account.id,
+          enabled: true,
+          acceptRisk: true,
+        });
+        if (payload.error) {
+          setError(payload.error);
+          return;
+        }
+        await signIn();
+      } catch (caught) {
+        setError(errorText(caught));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [account.id, client, signIn, t],
+  );
+  const onToggle = useCallback((value: boolean) => void toggle(value), [toggle]);
+  const pressSignIn = useCallback(() => void signIn(), [signIn]);
+  let status: string | null = null;
+  if (state === "on") status = t("figcraft.live.on");
+  else if (state === "sign_in_again") status = t("figcraft.live.signInAgain");
+  else if (state === "unavailable")
+    status = t("figcraft.live.unavailable", { reason: account.liveSyncError ?? "" });
+  return (
+    <View style={styles.liveRow} testID={`figcraft-live-${account.id}`}>
+      <View style={styles.liveHeader}>
+        <Text style={styles.value}>{t("figcraft.live.title")}</Text>
+        <Switch
+          value={state !== "off"}
+          onValueChange={onToggle}
+          disabled={busy}
+          accessibilityLabel={t("figcraft.live.title")}
+        />
+      </View>
+      {status ? (
+        <Text style={styles.help} testID={`figcraft-live-state-${account.id}`}>
+          {status}
+        </Text>
+      ) : null}
+      {(state === "sign_in_again" || state === "unavailable") && desktop ? (
+        <Button size="sm" variant="outline" onPress={pressSignIn} testID="figcraft-live-sign-in">
+          {t("figcraft.live.signIn")}
+        </Button>
+      ) : null}
+      {(state === "sign_in_again" || state === "unavailable") && !desktop ? (
+        <Text style={styles.help}>{t("figcraft.live.signInOnDesktop")}</Text>
+      ) : null}
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </View>
+  );
+}
+
 function AccountRow({ serverId, account }: { serverId: string; account: FigcraftFigmaAccount }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
@@ -230,6 +334,15 @@ function AccountRow({ serverId, account }: { serverId: string; account: Figcraft
       <Button size="sm" variant="ghost" onPress={remove}>
         {t("figcraft.settings.remove")}
       </Button>
+    </View>
+  );
+}
+
+function AccountBlock({ serverId, account }: { serverId: string; account: FigcraftFigmaAccount }) {
+  return (
+    <View style={styles.block}>
+      <AccountRow serverId={serverId} account={account} />
+      <LiveSyncRow serverId={serverId} account={account} />
     </View>
   );
 }
@@ -274,7 +387,7 @@ export function FigcraftSettingsSection({ serverId }: { serverId: string }) {
           <Text style={styles.help}>{t("figcraft.settings.noAccounts")}</Text>
         ) : null}
         {accounts.map((account) => (
-          <AccountRow key={account.id} serverId={serverId} account={account} />
+          <AccountBlock key={account.id} serverId={serverId} account={account} />
         ))}
         {connecting ? (
           <ConnectForm serverId={serverId} onDone={doneConnect} />
@@ -332,4 +445,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
   },
   flex: { flex: 1, minWidth: 0 },
+  liveRow: { gap: theme.spacing[1], paddingLeft: 36, alignItems: "flex-start" },
+  liveHeader: { flexDirection: "row", alignItems: "center", gap: theme.spacing[3] },
 }));

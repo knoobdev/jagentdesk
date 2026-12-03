@@ -204,6 +204,13 @@ export const FigcraftFigmaAccountSchema = z.object({
   teams: z.array(z.object({ id: z.string(), name: z.string() })),
   lastError: z.string().nullable(),
   createdAt_ms: z.number(),
+  /**
+   * Live sync like the Figma app (spec 48.2b, unofficial, opt-in): `off` | `sign_in_again` |
+   * `on` | `unavailable`. Absent from older daemons (off).
+   */
+  liveSync: z.string().optional(),
+  /** Why Live sync is unavailable or needs a new sign-in. */
+  liveSyncError: z.string().nullable().optional(),
 });
 export type FigcraftFigmaAccount = z.infer<typeof FigcraftFigmaAccountSchema>;
 
@@ -291,6 +298,8 @@ export const FigcraftFigmaOpenResponseSchema = response("figcraft.figma.open.res
   file: FigcraftFileSchema.nullable(),
   /** Figma nodes the FigCraft import left out (`note:` lines). */
   notes: z.array(z.string()),
+  /** "Live sync is unavailable: …" when Live sync failed and the REST path opened the file. */
+  notice: z.string().nullable().optional(),
 });
 
 export const FigcraftFigmaNotSavedSchema = z.object({
@@ -312,6 +321,8 @@ export const FigcraftFigmaSaveResponseSchema = response("figcraft.figma.save.res
   batchesTotal: z.number(),
   notSaved: z.array(FigcraftFigmaNotSavedSchema),
   fileUrl: z.string().nullable(),
+  /** "Live sync is unavailable: …" when Live sync failed and the official path ran. */
+  notice: z.string().nullable().optional(),
 });
 
 export const FigcraftFigmaCommentSchema = z.object({
@@ -374,6 +385,37 @@ export const FigcraftFigmaWriteAccessBeginResponseSchema = response(
   },
 );
 
+// ── Live sync (unofficial, opt-in; spec 48.2b) ──────────────────────────
+
+/**
+ * Turns Live sync on or off for one account. Turning on requires `acceptRisk: true`, sent only
+ * after the user pressed "I understand, turn on" in the risk dialog; turning off forgets the
+ * sign-in.
+ */
+export const FigcraftFigmaLiveSetEnabledRequestSchema = request(
+  "figcraft.figma.live.set_enabled.request",
+  { accountId: z.string(), enabled: z.boolean(), acceptRisk: z.boolean().optional() },
+);
+export const FigcraftFigmaLiveSetEnabledResponseSchema = response(
+  "figcraft.figma.live.set_enabled.response",
+  { account: FigcraftFigmaAccountSchema.nullable() },
+);
+
+/**
+ * The desktop "Sign in to Figma" window's result. Inbound only: the cookies and the multiplayer
+ * URL go to the daemon's secret store and never come back on any response or push.
+ */
+export const FigcraftFigmaLiveSignInRequestSchema = request("figcraft.figma.live.sign_in.request", {
+  accountId: z.string(),
+  cookies: z.array(z.object({ name: z.string(), value: z.string() })),
+  multiplayerUrl: z.string(),
+  userAgent: z.string(),
+});
+export const FigcraftFigmaLiveSignInResponseSchema = response(
+  "figcraft.figma.live.sign_in.response",
+  { account: FigcraftFigmaAccountSchema.nullable() },
+);
+
 // ── pushes ──────────────────────────────────────────────────────────────
 
 export const FigcraftStatusChangedSchema = z.object({
@@ -422,6 +464,8 @@ export const FigcraftRequestSchemas = [
   FigcraftFigmaCommentsAddRequestSchema,
   FigcraftFigmaWriteAccessGetStatusRequestSchema,
   FigcraftFigmaWriteAccessBeginRequestSchema,
+  FigcraftFigmaLiveSetEnabledRequestSchema,
+  FigcraftFigmaLiveSignInRequestSchema,
 ] as const;
 
 export const FigcraftResponseSchemas = [
@@ -447,6 +491,8 @@ export const FigcraftResponseSchemas = [
   FigcraftFigmaCommentsAddResponseSchema,
   FigcraftFigmaWriteAccessGetStatusResponseSchema,
   FigcraftFigmaWriteAccessBeginResponseSchema,
+  FigcraftFigmaLiveSetEnabledResponseSchema,
+  FigcraftFigmaLiveSignInResponseSchema,
 ] as const;
 
 export const FigcraftPushSchemas = [
@@ -473,6 +519,8 @@ export const FIGCRAFT_MANAGE_REQUEST_TYPES = [
   "figcraft.figma.save.request",
   "figcraft.figma.comments.add.request",
   "figcraft.figma.write_access.begin.request",
+  "figcraft.figma.live.set_enabled.request",
+  "figcraft.figma.live.sign_in.request",
 ] as const satisfies readonly FigcraftRequest["type"][];
 
 /** Requests that write design files in a workspace (`workspace.write`). */

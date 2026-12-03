@@ -10,6 +10,7 @@ import {
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { FigcraftCli, FigcraftCliError } from "./cli.js";
 import { FigmaAccounts } from "./figma/accounts.js";
+import { LiveSync } from "./figma/live/live-sync.js";
 import { FigmaRemote } from "./figma/remote.js";
 import { FigmaRestClient } from "./figma/rest.js";
 import { FigmaWorkspace } from "./figma/workspace.js";
@@ -70,6 +71,7 @@ export class FigcraftService {
   readonly rest: FigmaRestClient;
   readonly remote: FigmaRemote;
   readonly figma: FigmaWorkspace;
+  readonly live: LiveSync;
   readonly mcp: FigcraftMcpPool;
   private readonly statusListeners = new Set<(status: FigcraftStatus) => void>();
   private readonly renderCache = new Map<string, Buffer>();
@@ -101,6 +103,7 @@ export class FigcraftService {
       ...(options.remote ? { createClient: options.remote } : {}),
       ...(options.findRemoteClient ? { findClient: options.findRemoteClient } : {}),
     });
+    this.live = new LiveSync(this.accounts, options.secrets);
     this.figma = new FigmaWorkspace(
       path.join(options.rootDir, "figma", "files"),
       this.accounts,
@@ -108,6 +111,7 @@ export class FigcraftService {
       this.cli,
       this.remote,
       options.hostName,
+      this.live,
     );
     this.mcp = new FigcraftMcpPool({
       binary: () => this.installer.binaryPath(),
