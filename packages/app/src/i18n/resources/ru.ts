@@ -239,6 +239,7 @@ export const ru: TranslationResources = {
       removeReview: "Удалить прикрепленный отзыв",
     },
     errors: {
+      removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
       failedToCreateAgent: "Не удалось создать агента.",
       noHostSelected: "Хост не выбран",
