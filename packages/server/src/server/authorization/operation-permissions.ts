@@ -355,6 +355,7 @@ const INBOUND_PERMISSION = {
   create_terminal_request: "workspace.write",
   "daemon.config.reload.request": "daemon.manage",
   "daemon.get_pairing_offer.request": "access.manage",
+  "daemon.clients.list.request": "access.manage",
   "daemon.get_status.request": "daemon.read",
   "daemon.update.request": "daemon.manage",
   delete_agent_request: "workspace.write",
@@ -938,6 +939,8 @@ const INBOUND_PERMISSION = {
 } as const satisfies Record<InboundOperation, PermissionRequirement>;
 
 const OUTBOUND_PERMISSION = {
+  "daemon.clients.list.response": "access.manage",
+  "daemon.clients.changed": "access.manage",
   "tunnel.providers.list.response": "daemon.read",
   "tunnel.exposures.list.response": "daemon.read",
   "tunnel.exposure.changed": "daemon.read",

@@ -1,3 +1,4 @@
+import { ConnectedClientsSection } from "@/devices/connected-clients-section";
 import { ContinuitySettingsCards } from "@/continuity/continuity-settings-cards";
 import { hostTransportLabelKey } from "@/types/host-connection";
 import {
@@ -239,6 +240,7 @@ export function HostPairDevicePage({ serverId }: { serverId: string }) {
         <PairDeviceRow serverId={serverId} />
       </SettingsSection>
       <PairedDevicesSection serverId={serverId} hostName={host.label} />
+      <ConnectedClientsSection serverId={serverId} />
     </View>
   );
 }

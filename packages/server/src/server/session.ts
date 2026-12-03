@@ -873,6 +873,11 @@ export interface SessionOptions {
   closeConnectionsForDevice?: (deviceId: string) => number;
   /** Paired devices with an open socket, for the device list's "Connected" chip. */
   listConnectedDeviceIds?: () => ReadonlySet<string>;
+  /** ADR-0087 "Connected clients": the host's live and retained sessions. */
+  listConnectedClients?: (options?: {
+    includeInternal?: boolean;
+  }) => import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot;
+  observeConnectedClients?: (listener: () => void) => () => void;
 }
 
 export type SessionLifecycleIntent =
@@ -1386,6 +1391,8 @@ export class Session {
       cancelPendingPairingRequest,
       closeConnectionsForDevice,
       listConnectedDeviceIds,
+      listConnectedClients,
+      observeConnectedClients,
     } = options;
     this.clientId = clientId;
     this.scopes = [...scopes];
@@ -1684,6 +1691,8 @@ export class Session {
       cancelPendingPairingRequest,
       closeConnectionsForDevice,
       listConnectedDeviceIds,
+      listConnectedClients,
+      observeConnectedClients,
     });
     this.hubExecutionController = options.hubExecutionAgents
       ? new HubExecutionController({
@@ -3834,6 +3843,8 @@ export class Session {
         return this.daemonSession.handleGetStatusRequest(msg);
       case "daemon.get_pairing_offer.request":
         return this.daemonSession.handleGetPairingOfferRequest(msg);
+      case "daemon.clients.list.request":
+        return this.daemonSession.handleListClientsRequest(msg, this.delivery);
       case "pairing.device.register.request":
         return this.daemonSession.handlePairingRegisterRequest(msg);
       case "pairing.device.cancel.request":

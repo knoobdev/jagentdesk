@@ -1,3 +1,4 @@
+import { resolveAppClientInfo } from "@/devices/client-info";
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { createHostLogger } from "./host-logger";
 import {
@@ -626,6 +627,7 @@ function createDefaultDeps(
         webSocketFactory: isNative ? nativeWebSocketFactory : defaultWebSocketFactory,
         clientId,
         clientType: "mobile" as const,
+        clientInfo: resolveAppClientInfo(),
         appVersion: resolveAppVersion() ?? undefined,
         runtimeGeneration,
         capabilities: appCapabilities,

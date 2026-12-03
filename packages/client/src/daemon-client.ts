@@ -648,6 +648,8 @@ export interface DaemonClientConfig {
   url: string;
   clientId: string;
   clientType?: "mobile" | "browser" | "cli" | "mcp";
+  /** Name and platform this client shows in the host's Connected clients list (ADR-0087). */
+  clientInfo?: import("@jagentdesk/protocol/daemon-clients").HelloClientInfo;
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
@@ -3272,6 +3274,39 @@ export class DaemonClient {
       })
     ).directory;
   }
+  /** ADR-0087 "Connected clients": the sessions connected to this host. */
+  async listConnectedClients(options?: {
+    includeInternal?: boolean;
+  }): Promise<import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot> {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "daemon.clients.list.request",
+        ...(options?.includeInternal ? { includeInternal: true } : {}),
+      },
+      responseType: "daemon.clients.list.response",
+    });
+    return { sessions: result.sessions };
+  }
+
+  observeConnectedClients(options?: {
+    includeInternal?: boolean;
+  }): OwnedSubscription<import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot> {
+    return this.owned.observe(async (accept) => {
+      const result = await this.sendCorrelatedSessionRequest({
+        message: {
+          type: "daemon.clients.list.request",
+          observe: true,
+          ...(options?.includeInternal ? { includeInternal: true } : {}),
+        },
+        responseType: "daemon.clients.list.response",
+      });
+      if (!result.subscriptionId) throw new Error("Host omitted subscription identity");
+      const snapshot = { sessions: result.sessions, subscriptionId: result.subscriptionId };
+      accept(snapshot);
+      return snapshot;
+    });
+  }
+
   observeHosts(): OwnedSubscription<HostDirectory> {
     this.requireConnectedHosts();
     return this.owned.observe(async (accept) => {
@@ -13500,6 +13535,7 @@ export class DaemonClient {
           type: "hello",
           clientId: this.config.clientId,
           clientType: this.config.clientType ?? "cli",
+          ...(this.config.clientInfo ? { clientInfo: this.config.clientInfo } : {}),
           protocolVersion: 1,
           ...(this.config.sessionPermissions
             ? { sessionPermissions: this.config.sessionPermissions }

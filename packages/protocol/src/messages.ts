@@ -1,4 +1,11 @@
 import {
+  HelloClientInfoSchema,
+  DaemonClientsListRequestSchema,
+  DaemonClientsListResponseSchema,
+  DaemonClientsChangedSchema,
+} from "./daemon-clients.js";
+export * from "./daemon-clients.js";
+import {
   HostPairingRequestSchemas,
   HostPairingResponseSchemas,
   DeviceKindSchema,
@@ -4919,6 +4926,7 @@ export const SubscriptionReleaseResponseSchema = z.object({
 });
 
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
+  DaemonClientsListRequestSchema,
   ...HostPairingRequestSchemas,
   TunnelProvidersListRequestSchema,
   TunnelExposuresListRequestSchema,
@@ -5809,6 +5817,8 @@ export const ServerInfoStatusPayloadSchema = z
         relay: z.boolean().optional(),
         checkoutDiffAll: z.boolean().optional(),
         backgroundWorkspaces: z.boolean().optional(),
+        // COMPAT(connectedClients): added in v0.12.11, remove gate after 2027-06-04.
+        connectedClients: z.boolean().optional(),
       })
       .optional(),
   })
@@ -10481,6 +10491,8 @@ const SessionOutboundPluginOptions = [
   ...ProxyResponseSchemas,
   ...ProxyPushSchemas,
   ...AgentDetachedResponseSchemas,
+  DaemonClientsListResponseSchema,
+  DaemonClientsChangedSchema,
 ] as const;
 
 type SessionOutboundOptions = [
@@ -11721,6 +11733,8 @@ export const WSHelloMessageSchema = z.object({
   nonce: z.string().min(1).optional(),
   signature: z.string().min(1).optional(),
   devicePublicKeyB64: z.string().min(1).optional(),
+  // COMPAT(connectedClients): added in v0.12.11; older clients omit clientInfo and older daemons ignore it.
+  clientInfo: HelloClientInfoSchema.optional(),
 });
 
 export const WSRecordingStateMessageSchema = z.object({
