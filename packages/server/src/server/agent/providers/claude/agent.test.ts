@@ -4301,6 +4301,7 @@ describe("ClaudeAgentSession context window usage", () => {
         [
           notification("code-mode-opt-in", "Code Mode isn't available.", "medium"),
           notification("urgent", "Something needs attention.", "immediate"),
+          notification("stop-hook-error", "stop hook problem · ctrl+o to see", "immediate"),
           createSuccessResult(),
         ],
       ]),
@@ -4318,6 +4319,7 @@ describe("ClaudeAgentSession context window usage", () => {
       ).toEqual([
         { type: "notification", level: "info", message: "Code Mode isn't available." },
         { type: "notification", level: "warning", message: "Something needs attention." },
+        { type: "notification", level: "warning", message: "stop hook problem" },
       ]);
       expect(
         logs
@@ -4326,6 +4328,7 @@ describe("ClaudeAgentSession context window usage", () => {
       ).toEqual([
         { level: 30, key: "code-mode-opt-in", text: "Code Mode isn't available." },
         { level: 40, key: "urgent", text: "Something needs attention." },
+        { level: 40, key: "stop-hook-error", text: "stop hook problem · ctrl+o to see" },
       ]);
     } finally {
       await session.close();
