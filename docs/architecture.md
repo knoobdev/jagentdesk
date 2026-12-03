@@ -76,6 +76,23 @@ packaged app must not set a dock icon (the decoded PNG stays as 32 MB of CoreGra
 every process that runs from `app.asar` keeps the archive header, about 1 KB per file, so vendor
 files no process loads stay out of the archive (`packages/desktop/electron-builder.yml`).
 
+The daemon follows the same rule for anything one feature or provider needs: provider SDKs (Claude
+Agent SDK, ACP, the MCP client), the highlight grammars, Kubernetes, SSH, database drivers and
+single-feature libraries (node-forge, markdown-it, the OpenAI SDK) load with the first session,
+diff or request that uses them. An `import()` inside the async path is the boundary; a CommonJS
+package used from synchronous code goes through a lazy `createRequire` call instead. `vi.mock`
+does not reach a `createRequire` call, so a package that tests mock stays on `import()`. The idle daemon still
+holds the wire schemas (`@jagentdesk/protocol/messages`, ~40 MB of heap): every inbound message is
+parsed against them. `exports.test.ts` fails when the daemon entry imports a first-use package
+statically.
+
+In the desktop window, every `<webview>` and every sandboxed `<iframe>` is a renderer process of its
+own (Chromium isolates sandboxed frames; a `srcdoc` frame with `sandbox="allow-scripts"` adds one).
+No such process may outlive what is on screen or in use: agentic browser tabs sleep after five
+minutes ([agentic-browser.md](agentic-browser.md)), a finished Mermaid diagram is shown as an
+`<img>` of the SVG its frame rendered, and HTML, artifact and document previews in a panel left for
+five minutes unmount (`useRetainedPanelReleased`).
+
 Project identity is daemon-global rather than session-owned. After registry bootstrap, the daemon's
 project Git observer keeps one non-recursive watch on each lexically equivalent active project root
 and listens only for the root `.git` entry, with a slow rescan as a missed-event fallback. It runs
