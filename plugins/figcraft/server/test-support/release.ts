@@ -62,7 +62,7 @@ export interface ReleaseServer {
 }
 
 /** Serves the cached release like GitHub's download URLs. */
-export async function serveRelease(dir: string): Promise<ReleaseServer> {
+export async function serveRelease(dir: string, port = 0): Promise<ReleaseServer> {
   const requests: string[] = [];
   const server = http.createServer((req, res) => {
     const name = decodeURIComponent((req.url ?? "/").split("?")[0].slice(1));
@@ -76,10 +76,10 @@ export async function serveRelease(dir: string): Promise<ReleaseServer> {
     res.writeHead(200, { "content-length": size, "content-type": "application/octet-stream" });
     createReadStream(file).pipe(res);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const bound = (server.address() as AddressInfo).port;
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: `http://127.0.0.1:${bound}`,
     requests,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

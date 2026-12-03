@@ -99,7 +99,8 @@ function authorized(req: http.IncomingMessage): boolean {
   return req.headers["x-figma-token"] === FAKE_TOKEN;
 }
 
-export async function startFakeFigma(): Promise<FakeFigma> {
+/** `port` 0 picks a free port; the live proof harness passes a fixed one. */
+export async function startFakeFigma(port = 0): Promise<FakeFigma> {
   const state = {
     version: "100",
     restCalls: [] as string[],
@@ -231,9 +232,8 @@ export async function startFakeFigma(): Promise<FakeFigma> {
       });
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  const url = `http://127.0.0.1:${port}`;
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     url,
     mcpUrl: `${url}/mcp`,

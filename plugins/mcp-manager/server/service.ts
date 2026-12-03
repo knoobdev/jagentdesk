@@ -824,17 +824,15 @@ export class McpManagerService {
             .join(",")}`,
       )
       .join(";");
-    return (
-      builtin +
-      "|" +
-      this.store
-        .using(agentId)
-        .map((id) => {
-          const record = this.store.get(id);
-          return `${id}=${record ? record.tools.map((tool) => tool.name).join(",") : ""}`;
-        })
-        .join(";")
-    );
+    const installed = this.store
+      .using(agentId)
+      .map((id) => {
+        const record = this.store.get(id);
+        return `${id}=${record ? record.tools.map((tool) => tool.name).join(",") : ""}`;
+      })
+      .join(";");
+    // Unchanged for hosts without built-in servers, so their catalogs keep their cache key.
+    return builtin ? `${builtin}|${installed}` : installed;
   }
 
   // ── tool calls ──

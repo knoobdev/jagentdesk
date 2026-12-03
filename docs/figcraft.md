@@ -1,0 +1,90 @@
+# FigCraft
+
+The `figcraft` built-in ("FigCraft", off by default) runs the FigCraft design app
+(github.com/storytold/figcraft, MIT OR Apache-2.0) inside JAgentDesk: a Tools screen, an embedded
+editor, an agent chat, an MCP server for agents, and an optional Figma account. Spec 48 and
+ADR-0086 in the spec repo. Code: `plugins/figcraft/`.
+
+## Install
+
+Turning it on downloads the release pinned in `plugins/figcraft/server/release.ts` (the CLI for the
+host's OS/arch plus `figcraft-web`) into `$JAGENTDESK_HOME/builtin-plugins/figcraft/<version>/`.
+Each archive is hashed while it streams and must match the SHA-256 copied from the release's
+`SHA256SUMS.txt`; a mismatch installs nothing and the screen shows the error with Retry. Linux and
+Windows have no separate CLI asset, so the app archive is downloaded and only `figcraft-cli` is
+used. To update FigCraft, change the version and every hash together.
+
+Every one-shot CLI run (`render`, `convert`, `export`, `run`) passes `--automation-read-root` /
+`--automation-write-root`, so a design file cannot make the CLI touch the rest of the disk.
+
+## Protocol
+
+Schemas: `packages/protocol/src/figcraft/rpc-schemas.ts`. Client: `client.figcraft(type, params)`,
+gated on `server_info.features.figcraft`. Names follow [RPC namespacing](rpc-namespacing.md), so
+spec 48.5's `figcraft.status` is `figcraft.get_status`, `figcraft.web.asset` is
+`figcraft.web.get_asset` and `writeAccess` is `write_access`. Added beyond 48.5:
+`install.retry`, `files.create`, `files.import`, `files.inspect` (page list for the preview grid)
+and `figma.teams.add` (Figma's REST API cannot list a user's teams; the user pastes a team URL).
+
+File bytes travel base64. The web build is served in 2 MB slices (`offset`, `length`); the
+25 MB wasm would not fit one message. Pushes: `figcraft.status.changed`, `figcraft.file.changed`
+(a design this session read changed on disk), `figcraft.figma.save.progress`,
+`figcraft.figma.accounts.changed`.
+
+## The embedded editor
+
+The editor is an `<iframe srcdoc>`. A srcdoc document has the app's origin on every web target
+(browser and Electron), which FigCraft's host bridge requires, without a custom protocol, a static
+route or a service worker. The app turns the web build's files into `blob:` URLs and rewrites the
+glue's `./snippets/…` import to its blob URL (`client/editor-page.ts`).
+
+A srcdoc page has no query string, so `?host=parent&save=managed` cannot be used. The page sets
+`data-host="page" data-save="managed"` on FigCraft's canvas instead and the app exchanges the
+`figcraft:*` messages as CustomEvents on that canvas (craft-web-host contract v1, same fields).
+Build `bytes` with the frame's own `Uint8Array`: FigCraft checks `instanceof` in its realm.
+
+Save is confirmed: the app answers `figcraft:saved` only after `figcraft.files.write` succeeded
+(atomic write, `conflict` when the file changed since it was read). Without an answer FigCraft keeps
+the changes unsaved and reports it after 30 s. Downloaded bytes stay in IndexedDB per version and
+hash. Phones get previews and chat only.
+
+## Agents
+
+While the plugin is on, it registers `figcraft-cli mcp --headless` in the core registry
+`packages/server/src/server/plugins/builtin/plugin-mcp-servers.ts`. MCP Manager lists it as a
+built-in server (`builtinPluginId`, command not editable) and gives every agent its tools as
+`mcp__figcraft__<tool>`. One process per agent, read and write root = the agent's cwd (Designs when
+it has none), stopped after five idle minutes; turning the plugin off stops them all. The tool list
+is read once per FigCraft version into `mcp-tools.json`.
+
+## Figma
+
+Accounts belong to this plugin (the old Figma built-in stays removed, ADR-0055). Records live in
+`builtin-plugins/figcraft/figma/accounts.json`; tokens, OAuth client ids and secrets only in the
+built-in secret store under `figcraft/figma/<accountId>/`. A personal access token goes in
+`X-Figma-Token`; OAuth tokens in `Authorization: Bearer`.
+
+Opening a Figma file writes `figma/files/<account>/<fileKey>/`: `source.json` (REST file JSON,
+image fills in `images/<ref>.png` where `figcraft-cli` looks for them), `<name>.figcraft` (the
+working copy), `baseline.json` and `meta.json`. FigCraft renumbers nodes on import, so `meta.json`
+keeps the FigCraft id → Figma id map from a parallel walk of both trees (pairs by order and name).
+
+Save to Figma (`server/figma/save-plan.ts`) diffs `baseline.json` against the working copy:
+updates in tree order, then created layers (parents first), then deletions. Each batch is one
+Plugin API script for `use_figma` on `https://mcp.figma.com/mcp`. Properties FigCraft has and the
+mapping does not (gradients, grid layout, reparenting, vector creation) go to "Not saved to Figma".
+Done batches are recorded in `meta.json`, so Retry continues with the next one; a timeout or a
+declined approval is reported as an unknown outcome to check in Figma before retrying.
+
+The MCP client is a private `codex app-server` (`codex-native-mcp.ts`, CODEX_HOME under the
+plugin's data, OAuth tokens in its own file store) driven only by native MCP methods on an
+ephemeral thread, never `turn/start` (ADR-0040). Claude Code is not used: it has no way to call an
+MCP tool without a model turn.
+
+## Test seams
+
+Environment variables read when the service starts: `JAGENTDESK_FIGCRAFT_RELEASE_URL` (release
+downloads), `JAGENTDESK_FIGCRAFT_FIGMA_API_URL` and `_FIGMA_AUTH_URL` (Figma REST and OAuth),
+`JAGENTDESK_FIGCRAFT_FIGMA_MCP_URL` (the endpoint given to the Codex client). Tests use the real
+pinned release (downloaded once into the OS temp dir), `server/test-support/fake-figma.ts` and
+`fake-codex.ts`; never the real Figma API.
