@@ -4662,6 +4662,23 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
+  /**
+   * The model provider to resume a custom-provider thread with: the thread's own provider when it
+   * belongs to this custom provider, else the explicit selection so Codex can reject a mismatch.
+   */
+  private async resolveResumeModelProvider(threadId: string): Promise<string | null> {
+    const customConfig = this.deps.customCodexConfig;
+    if (!customConfig || !this.client) return null;
+    const metadata = toObjectRecord(
+      await this.client.request("thread/read", { threadId, includeTurns: false }),
+    );
+    const savedProvider = toObjectRecord(metadata?.thread)?.modelProvider;
+    return typeof savedProvider === "string" &&
+      Object.hasOwn(customConfig.model_providers, savedProvider)
+      ? savedProvider
+      : customConfig.model_provider;
+  }
+
   private async ensureThreadLoaded(
     options: { allowArchivedHistory?: boolean } = {},
   ): Promise<void> {
@@ -4683,24 +4700,12 @@ export class CodexAppServerAgentSession implements AgentSession {
       const loaded = toObjectRecord(await this.client.request("thread/loaded/list", {}));
       const ids = Array.isArray(loaded?.data) ? loaded.data : [];
       if (!ids.includes(this.currentThreadId)) {
-        const customConfig = this.deps.customCodexConfig;
-        if (customConfig && codexConfig) {
-          const metadata = toObjectRecord(
-            await this.client.request("thread/read", {
-              threadId: this.currentThreadId,
-              includeTurns: false,
-            }),
-          );
-          const savedProvider = toObjectRecord(metadata?.thread)?.modelProvider;
-          // Use the thread's provider when it belongs to this custom provider.
-          // Keep the explicit selection for other threads so Codex can reject a mismatch.
-          const provider =
-            typeof savedProvider === "string" &&
-            Object.hasOwn(customConfig.model_providers, savedProvider)
-              ? savedProvider
-              : customConfig.model_provider;
-          params.modelProvider = provider;
-          codexConfig.model_provider = provider;
+        if (codexConfig) {
+          const provider = await this.resolveResumeModelProvider(this.currentThreadId);
+          if (provider) {
+            params.modelProvider = provider;
+            codexConfig.model_provider = provider;
+          }
         }
         const response = await this.client.request("thread/resume", params);
         this.rememberResolvedSandboxPolicy(response);
