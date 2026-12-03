@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
-import forge from "node-forge";
+import type forge from "node-forge";
+import { nodeForge } from "./forge.js";
 import {
   asArray,
   asBuffer,
@@ -23,8 +24,8 @@ export interface SigningKey {
 export function createSigningKey(commonName: string): SigningKey {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const privateKeyPem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
-  const csr = forge.pki.createCertificationRequest();
-  csr.publicKey = forge.pki.publicKeyFromPem(
+  const csr = nodeForge().pki.createCertificationRequest();
+  csr.publicKey = nodeForge().pki.publicKeyFromPem(
     publicKey.export({ type: "spki", format: "pem" }).toString(),
   );
   csr.setSubject([
@@ -33,8 +34,8 @@ export function createSigningKey(commonName: string): SigningKey {
     { shortName: "O", value: "JAgentDesk" },
     { shortName: "CN", value: commonName },
   ]);
-  csr.sign(forge.pki.privateKeyFromPem(privateKeyPem), forge.md.sha256.create());
-  return { privateKeyPem, csrPem: forge.pki.certificationRequestToPem(csr) };
+  csr.sign(nodeForge().pki.privateKeyFromPem(privateKeyPem), nodeForge().md.sha256.create());
+  return { privateKeyPem, csrPem: nodeForge().pki.certificationRequestToPem(csr) };
 }
 
 export function certificateDerToPem(der: Buffer): string {
@@ -46,13 +47,17 @@ export function certificateDerToPem(der: Buffer): string {
 }
 
 export function certificateSerial(der: Buffer): string {
-  const cert = forge.pki.certificateFromAsn1(forge.asn1.fromDer(der.toString("binary")));
+  const cert = nodeForge().pki.certificateFromAsn1(
+    nodeForge().asn1.fromDer(der.toString("binary")),
+  );
   return cert.serialNumber.toUpperCase();
 }
 
 export function certificateMatchesKey(der: Buffer, privateKeyPem: string): boolean {
-  const cert = forge.pki.certificateFromAsn1(forge.asn1.fromDer(der.toString("binary")));
-  const key = forge.pki.privateKeyFromPem(privateKeyPem);
+  const cert = nodeForge().pki.certificateFromAsn1(
+    nodeForge().asn1.fromDer(der.toString("binary")),
+  );
+  const key = nodeForge().pki.privateKeyFromPem(privateKeyPem);
   const publicKey = cert.publicKey as forge.pki.rsa.PublicKey;
   return publicKey.n.equals(key.n) && publicKey.e.equals(key.e);
 }

@@ -1,5 +1,6 @@
 import { JIRA_ATTACHMENT_SCHEME } from "@jagentdesk/protocol/jira/rpc-schemas";
-import MarkdownIt from "markdown-it";
+import { createRequire } from "node:module";
+import type MarkdownIt from "markdown-it";
 
 // Markdown → a small block/inline tree that both target formats (ADF for Cloud, wiki markup for
 // Data Center) render from. Users and agents write Markdown (spec 29.3); Jira stores ADF or wiki.
@@ -32,9 +33,20 @@ export type BlockNode =
   | { type: "rule" }
   | { type: "table"; header: InlineNode[][]; rows: InlineNode[][][] };
 
-const parser = new MarkdownIt("default", { html: false, linkify: false });
+// Spec 47.1: built on the first conversion, not with the daemon. markdown-it is CommonJS, so a
+// synchronous require keeps the conversion synchronous.
+const require = createRequire(import.meta.url);
+let parser: MarkdownIt | null = null;
 
-type Token = ReturnType<typeof parser.parse>[number];
+function markdownParser(): MarkdownIt {
+  if (!parser) {
+    const MarkdownItConstructor = require("markdown-it") as typeof MarkdownIt;
+    parser = new MarkdownItConstructor("default", { html: false, linkify: false });
+  }
+  return parser;
+}
+
+type Token = ReturnType<MarkdownIt["parse"]>[number];
 
 class TokenCursor {
   private index = 0;
@@ -54,7 +66,7 @@ class TokenCursor {
 }
 
 export function parseMarkdown(markdown: string): BlockNode[] {
-  const cursor = new TokenCursor(parser.parse(markdown, {}));
+  const cursor = new TokenCursor(markdownParser().parse(markdown, {}));
   return readBlocks(cursor, null);
 }
 

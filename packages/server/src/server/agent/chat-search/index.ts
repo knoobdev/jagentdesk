@@ -1,9 +1,21 @@
-import MarkdownIt from "markdown-it";
+import { createRequire } from "node:module";
+import type MarkdownIt from "markdown-it";
 import { setImmediate } from "node:timers/promises";
 import type { AgentTimelineRow } from "../agent-timeline-store-types.js";
 import { projectTimelineRows } from "../timeline-projection.js";
 
-const markdown = new MarkdownIt({ html: false });
+// Spec 47.1: built on the first search, not with the daemon. markdown-it is CommonJS, so a
+// synchronous require keeps this synchronous.
+const require = createRequire(import.meta.url);
+let parser: MarkdownIt | null = null;
+
+function markdownParser(): MarkdownIt {
+  if (!parser) {
+    const MarkdownItConstructor = require("markdown-it") as typeof MarkdownIt;
+    parser = new MarkdownItConstructor({ html: false });
+  }
+  return parser;
+}
 const PAGE_SIZE = 200;
 interface SearchLocation {
   seq: number;
@@ -17,7 +29,7 @@ interface SearchInput {
 
 // Discovery is deliberately approximate. Only the client can verify displayed text.
 function searchableMarkdown(text: string): string {
-  return markdown
+  return markdownParser()
     .parse(text, {})
     .map((token) => {
       if (token.type === "inline") {

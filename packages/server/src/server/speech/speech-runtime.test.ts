@@ -19,7 +19,7 @@ vi.mock("./providers/local/runtime.js", () => ({
 
 vi.mock("./providers/openai/runtime.js", () => ({
   getOpenAiSpeechAvailability: () => ({ configured: false }),
-  initializeOpenAiSpeechServices: (args: {
+  initializeOpenAiSpeechServices: async (args: {
     existing: {
       turnDetectionService: TurnDetectionProvider | null;
       sttService: SpeechToTextProvider | null;

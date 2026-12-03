@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import forge from "node-forge";
+import { nodeForge } from "./forge.js";
 import { parseProfile } from "./certs.js";
 import { asString, buildXmlPlist, parsePlistDict } from "./plist.js";
 
@@ -43,16 +43,16 @@ export class SignError extends Error {
 
 function pkcs12(input: SignInput, password: string): Buffer {
   const certs = [input.certificatePem, ...input.chainPem].map((pem) =>
-    forge.pki.certificateFromPem(pem),
+    nodeForge().pki.certificateFromPem(pem),
   );
-  const asn1 = forge.pkcs12.toPkcs12Asn1(
-    forge.pki.privateKeyFromPem(input.privateKeyPem),
+  const asn1 = nodeForge().pkcs12.toPkcs12Asn1(
+    nodeForge().pki.privateKeyFromPem(input.privateKeyPem),
     certs,
     password,
     // 3DES: the one PKCS#12 cipher both macOS `security import` and OpenSSL 3 read.
     { algorithm: "3des" },
   );
-  return Buffer.from(forge.asn1.toDer(asn1).getBytes(), "binary");
+  return Buffer.from(nodeForge().asn1.toDer(asn1).getBytes(), "binary");
 }
 
 async function privateDir(prefix: string): Promise<string> {
@@ -220,10 +220,10 @@ export class CodesignSigner implements Signer {
   }
 
   private async signBundle(input: SignInput, scratch: string): Promise<void> {
-    const cert = forge.pki.certificateFromPem(input.certificatePem);
-    const identity = forge.md.sha1
-      .create()
-      .update(forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes())
+    const cert = nodeForge().pki.certificateFromPem(input.certificatePem);
+    const identity = nodeForge()
+      .md.sha1.create()
+      .update(nodeForge().asn1.toDer(nodeForge().pki.certificateToAsn1(cert)).getBytes())
       .digest()
       .toHex()
       .toUpperCase();

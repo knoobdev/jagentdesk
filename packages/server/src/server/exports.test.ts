@@ -66,6 +66,37 @@ test("the daemon entry loads Kubernetes, SSH, database drivers and the wire clie
   ).toEqual([]);
 });
 
+// Spec 47.1 (perf3): provider SDKs, the MCP client, the syntax grammars and the libraries of
+// single features load with the first session, server, diff or feature that needs them. Each was
+// measured in the idle daemon's heap (MB): Claude Agent SDK ~10, highlight grammars 8.4, MCP
+// client 3.9, node-forge ~3, ACP SDK 2.5, OpenAI 1.8, ajv 0.8, qrcode 0.7, markdown-it ~0.5.
+const FIRST_USE_PACKAGES = [
+  "@anthropic-ai/claude-agent-sdk",
+  "@modelcontextprotocol/sdk",
+  "@agentclientprotocol/sdk",
+  "node-forge",
+  "markdown-it",
+  "openai",
+  "ajv",
+  "qrcode",
+];
+const FIRST_USE_WORKSPACE_FILES = /\/packages\/highlight\//;
+// Plugin agent tools describe their input with it (plugins/agent-tools.ts); it is the SDK's
+// JSON-schema helper, not its client.
+const ALLOWED_SDK_PATHS = new Set(["@modelcontextprotocol/sdk/server/zod-json-schema-compat.js"]);
+
+test("the daemon entry loads provider SDKs, the MCP client and the syntax grammars on first use", async () => {
+  const { inputs, externals } = await staticDependencies("./daemon-worker.ts");
+  expect(inputs.filter((file) => FIRST_USE_WORKSPACE_FILES.test(file))).toEqual([]);
+  expect(
+    FIRST_USE_PACKAGES.filter((name) =>
+      externals.some(
+        (path) => !ALLOWED_SDK_PATHS.has(path) && (path === name || path.startsWith(`${name}/`)),
+      ),
+    ),
+  ).toEqual([]);
+});
+
 async function runtimeDependencies(entry: string): Promise<string[]> {
   return (await bundleGraph(entry, { staticOnly: false })).inputs;
 }
