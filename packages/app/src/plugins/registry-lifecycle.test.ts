@@ -1,5 +1,10 @@
 import { createPluginHosts } from "./hosts";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+
+// The plugin host graph reaches expo-router, whose CommonJS build requires react-native's Flow
+// source, which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import { createJAgentDeskApi } from "@jagentdesk/client";
 import { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import { PluginRegistry } from "./registry";
@@ -9,6 +14,7 @@ function registry() {
   const released: string[] = [];
   const plugins = new PluginRegistry({
     version: "0.8.0",
+    isExecutionApproved: null,
     createRuntime: (installation) => {
       const api = createJAgentDeskApi(client);
       return {

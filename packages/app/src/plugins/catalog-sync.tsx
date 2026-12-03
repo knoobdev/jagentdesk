@@ -7,6 +7,7 @@ import { useHostFeatureAvailability } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { pluginListQueryKey } from "./plugin-list";
 import { pluginRegistry } from "./registry";
+import { isBundledPluginId, pluginExecutionApprovals } from "./execution-approval";
 
 export function PluginCatalogSync({
   serverId,
@@ -29,12 +30,20 @@ export function PluginCatalogSync({
         connected,
         supported,
         registry: pluginRegistry,
+        approvals: pluginExecutionApprovals,
+        isBundledPlugin: isBundledPluginId,
         onCatalogChanged: () => {
           void queryClient.invalidateQueries({ queryKey: pluginListQueryKey(serverId) });
         },
       }),
     [audio, client, connected, queryClient, serverId, supported],
   );
-  useEffect(() => () => pluginRegistry.removeHost(serverId), [serverId]);
+  useEffect(
+    () => () => {
+      pluginExecutionApprovals.clearHostPending(serverId);
+      pluginRegistry.removeHost(serverId);
+    },
+    [serverId],
+  );
   return null;
 }

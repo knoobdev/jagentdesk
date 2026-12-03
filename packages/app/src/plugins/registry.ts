@@ -1,3 +1,4 @@
+import { isBundledPluginId, pluginExecutionApprovals } from "./execution-approval";
 import { type AudioEngine } from "@/audio";
 import { createPluginSubscribe } from "./subscriptions";
 import { useMemo, useSyncExternalStore } from "react";
@@ -32,8 +33,44 @@ export class PluginRegistry {
     private readonly dependencies: {
       version: string | null;
       createRuntime: typeof createPluginClientRuntime;
+      /**
+       * Checks whether `(serverId, pluginId)` is approved to evaluate client code.
+       * Required so no caller can omit the gate; pass `null` only in unit tests that
+       * exercise unrelated registry mechanics.
+       */
+      isExecutionApproved: ((serverId: string, pluginId: string) => boolean) | null;
     },
   ) {}
+
+  isCompatible(entry: Pick<CatalogPlugin, "id" | "requirements">): boolean {
+    try {
+      assertPluginCompatibility({ ...entry, version: this.dependencies.version, runtime: "app" });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private isAllowed(serverId: string, pluginId: string): boolean {
+    return this.dependencies.isExecutionApproved === null
+      ? true
+      : this.dependencies.isExecutionApproved(serverId, pluginId);
+  }
+
+  /** Disposes any active installations for `serverId` that are no longer approved (e.g. blocked offline). */
+  pruneDisallowed(serverId: string): void {
+    const previous = this.byHost.get(serverId);
+    if (!previous || previous.length === 0) return;
+    const kept = previous.filter((plugin) => this.isAllowed(serverId, plugin.id));
+    const removed = previous.filter((plugin) => !this.isAllowed(serverId, plugin.id));
+    if (removed.length === 0) return;
+    for (const plugin of removed) {
+      this.evaluationErrors.delete(`${serverId}/${plugin.id}`);
+    }
+    this.byHost.set(serverId, kept);
+    this.publish();
+    for (const plugin of removed) this.dispose(plugin);
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -74,6 +111,7 @@ export class PluginRegistry {
       .map((plugin) => `${plugin.id}\0${plugin.clientBundle}`);
     const preserved = catalog.flatMap((entry) => {
       if (!sameClient) return [];
+      if (!this.isAllowed(serverId, entry.id)) return [];
       const existing = previous.find(
         (plugin) =>
           plugin.id !== options.replacePluginId &&
@@ -96,6 +134,10 @@ export class PluginRegistry {
       let lifetime: AbortController | undefined;
       try {
         if (!entry.clientBundle) return [];
+        if (!this.isAllowed(serverId, entry.id)) {
+          this.evaluationErrors.delete(key);
+          return [];
+        }
         assertPluginCompatibility({ ...entry, version: this.dependencies.version, runtime: "app" });
         const existing = preserved.find(
           (plugin) => plugin.id === entry.id && plugin.clientBundle === entry.clientBundle,
@@ -233,6 +275,10 @@ export class PluginRegistry {
 export const pluginRegistry = new PluginRegistry({
   version: resolveAppVersion(),
   createRuntime: createPluginClientRuntime,
+  // ADR-0087: installed plugins ask once per host before their client code runs; plugins that ship
+  // with JAgentDesk never ask.
+  isExecutionApproved: (serverId, pluginId) =>
+    isBundledPluginId(pluginId) || pluginExecutionApprovals.isApproved(serverId, pluginId),
 });
 
 export function useInstalledPlugins(): InstalledPlugin[] {

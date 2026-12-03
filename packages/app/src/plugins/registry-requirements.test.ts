@@ -16,6 +16,7 @@ function registry(version: string) {
   let cleanups = 0;
   const result = new PluginRegistry({
     version,
+    isExecutionApproved: null,
     createRuntime(installation) {
       starts++;
       return {
