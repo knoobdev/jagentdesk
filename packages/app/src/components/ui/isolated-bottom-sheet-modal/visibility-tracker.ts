@@ -117,6 +117,11 @@ export function createBottomSheetVisibilityTracker(opts: {
         // interrupted open can report -1 first, and an owner that hid the sheet in that window
         // already moved the tracker to closed.
         setPhase("presented");
+        // A dismiss sent before the sheet measured its layout is dropped, and the sheet still
+        // finishes opening. The owner wants it hidden, so it goes again.
+        if (!visible && isEnabled !== false) {
+          dismiss();
+        }
         return;
       }
       if (phase === "presenting" || phase === "presented") {
