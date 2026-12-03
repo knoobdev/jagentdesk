@@ -79,7 +79,10 @@ export class FigcraftSession {
     private readonly logger: Logger,
   ) {}
 
+  // The host keeps one contribution per session and calls stop() / start() again when the plugin
+  // is turned off and on, so start() must re-open what stop() closed.
   start(): void {
+    this.stopped = false;
     this.unsubscribers.push(
       this.service.onStatus((status) =>
         this.send({ type: "figcraft.status.changed", payload: { status } }),
@@ -155,7 +158,7 @@ export class FigcraftSession {
       host: this.service.hostName(),
       message:
         status.state === "unavailable"
-          ? `Unavailable: install Codex on ${this.service.hostName()}`
+          ? `Unavailable: ${status.message ?? ""}`.trim()
           : status.message,
     };
   }

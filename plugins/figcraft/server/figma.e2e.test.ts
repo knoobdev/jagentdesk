@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MemorySecretStore } from "../../../packages/server/src/server/database/secret-store.js";
 import { FigcraftService } from "./service.js";
 import { fakeCodex, type FakeCodex } from "./test-support/fake-codex.js";
+import { startFakeCodexRelease, type FakeCodexRelease } from "./test-support/fake-codex-release.js";
 import {
   FAKE_FILE_KEY,
   FAKE_PROJECT_ID,
@@ -24,6 +25,7 @@ import { linkInstalledRelease, silentLogger } from "./test-support/release.js";
 
 let figma: FakeFigma;
 let codex: FakeCodex;
+let codexRelease: FakeCodexRelease;
 let root: string;
 let service: FigcraftService;
 let unavailable: FigcraftService;
@@ -60,18 +62,29 @@ beforeAll(async () => {
   process.env.JAGENTDESK_FIGCRAFT_FIGMA_API_URL = figma.url;
   codex = fakeCodex(figma.mcpUrl);
   root = await mkdtemp(path.join(os.tmpdir(), "figcraft-figma-"));
+  codexRelease = await startFakeCodexRelease();
+  // The plugin's pinned Codex comes from a local server; the fake client stands in for running it.
   service = await newService(root, {
     remote: codex.factory,
-    findRemoteClient: async () => "codex",
+    codex: { baseUrl: codexRelease.baseUrl, assets: codexRelease.assets },
   });
   unavailableRoot = await mkdtemp(path.join(os.tmpdir(), "figcraft-nocodex-"));
-  unavailable = await newService(unavailableRoot, { findRemoteClient: async () => null });
+  // A Codex download whose hash does not match: the transport cannot be prepared.
+  const [key, asset] = Object.entries(codexRelease.assets)[0];
+  unavailable = await newService(unavailableRoot, {
+    remote: codex.factory,
+    codex: {
+      baseUrl: codexRelease.baseUrl,
+      assets: { [key]: { ...asset, sha256: "0".repeat(64) } },
+    },
+  });
 }, 600_000);
 
 afterAll(async () => {
   await service.stop();
   await unavailable.stop();
   await figma.close();
+  await codexRelease.close();
   delete process.env.JAGENTDESK_FIGCRAFT_FIGMA_API_URL;
   await rm(root, { recursive: true, force: true });
   await rm(unavailableRoot, { recursive: true, force: true });
@@ -143,6 +156,16 @@ describe("FigCraft with a Figma account", () => {
     expect(begun.authorizationUrl).toMatch(/^https:\/\/www\.figma\.com\//);
     codex.signedIn = true;
     expect(await service.remote.status()).toMatchObject({ state: "ready", client: "codex" });
+    // The transport is the plugin's own pinned Codex, installed under its data dir.
+    const install = service.codex.current();
+    expect(install.state).toBe("ready");
+    expect(
+      (install as { binary: string }).binary.startsWith(path.join(root, "codex") + path.sep),
+    ).toBe(true);
+    // A connected account + a Ready connection put `figma` in MCP Manager's list for agents.
+    expect(service.figmaMcpWanted()).toBe(true);
+    expect(service.figmaMcp.tools().map((tool) => tool.name)).toEqual(["use_figma"]);
+    expect(codex.methods).not.toContain("turn/start");
   });
 
   it("Save to Figma sends the text, fill and new frame as Plugin API operations, in order", async () => {
@@ -277,16 +300,19 @@ describe("FigCraft with a Figma account", () => {
   });
 });
 
-describe("FigCraft without Codex", () => {
-  it("says Save to Figma is unavailable and still saves the working copy (A48.3b)", async () => {
+describe("FigCraft when the Codex transport cannot be prepared", () => {
+  it("says Unavailable with the reason and still saves the working copy (A48.3b)", async () => {
     const account = await unavailable.accounts.connectToken(FAKE_TOKEN);
     const opened = await unavailable.figma.open({ accountId: account.id, fileKey: FAKE_FILE_KEY });
+    const begun = await unavailable.remote.begin();
+    expect(begun.status.state).toBe("unavailable");
     const result = await unavailable.figma.save(opened.path, {
       force: false,
       onProgress: () => undefined,
     });
     expect(result.outcome).toBe("unavailable");
-    expect(result.error).toBe(`Unavailable: install Codex on ${host}`);
+    expect(result.error).toMatch(/^Unavailable: .*does not match the pinned SHA-256/);
+    expect(result.error).not.toContain("install Codex");
     const before = await unavailable.readFile(opened.path);
     const written = await unavailable.writeFile({
       path: opened.path,

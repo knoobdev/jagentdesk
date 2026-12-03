@@ -398,6 +398,25 @@ export function registerMcpManagerTools(
         },
         async (args: unknown, { signal }) => {
           try {
+            if (server.askBeforeRiskyCalls && toolNeedsApproval(tool.name, tool.annotations)) {
+              const decision = await context.requestPermission(agentId, {
+                name: agentToolName(server.id, tool.name),
+                kind: "tool",
+                title: `${server.name}: ${tool.name}`,
+                description: tool.description ?? `Call ${tool.name} on ${server.name}`,
+                input: (args ?? {}) as Record<string, unknown>,
+                metadata: {
+                  mcpToolCall: {
+                    serverId: server.id,
+                    serverName: server.name,
+                    tool: tool.name,
+                    destructive: tool.annotations?.destructiveHint === true,
+                  },
+                },
+              });
+              if (decision.behavior !== "allow")
+                return failure(`The user declined ${tool.name} on ${server.name}.`);
+            }
             const result = await server.callTool({
               agentId,
               cwd: context.resolveCallerAgent()?.cwd ?? null,

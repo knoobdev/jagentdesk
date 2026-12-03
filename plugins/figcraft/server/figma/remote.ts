@@ -1,11 +1,13 @@
-import path from "node:path";
 import type { Logger } from "pino";
 import {
-  findCodexForNativeMcp,
   isNativeMcpUnknownMethod,
   spawnCodexNativeMcpClient,
   type NativeMcpRpcClient,
+  type PluginMcpTool,
 } from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import type { CodexInstaller } from "../codex/installer.js";
 
 // Save to Figma's transport (spec 48.3b, ADR-0086 §2, ADR-0040): Figma's Remote MCP
 // (`https://mcp.figma.com/mcp`, tool `use_figma`) through a private `codex app-server` acting as
@@ -29,6 +31,7 @@ export const FIGMA_REMOTE_MAX_CODE_BYTES = 64 * 1024;
 
 export type RemoteState =
   | "not_set_up"
+  | "preparing"
   | "connecting"
   | "needs_sign_in"
   | "ready"
@@ -54,11 +57,13 @@ export class FigmaRemoteOutcomeUnknownError extends Error {
 }
 
 export interface FigmaRemoteOptions {
-  /** `<root>/figma/remote`. */
-  dir: string;
   logger: Logger;
-  createClient?: () => Promise<NativeMcpRpcClient>;
-  findClient?: () => Promise<string | null>;
+  /** The plugin's pinned Codex (ADR-0086 §2b); the transport never runs another binary. */
+  installer: CodexInstaller;
+  /** Marks that the user allowed saving to Figma, so a daemon restart resumes the connection. */
+  allowedFile?: string;
+  /** Tests replace the spawned `codex app-server` with a fake client. */
+  createClient?: (binary: string) => Promise<NativeMcpRpcClient>;
   timeouts?: Partial<typeof DEFAULT_TIMEOUTS>;
 }
 
@@ -91,8 +96,8 @@ export function validateFigmaAuthorizationUrl(url: unknown): string | null {
 
 export class FigmaRemote {
   private readonly timeouts: typeof DEFAULT_TIMEOUTS;
-  private readonly createClient: () => Promise<NativeMcpRpcClient>;
-  private readonly findClient: () => Promise<string | null>;
+  private readonly createClient: (binary: string) => Promise<NativeMcpRpcClient>;
+  private readonly listeners = new Set<() => void>();
   private client: NativeMcpRpcClient | null = null;
   private threadId: string | null = null;
   private starting: Promise<void> | null = null;
@@ -105,24 +110,51 @@ export class FigmaRemote {
 
   constructor(private readonly options: FigmaRemoteOptions) {
     this.timeouts = { ...DEFAULT_TIMEOUTS, ...options.timeouts };
-    this.findClient = options.findClient ?? findCodexForNativeMcp;
     this.createClient =
       options.createClient ??
-      (() =>
+      ((binary) =>
         spawnCodexNativeMcpClient({
-          codexHome: path.join(options.dir, "codex-home"),
-          workDir: path.join(options.dir, "work"),
+          command: binary,
+          codexHome: options.installer.codexHome,
+          workDir: options.installer.workDir,
         }));
   }
 
-  /** A status read never spawns or signs in, except to re-check a process already owned. */
+  /** State or tool list changed (the `figma` MCP server for agents follows it). */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    if (this.state === "ready" && this.options.allowedFile)
+      void writeFile(this.options.allowedFile, JSON.stringify({ allowed: true })).catch(
+        () => undefined,
+      );
+    for (const listener of this.listeners) listener();
+  }
+
+  /**
+   * Daemon start: when the user allowed saving to Figma before and the pinned Codex is installed,
+   * start the transport again (no download, no sign-in prompt), so the `figma` MCP server returns.
+   */
+  async resume(): Promise<void> {
+    if (!this.options.allowedFile || !existsSync(this.options.allowedFile)) return;
+    const install = await this.options.installer.load();
+    if (install.state !== "ready") return;
+    await this.ensureStarted();
+  }
+
+  /** A status read never downloads, spawns or signs in, except to re-check a process owned. */
   async status(): Promise<RemoteStatus> {
-    if (!this.client && this.state === "not_set_up") {
-      const found = await this.findClient().catch(() => null);
-      if (!found) return { state: "unavailable", client: null, message: "Codex is not installed." };
-      return { state: "not_set_up", client: "codex", message: null };
-    }
     if (this.client && this.threadId) await this.refreshStatus(this.generation);
+    if (!this.client && this.state === "not_set_up") {
+      const install = this.options.installer.current();
+      if (install.state === "preparing")
+        return { state: "preparing", client: "codex", message: null };
+      if (install.state === "unsupported")
+        return { state: "unavailable", client: null, message: install.error };
+    }
     return this.snapshot();
   }
 
@@ -130,16 +162,42 @@ export class FigmaRemote {
     return { state: this.state, client: "codex", message: this.message };
   }
 
-  /** "Allow saving to Figma": start the client and, when Figma needs it, Figma's OAuth URL. */
-  async begin(): Promise<{ status: RemoteStatus; authorizationUrl: string | null }> {
-    const found = await this.findClient().catch(() => null);
-    if (!found) {
-      this.state = "unavailable";
-      this.message = "Codex is not installed.";
-      return {
-        status: { state: "unavailable", client: null, message: this.message },
-        authorizationUrl: null,
+  /** The Figma tools the transport sees (empty unless `ready`). */
+  toolList(): PluginMcpTool[] {
+    if (this.state !== "ready") return [];
+    return Object.entries(this.tools).flatMap(([name, raw]) => {
+      if (!isRecord(raw)) return [];
+      const tool: PluginMcpTool = {
+        name,
+        description: typeof raw.description === "string" ? raw.description : null,
+        inputSchema: isRecord(raw.inputSchema) ? raw.inputSchema : { type: "object" },
       };
+      if (isRecord(raw.annotations))
+        tool.annotations = raw.annotations as PluginMcpTool["annotations"];
+      return [tool];
+    });
+  }
+
+  get ready(): boolean {
+    return this.state === "ready";
+  }
+
+  /**
+   * "Allow saving to Figma": install the pinned Codex when needed ("Preparing Figma
+   * connection…"), start it, and return Figma's OAuth URL when Figma needs a sign-in.
+   */
+  async begin(): Promise<{ status: RemoteStatus; authorizationUrl: string | null }> {
+    if (!this.client) {
+      const install = await this.options.installer.ensure();
+      if (install.state !== "ready") {
+        this.state = "unavailable";
+        this.message =
+          install.state === "failed" || install.state === "unsupported"
+            ? install.error
+            : "Codex is not ready.";
+        this.emit();
+        return { status: this.snapshot(), authorizationUrl: null };
+      }
     }
     await this.ensureStarted();
     if (this.state !== "ready") await this.refreshStatus(this.generation);
@@ -190,7 +248,9 @@ export class FigmaRemote {
     this.message = null;
     let client: NativeMcpRpcClient;
     try {
-      client = await this.createClient();
+      const install = this.options.installer.current();
+      if (install.state !== "ready") throw new Error("The Figma connection is not prepared yet.");
+      client = await this.createClient(install.binary);
     } catch (error) {
       if (generation !== this.generation) return;
       this.state = "unavailable";
@@ -222,7 +282,8 @@ export class FigmaRemote {
       this.threadId = null;
       this.tools = {};
       this.state = "error";
-      this.message = "The Figma saving helper stopped unexpectedly. Allow saving to Figma again.";
+      this.message = "The Figma connection stopped unexpectedly. Allow saving to Figma again.";
+      this.emit();
     });
     try {
       await client.request(
@@ -242,7 +303,7 @@ export class FigmaRemote {
       const started = await client.request(
         "thread/start",
         {
-          cwd: path.join(this.options.dir, "work"),
+          cwd: this.options.installer.workDir,
           ephemeral: true,
           sandbox: "read-only",
           approvalPolicy: "never",
@@ -273,6 +334,12 @@ export class FigmaRemote {
   }
 
   private async refreshStatus(generation: number): Promise<void> {
+    const before = `${this.state}|${Object.keys(this.tools).join(",")}`;
+    await this.readStatus(generation);
+    if (`${this.state}|${Object.keys(this.tools).join(",")}` !== before) this.emit();
+  }
+
+  private async readStatus(generation: number): Promise<void> {
     const client = this.client;
     const threadId = this.threadId;
     if (!client || !threadId) return;
@@ -334,35 +401,46 @@ export class FigmaRemote {
     const props = isRecord(tool) && isRecord(tool.inputSchema) ? tool.inputSchema.properties : null;
     if (!isRecord(props) || !Object.hasOwn(props, "fileKey") || !Object.hasOwn(props, "code"))
       throw new Error("Figma's MCP server does not offer use_figma with fileKey and code.");
+    return this.callTool("use_figma", {
+      fileKey: input.fileKey,
+      code: input.code,
+      description: input.description,
+      skillNames: "figma-use",
+    });
+  }
+
+  /**
+   * One `mcpServer/tool/call` to Figma's Remote MCP on the ephemeral thread (never `turn/start`).
+   * Calls run one at a time; a timeout, a restart mid-call or a declined approval is an unknown
+   * outcome. Used by Save to Figma and by the `figma` MCP server agents call.
+   */
+  async callTool(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<RemoteCallResult & { structuredContent?: unknown }> {
+    if (this.state !== "ready" || !this.client || !this.threadId)
+      throw new Error("The Figma connection is not ready. Allow saving to Figma first.");
+    if (!Object.hasOwn(this.tools, name))
+      throw new Error(`Figma's MCP server has no tool ${name}.`);
     const generation = this.generation;
     const client = this.client;
     const threadId = this.threadId;
     const run = async (): Promise<unknown> => {
       if (generation !== this.generation || this.client !== client)
         throw new FigmaRemoteOutcomeUnknownError(
-          "The Figma saving helper restarted; outcome unverified.",
+          "The Figma connection restarted; outcome unverified.",
         );
       const call = { elicited: false };
       this.activeCall = call;
       try {
         const response = await client.request(
           "mcpServer/tool/call",
-          {
-            threadId,
-            server: FIGMA_REMOTE_SERVER_NAME,
-            tool: "use_figma",
-            arguments: {
-              fileKey: input.fileKey,
-              code: input.code,
-              description: input.description,
-              skillNames: "figma-use",
-            },
-          },
+          { threadId, server: FIGMA_REMOTE_SERVER_NAME, tool: name, arguments: args },
           this.timeouts.toolCall,
         );
         if (call.elicited)
           throw new FigmaRemoteOutcomeUnknownError(
-            "Figma asked for an approval during the save; it was declined and the outcome is unverified.",
+            `Figma asked for an approval during ${name}; it was declined and the outcome is unverified.`,
           );
         return response;
       } catch (error) {
@@ -372,7 +450,7 @@ export class FigmaRemote {
           (error instanceof Error && error.message.includes("timed out"))
         )
           throw new FigmaRemoteOutcomeUnknownError(
-            `use_figma did not answer (${error instanceof Error ? error.message : String(error)}); outcome unverified.`,
+            `${name} did not answer (${error instanceof Error ? error.message : String(error)}); outcome unverified.`,
           );
         throw error;
       } finally {
@@ -387,10 +465,13 @@ export class FigmaRemote {
     const response = await result;
     if (!isRecord(response) || !Array.isArray(response.content))
       throw new FigmaRemoteOutcomeUnknownError(
-        "Figma returned a malformed use_figma result; outcome unverified.",
+        `Figma returned a malformed ${name} result; outcome unverified.`,
       );
     return {
       content: response.content as RemoteCallResult["content"],
+      ...(response.structuredContent !== undefined
+        ? { structuredContent: response.structuredContent }
+        : {}),
       ...(typeof response.isError === "boolean" ? { isError: response.isError } : {}),
     };
   }
@@ -401,6 +482,8 @@ export class FigmaRemote {
     this.client = null;
     this.threadId = null;
     this.state = "not_set_up";
+    this.tools = {};
+    this.emit();
     if (client) await client.dispose().catch(() => undefined);
   }
 }

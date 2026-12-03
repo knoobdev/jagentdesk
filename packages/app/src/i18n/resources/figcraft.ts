@@ -96,9 +96,10 @@ export const figcraftStrings = {
     allowSaving: "Allow saving to Figma",
     access: {
       not_set_up: "Not set up",
+      preparing: "Preparing Figma connection…",
       needs_sign_in: "Needs sign-in on {{host}}",
-      ready: "Ready ({{client}})",
-      unavailable: "Unavailable: install Codex on {{host}}",
+      ready: "Ready",
+      unavailable: "Unavailable: {{reason}}",
       connecting: "Connecting…",
       error: "Error: {{message}}",
     },

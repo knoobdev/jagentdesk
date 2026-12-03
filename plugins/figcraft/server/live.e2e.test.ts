@@ -81,9 +81,8 @@ beforeAll(async () => {
     logger,
     projects: () => ({ list: async () => [], forAgent: async () => null }),
     hostName: () => "test-host",
-    // No Codex: the official path can only say what it needs, so a save that reaches Figma
-    // proves Live sync carried it.
-    findRemoteClient: async () => null,
+    // Saving to Figma is never allowed here (no Codex transport set up), so a save that reaches
+    // Figma proves Live sync carried it.
   });
   await service.start();
   accountId = (await service.accounts.connectToken(FAKE_TOKEN)).id;
@@ -245,14 +244,14 @@ describe("Live sync like the Figma app (unofficial)", () => {
     ]);
     const before = multiplayer.connections;
     const first = await service.figma.save(working, { force: true, onProgress: () => undefined });
-    expect(first.outcome).toBe("unavailable");
+    expect(first.outcome).toBe("needs_sign_in");
     expect(first.notice).toMatch(/^Live sync is unavailable: Figma closed the sync connection/);
-    expect(first.error).toBe("Unavailable: install Codex on test-host");
+    expect(first.error).toBe("Allow saving to Figma first (Settings → FigCraft).");
     expect(multiplayer.connections).toBe(before + 1);
     expect(service.accounts.get(accountId)).toMatchObject({ liveSync: "unavailable" });
     // The account waits RETRY_AFTER_MS: the next save and open do not touch Live sync.
     const second = await service.figma.save(working, { force: true, onProgress: () => undefined });
-    expect(second.outcome).toBe("unavailable");
+    expect(second.outcome).toBe("needs_sign_in");
     expect(multiplayer.connections).toBe(before + 1);
     expect(RETRY_AFTER_MS).toBe(600_000);
     const logs = logLines.join("\n");

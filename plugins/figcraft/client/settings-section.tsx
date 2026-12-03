@@ -178,10 +178,13 @@ function WriteAccessRow({ serverId }: { serverId: string }) {
   }, [client]);
   const begin = useCallback(async () => {
     if (!client) return;
+    // The first time, the daemon downloads its pinned Codex transport ("Preparing Figma
+    // connection…"), which can take minutes on a slow link.
+    setAccess((current) => (current ? { ...current, state: "preparing", message: null } : current));
     const payload = await client.figcraft(
       "figcraft.figma.write_access.begin.request",
       {},
-      { timeout: 120_000 },
+      { timeout: 30 * 60_000 },
     );
     setAccess(payload.access);
     setUrl(payload.authorizationUrl);
@@ -191,7 +194,8 @@ function WriteAccessRow({ serverId }: { serverId: string }) {
   if (!access) return null;
   const label = t(`figcraft.settings.access.${access.state}`, {
     host: access.host,
-    client: access.client === "codex" ? "Codex" : (access.client ?? ""),
+    // The daemon sends "Unavailable: <reason>" whole; the reason is what follows.
+    reason: (access.message ?? "").replace(/^Unavailable:\s*/, ""),
     message: access.message ?? "",
   });
   return (
@@ -200,7 +204,7 @@ function WriteAccessRow({ serverId }: { serverId: string }) {
       <Text style={styles.value} testID="figcraft-write-access-state">
         {label}
       </Text>
-      {access.state !== "ready" && access.state !== "unavailable" ? (
+      {access.state !== "ready" && access.state !== "preparing" ? (
         <Button size="sm" variant="outline" onPress={pressBegin} testID="figcraft-allow-saving">
           {t("figcraft.settings.allowSaving")}
         </Button>

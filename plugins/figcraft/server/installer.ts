@@ -1,10 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import { createWriteStream, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { unzipSync } from "fflate";
 import type { FigcraftStatus, FigcraftWebFile } from "@jagentdesk/protocol/figcraft/rpc-schemas";
-import { execCommand } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { downloadVerified, extract } from "./download.js";
 import {
   FIGCRAFT_CLI_ASSETS,
   FIGCRAFT_RELEASE_BASE_URL,
@@ -165,8 +164,18 @@ export class FigcraftInstaller {
     try {
       await mkdir(downloads, { recursive: true });
       await mkdir(this.designsDir, { recursive: true });
-      const cliArchive = await this.download(cli, downloads);
-      const webArchive = await this.download(this.webAsset, downloads);
+      const progress = (receivedBytes: number, totalBytes: number | null) =>
+        this.publish(this.makeStatus("downloading", { receivedBytes, totalBytes }));
+      const get = (asset: FigcraftAsset) =>
+        downloadVerified({
+          asset,
+          baseUrl: this.baseUrl,
+          dir: downloads,
+          fetchImpl: this.fetchImpl,
+          onProgress: progress,
+        });
+      const cliArchive = await get(cli);
+      const webArchive = await get(this.webAsset);
       this.publish(this.makeStatus("verifying"));
       await mkdir(path.join(staging, "cli"), { recursive: true });
       await mkdir(path.join(staging, "web"), { recursive: true });
@@ -195,94 +204,6 @@ export class FigcraftInstaller {
       const reason = error instanceof Error ? error.message : String(error);
       return this.publish(this.makeStatus("failed", { error: reason }));
     }
-  }
-
-  /** Streams one asset to disk, hashing as it goes; a wrong hash deletes it and throws. */
-  private async download(asset: FigcraftAsset, dir: string): Promise<string> {
-    const target = path.join(dir, asset.file);
-    const url = `${this.baseUrl}/${asset.file}`;
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url, { redirect: "follow" });
-    } catch (error) {
-      throw new FigcraftInstallError(
-        `Could not download ${asset.file}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    if (!response.ok || !response.body) {
-      await response.body?.cancel();
-      throw new FigcraftInstallError(`Could not download ${asset.file}: HTTP ${response.status}`);
-    }
-    const total = Number(response.headers.get("content-length")) || null;
-    const hash = createHash("sha256");
-    const out = createWriteStream(target);
-    let received = 0;
-    let lastPublished = 0;
-    this.publish(this.makeStatus("downloading", { receivedBytes: 0, totalBytes: total }));
-    try {
-      const reader = response.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        hash.update(value);
-        received += value.byteLength;
-        if (!out.write(value))
-          await new Promise<void>((resolve) => out.once("drain", () => resolve()));
-        if (received - lastPublished > 1_000_000) {
-          lastPublished = received;
-          this.publish(
-            this.makeStatus("downloading", { receivedBytes: received, totalBytes: total }),
-          );
-        }
-      }
-    } finally {
-      await new Promise<void>((resolve, reject) => {
-        out.once("error", reject);
-        out.end(resolve);
-      });
-    }
-    const digest = hash.digest("hex");
-    if (digest !== asset.sha256) {
-      await rm(target, { force: true });
-      throw new FigcraftInstallError(
-        `${asset.file} does not match the pinned SHA-256 (expected ${asset.sha256}, got ${digest}).`,
-      );
-    }
-    return target;
-  }
-}
-
-async function extract(archive: string, into: string, os: string): Promise<void> {
-  if (archive.endsWith(".tar.gz")) {
-    await runTar(["-xzf", archive, "-C", into]);
-    return;
-  }
-  // bsdtar (macOS, Windows 10+) reads zip; GNU tar does not, so Linux unzips in process.
-  if (os === "darwin" || os === "win32") {
-    await runTar(["-xf", archive, "-C", into]);
-    return;
-  }
-  const entries = unzipSync(new Uint8Array(await readFile(archive)));
-  for (const [name, bytes] of Object.entries(entries)) {
-    const target = path.resolve(into, name);
-    if (!target.startsWith(path.resolve(into) + path.sep))
-      throw new FigcraftInstallError(`Unsafe path in archive: ${name}`);
-    if (name.endsWith("/")) {
-      await mkdir(target, { recursive: true });
-      continue;
-    }
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, bytes);
-  }
-}
-
-async function runTar(args: string[]): Promise<void> {
-  try {
-    await execCommand("tar", args, { maxBuffer: 16 * 1024 * 1024 });
-  } catch (error) {
-    throw new FigcraftInstallError(
-      `Could not extract the archive: ${error instanceof Error ? error.message : String(error)}`,
-    );
   }
 }
 

@@ -57,6 +57,15 @@ built-in server (`builtinPluginId`, command not editable) and gives every agent 
 it has none), stopped after five idle minutes; turning the plugin off stops them all. The tool list
 is read once per FigCraft version into `mcp-tools.json`.
 
+The same registry carries `figma` (ADR-0086 §2b, spec 48.4): while a Figma account is connected and
+the Figma connection is `Ready`, the daemon is a local MCP server whose tools are Figma's Remote MCP
+tools (`figma/mcp-proxy.ts`), each call forwarded through the Codex transport above. Every agent of
+every provider that gets JAgentDesk's MCP tools (Claude Code, Codex, OpenCode, ACP, custom API
+providers) sees `mcp__figma__<tool>` without signing in to Figma itself. Risky tools (`use_figma`)
+go through MCP Manager's permission card (`askBeforeRiskyCalls`, spec 46.5); read-only ones do not.
+Removing the last account, losing the connection or turning the plugin off unregisters it; agents
+lose the tools on their next turn.
+
 ## Figma
 
 Accounts belong to this plugin (the old Figma built-in stays removed, ADR-0055). Records live in
@@ -76,11 +85,24 @@ mapping does not (gradients, grid layout, reparenting, vector creation) go to "N
 Done batches are recorded in `meta.json`, so Retry continues with the next one; a timeout or a
 declined approval is reported as an unknown outcome to check in Figma before retrying.
 
-The MCP client is a private `codex app-server` (`codex-native-mcp.ts`, CODEX_HOME under the
-plugin's data, OAuth tokens in its own file store) driven only by native MCP methods on an
-ephemeral thread, never `turn/start` (ADR-0040). Claude Code is not used: it has no way to call an
-MCP tool without a model turn. Without Codex, Save to Figma says `Unavailable: install Codex on
-<host>` (an account with Live sync on does not need Codex).
+### The Codex transport
+
+Figma's Remote MCP accepts only clients in its catalog, so the plugin uses Codex as an MCP client,
+never as a provider (ADR-0086 §2b). On "Allow saving to Figma" it downloads the Codex release pinned
+in `plugins/figcraft/server/codex/installer.ts` (openai/codex, Apache-2.0; hashes checked as for
+FigCraft) into `builtin-plugins/figcraft/codex/<version>/` and always runs that binary: never a
+`codex` on PATH, never `~/.codex`. `codex app-server` gets the plugin's own CODEX*HOME
+(`codex/home`, which also keeps Figma's OAuth tokens), no `OPENAI*_`/`CODEX\__` variables
+(`nativeMcpEnv`), and only native MCP methods on one ephemeral thread (`mcpServerStatus/list`,
+`mcpServer/oauth/login`, `mcpServer/tool/call`), never `turn/start`, so no OpenAI account and no
+model are involved. Claude Code cannot be the transport: it has no MCP tool call outside a model
+turn.
+
+Status texts: `Not set up` · `Preparing Figma connection…` (the download) · `Needs sign-in on
+{{host}}` · `Ready` · `Unavailable: {{reason}}` (a failed download or hash, an unsupported
+platform). `codex/figma-allowed.json` marks that the user allowed saving, so a daemon restart or
+turning the plugin back on starts the transport again without a download or a sign-in prompt.
+An account with Live sync on saves without the transport.
 
 ## Live sync (unofficial, opt-in)
 
@@ -123,7 +145,10 @@ which the app sends only after the risk dialog. Code: `plugins/figcraft/server/f
 Environment variables read when the service starts: `JAGENTDESK_FIGCRAFT_RELEASE_URL` (release
 downloads), `JAGENTDESK_FIGCRAFT_FIGMA_API_URL` and `_FIGMA_AUTH_URL` (Figma REST and OAuth),
 `JAGENTDESK_FIGCRAFT_FIGMA_MCP_URL` (the endpoint given to the Codex client),
+`JAGENTDESK_FIGCRAFT_CODEX_RELEASE_URL` (Codex downloads; the pinned hashes still apply),
 `JAGENTDESK_FIGCRAFT_FIGMA_MULTIPLAYER_ORIGIN` (a local multiplayer origin Live sync may accept
 besides figma.com). Tests use the real pinned release (downloaded once into the OS temp dir),
-`server/test-support/fake-figma.ts`, `fake-codex.ts` and `fake-multiplayer.ts`; never the real
-Figma API, figma.com or a real cookie.
+`server/test-support/fake-figma.ts`, `fake-figma-mcp.ts`, `fake-codex.ts`, `fake-codex-release.ts`
+and `fake-multiplayer.ts`; never the real Figma API, figma.com or a real cookie. Two tests run the
+real pinned Codex (its archive downloaded once from GitHub and served locally) against the local
+fake Figma MCP: `codex/transport.e2e.test.ts` and `figma-mcp-agents.e2e.test.ts` (A48.3e).

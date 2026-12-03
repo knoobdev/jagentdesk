@@ -193,8 +193,8 @@ export {
 } from "./plugin-mcp-servers.js";
 // A private Codex app-server as a model-free MCP client (ADR-0040): FigCraft's Save to Figma.
 export {
-  findCodexForNativeMcp,
   isNativeMcpUnknownMethod,
+  nativeMcpEnv,
   spawnCodexNativeMcpClient,
   type NativeMcpRpcClient,
 } from "./codex-native-mcp.js";

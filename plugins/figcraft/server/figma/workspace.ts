@@ -76,7 +76,6 @@ export class FigmaWorkspace {
     private readonly rest: FigmaRestClient,
     private readonly cli: FigcraftCli,
     private readonly remote: FigmaRemote,
-    private readonly hostName: () => string,
     private readonly live: LiveSync | null = null,
   ) {}
 
@@ -342,7 +341,7 @@ export class FigmaWorkspace {
     const access = await this.remote.status();
     if (access.state === "unavailable")
       return result("unavailable", {
-        error: `Unavailable: install Codex on ${this.hostName()}`,
+        error: `Unavailable: ${access.message ?? "the Figma connection could not start."}`,
         notice,
       });
     if (access.state !== "ready")

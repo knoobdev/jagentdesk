@@ -92,3 +92,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ================================================================================
+Vendor: openai
+Project: Codex (https://github.com/openai/codex), release rust-v0.173.0
+Used: not shipped. The FigCraft built-in downloads this pinned release at run time (hash-checked)
+and runs it only as an MCP client for Figma's Remote MCP (plugins/figcraft/server/codex/).
+License: Apache-2.0 (see the release).
+================================================================================

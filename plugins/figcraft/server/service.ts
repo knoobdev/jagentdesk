@@ -9,7 +9,9 @@ import {
   type SecretStore,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { FigcraftCli, FigcraftCliError } from "./cli.js";
+import { CodexInstaller, type CodexInstallerOptions } from "./codex/installer.js";
 import { FigmaAccounts } from "./figma/accounts.js";
+import { FigmaMcpProxy } from "./figma/mcp-proxy.js";
 import { LiveSync } from "./figma/live/live-sync.js";
 import { FigmaRemote } from "./figma/remote.js";
 import { FigmaRestClient } from "./figma/rest.js";
@@ -59,7 +61,8 @@ export interface FigcraftServiceOptions {
   hostName: () => string;
   installer?: Partial<FigcraftInstallerOptions>;
   remote?: ConstructorParameters<typeof FigmaRemote>[0]["createClient"];
-  findRemoteClient?: () => Promise<string | null>;
+  /** Test seams for the pinned Codex download (base URL, assets). */
+  codex?: Partial<Omit<CodexInstallerOptions, "rootDir" | "onChange">>;
   fetchImpl?: typeof fetch;
   mcpIdleMs?: number;
 }
@@ -71,6 +74,9 @@ export class FigcraftService {
   readonly rest: FigmaRestClient;
   readonly remote: FigmaRemote;
   readonly figma: FigmaWorkspace;
+  readonly figmaMcp: FigmaMcpProxy;
+  readonly codex: CodexInstaller;
+  private readonly remoteListeners = new Set<() => void>();
   readonly live: LiveSync;
   readonly mcp: FigcraftMcpPool;
   private readonly statusListeners = new Set<(status: FigcraftStatus) => void>();
@@ -97,12 +103,20 @@ export class FigcraftService {
       fetchImpl: options.fetchImpl,
     });
     this.rest = new FigmaRestClient(this.accounts, { fetchImpl: options.fetchImpl });
-    this.remote = new FigmaRemote({
-      dir: path.join(options.rootDir, "figma-remote"),
-      logger: options.logger,
-      ...(options.remote ? { createClient: options.remote } : {}),
-      ...(options.findRemoteClient ? { findClient: options.findRemoteClient } : {}),
+    this.codex = new CodexInstaller({
+      rootDir: path.join(options.rootDir, "codex"),
+      fetchImpl: options.fetchImpl,
+      ...options.codex,
+      onChange: () => this.remoteListeners.forEach((listener) => listener()),
     });
+    this.remote = new FigmaRemote({
+      logger: options.logger,
+      installer: this.codex,
+      allowedFile: path.join(options.rootDir, "codex", "figma-allowed.json"),
+      ...(options.remote ? { createClient: options.remote } : {}),
+    });
+    this.remote.onChange(() => this.remoteListeners.forEach((listener) => listener()));
+    this.figmaMcp = new FigmaMcpProxy(this.remote);
     this.live = new LiveSync(this.accounts, options.secrets);
     this.figma = new FigmaWorkspace(
       path.join(options.rootDir, "figma", "files"),
@@ -110,7 +124,6 @@ export class FigcraftService {
       this.rest,
       this.cli,
       this.remote,
-      options.hostName,
       this.live,
     );
     this.mcp = new FigcraftMcpPool({
@@ -121,6 +134,17 @@ export class FigcraftService {
       logger: options.logger,
       idleMs: options.mcpIdleMs,
     });
+  }
+
+  /** `figma` belongs in MCP Manager: a Figma account is connected and the connection is Ready. */
+  figmaMcpWanted(): boolean {
+    return this.remote.ready && this.accounts.list().length > 0;
+  }
+
+  /** The Figma connection (Codex install or remote state) changed. */
+  onRemoteChange(listener: () => void): () => void {
+    this.remoteListeners.add(listener);
+    return () => this.remoteListeners.delete(listener);
   }
 
   hostName(): string {
@@ -139,6 +163,8 @@ export class FigcraftService {
   /** Plugin turned on: install if needed (in the background), then learn the MCP tools. */
   async start(): Promise<void> {
     await mkdir(this.options.rootDir, { recursive: true });
+    await this.codex.load();
+    void this.remote.resume().catch(() => undefined);
     const ready = await this.installer.loadInstalled();
     const after = async () => {
       if (this.installer.current().state !== "ready") return;

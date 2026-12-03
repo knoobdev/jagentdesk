@@ -354,9 +354,12 @@ export const FigcraftFigmaCommentsAddResponseSchema = response(
 );
 
 export const FigcraftWriteAccessSchema = z.object({
-  /** `not_set_up` | `needs_sign_in` | `ready` | `unavailable` | `connecting` | `error`. */
+  /**
+   * `not_set_up` | `preparing` (downloading the plugin's pinned Codex transport) |
+   * `needs_sign_in` | `ready` | `unavailable` | `connecting` | `error`.
+   */
   state: z.string(),
-  /** `codex` once a client is found. */
+  /** Always `codex`: the plugin's own pinned Codex is the MCP transport (ADR-0086 §2b). */
   client: z.string().nullable(),
   host: z.string(),
   message: z.string().nullable(),
