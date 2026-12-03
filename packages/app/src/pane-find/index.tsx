@@ -114,7 +114,6 @@ const FindField = forwardRef<
       <FieldTextInput
         ref={ref}
         autoFocus={autoFocus}
-        selectTextOnFocus
         value={value}
         onChangeText={onChangeText}
         onKeyPress={onKeyPress}
@@ -145,6 +144,9 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
     input.current?.focus();
   }, []);
   useImperativeHandle(ref, () => ({ focus }), [focus]);
+  // Select here rather than with selectTextOnFocus: React Native Web defers that
+  // selection to a timer, which then swallows keys typed right after the shortcut.
+  useLayoutEffect(focus, [focus]);
 
   const onKeyPress = useCallback(
     (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
