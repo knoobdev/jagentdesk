@@ -161,7 +161,8 @@ import { removeResidentBrowserWebview } from "@/desktop/browser/resident-webview
 import { createWorkspaceBrowser, useBrowserStore } from "@/desktop/browser/store";
 import { getDesktopHost } from "@/desktop/host";
 import { buildProviderCommand } from "@/utils/provider-command-templates";
-import { generateDraftId } from "@/stores/draft-keys";
+import { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
+import { hasUnsavedDraft, useDraftStore } from "@/stores/draft-store";
 import { resolveWorkspaceRouteId } from "@/utils/workspace-identity";
 import {
   WorkspaceTabPresentationResolver,
@@ -2582,8 +2583,24 @@ function WorkspaceScreenContent({
         void getDesktopHost()?.browser?.unregisterWorkspaceBrowser?.(browserId);
       }
       closeWorkspaceTab(persistenceKey, normalizedTabId);
+      if (input.target?.kind === "draft") {
+        const draftKey = buildDraftStoreKey({
+          serverId: normalizedServerId,
+          agentId: "",
+          draftId: input.target.draftId,
+        });
+        const drafts = useDraftStore.getState();
+        drafts.clearDraftInput({ draftKey, lifecycle: "abandoned" });
+        drafts.clearDraftMetadata({ draftKey });
+      }
     },
-    [closeWorkspaceTab, hideWorkspaceAgent, persistenceKey, unpinWorkspaceAgent],
+    [
+      closeWorkspaceTab,
+      hideWorkspaceAgent,
+      normalizedServerId,
+      persistenceKey,
+      unpinWorkspaceAgent,
+    ],
   );
 
   const focusedPaneTabState = useMemo(
@@ -3299,13 +3316,13 @@ function WorkspaceScreenContent({
   );
 
   const confirmDiscardModifiedTab = useCallback(
-    async (tabId: string): Promise<boolean> => {
+    async (tabId: string, target?: WorkspaceTabTarget | null): Promise<boolean> => {
       const attributes = getPanelInstanceAttributes({
         serverId: normalizedServerId,
         workspaceId: normalizedWorkspaceId,
         tabId,
       });
-      if (!attributes.modified) return true;
+      if (!attributes.modified && !isDraftTabModified(normalizedServerId, target)) return true;
       const resumePendingSave = attributes.suspendPendingSave?.();
       const confirmed = await confirmDialog({
         title: t("workspace.tabs.confirmations.unsavedTitle"),
@@ -3336,7 +3353,7 @@ function WorkspaceScreenContent({
       if (!tab) {
         return;
       }
-      if (!(await confirmDiscardModifiedTab(tabId))) {
+      if (!(await confirmDiscardModifiedTab(tabId, tab.target))) {
         return;
       }
       if (tab.target.kind === "terminal") {
@@ -3515,6 +3532,7 @@ function WorkspaceScreenContent({
       const groups = classifyBulkClosableTabs(tabsToClose);
       const modifiedCount = tabsToClose.filter(
         (tab) =>
+          isDraftTabModified(normalizedServerId, tab.target) ||
           getPanelInstanceAttributes({
             serverId: normalizedServerId,
             workspaceId: normalizedWorkspaceId,
@@ -4676,6 +4694,14 @@ function WorkspaceScreenContent({
     overlay: gatedWorkspaceScreen,
     content: workspaceContent,
   });
+}
+
+/** A New Agent draft tab with unsent text or attachments asks before it is discarded. */
+function isDraftTabModified(serverId: string, target: WorkspaceTabTarget | null | undefined) {
+  if (target?.kind !== "draft") return false;
+  const draftKey = buildDraftStoreKey({ serverId, agentId: "", draftId: target.draftId });
+  useDraftStore.getState().flushDraftText(draftKey);
+  return hasUnsavedDraft(useDraftStore.getState(), draftKey);
 }
 
 /** Keeps mounted workspace chrome hidden beneath the restoring gate during layout settle. */

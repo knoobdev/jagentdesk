@@ -9,6 +9,7 @@ import {
   persistAttachmentFromFileUri,
 } from "@/attachments/service";
 import { collectRetainedAttachmentIds } from "@/attachments/gc-retention";
+import { isWorkspaceTabDraftKey } from "@/stores/draft-keys";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 import { useWorkspaceAttachmentsStore } from "@/attachments/workspace-attachments-store";
@@ -31,6 +32,7 @@ import {
 import { migrateDraftInput, migratePersistedState, type MigrateLegacyImages } from "./migration";
 import { createDraftPersistStorage } from "./persistence";
 import { remapDraftKeys } from "@/stores/draft-keys";
+import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { type JsonValue } from "@jagentdesk/protocol/agent-types";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
 import { hasDraftContent } from "@/composer/draft/input-draft-core";
@@ -49,7 +51,8 @@ interface DraftStoreActions {
     draftKey: string;
     update: (current: DraftInput) => DraftInput;
   }) => void;
-
+  stageDraftText: (input: { draftKey: string; text: string }) => void;
+  flushDraftText: (draftKey: string) => void;
   /**
    * Sets the text on behalf of something other than the input, which then shows it. Use
    * `editDraftText` for the input's own edits.
@@ -64,7 +67,7 @@ interface DraftStoreActions {
     draftKey: string;
     lifecycle?: Exclude<DraftLifecycleState, "active">;
   }) => void;
-
+  discardOrphanedWorkspaceDrafts: (openDraftKeys: ReadonlySet<string>) => boolean;
   /** Plugin metadata the draft will create its agent with; see `composer/draft/metadata`. */
   patchDraftMetadata: (input: { draftKey: string; patch: Record<string, JsonValue> }) => void;
 
@@ -100,6 +103,18 @@ interface DraftStoreRuntimeState {
 }
 
 type DraftStore = DraftStoreState & DraftStoreRuntimeState & DraftStoreActions;
+
+export function hasUnsavedDraft(state: DraftStoreState, draftKey: string): boolean {
+  const record = state.drafts[draftKey];
+  return record?.lifecycle === "active" && hasDraftContent(record.input);
+}
+
+const stagedDraftText = new Map<string, AfterPaintPublication<string>>();
+
+function cancelStagedDraftText(draftKey: string): void {
+  stagedDraftText.get(draftKey)?.cancel();
+  stagedDraftText.delete(draftKey);
+}
 
 let gcScheduled = false;
 
@@ -359,12 +374,28 @@ export const useDraftStore = create<DraftStore>()(
       },
 
       updateDraftInput: ({ draftKey, update }) => {
+        get().flushDraftText(draftKey);
         const next = update(get().getDraftInput(draftKey) ?? { text: "", attachments: [] });
         if (hasDraftContent(next)) get().saveDraftInput({ draftKey, draft: next });
         else get().clearDraftInput({ draftKey, lifecycle: "abandoned" });
       },
 
+      stageDraftText: ({ draftKey, text }) => {
+        let publication = stagedDraftText.get(draftKey);
+        if (!publication) {
+          publication = new AfterPaintPublication((stagedText) => {
+            stagedDraftText.delete(draftKey);
+            get().editDraftText({ draftKey, text: stagedText });
+          });
+          stagedDraftText.set(draftKey, publication);
+        }
+        publication.stage(text);
+      },
+
+      flushDraftText: (draftKey) => stagedDraftText.get(draftKey)?.flush(),
+
       editDraftText: ({ draftKey, text }) => {
+        cancelStagedDraftText(draftKey);
         set((state) => {
           const previous = state.drafts[draftKey];
           const next = editDraftRecordText(previous, text, Date.now());
@@ -404,6 +435,7 @@ export const useDraftStore = create<DraftStore>()(
       },
 
       clearDraftInput: ({ draftKey, lifecycle }) => {
+        cancelStagedDraftText(draftKey);
         set((state) => {
           const existing = state.drafts[draftKey];
           if (!existing) {
@@ -428,6 +460,18 @@ export const useDraftStore = create<DraftStore>()(
         });
 
         scheduleAttachmentGc();
+      },
+
+      discardOrphanedWorkspaceDrafts: (openDraftKeys) => {
+        const { drafts } = get();
+        const retained = Object.entries(drafts).filter(
+          ([key, record]) =>
+            record.lifecycle !== "active" || !isWorkspaceTabDraftKey(key) || openDraftKeys.has(key),
+        );
+        if (retained.length === Object.keys(drafts).length) return false;
+        set({ drafts: Object.fromEntries(retained) });
+        scheduleAttachmentGc();
+        return true;
       },
 
       patchDraftMetadata: ({ draftKey, patch }) => {
