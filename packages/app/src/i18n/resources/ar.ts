@@ -1323,6 +1323,7 @@ export const ar: TranslationResources = {
       noHost: "لا مضيف",
       switchTitle: "تبديل المضيف",
       searchPlaceholder: "بحث عن المضيفين...",
+      allHosts: "كل المضيفين",
     },
     actions: {
       addProject: "إضافة مشروع",

@@ -15,7 +15,6 @@ import { getProviderIcon } from "@/components/provider-icons";
 import { isNative } from "@/constants/platform";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { gumloopListStyles } from "@/components/gumloop-shell/list-styles";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 import type { ScheduleDerivedState } from "@/schedules/schedule-derivation";
@@ -173,7 +172,6 @@ export function ScheduleRow({
   onDelete,
 }: ScheduleRowProps): ReactElement {
   const isCompact = useIsCompactFormFactor();
-  const isGumloop = useIsGumloopTheme();
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
@@ -205,12 +203,12 @@ export function ScheduleRow({
       settingsStyles.row,
       styles.row,
       // Spec 38 §4.6: a two-line Gumloop row (title + one meta line) is 56px.
-      isGumloop && styles.rowTwoLine,
+      styles.rowTwoLine,
       !isFirst && settingsStyles.rowBorder,
       isHovered && !isCompact && styles.rowHovered,
       pressed && styles.rowPressed,
     ],
-    [isFirst, isHovered, isCompact, isGumloop],
+    [isFirst, isHovered, isCompact],
   );
 
   return (
@@ -227,7 +225,7 @@ export function ScheduleRow({
         testID={`schedule-row-${schedule.id}`}
       >
         <View style={styles.main}>
-          <View style={isGumloop ? gumloopListStyles.rowIconCircle : styles.leading}>
+          <View style={gumloopListStyles.rowIconCircle}>
             {schedule.bot ? (
               <ScheduleBotGlyph serverId={serverId} bot={bot} size={BOT_AVATAR_SIZE} />
             ) : (
@@ -238,17 +236,12 @@ export function ScheduleRow({
             <Text style={settingsStyles.rowTitle} numberOfLines={1}>
               {title}
             </Text>
-            {isGumloop ? null : (
-              <Text style={styles.target} numberOfLines={1}>
-                {shownTarget}
-              </Text>
-            )}
             <ScheduleMeta
               schedule={schedule}
               state={state}
               serverName={serverName}
               singleHost={singleHost ?? false}
-              targetLabel={isGumloop ? shownTarget : undefined}
+              targetLabel={shownTarget}
               skipped={skipped}
             />
           </View>
@@ -445,20 +438,9 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[3],
   },
-  leading: {
-    minWidth: PROVIDER_ICON_SIZE,
-    height: BOT_AVATAR_SIZE,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   textGroup: {
     flex: 1,
     minWidth: 0,
-  },
-  target: {
-    marginTop: theme.spacing[1],
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
   trailing: {
     flexDirection: "row",
@@ -486,8 +468,8 @@ function ScheduleMeta({
   state: ScheduleDerivedState;
   serverName: string | undefined;
   singleHost: boolean;
-  /** Gumloop folds the target into this line so the row stays two lines. */
-  targetLabel?: string;
+  /** The target folds into this line so the row stays two lines. */
+  targetLabel: string;
   skipped?: string;
 }) {
   const createdAgo = useTimeAgo(new Date(schedule.createdAt));
@@ -502,10 +484,7 @@ function ScheduleMeta({
     skipped,
   });
   return (
-    <Text
-      style={[settingsStyles.rowHint, targetLabel !== undefined && styles.metaTwoLine]}
-      numberOfLines={1}
-    >
+    <Text style={[settingsStyles.rowHint, styles.metaTwoLine]} numberOfLines={1}>
       {targetLabel ? `${targetLabel} · ${meta}` : meta}
     </Text>
   );

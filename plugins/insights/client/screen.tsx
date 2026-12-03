@@ -10,7 +10,6 @@ import {
   formatTokenCount,
   Button,
   usageHistoryQueryKey,
-  useIsGumloopTheme,
   gumloopListStyles,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -73,19 +72,17 @@ function KpiTile({
   label,
   value,
   sub,
-  isGumloop,
 }: {
   Icon: KpiIcon;
   label: string;
   value: string;
   sub: string;
-  isGumloop: boolean;
 }) {
   return (
     <View style={styles.kpi}>
       <View style={styles.kpiHead}>
         <Icon size={13} uniProps={mutedColor} />
-        <Text style={[styles.kpiLabel, isGumloop && gumloopListStyles.columnHeader]}>{label}</Text>
+        <Text style={[styles.kpiLabel, gumloopListStyles.columnHeader]}>{label}</Text>
       </View>
       <Text style={styles.kpiValue} numberOfLines={1}>
         {value}
@@ -247,7 +244,6 @@ function lifetimeModelRows(lifetime: LifetimeUsage): ModelUsageRow[] {
 export function InsightsScreen({ serverId }: { serverId: string }) {
   const pageScroll = usePageScroll();
   const isCompact = useIsCompactFormFactor();
-  const isGumloop = useIsGumloopTheme();
   const insights = useUsageInsights(serverId);
   // Headline TOKENS/COST/by-model come from the daemon-persisted LIFETIME total
   // (baseline + every recorded day), NOT the live per-agent sum — so they include
@@ -395,7 +391,6 @@ export function InsightsScreen({ serverId }: { serverId: string }) {
             Icon={ThemedCpu}
             label="TOKENS"
             value={formatTokenCount(lifetimeTokens)}
-            isGumloop={isGumloop}
             sub={`${formatTokenCount(lifetime.inputTokens)} in · ${formatTokenCount(lifetime.outputTokens)} out · ${formatTokenCount(lifetime.cachedInputTokens)} cache`}
           />
           <KpiTile
@@ -403,21 +398,18 @@ export function InsightsScreen({ serverId }: { serverId: string }) {
             label="COST"
             value={lifetimeHasCost ? formatUsd(lifetime.totalCostUsd) : "—"}
             sub={lifetimeHasCost ? "reported by provider" : "not reported"}
-            isGumloop={isGumloop}
           />
           <KpiTile
             Icon={ThemedUsers}
             label="AGENTS"
             value={String(insights.agentsWithUsage)}
             sub={`of ${insights.agentCount} on host`}
-            isGumloop={isGumloop}
           />
           <KpiTile
             Icon={ThemedCpu}
             label="AVG / AGENT"
             value={formatTokenCount(insights.avgTokensPerAgent)}
             sub="tokens per agent"
-            isGumloop={isGumloop}
           />
         </View>
 
@@ -569,7 +561,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
   kpiSub: { fontSize: theme.fontSize.xs, color: theme.colors.foregroundMuted },
   // Card grid
   cardsRow: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[4] },
-  // chrome card tokens: classic themes carry surface1 / border / lg, Gumloop white / #ececec / 10.
+  // chrome card tokens (background, border, radius).
   card: {
     backgroundColor: theme.chrome.cardBackground,
     borderWidth: theme.borderWidth[1],

@@ -1,5 +1,4 @@
 import { GumloopComposerFrame } from "@/components/gumloop-shell/composer-frame";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useCallback, useMemo, type ReactNode, type Ref } from "react";
 import { View, type ViewProps } from "react-native";
 import { Maximize2, Minimize2 } from "lucide-react-native";
@@ -64,7 +63,6 @@ export function ComposerInputPresentation({
   overlay: ReactNode;
 }) {
   const { t } = useTranslation();
-  const gumloop = useIsGumloopTheme();
   // A retained tab keeps its fullscreen editor mounted while hidden; the global exit
   // action (Escape, hardware back) belongs only to the pane the user is in.
   const { isActiveComposer } = useComposerKeyboardScope();
@@ -108,7 +106,7 @@ export function ComposerInputPresentation({
           </Button>
         </View>
       ) : null}
-      <GumloopComposerFrame enabled={gumloop} fullscreen={fullscreen}>
+      <GumloopComposerFrame enabled fullscreen={fullscreen}>
         <ComposerFullscreenBody fullscreen={fullscreen}>
           <View
             ref={inputWrapperRef}

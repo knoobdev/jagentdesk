@@ -4,13 +4,15 @@ Theme objects live in `packages/app/src/styles/theme.ts`; `styles/unistyles.ts` 
 A fresh install starts on **Gumloop** (`DEFAULT_THEME`). UI and monospace font stacks are the same
 in every theme. [design.md](design.md) owns the design rules that apply on top of the tokens.
 
-| Setting value                                                         | Label in Appearance                               | Shell   |
-| --------------------------------------------------------------------- | ------------------------------------------------- | ------- |
-| `gumloop`                                                             | Gumloop                                           | Gumloop |
-| `gumloopDark`                                                         | Gumloop Dark                                      | Gumloop |
-| `light`, `dark`, `zinc`, `midnight`, `claude`, `ghostty`, `pureBlack` | Light, Dark, Zinc, Midnight, Claude, Ghostty, ... | Classic |
-| `auto`                                                                | System (Light or Dark by system appearance)       | Classic |
-| `plugin`                                                              | The selected plugin theme                         | Classic |
+Every theme renders the same shell (ADR-0084); a theme only changes colours.
+
+| Setting value                                                         | Label in Appearance                               |
+| --------------------------------------------------------------------- | ------------------------------------------------- |
+| `gumloop`                                                             | Gumloop                                           |
+| `gumloopDark`                                                         | Gumloop Dark                                      |
+| `light`, `dark`, `zinc`, `midnight`, `claude`, `ghostty`, `pureBlack` | Light, Dark, Zinc, Midnight, Claude, Ghostty, ... |
+| `auto`                                                                | System (Light or Dark by system appearance)       |
+| `plugin`                                                              | The selected plugin theme                         |
 
 Gumloop Dark is its own choice; System never selects it. Gumloop keeps its own syntax and terminal
 palettes: `applyAppearance` skips the syntax-theme setting for both Gumloop keys, and Appearance
@@ -30,10 +32,12 @@ A selected plugin theme whose plugin is gone falls back to Gumloop
 
 ## Shell
 
-The theme setting picks the shell. `useIsGumloopTheme()` and `useGumloopDesktopShell()` in
-`packages/app/src/components/gumloop-shell/use-gumloop-chrome.ts` are the only switches; branch on
-them in components, never on theme values in a style factory. The Gumloop shell lives in
-`components/gumloop-shell/`. The classic shell is `components/left-sidebar.tsx`.
+There is one shell, in `components/gumloop-shell/`, for every theme. Until v0.12.10 the Paseo
+themes brought back a classic shell (rail, long plugin list, a footer with only Usage); users read
+that as a different product, so it was removed. Never branch on the theme to change layout.
+`useGumloopDesktopShell()` in `use-gumloop-chrome.ts` only separates desktop from phone.
+`shell-i18n-keys.test.ts` fails when shell code passes `t()` a key that does not exist, which is
+how `bots.title` reached the sidebar as raw text.
 
 ### Desktop
 
@@ -93,11 +97,17 @@ the composer owns editing, queueing, and submission.
 
 ## Shell tokens
 
-`theme.chrome` (`ShellChrome` in `theme.ts`) holds the tokens shared controls read where the shells
-differ: the primary button fill, outline buttons, cards, switch geometry, title and row weights, the
-composer and send gradients. Every theme carries the full set (`classicChrome` or `gumloopChrome`)
-because Unistyles web compiles style factories against CSS variables; see
+`theme.chrome` (`ShellChrome` in `theme.ts`) holds the shell tokens shared controls read: the
+primary button fill, outline buttons, cards, switch geometry, title and row weights, the composer
+and send gradients. `shellChrome()` builds it for every theme: geometry and weights are Gumloop's,
+colours come from the theme's palette. Every theme carries the full set because Unistyles web
+compiles style factories against CSS variables; see
 [unistyles.md](unistyles.md#never-branch-on-theme-values-inside-stylesheetcreate-web).
+
+The shell reads Gumloop's colour token names (`surfaceSidebar`, `selectedRow`, `accentPink`, …). A
+Paseo palette without its own value for one takes it from the token listed in
+`PASEO_SHELL_TOKEN_SOURCES` (`selectedRow` from `surface3`, `accentPink` from `accent`);
+`theme-shell-tokens.test.ts` checks every Paseo theme against that table.
 
 `ShellChrome` still declares rail, top bar, tab bar, search, and hero-glow tokens that nothing reads.
 They are left over from the removed shell. Do not build on them.

@@ -8,7 +8,6 @@ import {
   type SegmentedControlSize,
 } from "@/components/ui/control-geometry";
 import type { Theme } from "@/styles/theme";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 type SegmentedControlIconRenderer = (props: { color: string; size: number }) => ReactNode;
@@ -49,13 +48,11 @@ function SegmentIcon({ icon, iconSize, iconColor }: SegmentIconProps) {
 
 const ThemedSegmentIcon = withUnistyles(SegmentIcon);
 
-const selectedIconMapping = (theme: Theme) => ({ iconColor: theme.colors.surface0 });
 const mutedIconMapping = (theme: Theme) => ({ iconColor: theme.colors.foregroundMuted });
 const inkIconMapping = (theme: Theme) => ({ iconColor: theme.colors.foreground });
 
-function iconMappingFor(isSelected: boolean, underline: boolean) {
-  if (!isSelected) return mutedIconMapping;
-  return underline ? inkIconMapping : selectedIconMapping;
+function iconMappingFor(isSelected: boolean) {
+  return isSelected ? inkIconMapping : mutedIconMapping;
 }
 
 export function SegmentedControl<T extends string>({
@@ -79,17 +76,16 @@ export function SegmentedControl<T extends string>({
   const labelSizeStyle = sizeStyles.label;
   const iconSize = segmentedIconSize[size];
 
-  // Gumloop shows these choices as underlined text tabs (To Do / Done / Delegated).
-  const underline = useIsGumloopTheme();
+  // These choices show as underlined text tabs (To Do / Done / Delegated).
   const containerStyle = useMemo(
     () => [
       styles.container,
       containerSizeStyle,
-      underline && styles.containerUnderline,
+      styles.containerUnderline,
       wrap && styles.containerWrap,
       style,
     ],
-    [containerSizeStyle, style, underline, wrap],
+    [containerSizeStyle, style, wrap],
   );
 
   return (
@@ -109,7 +105,6 @@ export function SegmentedControl<T extends string>({
             labelSizeStyle={labelSizeStyle}
             currentValue={value}
             onValueChange={onValueChange}
-            underline={underline}
           />
         );
       })}
@@ -127,9 +122,7 @@ function SegmentItem<T extends string>({
   labelSizeStyle,
   currentValue,
   onValueChange,
-  underline,
 }: {
-  underline: boolean;
   option: SegmentedControlOption<T>;
   isSelected: boolean;
   iconSize: number;
@@ -140,39 +133,26 @@ function SegmentItem<T extends string>({
   currentValue: T | null;
   onValueChange: (value: T) => void;
 }) {
-  const labelStyle = useMemo(() => {
-    if (underline) {
-      return [styles.label, labelSizeStyle, isSelected && styles.labelUnderlineSelected];
-    }
-    return [styles.label, labelSizeStyle, isSelected && styles.labelSelected];
-  }, [labelSizeStyle, isSelected, underline]);
+  const labelStyle = useMemo(
+    () => [styles.label, labelSizeStyle, isSelected && styles.labelUnderlineSelected],
+    [labelSizeStyle, isSelected],
+  );
   const handlePress = useCallback(() => {
     if (!option.disabled && option.value !== currentValue) {
       onValueChange(option.value);
     }
   }, [option.disabled, option.value, currentValue, onValueChange]);
   const pressableStyle = useCallback(
-    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) =>
-      underline
-        ? [
-            styles.segment,
-            segmentSizeStyle,
-            fill && styles.segmentFill,
-            styles.segmentUnderline,
-            isSelected && styles.segmentUnderlineSelected,
-            Boolean(hovered) && !isSelected && styles.segmentUnderlineHover,
-            option.disabled && styles.segmentDisabled,
-          ]
-        : [
-            styles.segment,
-            segmentSizeStyle,
-            fill && styles.segmentFill,
-            isSelected && styles.segmentSelected,
-            Boolean(hovered) && !isSelected && styles.segmentHover,
-            pressed && !isSelected && styles.segmentPressed,
-            option.disabled && styles.segmentDisabled,
-          ],
-    [fill, isSelected, option.disabled, segmentSizeStyle, underline],
+    ({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.segment,
+      segmentSizeStyle,
+      fill && styles.segmentFill,
+      styles.segmentUnderline,
+      isSelected && styles.segmentUnderlineSelected,
+      Boolean(hovered) && !isSelected && styles.segmentUnderlineHover,
+      option.disabled && styles.segmentDisabled,
+    ],
+    [fill, isSelected, option.disabled, segmentSizeStyle],
   );
   const accessibilityState = useMemo(
     () => ({ selected: isSelected, disabled: option.disabled }),
@@ -192,7 +172,7 @@ function SegmentItem<T extends string>({
         <ThemedSegmentIcon
           icon={option.icon}
           iconSize={iconSize}
-          uniProps={iconMappingFor(isSelected, underline)}
+          uniProps={iconMappingFor(isSelected)}
         />
       ) : null}
       {hideLabels ? null : (
@@ -257,15 +237,6 @@ const styles = StyleSheet.create((theme) => {
       flexShrink: 1,
       minWidth: 0,
     },
-    segmentSelected: {
-      backgroundColor: theme.colors.foreground,
-    },
-    segmentHover: {
-      backgroundColor: theme.colors.surface2,
-    },
-    segmentPressed: {
-      backgroundColor: theme.colors.surface3,
-    },
     segmentDisabled: {
       opacity: theme.opacity[50],
     },
@@ -286,10 +257,7 @@ const styles = StyleSheet.create((theme) => {
     labelMd: {
       ...geometry.segmentedLabelMd,
     },
-    labelSelected: {
-      color: theme.colors.surface0,
-    },
-    // Gumloop underline tabs: no pill, an ink bar under the selected label.
+    // Underline tabs: no pill, an ink bar under the selected label.
     containerUnderline: {
       paddingHorizontal: 0,
       paddingVertical: 0,

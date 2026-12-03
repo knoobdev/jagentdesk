@@ -9,7 +9,6 @@ import { useDatabaseHistoryStore } from "./database-history-store";
 import { DatabaseResultTable } from "./database-result-table";
 import { isWeb } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import {
   gumloopChipStyles,
   gumloopTabStyles,
@@ -83,34 +82,22 @@ function SuggestionRow({
   );
 }
 
-/** Result-set tabs: boxed in classic, Gumloop's underlined text tabs otherwise. */
-function rsTabStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.rsTab, active && styles.rsTabActive];
+/** Result-set tabs: Gumloop's underlined text tabs. */
+function rsTabStyle(active: boolean) {
   return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
 }
 
-function rsTabTextStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.rsTabText, active && styles.rsTabTextActive];
+function rsTabTextStyle(active: boolean) {
   return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
 }
 
 /** Toolbar toggles (History, Result / Query Plan / Output) read as Gumloop filter chips. */
-function toggleBtnStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return active ? [styles.tabBtn, styles.tabBtnActive] : styles.tabBtn;
+function toggleBtnStyle(active: boolean) {
   return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
 }
 
-function toggleTextStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tabText, active && styles.tabTextActive];
+function toggleTextStyle(active: boolean) {
   return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
-}
-
-function rsBarStyle(isGumloop: boolean) {
-  return isGumloop ? styles.rsBarGumloop : styles.rsBar;
-}
-
-function rsBarContentStyle(isGumloop: boolean) {
-  return isGumloop ? styles.rsBarContentGumloop : styles.rsBarContent;
 }
 
 /** One result-set tab (its own component for a stable press handler). */
@@ -126,10 +113,9 @@ function ResultSetTab({
   onPick: (id: number) => void;
 }) {
   const press = useCallback(() => onPick(id), [onPick, id]);
-  const isGumloop = useIsGumloopTheme();
   return (
-    <Pressable style={rsTabStyle(isGumloop, active)} onPress={press}>
-      <Text style={rsTabTextStyle(isGumloop, active)} numberOfLines={1}>
+    <Pressable style={rsTabStyle(active)} onPress={press}>
+      <Text style={rsTabTextStyle(active)} numberOfLines={1}>
         {label}
       </Text>
     </Pressable>
@@ -158,7 +144,6 @@ export function DatabaseSqlConsole({
   engine: DatabaseEngine;
 }) {
   const client = useHostRuntimeClient(serverId);
-  const isGumloop = useIsGumloopTheme();
   const bumpRefresh = useDatabaseViewStore((s) => s.bumpRefresh);
   const recordHistory = useDatabaseHistoryStore((s) => s.record);
   const history = useDatabaseHistoryStore((s) => s.byDatabase[databaseId] ?? EMPTY_HISTORY);
@@ -427,8 +412,8 @@ export function DatabaseSqlConsole({
         {resultSets.length > 1 ? (
           <ScrollView
             horizontal
-            style={rsBarStyle(isGumloop)}
-            contentContainerStyle={rsBarContentStyle(isGumloop)}
+            style={styles.rsBarGumloop}
+            contentContainerStyle={styles.rsBarContentGumloop}
             keyboardShouldPersistTaps="always"
           >
             {resultSets.map((rs) => (
@@ -514,22 +499,22 @@ export function DatabaseSqlConsole({
         <Pressable style={styles.tabBtn} onPress={handleExplain} disabled={running}>
           <Text style={styles.tabText}>Explain</Text>
         </Pressable>
-        <Pressable style={toggleBtnStyle(isGumloop, historyOpen)} onPress={toggleHistory}>
-          <Text style={toggleTextStyle(isGumloop, historyOpen)}>History</Text>
+        <Pressable style={toggleBtnStyle(historyOpen)} onPress={toggleHistory}>
+          <Text style={toggleTextStyle(historyOpen)}>History</Text>
         </Pressable>
         <View style={styles.writesToggle}>
           <Switch value={allowWrites} onValueChange={setAllowWrites} />
           <Text style={styles.writesLabel}>Allow writes</Text>
         </View>
         <View style={styles.toolbarSpacer} />
-        <Pressable style={toggleBtnStyle(isGumloop, tab === "result")} onPress={showResult}>
-          <Text style={toggleTextStyle(isGumloop, tab === "result")}>Result</Text>
+        <Pressable style={toggleBtnStyle(tab === "result")} onPress={showResult}>
+          <Text style={toggleTextStyle(tab === "result")}>Result</Text>
         </Pressable>
-        <Pressable style={toggleBtnStyle(isGumloop, tab === "plan")} onPress={showPlan}>
-          <Text style={toggleTextStyle(isGumloop, tab === "plan")}>Query Plan</Text>
+        <Pressable style={toggleBtnStyle(tab === "plan")} onPress={showPlan}>
+          <Text style={toggleTextStyle(tab === "plan")}>Query Plan</Text>
         </Pressable>
-        <Pressable style={toggleBtnStyle(isGumloop, tab === "output")} onPress={showOutput}>
-          <Text style={toggleTextStyle(isGumloop, tab === "output")}>Output</Text>
+        <Pressable style={toggleBtnStyle(tab === "output")} onPress={showOutput}>
+          <Text style={toggleTextStyle(tab === "output")}>Output</Text>
         </Pressable>
       </View>
 
@@ -648,13 +633,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   inspectText: { fontSize: theme.fontSize.xs, color: theme.colors.statusWarning },
   resultWrap: { flex: 1, minHeight: 0 },
-  rsBar: {
-    flexGrow: 0,
-    borderBottomWidth: theme.borderWidth[1],
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  rsBarContent: { gap: theme.spacing[1], paddingHorizontal: theme.spacing[2], paddingVertical: 4 },
   rsBarGumloop: {
     flexGrow: 0,
     borderBottomWidth: 1,
@@ -667,18 +645,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     paddingHorizontal: theme.spacing[3],
     paddingTop: theme.spacing[1],
   },
-  rsTab: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: 3,
-    borderRadius: theme.borderRadius.sm,
-  },
-  rsTabActive: { backgroundColor: theme.colors.surface2 },
-  rsTabText: {
-    fontSize: theme.fontSize.xs,
-    fontFamily: theme.fontFamily.mono,
-    color: theme.colors.foregroundMuted,
-  },
-  rsTabTextActive: { color: theme.colors.foreground },
   toolbar: {
     flexDirection: "row",
     alignItems: "center",
@@ -724,15 +690,9 @@ const styles = StyleSheet.create((theme: Theme) => ({
     paddingVertical: theme.spacing[1],
     borderRadius: theme.borderRadius.md,
   },
-  tabBtnActive: {
-    backgroundColor: theme.colors.surface2,
-  },
   tabText: {
     fontSize: theme.fontSize.xs,
     color: theme.colors.foregroundMuted,
-  },
-  tabTextActive: {
-    color: theme.colors.foreground,
   },
   errorBox: {
     padding: theme.spacing[3],

@@ -13,6 +13,9 @@ vi.mock("react-native", () => ({
   View: ({ children, testID }: { children?: React.ReactNode; testID?: string }) => (
     <div data-testid={testID}>{children}</div>
   ),
+  Text: ({ children }: { children?: React.ReactNode }) => (
+    <span data-testid="running-turn-thinking">{children}</span>
+  ),
 }));
 
 vi.mock("react-native-unistyles", () => ({
@@ -23,17 +26,12 @@ vi.mock("react-native-unistyles", () => ({
             spacing: { 1: 4, 2: 8, 3: 12, 4: 16, 6: 24 },
             colors: {
               foregroundMuted: "#aaa",
-              palette: { amber: { 500: "#f0b429", 700: "#b7791f" } },
+              accentPink: "#ff4ea6",
             },
           })
         : factory,
   },
   useUnistyles: () => ({ rt: { breakpoint: "md" } }),
-  withUnistyles: <T,>(component: T) => component,
-}));
-
-vi.mock("@/components/gumloop-shell/use-gumloop-chrome", () => ({
-  useIsGumloopTheme: () => false,
 }));
 
 vi.mock("@/components/message", () => ({
@@ -44,10 +42,6 @@ vi.mock("@/components/message", () => ({
 
 vi.mock("@/components/assistant-fork-menu", () => ({
   AssistantForkMenu: () => <button data-testid="running-turn-fork" type="button" />,
-}));
-
-vi.mock("@/components/synced-loader", () => ({
-  SyncedLoader: () => <span data-testid="running-turn-loader" />,
 }));
 
 vi.mock("@/components/retained-panel", () => ({
@@ -80,7 +74,7 @@ describe("TurnFooter", () => {
     container = null;
   });
 
-  it("places the running-turn fork between the loader and timestamp", () => {
+  it("places the running-turn fork between the thinking label and timestamp", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -104,7 +98,7 @@ describe("TurnFooter", () => {
     );
 
     expect(controls).toEqual([
-      "running-turn-loader",
+      "running-turn-thinking",
       "running-turn-fork",
       "running-turn-timestamp",
     ]);

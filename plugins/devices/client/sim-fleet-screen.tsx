@@ -8,10 +8,7 @@ import {
   SidebarResizeHandle,
   useSimChatStore,
   Gesture,
-  useIsGumloopTheme,
   useGumloopPageGutterStyle,
-  SegmentedControl,
-  useSessionStore,
   useSurfaceInView,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -56,7 +53,6 @@ import {
   needsControlSwitch,
   useDeviceScreen,
 } from "./sim-phone";
-import { SideloadPane } from "./sideload/sideload-pane";
 
 // Tiles share one size so rows stay aligned; the device (real aspect) is centered inside.
 const FRAME_H = 190;
@@ -107,12 +103,11 @@ function DeviceTile({
   const gated = isHubDevice(device);
   const select = useCallback(() => onSelect(device.udid), [device.udid, onSelect]);
   const boot = useCallback(() => onBoot(device.udid), [device.udid, onBoot]);
-  const isGumloop = useIsGumloopTheme();
 
   return (
     <Pressable
       onPress={select}
-      style={[styles.card, selected ? selectedCardStyle(isGumloop) : null]}
+      style={[styles.card, selected ? styles.cardSelectedGumloop : null]}
       accessibilityRole="button"
       accessibilityLabel={`${gated ? "Device" : "Simulator"} ${device.name}`}
       testID={`sim-tile-${device.udid}`}
@@ -165,11 +160,6 @@ function DeviceBadges({ device }: { device: SimDevice }) {
       ) : null}
     </View>
   );
-}
-
-// Gumloop marks the selected tile with its lavender/violet selection instead of the accent border.
-function selectedCardStyle(isGumloop: boolean) {
-  return isGumloop ? styles.cardSelectedGumloop : styles.cardSelected;
 }
 
 // First tile of the grid: always in view, same footprint as a device card.
@@ -482,11 +472,6 @@ function FleetGrid({
   );
 }
 
-type FleetTab = "simulators" | "sideload";
-const FLEET_TABS = [
-  { value: "simulators" as const, label: "Simulators", testID: "sims-tab-simulators" },
-  { value: "sideload" as const, label: "Sideload", testID: "sims-tab-sideload" },
-];
 // Simulators get the boot/erase panel; phones, tablets and adb emulators the control-gated one.
 function DeviceDetail({
   serverId,
@@ -534,58 +519,13 @@ function DeviceDetail({
   );
 }
 
+// Sideload (spec 26) is its own built-in with its own Tools item (ADR-0085).
 export function SimFleetScreen({ serverId }: { serverId: string }) {
   const client = useHostRuntimeClient(serverId);
-  const supportsSideload = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.sideload === true,
-  );
-  const [tab, setTab] = useState<FleetTab>("simulators");
-  if (supportsSideload && tab === "sideload") {
-    return (
-      <View style={styles.screen}>
-        <PageHeader
-          icon={Smartphone}
-          title="Sideload"
-          description="Sign apps with your Apple ID and install them on real iPhones, iPads and Android devices."
-        />
-        <FleetTabs value={tab} onChange={setTab} />
-        <SideloadPane client={client} serverId={serverId} />
-      </View>
-    );
-  }
-  return (
-    <SimulatorFleet
-      serverId={serverId}
-      client={client}
-      showTabs={supportsSideload}
-      tab={tab}
-      onTab={setTab}
-    />
-  );
+  return <SimulatorFleet serverId={serverId} client={client} />;
 }
 
-function FleetTabs({ value, onChange }: { value: FleetTab; onChange: (tab: FleetTab) => void }) {
-  const gutter = useGumloopPageGutterStyle();
-  return (
-    <View style={[styles.tabs, gutter]}>
-      <SegmentedControl options={FLEET_TABS} value={value} onValueChange={onChange} size="sm" />
-    </View>
-  );
-}
-
-function SimulatorFleet({
-  serverId,
-  client,
-  showTabs,
-  tab,
-  onTab,
-}: {
-  serverId: string;
-  client: DaemonClient | null;
-  showTabs: boolean;
-  tab: FleetTab;
-  onTab: (tab: FleetTab) => void;
-}) {
+function SimulatorFleet({ serverId, client }: { serverId: string; client: DaemonClient | null }) {
   const isCompact = useIsCompactFormFactor();
   const { width: screenWidth } = useWindowDimensions();
 
@@ -684,7 +624,6 @@ function SimulatorFleet({
         showAgentToggle={!isCompact}
         onInstall={openInstall}
       />
-      {showTabs ? <FleetTabs value={tab} onChange={onTab} /> : null}
       <FleetBanners
         error={error}
         unavailable={!loading && !availability.simctl && !hasDeviceTools}
@@ -743,11 +682,6 @@ function SimulatorFleet({
 
 const styles = StyleSheet.create((theme) => ({
   screen: { flex: 1, backgroundColor: theme.colors.surface0 },
-  tabs: {
-    paddingHorizontal: theme.spacing[4],
-    paddingTop: theme.spacing[2],
-    alignItems: "flex-start",
-  },
   headerCount: {
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
@@ -777,7 +711,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
-  // chrome card tokens: classic themes carry surface1 / lg / border, Gumloop white / 10 / #ececec.
+  // chrome card tokens (background, radius, border).
   card: {
     width: CARD_W,
     backgroundColor: theme.chrome.cardBackground,
@@ -787,7 +721,6 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[2],
     gap: theme.spacing[2],
   },
-  cardSelected: { borderColor: theme.colors.accent, backgroundColor: theme.colors.surface2 },
   cardSelectedGumloop: {
     borderColor: theme.chrome.chipActiveForeground,
     backgroundColor: theme.chrome.chipActiveBackground,

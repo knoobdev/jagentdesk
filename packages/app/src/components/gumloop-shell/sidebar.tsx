@@ -75,7 +75,7 @@ import {
   buildClientHostSettingsRoute,
   buildSettingsSectionRoute,
 } from "@/utils/host-routes";
-import { resolveSidebarNavBody, resolveSectionRoute } from "@/components/left-sidebar";
+import { resolveSidebarNavBody, resolveSectionRoute } from "@/components/sidebar/section-route";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { SidebarBotsSection } from "@/bots/sidebar-section";
 import { useSidebarMiddleHeight } from "@/bots/sidebar-store";

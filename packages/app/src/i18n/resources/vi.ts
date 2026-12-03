@@ -277,6 +277,7 @@ export const vi = {
       noHost: "Không có host",
       switchTitle: "Đổi host",
       searchPlaceholder: "Tìm host...",
+      allHosts: "Tất cả host",
     },
     actions: {
       addProject: "Thêm dự án",

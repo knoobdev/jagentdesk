@@ -1,30 +1,36 @@
-import {
-  useGumloopDesktopShell,
-  useIsGumloopTheme,
-} from "@/components/gumloop-shell/use-gumloop-chrome";
 import { GUMLOOP_PAGE_GUTTER } from "@/components/gumloop-shell/list-styles";
 import {
   usePublishCompactPageAction,
   type CompactPageAction,
 } from "@/components/gumloop-shell/compact-page-action";
-import { useMemo, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { usePathname } from "expo-router";
-import type { LucideIcon } from "lucide-react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ArrowLeft, type LucideIcon } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import type { Theme } from "@/styles/theme";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
-import { CompactBackButton } from "./compact-back-button";
 import { PageHeaderActionContext } from "./page-header-context";
 import { usePageScrolled } from "./use-page-scrolled";
 
 const iconColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
+const ThemedArrowLeft = withUnistyles(ArrowLeft);
+
+/** A `←` before the title that returns to the page's parent list (spec 45.2). */
+export interface PageHeaderBack {
+  onPress: () => void;
+  /** Accessibility label, e.g. "Back to devices". */
+  label: string;
+  /** Tooltip, e.g. "Devices". */
+  tooltip: string;
+  testID?: string;
+}
 
 interface PageHeaderProps {
-  /** The section's icon — the same one the rail / sidebar uses for it. */
+  /** The section's icon — the same one the sidebar uses for it. */
   icon: LucideIcon;
   title: string;
   /**
@@ -50,27 +56,27 @@ interface PageHeaderProps {
    * (spec 38 §4.4c).
    */
   scrolled?: boolean;
+  /** A `←` before the title on desktop (phones put theirs in their own header row). */
+  back?: PageHeaderBack | null;
 }
 
 /**
- * The one page header every full-screen page uses (Home, History, Docker, Skills, Bots, …):
- * back arrow on phones, the section icon and a bold title on one row with same-size action
- * buttons on the right, a one-line description below, then the page's tabs. Under the Gumloop
- * phone top bar it drops the title row (`PhonePageHeader`).
+ * The one page header every full-screen page uses (Home, History, Docker, Skills, Bots, …): a
+ * bold title with same-size action buttons on the right, a one-line description below, then the
+ * page's tabs. Under the phone top bar it drops the title row (`PhonePageHeader`).
  *
- * In the Gumloop desktop shell the title row is the page's top row: 60 px (72 px with a
- * description), so the title lines up with the sidebar's brand row (spec 38 §4.1, A38.4e). It
- * sits on the shared 32 px page gutter (`GUMLOOP_PAGE_GUTTER`); the page body uses the same one.
+ * On desktop the title row is the page's top row: 60 px (72 px with a description), so the title
+ * lines up with the sidebar's brand row (spec 38 §4.1, A38.4e). It sits on the shared 32 px page
+ * gutter (`GUMLOOP_PAGE_GUTTER`); the page body uses the same one.
  */
 export function PageHeader(props: PageHeaderProps) {
-  // Phones in the Gumloop theme sit under the shell's phone top bar (spec 38 §5).
-  const gumloop = useIsGumloopTheme();
+  // Phones sit under the shell's phone top bar (spec 38 §5).
   const compact = useIsCompactFormFactor();
-  return gumloop && compact ? <PhonePageHeader {...props} /> : <StandardPageHeader {...props} />;
+  return compact ? <PhonePageHeader {...props} /> : <DesktopPageHeader {...props} />;
 }
 
 /**
- * A page under the Gumloop phone top bar. The top bar names the page and carries its primary
+ * A page under the phone top bar. The top bar names the page and carries its primary
  * action as its right button (spec 38 §5), so the page keeps only its description, secondary
  * actions and tabs, on the 16 px page padding; a second title row would repeat the top bar.
  */
@@ -129,8 +135,26 @@ function PrimaryActionButton({ action }: { action: CompactPageAction }) {
   );
 }
 
-function StandardPageHeader({
-  icon,
+function BackButton({ back }: { back: PageHeaderBack }) {
+  return (
+    <Tooltip delayDuration={300}>
+      <TooltipTrigger
+        accessibilityRole="button"
+        accessibilityLabel={back.label}
+        onPress={back.onPress}
+        style={styles.back}
+        testID={back.testID ?? "page-header-back"}
+      >
+        <ThemedArrowLeft size={18} uniProps={iconColorMapping} />
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="start" offset={6}>
+        <Text style={styles.tooltip}>{back.tooltip}</Text>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function DesktopPageHeader({
   title,
   description,
   actions,
@@ -139,39 +163,29 @@ function StandardPageHeader({
   tabs,
   testID,
   scrolled,
+  back = null,
 }: PageHeaderProps) {
-  const gumloop = useGumloopDesktopShell(true);
-  const isCompact = useIsCompactFormFactor();
   const headerRef = useRef<View>(null);
-  const detectedScrolled = usePageScrolled(headerRef, gumloop && scrolled === undefined);
+  const detectedScrolled = usePageScrolled(headerRef, scrolled === undefined);
   const showDivider = scrolled ?? detectedScrolled;
-  const insets = useSafeAreaInsets();
-  const ThemedIcon = useMemo(() => withUnistyles(icon), [icon]);
-  const containerStyle = useMemo(
-    () => [
-      styles.container,
-      gumloop && styles.gumloopContainer,
-      isCompact ? { paddingTop: insets.top + 12 } : null,
-    ],
-    [gumloop, insets.top, isCompact],
-  );
   const rightSide =
     accessory || actions || primaryAction ? (
       <PageHeaderActionContext.Provider value>
-        <View style={[styles.actions, gumloop && styles.gumloopActions]}>
+        <View style={[styles.actions, styles.gumloopActions]}>
           {accessory}
           {actions}
           {primaryAction ? <PrimaryActionButton action={primaryAction} /> : null}
         </View>
       </PageHeaderActionContext.Provider>
     ) : null;
-  if (gumloop) {
-    return (
-      <View ref={headerRef} style={containerStyle} testID={testID}>
-        <View style={description ? styles.gumloopRowWithDescription : styles.gumloopRow}>
-          {/* No window title bar in this shell: the title row drags the window and a double
-              click zooms it, like the sidebar's brand row (spec 38 §4.1, A38.4h). */}
-          <TitlebarDragRegion />
+  return (
+    <View ref={headerRef} style={styles.gumloopContainer} testID={testID}>
+      <View style={description ? styles.gumloopRowWithDescription : styles.gumloopRow}>
+        {/* No window title bar in this shell: the title row drags the window and a double
+            click zooms it, like the sidebar's brand row (spec 38 §4.1, A38.4h). */}
+        <TitlebarDragRegion />
+        <View style={styles.leading}>
+          {back ? <BackButton back={back} /> : null}
           <View style={styles.gumloopTitleBlock}>
             <Text style={styles.gumloopTitle} numberOfLines={1} testID="page-header-title">
               {title}
@@ -186,29 +200,13 @@ function StandardPageHeader({
               </Text>
             ) : null}
           </View>
-          {rightSide}
-        </View>
-        {tabs ? <View style={styles.gumloopTabs}>{tabs}</View> : null}
-        {showDivider ? (
-          <View style={styles.scrollDivider} pointerEvents="none" testID="page-header-divider" />
-        ) : null}
-      </View>
-    );
-  }
-  return (
-    <View ref={headerRef} style={containerStyle} testID={testID}>
-      <View style={styles.row}>
-        <View style={styles.titleGroup}>
-          <CompactBackButton />
-          <ThemedIcon size={20} uniProps={iconColorMapping} />
-          <Text style={styles.title} numberOfLines={1} testID="page-header-title">
-            {title}
-          </Text>
         </View>
         {rightSide}
       </View>
-      {description ? <Text style={styles.description}>{description}</Text> : null}
-      {tabs ? <View style={styles.tabs}>{tabs}</View> : null}
+      {tabs ? <View style={styles.gumloopTabs}>{tabs}</View> : null}
+      {showDivider ? (
+        <View style={styles.scrollDivider} pointerEvents="none" testID="page-header-divider" />
+      ) : null}
     </View>
   );
 }
@@ -269,33 +267,21 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   gumloopActions: { height: 36, gap: 10 },
   gumloopTabs: { marginTop: 8 },
-  tabs: { marginTop: theme.spacing[2] },
+  leading: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 },
+  back: {
+    width: 32,
+    height: 32,
+    marginLeft: -8,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tooltip: { fontSize: 12, color: theme.colors.foreground },
   container: {
     paddingHorizontal: theme.spacing[4],
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[3],
     gap: theme.spacing[1],
-  },
-  row: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    rowGap: theme.spacing[2],
-    columnGap: theme.spacing[3],
-  },
-  titleGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  title: {
-    flexShrink: 1,
-    fontSize: theme.fontSize["2xl"],
-    fontWeight: theme.fontWeight.bold,
-    color: theme.colors.foreground,
   },
   actions: {
     flexDirection: "row",

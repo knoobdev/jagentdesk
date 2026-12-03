@@ -1277,6 +1277,7 @@ export const zhCN: TranslationResources = {
       noHost: "没有 Host",
       switchTitle: "切换 Host",
       searchPlaceholder: "搜索 Hosts...",
+      allHosts: "所有 Hosts",
     },
     actions: {
       addProject: "添加 project",

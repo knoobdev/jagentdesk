@@ -1,23 +1,15 @@
 import {
   gumloopChipStyles,
   gumloopTabStyles,
-  useIsGumloopTheme,
   type Theme,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
 import { useCallback, useMemo, type ReactNode } from "react";
-import {
-  Pressable,
-  Text,
-  View,
-  type StyleProp,
-  type TextStyle,
-  type ViewStyle,
-} from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 /**
  * Small building blocks of the Skills screen. They mirror the Marketplace
- * screen's tab, chip and pill chrome (same theme tokens, Gumloop-aware) so the
+ * screen's tab, chip and pill chrome (same theme tokens) so the
  * two stores read as one design (spec 22.6 "reuse marketplace tokens").
  */
 
@@ -29,14 +21,9 @@ interface SkillsTabButtonProps {
 }
 
 export function SkillsTabButton({ label, active, onPress, testID }: SkillsTabButtonProps) {
-  const isGumloop = useIsGumloopTheme();
   const state = useMemo(() => ({ selected: active }), [active]);
-  let tabStyle: StyleProp<ViewStyle> = active ? styles.tabActive : styles.tab;
-  let textStyle: StyleProp<TextStyle> = active ? styles.tabTextActive : styles.tabText;
-  if (isGumloop) {
-    tabStyle = active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
-    textStyle = active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
-  }
+  const tabStyle = active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
+  const textStyle = active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
   return (
     <Pressable
       onPress={onPress}
@@ -51,8 +38,7 @@ export function SkillsTabButton({ label, active, onPress, testID }: SkillsTabBut
 }
 
 export function SkillsTabRow({ children }: { children: ReactNode }) {
-  const isGumloop = useIsGumloopTheme();
-  return <View style={isGumloop ? gumloopTabStyles.row : styles.tabRow}>{children}</View>;
+  return <View style={gumloopTabStyles.row}>{children}</View>;
 }
 
 interface FilterChipProps<T extends string> {
@@ -70,15 +56,10 @@ export function FilterChip<T extends string>({
   onSelect,
   testID,
 }: FilterChipProps<T>) {
-  const isGumloop = useIsGumloopTheme();
   const handlePress = useCallback(() => onSelect(value), [onSelect, value]);
   const state = useMemo(() => ({ selected: active }), [active]);
-  let chipStyle: StyleProp<ViewStyle> = active ? styles.chipActive : styles.chip;
-  let textStyle: StyleProp<TextStyle> = active ? styles.chipTextActive : styles.chipText;
-  if (isGumloop) {
-    chipStyle = active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
-    textStyle = active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
-  }
+  const chipStyle = active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
+  const textStyle = active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
   return (
     <Pressable
       onPress={handlePress}
@@ -181,33 +162,6 @@ export function MetaRow({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  tabRow: {
-    flexDirection: "row",
-    gap: theme.spacing[1],
-    padding: theme.spacing[1],
-    backgroundColor: theme.colors.surface1,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-    alignSelf: "flex-start",
-  },
-  tab: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-  },
-  tabActive: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surface2,
-  },
-  tabText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
-  tabTextActive: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foreground,
-  },
   group: { gap: theme.spacing[1] },
   groupLabel: {
     fontSize: theme.fontSize.xs,
@@ -215,28 +169,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foregroundMuted,
   },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[1.5] },
-  chip: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.sm,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  chipActive: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.sm,
-    borderWidth: theme.borderWidth[1],
-    backgroundColor: theme.colors.accent,
-    borderColor: theme.colors.accent,
-  },
-  chipText: { fontSize: theme.fontSize.xs, color: theme.colors.foregroundMuted },
-  chipTextActive: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.accentForeground,
-  },
   badge: {
     backgroundColor: theme.colors.surface2,
     borderRadius: theme.borderRadius.sm,

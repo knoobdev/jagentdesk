@@ -1,6 +1,5 @@
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { offerToStopDetached } from "@/detached/stop-with-agent";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { type AutocompleteOption } from "@/components/ui/autocomplete";
 import { ComposerRecall } from "@/composer/recall";
 import {
@@ -1194,8 +1193,7 @@ function ComposerCancelButton({
   agentInterruptKeys,
   t,
 }: ComposerCancelButtonProps) {
-  const gumloop = useIsGumloopTheme();
-  const stopColor = gumloop ? "#FF4EA6" : "white";
+  const stopColor = "#FF4EA6";
   const accessibilityLabel = isCancellingAgent
     ? t("composer.cancel.cancelingAgent")
     : t("composer.cancel.stopAgent");
@@ -1214,7 +1212,7 @@ function ComposerCancelButton({
         accessibilityRole="button"
         style={cancelButtonStyle}
       >
-        <View style={[styles.cancelButtonDisc, gumloop && styles.gumloopStop]}>{icon}</View>
+        <View style={[styles.cancelButtonDisc, styles.gumloopStop]}>{icon}</View>
       </TooltipTrigger>
       <TooltipContent side="top" align="center" offset={8}>
         <View style={styles.tooltipRow}>
@@ -2559,15 +2557,14 @@ function ComposerContentImpl({
 
   // Fullscreen fills the dock slot: the chain down to the input stretches and drops
   // the inline padding, which the fullscreen presentation supplies itself.
-  const gumloop = useIsGumloopTheme();
   const inputAreaContainerStyle = useMemo(
     () => [
       styles.inputAreaContainer,
-      gumloop && styles.gumloopInputArea,
+      styles.gumloopInputArea,
       isComposerLocked && styles.inputAreaLocked,
       isFullscreen && styles.inputAreaFullscreen,
     ],
-    [isComposerLocked, isFullscreen, gumloop],
+    [isComposerLocked, isFullscreen],
   );
   const inputAreaContentStyle = useMemo(
     () => [styles.inputAreaContent, isFullscreen && styles.fullscreenFill],

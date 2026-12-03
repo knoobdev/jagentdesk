@@ -27,7 +27,6 @@ import {
   parseHostWorkspaceRouteFromPathname,
 } from "@/utils/host-routes";
 import { formatCompactWorkspaceTitle } from "@/screens/workspace/workspace-header-source";
-import { useIsGumloopTheme } from "./use-gumloop-chrome";
 import { useCompactPageAction, type CompactPageAction } from "./compact-page-action";
 import { GUMLOOP_COMPACT_ACTIONS_HOST } from "./sidebar-state";
 import type { Theme } from "@/styles/theme";
@@ -54,7 +53,7 @@ function resolveHeaderTitle(
   active: string | undefined,
   t: import("i18next").TFunction,
 ): string {
-  if (workspace) return name ?? t("workspace.header.title");
+  if (workspace) return name ?? t("workspace.tabs.fallback.workspace");
   if (pathname.includes("/settings")) return t("sidebar.actions.settings");
   if (isHostNotificationsPathname(pathname)) return t("notificationFeed.title");
   return active ?? t("sidebar.actions.home");
@@ -64,7 +63,6 @@ export function GumloopCompactHeader({ enabled }: { enabled: boolean }) {
   const compact = useIsCompactFormFactor();
   const layout = useWindowLayout();
   const verticalActions = resolveWorkspaceActionPlacement(layout) === "vertical-bar";
-  const gumloop = useIsGumloopTheme();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
@@ -121,13 +119,11 @@ export function GumloopCompactHeader({ enabled }: { enabled: boolean }) {
   const defaultAction = (
     <HeaderToggleButton
       onPress={route ? inspect : newAgent}
-      tooltipLabel={
-        route ? t("workspace.tabs.explorerSidebar.toggle") : t("sidebar.actions.newWorkspace")
-      }
+      tooltipLabel={route ? t("workspace.tabs.explorer.toggle") : t("sidebar.actions.newWorkspace")}
       tooltipKeys={NO_KEYS}
       tooltipSide="bottom"
       accessibilityLabel={
-        route ? t("workspace.tabs.explorerSidebar.toggle") : t("sidebar.actions.newWorkspace")
+        route ? t("workspace.tabs.explorer.toggle") : t("sidebar.actions.newWorkspace")
       }
       testID={route ? "compact-inspector-toggle" : "compact-new-agent"}
       style={styles.button}
@@ -142,7 +138,7 @@ export function GumloopCompactHeader({ enabled }: { enabled: boolean }) {
   let action = <PageActionOrDefault pathname={pathname}>{defaultAction}</PageActionOrDefault>;
   if (pathname.includes("/settings")) action = <View style={styles.button} />;
   else if (notificationsPage) action = settingsGear;
-  if (!enabled || !compact || !gumloop) return null;
+  if (!enabled || !compact) return null;
   return (
     <View style={rootStyle} testID="gumloop-compact-header">
       <WindowChromeSafeArea placement="inline" horizontalPadding={6} style={styles.row}>

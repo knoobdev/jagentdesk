@@ -1316,6 +1316,7 @@ export const ja: TranslationResources = {
       noHost: "ホストなし",
       switchTitle: "ホストを切り替え",
       searchPlaceholder: "ホストを検索...",
+      allHosts: "すべてのホスト",
     },
     actions: {
       addProject: "プロジェクトを追加",

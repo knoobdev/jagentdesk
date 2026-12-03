@@ -2,7 +2,6 @@ import {
   FloatingHeaderOverlay,
   useFloatingHeaderOverlayClearance,
 } from "@/components/floating-header";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { showNativeToast } from "./native-toast";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -155,7 +154,6 @@ export function ToastViewport({
   /** Sidebar placement: the distance the toasts cover above the region's bottom edge. */
   onBottomCoverageChange?: (height: number) => void;
 }) {
-  const gumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const isMobile = useIsCompactFormFactor();
@@ -272,21 +270,18 @@ export function ToastViewport({
   const toastLayout = toast?.layout;
   const toastAnimatedStyle = useMemo(
     () => [
-      ...toastSurfaceStyles(gumloop, toastVariant, toastLayout),
+      ...toastSurfaceStyles(toastVariant, toastLayout),
       {
         marginTop: placement === "sidebar" ? 0 : topOffset,
         opacity,
         transform: [{ translateY }],
       },
     ],
-    [gumloop, toastLayout, toastVariant, topOffset, opacity, translateY, placement],
+    [toastLayout, toastVariant, topOffset, opacity, translateY, placement],
   );
-  const toastMessageStyle = useMemo(
-    () => toastMessageStyles(gumloop, toastVariant),
-    [gumloop, toastVariant],
-  );
+  const toastMessageStyle = useMemo(() => toastMessageStyles(toastVariant), [toastVariant]);
 
-  const persistentCard = renderPersistentToast(placement, persistentToast, gumloop);
+  const persistentCard = renderPersistentToast(placement, persistentToast);
   const handleSidebarLayout = onBottomCoverageChange
     ? (event: LayoutChangeEvent) => reportSidebarCoverage(event, onBottomCoverageChange)
     : undefined;
@@ -332,11 +327,7 @@ export function ToastViewport({
   return placement === "panel" ? <FloatingHeaderOverlay>{content}</FloatingHeaderOverlay> : content;
 }
 
-function toastSurfaceStyles(
-  gumloop: boolean,
-  variant: ToastVariant | undefined,
-  layout: ToastLayout | undefined,
-) {
+function toastSurfaceStyles(variant: ToastVariant | undefined, layout: ToastLayout | undefined) {
   const variantStyles: Partial<Record<ToastVariant, object>> = {
     info: styles.toastInfo,
     success: styles.toastSuccess,
@@ -352,17 +343,17 @@ function toastSurfaceStyles(
     styles.toast,
     layout === "action" ? styles.toastAction : null,
     variant ? variantStyles[variant] : null,
-    gumloop ? styles.gumloopToast : null,
-    gumloop && variant ? gumloopVariantStyles[variant] : null,
+    styles.gumloopToast,
+    variant ? gumloopVariantStyles[variant] : null,
   ];
 }
 
-function toastMessageStyles(gumloop: boolean, variant: ToastVariant | undefined) {
+function toastMessageStyles(variant: ToastVariant | undefined) {
   const isError = variant === "error";
   return [
     styles.message,
     isError ? styles.messageError : null,
-    gumloop && isError ? styles.gumloopErrorText : null,
+    isError ? styles.gumloopErrorText : null,
   ];
 }
 
@@ -387,10 +378,9 @@ function defaultToastIcon(
 function renderPersistentToast(
   placement: ToastViewportPlacement,
   toast: ToastState | null,
-  gumloop: boolean,
 ): ReactNode {
   if (placement !== "sidebar" || !toast) return null;
-  return <PersistentToastCard toast={toast} gumloop={gumloop} />;
+  return <PersistentToastCard toast={toast} />;
 }
 
 function renderPersistentToastOnly(
@@ -412,14 +402,14 @@ function reportSidebarCoverage(event: LayoutChangeEvent, report: (height: number
 }
 
 /** The sidebar's persistent bar: no timer and no entry motion, so it reads as part of the list. */
-function PersistentToastCard({ toast, gumloop }: { toast: ToastState; gumloop: boolean }) {
+function PersistentToastCard({ toast }: { toast: ToastState }) {
   const style = useMemo(
     () => [
       styles.toast,
       toast.layout === "action" ? styles.toastAction : null,
-      gumloop && styles.gumloopToast,
+      styles.gumloopToast,
     ],
-    [gumloop, toast.layout],
+    [toast.layout],
   );
   return (
     <View testID={toast.testID ?? "app-toast"} style={style} accessibilityRole="alert">

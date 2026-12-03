@@ -1,5 +1,4 @@
 import { gumloopChipStyles } from "@/components/gumloop-shell/list-styles";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useCallback, useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -22,36 +21,25 @@ interface ChipProps {
   onToggle: (value: string) => void;
 }
 
-// Gumloop chips (lavender when selected) replace both the category chips and the sort pills.
-function chipStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
-  return active ? styles.chipActiveWrap : styles.chip;
+// Gumloop chips (lavender when selected) serve both the category chips and the sort pills.
+function chipStyle(active: boolean) {
+  return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
 }
-function chipTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
-  return active ? styles.chipTextActive : styles.chipText;
-}
-function sortStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
-  return active ? styles.sortTabActiveWrap : styles.sortTab;
-}
-function sortTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
-  return active ? styles.sortTabTextActive : styles.sortTabText;
+function chipTextStyle(active: boolean) {
+  return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
 }
 
 function FilterChip({ value, label, active, onToggle }: ChipProps) {
-  const isGumloop = useIsGumloopTheme();
   const handlePress = useCallback(() => onToggle(value), [onToggle, value]);
   const state = useMemo(() => ({ selected: active }), [active]);
   return (
     <Pressable
       onPress={handlePress}
-      style={chipStyle(isGumloop, active)}
+      style={chipStyle(active)}
       accessibilityRole="button"
       accessibilityState={state}
     >
-      <Text style={chipTextStyle(isGumloop, active)}>{label}</Text>
+      <Text style={chipTextStyle(active)}>{label}</Text>
     </Pressable>
   );
 }
@@ -64,17 +52,16 @@ interface SortOptionProps {
 }
 
 function SortOption({ value, label, active, onSelect }: SortOptionProps) {
-  const isGumloop = useIsGumloopTheme();
   const handlePress = useCallback(() => onSelect(value), [onSelect, value]);
   const state = useMemo(() => ({ selected: active }), [active]);
   return (
     <Pressable
       onPress={handlePress}
-      style={sortStyle(isGumloop, active)}
+      style={chipStyle(active)}
       accessibilityRole="button"
       accessibilityState={state}
     >
-      <Text style={sortTextStyle(isGumloop, active)}>{label}</Text>
+      <Text style={chipTextStyle(active)}>{label}</Text>
     </Pressable>
   );
 }
@@ -206,27 +193,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     outlineColor: "transparent",
   },
   sortRow: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2] },
-  sortTab: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-  },
-  sortTabActiveWrap: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: theme.borderWidth[1],
-    backgroundColor: theme.colors.accent,
-    borderColor: theme.colors.accent,
-  },
-  sortTabText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
-  sortTabTextActive: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.accentForeground,
-  },
   groupLabel: {
     fontSize: theme.fontSize.xs,
     fontWeight: theme.fontWeight.medium,
@@ -234,28 +200,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     marginTop: theme.spacing[1],
   },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[1.5] },
-  chip: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.sm,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  chipActiveWrap: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.sm,
-    borderWidth: theme.borderWidth[1],
-    backgroundColor: theme.colors.accent,
-    borderColor: theme.colors.accent,
-  },
-  chipText: { fontSize: theme.fontSize.xs, color: theme.colors.foregroundMuted },
-  chipTextActive: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.accentForeground,
-  },
   footerRow: {
     flexDirection: "row",
     alignItems: "center",

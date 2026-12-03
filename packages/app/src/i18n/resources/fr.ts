@@ -1325,6 +1325,7 @@ export const fr: TranslationResources = {
       noHost: "Aucun hôte",
       switchTitle: "Changer d\u2019h\u00F4te",
       searchPlaceholder: "Rechercher des h\u00F4tes\u2026",
+      allHosts: "Tous les h\u00F4tes",
     },
     actions: {
       addProject: "Ajouter un projet",

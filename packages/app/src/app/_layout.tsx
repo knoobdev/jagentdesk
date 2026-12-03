@@ -14,7 +14,6 @@ import { FloatingHeaderLayout } from "@/components/floating-header";
 import { StreamTopOverlayProvider, supportsStreamTopOverlay } from "@/agent-stream/top-overlay";
 import { GumloopCompactHeader } from "@/components/gumloop-shell/compact-header";
 import { GumloopDrawer } from "@/components/gumloop-shell/drawer";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useGumloopSidebarShortcut } from "@/components/gumloop-shell/use-sidebar-shortcut";
 import { NotificationOpenRouter } from "@/notification-open/react";
 
@@ -57,7 +56,6 @@ import { QuittingOverlay } from "@/components/quitting-overlay";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
 import { AppDiagnosticHost } from "@/components/app-diagnostic-host";
 import { ConnectionLogHost } from "@/components/connection-log-sheet";
-import { LeftSidebar } from "@/components/left-sidebar";
 import { WindowSidebarMenuToggle } from "@/components/headers/menu-header";
 import { SidebarModelProvider } from "@/components/sidebar/sidebar-model";
 import { WorkspacePinShortcutHandler } from "@/components/workspace-pin-shortcut-handler";
@@ -442,12 +440,11 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const isWorkspaceFocusModeEnabled = isWorkspaceRoute && isFocusModeEnabled;
   const chromeEnabled = chromeEnabledOverride ?? daemons.length > 0;
   const gumloopShell = useGumloopDesktopShell(chromeEnabled);
-  const gumloopTheme = useIsGumloopTheme();
   useGumloopSidebarShortcut(gumloopShell);
   const onForge = !gumloopShell && pathname.endsWith("/forge");
   const sidebarEnabled = useMemo(
-    () => chromeEnabled || gumloopShell || (gumloopTheme && pathname.startsWith("/settings")),
-    [chromeEnabled, gumloopShell, gumloopTheme, pathname],
+    () => chromeEnabled || gumloopShell || pathname.startsWith("/settings"),
+    [chromeEnabled, gumloopShell, pathname],
   );
   const settingsSidebar = useSettingsSidebarPresentation({
     presentation: isCompactLayout ? "overlay" : "dock",
@@ -598,7 +595,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
     <View style={layoutStyles.surfaceFill}>
       <FloatingHeaderLayout
         header={compactHeader}
-        floating={gumloopTheme && isCompactLayout && isWorkspaceRoute && supportsStreamTopOverlay}
+        floating={isCompactLayout && isWorkspaceRoute && supportsStreamTopOverlay}
       >
         {renderChrome}
       </FloatingHeaderLayout>
@@ -707,7 +704,6 @@ function SidebarChrome({
 }) {
   const isCompactLayout = useIsCompactFormFactor();
   const gumloopShell = useGumloopDesktopShell(true);
-  const gumloopTheme = useIsGumloopTheme();
   const isOpen = usePanelStore((state) =>
     selectIsAgentListOpen(state, { isCompact: isCompactLayout }),
   );
@@ -722,11 +718,10 @@ function SidebarChrome({
       active={active}
       keyboardNavigationActive={keyboardShortcutsEnabled && hardwareKeyboardPresent}
     >
-      {mounted && gumloopTheme && isCompactLayout ? (
+      {mounted && isCompactLayout ? (
         <GumloopDrawer active={active} presentationEnabled={presentation.visible} />
       ) : null}
       {mounted && gumloopShell ? <GumloopSidebar active={active} /> : null}
-      {mounted && !gumloopTheme ? <LeftSidebar active={active} /> : null}
       <WorkspaceShortcutTargetsSubscriber enabled={keyboardShortcutsEnabled} />
     </SidebarModelProvider>
   );

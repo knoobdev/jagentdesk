@@ -1,15 +1,8 @@
 import {
   PageHeader,
-  useIsGumloopTheme,
   gumloopChipStyles,
   gumloopListStyles,
   gumloopTabStyles,
-  buildClustersRoute,
-  buildDatabasesRoute,
-  buildInsightsRoute,
-  buildOpenProjectRoute,
-  buildSettingsRoute,
-  buildSkillsRoute,
   useIsCompactFormFactor,
   isWeb,
   useHostRuntimeClient,
@@ -24,7 +17,6 @@ import {
   tokenizeToLines,
   syntaxTokenStyleFor,
   Clipboard,
-  router,
   useSafeAreaInsets,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { AnsiLine, Theme } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -53,8 +45,6 @@ import {
 import {
   ArrowLeft,
   Ban,
-  BarChart3,
-  Boxes,
   Check,
   ChevronDown,
   ChevronRight,
@@ -62,7 +52,6 @@ import {
   CircleDot,
   Code,
   Copy,
-  Database,
   Download,
   ExternalLink,
   File,
@@ -72,7 +61,6 @@ import {
   GitCommit,
   GitCompare,
   GitPullRequest,
-  House,
   KeyRound,
   LogIn,
   MessageSquare,
@@ -82,8 +70,6 @@ import {
   RotateCcw,
   Search,
   Server,
-  Settings,
-  Sparkles,
   Tag,
   Trash2,
   UserPlus,
@@ -903,12 +889,11 @@ function ProviderChip({
   active: boolean;
   onSelect: (choice: ProviderChoice) => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const handlePress = useCallback(() => onSelect(option.choice), [option.choice, onSelect]);
   return (
     <Pressable
-      style={providerPillStyle(isGumloop, active)}
+      style={providerPillStyle(active)}
       onPress={handlePress}
       testID={`forge-provider-${option.choice}`}
     >
@@ -919,7 +904,7 @@ function ProviderChip({
       ) : (
         <ProviderBadge forge={option.forge} small />
       )}
-      <Text style={providerPillTextStyle(isGumloop, active)}>{option.label}</Text>
+      <Text style={providerPillTextStyle(active)}>{option.label}</Text>
     </Pressable>
   );
 }
@@ -1427,7 +1412,6 @@ function ConnectionsView({
   /** True while the first connection fetch is in flight (no cached accounts). */
   loading?: boolean;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const isCompact = useIsCompactFormFactor();
   const [choice, setChoice] = useState<ProviderChoice>("github");
@@ -1504,9 +1488,7 @@ function ConnectionsView({
 
   return (
     <View style={styles.pane}>
-      <Text style={[styles.connSecTitle, isGumloop && styles.sectionTitleGumloop]}>
-        Connected accounts
-      </Text>
+      <Text style={[styles.connSecTitle, styles.sectionTitleGumloop]}>Connected accounts</Text>
 
       {loading && connections.length === 0 ? (
         <SkeletonRows rows={3} />
@@ -1517,38 +1499,22 @@ function ConnectionsView({
           {!isCompact ? (
             <View style={styles.connHeadRow}>
               <Text
-                style={[
-                  styles.connColGrow,
-                  styles.connHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
+                style={[styles.connColGrow, styles.connHeadText, gumloopListStyles.columnHeader]}
               >
                 Account
               </Text>
               <Text
-                style={[
-                  styles.connColAuth,
-                  styles.connHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
+                style={[styles.connColAuth, styles.connHeadText, gumloopListStyles.columnHeader]}
               >
                 Auth
               </Text>
               <Text
-                style={[
-                  styles.connColScopes,
-                  styles.connHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
+                style={[styles.connColScopes, styles.connHeadText, gumloopListStyles.columnHeader]}
               >
                 Scopes
               </Text>
               <Text
-                style={[
-                  styles.connColStatus,
-                  styles.connHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
+                style={[styles.connColStatus, styles.connHeadText, gumloopListStyles.columnHeader]}
               >
                 Status
               </Text>
@@ -1570,9 +1536,7 @@ function ConnectionsView({
           toggle. The toolbar "+ Add connection" button and Re-auth still call
           onToggleAdd (kept for parity/back-compat), but visibility no longer
           depends on the `adding` flag. */}
-      <Text style={[styles.connSecTitle, isGumloop && styles.sectionTitleGumloop]}>
-        Add a connection
-      </Text>
+      <Text style={[styles.connSecTitle, styles.sectionTitleGumloop]}>Add a connection</Text>
       <View style={styles.formCard}>
         <View>
           <Text style={styles.connFieldLabel}>Provider</Text>
@@ -1642,28 +1606,26 @@ function ConnectionsView({
             <Text style={styles.fieldLabel}>Forge type</Text>
             <View style={styles.chipRow}>
               <Pressable
-                style={providerChipStyle(isGumloop, selfHostedForge === "github")}
+                style={providerChipStyle(selfHostedForge === "github")}
                 onPress={setForgeGithub}
               >
-                <Text style={providerChipTextStyle(isGumloop, selfHostedForge === "github")}>
+                <Text style={providerChipTextStyle(selfHostedForge === "github")}>
                   GitHub Enterprise
                 </Text>
               </Pressable>
               <Pressable
-                style={providerChipStyle(isGumloop, selfHostedForge === "gitlab")}
+                style={providerChipStyle(selfHostedForge === "gitlab")}
                 onPress={setForgeGitlab}
               >
-                <Text style={providerChipTextStyle(isGumloop, selfHostedForge === "gitlab")}>
+                <Text style={providerChipTextStyle(selfHostedForge === "gitlab")}>
                   GitLab self-managed
                 </Text>
               </Pressable>
               <Pressable
-                style={providerChipStyle(isGumloop, selfHostedForge === "gitea")}
+                style={providerChipStyle(selfHostedForge === "gitea")}
                 onPress={setForgeGitea}
               >
-                <Text style={providerChipTextStyle(isGumloop, selfHostedForge === "gitea")}>
-                  Gitea
-                </Text>
+                <Text style={providerChipTextStyle(selfHostedForge === "gitea")}>Gitea</Text>
               </Pressable>
             </View>
           </>
@@ -1888,17 +1850,16 @@ function AccountFilterChip({
   active: boolean;
   onSelect: (id: string | null) => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const handlePress = useCallback(() => onSelect(id), [id, onSelect]);
   return (
     <Pressable
-      style={providerChipStyle(isGumloop, active)}
+      style={providerChipStyle(active)}
       onPress={handlePress}
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
       testID={`forge-repos-account-${id ?? "all"}`}
     >
-      <Text style={providerChipTextStyle(isGumloop, active)} numberOfLines={1}>
+      <Text style={providerChipTextStyle(active)} numberOfLines={1}>
         {label}
       </Text>
     </Pressable>
@@ -1926,7 +1887,6 @@ function RepositoriesView({
   onRetry: () => void;
   connections: ForgeConnection[];
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const isCompact = useIsCompactFormFactor();
   const [query, setQuery] = useState("");
@@ -2056,48 +2016,26 @@ function RepositoriesView({
           {!isCompact ? (
             <View style={styles.tableHeadRow}>
               <View style={styles.colLogo} />
-              <Text
-                style={[
-                  styles.colGrow,
-                  styles.tableHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
-              >
+              <Text style={[styles.colGrow, styles.tableHeadText, gumloopListStyles.columnHeader]}>
                 Repository
               </Text>
               <Text
-                style={[
-                  styles.colDefault,
-                  styles.tableHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
+                style={[styles.colDefault, styles.tableHeadText, gumloopListStyles.columnHeader]}
               >
                 Default
               </Text>
               <Text
-                style={[
-                  styles.colVisibility,
-                  styles.tableHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
+                style={[styles.colVisibility, styles.tableHeadText, gumloopListStyles.columnHeader]}
               >
                 Visibility
               </Text>
               <Text
-                style={[
-                  styles.colOpenCr,
-                  styles.tableHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
+                style={[styles.colOpenCr, styles.tableHeadText, gumloopListStyles.columnHeader]}
               >
                 Open PR/MR · CI
               </Text>
               <Text
-                style={[
-                  styles.colUpdated,
-                  styles.tableHeadText,
-                  isGumloop && gumloopListStyles.columnHeader,
-                ]}
+                style={[styles.colUpdated, styles.tableHeadText, gumloopListStyles.columnHeader]}
               >
                 Updated
               </Text>
@@ -2212,9 +2150,8 @@ function PullRequestRow({
 }
 
 function StateFilter({ state, onChange }: { state: CrState; onChange: (state: CrState) => void }) {
-  const isGumloop = useIsGumloopTheme();
   return (
-    <View style={isGumloop ? gumloopTabStyles.row : styles.segmented}>
+    <View style={gumloopTabStyles.row}>
       {CR_STATES.map((s) => (
         <StateFilterButton key={s} value={s} active={state === s} onChange={onChange} />
       ))}
@@ -2231,17 +2168,14 @@ function StateFilterButton({
   active: boolean;
   onChange: (state: CrState) => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const handlePress = useCallback(() => onChange(value), [value, onChange]);
   return (
     <Pressable
-      style={segmentBtnStyle(isGumloop, active)}
+      style={segmentBtnStyle(active)}
       onPress={handlePress}
       testID={`forge-cr-state-${value}`}
     >
-      <Text style={segmentTextStyle(isGumloop, active)}>
-        {value === "all" ? "All" : crStateLabel(value)}
-      </Text>
+      <Text style={segmentTextStyle(active)}>{value === "all" ? "All" : crStateLabel(value)}</Text>
     </Pressable>
   );
 }
@@ -2597,7 +2531,6 @@ function DiffFileList({
   error: string | null;
   onRetry: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   if (error) {
     return (
@@ -2619,7 +2552,7 @@ function DiffFileList({
   return (
     <View style={styles.filesPane}>
       {files.length > 1 ? (
-        <Text style={[styles.sectionTitle, isGumloop && styles.sectionTitleGumloop]}>
+        <Text style={[styles.sectionTitle, styles.sectionTitleGumloop]}>
           {files.length} files changed — tap a file to view its diff
         </Text>
       ) : null}
@@ -2821,7 +2754,6 @@ function MergeBox({
   cr: ForgeChangeRequestSummary;
   onMerged: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const def = getForgeDefinitionOrNeutral(repo.forge);
   const [method, setMethod] = useState<ForgeMergeMethod>("merge");
@@ -2922,7 +2854,7 @@ function MergeBox({
             <Text style={styles.mergeableText}>No conflicts with the base branch.</Text>
           </View>
         ) : null}
-        <View style={isGumloop ? gumloopTabStyles.row : styles.segmented}>
+        <View style={gumloopTabStyles.row}>
           {MERGE_METHODS.map((m) => (
             <MergeMethodButton key={m} value={m} active={method === m} onSelect={setMethod} />
           ))}
@@ -2975,15 +2907,14 @@ function MergeMethodButton({
   active: boolean;
   onSelect: (method: ForgeMergeMethod) => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const handlePress = useCallback(() => onSelect(value), [value, onSelect]);
   return (
     <Pressable
-      style={segmentBtnStyle(isGumloop, active)}
+      style={segmentBtnStyle(active)}
       onPress={handlePress}
       testID={`forge-merge-method-${value}`}
     >
-      <Text style={segmentTextStyle(isGumloop, active)}>{MERGE_METHOD_LABELS[value]}</Text>
+      <Text style={segmentTextStyle(active)}>{MERGE_METHOD_LABELS[value]}</Text>
     </Pressable>
   );
 }
@@ -3256,14 +3187,13 @@ function RailCheckRow({ job, divider }: { job: ForgePipelineJob; divider: boolea
 // linked issue, and a per-assignee field aren't in ForgeChangeRequestSummary, so they
 // are omitted rather than fabricated (see report note).
 function DetailsRailPanel({ cr }: { cr: ForgeChangeRequestSummary }) {
-  const isGumloop = useIsGumloopTheme();
   const hasLabels = Boolean(cr.labels && cr.labels.length > 0);
   const hasBranches = Boolean(cr.headRef || cr.baseRef);
   const hasAuthor = Boolean(cr.authorLogin);
   if (!hasLabels && !hasBranches && !hasAuthor) return null;
   return (
     <View style={styles.railDetails}>
-      <Text style={[styles.sectionTitle, isGumloop && styles.sectionTitleGumloop]}>Details</Text>
+      <Text style={[styles.sectionTitle, styles.sectionTitleGumloop]}>Details</Text>
       <View style={styles.metaGrid}>
         {hasLabels ? (
           <View style={styles.metaRow}>
@@ -3678,14 +3608,9 @@ function TabButton({
   active: boolean;
   onPress: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   return (
     <Pressable
-      style={[
-        styles.tab,
-        active && styles.tabActive,
-        active && isGumloop && styles.tabActiveGumloop,
-      ]}
+      style={[styles.tab, active && styles.tabActive, active && styles.tabActiveGumloop]}
       onPress={onPress}
     >
       <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
@@ -3822,7 +3747,6 @@ function BranchRow({
 // history that used to live under the Code tab — it now has its own sub-nav tab
 // so the Code tab can be a file-tree browser (like GitHub's Code tab).
 function CommitsView({ client, repo }: { client: DaemonClient; repo: ForgeRepo }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const isCompact = useIsCompactFormFactor();
 
@@ -4107,47 +4031,25 @@ function CommitsView({ client, repo }: { client: DaemonClient; repo: ForgeRepo }
               <View style={styles.tableHeadRow}>
                 <View style={styles.colDot} />
                 <Text
-                  style={[
-                    styles.colGrow,
-                    styles.tableHeadText,
-                    isGumloop && gumloopListStyles.columnHeader,
-                  ]}
+                  style={[styles.colGrow, styles.tableHeadText, gumloopListStyles.columnHeader]}
                 >
                   Commit
                 </Text>
                 <Text
-                  style={[
-                    styles.colAuthor,
-                    styles.tableHeadText,
-                    isGumloop && gumloopListStyles.columnHeader,
-                  ]}
+                  style={[styles.colAuthor, styles.tableHeadText, gumloopListStyles.columnHeader]}
                 >
                   Author
                 </Text>
-                <Text
-                  style={[
-                    styles.colSha,
-                    styles.tableHeadText,
-                    isGumloop && gumloopListStyles.columnHeader,
-                  ]}
-                >
+                <Text style={[styles.colSha, styles.tableHeadText, gumloopListStyles.columnHeader]}>
                   SHA
                 </Text>
                 <Text
-                  style={[
-                    styles.colCiCol,
-                    styles.tableHeadText,
-                    isGumloop && gumloopListStyles.columnHeader,
-                  ]}
+                  style={[styles.colCiCol, styles.tableHeadText, gumloopListStyles.columnHeader]}
                 >
                   CI
                 </Text>
                 <Text
-                  style={[
-                    styles.colWhen2,
-                    styles.tableHeadText,
-                    isGumloop && gumloopListStyles.columnHeader,
-                  ]}
+                  style={[styles.colWhen2, styles.tableHeadText, gumloopListStyles.columnHeader]}
                 >
                   When
                 </Text>
@@ -4343,7 +4245,6 @@ function CodeFileLines({ code, ext }: { code: string; ext: string | null }) {
 // GitHub Code tab). Directory listing + breadcrumb navigation + a read-only file
 // viewer. Commit history lives in the separate Commits tab (CommitsView).
 function CodeView({ client, repo }: { client: DaemonClient; repo: ForgeRepo }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
 
   const [branches, setBranches] = useState<ForgeBranch[]>([]);
@@ -4572,20 +4473,20 @@ function CodeView({ client, repo }: { client: DaemonClient; repo: ForgeRepo }) {
             </Text>
           </View>
           {isMarkdown ? (
-            <View style={isGumloop ? gumloopTabStyles.row : styles.segmented}>
+            <View style={gumloopTabStyles.row}>
               <Pressable
-                style={segmentBtnStyle(isGumloop, viewMode === "preview")}
+                style={segmentBtnStyle(viewMode === "preview")}
                 onPress={() => setViewMode("preview")}
                 testID="forge-code-view-preview"
               >
-                <Text style={segmentTextStyle(isGumloop, viewMode === "preview")}>Preview</Text>
+                <Text style={segmentTextStyle(viewMode === "preview")}>Preview</Text>
               </Pressable>
               <Pressable
-                style={segmentBtnStyle(isGumloop, viewMode === "source")}
+                style={segmentBtnStyle(viewMode === "source")}
                 onPress={() => setViewMode("source")}
                 testID="forge-code-view-source"
               >
-                <Text style={segmentTextStyle(isGumloop, viewMode === "source")}>Source</Text>
+                <Text style={segmentTextStyle(viewMode === "source")}>Source</Text>
               </Pressable>
             </View>
           ) : null}
@@ -4938,7 +4839,6 @@ function PipelineRunDetail({
   releasesEnabled: boolean;
   onBack: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const isCompact = useIsCompactFormFactor();
   const statusColor = usePipelineStatusColor();
@@ -5057,7 +4957,7 @@ function PipelineRunDetail({
         <View key={`${stage.name}:${i}`}>
           {/* Providers without explicit stage grouping report a single,
               possibly unnamed stage — fall back to a "Jobs" header. */}
-          <Text style={[styles.stageHeader, isGumloop && gumloopListStyles.columnHeader]}>
+          <Text style={[styles.stageHeader, gumloopListStyles.columnHeader]}>
             {stage.name.trim() || "Jobs"}
           </Text>
           {stage.jobs.map((job) => (
@@ -5259,7 +5159,6 @@ function ArtifactsPanel({
   repo: ForgeRepo;
   runId: string;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const [artifacts, setArtifacts] = useState<ForgeArtifact[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -5323,9 +5222,7 @@ function ArtifactsPanel({
   return (
     <View style={styles.artifactsBody}>
       <View style={styles.artifactsLabelRow}>
-        <Text style={[styles.sectionTitle, isGumloop && styles.sectionTitleGumloop]}>
-          Artifacts
-        </Text>
+        <Text style={[styles.sectionTitle, styles.sectionTitleGumloop]}>Artifacts</Text>
         <View style={styles.grow} />
         <Pressable
           style={styles.iconBtn}
@@ -5943,7 +5840,6 @@ function ReleaseDetail({
   release: ForgeRelease;
   onBack: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const def = getForgeDefinitionOrNeutral(repo.forge);
   const [detail, setDetail] = useState<ForgeRelease | null>(null);
@@ -6038,9 +5934,7 @@ function ReleaseDetail({
           </View>
           {shown.assets && shown.assets.length > 0 ? (
             <>
-              <Text style={[styles.sectionTitle, isGumloop && styles.sectionTitleGumloop]}>
-                Assets
-              </Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleGumloop]}>Assets</Text>
               <View style={styles.card}>
                 {shown.assets.map((asset) => (
                   <AssetRow
@@ -6060,7 +5954,6 @@ function ReleaseDetail({
 }
 
 function ReleasesView({ client, repo }: { client: DaemonClient; repo: ForgeRepo }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const [releases, setReleases] = useState<ForgeRelease[] | null>(null);
   const [tags, setTags] = useState<ForgeTag[] | null>(null);
@@ -6191,7 +6084,7 @@ function ReleasesView({ client, repo }: { client: DaemonClient; repo: ForgeRepo 
         </View>
       ) : null}
 
-      <Text style={[styles.sectionTitle, isGumloop && styles.sectionTitleGumloop]}>Releases</Text>
+      <Text style={[styles.sectionTitle, styles.sectionTitleGumloop]}>Releases</Text>
       {releases === null ? (
         <SkeletonRows rows={4} />
       ) : releases.length === 0 ? (
@@ -6218,7 +6111,7 @@ function ReleasesView({ client, repo }: { client: DaemonClient; repo: ForgeRepo 
         </>
       )}
 
-      <Text style={[styles.sectionTitle, isGumloop && styles.sectionTitleGumloop]}>Tags</Text>
+      <Text style={[styles.sectionTitle, styles.sectionTitleGumloop]}>Tags</Text>
       {tags === null ? (
         <SkeletonRows rows={4} />
       ) : tags.length === 0 ? (
@@ -6295,16 +6188,15 @@ function IssueStateFilterButton({
   active: boolean;
   onChange: (state: IssueState) => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const handlePress = useCallback(() => onChange(value), [value, onChange]);
   const label = value === "all" ? "All" : value.charAt(0).toUpperCase() + value.slice(1);
   return (
     <Pressable
-      style={segmentBtnStyle(isGumloop, active)}
+      style={segmentBtnStyle(active)}
       onPress={handlePress}
       testID={`forge-issue-state-${value}`}
     >
-      <Text style={segmentTextStyle(isGumloop, active)}>{label}</Text>
+      <Text style={segmentTextStyle(active)}>{label}</Text>
     </Pressable>
   );
 }
@@ -6322,7 +6214,6 @@ function IssueDetail({
   onBack: () => void;
   onChanged: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
@@ -6455,9 +6346,7 @@ function IssueDetail({
           </View>
           {comments.length > 0 ? (
             <>
-              <Text style={[styles.sectionTitle, isGumloop && styles.sectionTitleGumloop]}>
-                Comments
-              </Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleGumloop]}>Comments</Text>
               <View style={styles.card}>
                 {comments.map((c, i) => {
                   const when = formatRelativeMs(c.createdAt_ms);
@@ -6527,7 +6416,6 @@ function IssueDetail({
 }
 
 function IssuesView({ client, repo }: { client: DaemonClient; repo: ForgeRepo }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const [state, setState] = useState<IssueState>("open");
   const [issues, setIssues] = useState<ForgeIssue[] | null>(null);
@@ -6717,7 +6605,7 @@ function IssuesView({ client, repo }: { client: DaemonClient; repo: ForgeRepo })
         </View>
       ) : null}
 
-      <View style={isGumloop ? gumloopTabStyles.row : styles.segmented}>
+      <View style={gumloopTabStyles.row}>
         {ISSUE_STATES.map((s) => (
           <IssueStateFilterButton
             key={s}
@@ -6829,7 +6717,6 @@ function MemberRow({
 // Members list + invite form + per-row remove (§19.10). GitHub/GitLab support the
 // full set; Bitbucket lists best-effort. Roles are neutral; the daemon maps them.
 function MembersView({ client, repo }: { client: DaemonClient; repo: ForgeRepo }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const [members, setMembers] = useState<ForgeMember[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -6959,17 +6846,15 @@ function MembersView({ client, repo }: { client: DaemonClient; repo: ForgeRepo }
           </View>
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>Role</Text>
-            <View style={isGumloop ? gumloopTabStyles.row : styles.segmented}>
+            <View style={gumloopTabStyles.row}>
               {MEMBER_ROLES.map((r) => (
                 <Pressable
                   key={r}
-                  style={segmentBtnStyle(isGumloop, role === r)}
+                  style={segmentBtnStyle(role === r)}
                   onPress={() => setRole(r)}
                   testID={`forge-member-role-${r}`}
                 >
-                  <Text style={segmentTextStyle(isGumloop, role === r)}>
-                    {MEMBER_ROLE_LABEL[r]}
-                  </Text>
+                  <Text style={segmentTextStyle(role === r)}>{MEMBER_ROLE_LABEL[r]}</Text>
                 </Pressable>
               ))}
             </View>
@@ -7148,7 +7033,6 @@ function SidebarNavItem({
    *  aggregate connection health on the Connections item. */
   dotColor?: string;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const handlePress = useCallback(() => onSelect(section), [section, onSelect]);
   const tint = active ? theme.colors.foreground : theme.colors.foregroundMuted;
@@ -7157,7 +7041,7 @@ function SidebarNavItem({
       style={[
         styles.navItem,
         active && styles.navItemActive,
-        active && isGumloop && styles.navItemActiveGumloop,
+        active && styles.navItemActiveGumloop,
       ]}
       onPress={handlePress}
       testID={`forge-nav-${section}`}
@@ -7179,47 +7063,7 @@ function SidebarNavItem({
 
 // ===== screen root =========================================================
 
-// One icon button in the Forge thin rail (mockup `.ri`). Active shows the accent
-// inset bar on the left; the icon brightens from muted to foreground.
-function ForgeRailButton({
-  icon: Icon,
-  label,
-  onPress,
-  active = false,
-  theme,
-  testID,
-}: {
-  icon: ComponentType<{ size?: number; color?: string }>;
-  label: string;
-  onPress?: () => void;
-  active?: boolean;
-  theme: Theme;
-  testID: string;
-}) {
-  const isGumloop = useIsGumloopTheme();
-  return (
-    <Pressable
-      style={[
-        styles.railItem,
-        active && styles.railItemActive,
-        active && isGumloop && styles.navItemActiveGumloop,
-      ]}
-      onPress={onPress}
-      disabled={active}
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
-      testID={testID}
-    >
-      {active ? <View style={styles.railAccent} /> : null}
-      <Icon size={20} color={active ? theme.colors.foreground : theme.colors.foregroundMuted} />
-    </Pressable>
-  );
-}
-
 export function ForgeHubScreen({ serverId }: { serverId: string }) {
-  const isGumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const client = useHostRuntimeClient(serverId);
   const insets = useSafeAreaInsets();
@@ -7236,25 +7080,6 @@ export function ForgeHubScreen({ serverId }: { serverId: string }) {
   const cliInstallEnabled = useHostFeature(serverId, "forgeHubCliInstall");
   // §19.3.7: in-app device-flow sign-in for cli-method providers.
   const loginEnabled = useHostFeature(serverId, "forgeHubLogin");
-
-  // Thin icon-rail (mockup `.rail`): replicates the app's top-level nav as icons
-  // because the wide app rail is hidden while Forge fills the window (_layout.tsx).
-  // House leaves Forge back to the host home; the other destinations `router.push`
-  // to their surface. Only wired when a host is resolved.
-  const goAppHome = useCallback(() => router.push(buildOpenProjectRoute()), []);
-  const goClusters = useCallback(() => {
-    if (serverId) router.push(buildClustersRoute(serverId));
-  }, [serverId]);
-  const goDatabases = useCallback(() => {
-    if (serverId) router.push(buildDatabasesRoute(serverId));
-  }, [serverId]);
-  const goSkills = useCallback(() => {
-    if (serverId) router.push(buildSkillsRoute(serverId));
-  }, [serverId]);
-  const goInsights = useCallback(() => {
-    if (serverId) router.push(buildInsightsRoute(serverId));
-  }, [serverId]);
-  const goSettings = useCallback(() => router.push(buildSettingsRoute()), []);
 
   // Active main-pane section + the sidebar "Jump to repo…" filter query. First
   // run lands on Connections so a user with no accounts can connect; opening a
@@ -7698,9 +7523,7 @@ export function ForgeHubScreen({ serverId }: { serverId: string }) {
     <>
       {repositoriesNavItem}
       {connectionsNavItem}
-      <Text style={[styles.navGroupLabel, isGumloop && gumloopListStyles.columnHeader]}>
-        Matching repos
-      </Text>
+      <Text style={[styles.navGroupLabel, gumloopListStyles.columnHeader]}>Matching repos</Text>
       {jumpMatches.length === 0 ? (
         <Text style={styles.navEmpty}>No matches</Text>
       ) : (
@@ -7711,10 +7534,7 @@ export function ForgeHubScreen({ serverId }: { serverId: string }) {
     <>
       {repositoriesNavItem}
       {connectionsNavItem}
-      <Text
-        style={[styles.navGroupLabel, isGumloop && gumloopListStyles.columnHeader]}
-        numberOfLines={1}
-      >
+      <Text style={[styles.navGroupLabel, gumloopListStyles.columnHeader]} numberOfLines={1}>
         {selectedRepo.owner}/{selectedRepo.name} · {selectedRepo.forge}
       </Text>
       <SidebarNavItem
@@ -7789,9 +7609,7 @@ export function ForgeHubScreen({ serverId }: { serverId: string }) {
         active={section === "members"}
         onSelect={handleSelectSection}
       />
-      <Text style={[styles.navGroupLabel, isGumloop && gumloopListStyles.columnHeader]}>
-        Switch repo
-      </Text>
+      <Text style={[styles.navGroupLabel, gumloopListStyles.columnHeader]}>Switch repo</Text>
       {quickRepos.length === 0 ? (
         connectionsLoading || (!reposLoaded && hasConnections) ? (
           <SidebarRepoSkeleton />
@@ -7809,9 +7627,7 @@ export function ForgeHubScreen({ serverId }: { serverId: string }) {
     <>
       {repositoriesNavItem}
       {connectionsNavItem}
-      <Text style={[styles.navGroupLabel, isGumloop && gumloopListStyles.columnHeader]}>
-        Switch repo
-      </Text>
+      <Text style={[styles.navGroupLabel, gumloopListStyles.columnHeader]}>Switch repo</Text>
       {quickRepos.length === 0 ? (
         connectionsLoading || (!reposLoaded && hasConnections) ? (
           <SidebarRepoSkeleton />
@@ -7960,7 +7776,7 @@ export function ForgeHubScreen({ serverId }: { serverId: string }) {
             style={[
               styles.sectionTab,
               section === s && styles.sectionTabActive,
-              section === s && isGumloop && styles.tabActiveGumloop,
+              section === s && styles.tabActiveGumloop,
             ]}
             onPress={() => handleSelectSection(s)}
             testID={`forge-section-tab-${s}`}
@@ -8161,84 +7977,15 @@ export function ForgeHubScreen({ serverId }: { serverId: string }) {
   };
 
   let topRow: ReactNode = null;
-  // Gumloop desktop: the shared page header gives Forge its title row, description and window
-  // drag region (spec 38 §4.1). Classic keeps the transparent drag strip.
-  if (!isCompact && isGumloop) {
+  // Desktop: the shared page header gives Forge its title row, description and window
+  // drag region (spec 38 §4.1).
+  if (!isCompact) {
     topRow = <PageHeader icon={GitPullRequest} title="Forge" description={FORGE_DESCRIPTION} />;
   }
   return (
     <View style={styles.container}>
       {topRow}
-      {isCompact || isGumloop ? null : (
-        // Transparent, full-width DRAG strip. Hiding the app rail on Forge also
-        // removed the window-chrome drag region, so the window could not be
-        // moved. This restores it (WebkitAppRegion:"drag" on web/Electron) while
-        // staying invisible; the traffic lights + toggle overlay sit on top with
-        // their own no-drag. It also gives the shell below top clearance.
-        <View style={[styles.dragStrip, isWeb ? ({ WebkitAppRegion: "drag" } as object) : null]} />
-      )}
       <View style={[styles.shell, isCompact && styles.shellStacked]}>
-        {/* The Gumloop theme already exposes global navigation in its own shell rail, so Forge's
-            private icon rail duplicates it — drop it there and only render it in themes that hide
-            the app rail on Forge. */}
-        {isCompact || isGumloop ? null : (
-          <View style={styles.railCol}>
-            <ForgeRailButton
-              icon={House}
-              label="Home"
-              onPress={goAppHome}
-              theme={theme}
-              testID="forge-rail-home"
-            />
-            {serverId ? (
-              <>
-                <ForgeRailButton
-                  icon={Boxes}
-                  label="Clusters"
-                  onPress={goClusters}
-                  theme={theme}
-                  testID="forge-rail-clusters"
-                />
-                <ForgeRailButton
-                  icon={Database}
-                  label="Databases"
-                  onPress={goDatabases}
-                  theme={theme}
-                  testID="forge-rail-databases"
-                />
-                <ForgeRailButton
-                  icon={Sparkles}
-                  label="Skills"
-                  onPress={goSkills}
-                  theme={theme}
-                  testID="forge-rail-skills"
-                />
-                <ForgeRailButton
-                  icon={BarChart3}
-                  label="Usage & Cost"
-                  onPress={goInsights}
-                  theme={theme}
-                  testID="forge-rail-insights"
-                />
-              </>
-            ) : null}
-            <ForgeRailButton
-              icon={GitPullRequest}
-              label="Forge"
-              active
-              theme={theme}
-              testID="forge-rail-forge"
-            />
-            <View style={styles.railSpacer} />
-            <ForgeRailButton
-              icon={Settings}
-              label="Settings"
-              onPress={goSettings}
-              theme={theme}
-              testID="forge-rail-settings"
-            />
-          </View>
-        )}
         {/* On compact we show the sidebar (nav) OR the main pane, never both
             stacked — stacking squeezes the content to zero height. */}
         {!isCompact || !compactDetail ? (
@@ -8366,36 +8113,30 @@ export function ForgeHubScreen({ serverId }: { serverId: string }) {
   );
 }
 
-// Gumloop swaps the boxed segmented filters for its underlined text tabs.
-function segmentBtnStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
-  return [styles.segmentBtn, active && styles.segmentBtnActive];
+// Segmented filters render as Gumloop's underlined text tabs.
+function segmentBtnStyle(active: boolean) {
+  return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
 }
 
-function segmentTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
-  return [styles.segmentText, active && styles.segmentTextActive];
+function segmentTextStyle(active: boolean) {
+  return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
 }
 
 // Gumloop filter chips: white with a light border, the selected one lavender with violet text.
-function providerChipStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
-  return [styles.providerChip, active && styles.providerChipActive];
+function providerChipStyle(active: boolean) {
+  return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
 }
 
-function providerChipTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
-  return [styles.providerChipText, active && styles.providerChipTextActive];
+function providerChipTextStyle(active: boolean) {
+  return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
 }
 
-function providerPillStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
-  return [styles.providerPill, active && styles.providerPillActive];
+function providerPillStyle(active: boolean) {
+  return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
 }
 
-function providerPillTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
-  return [styles.providerPillText, active && styles.providerPillActiveText];
+function providerPillTextStyle(active: boolean) {
+  return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
 }
 
 const FORGE_DESCRIPTION =
@@ -8406,13 +8147,6 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minHeight: 0,
     backgroundColor: theme.colors.surface0,
-  },
-  // Transparent draggable strip at the top of the Forge window (desktop). Height
-  // fits the macOS traffic lights; no background so it reads as empty window
-  // chrome, not a titlebar. WebkitAppRegion:"drag" is applied inline (web only).
-  dragStrip: {
-    height: 38,
-    flexShrink: 0,
   },
   scroll: {
     flex: 1,
@@ -8432,45 +8166,6 @@ const styles = StyleSheet.create((theme) => ({
   // On a narrow width the two columns stack instead of sitting side by side.
   shellStacked: {
     flexDirection: "column",
-  },
-  // ===== thin icon rail (mockup `.rail`), desktop only =====
-  railCol: {
-    width: 56,
-    flexBasis: 56,
-    flexShrink: 0,
-    flexDirection: "column",
-    alignItems: "center",
-    // The drag strip above the shell provides top clearance for the window
-    // controls, so the rail uses normal vertical padding.
-    paddingVertical: theme.spacing[3],
-    gap: theme.spacing[1.5],
-    backgroundColor: theme.colors.surfaceSidebar,
-    borderRightWidth: theme.borderWidth[1],
-    borderRightColor: theme.colors.border,
-  },
-  railItem: {
-    position: "relative",
-    width: 36,
-    height: 36,
-    borderRadius: theme.borderRadius.lg,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  railItemActive: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
-  // The accent inset bar on the active rail item (mockup `.ri.active` box-shadow).
-  railAccent: {
-    position: "absolute",
-    left: 0,
-    top: 6,
-    bottom: 6,
-    width: 2,
-    borderRadius: 1,
-    backgroundColor: theme.colors.accent,
-  },
-  railSpacer: {
-    flex: 1,
   },
   sidebar: {
     width: 236,
@@ -8765,8 +8460,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
   },
-  // Card tokens come from theme.chrome: classic themes carry the mockup's 8 / --border /
-  // --surface1, Gumloop its white 10px card with the #ececec hairline.
+  // Card tokens come from theme.chrome: the Gumloop card radius, hairline border and fill.
   card: {
     borderRadius: theme.chrome.cardRadius, // mockup exact value (.card border-radius --r-lg)
     borderWidth: 1, // mockup exact value (.card border)
@@ -9340,30 +9034,6 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "wrap",
     gap: 8, // mockup exact value (provider pill row gap)
   },
-  // Provider selector pill (mockup `.pill` at padding 6px 11px). Selected pill
-  // keeps the surface2 fill and switches to an accent border + fg text.
-  providerPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6, // mockup exact value (.pill gap)
-    paddingVertical: 6, // mockup exact value (provider pill padding 6px)
-    paddingHorizontal: 11, // mockup exact value (11px)
-    borderRadius: 9999, // mockup exact value (--r-full)
-    borderWidth: 1, // mockup exact value
-    borderColor: theme.colors.borderAccent, // mockup exact value (--borderAccent)
-    backgroundColor: theme.colors.surface2, // mockup exact value (--surface2)
-  },
-  providerPillActive: {
-    borderColor: theme.colors.accent,
-  },
-  providerPillText: {
-    fontSize: 11.5, // mockup exact value (.pill font-size)
-    fontWeight: "600", // mockup exact value (.pill font-weight)
-    color: theme.colors.foregroundMuted, // mockup exact value (--fgMuted)
-  },
-  providerPillActiveText: {
-    color: theme.colors.foreground, // mockup exact value (selected --fg)
-  },
   // ".card" nested under "Sign-in method" (mockup) — surface0 fill.
   signInCard: {
     borderRadius: 8, // mockup exact value (.card --r-lg)
@@ -9471,26 +9141,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   statusPillNeutralText: {
     color: theme.colors.foregroundMuted, // mockup exact value (--fgMuted)
-  },
-  providerChip: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface2,
-  },
-  providerChipActive: {
-    borderColor: theme.colors.accent,
-    backgroundColor: theme.colors.accent,
-  },
-  providerChipText: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.foregroundMuted,
-  },
-  providerChipTextActive: {
-    color: theme.colors.accentForeground,
   },
   field: {
     gap: theme.spacing[1],
@@ -9721,32 +9371,6 @@ const styles = StyleSheet.create((theme) => ({
           outlineColor: "transparent",
         } as object)
       : {}),
-  },
-  // segmented state filter
-  segmented: {
-    flexDirection: "row",
-    alignSelf: "flex-start",
-    borderRadius: theme.borderRadius.md,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.borderAccent,
-    overflow: "hidden",
-  },
-  segmentBtn: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRightWidth: theme.borderWidth[1],
-    borderRightColor: theme.colors.borderAccent,
-  },
-  segmentBtnActive: {
-    backgroundColor: theme.colors.surface3,
-  },
-  segmentText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.foregroundMuted,
-  },
-  segmentTextActive: {
-    color: theme.colors.foreground,
-    fontWeight: theme.fontWeight.medium,
   },
   // members
   memberAvatar: {

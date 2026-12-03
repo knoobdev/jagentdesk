@@ -1,4 +1,3 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useAgentCommandEditingSession } from "@/agent-commands";
 import { pasteLinkedClipboardText } from "@/composer/pasted-text";
 import {
@@ -888,7 +887,6 @@ function SendButtonTooltip({
   sendKeys: ShortcutChord | null | undefined;
   sendTooltipLabel: string;
 }) {
-  const gumloop = useIsGumloopTheme();
   if (!shouldShow) return null;
   return (
     <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
@@ -905,7 +903,7 @@ function SendButtonTooltip({
         <View
           style={[
             submitLabel ? styles.sendButtonDiscLabeled : styles.sendButtonDisc,
-            gumloop && styles.gumloopSendDisc,
+            styles.gumloopSendDisc,
           ]}
         >
           <SendButtonContent
@@ -1288,12 +1286,11 @@ function resolvePresentationSendDisabled(input: {
 }
 
 function shouldShowFullscreenControl(
-  enabled: boolean,
   readOnly: boolean,
   overlayVisible: boolean,
   renderedLines: number,
 ) {
-  return enabled && !readOnly && !overlayVisible && renderedLines > 2;
+  return !readOnly && !overlayVisible && renderedLines > 2;
 }
 
 export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
@@ -2033,29 +2030,18 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       void handleStopRealtimeVoice();
     }, [handleStopRealtimeVoice]);
 
-    const isGumloop = useIsGumloopTheme();
     const showsShortcutHints = useShowsShortcutHints(isCompact);
-    const showFocusBorder = isInputFocused && !readOnly && !disabled;
     const inputWrapperCombinedStyle = useMemo(
       () => [
         styles.inputWrapper,
-        isGumloop && styles.inputWrapperGumloop,
-        isGumloop && isCompact && styles.inputWrapperGumloopCompact,
+        styles.inputWrapperGumloop,
+        isCompact && styles.inputWrapperGumloopCompact,
         Platform.OS !== "ios" && isCompact && !isFullscreen && styles.inputWrapperCompact,
         readOnly && styles.inputWrapperReadOnly,
-        showFocusBorder && styles.inputWrapperFocused,
         inputWrapperStyle,
         { opacity: surfacePresentation.input.opacity },
       ],
-      [
-        inputWrapperStyle,
-        isGumloop,
-        isCompact,
-        isFullscreen,
-        readOnly,
-        showFocusBorder,
-        surfacePresentation.input.opacity,
-      ],
+      [inputWrapperStyle, isCompact, isFullscreen, readOnly, surfacePresentation.input.opacity],
     );
     // `withUnistyles` maps this component's `style` into a `.hash > *` child
     // rule, which ties on specificity with react-native-web's own
@@ -2080,7 +2066,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const { kind: presentedActionKind, sendStandsIn } = resolvePresentedActionKind({
       primaryActionKind,
       isFullscreen,
-      emptySlotStandsIn: !isGumloop,
+      emptySlotStandsIn: false,
     });
     const isPresentedSendDisabled = resolvePresentationSendDisabled({
       standsIn: sendStandsIn,
@@ -2248,19 +2234,19 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       showsAttach: mode.showAttachments,
       showsAgentControls: leftContent != null,
     });
-    // The trailing slot holds a disc (voice mode, Send or Stop) unless Gumloop leaves it empty.
+    // The trailing slot holds a disc (voice mode, Send or Stop) unless the action leaves it empty.
     const trailingEdge = presentedActionKind === "none" ? "dictation" : "disc";
     const buttonRowStyle = useMemo(
       () => [
         styles.buttonRow,
-        // Gumloop's box has a minimum height; the toolbar sits on its bottom edge (spec 38 §4.4).
-        isGumloop && styles.buttonRowGumloop,
+        // The box has a minimum height; the toolbar sits on its bottom edge (spec 38 §4.4).
+        styles.buttonRowGumloop,
         {
           marginLeft: -composerToolbarOverhang(leadingEdge, controlSizing),
           marginRight: -composerToolbarOverhang(trailingEdge, controlSizing),
         },
       ],
-      [controlSizing, isGumloop, leadingEdge, trailingEdge],
+      [controlSizing, leadingEdge, trailingEdge],
     );
     const toolbar = useMemo(
       () => (
@@ -2407,12 +2393,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           inputWrapperStyle={inputWrapperCombinedStyle}
           inputPointerEvents={surfacePresentation.input.pointerEvents}
           attachmentSlot={attachmentSlot}
-          showFullscreenButton={shouldShowFullscreenControl(
-            isCompact || isGumloop,
-            readOnly,
-            showOverlay,
-            renderedLines,
-          )}
+          showFullscreenButton={shouldShowFullscreenControl(readOnly, showOverlay, renderedLines)}
           onEnter={enterFullscreen}
           overlay={voiceOverlay}
         />
@@ -2460,13 +2441,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   // into it" without swapping the border colour, which reads as an error state.
   inputWrapperReadOnly: {
     borderStyle: "dotted",
-  },
-  // A neutral step up from the resting `borderAccent`, never the accent. There is no hover
-  // step: `surface3` is fainter than the resting border in the pure black theme. The Gumloop
-  // shell draws its own gradient frame and keeps this wrapper borderless, so it shows only in
-  // the classic themes.
-  inputWrapperFocused: {
-    borderColor: theme.colors.surface4,
   },
   // The band the fullscreen glyph sits in is the input's own padding, so a tap
   // anywhere in it (under the glyph, or where the glyph would be) is a tap on the

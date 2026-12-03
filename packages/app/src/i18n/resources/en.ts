@@ -1307,6 +1307,7 @@ export const en = {
       noHost: "No host",
       switchTitle: "Switch host",
       searchPlaceholder: "Search hosts...",
+      allHosts: "All hosts",
     },
     actions: {
       addProject: "Add project",
