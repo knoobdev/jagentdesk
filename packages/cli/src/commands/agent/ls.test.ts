@@ -166,3 +166,21 @@ describe("runLsCommand", () => {
     expect(render(ordinary, { noColor: true })).not.toContain("BACKGROUND");
   });
 });
+
+describe("label filters", () => {
+  it("preserves empty values and punctuation in repeated label filters", () => {
+    const options = buildAgentLsFetchOptions({ label: ["tag=v=1,rc", "empty="] });
+    expect(options.filter?.labels).toEqual({ tag: "v=1,rc", empty: "" });
+  });
+
+  it.each(["team", "=blue", "  =blue"])(
+    "rejects the whole listing when a label filter is malformed (%j)",
+    async (label) => {
+      await expect(
+        listAgents({ label: ["bot=worker", label] }, async () => {
+          throw new Error("must not connect");
+        }),
+      ).rejects.toMatchObject({ code: "INVALID_LABEL", message: `Invalid label format: ${label}` });
+    },
+  );
+});
