@@ -287,8 +287,7 @@ function useWorkspaceScreenArchiveController({
 
   return {
     ...controller,
-    isArchiving:
-      workspaceDescriptor?.archivingAt != null || isHidingWorkspace || controller.isConfirming,
+    isArchiving: workspaceDescriptor?.archivingAt != null || isHidingWorkspace,
     canArchive: canArchiveWorkspace(workspaceDescriptor, archiveRisk),
   };
 }
