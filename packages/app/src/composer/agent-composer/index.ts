@@ -8,10 +8,12 @@ import {
   resolveProviderSnapshotEntry,
 } from "@/composer/agent-controls/utils";
 import {
-  type ComposerModel,
-  type ComposerState,
-  type ComposerFocusOptions,
-} from "@/composer/model";
+  setLiveAgentMode,
+  setLiveAgentModel,
+  setLiveAgentOptions,
+  setLiveAgentThinkingOption,
+} from "@/composer/agent-mutations";
+import type { ComposerFocusOptions, ComposerModel, ComposerState } from "@/composer/model";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
@@ -333,16 +335,16 @@ export function createAgentComposer(
       throw new Error("A running agent cannot change provider.");
     },
     async setModel(modelId) {
-      await client().setAgentModel(agentId, modelId);
+      await setLiveAgentModel({ serverId, agentId, modelId });
     },
     async setMode(modeId) {
-      await client().setAgentMode(agentId, modeId);
+      await setLiveAgentMode({ serverId, agentId, modeId });
     },
     async setThinking(thinkingOptionId) {
-      await client().setAgentThinkingOption(agentId, thinkingOptionId);
+      await setLiveAgentThinkingOption({ serverId, agentId, thinkingOptionId });
     },
     async setOptions(patch) {
-      await client().setAgentOptions(agentId, patch);
+      await setLiveAgentOptions({ serverId, agentId, patch });
     },
     async setMetadata(patch) {
       await client().setAgentMetadata(agentId, patch);
