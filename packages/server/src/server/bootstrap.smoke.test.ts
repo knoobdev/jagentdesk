@@ -80,10 +80,15 @@ describe("jagentdesk daemon bootstrap", () => {
     }
   });
 
-  function httpGetWithHost(port: number, host: string, requestPath: string): Promise<Response> {
+  function httpGetWithHost(
+    port: number,
+    host: string,
+    requestPath: string,
+    headers: Record<string, string> = {},
+  ): Promise<Response> {
     return new Promise((resolve, reject) => {
       const req = http.get(
-        { hostname: "127.0.0.1", port, path: requestPath, headers: { host } },
+        { hostname: "127.0.0.1", port, path: requestPath, headers: { host, ...headers } },
         (res) => {
           const chunks: Buffer[] = [];
           res.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -238,6 +243,45 @@ describe("jagentdesk daemon bootstrap", () => {
       expect(ws.readyState).toBe(WebSocket.OPEN);
     } finally {
       ws.close();
+      await daemonHandle.close();
+    }
+  });
+
+  test("rejects cross-origin .localhost subdomain and sibling 127.x.y.z origins on /ws and HTTP CORS", async () => {
+    const daemonHandle = await createTestJAgentDeskDaemon();
+    const { port } = daemonHandle;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+    try {
+      for (const host of [`localhost:${port}`, `127.0.0.1:${port}`]) {
+        for (const badOrigin of [`http://evil.localhost:${port}`, `http://127.0.0.2:${port}`]) {
+          await expect(
+            probeWebSocketConnection(wsUrl, { host, origin: badOrigin }),
+          ).resolves.toEqual({ status: "rejected", statusCode: 403 });
+
+          const corsRes = await httpGetWithHost(port, host, "/api/health", { Origin: badOrigin });
+          expect(corsRes.status).toBe(200);
+          expect(corsRes.headers.get("access-control-allow-origin")).toBeNull();
+        }
+      }
+
+      // Canonical loopback aliases and exact same-origin requests remain allowed.
+      const allowedCases = [
+        { host: `localhost:${port}`, origin: `http://127.0.0.1:${port}` },
+        { host: `127.0.0.1:${port}`, origin: `http://localhost:${port}` },
+        { host: `localhost:${port}`, origin: `http://[::1]:${port}` },
+        { host: `evil.localhost:${port}`, origin: `http://evil.localhost:${port}` },
+        { host: `127.0.0.2:${port}`, origin: `http://127.0.0.2:${port}` },
+      ];
+      for (const { host, origin } of allowedCases) {
+        await expect(probeWebSocketConnection(wsUrl, { host, origin })).resolves.toEqual({
+          status: "connected",
+        });
+
+        const corsRes = await httpGetWithHost(port, host, "/api/health", { Origin: origin });
+        expect(corsRes.status).toBe(200);
+        expect(corsRes.headers.get("access-control-allow-origin")).toBe(origin);
+      }
+    } finally {
       await daemonHandle.close();
     }
   });
@@ -741,8 +785,16 @@ async function beginDaemonShutdownWithAgentClosing(): Promise<BlockedDaemonShutd
   };
 }
 
-function probeWebSocketConnection(url: string): Promise<WebSocketProbeResult> {
-  const ws = new WebSocket(url);
+function probeWebSocketConnection(
+  url: string,
+  headers?: { host?: string; origin?: string },
+): Promise<WebSocketProbeResult> {
+  const ws = new WebSocket(url, {
+    headers: {
+      ...(headers?.host ? { Host: headers.host } : {}),
+      ...(headers?.origin ? { Origin: headers.origin } : {}),
+    },
+  });
   return new Promise((resolve) => {
     ws.once("open", () => {
       ws.close();
