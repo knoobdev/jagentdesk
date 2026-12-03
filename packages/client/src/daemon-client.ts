@@ -2975,6 +2975,8 @@ export class DaemonClient {
             failure = Object.assign(new Error("Paired device rejected or revoked"), {
               code: "authentication_failed",
             });
+          // A transport error may already have scheduled this socket's retry before its close.
+          if (this.reconnectTimeout && !failure) return;
           this.scheduleReconnect({
             reason,
             failure,

@@ -7950,6 +7950,34 @@ function connectThroughReplacements(
   return { client, attempts: () => attempts };
 }
 
+test("a handshake error followed by a close consumes one reconnect attempt", async () => {
+  useHeartbeatClock();
+  const [first, failed, recovered] = [
+    new FakeDaemon(),
+    new FakeDaemon(),
+    new FakeDaemon(),
+  ] as const;
+  const { client, attempts } = connectThroughReplacements("error-and-close", [
+    first,
+    failed,
+    recovered,
+  ]);
+  const connection = client.connect();
+  first.openConnection();
+  await connection;
+  first.daemonClosesWith("connection lost");
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(attempts()).toBe(2);
+  failed.triggerError(new Error("read ECONNRESET"));
+  failed.daemonClosesWith("abnormal closure");
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(attempts()).toBe(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(attempts()).toBe(3);
+  recovered.openConnection();
+  expect(client.getConnectionState().status).toBe("connected");
+});
+
 test("foreground supersedes a heartbeat that straddled the suspension without counting a miss", async () => {
   useHeartbeatClock();
   const first = new FakeDaemon();
