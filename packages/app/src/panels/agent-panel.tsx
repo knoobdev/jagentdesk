@@ -1723,6 +1723,7 @@ function ActiveAgentComposer({
       onChangeAttachments={agentInputDraft.setAttachments}
       cwd={cwd}
       clearDraft={agentInputDraft.clear}
+      getDraftRevision={agentInputDraft.getRevision}
       autoFocus={isPaneFocused}
       autoFocusKey={String(agentInputDraft.attachmentFocusRequestId)}
       isSubmitLoading={isSubmitLoading}
