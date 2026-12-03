@@ -13,6 +13,8 @@ module.exports = function (api) {
   return {
     presets: [expoPreset],
     plugins: [
+      // One module per Lucide icon instead of the whole set (babel/lucide-icon-imports.cjs).
+      require.resolve("./babel/lucide-icon-imports.cjs"),
       [
         "react-native-unistyles/plugin",
         {
