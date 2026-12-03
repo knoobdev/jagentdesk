@@ -2858,9 +2858,23 @@ export const zhCN: TranslationResources = {
         title: "编排",
         unavailable: "连接到这个 Host 以管理编排",
         enableTools: {
-          title: "启用 JAgentDesk tools",
-          hint: "Agent 将能够管理 worktree、Agent 和计划",
-          accessibilityLabel: "注入 JAgentDesk tools",
+          title: "启用工具",
+          hint: "允许 JAgentDesk 和插件为智能体提供工具。",
+          accessibilityLabel: "启用工具",
+        },
+        groups: {
+          orchestration: {
+            title: "编排",
+            hint: "管理工作区、智能体、终端和脚本",
+          },
+          schedules: {
+            title: "计划任务",
+            hint: "创建和管理计划任务与心跳",
+          },
+          changeRequests: {
+            title: "PR 监控",
+            hint: "监控 Pull Request 和 Merge Request 的更新",
+          },
         },
         systemPrompt: {
           title: "System prompt",

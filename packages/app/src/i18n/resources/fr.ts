@@ -2978,9 +2978,23 @@ export const fr: TranslationResources = {
         title: "Orchestration",
         unavailable: "Connectez-vous \u00E0 cet h\u00F4te pour g\u00E9rer l\u2019orchestration",
         enableTools: {
-          title: "Activer les outils JAgentDesk",
-          hint: "Les agents pourront g\u00E9rer les worktrees, les agents et les planifications",
-          accessibilityLabel: "Injecter les outils JAgentDesk",
+          title: "Activer les outils",
+          hint: "Autorise JAgentDesk et les plugins à fournir des outils aux agents.",
+          accessibilityLabel: "Activer les outils",
+        },
+        groups: {
+          orchestration: {
+            title: "Orchestration",
+            hint: "Gérer les workspaces, les agents, les terminaux et les scripts",
+          },
+          schedules: {
+            title: "Planifications",
+            hint: "Créer et gérer des planifications et des heartbeats",
+          },
+          changeRequests: {
+            title: "Suivi des PR",
+            hint: "Surveiller les pull requests et merge requests",
+          },
         },
         systemPrompt: {
           title: "Prompt syst\u00E8me",

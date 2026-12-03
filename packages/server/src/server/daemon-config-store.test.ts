@@ -430,6 +430,31 @@ describe("DaemonConfigStore", () => {
     });
   });
 
+  test("patch persists tool groups under daemon.tools (Paseo #11189)", () => {
+    const jagentdeskHome = mkdtempSync(path.join(tmpdir(), "jagentdesk-daemon-config-store-"));
+    tempDirs.push(jagentdeskHome);
+    const store = new DaemonConfigStore(
+      jagentdeskHome,
+      {
+        mcp: { injectIntoAgents: true },
+        browserTools: { enabled: false },
+        providers: {},
+        metadataGeneration: { providers: [] },
+        autoArchiveAfterMerge: false,
+        enableTerminalAgentHooks: false,
+        appendSystemPrompt: "",
+      },
+      undefined,
+    );
+
+    store.patch({ tools: { groups: { schedules: false, changeRequests: true } } });
+
+    expect(loadPersistedConfig(jagentdeskHome).daemon?.tools).toEqual({
+      groups: { schedules: false, changeRequests: true },
+    });
+    expect(store.get().tools?.groups?.schedules).toBe(false);
+  });
+
   test("patch persists append system prompt into config.json", () => {
     const jagentdeskHome = mkdtempSync(path.join(tmpdir(), "jagentdesk-daemon-config-store-"));
     tempDirs.push(jagentdeskHome);

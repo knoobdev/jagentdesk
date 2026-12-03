@@ -528,6 +528,8 @@ export interface JAgentDeskDaemonConfig {
   // Operator / engagement authorization context injected first into every agent's system prompt.
   operatorContext?: string;
   hideProviderJiraConnectors?: boolean;
+  /** Paseo #11189 tool groups from `daemon.tools.groups`. */
+  toolGroups?: import("@jagentdesk/protocol/messages").MutableDaemonToolGroups;
   terminalProfiles?: TerminalProfile[];
   orchestration?: OrchestrationConfig;
   staticDir: string;
@@ -712,6 +714,7 @@ function createInitialMutableDaemonConfig(config: JAgentDeskDaemonConfig): Mutab
     resumePrompt: config.resumePrompt ?? "Resume working.",
     operatorContext: config.operatorContext ?? "",
     jira: { hideProviderConnectors: config.hideProviderJiraConnectors !== false },
+    ...(config.toolGroups ? { tools: { groups: config.toolGroups } } : {}),
     orchestration: config.orchestration ?? createDefaultOrchestrationConfig(),
     ...continuityConfigFromStartup(config),
   };

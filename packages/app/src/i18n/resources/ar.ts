@@ -2933,9 +2933,23 @@ export const ar: TranslationResources = {
         title: "التنسيق",
         unavailable: "اتصل بهذا المضيف لإدارة التنسيق",
         enableTools: {
-          title: "تمكين أدوات JAgentDesk",
-          hint: "سيتمكن الوكلاء من إدارة أشجار العمل والوكلاء والجداول الزمنية",
-          accessibilityLabel: "حقن أدوات JAgentDesk",
+          title: "تمكين الأدوات",
+          hint: "يسمح لـ JAgentDesk والإضافات بتوفير الأدوات للوكلاء.",
+          accessibilityLabel: "تمكين الأدوات",
+        },
+        groups: {
+          orchestration: {
+            title: "التنسيق",
+            hint: "إدارة مساحات العمل والوكلاء والطرفيات والسكربتات",
+          },
+          schedules: {
+            title: "الجداول الزمنية",
+            hint: "إنشاء وإدارة الجداول الزمنية ونبضات المتابعة",
+          },
+          changeRequests: {
+            title: "مراقبة طلبات السحب",
+            hint: "مراقبة تحديثات طلبات السحب والدمج",
+          },
         },
         systemPrompt: {
           title: "موجه النظام",

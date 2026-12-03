@@ -644,6 +644,7 @@ function mergeMutableConfigIntoPersistedConfig(params: {
       appendSystemPrompt: mutable.appendSystemPrompt,
       operatorContext: mutable.operatorContext,
       ...(mutable.jira !== undefined ? { jira: mutable.jira } : {}),
+      ...(mutable.tools !== undefined ? { tools: mutable.tools } : {}),
       orchestration: mutable.orchestration,
       ...(mutable.agentProfiles !== undefined ? { agentProfiles: mutable.agentProfiles } : {}),
       ...(mutable.terminalProfiles !== undefined

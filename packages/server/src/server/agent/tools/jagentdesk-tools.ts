@@ -1,3 +1,4 @@
+import { isToolInEnabledGroup } from "@jagentdesk/protocol/tool-groups";
 import { SessionLedgerUpdateInputSchema } from "../session-ledger/ledger-schema.js";
 import { ReportProgressInputSchema } from "@jagentdesk/protocol/agent-progress";
 import { addModelVisibleStructuredContent } from "./jagentdesk-tool-serialization.js";
@@ -1126,6 +1127,8 @@ function createToolCatalog(
     const plugin = builtinPluginForTool(name);
     if (plugin && options.builtinPlugins && !options.builtinPlugins.has(plugin)) return;
     if (!isJAgentDeskToolEnabled(options.jagentdeskToolPolicy, name)) return;
+    // Paseo #11189: Settings → Tools & prompts can switch off whole core tool groups.
+    if (!isToolInEnabledGroup(name, daemonConfigStore?.get().tools?.groups)) return;
     const operation = hostTools.get(name);
     if (operation) {
       localHostOperations.set(name, handler);

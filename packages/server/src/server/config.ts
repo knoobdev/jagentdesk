@@ -564,6 +564,7 @@ export function loadConfig(
     appendSystemPrompt,
     operatorContext,
     hideProviderJiraConnectors,
+    toolGroups: persisted.daemon?.tools?.groups,
     builtinPlugins: persisted.builtinPlugins,
     pluginsEnabled: persisted.pluginsEnabled,
     plugins: persisted.plugins,

@@ -2928,9 +2928,23 @@ export const ja: TranslationResources = {
         title: "オーケストレーション",
         unavailable: "オーケストレーションを管理するにはこのホストに接続してください",
         enableTools: {
-          title: "JAgentDeskツールを有効にする",
-          hint: "エージェントがワークツリー、エージェント、スケジュールを管理できるようになります",
-          accessibilityLabel: "JAgentDeskツールを有効にする",
+          title: "ツールを有効にする",
+          hint: "JAgentDesk とプラグインからエージェントへツールを提供します。",
+          accessibilityLabel: "ツールを有効にする",
+        },
+        groups: {
+          orchestration: {
+            title: "オーケストレーション",
+            hint: "ワークスペース、エージェント、ターミナル、スクリプトを管理します",
+          },
+          schedules: {
+            title: "スケジュール",
+            hint: "スケジュールとハートビートを作成・管理します",
+          },
+          changeRequests: {
+            title: "PRの監視",
+            hint: "プルリクエストやマージリクエストの更新を監視します",
+          },
         },
         systemPrompt: {
           title: "システムプロンプト",

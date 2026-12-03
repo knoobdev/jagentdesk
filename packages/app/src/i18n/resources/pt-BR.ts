@@ -2924,9 +2924,23 @@ export const ptBR: TranslationResources = {
         title: "Orquestração",
         unavailable: "Conecte-se a este host para gerenciar a orquestração",
         enableTools: {
-          title: "Ativar ferramentas do JAgentDesk",
-          hint: "Agentes poderão gerenciar worktrees, agentes e agendamentos",
-          accessibilityLabel: "Injetar ferramentas do JAgentDesk",
+          title: "Ativar ferramentas",
+          hint: "Permite que o JAgentDesk e plugins forneçam ferramentas aos agentes.",
+          accessibilityLabel: "Ativar ferramentas",
+        },
+        groups: {
+          orchestration: {
+            title: "Orquestração",
+            hint: "Gerencie workspaces, agentes, terminais e scripts",
+          },
+          schedules: {
+            title: "Agendamentos",
+            hint: "Crie e gerencie agendamentos e heartbeats",
+          },
+          changeRequests: {
+            title: "Monitoramento de PR",
+            hint: "Acompanhe atualizações de pull requests e merge requests",
+          },
         },
         systemPrompt: {
           title: "Prompt do sistema",

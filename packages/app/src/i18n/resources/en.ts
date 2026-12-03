@@ -2943,9 +2943,23 @@ export const en = {
         title: "Orchestration",
         unavailable: "Connect to this host to manage orchestration",
         enableTools: {
-          title: "Enable JAgentDesk tools",
-          hint: "Agents will be able to manage worktrees, agents and schedules",
-          accessibilityLabel: "Inject JAgentDesk tools",
+          title: "Enable tools",
+          hint: "Let JAgentDesk and plugins give tools to agents.",
+          accessibilityLabel: "Enable tools",
+        },
+        groups: {
+          orchestration: {
+            title: "Orchestration",
+            hint: "Manage workspaces, agents, terminals, and scripts",
+          },
+          schedules: {
+            title: "Schedules",
+            hint: "Create and manage schedules and heartbeats",
+          },
+          changeRequests: {
+            title: "PR watching",
+            hint: "Watch pull requests and merge requests for updates",
+          },
         },
         systemPrompt: {
           title: "System prompt",

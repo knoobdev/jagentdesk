@@ -502,6 +502,14 @@ export const CrossProviderChildrenConfigSchema = z.object({
   allowed: z.array(ProviderModelRefSchema),
 });
 
+// Paseo #11189 tool groups. Each group is optional; an absent group is on.
+export const MutableDaemonToolGroupsSchema = z.object({
+  orchestration: z.boolean().optional(),
+  schedules: z.boolean().optional(),
+  changeRequests: z.boolean().optional(),
+});
+export type MutableDaemonToolGroups = z.infer<typeof MutableDaemonToolGroupsSchema>;
+
 export const MutableDaemonConfigSchema = z
   .object({
     mcp: z
@@ -510,6 +518,9 @@ export const MutableDaemonConfigSchema = z
       })
       .passthrough(),
     browserTools: MutableBrowserToolsConfigSchema.default({ enabled: true }),
+    // COMPAT(toolGroups): added in v0.12.11; optional because older daemons omit it. The main
+    // "Enable tools" switch stays `mcp.injectIntoAgents`.
+    tools: z.object({ groups: MutableDaemonToolGroupsSchema.optional() }).optional(),
     // Autonomous run (spec §20.12). Default OFF: opt-in per daemon.
     autorun: z.object({ enabled: z.boolean() }).default({ enabled: false }),
     // Session sharing (spec §21.11). Default OFF: opt-in per daemon.
@@ -588,6 +599,7 @@ export const MutableDaemonConfigPatchSchema = z
       .record(z.string(), MutableDaemonProviderConfigSchema.partial().passthrough())
       .optional(),
     removeProviders: z.array(z.string().min(1)).optional(),
+    tools: z.object({ groups: MutableDaemonToolGroupsSchema.optional() }).optional(),
     metadataGeneration: MutableMetadataGenerationConfigPatchSchema.optional(),
     autorun: z.object({ enabled: z.boolean().optional() }).passthrough().optional(),
     sessionSharing: z.object({ enabled: z.boolean().optional() }).passthrough().optional(),

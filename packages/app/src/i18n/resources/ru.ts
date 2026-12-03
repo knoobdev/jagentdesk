@@ -2990,9 +2990,23 @@ export const ru: TranslationResources = {
         title: "оркестровка",
         unavailable: "Подключитесь к этому хосту, чтобы управлять оркестрацией.",
         enableTools: {
-          title: "Включить инструменты JAgentDesk",
-          hint: "Агенты смогут управлять рабочими деревьями, агентами и расписаниями.",
-          accessibilityLabel: "Инструменты внедрения JAgentDesk",
+          title: "Включить инструменты",
+          hint: "Позволяет JAgentDesk и плагинам предоставлять агентам инструменты.",
+          accessibilityLabel: "Включить инструменты",
+        },
+        groups: {
+          orchestration: {
+            title: "Оркестрация",
+            hint: "Управление рабочими пространствами, агентами, терминалами и скриптами",
+          },
+          schedules: {
+            title: "Расписания",
+            hint: "Создание и управление расписаниями и heartbeat",
+          },
+          changeRequests: {
+            title: "Отслеживание PR",
+            hint: "Отслеживание обновлений pull request и merge request",
+          },
         },
         systemPrompt: {
           title: "Системная подсказка",

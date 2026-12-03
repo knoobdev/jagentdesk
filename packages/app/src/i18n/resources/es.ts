@@ -2941,9 +2941,23 @@ export const es: TranslationResources = {
         title: "Orquestación",
         unavailable: "Conéctese a este host para administrar la orquestación",
         enableTools: {
-          title: "Habilitar herramientasJAgentDesk",
-          hint: "Los agentes podrán gestionar árboles de trabajo, agentes y horarios.",
-          accessibilityLabel: "Inyectar herramientasJAgentDesk",
+          title: "Habilitar herramientas",
+          hint: "Permite que JAgentDesk y los plugins proporcionen herramientas a los agentes.",
+          accessibilityLabel: "Habilitar herramientas",
+        },
+        groups: {
+          orchestration: {
+            title: "Orquestación",
+            hint: "Gestiona workspaces, agentes, terminales y scripts",
+          },
+          schedules: {
+            title: "Programaciones",
+            hint: "Crea y gestiona programaciones y heartbeats",
+          },
+          changeRequests: {
+            title: "Seguimiento de PR",
+            hint: "Supervisa pull requests y merge requests para ver actualizaciones",
+          },
         },
         systemPrompt: {
           title: "Aviso del sistema",
