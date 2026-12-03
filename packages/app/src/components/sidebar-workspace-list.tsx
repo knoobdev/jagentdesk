@@ -738,6 +738,7 @@ function WorkspaceRowRightGroup({
           >
             {onArchive ? (
               <SidebarWorkspaceMenu
+                serverId={workspace.serverId}
                 {...kebab.menuProps}
                 workspaceKey={workspace.workspaceKey}
                 onCopyPath={onCopyPath}

@@ -882,6 +882,7 @@ function StatusWorkspaceActionSlot({
       >
         {kebab.showKebab && onArchive ? (
           <SidebarWorkspaceMenu
+            serverId={workspace.serverId}
             {...kebab.menuProps}
             workspaceKey={workspace.workspaceKey}
             onCopyPath={onCopyPath}

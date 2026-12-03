@@ -113,6 +113,8 @@ export function SidebarWorkspaceArchiveButton({
 
 export interface SidebarWorkspaceMenuProps {
   workspaceKey: string;
+  /** Host of the workspace; Open in file manager shows only for the local daemon. */
+  serverId?: string;
   onCopyPath?: () => void;
   onCopyBranchName?: () => void;
   onRename?: () => void;
@@ -160,6 +162,7 @@ function WorkspaceMenuItem({
 function SidebarWorkspaceMenuItems({
   surface,
   workspaceKey,
+  serverId,
   onCopyPath,
   onCopyBranchName,
   onRename,
@@ -268,6 +271,7 @@ function SidebarWorkspaceMenuItems({
 
 export function SidebarWorkspaceMenu({
   workspaceKey,
+  serverId,
   onCopyPath,
   onCopyBranchName,
   onRename,
@@ -300,6 +304,7 @@ export function SidebarWorkspaceMenu({
         <SidebarWorkspaceMenuItems
           surface="dropdown"
           workspaceKey={workspaceKey}
+          serverId={serverId}
           onCopyPath={onCopyPath}
           onCopyBranchName={onCopyBranchName}
           onRename={onRename}
@@ -422,6 +427,7 @@ export function SidebarWorkspaceContextMenu({
         <SidebarWorkspaceMenuItems
           surface="context"
           workspaceKey={workspaceKey}
+          serverId={workspace.serverId}
           onCopyPath={onCopyPath}
           onCopyBranchName={onCopyBranchName}
           onRename={onRename}

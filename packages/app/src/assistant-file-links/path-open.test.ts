@@ -65,8 +65,6 @@ it("opens an existing absolute folder outside the workspace without a trailing s
   await mkdir(folder);
   await writeFile(file, "notes");
 
-  const { classifyForResolution } = await import("./resolver");
-  const { resolveInlinePathDestination } = await import("./path-open");
   const client = {
     listDirectory: (cwd: string, requestedPath: string) => {
       const absolute = path.resolve(cwd, requestedPath);
@@ -75,25 +73,12 @@ it("opens an existing absolute folder outside the workspace without a trailing s
       }
       return readdir(absolute);
     },
-    getDirectorySuggestions: async () => ({ entries: [], error: null }),
   };
-  const destination = async (href: string) => {
-    const resolution = classifyForResolution({ href, text: "Open path" }, { workspaceRoot });
-    if (resolution.kind !== "resolved" || resolution.value.kind !== "file") {
-      throw new Error("Expected an explicit path link");
-    }
-    return resolveInlinePathDestination({ target: resolution.value.target, workspaceRoot, client });
-  };
+  const open = (target: string) =>
+    resolveInlinePathOpen({ file: target, directory: root, workspaceRoot, client });
 
-  await expect(destination(file)).resolves.toMatchObject({
-    kind: "file",
-    location: { path: file },
-  });
-  await expect(destination(folder + "/")).resolves.toEqual({
-    kind: "outsideDirectory",
-    path: folder,
-  });
-  await expect(destination(folder)).resolves.toEqual({ kind: "outsideDirectory", path: folder });
+  await expect(open(file)).resolves.toEqual({ kind: "file" });
+  await expect(open(folder)).resolves.toEqual({ kind: "outsideDirectory", directoryPath: folder });
 });
 
 it("ignores an older probe after a newer file link opens", async () => {

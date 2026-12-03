@@ -2,6 +2,7 @@ import {
   forwardRef,
   useCallback,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -140,8 +141,11 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
   const { t } = useTranslation();
   const input = useRef<TextInput>(null);
   const [replaceExpanded, setReplaceExpanded] = useState(false);
+  const queryRef = useRef(query);
+  queryRef.current = query;
   const focus = useCallback(() => {
     input.current?.focus();
+    input.current?.setSelection(0, queryRef.current.length);
   }, []);
   useImperativeHandle(ref, () => ({ focus }), [focus]);
   // Select here rather than with selectTextOnFocus: React Native Web defers that
