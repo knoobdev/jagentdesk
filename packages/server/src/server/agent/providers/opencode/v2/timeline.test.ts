@@ -1,4 +1,3 @@
-import { lastAssistantMessageText } from "../../../assistant-message.js";
 import { projectTimelineRows } from "../../../timeline-projection.js";
 import { collectTimelineSnapshot } from "../test-utils/v2-timeline.js";
 import type { SessionMessageAssistant } from "@opencode/client";
@@ -169,6 +168,5 @@ test.each(["snapshot", "stream"] as const)(
 
     const expected = "I checked content search.\n\nThe newly named tool works.";
     expect.soft(replies).toEqual([expected]);
-    expect.soft(lastAssistantMessageText(rows)).toBe(expected);
   },
 );

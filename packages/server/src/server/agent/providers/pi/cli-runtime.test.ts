@@ -559,7 +559,8 @@ describe("PiCliRuntime", () => {
 
     await expect(session.run("hello")).resolves.toMatchObject({
       timeline: expect.arrayContaining([
-        expect.objectContaining({ type: "notification", message: "Handled by extension" }),
+        // JAgentDesk shows an extension's custom message as an assistant reply.
+        expect.objectContaining({ type: "assistant_message", text: "Handled by extension" }),
       ]),
     });
   });

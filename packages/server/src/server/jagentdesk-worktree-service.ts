@@ -119,6 +119,7 @@ export async function createJAgentDeskWorktree(
       expectsInitialAgent: Boolean(input.firstAgentContext),
       background: input.background,
       callerWorkspaceId: input.callerWorkspaceId,
+      untrustedSource: createdWorktree.untrustedSource,
       ...(input.createdBy ? { createdBy: input.createdBy } : {}),
     });
 
