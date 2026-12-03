@@ -15,6 +15,7 @@ import { MermaidFullscreenViewer } from "./fullscreen-viewer.web";
 import { MermaidIframeRuntime, type MermaidRenderedMessage } from "./iframe-runtime.web";
 import { useMermaidRenderModel } from "./use-render-model";
 import { getDiagramBoxStyle } from "./presentation";
+import { mermaidSvgDataUrl, useFinalMermaidSvg } from "./svg-snapshot";
 
 interface MermaidFenceHostImplProps extends MarkdownFenceRendererProps {
   colorScheme?: "light" | "dark";
@@ -34,6 +35,15 @@ function MermaidFenceHostImpl({
     colorScheme,
   });
   const [hasRuntimeContent, setHasRuntimeContent] = useState(false);
+  // Spec 47.1: a sandboxed frame is its own renderer process. Once a diagram is final its SVG is
+  // shown as an image and the frame unmounts, so a chat full of diagrams holds no extra process.
+  const { finalSnapshot, rememberSvg } = useFinalMermaidSvg({
+    source: code,
+    colorScheme,
+    phase,
+    visibleSource: state.visible?.source ?? null,
+  });
+
   const [showSource, setShowSource] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const showSourcePress = useCallback(() => setShowSource(true), []);
@@ -43,6 +53,7 @@ function MermaidFenceHostImpl({
   const handleRendered = useCallback(
     (message: MermaidRenderedMessage) => {
       setHasRuntimeContent(true);
+      rememberSvg(message);
       rendered({
         revision: message.revision,
         source: message.source,
@@ -50,10 +61,10 @@ function MermaidFenceHostImpl({
         dimensions: { height: message.height, width: message.width },
       });
     },
-    [rendered],
+    [rendered, rememberSvg],
   );
   const visible = state.visible;
-  const canShowDiagram = visible !== null && hasRuntimeContent;
+  const canShowDiagram = visible !== null && (hasRuntimeContent || finalSnapshot !== null);
   const diagramVisible = canShowDiagram && !showSource;
   const runtimeHeight = Math.max(visible?.height ?? 240, 1);
   const actions = useMemo(
@@ -145,11 +156,15 @@ function MermaidFenceHostImpl({
           testID="mermaid-viewport"
           wheelActivation="modifier"
         >
-          <MermaidIframeRuntime
-            request={request}
-            onRendered={handleRendered}
-            onRenderFailed={renderFailed}
-          />
+          {finalSnapshot ? (
+            <img alt="" src={mermaidSvgDataUrl(finalSnapshot.svg)} style={snapshotStyle} />
+          ) : (
+            <MermaidIframeRuntime
+              request={request}
+              onRendered={handleRendered}
+              onRenderFailed={renderFailed}
+            />
+          )}
         </ZoomableViewport>
       </div>
       {isFullscreen && visible ? (
@@ -171,6 +186,13 @@ const MEASURING_SIZE = { width: 240, height: 240 };
 const MIN_DIAGRAM_BOX_HEIGHT = 56;
 const MAX_PREVIEW_HEIGHT = 480;
 const boundaryStyle: React.CSSProperties = { display: "contents" };
+const snapshotStyle: React.CSSProperties = {
+  display: "block",
+  width: "100%",
+  height: "100%",
+  pointerEvents: "none",
+  userSelect: "none",
+};
 const sourceContainerStyle: ViewStyle = { position: "relative" };
 /**
  * The viewport's own root is `flex: 1`, so as a flex item it has `flex-basis: 0%` and that basis

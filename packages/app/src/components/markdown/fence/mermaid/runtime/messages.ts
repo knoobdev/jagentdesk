@@ -15,6 +15,8 @@ export type MermaidRuntimeMessage =
       revision: number;
       source: string;
       colorScheme: DiagramColorScheme;
+      /** The rendered diagram, so the web host can show it and let the frame's process go. */
+      svg?: string;
     } & DiagramDimensions)
   | { type: "renderError"; revision: number };
 
@@ -81,6 +83,7 @@ export function parseMermaidRuntimeMessage(value: unknown): MermaidRuntimeMessag
       colorScheme: value.colorScheme,
       height: value.height,
       width: value.width,
+      ...(typeof value.svg === "string" ? { svg: value.svg } : {}),
     };
   }
   return null;
