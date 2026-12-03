@@ -4337,7 +4337,7 @@ class ClaudeAgentSession implements AgentSession {
       // A fresh Claude process has no turn of its own in flight.
       this.mainTurnInFlight = false;
       this.resultMeter.queryStarted();
-      query = claudeQuery(
+      query = await claudeQuery(
         { prompt: input.iterable, options },
         {
           runtimeSettings: this.runtimeSettings,

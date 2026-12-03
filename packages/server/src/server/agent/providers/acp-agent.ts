@@ -16,8 +16,7 @@ import {
   type WritableStream as NodeWritableStream,
 } from "node:stream/web";
 import {
-  ClientSideConnection,
-  PROTOCOL_VERSION,
+  type ClientSideConnection,
   type AgentCapabilities as ACPAgentCapabilities,
   type Error as ACPError,
   type AnyMessage,
@@ -62,6 +61,14 @@ import {
   type Stream as ACPStream,
 } from "@agentclientprotocol/sdk";
 import { type Logger } from "pino";
+
+// Spec 47.1: the ACP SDK loads with the first ACP agent process, not with the daemon.
+let acpSdk: Promise<typeof import("@agentclientprotocol/sdk")> | null = null;
+
+function loadACPSdk(): Promise<typeof import("@agentclientprotocol/sdk")> {
+  acpSdk ??= import("@agentclientprotocol/sdk");
+  return acpSdk;
+}
 import { z } from "zod";
 import {
   getAgentStreamEventTurnId,
@@ -1763,6 +1770,7 @@ export class ACPAgentClient implements AgentClient {
     client: ACPClient = this.buildProbeClient(),
     ownsProcessGroup = false,
   ): Promise<ACPProcessTransport> {
+    const { ClientSideConnection } = await loadACPSdk();
     const { command, args } = await this.resolveLaunchCommand();
     const detached = ownsProcessGroup && process.platform !== "win32";
     const child = spawnProcess(command, args, {
@@ -1810,6 +1818,7 @@ export class ACPAgentClient implements AgentClient {
     initializeTimeoutMs?: number,
     clientCapabilities?: ACPClientCapabilities,
   ): Promise<InitializeResponse> {
+    const { PROTOCOL_VERSION } = await loadACPSdk();
     let timeout: ReturnType<typeof setTimeout> | null = null;
     const initializeTimeoutPromise = initializeTimeoutMs
       ? new Promise<never>((_, reject) => {
@@ -3511,6 +3520,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   }
 
   private async spawnProcess(): Promise<SpawnedACPProcess> {
+    const { ClientSideConnection, PROTOCOL_VERSION } = await loadACPSdk();
     const prefix = await resolveProviderLaunch({
       commandConfig: this.runtimeSettings?.command,
       defaultBinary: this.defaultCommand[0],

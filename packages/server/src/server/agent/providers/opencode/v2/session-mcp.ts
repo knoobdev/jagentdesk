@@ -1,5 +1,10 @@
 import type { McpServerConfig } from "../../../agent-sdk-types.js";
-import { connectMcpServer, type McpClientConnection } from "../../../mcp-client-connection.js";
+import type { McpClientConnection } from "../../../mcp-client-connection.js";
+
+// Spec 47.1: the MCP client SDK loads with the first MCP server a session connects to.
+function loadMcpClient() {
+  return import("../../../mcp-client-connection.js");
+}
 import type { LaunchWrap } from "../../../../../utils/launch-wrap.js";
 import type { JAgentDeskToolResult } from "../../../tools/types.js";
 import type { OpenCodeBridgeMcpTool } from "../bridge.js";
@@ -43,6 +48,7 @@ export class SessionMcp {
     const settled = await Promise.allSettled(
       Object.entries(input.servers).map(async ([name, config]) => {
         try {
+          const { connectMcpServer } = await loadMcpClient();
           const connection = await connectMcpServer({
             config,
             cwd: input.cwd,

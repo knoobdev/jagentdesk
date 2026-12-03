@@ -1,5 +1,4 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { AgentSessionConfig } from "../agent-sdk-types.js";
 import { JAGENTDESK_MCP_SERVER_NAME } from "../runtime-mcp-config.js";
 
@@ -73,6 +72,11 @@ async function withClient<T>(
   launch: MockMcpLaunch,
   work: (client: Client) => Promise<T>,
 ): Promise<T> {
+  // Spec 47.1: the provider registry imports this module, so the MCP client SDK loads on use.
+  const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([
+    import("@modelcontextprotocol/sdk/client/index.js"),
+    import("@modelcontextprotocol/sdk/client/streamableHttp.js"),
+  ]);
   const client = new Client({ name: "jagentdesk-mock", version: "1.0.0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(launch.url), {
