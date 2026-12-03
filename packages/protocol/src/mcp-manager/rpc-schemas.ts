@@ -117,6 +117,11 @@ const McpServerSummaryObject = z.object({
   agentIds: z.array(z.string()),
   auth: McpAuthStateSchema,
   installedAt_ms: z.number(),
+  /**
+   * Set for a server a built-in ships (FigCraft's `figcraft`, spec 48.4): listed while that
+   * built-in is on, its command cannot be edited or removed, and every agent gets its tools.
+   */
+  builtinPluginId: z.string().nullable().optional(),
 });
 export type McpServerSummary = z.infer<typeof McpServerSummaryObject>;
 export const McpServerSummarySchema: z.ZodType<McpServerSummary> = McpServerSummaryObject;

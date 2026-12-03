@@ -73,6 +73,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   argocd: ["argocd"],
   signoz: ["signoz"],
   sentry: ["sentry"],
+  figcraft: ["figcraft"],
   "mcp-manager": ["mcpManager"],
   "remote-devices": [
     "remoteDevices",

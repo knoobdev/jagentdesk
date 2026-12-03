@@ -21,6 +21,7 @@ const PLUGINS = {
   argocd: { rpc: ["argocd."], tools: ["argocd_"] },
   signoz: { rpc: ["signoz."], tools: ["signoz_"] },
   sentry: { rpc: ["sentry."], tools: ["sentry_"] },
+  figcraft: { rpc: ["figcraft."], tools: [] },
   "mcp-manager": { rpc: ["mcp_manager."], tools: ["mcp_"] },
   "ssh-servers": { rpc: ["ssh."], tools: ["ssh_"] },
   "remote-tasks": { rpc: ["remote_exec."], tools: ["remote_"] },

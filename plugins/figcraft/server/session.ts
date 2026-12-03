@@ -1,0 +1,340 @@
+import type { Logger } from "pino";
+import type { FigcraftRequest } from "@jagentdesk/protocol/figcraft/rpc-schemas";
+import type { SessionOutboundMessage } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { FigcraftCliError } from "./cli.js";
+import { FigmaError } from "./figma/rest.js";
+import { FigcraftError, type FigcraftService } from "./service.js";
+
+// One client session's `figcraft.*` requests (spec 48.5; contract in docs/figcraft.md). Reading a
+// design watches it for this session, so the editor learns "This file changed on disk." when an
+// agent or another app writes it (spec 48.2).
+
+type Push = (message: SessionOutboundMessage) => void;
+
+const EMPTY: Record<string, Record<string, unknown>> = {
+  "figcraft.get_status.request": { status: null },
+  "figcraft.install.retry.request": { status: null },
+  "figcraft.files.list.request": { files: [] },
+  "figcraft.files.read.request": { name: "", bytesBase64: null, mtime_ms: null },
+  "figcraft.files.write.request": { mtime_ms: null },
+  "figcraft.files.create.request": { file: null },
+  "figcraft.files.import.request": { file: null },
+  "figcraft.files.inspect.request": { name: "", pages: [], mtime_ms: null },
+  "figcraft.render.request": { pngBase64: null, empty: false, mtime_ms: null },
+  "figcraft.export.request": { name: "", bytesBase64: null },
+  "figcraft.web.get_asset.request": {
+    name: "",
+    version: "",
+    offset: 0,
+    size: 0,
+    bytesBase64: null,
+  },
+  "figcraft.figma.accounts.list.request": { accounts: [] },
+  "figcraft.figma.accounts.connect.request": {
+    account: null,
+    attemptId: null,
+    authorizeUrl: null,
+    redirectUri: null,
+  },
+  "figcraft.figma.accounts.remove.request": {},
+  "figcraft.figma.teams.add.request": { account: null },
+  "figcraft.figma.browse.request": { entries: [] },
+  "figcraft.figma.open.request": { file: null, notes: [] },
+  "figcraft.figma.save.request": {
+    outcome: "failed",
+    batchesDone: 0,
+    batchesTotal: 0,
+    notSaved: [],
+    fileUrl: null,
+  },
+  "figcraft.figma.comments.list.request": { comments: [] },
+  "figcraft.figma.comments.add.request": { comment: null },
+  "figcraft.figma.write_access.get_status.request": { access: null },
+  "figcraft.figma.write_access.begin.request": { access: null, authorizationUrl: null },
+};
+
+function errorPayload(error: unknown): { error: string; errorCode: string } {
+  if (
+    error instanceof FigcraftError ||
+    error instanceof FigmaError ||
+    error instanceof FigcraftCliError
+  )
+    return { error: error.message, errorCode: error.code };
+  return {
+    error: error instanceof Error ? error.message : String(error),
+    errorCode: "figcraft_error",
+  };
+}
+
+export class FigcraftSession {
+  private readonly unsubscribers: (() => void)[] = [];
+  private readonly watches = new Map<string, () => void>();
+  private stopped = false;
+
+  constructor(
+    private readonly service: FigcraftService,
+    private readonly push: Push,
+    private readonly logger: Logger,
+  ) {}
+
+  start(): void {
+    this.unsubscribers.push(
+      this.service.onStatus((status) =>
+        this.send({ type: "figcraft.status.changed", payload: { status } }),
+      ),
+      this.service.accounts.onChange(() =>
+        this.send({
+          type: "figcraft.figma.accounts.changed",
+          payload: { accounts: this.service.accounts.list() },
+        }),
+      ),
+    );
+  }
+
+  stop(): void {
+    this.stopped = true;
+    for (const unsubscribe of this.unsubscribers) unsubscribe();
+    this.unsubscribers.length = 0;
+    for (const unwatch of this.watches.values()) unwatch();
+    this.watches.clear();
+  }
+
+  private send(message: SessionOutboundMessage): void {
+    if (!this.stopped) this.push(message);
+  }
+
+  async handle(message: FigcraftRequest): Promise<void> {
+    const responseType = message.type.replace(/\.request$/u, ".response");
+    try {
+      const payload = await this.dispatch(message);
+      this.reply(responseType, {
+        requestId: message.requestId,
+        error: null,
+        errorCode: null,
+        ...payload,
+      });
+    } catch (error) {
+      if (error instanceof HandledError) return;
+      if (
+        !(
+          error instanceof FigcraftError ||
+          error instanceof FigmaError ||
+          error instanceof FigcraftCliError
+        )
+      )
+        this.logger.warn({ err: error, type: message.type }, "FigCraft request failed");
+      this.reply(responseType, {
+        requestId: message.requestId,
+        ...errorPayload(error),
+        ...EMPTY[message.type],
+      });
+    }
+  }
+
+  private reply(type: string, payload: Record<string, unknown>): void {
+    this.send({ type, payload } as unknown as SessionOutboundMessage);
+  }
+
+  private watch(file: string): void {
+    if (this.watches.has(file)) return;
+    this.watches.set(
+      file,
+      this.service.watch(file, (mtime) =>
+        this.send({ type: "figcraft.file.changed", payload: { path: file, mtime_ms: mtime } }),
+      ),
+    );
+  }
+
+  private async writeAccess() {
+    const status = await this.service.remote.status();
+    return {
+      state: status.state,
+      client: status.client,
+      host: this.service.hostName(),
+      message:
+        status.state === "unavailable"
+          ? `Unavailable: install Claude Code or Codex on ${this.service.hostName()}`
+          : status.message,
+    };
+  }
+
+  // oxlint-disable-next-line max-lines-per-function, complexity
+  private async dispatch(message: FigcraftRequest): Promise<Record<string, unknown>> {
+    const service = this.service;
+    switch (message.type) {
+      case "figcraft.get_status.request":
+        return { status: service.status() };
+      case "figcraft.install.retry.request":
+        return { status: await service.retryInstall() };
+      case "figcraft.files.list.request":
+        return {
+          files: await service.listFiles({
+            workspaceId: message.workspaceId,
+            query: message.query,
+          }),
+        };
+      case "figcraft.files.read.request": {
+        const read = await service.readFile(message.path);
+        this.watch(await service.resolveDesignPath(message.path));
+        return {
+          name: read.name,
+          bytesBase64: read.bytes.toString("base64"),
+          mtime_ms: read.mtime_ms,
+        };
+      }
+      case "figcraft.files.write.request":
+        return service.writeFile({
+          path: message.path,
+          bytes: Buffer.from(message.bytesBase64, "base64"),
+          expectedMtime_ms: message.expectedMtime_ms,
+        });
+      case "figcraft.files.create.request":
+        return {
+          file: await service.createFile({ name: message.name, workspaceId: message.workspaceId }),
+        };
+      case "figcraft.files.import.request":
+        return {
+          file: await service.importFile({
+            name: message.name,
+            bytes: Buffer.from(message.bytesBase64, "base64"),
+            workspaceId: message.workspaceId,
+          }),
+        };
+      case "figcraft.files.inspect.request":
+        return service.inspect(message.path);
+      case "figcraft.render.request": {
+        const rendered = await service.render({
+          path: message.path,
+          page: message.page,
+          scale: message.scale,
+        });
+        return {
+          pngBase64: rendered.empty ? null : rendered.png.toString("base64"),
+          empty: rendered.empty,
+          mtime_ms: rendered.mtime_ms,
+        };
+      }
+      case "figcraft.export.request": {
+        const exported = await service.export(message.path, message.format);
+        return { name: exported.name, bytesBase64: exported.bytes.toString("base64") };
+      }
+      case "figcraft.web.get_asset.request": {
+        const asset = await service.webAsset(message);
+        return {
+          name: asset.name,
+          version: asset.version,
+          offset: asset.offset,
+          size: asset.size,
+          bytesBase64: asset.bytes.toString("base64"),
+        };
+      }
+      case "figcraft.figma.accounts.list.request":
+        return { accounts: service.accounts.list() };
+      case "figcraft.figma.accounts.connect.request":
+        return this.connect(message);
+      case "figcraft.figma.accounts.remove.request":
+        await service.accounts.remove(message.accountId);
+        return {};
+      case "figcraft.figma.teams.add.request":
+        await service.figma.addTeam(message.accountId, message.team);
+        return { account: service.accounts.get(message.accountId) };
+      case "figcraft.figma.browse.request":
+        return { entries: await service.figma.browse(message) };
+      case "figcraft.figma.open.request": {
+        const account = service.accounts.get(message.accountId);
+        const opened = await service.figma.open({
+          accountId: message.accountId,
+          fileKey: message.fileKey,
+          pageIds: message.pageIds,
+          teamName: account.teams[0]?.name ?? null,
+        });
+        service.touched();
+        const file =
+          (await service.listFiles({})).find((entry) => entry.path === opened.path) ?? null;
+        return { file, notes: opened.notes };
+      }
+      case "figcraft.figma.save.request": {
+        const file = await service.resolveDesignPath(message.path);
+        const saved = await service.figma.save(file, {
+          force: message.force === true,
+          onProgress: (done, total) =>
+            this.send({
+              type: "figcraft.figma.save.progress",
+              payload: { path: message.path, done, total },
+            }),
+        });
+        if (saved.error) {
+          this.reply(message.type.replace(/\.request$/u, ".response"), {
+            requestId: message.requestId,
+            error: saved.error,
+            errorCode: saved.outcome,
+            outcome: saved.outcome,
+            batchesDone: saved.batchesDone,
+            batchesTotal: saved.batchesTotal,
+            notSaved: saved.notSaved,
+            fileUrl: saved.fileUrl,
+          });
+          throw new HandledError();
+        }
+        return {
+          outcome: saved.outcome,
+          batchesDone: saved.batchesDone,
+          batchesTotal: saved.batchesTotal,
+          notSaved: saved.notSaved,
+          fileUrl: saved.fileUrl,
+        };
+      }
+      case "figcraft.figma.comments.list.request":
+        return {
+          comments: await service.figma.comments(await service.resolveDesignPath(message.path)),
+        };
+      case "figcraft.figma.comments.add.request":
+        return {
+          comment: await service.figma.addComment(
+            await service.resolveDesignPath(message.path),
+            message.message,
+            message.nodeId,
+          ),
+        };
+      case "figcraft.figma.write_access.get_status.request":
+        return { access: await this.writeAccess() };
+      case "figcraft.figma.write_access.begin.request": {
+        const begun = await service.remote.begin();
+        return { access: await this.writeAccess(), authorizationUrl: begun.authorizationUrl };
+      }
+    }
+  }
+
+  private async connect(
+    message: Extract<FigcraftRequest, { type: "figcraft.figma.accounts.connect.request" }>,
+  ) {
+    const accounts = this.service.accounts;
+    const none = { account: null, attemptId: null, authorizeUrl: null, redirectUri: null };
+    switch (message.method) {
+      case "token":
+        return { ...none, account: await accounts.connectToken(message.token ?? "") };
+      case "oauth_begin": {
+        const begun = accounts.beginOAuth({
+          clientId: message.clientId ?? "",
+          clientSecret: message.clientSecret ?? "",
+        });
+        return { ...none, ...begun };
+      }
+      case "oauth_complete":
+        return {
+          ...none,
+          account: await accounts.completeOAuth({
+            attemptId: message.attemptId ?? "",
+            code: message.code,
+            state: message.state,
+            pastedUrl: message.pastedUrl,
+          }),
+        };
+      default:
+        throw new FigcraftError("invalid_input", `Unknown connect method ${message.method}.`);
+    }
+  }
+}
+
+/** The response was already sent (Save to Figma's outcome carries its own fields). */
+class HandledError extends Error {}

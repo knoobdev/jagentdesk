@@ -11,7 +11,11 @@ import type {
   McpServerSummary,
   McpTool,
 } from "@jagentdesk/protocol/mcp-manager/rpc-schemas";
-import type { SecretStore } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import type {
+  PluginMcpServer,
+  PluginMcpServers,
+  SecretStore,
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { McpConnection, NeedsSignInError, StartFailedError } from "./connection.js";
 import { agentToolName, isValidServerId, toolNeedsApproval, uniqueServerId } from "./names.js";
 import { startOAuthFlow, type OAuthFlow, type StoredClient } from "./oauth.js";
@@ -65,6 +69,8 @@ export interface McpManagerServiceOptions {
   endpoints?: Partial<RegistryEndpoints>;
   fetchFn?: typeof fetch;
   idleStopMs?: number;
+  /** MCP servers built-ins ship (spec 48.4); listed read-only, their tools go to every agent. */
+  pluginServers?: PluginMcpServers;
   flowTimeoutMs?: number;
 }
 
@@ -129,6 +135,9 @@ export class McpManagerService {
       { ...DEFAULT_ENDPOINTS, ...options.endpoints },
       options.fetchFn ?? fetch,
     );
+    // A built-in server arriving, leaving or learning its tools changes the list and the
+    // agents' catalogs (toolsVersion).
+    options.pluginServers?.onChange(() => this.emitChange());
   }
 
   get logger(): Logger {
@@ -327,10 +336,60 @@ export class McpManagerService {
   }
 
   list(): McpServerSummary[] {
-    return this.store.list().map((record) => this.summary(record));
+    return [
+      ...this.pluginServers().map((server) => this.pluginSummary(server)),
+      ...this.store.list().map((record) => this.summary(record)),
+    ];
+  }
+
+  /** Built-in servers, while the built-in that ships each one is on. */
+  pluginServers(): PluginMcpServer[] {
+    return this.options.pluginServers?.list() ?? [];
+  }
+
+  private pluginSummary(server: PluginMcpServer): McpServerSummary {
+    const status = server.status();
+    return {
+      id: server.id,
+      name: server.name,
+      publisher: null,
+      sourceUrl: null,
+      sourceKind: "command",
+      official: true,
+      version: null,
+      transport: "stdio",
+      remoteTransport: null,
+      command: server.command,
+      url: null,
+      status: status.status === "running" ? "ready" : "stopped",
+      lastError: status.lastError,
+      useWhen: server.useWhen,
+      useWhenEdited: false,
+      toolCount: server.tools().length,
+      agentIds: [],
+      auth: { kind: "none", connected: true },
+      installedAt_ms: 0,
+      builtinPluginId: server.pluginId,
+    };
   }
 
   detail(id: string): McpServerDetail | null {
+    const plugin = this.options.pluginServers?.get(id);
+    if (plugin)
+      return {
+        ...this.pluginSummary(plugin),
+        tools: plugin.tools().map((tool) => {
+          const entry: McpTool = {
+            name: tool.name,
+            agentToolName: agentToolName(plugin.id, tool.name),
+            description: tool.description,
+            needsApproval: false,
+          };
+          if (tool.annotations) entry.annotations = tool.annotations;
+          return entry;
+        }),
+        instructions: plugin.description,
+      };
     const record = this.store.get(id);
     if (!record) return null;
     return {
@@ -756,13 +815,26 @@ export class McpManagerService {
   /** Changes whenever this agent's real MCP tools change (catalog cache key). */
   toolsVersion(agentId: string | null): string {
     if (!agentId) return "";
-    return this.store
-      .using(agentId)
-      .map((id) => {
-        const record = this.store.get(id);
-        return `${id}=${record ? record.tools.map((tool) => tool.name).join(",") : ""}`;
-      })
+    const builtin = this.pluginServers()
+      .map(
+        (server) =>
+          `${server.id}=${server
+            .tools()
+            .map((tool) => tool.name)
+            .join(",")}`,
+      )
       .join(";");
+    return (
+      builtin +
+      "|" +
+      this.store
+        .using(agentId)
+        .map((id) => {
+          const record = this.store.get(id);
+          return `${id}=${record ? record.tools.map((tool) => tool.name).join(",") : ""}`;
+        })
+        .join(";")
+    );
   }
 
   // ── tool calls ──
