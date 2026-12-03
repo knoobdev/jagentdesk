@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// evaluate.ts reaches expo-router through the plugin host modules. Its CommonJS build requires
+// react-native's Flow source, which Node cannot parse; these tests never navigate.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import { runPluginClientBundle, type PluginClientRuntime } from "./evaluate";
 import { containUncaughtPluginErrors } from "./uncaught-errors";
 

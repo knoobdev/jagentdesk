@@ -3,6 +3,11 @@ import { createRequire } from "node:module";
 // eslint-disable-next-line no-restricted-imports -- verify plugin runtime does not leak raw ReactNative.
 import * as ReactNative from "react-native";
 import { describe, expect, it, vi } from "vitest";
+
+// The module graph reaches expo-router, whose CommonJS build requires react-native's Flow source,
+// which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import {
   OMITTED_REACT_NATIVE_EXPORTS,
   createPluginReactNativeRuntime,

@@ -1,4 +1,9 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+
+// The module graph reaches expo-router, whose CommonJS build requires react-native's Flow source,
+// which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import { backgroundWorkRowStatus, backgroundWorkText, showsDismissAll } from "./presentation";
 
 test("shows descriptions and commands once, with useful fallbacks", () => {
