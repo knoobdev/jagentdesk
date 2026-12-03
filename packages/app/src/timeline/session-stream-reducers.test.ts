@@ -1494,7 +1494,7 @@ describe("processTimelineResponse", () => {
           kind: "assistant_message",
           text: "live chunk past tail",
           timestamp: new Date("2026-01-01T00:00:06.000Z"),
-          timelineCursor: { epoch: "epoch-1", anchorSeq: 6, seq: 6 },
+          timelineCursor: { epoch: "epoch-1", seq: 6 },
         },
       ],
       payload: {

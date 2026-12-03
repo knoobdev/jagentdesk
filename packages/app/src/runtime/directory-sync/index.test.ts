@@ -565,7 +565,7 @@ it("applies workspace updates the host sent before a reply by the time the reply
     serverId,
     hostname: null,
     version: "test",
-    features: { workspaceMultiplicity: true, directorySync: true },
+    features: { workspaceMultiplicity: true },
   });
   directory.setDemand({}, true);
   await directory.refreshDemand();
@@ -577,8 +577,6 @@ it("applies workspace updates the host sent before a reply by the time the reply
       payload: {
         kind: "upsert",
         workspace: workspacePayload("ws-restored", "restored"),
-        generation: "gen-restore",
-        seq: 1,
       },
     });
     client.emit({
