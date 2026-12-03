@@ -2172,6 +2172,7 @@ export const fr: TranslationResources = {
       loading: "Chargement du fichier\u2026",
       noPreview: "Aucun aperçu disponible",
       binaryPreviewUnavailable: "Aper\u00E7u indisponible pour un fichier binaire",
+      tooLargeToDisplay: "Ce fichier est trop volumineux pour être affiché",
       failedToLoad: "Impossible de charger le fichier",
       failedToLoadPreview: "Impossible de charger l\u2019aper\u00E7u du fichier",
       editor: {
