@@ -113,9 +113,10 @@ export function createBottomSheetVisibilityTracker(opts: {
     },
     handleSheetIndexChange(index) {
       if (index !== -1) {
-        if (phase === "presenting" || phase === "dismissing") {
-          setPhase("presented");
-        }
+        // An open detent means the sheet is on screen, whatever the tracker last heard. An
+        // interrupted open can report -1 first, and an owner that hid the sheet in that window
+        // already moved the tracker to closed.
+        setPhase("presented");
         return;
       }
       if (phase === "presenting" || phase === "presented") {
