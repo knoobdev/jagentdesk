@@ -366,6 +366,10 @@
             "enabled": {
               "type": "boolean"
             },
+            "requireProtectedSecurity": {
+              "description": "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to true; set to false to allow legacy relay clients.",
+              "type": "boolean"
+            },
             "endpoint": {
               "type": "string",
               "minLength": 1
@@ -1523,6 +1527,9 @@
           }
         },
         "idleRuntimeCleanup": {
+          "type": "boolean"
+        },
+        "stopDetachedOnStop": {
           "type": "boolean"
         },
         "metadataGeneration": {

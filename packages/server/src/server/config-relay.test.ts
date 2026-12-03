@@ -30,6 +30,20 @@ describe("daemon relay config (spec 35.3)", () => {
     expect(config.relayEnabledMutable).toBe(true);
   });
 
+  test("requires protected relay security unless the host turns it off (Paseo #11864)", async () => {
+    const defaults = loadConfig(await createJAgentDeskHome({ version: 1 }), { env: {} });
+    expect(defaults.relayRequireProtectedSecurity).toBe(true);
+
+    const legacyAllowed = loadConfig(
+      await createJAgentDeskHome({
+        version: 1,
+        daemon: { relay: { requireProtectedSecurity: false } },
+      }),
+      { env: {} },
+    );
+    expect(legacyAllowed.relayRequireProtectedSecurity).toBe(false);
+  });
+
   test("keeps explicit persisted relay state and marks it mutable", async () => {
     const home = await createJAgentDeskHome({
       version: 1,

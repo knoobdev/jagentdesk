@@ -514,6 +514,8 @@ export interface JAgentDeskDaemonConfig {
   relayEnabledMutable?: boolean;
   relayEndpoint?: string;
   relayUseTls?: boolean;
+  // Admit only protected relay clients; absent means true (Paseo #11864).
+  relayRequireProtectedSecurity?: boolean;
   // Directory of the app web build served to session-share guests as the real UI (ADR-0019).
   sessionShareAppDistDir?: string;
   git?: {
@@ -658,6 +660,7 @@ function createInitialRelayConfig(config: JAgentDeskDaemonConfig): MutableDaemon
     enabled: config.relayEnabled ?? true,
     endpoint: config.relayEndpoint ?? DEFAULT_RELAY_ENDPOINT,
     useTls: config.relayUseTls ?? true,
+    requireProtectedSecurity: config.relayRequireProtectedSecurity ?? true,
   };
 }
 
@@ -2713,7 +2716,10 @@ export async function createJAgentDeskDaemon(
                       {
                         daemonKeyPair: daemonKeyPair.keyPair,
                         logger: relaySecurityLogger,
-                        requireProtectedMode: () => false,
+                        // Protected endpoint security is required unless the host turns it off
+                        // (daemon.relay.requireProtectedSecurity: false) for legacy apps.
+                        requireProtectedMode: () =>
+                          daemonConfigStore.get().relay?.requireProtectedSecurity !== false,
                       },
                       async (secured) => {
                         if (!wsServer) throw new Error("WebSocket server is not ready");

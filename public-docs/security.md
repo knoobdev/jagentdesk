@@ -46,7 +46,7 @@ The daemon requires a valid cryptographic handshake before processing any comman
 - **Send commands**, Without your phone's private key, it cannot complete the handshake
 - **Read your traffic**, Only the paired endpoints can open the NaCl `box` payloads
 - **Forge messages**, The authenticated cipher rejects modified payloads
-- **Replay old messages**, Each session derives fresh encryption keys
+- **Replay old messages**, Each session derives fresh encryption keys, and the daemon admits only protected (Noise, replay-protected) relay sessions by default. Apps older than v0.12.11 cannot connect through the relay until `daemon.relay.requireProtectedSecurity` is set to `false`
 
 ### Trust model
 

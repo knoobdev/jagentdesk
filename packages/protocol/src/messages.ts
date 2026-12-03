@@ -515,6 +515,9 @@ export const MutableDaemonConfigSchema = z
         enabled: z.boolean(),
         endpoint: z.string().min(1),
         useTls: z.boolean(),
+        // Admit only relay clients that negotiate protected endpoint security. The daemon
+        // treats an absent value as true (Paseo #11864).
+        requireProtectedSecurity: z.boolean().optional(),
       })
       .optional(),
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
@@ -588,6 +591,7 @@ export const MutableDaemonConfigPatchSchema = z
         enabled: z.boolean().optional(),
         endpoint: z.string().min(1).optional(),
         useTls: z.boolean().optional(),
+        requireProtectedSecurity: z.boolean().optional(),
       })
       .passthrough()
       .optional(),

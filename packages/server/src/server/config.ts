@@ -415,6 +415,8 @@ interface ResolvedRelayConfig {
   relayEnabled: boolean;
   relayEndpoint: string;
   relayUseTls: boolean;
+  /** Admit only protected relay clients unless the host sets this to false (Paseo #11864). */
+  relayRequireProtectedSecurity: boolean;
   /**
    * False when env pinned `relay.enabled`, so the Settings toggle (and persisted
    * mutation) is refused for this daemon run, mirroring ADR-0048 §6 launch semantics.
@@ -439,6 +441,7 @@ function resolveRelayConfig(
     relayEndpoint,
     relayUseTls:
       parseBooleanEnv(env.JAGENTDESK_RELAY_USE_TLS) ?? persisted.daemon?.relay?.useTls ?? true,
+    relayRequireProtectedSecurity: persisted.daemon?.relay?.requireProtectedSecurity ?? true,
     relayEnabledMutable: environmentEnabled === undefined,
   };
 }
@@ -508,6 +511,7 @@ export function loadConfig(
     relayEnabled,
     relayEndpoint,
     relayUseTls,
+    relayRequireProtectedSecurity,
     relayEnabledMutable,
     autoArchiveAfterMerge,
     appendSystemPrompt,
@@ -552,6 +556,7 @@ export function loadConfig(
     relayEnabled,
     relayEndpoint,
     relayUseTls,
+    relayRequireProtectedSecurity,
     relayEnabledMutable,
     git: resolveGitProcessConfig(env, persisted),
     autoArchiveAfterMerge,
