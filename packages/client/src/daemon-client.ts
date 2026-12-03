@@ -4238,6 +4238,8 @@ export class DaemonClient {
   listProjectSuggestions(options?: ProjectSuggestionsOptions): Promise<ProjectSuggestionsPayload> {
     return this.sendNamespacedCorrelatedSessionRequest<"project.suggestions.response">({
       requestId: options?.requestId,
+      // Provider session discovery can take 90 seconds before the daemon resolves project roots.
+      timeout: 120_000,
       message: {
         type: "project.suggestions.request",
         ...(options?.providers ? { providers: options.providers } : {}),
