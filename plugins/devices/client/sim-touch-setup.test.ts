@@ -5,6 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 vi.mock("@/composer", () => ({ Composer: () => null }));
 vi.mock("@/panels/agent-panel", () => ({ AgentConversationPanel: () => null }));
+// The full host API loads every built-in and hits their import cycle; sim-phone needs only these.
+vi.mock("../../../packages/app/src/plugins/builtin/host-api", async () => ({
+  bytesToBase64: (await import("@/utils/base64-bytes")).bytesToBase64,
+  Skeleton: (await import("@/components/ui/skeleton")).Skeleton,
+  useSurfaceInView: (await import("@/hooks/use-surface-in-view")).useSurfaceInView,
+}));
 import type { SimDevice } from "@jagentdesk/protocol/simulator/rpc-schemas";
 import { READINESS_COPY, deviceErrorCopy } from "./sim-device-errors";
 import { isDeviceLive, needsTouchSetup } from "./sim-phone";
