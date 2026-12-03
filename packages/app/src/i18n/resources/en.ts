@@ -3907,6 +3907,7 @@ export const en = {
       resetTimePassed: "Reset time passed",
       resettingNow: "resetting now",
       resetsIn: "resets in {{duration}}",
+      retryingIn: "Retrying in {{duration}}",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}}, {{time}}",
       limitReached: "Limit reached",
