@@ -98,6 +98,28 @@ test("the daemon entry loads provider SDKs, the MCP client and the syntax gramma
   ).toEqual([]);
 });
 
+// Spec 47.1 (perf5): a provider's client class loads with the first call that runs the provider
+// (provider-clients.ts); the registry answers from static surfaces until then. With every class
+// loaded the idle daemon held 11.4 MB more heap. Only these small modules stay static.
+const STATIC_PROVIDER_FILES = new Set([
+  "agent/providers/acp-create-config.ts",
+  "agent/providers/opencode-create-config.ts",
+  "agent/providers/claude/models.ts",
+  "agent/providers/claude/model-manifest.ts",
+  "agent/providers/claude/project-dir.ts",
+  "agent/providers/diagnostic-utils.ts",
+  "agent/providers/provider-runner.ts",
+  "agent/providers/opencode/bridge.ts",
+]);
+
+test("the daemon entry loads provider client classes on first use", async () => {
+  const { inputs } = await staticDependencies("./daemon-worker.ts");
+  const providerFiles = inputs
+    .map((file) => file.replace(/^.*?src\/server\//, ""))
+    .filter((file) => file.startsWith("agent/providers/"));
+  expect(providerFiles.filter((file) => !STATIC_PROVIDER_FILES.has(file))).toEqual([]);
+});
+
 async function runtimeDependencies(entry: string): Promise<string[]> {
   return (await bundleGraph(entry, { staticOnly: false })).inputs;
 }

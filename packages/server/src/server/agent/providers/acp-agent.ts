@@ -74,7 +74,6 @@ import {
   getAgentStreamEventTurnId,
   type AgentCapabilityFlags,
   type AgentClient,
-  type AgentCreateConfigUnattendedInput,
   type AgentLaunchContext,
   type AgentMetadata,
   type AgentMode,
@@ -106,8 +105,6 @@ import {
   type ListImportableSessionsOptions,
   type McpServerConfig,
   type ProviderCatalog,
-  type ResolveAgentCreateConfigInput,
-  type ResolveAgentCreateConfigResult,
   type ToolCallDetail,
   type ToolCallTimelineItem,
   type AgentDraftControls,
@@ -118,9 +115,10 @@ import {
   runProviderRefreshActivity,
 } from "../provider-refresh-deadline.js";
 import {
-  isDefaultAgentCreateConfigUnattended,
-  resolveDefaultAgentCreateConfig,
-} from "../create-agent-mode.js";
+  ACP_AUTO_ACCEPT_FEATURE_ID,
+  isACPCreateConfigUnattended,
+  resolveACPCreateConfig,
+} from "./acp-create-config.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
 import { StaleProviderSessionError } from "../stale-provider-session-error.js";
 import {
@@ -147,8 +145,6 @@ import { withTimeout } from "../../../utils/promise-timeout.js";
 import { type ProviderOptions } from "@jagentdesk/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive } from "../provider-options.js";
-
-const ACP_AUTO_ACCEPT_FEATURE_ID = "auto_accept";
 
 function assertChildWithPipes(
   child: ChildProcess,
@@ -1041,34 +1037,6 @@ const ACP_AUTO_ACCEPT_CONTROL: AgentOptionControl = {
   tooltip: "Auto accept permission prompts",
   icon: "shield-check",
 };
-
-function resolveACPCreateConfig(
-  input: ResolveAgentCreateConfigInput,
-): ResolveAgentCreateConfigResult {
-  const isUnattendedCreate = input.unattended || input.parent?.isUnattended === true;
-  const providerOptions =
-    isUnattendedCreate && input.providerOptions?.[ACP_AUTO_ACCEPT_FEATURE_ID] === undefined
-      ? { ...input.providerOptions, [ACP_AUTO_ACCEPT_FEATURE_ID]: true }
-      : input.providerOptions;
-
-  if (
-    input.requestedMode === undefined &&
-    isUnattendedCreate &&
-    input.parent !== null &&
-    input.parent.provider !== input.provider
-  ) {
-    return { modeId: undefined, providerOptions };
-  }
-
-  return resolveDefaultAgentCreateConfig({ ...input, providerOptions });
-}
-
-function isACPCreateConfigUnattended(input: AgentCreateConfigUnattendedInput): boolean {
-  return (
-    isDefaultAgentCreateConfigUnattended(input) ||
-    input.config.providerOptions?.[ACP_AUTO_ACCEPT_FEATURE_ID] === true
-  );
-}
 
 let cachedAcpClientInfo: { name: string; title: string; version: string } | null = null;
 
