@@ -431,7 +431,7 @@ test("listing commands after importing archived history does not call the provid
     await daemon.close();
 
     // Simulate an archived record from before timelines were stored in SQLite.
-    rmSync(path.join(daemon.jagentdeskHome, "jagentdesk.db"));
+    rmSync(path.join(daemon.jagentdeskHome, "jagentdesk.db"), { force: true });
     daemon = await startDaemon();
     client = connectClient(daemon.port);
     await client.connect();
