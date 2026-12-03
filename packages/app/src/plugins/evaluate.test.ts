@@ -31,7 +31,7 @@ const runtime = {
 } as unknown as PluginClientRuntime;
 
 function evaluatePluginClientBundle(id: string, source: string) {
-  return runPluginClientBundle(id, source, runtime);
+  return runPluginClientBundle({ serverId: "test-host", pluginId: id }, source, runtime);
 }
 
 function bundle(body: string): string {
@@ -56,7 +56,7 @@ describe("evaluatePluginClientBundle", () => {
     }
     expect(() =>
       runPluginClientBundle(
-        "failed-buttons",
+        { serverId: "test-host", pluginId: "failed-buttons" },
         bundle(`
       plugin.addHeaderButton({ id: "header", workspaceId: "workspace", button: { title: "Header", icon: "Scan", behavior: { kind: "action", onPress() {} } } });
       plugin.addComposerPill({ id: "pill", workspaceId: "workspace", agentId: "agent", button: { title: "Pill", icon: "Scan", behavior: { kind: "action", onPress() {} } } });
@@ -82,7 +82,7 @@ describe("evaluatePluginClientBundle", () => {
   it("returns idempotent removers for every client registration", () => {
     let pillCount = 0;
     const plugin = runPluginClientBundle(
-      "removals",
+      { serverId: "test-host", pluginId: "removals" },
       bundle(`
         function Component() { return null; }
         const schema = { safeParse(value) { return { success: true, data: value }; } };
@@ -754,8 +754,16 @@ it("binds imported getters to each originating installation across delayed callb
       onSelect: async () => { await Promise.resolve(); getJAgentDeskClient("target-host"); },
     });
   `);
-  const first = runPluginClientBundle("same-id", source, hostRuntime("first"));
-  const second = runPluginClientBundle("same-id", source, hostRuntime("second"));
+  const first = runPluginClientBundle(
+    { serverId: "first", pluginId: "same-id" },
+    source,
+    hostRuntime("first"),
+  );
+  const second = runPluginClientBundle(
+    { serverId: "second", pluginId: "same-id" },
+    source,
+    hostRuntime("second"),
+  );
   // Both callbacks run after the second bundle has evaluated.
   await first.commandCenterItems[0].onSelect({} as never);
   await second.commandCenterItems[0].onSelect({} as never);

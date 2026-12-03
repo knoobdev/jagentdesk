@@ -132,8 +132,11 @@ export class PluginRegistry {
           notificationOpenHandlers: [],
         };
         runtime = this.dependencies.createRuntime(installation, options.client, options.audio);
-        const evaluated = runPluginClientBundle(entry.id, entry.clientBundle, runtime, () =>
-          this.publish(),
+        const evaluated = runPluginClientBundle(
+          { serverId, pluginId: entry.id },
+          entry.clientBundle,
+          runtime,
+          () => this.publish(),
         );
         Object.assign(installation, evaluated);
         const jagentdesk = runtime.jagentdesk;
