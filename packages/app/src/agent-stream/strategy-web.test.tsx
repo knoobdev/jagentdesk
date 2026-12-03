@@ -6,7 +6,12 @@ import React from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StreamItem } from "@/types/stream";
+
+// The module graph reaches expo-router, whose CommonJS build requires react-native's Flow source,
+// which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
+import { hydrateStreamState, type StreamItem } from "@/types/stream";
 import type { StreamRenderInput, StreamSegmentRenderers, StreamViewportHandle } from "./strategy";
 import { createWebStreamStrategy } from "./strategy-web";
 
@@ -971,5 +976,87 @@ describe("createWebStreamStrategy", () => {
     });
 
     expect(scrollTo).toHaveBeenCalled();
+  });
+
+  it("renders batched user messages sharing a provider messageId without duplicate React keys", () => {
+    const sharedProviderMessageId = "9ffc3d6e-f0ff-4005-8675-e76e9c5eb5a8";
+    const historyMounted = hydrateStreamState(
+      [
+        {
+          event: {
+            type: "timeline",
+            provider: "claude",
+            item: {
+              type: "user_message",
+              text: "first queued prompt",
+              messageId: sharedProviderMessageId,
+              clientMessageId: "client-queued-1",
+            },
+          },
+          timestamp: new Date("2026-11-29T13:00:00.000Z"),
+          timelineCursor: { epoch: "epoch-1", seq: 1 },
+        },
+        {
+          event: {
+            type: "timeline",
+            provider: "claude",
+            item: {
+              type: "user_message",
+              text: "second direct prompt",
+              messageId: sharedProviderMessageId,
+              clientMessageId: "client-direct-2",
+            },
+          },
+          timestamp: new Date("2026-11-29T13:00:01.000Z"),
+          timelineCursor: { epoch: "epoch-1", seq: 2 },
+        },
+      ],
+      { source: "canonical" },
+    );
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const renderers = createRenderers(() => {});
+    const strategy = createWebStreamStrategy({ isMobileBreakpoint: false });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const rendered = strategy.render({
+      agentId: "agent",
+      segments: { historyVirtualized: [], historyMounted, liveHead: [] },
+      boundary: {
+        hasVirtualizedHistory: false,
+        hasMountedHistory: true,
+        hasLiveHead: false,
+      },
+      renderers,
+      listEmptyComponent: null,
+      viewportRef: React.createRef<StreamViewportHandle>(),
+      routeBottomAnchorRequest: null,
+      isAuthoritativeHistoryReady: true,
+      onNearBottomChange: () => {},
+      onNearHistoryStart: async () => true,
+      isLoadingOlderHistory: false,
+      hasOlderHistory: false,
+      olderHistoryProgressKey: null,
+      scrollEnabled: true,
+      listStyle: null,
+      baseListContentContainerStyle: null,
+      forwardListContentContainerStyle: null,
+      contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
+    });
+    act(() => {
+      root?.render(rendered);
+    });
+
+    const isSameKeyMessage = (arg: unknown) => typeof arg === "string" && arg.includes("same key");
+    const duplicateKeyErrors = consoleError.mock.calls.filter((args) =>
+      args.some(isSameKeyMessage),
+    );
+    expect(duplicateKeyErrors).toEqual([]);
+    expect(
+      Array.from(container.querySelectorAll("[data-history-row-id]")).map((node) =>
+        node.getAttribute("data-history-row-id"),
+      ),
+    ).toEqual(["client-queued-1", "client-direct-2"]);
   });
 });
