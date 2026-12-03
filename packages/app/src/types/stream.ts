@@ -1098,12 +1098,36 @@ function findExistingTimelineIdentityIndex(state: StreamItem[], identity: string
   return state.findIndex((entry) => streamTimelineItemIdentity(entry) === identity);
 }
 
+// Same answer as findExistingTimelineIdentityIndex(state, agentToolCallIdentity(...)), without
+// building every row's identity string: hydrating a long agent looks up each of its tool calls
+// in the rows before it, and the per-row strings made opening an 8,000-row agent spend half a
+// second here (spec 47.2 B5). encodeURIComponent is injective, so two rows that both have (or
+// both lack) a turn id match exactly when their fields do; any other row compares as a string.
 function findExistingAgentToolCallIndex(
   state: StreamItem[],
   callId: string,
   turnId?: string,
 ): number {
-  return findExistingTimelineIdentityIndex(state, agentToolCallIdentity({ callId, turnId }));
+  let identity: string | null = null;
+  for (let index = 0; index < state.length; index += 1) {
+    const entry = state[index]!;
+    if (entry.kind === "tool_call" && entry.payload.source === "agent") {
+      const entryTurnId = entry.turnId;
+      if (entryTurnId && turnId) {
+        if (entryTurnId === turnId && entry.payload.data.callId === callId) return index;
+        continue;
+      }
+      if (!entryTurnId && !turnId) {
+        if (entry.payload.data.callId === callId) return index;
+        continue;
+      }
+    } else if (entry.kind !== "plugin") {
+      continue;
+    }
+    identity ??= agentToolCallIdentity({ callId, turnId });
+    if (streamTimelineItemIdentity(entry) === identity) return index;
+  }
+  return -1;
 }
 
 function hasNonEmptyObject(value: unknown): boolean {
@@ -1247,8 +1271,7 @@ function appendAgentToolCall(
   timelineCursor?: TimelinePosition,
   turnId?: string,
 ): StreamItem[] {
-  const identity = agentToolCallIdentity({ callId: data.callId, turnId });
-  const existingIndex = findExistingTimelineIdentityIndex(state, identity);
+  const existingIndex = findExistingAgentToolCallIndex(state, data.callId, turnId);
 
   if (existingIndex >= 0) {
     const existing = state[existingIndex];
@@ -1277,7 +1300,7 @@ function appendAgentToolCall(
 
   const item: ToolCallItem = {
     kind: "tool_call",
-    id: `agent_tool_${identity}`,
+    id: `agent_tool_${agentToolCallIdentity({ callId: data.callId, turnId })}`,
     ...(timelineCursor ? { timelineCursor } : {}),
     ...(turnId ? { turnId } : {}),
     timestamp,
