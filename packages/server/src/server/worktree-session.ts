@@ -473,6 +473,7 @@ export async function handleJAgentDeskWorktreeArchiveRequest(
       branchName: msg.branchName,
       workspaceId: msg.workspaceId,
       scope: msg.scope,
+      force: msg.force,
     });
     if (!result.ok) {
       dependencies.emit({
@@ -495,6 +496,8 @@ export async function handleJAgentDeskWorktreeArchiveRequest(
       payload: {
         success: true,
         removedAgents: result.removedAgents,
+        removedDirectory: result.removedDirectory,
+        directoryLeftBehind: result.directoryLeftBehind,
         error: null,
         requestId,
       },

@@ -4385,12 +4385,14 @@ export class DaemonClient {
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
+    options?: { force?: boolean },
   ): Promise<ArchiveWorkspacePayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "archive_workspace_request",
         workspaceId,
+        ...(options?.force === true ? { force: true } : {}),
       },
       responseType: "archive_workspace_response",
       // Archive may wait for a queued checkout operation and then run teardown/manager removal,
@@ -6900,6 +6902,7 @@ export class DaemonClient {
       branchName?: string;
       workspaceId?: string;
       scope?: "workspace" | "worktree";
+      force?: boolean;
     },
     requestId?: string,
   ): Promise<JAgentDeskWorktreeArchivePayload> {
@@ -6912,6 +6915,7 @@ export class DaemonClient {
         branchName: input.branchName,
         ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
         ...(input.scope !== undefined ? { scope: input.scope } : {}),
+        ...(input.force ? { force: true } : {}),
       },
       responseType: "jagentdesk_worktree_archive_response",
       // Archive may wait for a queued checkout operation and then run teardown/manager removal,
