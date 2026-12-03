@@ -80,7 +80,8 @@ const FIRST_USE_PACKAGES = [
   "ajv",
   "qrcode",
 ];
-const FIRST_USE_WORKSPACE_FILES = /\/packages\/highlight\//;
+// esbuild names inputs relative to this package ("../highlight/src/index.ts").
+const FIRST_USE_WORKSPACE_FILES = /(?:^|\/)highlight\/(?:src|dist)\//;
 // Plugin agent tools describe their input with it (plugins/agent-tools.ts); it is the SDK's
 // JSON-schema helper, not its client.
 const ALLOWED_SDK_PATHS = new Set(["@modelcontextprotocol/sdk/server/zod-json-schema-compat.js"]);
