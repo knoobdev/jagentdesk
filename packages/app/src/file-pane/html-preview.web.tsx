@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { useRetainedPanelReleased } from "@/components/retained-panel";
 import { withPreviewCsp } from "./html-preview-csp";
 
 // `allow-scripts` alone: the file gets an opaque origin, so a plan page can run
@@ -30,6 +31,10 @@ export function FileHtmlPreview({ html, testID }: { html: string; testID?: strin
     () => `data:text/html;charset=utf-8,${encodeURIComponent(withPreviewCsp(html))}`,
     [html],
   );
+  // A sandboxed frame is its own renderer process: a panel left for five minutes lets it go and
+  // loads the document again when shown.
+  const released = useRetainedPanelReleased();
+  if (released) return <div data-testid={testID} style={iframeStyle} />;
   return (
     <iframe
       data-testid={testID}
