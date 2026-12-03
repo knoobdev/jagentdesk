@@ -159,6 +159,10 @@ import {
   setStealthEnabled,
 } from "./features/browser-stealth.js";
 import {
+  installAppSessionPermissions,
+  resolveAppTrustedOrigin,
+} from "./features/session-permissions.js";
+import {
   applyProfileProxyToSession,
   loadProfileExtensions,
   proxyLogin,
@@ -1614,6 +1618,16 @@ async function bootstrap(): Promise<void> {
   }
 
   await app.whenReady();
+  // The app's own window may use microphone audio, notifications, clipboard and fullscreen from
+  // its top-level frame only. Agentic browser sessions keep their own guest policy
+  // (installGuestPermissionPolicy, ADR-0026).
+  installAppSessionPermissions(session.defaultSession, {
+    trustedOrigin: resolveAppTrustedOrigin({
+      isPackaged: app.isPackaged,
+      appScheme: APP_SCHEME,
+      devServerUrl: DEV_SERVER_URL,
+    }),
+  });
   startPerTabBrowserProfileCleanup();
   // A plain Chrome UA for the agentic browser until a fingerprint profile arrives, and the
   // Client Hints Electron leaves off navigation requests.
