@@ -514,10 +514,31 @@ export class DaemonConfigStore {
       persisted: speechPatch ? mergeSpeechSettingsPatch(persisted, speechPatch) : persisted,
       mutable: config,
       removeProviders,
+      pluginsBeforePatch: this.current.plugins ?? {},
     });
     savePersistedConfig(this.jagentdeskHome, nextPersisted, this.logger);
     return persisted;
   }
+}
+
+type PluginSources = NonNullable<MutableDaemonConfig["plugins"]>;
+
+// The daemon never reloads plugin entries from config.json, so its copy can be stale. Writing only
+// the entries this patch changed keeps entries other writers put on disk until the next restart.
+function applyChangedPluginEntries(params: {
+  persisted: PersistedConfig["plugins"];
+  before: PluginSources;
+  after: PluginSources;
+}): PluginSources {
+  const { persisted, before, after } = params;
+  const next: PluginSources = { ...persisted };
+  for (const [pluginId, source] of Object.entries(after)) {
+    if (!isEqualValue(before[pluginId], source)) next[pluginId] = source;
+  }
+  for (const pluginId of Object.keys(before)) {
+    if (!(pluginId in after)) delete next[pluginId];
+  }
+  return next;
 }
 
 /** Failover and cross-provider child settings (spec 40 §4–§5); omitted when unset. */
@@ -534,8 +555,9 @@ function mergeMutableConfigIntoPersistedConfig(params: {
   persisted: PersistedConfig;
   mutable: MutableDaemonConfig;
   removeProviders: readonly string[];
+  pluginsBeforePatch: PluginSources;
 }): PersistedConfig {
-  const { persisted, mutable, removeProviders } = params;
+  const { persisted, mutable, removeProviders, pluginsBeforePatch } = params;
   const browserToolsEnabled = readBrowserToolsEnabled(mutable);
   const autorunEnabled = readAutorunEnabled(mutable);
   const sessionSharingEnabled = readSessionSharingEnabled(mutable);
@@ -586,7 +608,7 @@ function mergeMutableConfigIntoPersistedConfig(params: {
   };
   return {
     ...persisted,
-    ...persistedPluginConfig(mutable),
+    ...persistedPluginConfig(mutable, persisted, pluginsBeforePatch),
     usage: mutable.usage,
     daemon: {
       ...persisted.daemon,
@@ -744,10 +766,22 @@ export function toWireDaemonConfig(config: MutableDaemonConfig): MutableDaemonCo
   return { ...config, agentProfiles: config.agentProfiles.map(withLegacyProfileFeatureValues) };
 }
 
-function persistedPluginConfig(mutable: MutableDaemonConfig) {
+function persistedPluginConfig(
+  mutable: MutableDaemonConfig,
+  persisted: PersistedConfig,
+  pluginsBeforePatch: PluginSources,
+) {
   return {
     ...(mutable.builtinPlugins !== undefined ? { builtinPlugins: mutable.builtinPlugins } : {}),
     ...(mutable.pluginsEnabled !== undefined ? { pluginsEnabled: mutable.pluginsEnabled } : {}),
-    ...(mutable.plugins !== undefined ? { plugins: mutable.plugins } : {}),
+    ...(mutable.plugins !== undefined
+      ? {
+          plugins: applyChangedPluginEntries({
+            persisted: persisted.plugins,
+            before: pluginsBeforePatch,
+            after: mutable.plugins,
+          }),
+        }
+      : {}),
   };
 }
