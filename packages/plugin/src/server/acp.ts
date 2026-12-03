@@ -65,6 +65,13 @@ export interface AcpOptions {
   perModelThinkingOptions?: boolean;
   /** Publish session readiness after this much quiet time following replayed history. */
   loadReplayQuietPeriodMs?: number;
+  /**
+   * Predicate deciding whether a tool call belongs in the session's timeline, asked once per call
+   * on its first update. An excluded call still backs permission requests, but adds no timeline
+   * row, does not end the streamed message, does not clear `lastAssistantMessage`, and does not
+   * keep the turn open. Defaults to all tool calls.
+   */
+  includeToolCall?: (toolCall: AcpToolCallSnapshot) => boolean;
   autoAcceptMode?: {
     mode: Omit<ProviderMode, "isUnattended">;
     nativeMode: string;
