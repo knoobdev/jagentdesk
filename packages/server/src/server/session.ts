@@ -1804,6 +1804,7 @@ export class Session {
       },
       spawnWorkspaceScript,
       globalServicePorts: loadPersistedConfig(this.jagentdeskHome).worktrees?.servicePorts,
+      tunnelManager: options.tunnelManager,
     });
     this.subscribeToOptionalManagers();
     this.workspaceDirectory = new WorkspaceDirectory({
@@ -4219,6 +4220,10 @@ export class Session {
         return this.handleWorkspaceScriptStartRequest(msg);
       case "workspace.script.stop.request":
         return this.handleWorkspaceScriptStopRequest(msg);
+      case "workspace.script.tunnel.open.request":
+        return this.handleWorkspaceScriptTunnelRequest(msg);
+      case "workspace.script.tunnel.close.request":
+        return this.handleWorkspaceScriptTunnelRequest(msg);
       case "subscribe_terminal_request":
       case "unsubscribe_terminal_request":
       case "terminal_input":
@@ -8894,6 +8899,37 @@ export class Session {
         },
       });
     }
+  }
+
+  /** Paseo #11490: open or close a running service's tunnel; the daemon owns its exposure ID. */
+  private async handleWorkspaceScriptTunnelRequest(
+    request: Extract<
+      SessionInboundMessage,
+      { type: "workspace.script.tunnel.open.request" | "workspace.script.tunnel.close.request" }
+    >,
+  ): Promise<void> {
+    const opening = request.type === "workspace.script.tunnel.open.request";
+    let script: import("@jagentdesk/protocol/messages").WorkspaceScriptPayload | null = null;
+    let error: string | null = null;
+    try {
+      script = opening
+        ? await this.workspaceScripts.openTunnel(request)
+        : await this.workspaceScripts.closeTunnel(request);
+    } catch (cause) {
+      const fallback = opening
+        ? "Failed to share the service"
+        : "Failed to stop sharing the service";
+      error = cause instanceof Error ? cause.message : fallback;
+    }
+    const payload = {
+      requestId: request.requestId,
+      workspaceId: request.workspaceId,
+      scriptName: request.scriptName,
+      script,
+      error,
+    };
+    if (opening) this.emit({ type: "workspace.script.tunnel.open.response", payload });
+    else this.emit({ type: "workspace.script.tunnel.close.response", payload });
   }
 
   // COMPAT(desktopEditorBridge): added in v0.1.88, remove after 2026-12-03 once old clients no longer call daemon editor RPCs.

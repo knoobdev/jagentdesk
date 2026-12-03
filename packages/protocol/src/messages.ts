@@ -41,6 +41,7 @@ import {
   TunnelExposureOpenResponseSchema,
   TunnelExposureCloseRequestSchema,
   TunnelExposureCloseResponseSchema,
+  WorkspaceScriptTunnelSchema,
 } from "./tunnels.js";
 export * from "./tunnels.js";
 import {
@@ -4478,6 +4479,23 @@ export const WorkspaceScriptStopRequestSchema = z.object({
   requestId: z.string(),
 });
 
+// Paseo #11490: share a running workspace service through a tunnel provider. Tunnel provider
+// built-ins are off by default (ADR-0079), so nothing is shared until the user turns one on.
+export const WorkspaceScriptTunnelOpenRequestSchema = z.object({
+  type: z.literal("workspace.script.tunnel.open.request"),
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  providerId: z.string().min(1).max(256),
+  requestId: z.string(),
+});
+
+export const WorkspaceScriptTunnelCloseRequestSchema = z.object({
+  type: z.literal("workspace.script.tunnel.close.request"),
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  requestId: z.string(),
+});
+
 export const SubscribeTerminalRequestSchema = z.object({
   type: z.literal("subscribe_terminal_request"),
   terminalId: z.string(),
@@ -5235,6 +5253,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptListRequestSchema,
   WorkspaceScriptStartRequestSchema,
   WorkspaceScriptStopRequestSchema,
+  WorkspaceScriptTunnelOpenRequestSchema,
+  WorkspaceScriptTunnelCloseRequestSchema,
   SubscribeTerminalRequestSchema,
   UnsubscribeTerminalRequestSchema,
   TerminalInputSchema,
@@ -5705,6 +5725,8 @@ export const ServerInfoStatusPayloadSchema = z
         // Plugin tunnel providers (ADR-0079): tunnel.* RPCs for exposing a local HTTP service.
         // COMPAT(tunnelProviders): added in v0.12.8, remove gate after 2027-06-01.
         tunnelProviders: z.boolean().optional(),
+        // COMPAT(workspaceScriptTunnels): added in v0.12.11, remove gate after 2027-06-04.
+        workspaceScriptTunnels: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         workspaceSetupObservation: z.boolean().optional(),
@@ -6038,6 +6060,8 @@ export const WorkspaceScriptPayloadSchema = z.object({
   health: WorkspaceScriptHealthSchema.nullable(),
   exitCode: z.number().nullable().optional().default(null),
   terminalId: z.string().nullable().optional().default(null),
+  // COMPAT(workspaceScriptTunnels): added in v0.12.11; optional so older clients and daemons agree.
+  tunnel: WorkspaceScriptTunnelSchema.nullable().optional(),
 });
 
 /**
@@ -6553,6 +6577,16 @@ export const WorkspaceScriptStartResponseMessageSchema = z.object({
 
 export const WorkspaceScriptStopResponseMessageSchema = z.object({
   type: z.literal("workspace.script.stop.response"),
+  payload: WorkspaceScriptOperationPayloadSchema,
+});
+
+export const WorkspaceScriptTunnelOpenResponseMessageSchema = z.object({
+  type: z.literal("workspace.script.tunnel.open.response"),
+  payload: WorkspaceScriptOperationPayloadSchema,
+});
+
+export const WorkspaceScriptTunnelCloseResponseMessageSchema = z.object({
+  type: z.literal("workspace.script.tunnel.close.response"),
   payload: WorkspaceScriptOperationPayloadSchema,
 });
 
@@ -10148,6 +10182,8 @@ const SessionOutboundCoreOptions = [
   WorkspaceScriptListResponseMessageSchema,
   WorkspaceScriptStartResponseMessageSchema,
   WorkspaceScriptStopResponseMessageSchema,
+  WorkspaceScriptTunnelOpenResponseMessageSchema,
+  WorkspaceScriptTunnelCloseResponseMessageSchema,
   LegacyListAvailableEditorsResponseMessageSchema,
   LegacyOpenInEditorResponseMessageSchema,
   ArchiveWorkspaceResponseMessageSchema,

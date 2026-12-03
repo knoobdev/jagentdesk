@@ -4421,6 +4421,50 @@ export class DaemonClient {
     });
   }
 
+  /** Tunnel providers the host's plugins registered (ADR-0079); empty until one is turned on. */
+  async listTunnelProviders(): Promise<
+    import("@jagentdesk/protocol/tunnels").TunnelProviderInfo[]
+  > {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "tunnel.providers.list.request" },
+      responseType: "tunnel.providers.list.response",
+    });
+    return result.providers;
+  }
+
+  /** Paseo #11490: share a running service through a tunnel provider (`workspaceScriptTunnels`). */
+  async openWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    providerId: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.tunnel.open.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      message: {
+        type: "workspace.script.tunnel.open.request",
+        workspaceId,
+        scriptName,
+        providerId,
+      },
+      responseType: "workspace.script.tunnel.open.response",
+      // Opening waits for the provider to report a public URL.
+      timeout: 0,
+    });
+  }
+
+  async closeWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.tunnel.close.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "workspace.script.tunnel.close.request", workspaceId, scriptName },
+      responseType: "workspace.script.tunnel.close.response",
+    });
+  }
+
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,

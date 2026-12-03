@@ -2966,6 +2966,8 @@ export class VoiceAssistantWebSocketServer {
         uploadedImageAttachments: true,
         // COMPAT(tunnelProviders): added in v0.12.8, remove gate after 2027-06-01.
         ...(this.tunnelManager ? { tunnelProviders: true } : {}),
+        // COMPAT(workspaceScriptTunnels): added in v0.12.11, remove gate after 2027-06-04.
+        ...(this.tunnelManager ? { workspaceScriptTunnels: true } : {}),
         creationLifecycle: true,
         workspaceSetupObservation: true,
         providerInstallation: true,

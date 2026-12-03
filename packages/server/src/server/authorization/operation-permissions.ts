@@ -603,6 +603,9 @@ const INBOUND_PERMISSION = {
   "workspace.script.list.request": "workspace.read",
   "workspace.script.start.request": "workspace.write",
   "workspace.script.stop.request": "workspace.write",
+  // ADR-0079 §4: putting a service on the Internet needs daemon management.
+  "workspace.script.tunnel.open.request": "daemon.manage",
+  "workspace.script.tunnel.close.request": "daemon.manage",
   "workspace.title.set.request": "workspace.manage",
   "workspace.setup.subscribe.request": "workspace.read",
   workspace_setup_status_request: "workspace.read",
@@ -1588,6 +1591,8 @@ const OUTBOUND_PERMISSION = {
   "workspace.script.list.response": "workspace.read",
   "workspace.script.start.response": "workspace.write",
   "workspace.script.stop.response": "workspace.write",
+  "workspace.script.tunnel.open.response": "daemon.manage",
+  "workspace.script.tunnel.close.response": "daemon.manage",
   "workspace.title.set.response": "workspace.manage",
   workspace_setup_progress: "workspace.read",
   "workspace.setup.subscribe.response": "workspace.read",
