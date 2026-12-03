@@ -9429,6 +9429,7 @@ export class DaemonClient {
         message: {
           type: "usage.list_reports.request",
           stream: true,
+          acceptsNotFetched: true,
           requestId,
           forceRefresh: options?.forceRefresh,
           reportIds: options?.reportIds,

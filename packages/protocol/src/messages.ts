@@ -2398,6 +2398,9 @@ export const ProviderUsageListRequestMessageSchema = z.object({
 export const UsageListReportsRequestMessageSchema = z.object({
   type: z.literal("usage.list_reports.request"),
   stream: z.boolean().optional(),
+  // COMPAT(usageNotFetched): added in v0.12.11, remove after 2027-06-04. Clients that parse a
+  // `not_fetched` report set this; older clients never see manual sources nobody refreshed.
+  acceptsNotFetched: z.boolean().optional(),
   agentId: z.string().optional(),
   requestId: z.string(),
   reportIds: z.array(z.string()).optional(),
@@ -9436,6 +9439,20 @@ export const UsageReportSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unavailable"), problem: UsageProblemSchema }),
   z.object({ status: z.literal("error"), error: z.string() }),
 ]);
+/**
+ * When a usage source fetches. "manual" fetches only on the user's Refresh, never on a list,
+ * poll or observation. Absent means "automatic".
+ */
+export const UsageRefreshSchema = z.enum(["automatic", "manual"]);
+export type UsageRefresh = z.infer<typeof UsageRefreshSchema>;
+/**
+ * A report's latest outcome. `not_fetched` is a manual source the user has not refreshed since the
+ * daemon started; sources never return it.
+ */
+const UsageEntryReportSchema = z.discriminatedUnion("status", [
+  ...UsageReportSchema.options,
+  z.object({ status: z.literal("not_fetched") }),
+]);
 
 export const UsageReportEntrySchema = z.object({
   id: z.string(),
@@ -9446,7 +9463,9 @@ export const UsageReportEntrySchema = z.object({
   icon: z.string().optional(),
   /** Host hint for whether this report starts shown until the user overrides it. Absent means true. */
   defaultEnabled: z.boolean().optional(),
-  report: UsageReportSchema,
+  /** Absent means "automatic". */
+  refresh: UsageRefreshSchema.optional(),
+  report: UsageEntryReportSchema,
   // Successful completion time; fetchedAt remains the attempt timestamp for ordering.
   successfulAt: z.string().optional(),
   lastSuccessful: z

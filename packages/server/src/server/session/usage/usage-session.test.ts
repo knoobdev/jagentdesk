@@ -103,3 +103,54 @@ test("streams only to callers that opt in while keeping complete legacy response
     },
   ]);
 });
+
+test("sends a manual source's not_fetched report only to clients that accept it", async () => {
+  const emitted: SessionOutboundMessage[] = [];
+  const fetched = {
+    id: "fixture:one",
+    account: {},
+    fetchedAt: "2026-01-01T00:00:00.000Z",
+    sourceId: "fixture",
+    sourceLabel: "Fixture",
+    report: { status: "available" as const, windows: [] },
+  };
+  const notFetched = {
+    id: "manual:one",
+    account: {},
+    fetchedAt: "2026-01-01T00:00:00.000Z",
+    sourceId: "manual",
+    sourceLabel: "Manual",
+    report: { status: "not_fetched" as const },
+  };
+  const usage = new UsageSession({
+    isEnabled: () => true,
+    emit: (message) => emitted.push(message),
+    runtime: {
+      async listUsageReports() {
+        return [fetched, notFetched];
+      },
+      async listLegacyUsage() {
+        return { fetchedAt: "2026-01-01T00:00:00.000Z", providers: [] };
+      },
+    },
+    logger: pino({ level: "silent" }),
+  });
+
+  await usage.handleListReports({ type: "usage.list_reports.request", requestId: "old" });
+  await usage.handleListReports({
+    type: "usage.list_reports.request",
+    requestId: "new",
+    acceptsNotFetched: true,
+  });
+
+  expect(emitted).toEqual([
+    {
+      type: "usage.list_reports.response",
+      payload: { requestId: "old", reports: [fetched], error: null },
+    },
+    {
+      type: "usage.list_reports.response",
+      payload: { requestId: "new", reports: [fetched, notFetched], error: null },
+    },
+  ]);
+});
