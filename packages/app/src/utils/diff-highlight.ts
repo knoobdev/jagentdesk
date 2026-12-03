@@ -1,4 +1,5 @@
-import { isLanguageSupported, type HighlightToken } from "@jagentdesk/highlight";
+import type { HighlightToken } from "@jagentdesk/highlight";
+import { highlighter } from "./highlighter";
 import { tokenizeToLines } from "@/utils/highlight-cache";
 import type { DiffLine } from "@/utils/tool-call-parsers";
 
@@ -44,7 +45,7 @@ export function highlightDiffLines(
   // Gate on real grammar support: an unsupported language would tokenize to a
   // single style-less token per line, which would shadow the word-level change
   // segments the diff already computes. Better to keep those.
-  if (!filePath || diffLines.length === 0 || !isLanguageSupported(filePath)) {
+  if (!filePath || diffLines.length === 0 || !highlighter().isLanguageSupported(filePath)) {
     return diffLines;
   }
 

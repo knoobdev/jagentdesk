@@ -3,7 +3,7 @@ import {
   UsagePreferencesSchema,
   type UsagePreferences,
 } from "@/usage/preferences";
-import { isSyntaxThemeId, type SyntaxThemeId } from "@jagentdesk/highlight";
+import { isSyntaxThemeId, type SyntaxThemeId } from "@jagentdesk/highlight/themes";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,

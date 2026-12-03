@@ -1,4 +1,5 @@
-import { highlightCode, type HighlightToken } from "@jagentdesk/highlight";
+import type { HighlightToken } from "@jagentdesk/highlight";
+import { highlighter } from "./highlighter";
 
 // Shared, theme-independent tokenization + cache for syntax highlighting.
 // Used by markdown code blocks, file preview, and tool-call detail blocks
@@ -75,7 +76,7 @@ export function tokenizeToLines(code: string, filename: string | null): Highligh
   if (cached) return cached;
   let lines: HighlightToken[][];
   try {
-    lines = highlightCode(code, filename);
+    lines = highlighter().highlightCode(code, filename);
   } catch {
     return null;
   }

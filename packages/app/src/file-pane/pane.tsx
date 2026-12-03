@@ -19,7 +19,8 @@ import { FileMarkdownPreview } from "./markdown-preview";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { useSessionStore, type ExplorerFile } from "@/stores/session-store";
-import { highlightCode, type HighlightToken } from "@jagentdesk/highlight";
+import type { HighlightToken } from "@jagentdesk/highlight";
+import { highlighter } from "@/utils/highlighter";
 import { syntaxTokenStyleFor } from "@/styles/syntax-token-styles";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { lineNumberGutterWidth } from "@/components/code-insets";
@@ -244,7 +245,7 @@ function FilePreviewBody({
       return null;
     }
 
-    return highlightCode(preview.content ?? "", filePath);
+    return highlighter().highlightCode(preview.content ?? "", filePath);
   }, [renderKind, preview, filePath]);
 
   const gutterWidth = useMemo(() => {

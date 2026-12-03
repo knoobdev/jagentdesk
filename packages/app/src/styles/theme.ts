@@ -1,6 +1,6 @@
 import { isWeb } from "@/constants/platform";
 import { Platform, type ViewStyle } from "react-native";
-import { darkHighlightColors, lightHighlightColors } from "@jagentdesk/highlight";
+import { darkHighlightColors, lightHighlightColors } from "@jagentdesk/highlight/colors";
 
 export const baseColors = {
   // Base colors
