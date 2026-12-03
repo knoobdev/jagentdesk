@@ -85,6 +85,7 @@ export async function createJAgentDeskWorktree(
           path: createdWorktree.worktree.worktreePath,
           branch: createdWorktree.worktree.branchName,
           sourceCheckout: workspaceCwdPlan.sourceCheckout,
+          untrusted: Boolean(createdWorktree.untrustedSource),
         },
       });
     }
