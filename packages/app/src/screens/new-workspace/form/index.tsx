@@ -12,8 +12,8 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import type { CheckoutWorktree, TerminalProfile } from "@jagentdesk/protocol/messages";
 import { Combobox, type ComboboxOption, type ComboboxProps } from "@/components/ui/combobox";
-import { HostStatusDot } from "@/components/host-status-dot";
 import { HostPicker } from "@/components/hosts/host-picker";
+import { HostStatusIcon } from "@/hosts/host-status-icon";
 import type { LaunchTarget } from "@/new-workspace-launch/target";
 import type { HostProjectListItem } from "@/projects/host-projects";
 import type { HostProfile } from "@/types/host-connection";
@@ -429,7 +429,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
     [selectedProject, selectedProjectIconUri],
   );
   const hostIcon = useMemo(
-    () => <HostStatusDot serverId={host.selectedServerId} />,
+    () => <HostStatusIcon serverId={host.selectedServerId} size="sm" />,
     [host.selectedServerId],
   );
   const { choice } = isolation;

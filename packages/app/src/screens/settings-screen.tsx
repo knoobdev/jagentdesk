@@ -69,7 +69,7 @@ import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
 import { ComboboxTrigger } from "@/components/ui/combobox-trigger";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
 import { HostPicker as SharedHostPicker } from "@/components/hosts/host-picker";
-import { HostStatusDot } from "@/components/host-status-dot";
+import { HostStatusIcon } from "@/hosts/host-status-icon";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
 import { ClientHostDetailPage, ClientHostsSection } from "@/screens/settings/client-hosts-page";
@@ -840,7 +840,7 @@ function HostPicker({
       >
         {activeHost ? (
           <View style={sidebarStyles.pickerTriggerDot}>
-            <HostStatusDot serverId={activeHost.serverId} />
+            <HostStatusIcon serverId={activeHost.serverId} density />
           </View>
         ) : null}
         <Text
