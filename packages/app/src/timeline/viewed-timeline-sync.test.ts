@@ -638,6 +638,28 @@ test("membership retry cannot run while disconnected", async () => {
   expect(restored.agentIds).toEqual(["agent-a"]);
 });
 
+test("reopening a cached chat while its previous subscription is pending settles on that answer", async () => {
+  const world = new TimelineWorld();
+  world.freshnessEnabled = true;
+  const agentId = "agent-a";
+  world.cursors.set(agentId, { epoch: "cached", endSeq: 9 });
+  world.sync.replaceVisibleAgentIds("workspace", [agentId]);
+  world.sync.setConnected(true);
+
+  try {
+    const previous = await world.nextMembership();
+    world.sync.replaceVisibleAgentIds("workspace", []);
+    world.sync.replaceVisibleAgentIds("workspace", [agentId]);
+    previous.succeed({ timelines: { [agentId]: "current" } });
+
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus(agentId)).toBe("ready"));
+    expect(world.currentAnswers).toEqual([agentId]);
+    world.expectNoPendingFetch();
+  } finally {
+    world.sync.dispose();
+  }
+});
+
 test("quickly returning to an agent cancels its pending unsubscribe without another catch-up", async () => {
   const world = new TimelineWorld();
   world.sync.setConnected(true);
