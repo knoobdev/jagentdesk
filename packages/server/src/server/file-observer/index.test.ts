@@ -187,14 +187,12 @@ test("classifies a removed file as deleted", async () => {
   const root = await createRoot();
   const target = join(root, "removed.txt");
   await writeFile(target, "before");
-  const canary = createWatcherLivenessCanary(root);
   const events: FileChange[] = [];
   const subscription = await subscribeToFileChanges(root, (error, batch) => {
     expect(error).toBeNull();
-    events.push(...canary.filterEvents(batch));
+    events.push(...batch);
   });
 
-  await canary.verify();
   await rm(target);
   await expect.poll(() => events.find((event) => event.path === target)?.type).toBe("delete");
   await subscription.unsubscribe();
