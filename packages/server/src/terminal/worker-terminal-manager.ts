@@ -1007,6 +1007,8 @@ export interface StartWorkerTerminalManagerOptions {
   logger: Logger;
   getTerminalActivityUrl?: () => string | null;
   requestTimeoutMs?: number;
+  /** Tests shorten how long a worker with no terminals stays (IDLE_WORKER_RELEASE_MS). */
+  idleWorkerReleaseMs?: number;
 }
 
 // The current worker plus one draining a previous protocol. Every live worker counts,
@@ -1025,9 +1027,9 @@ interface LiveWorkerRecord {
  * Connects the daemon to its terminal workers. A worker of this daemon's protocol is adopted
  * (restart, crash, `stop --keep-terminals`); one a protocol older is adopted to drain; anything
  * older is shut down, its terminals closed; one from a newer JAgentDesk is left running and the
- * terminal service reports it as incompatible. A worker is launched only when none is current,
- * none is incompatible and fewer than two run; when two run, the first terminal created after one
- * of them exits launches it. Records that cannot be adopted (a cleanup that
+ * terminal service reports it as incompatible. A worker is launched by the first terminal
+ * creation that finds none current, only when none is incompatible and fewer than two run, and
+ * the pool lets it go a while after its last terminal exits. Records that cannot be adopted (a cleanup that
  * never finished, a dead worker whose programs survived it) go through the reaper first, so a
  * daemon never adopts terminals someone asked to close.
  */
@@ -1282,24 +1284,9 @@ export async function startWorkerTerminalManager(
     return createMember(launched.record, connection);
   };
 
+  // No worker is launched here: the first terminal creation launches one (spec 47.1, a process
+  // runs only while it has work). An adopted worker is kept while it holds terminals.
   await prune();
-  if (!current) {
-    try {
-      current = await startCurrent();
-    } catch (error) {
-      if (error instanceof NoTerminalWorkerAvailableError) {
-        logger.warn(error.message);
-      } else {
-        // The daemon starts without terminals rather than not at all. A worker that cannot start
-        // here is launched again by the first terminal creation, which reports the same error
-        // if it still cannot.
-        logger.error(
-          { err: error },
-          "Terminal worker did not start; terminals are unavailable until one starts",
-        );
-      }
-    }
-  }
 
   return createTerminalWorkerPool({
     current,
@@ -1307,6 +1294,9 @@ export async function startWorkerTerminalManager(
     incompatible: null,
     startCurrent,
     closeAll,
+    ...(options.idleWorkerReleaseMs === undefined
+      ? {}
+      : { idleReleaseMs: options.idleWorkerReleaseMs }),
     onDrained: (member) => {
       log("Released drained terminal worker", { pid: member.workerPid });
       void pruneAfterExit(member.workerPid);

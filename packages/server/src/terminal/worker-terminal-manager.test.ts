@@ -202,6 +202,7 @@ async function startRealWorkerManager(
     getTerminalActivityUrl?: () => string | null;
     requestTimeoutMs?: number;
     jagentdeskHome?: string;
+    idleWorkerReleaseMs?: number;
   } = {},
 ): Promise<DaemonTerminalManager> {
   const { jagentdeskHome = createTemporaryHome(), ...rest } = options;
@@ -347,6 +348,49 @@ it("retires a killed worker's sessions and shares one replacement across concurr
     (entry) => !("error" in entry),
   );
   expect(remaining).toHaveLength(1);
+}, 30000);
+
+it("launches the worker with the first terminal and lets it go after the last one exits", async () => {
+  const jagentdeskHome = createTemporaryHome();
+  manager = await startRealWorkerManager({ jagentdeskHome, idleWorkerReleaseMs: 300 });
+  const liveRecords = async () =>
+    (await listTerminalWorkerRecords(jagentdeskHome)).filter((entry) => !("error" in entry));
+  expect(await liveRecords()).toHaveLength(0);
+
+  const command = () =>
+    nodeTerminalCommand("process.stdin.on('data', () => {}); setInterval(() => {}, 1000)");
+  const first = await manager.createTerminal({
+    workspaceId: "ws-idle",
+    cwd: jagentdeskHome,
+    ...command(),
+  });
+  const [launched] = await liveRecords();
+  if (!launched || "error" in launched) throw new Error("Missing worker record");
+  await first.killAndWait({ gracefulTimeoutMs: 1000, forceTimeoutMs: 500 });
+
+  // Within the pause, the next terminal reuses the same worker.
+  const second = await manager.createTerminal({
+    workspaceId: "ws-idle",
+    cwd: jagentdeskHome,
+    ...command(),
+  });
+  const [reused] = await liveRecords();
+  expect(reused && !("error" in reused) ? reused.record.pid : null).toBe(launched.record.pid);
+  await second.killAndWait({ gracefulTimeoutMs: 1000, forceTimeoutMs: 500 });
+
+  await waitForCondition(() => !isProcessAlive(launched.record.pid), 10000);
+  await waitForCondition(async () => (await liveRecords()).length === 0, 10000);
+  expect(await manager.getTerminals(jagentdeskHome)).toHaveLength(0);
+
+  // A later terminal launches a new worker.
+  const third = trackTerminal(
+    await manager.createTerminal({ workspaceId: "ws-idle", cwd: jagentdeskHome, ...command() }),
+  );
+  const [relaunched] = await liveRecords();
+  expect(relaunched && !("error" in relaunched) ? relaunched.record.pid : null).not.toBe(
+    launched.record.pid,
+  );
+  expect(manager.getTerminal(third.id)).toBeDefined();
 }, 30000);
 
 it("reconnects a live worker without replacing terminal sessions or processes", async () => {
@@ -1624,14 +1668,12 @@ async function workerRecords(jagentdeskHome: string): Promise<TerminalWorkerReco
 
 // A worker launched while the override is set reports that protocol version; the variable is
 // restored as soon as it is up, so later workers report the build's own.
-async function startManagerWithWorkerProtocol(
-  jagentdeskHome: string,
-  protocolVersion: number,
-): Promise<DaemonTerminalManager> {
+// A worker reads the override when it launches, which is the first terminal creation.
+async function withWorkerProtocol<T>(protocolVersion: number, run: () => Promise<T>): Promise<T> {
   const previous = process.env[TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV];
   process.env[TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV] = String(protocolVersion);
   try {
-    return await startRealWorkerManager({ jagentdeskHome });
+    return await run();
   } finally {
     if (previous === undefined) delete process.env[TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV];
     else process.env[TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV] = previous;
@@ -1646,11 +1688,14 @@ async function leaveWorkerWithTerminal(
 ): Promise<{ terminalId: string; programPid: number; workerPid: number; cwd: string }> {
   const cwd = mkdtempSync(join(tmpdir(), "worker-terminal-manager-protocol-"));
   temporaryDirs.push(cwd);
-  const previous = await startManagerWithWorkerProtocol(jagentdeskHome, protocolVersion);
-  const session = await previous.createTerminal({
-    workspaceId: "ws-protocol",
-    cwd,
-    ...nodeTerminalCommand("setInterval(() => {}, 1000);"),
+  const { previous, session } = await withWorkerProtocol(protocolVersion, async () => {
+    const started = await startRealWorkerManager({ jagentdeskHome });
+    const created = await started.createTerminal({
+      workspaceId: "ws-protocol",
+      cwd,
+      ...nodeTerminalCommand("setInterval(() => {}, 1000);"),
+    });
+    return { previous: started, session: created };
   });
   const [record] = await workerRecords(jagentdeskHome);
   await previous.detach();
@@ -1673,6 +1718,15 @@ it.each([1, 4])("hard cuts obsolete worker protocol %s, closing its terminals", 
     10000,
   );
   expect(manager.getTerminal(old.terminalId)).toBeUndefined();
+  // No worker runs until a terminal needs one; that one speaks the current protocol.
+  expect(await workerRecords(jagentdeskHome)).toHaveLength(0);
+  trackTerminal(
+    await manager.createTerminal({
+      workspaceId: "ws-protocol",
+      cwd: old.cwd,
+      ...nodeTerminalCommand("setInterval(() => {}, 1000);"),
+    }),
+  );
   const workers = await workerRecords(jagentdeskHome);
   expect(workers).toHaveLength(1);
   expect(workers[0]!.protocolVersion).toBe(TERMINAL_WORKER_PROTOCOL_VERSION);
