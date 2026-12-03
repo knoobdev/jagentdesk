@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
 import { useMutation } from "@tanstack/react-query";
 import type { DaemonClient, SideloadDevice } from "@jagentdesk/client/internal/daemon-client";
-import { Alert, useFilePicker } from "../../../../packages/app/src/plugins/builtin/host-api";
+import { Alert, useFilePicker } from "../../../packages/app/src/plugins/builtin/host-api";
 import { MutationButton, ValueButton } from "./buttons";
 import { HostBrowseSheet } from "./host-browse-sheet";
 import { unwrap } from "./queries";

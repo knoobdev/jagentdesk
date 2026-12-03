@@ -9,7 +9,7 @@ import {
   Button,
   SegmentedControl,
   Switch,
-} from "../../../../packages/app/src/plugins/builtin/host-api";
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import {
   PASSWORD_HELP,
   advancedAfterFailure,

@@ -3,23 +3,21 @@ import { ActivityIndicator, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { SimDevice, SimSignerAccount } from "@jagentdesk/protocol/simulator/rpc-schemas";
-import { AdaptiveModalSheet, Button } from "../../../packages/app/src/plugins/builtin/host-api";
+import {
+  AdaptiveModalSheet,
+  BuiltinAppleAccountSetup,
+  Button,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import type { SheetHeader } from "../../../packages/app/src/plugins/builtin/host-api";
 import { deviceErrorCopy } from "./sim-device-errors";
-import {
-  TOUCH_SETUP_STARTING,
-  appleIdFormDefaults,
-  stepAfterPrepare,
-  type TouchSetupStep,
-} from "./sim-touch-setup";
-import { AppleIdForm } from "./sideload/apple-id-form";
-import { useSideloadAccounts, useSideloadPrompt } from "./sideload/queries";
-import { TwoFactorCard } from "./sideload/two-factor-card";
+import { TOUCH_SETUP_STARTING, stepAfterPrepare, type TouchSetupStep } from "./sim-touch-setup";
 
 // Spec 27.4 "Enable touch" in place: opened by the first tap, swipe, type or button on an iPhone
 // without WebDriverAgent (or the Enable touch button). Signs and installs WDA with the Apple
 // account saved in Sideload, offers Add Apple ID inline when there is none, shows each step, and
-// then performs the touch that opened it.
+// then performs the touch that opened it. Sideload is its own built-in (ADR-0085): its sign-in
+// and two-factor prompt come through `BuiltinAppleAccountSetup`, which shows "Turn on Sideload"
+// while it is off.
 
 const SNAP = ["85%"];
 const ThemedSpinner = withUnistyles(ActivityIndicator);
@@ -51,8 +49,6 @@ export function TouchSetupDialog({
   onFinished: (error: string | null) => void;
 }) {
   const [step, setStep] = useState<TouchSetupStep>(TOUCH_SETUP_STARTING);
-  const prompt = useSideloadPrompt(client);
-  const accounts = useSideloadAccounts(client, serverId);
   const started = useRef(false);
   const closed = useRef(false);
 
@@ -113,7 +109,6 @@ export function TouchSetupDialog({
     () => ({ title: `Enable touch on ${device.name}` }),
     [device.name],
   );
-  const formDefaults = useMemo(() => appleIdFormDefaults(accounts.data ?? []), [accounts.data]);
 
   return (
     <AdaptiveModalSheet
@@ -136,8 +131,14 @@ export function TouchSetupDialog({
             <Text style={styles.text}>{step.message}</Text>
           </View>
         ) : null}
-        {step.kind === "working" && prompt ? (
-          <TwoFactorCard client={client} prompt={prompt} />
+        {step.kind === "working" ? (
+          <BuiltinAppleAccountSetup
+            client={client}
+            serverId={serverId}
+            mode="verification"
+            onSignedIn={signedIn}
+            onCancel={onClose}
+          />
         ) : null}
         {step.kind === "choose_account" ? (
           <AccountChoices accounts={step.accounts} onChoose={prepare} />
@@ -148,20 +149,29 @@ export function TouchSetupDialog({
             <Text style={styles.text}>
               No Apple account is saved on this host yet. It is saved for Sideload too.
             </Text>
-            {accounts.isLoading ? null : (
-              <AppleIdForm
-                client={client}
-                serverId={serverId}
-                initialAppleId={formDefaults.appleId}
-                initialSource={formDefaults.source}
-                initialUrl={formDefaults.url}
-                needsTerms={formDefaults.needsTerms}
-                prompt={prompt}
-                onSignedIn={signedIn}
-                onCancel={onClose}
-                embedded
-              />
-            )}
+            <BuiltinAppleAccountSetup
+              client={client}
+              serverId={serverId}
+              mode="sign_in"
+              onSignedIn={signedIn}
+              onCancel={onClose}
+            />
+          </View>
+        ) : null}
+        {step.kind === "sideload_off" ? (
+          <View style={styles.form} testID="device-touch-setup-sideload-off">
+            <BuiltinAppleAccountSetup
+              client={client}
+              serverId={serverId}
+              mode="sign_in"
+              onSignedIn={signedIn}
+              onCancel={onClose}
+            />
+            <View style={styles.row}>
+              <Button size="sm" variant="outline" onPress={retry} testID="device-touch-setup-retry">
+                Try again
+              </Button>
+            </View>
           </View>
         ) : null}
         {step.kind === "failed" ? (

@@ -313,6 +313,16 @@ export class DaemonConfigStore {
     });
     this.migrateBuiltinPluginFlags(initial, persisted, builtinPlugins);
     this.migrateConfiguredGoose(initial, persisted, builtinPlugins);
+    this.migrateSideloadFromDevices(builtinPlugins);
+  }
+
+  private migrateSideloadFromDevices(previous: MutableDaemonConfig["builtinPlugins"]): void {
+    // COMPAT(sideloadBuiltin): added in v0.12.11; remove after 2027-06-03. Sideload left Devices
+    // for a built-in of its own (ADR-0085); a host that had Devices keeps Sideload as it was.
+    const devices = previous?.devices;
+    if (!devices || previous?.sideload) return;
+    this.patch({ builtinPlugins: { sideload: { enabled: devices.enabled } } });
+    this.logger?.info({ enabled: devices.enabled }, "Sideload follows Devices after the split");
   }
 
   private migrateBuiltinPluginFlags(

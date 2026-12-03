@@ -185,6 +185,22 @@ export interface BuiltinClientHost {
   hostSettingsPage(section: string, component: ComponentType<BuiltinHostSettingsPageProps>): void;
   /** A permission card body for requests `card.match` recognizes. */
   permissionCard<Match>(id: string, card: BuiltinPermissionCard<Match>): void;
+  /**
+   * Apple ID sign-in for the features that sign with it (Sideload owns it, ADR-0085). Devices'
+   * touch setup renders it through `BuiltinAppleAccountSetup`, never by importing Sideload.
+   */
+  appleAccountSetup(component: ComponentType<BuiltinAppleAccountSetupProps>): void;
+}
+export interface BuiltinAppleAccountSetupProps {
+  client: DaemonClient;
+  serverId: string;
+  /**
+   * `sign_in`: the Apple ID form (or "Sign in again" for a saved, signed-out one).
+   * `verification`: only Apple's two-factor prompt, while a signing step runs.
+   */
+  mode: "sign_in" | "verification";
+  onSignedIn: () => void;
+  onCancel: () => void;
 }
 export interface BuiltinAttachmentSource {
   source: PluginAttachmentSourceContribution;
@@ -218,6 +234,7 @@ export interface BuiltinClientContributions {
   agentTracks: Map<string, ComponentType<BuiltinAgentProps>>;
   hostSettingsPages: Map<string, ComponentType<BuiltinHostSettingsPageProps>>;
   permissionCards: Map<string, BuiltinPermissionCard<unknown>>;
+  appleAccountSetup: ComponentType<BuiltinAppleAccountSetupProps> | null;
 }
 export class BuiltinClientRegistry {
   private readonly entries = new Map<BuiltinPluginId, BuiltinClientContributions>();
@@ -251,6 +268,7 @@ export class BuiltinClientRegistry {
       agentTracks: new Map(),
       hostSettingsPages: new Map(),
       permissionCards: new Map(),
+      appleAccountSetup: null,
     };
     this.entries.set(id, entry);
     const add = <T>(map: Map<string, T>, key: string, value: T) => {
@@ -290,6 +308,10 @@ export class BuiltinClientRegistry {
       hostSettingsPage: (section, component) => add(entry.hostSettingsPages, section, component),
       permissionCard: (key, card) =>
         add(entry.permissionCards, key, card as BuiltinPermissionCard<unknown>),
+      appleAccountSetup: (component) => {
+        if (entry.appleAccountSetup) throw new Error(`Duplicate Apple account setup: ${id}`);
+        entry.appleAccountSetup = component;
+      },
       userMessageBody: (component) => {
         if (entry.userMessageBody) throw new Error(`Duplicate built-in message body: ${id}`);
         entry.userMessageBody = component;
@@ -357,6 +379,15 @@ export class BuiltinClientRegistry {
   /** The feature that owns a Settings → host section page. */
   hostSettingsPageOwner(section: string): BuiltinPluginId | undefined {
     return [...this.entries].find(([, entry]) => entry.hostSettingsPages.has(section))?.[0];
+  }
+  /** The feature that offers Apple ID sign-in, and its component. */
+  appleAccountSetup(): {
+    id: BuiltinPluginId;
+    component: ComponentType<BuiltinAppleAccountSetupProps>;
+  } | null {
+    for (const [id, entry] of this.entries)
+      if (entry.appleAccountSetup) return { id, component: entry.appleAccountSetup };
+    return null;
   }
   hasPlugin(id: string): boolean {
     return [...this.entries.keys()].some((pluginId) => pluginId === id);

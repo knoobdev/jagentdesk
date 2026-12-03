@@ -9,7 +9,7 @@ import type {
 import {
   useFetchQuery,
   useSurfaceInView,
-} from "../../../../packages/app/src/plugins/builtin/host-api";
+} from "../../../packages/app/src/plugins/builtin/host-api";
 
 // Sideload server state (spec 26): accounts, installed apps and devices are fetched; jobs,
 // 2FA prompts and notices arrive as pushes. A finished job refreshes the lists.

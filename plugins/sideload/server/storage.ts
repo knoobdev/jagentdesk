@@ -11,8 +11,8 @@ import {
   FileSecretStore,
   ensurePrivateDirectory,
   writePrivateFileAtomicSync,
-} from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
-import type { SecretStore } from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import type { SecretStore } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type { AnisetteIdentity } from "./apple/anisette.js";
 import type { XcodeAuth } from "./apple/gsa.js";
 

@@ -31,6 +31,10 @@ import type { HostCapabilityService } from "../../host-capabilities/service.js";
 import type { TunnelManager } from "../../tunnels/tunnel-manager.js";
 import type { WebSocket as WsSocket } from "ws";
 import type { SpecModePhase } from "@jagentdesk/protocol/spec-mode";
+import type {
+  SideloadAccountSummary,
+  SideloadOptions,
+} from "@jagentdesk/protocol/sideload/rpc-schemas";
 import {
   BuiltinPluginError,
   type BuiltinPluginLifecycle,
@@ -141,10 +145,32 @@ export interface DeviceExecPort {
   get(jobId: string): RemoteJob | null;
 }
 
+/**
+ * Sideload's signing service (spec 26, ADR-0085). Devices signs WebDriverAgent with it for iPhone
+ * touch (spec 27.4, ADR-0036); Apple ID handling stays in Sideload.
+ */
+export interface SideloadSignerPort {
+  listAccounts(): Promise<SideloadAccountSummary[]>;
+  signAndInstall(input: {
+    accountId: string;
+    deviceUdid: string;
+    ipaPath: string;
+    options?: SideloadOptions;
+    autoRefresh?: boolean;
+  }): Promise<{ appId: string; bundleId: string; expiresAt_ms: number }>;
+  /** Installed apps; physical devices read WebDriverAgent's expiry after an auto refresh. */
+  listApps?(): Array<{ deviceUdid: string; bundleId: string; expiresAt_ms: number }>;
+}
+
 export interface BuiltinProvidedServices {
   /** Remote devices: run `remote_*` jobs on paired desktop devices (consumed by Remote tasks). */
   "remote-devices.exec": DeviceExecPort;
   /** Devices: install one app file on several iOS simulators (Workbench's sim_install_batch). */
+  /**
+   * Sideload: sign and install with an Apple account. Devices reads it with `enabledPort`, without
+   * requiring Sideload: an iPhone whose WebDriverAgent is signed works with Sideload off.
+   */
+  "sideload.signer": SideloadSignerPort;
   "devices.simulator-installer": {
     installOnMany(
       udids: string[],

@@ -42,7 +42,7 @@ describe("static built-in plugin registry", () => {
           ({ id, enabled }) =>
             (STATIC_BUILTIN_PLUGIN_IDS as readonly string[]).includes(id) && enabled,
         ),
-    ).toHaveLength(18);
+    ).toHaveLength(20);
     expect(state.isEnabled("worktree-include")).toBe(true);
     expect(
       state
@@ -224,8 +224,8 @@ describe("static built-in plugin registry", () => {
       ["jira.board.list.request", "jira"],
       ["argocd.app.sync.request", "argocd"],
       ["simulator/list", "devices"],
-      ["sideload.apps.list.request", "devices"],
-      ["android.install.start.request", "devices"],
+      ["sideload.apps.list.request", "sideload"],
+      ["android.install.start.request", "sideload"],
       ["proxy/capture/start", "workbench"],
       ["forge.connection.list.request", "forge-hub"],
       ["skills.catalog.request", "skills"],

@@ -1,13 +1,13 @@
 import {
   useGumloopPageGutterStyle,
   useSurfaceInView,
-} from "../../../../packages/app/src/plugins/builtin/host-api";
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { RefreshCw } from "lucide-react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { DaemonClient, SideloadApp } from "@jagentdesk/client/internal/daemon-client";
-import { Alert, StatusBadge } from "../../../../packages/app/src/plugins/builtin/host-api";
+import { Alert, StatusBadge } from "../../../packages/app/src/plugins/builtin/host-api";
 import { MutationButton } from "./buttons";
 import {
   sideloadKey,

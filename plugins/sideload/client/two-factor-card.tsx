@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
 import type { DaemonClient, SideloadAuthPrompt } from "@jagentdesk/client/internal/daemon-client";
-import { AdaptiveTextInput, Button } from "../../../../packages/app/src/plugins/builtin/host-api";
+import { AdaptiveTextInput, Button } from "../../../packages/app/src/plugins/builtin/host-api";
 import { unwrap } from "./queries";
 import { sideloadStyles as styles } from "./styles";
 

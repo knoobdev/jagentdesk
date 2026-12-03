@@ -10,8 +10,8 @@ import type {
 import {
   AdaptiveModalSheet,
   useFetchQuery,
-} from "../../../../packages/app/src/plugins/builtin/host-api";
-import type { SheetHeader, Theme } from "../../../../packages/app/src/plugins/builtin/host-api";
+} from "../../../packages/app/src/plugins/builtin/host-api";
+import type { SheetHeader, Theme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { formatBytes, hostCrumbs, joinHostPath } from "./host-browse";
 import { sideloadKey, unwrap } from "./queries";
 

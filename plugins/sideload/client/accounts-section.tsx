@@ -1,4 +1,4 @@
-import { useGumloopPageGutterStyle } from "../../../../packages/app/src/plugins/builtin/host-api";
+import { useGumloopPageGutterStyle } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useCallback, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { KeyRound, Plus } from "lucide-react-native";
@@ -20,8 +20,8 @@ import {
   Switch,
   useFetchQuery,
   useFilePicker,
-} from "../../../../packages/app/src/plugins/builtin/host-api";
-import type { SheetHeader } from "../../../../packages/app/src/plugins/builtin/host-api";
+} from "../../../packages/app/src/plugins/builtin/host-api";
+import type { SheetHeader } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { AnisetteChoice } from "./add-apple-id";
 import { MutationButton, ValueButton } from "./buttons";
 import { sideloadKey, unwrap, useSideloadAccounts } from "./queries";

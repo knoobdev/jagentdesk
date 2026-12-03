@@ -3041,7 +3041,7 @@ export class VoiceAssistantWebSocketServer {
         // connect engine, and SSH terminal sessions.
         // COMPAT(sshServers): added after v0.8.0, remove gate after 2027-03-01; retain advertisement.
         sshServers: true,
-        // Devices owns Sideload; its built-in state masks these.
+        // The Sideload built-in's state masks these.
         sideload: true,
         sideloadHostBrowse: true,
         ...this.builtinFeatureFlags(),

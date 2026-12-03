@@ -14,6 +14,7 @@ const APP_NAV_ORDER: readonly string[] = [
   "docker",
   "remote-devices",
   "simulators",
+  "sideload",
   "workbench",
   "databases",
   "servers",

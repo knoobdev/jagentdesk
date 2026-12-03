@@ -4,7 +4,7 @@ import type {
   AgentPermissionResponse,
   JAgentDeskToolDefinition,
   JAgentDeskToolResult,
-} from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { toSideloadError } from "./errors.js";
 import type { SideloadService } from "./sideload-service.js";
 

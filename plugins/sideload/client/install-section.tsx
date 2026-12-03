@@ -1,4 +1,4 @@
-import { useGumloopPageGutterStyle } from "../../../../packages/app/src/plugins/builtin/host-api";
+import { useGumloopPageGutterStyle } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { RefreshCw } from "lucide-react-native";
@@ -20,7 +20,7 @@ import {
   isWeb,
   useFilePicker,
   useSessionStore,
-} from "../../../../packages/app/src/plugins/builtin/host-api";
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { AndroidInstallCard } from "./android-panel";
 import { KeyedSwitch, MutationButton, ValueButton } from "./buttons";
 import { HostBrowseSheet } from "./host-browse-sheet";

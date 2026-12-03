@@ -4,7 +4,7 @@ import path from "node:path";
 import {
   toolsBinDir,
   androidSdkCandidates,
-} from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 
 /**
  * Where sideload finds its helpers: the host-tools bin dir first (what the installer put

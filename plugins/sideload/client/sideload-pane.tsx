@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
-import { Alert, SegmentedControl } from "../../../../packages/app/src/plugins/builtin/host-api";
+import { Alert, SegmentedControl } from "../../../packages/app/src/plugins/builtin/host-api";
 import { ValueButton } from "./buttons";
 import { AccountsSection } from "./accounts-section";
 import { InstallSection } from "./install-section";

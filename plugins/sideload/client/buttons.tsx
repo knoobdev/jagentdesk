@@ -1,5 +1,5 @@
 import { useCallback, type ComponentProps, type ReactNode } from "react";
-import { Switch, Button } from "../../../../packages/app/src/plugins/builtin/host-api";
+import { Switch, Button } from "../../../packages/app/src/plugins/builtin/host-api";
 
 // Stable-handler buttons for the Sideload tab: a mutation (optionally with variables) or a
 // value handed to a setter, without creating a new function at every call site.

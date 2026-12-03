@@ -4,14 +4,20 @@ SimFleet is one control plane for the host's iOS simulators, Android emulators a
 devices, shared by the human UI (**Devices** in the sidebar's Tools group) and agents (the `sim_*`
 tools on the `jagentdesk` MCP server). It is the `devices` [built-in](builtin-plugins.md) (on by
 default); Workbench requires it. The destination appears only on hosts that report a simulator,
-emulator, physical-device or sideload capability ([Host tools](host-tools.md)).
+emulator or physical-device capability ([Host tools](host-tools.md)).
 
 Simulators are macOS-only: the daemon shells out to `xcrun simctl`, plus `idb` or Maestro for
 input. Off macOS it reports `availability.simctl = false` instead of erroring.
 
 Code: `plugins/devices/` (`server/simulator/` for simulators, `server/devices/` for physical
-devices and emulators, `server/sideload/` for Sideload, `client/` for the UI). Wire schemas are in
+devices and emulators, `client/` for the UI). Wire schemas are in
 `packages/protocol/src/simulator/rpc-schemas.ts`.
+
+Sideload (signing with an Apple ID, installs, the 7-day refresh) is its own `sideload` built-in in
+`plugins/sideload/` with its own Tools item (ADR-0085). Its RPC and tool names did not change.
+Devices signs WebDriverAgent through Sideload's port; with Sideload off, Enable touch shows "Turn on
+Sideload" and Sideload's data stays in `$JAGENTDESK_HOME/sideload`. A host that had Devices before
+the split gets Sideload in the same state (`COMPAT(sideloadBuiltin)` in `daemon-config-store.ts`).
 
 ## Input backends
 
@@ -131,7 +137,7 @@ Gotchas that cost time:
   ("mapped file has no cdhash") and go-ios reports `Failed to load the test bundle (Error code: 103,
 XCTestErrorDomain)`. The daemon classifies that as `wda_rejected`: readiness `wda_expired`, error
   `wda_failed`, and Enable touch signs again. zsign signs `.xctest`; the codesign fallback walks
-  it in `nestedCode()` (`server/sideload/signer.ts`). `signer.local.e2e.test.ts` checks both with
+  it in `nestedCode()` (`plugins/sideload/server/signer.ts`). `signer.local.e2e.test.ts` checks both with
   `JAD_WDA_IPA_PATH` pointing at a copy of the runner IPA (and `JAD_ZSIGN_PATH` for zsign).
 - **`ios forward` and `ios ui run` bind `0.0.0.0`.** WebDriverAgent is reached through the
   daemon's own usbmux forward on `127.0.0.1` (`usbmux.ts`); the go-ios tunnel agent binds

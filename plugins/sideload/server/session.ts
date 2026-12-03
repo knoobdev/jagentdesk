@@ -3,8 +3,8 @@ import type {
   SessionInboundMessage,
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import { toSideloadError } from "./sideload/errors.js";
-import type { SideloadService } from "./sideload/sideload-service.js";
+import { toSideloadError } from "./errors.js";
+import type { SideloadService } from "./sideload-service.js";
 
 /**
  * The sideload.* / android.* RPC surface (spec 26.11). Each handler emits exactly one

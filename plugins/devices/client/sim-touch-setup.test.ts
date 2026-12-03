@@ -5,11 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 vi.mock("@/composer", () => ({ Composer: () => null }));
 vi.mock("@/panels/agent-panel", () => ({ AgentConversationPanel: () => null }));
-import type { SideloadAccountSummary } from "@jagentdesk/client/internal/daemon-client";
 import type { SimDevice } from "@jagentdesk/protocol/simulator/rpc-schemas";
 import { READINESS_COPY, deviceErrorCopy } from "./sim-device-errors";
 import { isDeviceLive, needsTouchSetup } from "./sim-phone";
-import { appleIdFormDefaults, opensTouchSetup, stepAfterPrepare } from "./sim-touch-setup";
+import { opensTouchSetup, stepAfterPrepare } from "./sim-touch-setup";
 
 const IPHONE: SimDevice = {
   udid: "ios:00008110-001A2B3C4D5E6F70",
@@ -28,26 +27,6 @@ const IPHONE: SimDevice = {
   osVersion: "17.4",
   model: "iPhone14,2",
 };
-
-function account(overrides: Partial<SideloadAccountSummary>): SideloadAccountSummary {
-  return {
-    id: "apl_a1b2c3",
-    appleId: "<apple-id>",
-    kind: "free",
-    auth: "apple_id",
-    teamId: "TEAM000001",
-    teamName: "Personal Team",
-    keepSignedIn: false,
-    anisetteSource: "native",
-    anisetteUrl: null,
-    createdAt_ms: 0,
-    signedIn: true,
-    appIdsUsed: 0,
-    appIdsLimit: 10,
-    nextAppIdAt_ms: null,
-    ...overrides,
-  } as SideloadAccountSummary;
-}
 
 describe("iPhone view first (spec 27.5)", () => {
   it("shows the screen of an iPhone without WebDriverAgent once control is on", () => {
@@ -99,10 +78,20 @@ describe("Enable touch in place (spec 27.4)", () => {
   });
 
   it("shows any other refusal with its copy", () => {
-    expect(stepAfterPrepare({ error: "sideload_unavailable", accounts: [] })).toEqual({
+    expect(stepAfterPrepare({ error: "tool_missing", accounts: [] })).toEqual({
       kind: "failed",
-      message: deviceErrorCopy("sideload_unavailable"),
+      message: deviceErrorCopy("tool_missing"),
     });
+  });
+
+  // ADR-0085: Sideload signs WebDriverAgent; while it is off the dialog offers to turn it on.
+  it("offers to turn on Sideload when it is off", () => {
+    expect(stepAfterPrepare({ error: "sideload_unavailable", accounts: [] })).toEqual({
+      kind: "sideload_off",
+    });
+    expect(deviceErrorCopy("sideload_unavailable")).toBe(
+      "Signing the control app needs the Sideload plugin.",
+    );
   });
 
   it("says why touch failed when iOS would not load WebDriverAgent", () => {
@@ -116,25 +105,6 @@ describe("Enable touch in place (spec 27.4)", () => {
     expect(opensTouchSetup("wda_required")).toBe(true);
     expect(opensTouchSetup("control_disabled")).toBe(false);
     expect(opensTouchSetup(null)).toBe(false);
-  });
-
-  it("prefills a signed-out Apple ID and shows the terms only before the first one", () => {
-    expect(appleIdFormDefaults([])).toEqual({
-      appleId: "",
-      needsTerms: true,
-      source: "native",
-      url: "",
-    });
-    expect(
-      appleIdFormDefaults([
-        account({ signedIn: false, anisetteSource: "remote", anisetteUrl: "http://<host>:6969" }),
-      ]),
-    ).toEqual({
-      appleId: "<apple-id>",
-      needsTerms: false,
-      source: "remote",
-      url: "http://<host>:6969",
-    });
   });
 
   it("no longer sends the user to a separate Prepare step or the Sideload tab", () => {
