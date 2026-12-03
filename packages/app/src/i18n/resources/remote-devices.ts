@@ -73,6 +73,8 @@ export const remoteDevicesStrings = {
     reconnect: "Reconnect",
     remove: "Remove",
     back: "All devices",
+    backToDevices: "Back to devices",
+    backToHost: "Back to {{host}}",
     more: "More actions",
   },
   remove: {

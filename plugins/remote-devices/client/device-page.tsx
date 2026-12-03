@@ -17,7 +17,8 @@ import { errorMessage, type RemoteDevicesApi } from "./api";
 import { ActivityTab } from "./activity-tab";
 import { FilesTab } from "./files-tab";
 import { childStateHintKey, deviceTabs, osLine, type DeviceTab } from "./model";
-import { closeDevice, openDeviceTab } from "./nav";
+import { useBackToDeviceList } from "./back-keys";
+import { closeDevice, openDevice, openDeviceTab } from "./nav";
 import { DeviceChatPanel, useDeviceChat } from "./device-chat";
 import { ScreenTab } from "./screen-tab";
 import { ShellTab } from "./shell-tab";
@@ -25,8 +26,8 @@ import { useDevice } from "./store";
 import type { RemoteDeviceView } from "./types";
 import { DeviceGlyph, DeviceVitals, StatusChip, TextChip, deviceIcon, themed } from "./ui";
 
-// The device page (spec 45.2): name, OS and version, status, battery/network, the owner's consent
-// mode, Disconnect and Remove; then Screen / Files / Shell / Activity. A tab stays mounted after
+// The device page (spec 45.2): `←` back to the list, name, OS and version, status, battery/network,
+// the owner's consent mode, Disconnect and Remove; then Screen / Files / Shell / Activity. A tab stays mounted after
 // its first visit so the shell session survives switching tabs; the live view stops when hidden.
 
 const BackGlyph = themed(ArrowLeft);
@@ -182,6 +183,28 @@ export function DevicePage({
     }
   }, [api, device.capabilities, device.deviceId, device.name, t, toast]);
   const pressRemove = useCallback(() => void remove(), [remove]);
+  // `←`, Esc and the phone's back return to the Devices list; its search and filters live in the
+  // host's device store, so they are as the user left them. An iPhone behind a host goes back to
+  // its host's page (spec 45.2, A45.11).
+  const hostKey = host?.key ?? null;
+  const hostName = host?.name ?? null;
+  const goBack = useCallback(() => {
+    if (hostKey) openDevice(hostKey);
+    else closeDevice();
+  }, [hostKey]);
+  useBackToDeviceList(focused, goBack);
+  const backLabel = hostName
+    ? t("remoteDevices.actions.backToHost", { host: hostName })
+    : t("remoteDevices.actions.backToDevices");
+  const back = useMemo(
+    () => ({
+      onPress: goBack,
+      label: backLabel,
+      tooltip: hostName ?? t("remoteDevices.title"),
+      testID: "remote-device-back",
+    }),
+    [backLabel, goBack, hostName, t],
+  );
 
   // An iPhone behind a host is disconnected and removed through its host.
   const isChild = device.childId !== null;
@@ -257,10 +280,10 @@ export function DevicePage({
           <View style={styles.phoneHeader}>
             <View style={styles.phoneTitleRow}>
               <Pressable
-                onPress={closeDevice}
+                onPress={goBack}
                 style={styles.back}
                 accessibilityRole="button"
-                accessibilityLabel={t("remoteDevices.actions.back")}
+                accessibilityLabel={backLabel}
                 testID="remote-device-back"
               >
                 <BackGlyph size={18} uniProps={fgTint} />
@@ -282,6 +305,7 @@ export function DevicePage({
             icon={deviceIcon(device)}
             title={device.name}
             description={`${osLine(device)} · ${t("remoteDevices.agentLine", { version: device.agentVersion })}`}
+            back={back}
             actions={actions}
             tabs={desktopTabs}
             testID="remote-device-header"
