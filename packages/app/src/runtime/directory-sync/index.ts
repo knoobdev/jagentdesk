@@ -1,4 +1,4 @@
-import type { AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
+import type { AgentSnapshotPayload, SessionOutboundMessage } from "@jagentdesk/protocol/messages";
 import type {
   DaemonClient,
   FetchAgentsEntry,
@@ -43,6 +43,17 @@ const AGENT_SORT: NonNullable<FetchAgentsOptions["sort"]> = [
   { key: "updated_at", direction: "desc" },
 ];
 const WORKSPACE_DELTA_BATCH_FALLBACK_MS = 16;
+
+function isReply(message: SessionOutboundMessage): boolean {
+  if (!("payload" in message)) return false;
+  const payload: unknown = message.payload;
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    "requestId" in payload &&
+    typeof payload.requestId === "string"
+  );
+}
 
 interface WorkspaceDeltaFlushHandle {
   cancel: () => void;
@@ -132,6 +143,7 @@ export class DirectorySync {
     source: { clientGeneration: 0, connectionEpoch: 0 },
   };
   private unsubscribe: (() => void) | null = null;
+  private stopObservingReplies: (() => void) | null = null;
   private readonly abortSessionWaits = new Set<() => void>();
   private cacheLoad: Promise<void> | null = null;
   private cacheAccepted = false;
@@ -177,10 +189,13 @@ export class DirectorySync {
     this.flushAbortedTransactions();
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.stopObservingReplies?.();
+    this.stopObservingReplies = null;
     this.connection = connection;
     this.abortPendingSessionWaits();
     if (!connection.client || connection.status !== "online") return true;
     const client = connection.client;
+    this.stopObservingReplies = this.applyWorkspaceUpdatesBeforeReplies(client);
     const source = connection.source;
     this.workspaceTransactions.begin(source, () => ({
       workspaces: new Map(),
@@ -282,6 +297,8 @@ export class DirectorySync {
     this.abortPendingSessionWaits();
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.stopObservingReplies?.();
+    this.stopObservingReplies = null;
     this.fullDemandSources.clear();
     this.routeDemandIds.clear();
   }
@@ -726,6 +743,16 @@ export class DirectorySync {
     this.workspaceDeltaFlush ??= scheduleWorkspaceDeltaFlush(() => {
       this.workspaceDeltaFlush = null;
       this.flushPendingWorkspaceDeltas();
+    });
+  }
+
+  /**
+   * The host sends a workspace update before the reply to the request that caused it, so a
+   * caller reading the store after its reply must see the update. Buffered updates end at a reply.
+   */
+  private applyWorkspaceUpdatesBeforeReplies(client: DaemonClient): () => void {
+    return client.subscribeRawMessages((message) => {
+      if (isReply(message)) this.flushPendingWorkspaceDeltas();
     });
   }
 

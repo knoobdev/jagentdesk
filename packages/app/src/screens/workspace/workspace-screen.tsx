@@ -196,6 +196,10 @@ import {
   canSyncVisibleAgents,
   usePostRestoreWorkspaceRouteState,
 } from "@/screens/workspace/use-post-restore-handoff";
+import {
+  type PostRestoreRevealHolds,
+  PostRestoreRevealHoldsProvider,
+} from "@/screens/workspace/post-restore-reveal-holds";
 import { renderWorkspaceRouteGate } from "@/screens/workspace/workspace-route-state-views";
 import { useWorkspaceRecovery } from "@/workspace-recovery/use-workspace-recovery";
 import type { WorkspaceRecoveryModel } from "@/workspace-recovery/model";
@@ -2646,6 +2650,7 @@ function WorkspaceScreenContent({
 
   const {
     displayedRouteState: displayedWorkspaceRouteState,
+    revealHolds,
     isHoldingHandoff,
     isPaneRouteFocused,
   } = usePostRestoreWorkspaceRouteState({
@@ -4667,6 +4672,7 @@ function WorkspaceScreenContent({
 
   return renderPostRestoreOverlayShell({
     isHoldingHandoff,
+    revealHolds,
     overlay: gatedWorkspaceScreen,
     content: workspaceContent,
   });
@@ -4675,10 +4681,12 @@ function WorkspaceScreenContent({
 /** Keeps mounted workspace chrome hidden beneath the restoring gate during layout settle. */
 function renderPostRestoreOverlayShell({
   isHoldingHandoff,
+  revealHolds,
   overlay,
   content,
 }: {
   isHoldingHandoff: boolean;
+  revealHolds: PostRestoreRevealHolds;
   overlay: ReactNode;
   content: ReactNode;
 }): ReactNode {
@@ -4694,7 +4702,9 @@ function renderPostRestoreOverlayShell({
           accessibilityElementsHidden={isHoldingHandoff}
           importantForAccessibility={isHoldingHandoff ? "no-hide-descendants" : "auto"}
         >
-          {content}
+          <PostRestoreRevealHoldsProvider holds={isHoldingHandoff ? revealHolds : null}>
+            {content}
+          </PostRestoreRevealHoldsProvider>
         </View>
       ) : null}
       {overlay ? <View style={styles.postRestoreOverlay}>{overlay}</View> : null}
