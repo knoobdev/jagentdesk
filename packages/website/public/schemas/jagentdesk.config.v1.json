@@ -419,12 +419,9 @@
         },
         "tools": {
           "type": "object",
-          "description": "Tool groups agents get from this host (Paseo #11189). The main switch is daemon.mcp.injectIntoAgents. An absent group is on.",
-          "additionalProperties": false,
           "properties": {
             "groups": {
               "type": "object",
-              "additionalProperties": false,
               "properties": {
                 "orchestration": {
                   "type": "boolean",
@@ -437,10 +434,33 @@
                 "changeRequests": {
                   "type": "boolean",
                   "description": "Watching pull requests and merge requests."
+                },
+                "plugins": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "description": "Built-in plugins that give agents tools, by id (docker, clusters, databases…). False keeps the plugin on but its tools away from agents."
+                },
+                "mcpServers": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "description": "MCP servers that built-in plugins ship, by id (figcraft, figma). False keeps them away from agents."
                 }
-              }
+              },
+              "additionalProperties": false
             }
-          }
+          },
+          "additionalProperties": false,
+          "description": "Tool groups agents get from this host (Paseo #11189). The main switch is daemon.mcp.injectIntoAgents. An absent group is on."
         },
         "terminalProfiles": {
           "type": "array",

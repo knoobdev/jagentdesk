@@ -351,17 +351,36 @@ export const PersistedConfigSchema = z
           .object({
             groups: z
               .object({
-                orchestration: z.boolean().optional(),
-                schedules: z.boolean().optional(),
-                changeRequests: z.boolean().optional(),
+                orchestration: z
+                  .boolean()
+                  .describe("Workspaces, agents, terminals and scripts.")
+                  .optional(),
+                schedules: z.boolean().describe("Schedules and heartbeats.").optional(),
+                changeRequests: z
+                  .boolean()
+                  .describe("Watching pull requests and merge requests.")
+                  .optional(),
                 // ADR-0087: built-in plugin and built-in MCP server tool groups.
-                plugins: z.record(z.string(), z.boolean()).optional(),
-                mcpServers: z.record(z.string(), z.boolean()).optional(),
+                plugins: z
+                  .record(z.string(), z.boolean())
+                  .describe(
+                    "Built-in plugins that give agents tools, by id (docker, clusters, databases…). False keeps the plugin on but its tools away from agents.",
+                  )
+                  .optional(),
+                mcpServers: z
+                  .record(z.string(), z.boolean())
+                  .describe(
+                    "MCP servers that built-in plugins ship, by id (figcraft, figma). False keeps them away from agents.",
+                  )
+                  .optional(),
               })
               .strict()
               .optional(),
           })
           .strict()
+          .describe(
+            "Tool groups agents get from this host (Paseo #11189). The main switch is daemon.mcp.injectIntoAgents. An absent group is on.",
+          )
           .optional(),
         terminalProfiles: z.array(TerminalProfileSchema).optional(),
         agentProfiles: z.array(AgentProfileSchema).optional(),
