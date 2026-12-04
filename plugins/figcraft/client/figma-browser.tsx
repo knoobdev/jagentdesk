@@ -11,7 +11,7 @@ import {
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
-import { ChevronDown, ChevronRight, Figma, Folder, Plus, Users } from "lucide-react-native";
+import { ChevronDown, ChevronRight, Figma, Folder, Users } from "lucide-react-native";
 import type {
   FigcraftFigmaAccount,
   FigcraftFigmaBrowseEntry,
@@ -75,7 +75,6 @@ const ThemedUsers = withUnistyles(Users);
 const ThemedFolder = withUnistyles(Folder);
 const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedChevronDown = withUnistyles(ChevronDown);
-const ThemedPlus = withUnistyles(Plus);
 const mutedTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 function initials(handle: string): string {
@@ -282,6 +281,13 @@ function BrowseSection({
   const [team, setTeam] = useState("");
   const [teamError, setTeamError] = useState<string | null>(null);
   const [savingTeam, setSavingTeam] = useState(false);
+  const [teamFocused, setTeamFocused] = useState(false);
+  const onTeamFocus = useCallback(() => setTeamFocused(true), []);
+  const onTeamBlur = useCallback(() => setTeamFocused(false), []);
+  const teamInputStyle = useMemo(
+    () => [styles.teamInput, NO_OUTLINE, teamFocused ? styles.teamInputFocused : null],
+    [teamFocused],
+  );
   const level = path.at(-1) ?? null;
 
   useEffect(() => {
@@ -385,7 +391,6 @@ function BrowseSection({
             style={styles.textButton}
             testID="figcraft-import-add-team"
           >
-            <ThemedPlus size={14} uniProps={mutedTint} />
             <Text style={styles.textButtonLabel}>{t("figcraft.importDialog.addTeam")}</Text>
           </Pressable>
         )}
@@ -399,7 +404,9 @@ function BrowseSection({
               onSubmitEditing={pressAdd}
               editable={!locked && !savingTeam}
               placeholder={t("figcraft.importDialog.teamPlaceholder")}
-              style={styles.teamInput}
+              onFocus={onTeamFocus}
+              onBlur={onTeamBlur}
+              style={teamInputStyle}
               autoFocus
               testID="figcraft-figma-team"
             />
@@ -776,6 +783,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
     fontSize: 13,
   },
+  teamInputFocused: { borderColor: theme.colors.foregroundMuted },
   crumbs: {
     flexDirection: "row",
     alignItems: "center",
@@ -825,7 +833,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
   },
   accountName: { fontSize: 13, color: theme.colors.foreground, flexShrink: 1 },
-  footer: { gap: theme.spacing[3] },
+  footer: { flex: 1, minWidth: 0, gap: theme.spacing[3] },
   progress: { gap: theme.spacing[2] },
   track: { height: 4, borderRadius: 2, backgroundColor: theme.colors.surface2, overflow: "hidden" },
   fill: { height: 4, borderRadius: 2, backgroundColor: theme.colors.accent },

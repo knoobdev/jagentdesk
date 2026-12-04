@@ -29,8 +29,9 @@ and `figma.teams.add` (Figma's REST API cannot list a user's teams; the user pas
 File bytes travel base64. The web build is served in 2 MB slices (`offset`, `length`); the
 25 MB wasm would not fit one message. Pushes: `figcraft.status.changed`, `figcraft.file.changed`
 (a design this session read changed on disk), `figcraft.figma.save.progress`,
-`figcraft.figma.open.progress` (page by page, keyed by the request's `fileKey` string),
-`figcraft.figma.accounts.changed`.
+`figcraft.figma.open.progress` (keyed by the request's `openId`, with `phase`: `loading`,
+`converting`, `rendering`), `figcraft.figma.accounts.changed`. `figcraft.figma.open.cancel
+{openId}` stops an import.
 
 ## The embedded editor
 
@@ -81,7 +82,20 @@ that is still too large is read shallow (`depth=1`) and its top-level frames are
 that halve until Figma accepts them. The pieces become the full REST file JSON `figcraft-cli
 convert` reads. A page that cannot load opens empty and comes back in `pageErrors`; the other pages
 open. The fake Figma (`server/test-support/fake-figma.ts`) refuses unbounded file requests and any
-response over 40 nodes the same way, so a test that reads a file whole fails.
+response over 40 nodes the same way, so a test that reads a file whole fails. `nodesDelayMs` and
+`browseDelayMs` slow it down to see the dialog's loading states.
+
+An import is built in `figma/files/.staging/` and renamed into place only when it is complete. The
+copy it replaces waits there until the preview renders finish; if the user cancels during them,
+it comes back. Cancel (`AbortSignal` through `FigmaRestClient`) therefore never leaves a half-made
+file or loses an earlier working copy. The session warms the render cache at the grid's tile
+scale (0.5) during the import, so the previews are there when the dialog closes. The dialog
+(`client/figma-browser.tsx`) never shows Figma's own error text: it maps `errorCode` to a sentence
+(`client/view-model.ts`, `importErrorKey`).
+
+A page tile opens the editor on that page. The host bridge has no "go to page" message, but a
+document opens on its `current_page`, so `figcraft.files.read {page}` sends a copy made with
+`figcraft-cli run` and a `page.select` step; the file on disk is not touched.
 
 Opening a Figma file writes `figma/files/<account>/<fileKey>/`: `source.json` (REST file JSON,
 image fills in `images/<ref>.png` where `figcraft-cli` looks for them), `<name>.figcraft` (the
