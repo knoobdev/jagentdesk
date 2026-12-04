@@ -164,6 +164,7 @@ export const ja: TranslationResources = {
     },
   },
   composer: {
+    sendsWhenHostBack: "ホストが戻ると送信されます。",
     placeholders: {
       desktop: "エージェントにメッセージ、@ファイル、/コマンドや/スキルを入力",
       mobile: "メッセージ、@ファイル、/コマンド",
@@ -325,6 +326,8 @@ export const ja: TranslationResources = {
   },
   agentPanel: {
     states: {
+      hostOfflineReconnecting: "ホストはオフライン · 再接続中…",
+      historyWhenHostBack: "ホストが戻るとメッセージが表示されます。",
       notFound: "エージェントが見つかりません",
       failedToLoad: "エージェントの読み込みに失敗しました",
       reconnecting: "再接続中...",

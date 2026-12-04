@@ -2563,8 +2563,10 @@ function ComposerContentImpl({
 
   const isSubmitLoadingVisible =
     isProcessing || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
+  // The draft stays editable while the host is offline; sending waits until it is back.
+  const isHostOffline = Boolean(serverId) && !isConnected;
   const isSubmitDisabled =
-    isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
+    isSubmitLoadingVisible || isHostOffline || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
 
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the
@@ -2581,15 +2583,23 @@ function ComposerContentImpl({
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
-  const sendErrorNode = useMemo(
-    () =>
-      sendError ? (
+  const sendErrorNode = useMemo(() => {
+    if (sendError) {
+      return (
         <Text accessibilityRole="alert" style={styles.sendErrorText}>
           {sendError}
         </Text>
-      ) : null,
-    [sendError],
-  );
+      );
+    }
+    if (isHostOffline) {
+      return (
+        <Text style={styles.offlineHintText} testID="composer-offline-hint">
+          {t("composer.sendsWhenHostBack")}
+        </Text>
+      );
+    }
+    return null;
+  }, [isHostOffline, sendError, t]);
   const githubEmptyText = githubSearchResultsQuery.isFetching
     ? t("composer.github.searching")
     : t("composer.github.noResults");
@@ -2876,6 +2886,10 @@ const styles = StyleSheet.create((theme: Theme) => ({
   sendErrorText: {
     color: theme.colors.palette.red[500],
     fontSize: theme.fontSize.base,
+  },
+  offlineHintText: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
 })) as unknown as Record<string, object>;
 

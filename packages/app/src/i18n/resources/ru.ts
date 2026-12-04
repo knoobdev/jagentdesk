@@ -178,6 +178,7 @@ export const ru: TranslationResources = {
     },
   },
   composer: {
+    sendsWhenHostBack: "Отправится, когда хост вернётся.",
     placeholders: {
       desktop: "Напишите агенту сообщение, отметьте @files или используйте /commands и /skills.",
       mobile: "Сообщение,@files,/commands",
@@ -339,6 +340,8 @@ export const ru: TranslationResources = {
   },
   agentPanel: {
     states: {
+      hostOfflineReconnecting: "Хост не в сети · Переподключение…",
+      historyWhenHostBack: "Сообщения появятся, когда хост вернётся.",
       notFound: "Agent не найден",
       failedToLoad: "Не удалось загрузить агент",
       reconnecting: "Повторное подключение...",

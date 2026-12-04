@@ -161,6 +161,7 @@ export const fr: TranslationResources = {
     },
   },
   composer: {
+    sendsWhenHostBack: "Envoi au retour de l’hôte.",
     placeholders: {
       desktop:
         "\u00C9crivez \u00E0 l\u2019agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
@@ -323,6 +324,8 @@ export const fr: TranslationResources = {
   },
   agentPanel: {
     states: {
+      hostOfflineReconnecting: "Hôte hors ligne · Reconnexion…",
+      historyWhenHostBack: "Les messages apparaîtront au retour de l’hôte.",
       notFound: "Agent introuvable",
       failedToLoad: "Impossible de charger l\u2019agent",
       reconnecting: "Reconnexion \u00E0 l\u2019h\u00F4te\u2026",

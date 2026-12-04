@@ -160,6 +160,7 @@ export const zhCN: TranslationResources = {
     },
   },
   composer: {
+    sendsWhenHostBack: "主机恢复后发送。",
     placeholders: {
       desktop: "给 Agent 发消息，标记 @files，或使用 /commands 和 /skills",
       mobile: "发消息，@files，/commands",
@@ -320,6 +321,8 @@ export const zhCN: TranslationResources = {
   },
   agentPanel: {
     states: {
+      hostOfflineReconnecting: "主机离线 · 正在重新连接…",
+      historyWhenHostBack: "主机恢复后将显示消息。",
       notFound: "未找到 Agent",
       failedToLoad: "加载 Agent 失败",
       reconnecting: "正在重连...",

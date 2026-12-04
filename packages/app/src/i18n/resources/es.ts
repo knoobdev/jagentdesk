@@ -159,6 +159,7 @@ export const es: TranslationResources = {
     },
   },
   composer: {
+    sendsWhenHostBack: "Se enviará cuando el host vuelva.",
     placeholders: {
       desktop: "Envíe un mensaje al agente, etiquete@fileso use/commandsy/skills",
       mobile: "Mensaje,@files,/commands",
@@ -320,6 +321,8 @@ export const es: TranslationResources = {
   },
   agentPanel: {
     states: {
+      hostOfflineReconnecting: "Host sin conexión · Reconectando…",
+      historyWhenHostBack: "Los mensajes aparecerán cuando el host vuelva.",
       notFound: "Agentno encontrado",
       failedToLoad: "No se pudo cargar el agente",
       reconnecting: "Reconectando...",

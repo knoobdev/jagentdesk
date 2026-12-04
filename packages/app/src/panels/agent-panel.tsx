@@ -92,11 +92,18 @@ import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
 import { usePanelStore } from "@/stores/panel-store";
 import {
+  selectAgentLoadingWait,
   selectAgentTimelineState,
   selectAgentTimelineTurnPresentation,
   type Agent,
   useSessionStore,
 } from "@/stores/session-store";
+import {
+  AgentOfflinePlaceholder,
+  AgentOfflineStrip,
+  isHostOffline,
+  resolveAgentLoadingView,
+} from "@/panels/agent-offline-state";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { type Theme } from "@/styles/theme";
@@ -222,6 +229,9 @@ function buildChatAgentFromState(
 }
 
 function renderChatAgentNonReadyView(args: {
+  serverId: string;
+  agentId: string | undefined;
+  connectionStatus: HostRuntimeConnectionStatus;
   viewState: AgentScreenViewState;
   effectiveAgent: AgentScreenAgent | null;
   retryAgentLoad: () => void;
@@ -258,14 +268,43 @@ function renderChatAgentNonReadyView(args: {
   }
   if (viewState.tag === "boot" || !effectiveAgent) {
     return (
-      <View style={styles.container} testID="agent-loading">
-        <View style={styles.errorContainer}>
-          <ThemedLoadingSpinner size="large" uniProps={foregroundMutedColorMapping} />
-        </View>
-      </View>
+      <AgentLoadingView
+        serverId={args.serverId}
+        agentId={args.agentId}
+        connectionStatus={args.connectionStatus}
+      />
     );
   }
   return null;
+}
+
+/**
+ * The pane while its agent or the agent's history is still missing. The cache answers first; after
+ * that an offline host shows the offline placeholder instead of a spinner with no end (Paseo
+ * AgentLoadingState, #11348).
+ */
+function AgentLoadingView({
+  serverId,
+  agentId,
+  connectionStatus,
+}: {
+  serverId: string;
+  agentId: string | undefined;
+  connectionStatus: HostRuntimeConnectionStatus;
+}) {
+  const wait = useSessionStore(
+    useShallow((state) => selectAgentLoadingWait(state.sessions[serverId], agentId ?? "")),
+  );
+  if (resolveAgentLoadingView({ connectionStatus, wait }) === "offline") {
+    return <AgentOfflinePlaceholder />;
+  }
+  return (
+    <View style={styles.container} testID="agent-loading">
+      <View style={styles.errorContainer}>
+        <ThemedLoadingSpinner size="large" uniProps={foregroundMutedColorMapping} />
+      </View>
+    </View>
+  );
 }
 
 function shouldStoreFetchedAgentInActiveDirectory(agent: Agent): boolean {
@@ -705,11 +744,7 @@ function AgentPanelBody({
 
   if (!agent) {
     return (
-      <View style={styles.container} testID="agent-loading">
-        <View style={styles.errorContainer}>
-          <ThemedLoadingSpinner size="large" uniProps={foregroundMutedColorMapping} />
-        </View>
-      </View>
+      <AgentLoadingView serverId={serverId} agentId={agentId} connectionStatus={connectionStatus} />
     );
   }
 
@@ -748,7 +783,6 @@ function ChatAgentContent({
   const { api: toastApi, toast: toastState, dismiss: dismissToast } = useToastHost();
   const { isArchivingAgent } = useArchiveAgent();
   const streamViewRef = useRef<AgentStreamViewHandle>(null);
-  const reconnectToastArmedRef = useRef(false);
   const initAttemptTokenRef = useRef(0);
   const routeBottomAnchorRequestRef = useRef<{
     routeKey: string;
@@ -845,27 +879,6 @@ function ChatAgentContent({
     focusRequest,
     onError: reportAttentionError,
   });
-
-  useEffect(() => {
-    if (connectionStatus === "online") {
-      if (reconnectToastArmedRef.current) {
-        reconnectToastArmedRef.current = false;
-        dismissToast();
-      }
-      return;
-    }
-    if (connectionStatus === "idle") {
-      return;
-    }
-    if (!reconnectToastArmedRef.current) {
-      reconnectToastArmedRef.current = true;
-      toastApi.show(t("agentPanel.states.reconnecting"), {
-        durationMs: null,
-        testID: "agent-reconnecting-toast",
-        icon: <View style={styles.reconnectingDot} testID="agent-reconnecting-dot" />,
-      });
-    }
-  }, [connectionStatus, dismissToast, toastApi, t]);
 
   const isArchivingCurrentAgent = Boolean(agentId && isArchivingAgent({ serverId, agentId }));
 
@@ -1063,6 +1076,9 @@ function ChatAgentContent({
   ]);
 
   const nonReadyView = renderChatAgentNonReadyView({
+    serverId,
+    agentId,
+    connectionStatus,
     viewState,
     effectiveAgent,
     retryAgentLoad,
@@ -1104,6 +1120,7 @@ function ChatAgentContent({
       showHistorySyncError={showHistorySyncError}
       isRetryingHistorySync={isRetryingHistorySync}
       retryTimelineSync={retryTimelineSync}
+      isHostOffline={isHostOffline(connectionStatus)}
       cwd={agentCwd}
       onAttentionInputFocus={attentionController.clearOnInputFocus}
       onAttentionPromptSend={attentionController.clearOnPromptSend}
@@ -1132,6 +1149,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   showHistorySyncError,
   isRetryingHistorySync,
   retryTimelineSync,
+  isHostOffline: hostOffline,
   cwd,
   onAttentionInputFocus,
   onAttentionPromptSend,
@@ -1156,6 +1174,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   showHistorySyncError: boolean;
   isRetryingHistorySync: boolean;
   retryTimelineSync: () => void;
+  /** The cached chat stays readable; the strip says it is not live. */
+  isHostOffline: boolean;
   cwd: string;
   onAttentionInputFocus: () => void;
   onAttentionPromptSend: () => void;
@@ -1294,6 +1314,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     <AgentChatSurface serverId={serverId} disabled={isArchivingCurrentAgent}>
       {sharingHeader}
       {isSheet && facts ? <PaneSubtitle text={facts} testID="agent-pane-subtitle" /> : null}
+      {hostOffline ? <AgentOfflineStrip /> : null}
       {dock}
     </AgentChatSurface>
   );
