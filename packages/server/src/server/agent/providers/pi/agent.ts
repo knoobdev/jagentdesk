@@ -129,6 +129,7 @@ import {
 
 const PI_PROVIDER = "pi";
 
+const PI_PROJECT_TRUST_ARGS = ["--approve"];
 const DEFAULT_PI_THINKING_LEVEL: PiThinkingLevel = "medium";
 
 const PI_BINARY_COMMAND = process.env.PI_COMMAND ?? process.env.PI_ACP_PI_COMMAND ?? "pi";
@@ -508,6 +509,15 @@ function buildResumeConfig(
   };
 }
 
+function resolvePiProjectTrustArgs(
+  launchContext: AgentLaunchContext | undefined,
+  config: AgentSessionConfig,
+): string[] | undefined {
+  return launchContext?.approveProjectResources && config.internal !== true
+    ? PI_PROJECT_TRUST_ARGS
+    : undefined;
+}
+
 function buildResumeStartInput(input: {
   resumeConfig: PiResumeConfig;
   processCwd: string;
@@ -524,6 +534,7 @@ function buildResumeStartInput(input: {
     thinkingOptionId: normalizePiThinkingOption(input.resumeConfig.thinkingOptionId) ?? undefined,
     mcpConfigPath: input.mcpConfigFile?.path,
     extensionPaths: input.jagentdeskExtension ? [input.jagentdeskExtension.path] : undefined,
+    extraArgs: resolvePiProjectTrustArgs(input.launchContext, input.resumeConfig.config),
   };
 }
 
@@ -2799,6 +2810,7 @@ export class PiRpcAgentClient implements AgentClient {
         wrap,
         mcpConfigPath: mcpConfigFile?.path,
         extensionPaths: jagentdeskExtension ? [jagentdeskExtension.path] : undefined,
+        extraArgs: resolvePiProjectTrustArgs(launchContext, config),
       });
     } catch (error) {
       mcpConfigFile?.cleanup();

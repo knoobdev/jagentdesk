@@ -1,3 +1,4 @@
+import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import {
   CROSS_PROVIDER_CHILDREN_DISABLED,
   FAILOVER_DISABLED,
@@ -1252,6 +1253,15 @@ export async function createJAgentDeskDaemon(
     // Insights records billed turns; agents cannot run before the built-ins start.
     onUsageBilled: (billed) => builtinDaemon.port("usageHistory")?.record(billed),
     mcpAuthToken: agentMcpAuthToken,
+    resolveWorkspaceProjectResourceApproval: async (workspaceId, cwd) => {
+      const workspace = await workspaceRegistry.get(workspaceId);
+      return (
+        workspace !== null &&
+        workspace.archivedAt === null &&
+        workspace.untrustedSource === undefined &&
+        createRealpathAwarePathMatcher(workspace.cwd)(cwd)
+      );
+    },
     logger,
   });
   // Spec 04 §27b item 3b: shims first on every agent's PATH, BROWSER on the `.js` one.

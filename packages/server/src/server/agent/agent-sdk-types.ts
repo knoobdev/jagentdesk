@@ -780,6 +780,11 @@ export interface AgentLaunchContext {
    */
   hideProviderConnectors?: string[];
   /**
+   * Runtime-only permission for project-controlled Pi resources. This must be
+   * derived from the owning workspace, never persisted in AgentSessionConfig.
+   */
+  approveProjectResources?: boolean;
+  /**
    * Runtime-only internal JAgentDesk tools. This must never be persisted into
    * AgentSessionConfig; providers may adapt it to their native tool surface.
    */

@@ -308,6 +308,9 @@ interface ResumeAgentOptions {
   attention?: AttentionState;
   /** Skip replaying provider history into the timeline (a fast fork shows its parent's). */
   historyPrimed?: boolean;
+  internal?: boolean;
+  /** Runtime-only intent from an interactive user-session boundary (Paseo #11527). */
+  approveProjectResources?: boolean;
 }
 
 interface PluginToolCall {
@@ -527,6 +530,8 @@ type ProviderEnabledMap = Partial<Record<AgentProvider, ProviderEnabledFlag>>;
 type ProviderClientMap = Partial<Record<AgentProvider, AgentClient>>;
 
 export interface CreateAgentOptions {
+  /** Runtime-only intent from an interactive user-session boundary. */
+  approveProjectResources?: boolean;
   labels?: Record<string, string>;
   metadata?: AgentMetadata;
   initialPrompt?: string;
@@ -563,6 +568,8 @@ export interface AgentManagerOptions {
   mcpBaseUrl?: string;
   mcpAuthToken?: string;
   pluginSessions?: PluginSessionsRuntime;
+  /** Resolve project-resource trust by opaque workspace ID. Missing is untrusted. */
+  resolveWorkspaceProjectResourceApproval?: (workspaceId: string, cwd: string) => Promise<boolean>;
   resolveJAgentDeskToolPolicy?: (
     provider: AgentProvider,
   ) => ProviderJAgentDeskToolsPolicy | undefined;
@@ -1366,6 +1373,9 @@ export class AgentManager {
   private readonly rescueTimeouts: Required<AgentManagerRescueTimeouts>;
 
   private readonly beforeSteerUnavailableFallback?: AgentManagerOptions["beforeSteerUnavailableFallback"];
+  private readonly resolveWorkspaceProjectResourceApproval:
+    | AgentManagerOptions["resolveWorkspaceProjectResourceApproval"]
+    | undefined;
 
   private readonly onUsageBilled?: AgentManagerOptions["onUsageBilled"];
 
@@ -1405,6 +1415,7 @@ export class AgentManager {
   constructor(options: AgentManagerOptions) {
     this.pluginLifecycle = options.pluginLifecycle;
     this.resolveJAgentDeskToolPolicy = options.resolveJAgentDeskToolPolicy ?? (() => undefined);
+    this.resolveWorkspaceProjectResourceApproval = options.resolveWorkspaceProjectResourceApproval;
     this.pluginSessions = options.pluginSessions;
     this.timelineStore = options.timelineStore ?? new InMemoryAgentTimelineStore();
     this.idFactory = options.idFactory ?? (() => randomUUID());
@@ -2487,6 +2498,7 @@ export class AgentManager {
           );
         }
         return this.createAgentInternal(config, resolvedAgentId, {
+          approveProjectResources: !record.archivedAt,
           labels: record.labels,
           metadata: record.metadata,
           workspaceId: record.workspaceId,
@@ -2557,6 +2569,8 @@ export class AgentManager {
         background: options.background,
         labels: options.labels ?? {},
         metadata: options.metadata ?? {},
+        approveProjectResources: options.approveProjectResources === true,
+        internal: storedConfig.internal === true,
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -2596,19 +2610,7 @@ export class AgentManager {
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
     agentId?: string,
-    options?: {
-      createdAt?: Date;
-      updatedAt?: Date;
-      lastUserMessageAt?: Date | null;
-      labels?: Record<string, string>;
-      metadata?: AgentMetadata;
-      workspaceId?: string;
-      owner?: AgentOwner;
-      background?: boolean;
-      attention?: AttentionState;
-      /** Skip replaying provider history into the timeline (a fast fork shows its parent's). */
-      historyPrimed?: boolean;
-    },
+    options?: ResumeAgentOptions,
     resumeOptions?: AgentResumeSessionOptions,
   ): Promise<ManagedAgent> {
     const resolvedAgentId = validateAgentId(
@@ -2642,19 +2644,7 @@ export class AgentManager {
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
     agentId?: string,
-    options?: {
-      createdAt?: Date;
-      updatedAt?: Date;
-      lastUserMessageAt?: Date | null;
-      labels?: Record<string, string>;
-      metadata?: AgentMetadata;
-      workspaceId?: string;
-      owner?: AgentOwner;
-      background?: boolean;
-      attention?: AttentionState;
-      /** Skip replaying provider history into the timeline (a fast fork shows its parent's). */
-      historyPrimed?: boolean;
-    },
+    options?: ResumeAgentOptions,
     resumeOptions?: AgentResumeSessionOptions,
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
@@ -2705,6 +2695,8 @@ export class AgentManager {
         purpose,
         workspaceId,
         ...resumeLaunchIdentity(record, mergedConfig, options),
+        approveProjectResources: options?.approveProjectResources === true,
+        internal: (record ?? options)?.internal,
       },
     );
     mark("launchContext");
@@ -2792,6 +2784,7 @@ export class AgentManager {
         purpose: "interactive",
         workspaceId: input.workspaceId,
         labels: input.labels ?? {},
+        approveProjectResources: true,
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -2925,6 +2918,8 @@ export class AgentManager {
         background: existing.background,
         labels: existing.labels,
         metadata: existing.metadata,
+        approveProjectResources: !existing.internal,
+        internal: existing.internal === true,
       },
     );
     // Refuse before releasing the live runtime: the replacement would be refused anyway.
@@ -3514,7 +3509,11 @@ export class AgentManager {
       client,
       storedConfig.cwd,
       undefined,
-      { workspaceId: existing.workspaceId },
+      {
+        workspaceId: existing.workspaceId,
+        approveProjectResources: true,
+        internal: existing.internal === true,
+      },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
     const opened = await this.openSwitchedSession({
@@ -5810,7 +5809,11 @@ export class AgentManager {
       handle,
       { cwd: parent.cwd, title: options.title ?? (parentTitle ? `Fork: ${parentTitle}` : null) },
       options.agentId,
-      { workspaceId: parent.workspaceId, historyPrimed: true },
+      {
+        workspaceId: parent.workspaceId,
+        historyPrimed: true,
+        approveProjectResources: parent.internal !== true,
+      },
     );
     const origin: AgentForkOrigin = {
       parentAgentId: parentId,
@@ -8500,6 +8503,8 @@ export class AgentManager {
       background?: boolean;
       labels?: Record<string, string>;
       metadata?: AgentMetadata;
+      approveProjectResources?: boolean;
+      internal?: boolean;
     },
   ): Promise<AgentLaunchContext> {
     const jagentdeskToolPolicy = this.resolveJAgentDeskToolPolicy(client.provider);
@@ -8563,7 +8568,31 @@ export class AgentManager {
       });
       if (useNativeTools) context.jagentdeskTools = catalog;
     }
+    await this.attachProjectResourceApproval(context, cwd, opening);
     return context;
+  }
+
+  // Paseo #11527: only an interactive, non-internal user session in a trusted workspace whose
+  // directory matches the agent's cwd may load project-controlled resources (Pi --approve).
+  private async attachProjectResourceApproval(
+    context: AgentLaunchContext,
+    cwd: string,
+    opening?: {
+      purpose?: PluginSessionOpenRequest["purpose"];
+      workspaceId?: string | null;
+      approveProjectResources?: boolean;
+      internal?: boolean;
+    },
+  ): Promise<void> {
+    if (
+      (opening?.purpose ?? "interactive") === "interactive" &&
+      opening?.approveProjectResources === true &&
+      opening.internal !== true &&
+      opening.workspaceId &&
+      (await this.resolveWorkspaceProjectResourceApproval?.(opening.workspaceId, cwd))
+    ) {
+      context.approveProjectResources = true;
+    }
   }
 
   /**
