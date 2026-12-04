@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
+import { providerSnapshotIcons } from "@/data/provider-icons";
 import { syncPluginCatalog } from "./catalog-sync-model";
 
 describe("plugin client execution approval (ADR-0087)", () => {
@@ -46,5 +47,70 @@ describe("plugin client execution approval (ADR-0087)", () => {
     expect(approvals.load).toHaveBeenCalledTimes(1);
     stop();
     expect(approvals.clearHostPending).toHaveBeenCalledWith("host");
+  });
+});
+
+describe("plugin provider icons (Paseo #4664)", () => {
+  it("records the host's provider icons before the catalog installs", async () => {
+    const order: string[] = [];
+    const client = {
+      getProvidersSnapshot: vi.fn(async () => {
+        order.push("snapshot");
+        return {
+          entries: [{ provider: "acme-agent", iconSvg: '<svg viewBox="0 0 1 1"></svg>' }],
+        };
+      }),
+      getPluginCatalog: vi.fn(async () => {
+        order.push("catalog");
+        return [{ id: "acme-notes", clientBundle: "installed()" }];
+      }),
+      on: vi.fn(() => () => undefined),
+    } as unknown as DaemonClient;
+    const stop = syncPluginCatalog({
+      serverId: "icons-host",
+      client,
+      audio: { play: async () => 0 },
+      connected: true,
+      supported: true,
+      supportsProviderSnapshots: true,
+      registry: {
+        installCatalog: () => {
+          order.push("install");
+          expect(providerSnapshotIcons.getState().get("icons-host")?.has("acme-agent")).toBe(true);
+          return true;
+        },
+        getSnapshot: () => [],
+        removeHost: vi.fn(),
+        setCatalogStatus: vi.fn(),
+      },
+    });
+    await vi.waitFor(() => expect(order).toContain("install"));
+    expect(order).toEqual(["snapshot", "catalog", "install"]);
+    stop();
+  });
+
+  it("installs the catalog when the host cannot send provider snapshots", async () => {
+    const client = {
+      getProvidersSnapshot: vi.fn(),
+      getPluginCatalog: vi.fn(async () => [{ id: "acme-notes", clientBundle: "installed()" }]),
+      on: vi.fn(() => () => undefined),
+    } as unknown as DaemonClient;
+    const installCatalog = vi.fn(() => true);
+    const stop = syncPluginCatalog({
+      serverId: "old-host",
+      client,
+      audio: { play: async () => 0 },
+      connected: true,
+      supported: true,
+      registry: {
+        installCatalog,
+        getSnapshot: () => [],
+        removeHost: vi.fn(),
+        setCatalogStatus: vi.fn(),
+      },
+    });
+    await vi.waitFor(() => expect(installCatalog).toHaveBeenCalledTimes(1));
+    expect(client.getProvidersSnapshot).not.toHaveBeenCalled();
+    stop();
   });
 });

@@ -29,6 +29,7 @@ export type {
   PluginSurfaceProps,
   PluginIconProps,
   PluginIcon,
+  PluginProviderIconProps,
   PluginPanelLocation,
   PluginOpenPanelOptions,
   PluginWorkspacePanelProps,
