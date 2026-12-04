@@ -2971,6 +2971,10 @@ export const ptBR: TranslationResources = {
             hint: "Acompanhe atualizações de pull requests e merge requests",
           },
         },
+        pluginGroups: {
+          hint: "Ferramentas de {{name}} para os agentes",
+          mcpHint: "Ferramentas MCP de {{name}} para os agentes",
+        },
         systemPrompt: {
           title: "Prompt do sistema",
           hint: "Adiciona um prompt do sistema a todos os agentes",

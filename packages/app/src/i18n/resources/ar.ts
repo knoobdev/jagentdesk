@@ -2980,6 +2980,10 @@ export const ar: TranslationResources = {
             hint: "مراقبة تحديثات طلبات السحب والدمج",
           },
         },
+        pluginGroups: {
+          hint: "أدوات {{name}} للوكلاء",
+          mcpHint: "أدوات MCP من {{name}} للوكلاء",
+        },
         systemPrompt: {
           title: "موجه النظام",
           hint: "إضافة موجه النظام إلى كافة الوكلاء",

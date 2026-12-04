@@ -2904,6 +2904,10 @@ export const zhCN: TranslationResources = {
             hint: "监控 Pull Request 和 Merge Request 的更新",
           },
         },
+        pluginGroups: {
+          hint: "供代理使用的 {{name}} 工具",
+          mcpHint: "供代理使用的 {{name}} MCP 工具",
+        },
         systemPrompt: {
           title: "System prompt",
           hint: "为所有 Agent 添加 system prompt",

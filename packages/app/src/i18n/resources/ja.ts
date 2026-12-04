@@ -2975,6 +2975,10 @@ export const ja: TranslationResources = {
             hint: "プルリクエストやマージリクエストの更新を監視します",
           },
         },
+        pluginGroups: {
+          hint: "エージェント用の {{name}} ツール",
+          mcpHint: "エージェント用の {{name}} MCP ツール",
+        },
         systemPrompt: {
           title: "システムプロンプト",
           hint: "すべてのエージェントにシステムプロンプトを追加します",

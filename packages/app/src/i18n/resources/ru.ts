@@ -3037,6 +3037,10 @@ export const ru: TranslationResources = {
             hint: "Отслеживание обновлений pull request и merge request",
           },
         },
+        pluginGroups: {
+          hint: "Инструменты {{name}} для агентов",
+          mcpHint: "MCP-инструменты {{name}} для агентов",
+        },
         systemPrompt: {
           title: "Системная подсказка",
           hint: "Добавляет системное приглашение всем агентам",

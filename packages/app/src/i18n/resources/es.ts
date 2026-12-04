@@ -2988,6 +2988,10 @@ export const es: TranslationResources = {
             hint: "Supervisa pull requests y merge requests para ver actualizaciones",
           },
         },
+        pluginGroups: {
+          hint: "Herramientas de {{name}} para los agentes",
+          mcpHint: "Herramientas MCP de {{name}} para los agentes",
+        },
         systemPrompt: {
           title: "Aviso del sistema",
           hint: "Agrega un mensaje del sistema a todos los agentes.",

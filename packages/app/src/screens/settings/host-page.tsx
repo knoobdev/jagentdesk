@@ -1,8 +1,14 @@
 import {
+  BUILTIN_PLUGIN_TOOL_GROUPS,
   BUILTIN_TOOL_GROUPS,
   DEFAULT_DAEMON_TOOL_GROUPS,
+  isPluginMcpServerToolGroupEnabled,
+  isPluginToolGroupEnabled,
+  PLUGIN_MCP_SERVER_TOOL_GROUPS,
   type BuiltInToolGroup,
 } from "@jagentdesk/protocol/tool-groups";
+import { useBuiltinPlugins } from "@/plugins/builtin/hooks";
+import { useHostFeature } from "@/runtime/host-features";
 import { ConnectedClientsSection } from "@/devices/connected-clients-section";
 import { ContinuitySettingsCards } from "@/continuity/continuity-settings-cards";
 import { hostTransportLabelKey } from "@/types/host-connection";
@@ -1124,8 +1130,8 @@ function InjectJAgentDeskToolsCard({ serverId }: { serverId: string }) {
     [patchConfig],
   );
 
-  // Paseo #11189: core tool groups under the main switch. Built-in plugin tools (browser, Docker,
-  // Kubernetes, databases…) keep their own switches below.
+  // Paseo #11189: core tool groups under the main switch, then one group per enabled built-in that
+  // gives agents tools (PluginToolGroupRows). Browser tools keep their own card below.
   const handleGroupChange = useCallback(
     (group: BuiltInToolGroup, next: boolean) => {
       void patchConfig({
@@ -1164,6 +1170,107 @@ function InjectJAgentDeskToolsCard({ serverId }: { serverId: string }) {
             />
           ))
         : null}
+      {config && config.mcp.injectIntoAgents !== false ? (
+        <PluginToolGroupRows serverId={serverId} />
+      ) : null}
+    </View>
+  );
+}
+
+const PLUGIN_TOOL_GROUP_IDS: ReadonlySet<string> = new Set(BUILTIN_PLUGIN_TOOL_GROUPS);
+
+interface PluginToolGroupRowModel {
+  key: string;
+  kind: "plugins" | "mcpServers";
+  id: string;
+  name: string;
+}
+
+/**
+ * ADR-0087: each built-in that gives agents tools, and each MCP server a built-in ships (FigCraft,
+ * Figma), is a tool group under "Enable tools" while the built-in is on.
+ */
+function PluginToolGroupRows({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const supported = useHostFeature(serverId, "pluginToolGroups");
+  const { config, patchConfig } = useDaemonConfig(serverId);
+  const builtins = useBuiltinPlugins(serverId);
+  const groups = config?.tools?.groups;
+
+  const rows = useMemo((): PluginToolGroupRowModel[] => {
+    const enabled = (builtins.data?.plugins ?? []).filter((plugin) => plugin.enabled);
+    const enabledIds = new Set<string>(enabled.map((plugin) => plugin.id));
+    return [
+      ...enabled
+        .filter((plugin) => PLUGIN_TOOL_GROUP_IDS.has(plugin.id))
+        .map((plugin) => ({
+          key: `plugin-${plugin.id}`,
+          kind: "plugins" as const,
+          id: plugin.id,
+          name: plugin.name,
+        })),
+      ...PLUGIN_MCP_SERVER_TOOL_GROUPS.filter((server) => enabledIds.has(server.pluginId)).map(
+        (server) => ({
+          key: `mcp-${server.id}`,
+          kind: "mcpServers" as const,
+          id: server.id,
+          name: server.name,
+        }),
+      ),
+    ];
+  }, [builtins.data?.plugins]);
+
+  const handleChange = useCallback(
+    (row: PluginToolGroupRowModel, next: boolean) => {
+      void patchConfig({ tools: { groups: { [row.kind]: { [row.id]: next } } } });
+    },
+    [patchConfig],
+  );
+
+  if (!supported || !config) return null;
+  return (
+    <>
+      {rows.map((row) => (
+        <PluginToolGroupRow
+          key={row.key}
+          row={row}
+          hint={t(
+            row.kind === "plugins"
+              ? "settings.host.orchestration.pluginGroups.hint"
+              : "settings.host.orchestration.pluginGroups.mcpHint",
+            { name: row.name },
+          )}
+          value={
+            row.kind === "plugins"
+              ? isPluginToolGroupEnabled(row.id, groups)
+              : isPluginMcpServerToolGroupEnabled(row.id, groups)
+          }
+          onChange={handleChange}
+        />
+      ))}
+    </>
+  );
+}
+
+function PluginToolGroupRow({
+  row,
+  hint,
+  value,
+  onChange,
+}: {
+  row: PluginToolGroupRowModel;
+  hint: string;
+  value: boolean;
+  onChange: (row: PluginToolGroupRowModel, next: boolean) => void;
+}) {
+  const handleChange = useCallback((next: boolean) => onChange(row, next), [row, onChange]);
+  return (
+    <View style={toolGroupRowStyle} testID={`host-page-tool-group-${row.key}`}>
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>{row.name}</Text>
+        <Text style={settingsStyles.rowHint}>{hint}</Text>
+      </View>
+      <Switch value={value} onValueChange={handleChange} accessibilityLabel={row.name} />
     </View>
   );
 }

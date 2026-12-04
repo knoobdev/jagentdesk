@@ -354,6 +354,9 @@ export const PersistedConfigSchema = z
                 orchestration: z.boolean().optional(),
                 schedules: z.boolean().optional(),
                 changeRequests: z.boolean().optional(),
+                // ADR-0087: built-in plugin and built-in MCP server tool groups.
+                plugins: z.record(z.string(), z.boolean()).optional(),
+                mcpServers: z.record(z.string(), z.boolean()).optional(),
               })
               .strict()
               .optional(),

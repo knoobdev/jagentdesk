@@ -3206,6 +3206,8 @@ export class VoiceAssistantWebSocketServer {
         backgroundWorkspaces: true,
         // COMPAT(connectedClients): added in v0.12.11, remove gate after 2027-06-04.
         connectedClients: true,
+        // COMPAT(pluginToolGroups): added in v0.12.11, remove gate after 2027-06-04.
+        pluginToolGroups: true,
       },
     };
   }

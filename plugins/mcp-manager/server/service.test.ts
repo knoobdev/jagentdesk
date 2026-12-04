@@ -5,7 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FileSecretStore } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import {
+  FileSecretStore,
+  PluginMcpServers,
+  type PluginMcpServer,
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { installTitle, mcpManagerInstruction } from "./agent-tools.js";
 import { agentToolName, toolNeedsApproval, uniqueServerId } from "./names.js";
 import type { InstallPlan } from "./registry.js";
@@ -137,6 +141,33 @@ describe("McpManagerService", () => {
     services.push(service);
     return service;
   }
+
+  it("leaves a built-in server out of agents' tools while its tool group is off (ADR-0087)", () => {
+    const fake = (id: string, name: string): PluginMcpServer => ({
+      id,
+      name,
+      pluginId: "figcraft",
+      description: name,
+      command: `${id} mcp`,
+      useWhen: `${name} work`,
+      tools: () => [{ name: "inspect", description: null, inputSchema: { type: "object" } }],
+      status: () => ({ status: "running", processes: 1, lastError: null }),
+      callTool: async () => ({ content: [] }),
+    });
+    const pluginServers = new PluginMcpServers();
+    pluginServers.register(fake("figcraft", "FigCraft"));
+    pluginServers.register(fake("figma", "Figma"));
+    const off = new Set(["figma"]);
+    const service = create({ pluginServers, pluginServerToolGroupEnabled: (id) => !off.has(id) });
+    expect(service.list().map((server) => server.id)).toEqual(["figcraft", "figma"]);
+    expect(service.agentPluginServers().map((server) => server.id)).toEqual(["figcraft"]);
+    const instruction = mcpManagerInstruction(service, "agent-1");
+    expect(instruction).toContain("mcp__figcraft__*");
+    expect(instruction).not.toContain("mcp__figma__*");
+    const before = service.toolsVersion("agent-1");
+    off.clear();
+    expect(service.toolsVersion("agent-1")).not.toBe(before);
+  });
 
   it("searches the registry and installs a remote candidate (A46.1)", async () => {
     const service = create();

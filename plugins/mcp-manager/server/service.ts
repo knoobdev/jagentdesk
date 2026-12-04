@@ -71,6 +71,11 @@ export interface McpManagerServiceOptions {
   idleStopMs?: number;
   /** MCP servers built-ins ship (spec 48.4); listed read-only, their tools go to every agent. */
   pluginServers?: PluginMcpServers;
+  /**
+   * Whether a built-in server's tool group is on under Settings → Tools & prompts → Enable tools
+   * (ADR-0087). Absent: every built-in server reaches agents.
+   */
+  pluginServerToolGroupEnabled?: (id: string) => boolean;
   flowTimeoutMs?: number;
 }
 
@@ -345,6 +350,13 @@ export class McpManagerService {
   /** Built-in servers, while the built-in that ships each one is on. */
   pluginServers(): PluginMcpServer[] {
     return this.options.pluginServers?.list() ?? [];
+  }
+
+  /** Built-in servers whose tools reach agents: listed, and their tool group is on. */
+  agentPluginServers(): PluginMcpServer[] {
+    const enabled = this.options.pluginServerToolGroupEnabled;
+    const servers = this.pluginServers();
+    return enabled ? servers.filter((server) => enabled(server.id)) : servers;
   }
 
   private pluginSummary(server: PluginMcpServer): McpServerSummary {
@@ -815,7 +827,7 @@ export class McpManagerService {
   /** Changes whenever this agent's real MCP tools change (catalog cache key). */
   toolsVersion(agentId: string | null): string {
     if (!agentId) return "";
-    const builtin = this.pluginServers()
+    const builtin = this.agentPluginServers()
       .map(
         (server) =>
           `${server.id}=${server

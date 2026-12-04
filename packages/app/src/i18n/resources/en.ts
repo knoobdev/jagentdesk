@@ -2990,6 +2990,10 @@ export const en = {
             hint: "Watch pull requests and merge requests for updates",
           },
         },
+        pluginGroups: {
+          hint: "{{name}} tools for agents",
+          mcpHint: "{{name}} MCP tools for agents",
+        },
         systemPrompt: {
           title: "System prompt",
           hint: "Adds a system prompt to all agents",

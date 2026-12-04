@@ -1,4 +1,4 @@
-import { isToolInEnabledGroup } from "@jagentdesk/protocol/tool-groups";
+import { isPluginToolGroupEnabled, isToolInEnabledGroup } from "@jagentdesk/protocol/tool-groups";
 import { SessionLedgerUpdateInputSchema } from "../session-ledger/ledger-schema.js";
 import { ReportProgressInputSchema } from "@jagentdesk/protocol/agent-progress";
 import { addModelVisibleStructuredContent } from "./jagentdesk-tool-serialization.js";
@@ -36,7 +36,7 @@ import { registerPluginTools } from "./plugin-tools.js";
 import { registerHostToolGroupTools, type HostToolGroups } from "./host-tool-groups.js";
 import { stat } from "node:fs/promises";
 import { z } from "zod";
-import { type BuiltinPluginId } from "@jagentdesk/protocol/builtin-plugins";
+import { BUILTIN_PLUGIN_IDS, type BuiltinPluginId } from "@jagentdesk/protocol/builtin-plugins";
 import { builtinPluginForTool } from "../../plugins/builtin/gates.js";
 import type { JsonValue } from "@jagentdesk/protocol/agent-types";
 import { ensureValidJson } from "../../json-utils.js";
@@ -1101,6 +1101,16 @@ function createToolCatalog(
   });
   const tools = new Map<string, JAgentDeskToolDefinition>();
   const builtinNames = new Set<string>();
+  // ADR-0087: a built-in's tool group switched off under "Enable tools" hides its tools while the
+  // built-in itself stays on.
+  const toolGroups = daemonConfigStore?.get().tools?.groups;
+  const builtinToolPlugins: ReadonlySet<BuiltinPluginId> | undefined = toolGroups?.plugins
+    ? new Set(
+        [...(options.builtinPlugins ?? BUILTIN_PLUGIN_IDS)].filter((id) =>
+          isPluginToolGroupEnabled(id, toolGroups),
+        ),
+      )
+    : options.builtinPlugins;
   const registerTool = (
     name: string,
     config: JAgentDeskToolConfig,
@@ -1125,10 +1135,10 @@ function createToolCatalog(
     )
       return;
     const plugin = builtinPluginForTool(name);
-    if (plugin && options.builtinPlugins && !options.builtinPlugins.has(plugin)) return;
+    if (plugin && builtinToolPlugins && !builtinToolPlugins.has(plugin)) return;
     if (!isJAgentDeskToolEnabled(options.jagentdeskToolPolicy, name)) return;
     // Paseo #11189: Settings → Tools & prompts can switch off whole core tool groups.
-    if (!isToolInEnabledGroup(name, daemonConfigStore?.get().tools?.groups)) return;
+    if (!isToolInEnabledGroup(name, toolGroups)) return;
     const operation = hostTools.get(name);
     if (operation) {
       localHostOperations.set(name, handler);
@@ -1916,14 +1926,14 @@ function createToolCatalog(
   // After the voice-only early return: the agentic browser's tools, then skill authoring.
   const trailingBuiltinTools: BuiltinPluginId[] = ["browser-tools", "skills"];
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
     { only: earlyBuiltinTools },
   );
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
@@ -1938,7 +1948,7 @@ function createToolCatalog(
       );
   }
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
@@ -1947,7 +1957,7 @@ function createToolCatalog(
   // Device, workbench and forge tools: available to every agent and registered before the
   // voice-only early return so a voice session keeps them.
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
@@ -1955,7 +1965,7 @@ function createToolCatalog(
   );
   // Argo CD (spec 30.4) and any later default-slot feature tools follow Forge Hub.
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
@@ -2012,7 +2022,7 @@ function createToolCatalog(
   // Skill authoring is a normal chat-agent capability (not gated behind a
   // workspace/DB/cluster), so it lives here after the voice-only early return.
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,

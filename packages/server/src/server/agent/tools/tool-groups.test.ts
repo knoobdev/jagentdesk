@@ -43,3 +43,11 @@ test("switching off orchestration keeps tools outside the group", () => {
   expect(tools.getTool("list_terminals")).toBeUndefined();
   expect(tools.getTool("create_schedule")).toBeDefined();
 });
+
+test("a built-in plugin's tool group switched off hides its tools only (ADR-0087)", () => {
+  const tools = catalog({ groups: { plugins: { docker: false, memory: false } } });
+  expect(tools.getTool("docker_ps")).toBeUndefined();
+  expect(tools.getTool("remember")).toBeUndefined();
+  expect(tools.getTool("create_agent")).toBeDefined();
+  expect(catalog({ groups: { plugins: { docker: true } } }).getTool("docker_ps")).toBeDefined();
+});

@@ -3025,6 +3025,10 @@ export const fr: TranslationResources = {
             hint: "Surveiller les pull requests et merge requests",
           },
         },
+        pluginGroups: {
+          hint: "Outils {{name}} pour les agents",
+          mcpHint: "Outils MCP {{name}} pour les agents",
+        },
         systemPrompt: {
           title: "Prompt syst\u00E8me",
           hint: "Ajoute un prompt syst\u00E8me \u00E0 tous les agents",

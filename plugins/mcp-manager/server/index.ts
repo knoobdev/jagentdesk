@@ -11,6 +11,7 @@ import {
   type BuiltinSessionContribution,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { mcpManagerInstruction, registerMcpManagerTools } from "./agent-tools.js";
+import { isPluginMcpServerToolGroupEnabled } from "@jagentdesk/protocol/tool-groups";
 import { McpManagerService } from "./service.js";
 import { McpManagerSession } from "./session.js";
 
@@ -62,6 +63,8 @@ export function register(host: BuiltinServerHost) {
         },
         endpoints: endpointOverrides(),
         pluginServers: pluginMcpServers(context),
+        pluginServerToolGroupEnabled: (id) =>
+          isPluginMcpServerToolGroupEnabled(id, context.config.get().tools?.groups),
       });
       service.setAgentHooks({
         agentExists: (agentId) => Boolean(context.agentManager.getAgent(agentId)),

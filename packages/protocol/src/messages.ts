@@ -513,6 +513,11 @@ export const MutableDaemonToolGroupsSchema = z.object({
   orchestration: z.boolean().optional(),
   schedules: z.boolean().optional(),
   changeRequests: z.boolean().optional(),
+  // COMPAT(pluginToolGroups): added in v0.12.11. Built-in plugin and built-in MCP server groups
+  // (ADR-0087); older daemons drop the keys, so the app shows them only with
+  // `features.pluginToolGroups`.
+  plugins: z.record(z.string(), z.boolean()).optional(),
+  mcpServers: z.record(z.string(), z.boolean()).optional(),
 });
 export type MutableDaemonToolGroups = z.infer<typeof MutableDaemonToolGroupsSchema>;
 
@@ -5863,6 +5868,8 @@ export const ServerInfoStatusPayloadSchema = z
         backgroundWorkspaces: z.boolean().optional(),
         // COMPAT(connectedClients): added in v0.12.11, remove gate after 2027-06-04.
         connectedClients: z.boolean().optional(),
+        // COMPAT(pluginToolGroups): added in v0.12.11, remove gate after 2027-06-04.
+        pluginToolGroups: z.boolean().optional(),
       })
       .optional(),
   })
