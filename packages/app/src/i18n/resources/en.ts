@@ -2042,9 +2042,12 @@ export const en = {
         description: "Join your tailnet for a direct connection.",
       },
     },
+    hostPassword: {
+      title: "Password for {{host}}",
+      label: "Host password",
+    },
     direct: {
       title: "Direct connection",
-      helper: "Enter the address of a JAgentDesk server.",
       fields: {
         host: "Host",
         port: "Port",
@@ -2053,10 +2056,10 @@ export const en = {
         useSsl: "Use SSL",
         connectionUri: "Connection URI",
       },
-      advanced: {
-        label: "Advanced",
-        show: "Show advanced",
-        hide: "Hide advanced",
+      modes: {
+        form: "Form",
+        uri: "URI",
+        uriOnlyLink: "Pairing links only work as a URI",
       },
       passwordVisibility: {
         show: "Show password",

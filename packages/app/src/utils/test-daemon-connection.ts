@@ -140,6 +140,24 @@ export class DaemonConnectionTestError extends Error {
   }
 }
 
+export type DaemonAuthFailureReason = "password_required" | "incorrect_password";
+
+/**
+ * Whether a connection failed because the host wants a (different) password. The daemon closes
+ * the socket with "Password required" or "Incorrect password"; a probe that sent a password and
+ * was refused reports "Incorrect password" itself.
+ */
+export function getConnectionAuthFailureReason(error: unknown): DaemonAuthFailureReason | null {
+  const details =
+    error instanceof DaemonConnectionTestError
+      ? [error.message, error.reason, error.lastError]
+      : [error instanceof Error ? error.message : null];
+  const text = details.filter(Boolean).join("\n").toLowerCase();
+  if (text.includes("incorrect password")) return "incorrect_password";
+  if (text.includes("password required")) return "password_required";
+  return null;
+}
+
 interface BuildClientOptions {
   capabilities?: DaemonClientConfig["capabilities"];
   pairingCodeProvider?: () => Promise<string>;

@@ -129,8 +129,25 @@ export async function selectHostConnectionType(
   await page.getByRole("button", { name: label }).click();
 }
 
-export async function toggleHostAdvanced(page: Page): Promise<void> {
-  await page.getByTestId("direct-host-advanced-toggle").click();
+function directConnectionModeSegment(page: Page, mode: "Form" | "URI") {
+  return page.getByTestId("direct-mode").getByRole("button", { name: mode, exact: true });
+}
+
+export async function selectDirectConnectionMode(page: Page, mode: "Form" | "URI"): Promise<void> {
+  await directConnectionModeSegment(page, mode).click();
+  await expectDirectConnectionMode(page, mode);
+}
+
+export async function expectDirectConnectionMode(page: Page, mode: "Form" | "URI"): Promise<void> {
+  await expect(directConnectionModeSegment(page, mode)).toHaveAttribute("aria-selected", "true");
+}
+
+export async function expectDirectFormModeDisabled(page: Page): Promise<void> {
+  await expect(directConnectionModeSegment(page, "Form")).toBeDisabled();
+}
+
+export async function fillDirectHost(page: Page, host: string): Promise<void> {
+  await page.getByTestId("direct-host-input").fill(host);
 }
 
 export async function openCompactSettings(page: Page, expectedStartRoute: string): Promise<void> {

@@ -1,33 +1,45 @@
-import { buildDirectConnectionUri } from "./direct-connection-host";
-import { useCallback, useMemo, useReducer, useState } from "react";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Pressable, Text, View } from "react-native";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { Alert, Text, View, type LayoutChangeEvent } from "react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { Check, ChevronDown, ChevronRight, Eye, EyeOff, Link2 } from "lucide-react-native";
+import { Check, Eye, EyeOff, Link2 } from "lucide-react-native";
 import type { HostProfile } from "@/types/host-connection";
 import { useHosts, useHostMutations } from "@/runtime/host-runtime";
-import { parseConnectionUri, serializeConnectionUri } from "@/utils/daemon-endpoints";
+import { useRouter, type Href } from "expo-router";
+import { DEFAULT_JAGENTDESK_DAEMON_PORT } from "@jagentdesk/protocol/defaults";
+import { parseAppPairingOffer } from "@/pairing/offer";
+import { savePendingPairingOffer } from "@/pairing/pending-pairing-offer";
 import { buildConnectionFailureCopy } from "./connection-failure-copy";
 import { AdaptiveModalSheet, AdaptiveTextInput, type SheetHeader } from "./adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
-import { DEFAULT_JAGENTDESK_DAEMON_PORT } from "@jagentdesk/protocol/defaults";
+import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { useHardwareKeyboardPresent } from "@/keyboard/availability";
+import { getConnectionAuthFailureReason } from "@/utils/test-daemon-connection";
+import {
+  canSwitchToForm,
+  editForm,
+  editHost,
+  editPromptPassword,
+  editUri,
+  openDirectConnection,
+  promptForPassword,
+  resolveConnection,
+  switchMode,
+  type DirectConnectionForm,
+  type DirectConnectionInput,
+  type DirectConnectionMode,
+  type DirectConnectionUri,
+  type ResolvedDirectConnection,
+} from "./direct-connection";
+
+const DEFAULT_PORT_LABEL = String(DEFAULT_JAGENTDESK_DAEMON_PORT);
 
 const FLEX_ONE_STYLE = { flex: 1 } as const;
-
-interface DirectConnectionDraft {
-  host: string;
-  port: string;
-  useTls: boolean;
-  password: string;
-}
-
-interface PreparedDirectConnection {
-  uri: string;
-  endpoint: string;
-  useTls: boolean;
-  password?: string;
-}
+// The sheet's default first stop (65%) cuts off Password on phones about 690dp tall or shorter.
+// 80% fits the whole form above Cancel and Connect down to 640dp.
+const SNAP_POINTS = ["80%", "92%"];
 
 interface DirectConnectionLabels {
   hostRequired: string;
@@ -44,6 +56,9 @@ interface DirectConnectionLabels {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  modeBody: {
+    gap: theme.spacing[4],
+  },
   field: {
     gap: theme.spacing[2],
   },
@@ -109,59 +124,16 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.accent,
     borderColor: theme.colors.accent,
   },
-  advancedToggle: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    alignSelf: "flex-start",
-    paddingVertical: theme.spacing[1],
-  },
-  advancedText: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-  },
-  actions: {
+  footer: {
+    flex: 1,
     flexDirection: "row",
     gap: theme.spacing[3],
-    marginTop: theme.spacing[2],
-  },
-  helper: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
   error: {
     color: theme.colors.destructive,
     fontSize: theme.fontSize.sm,
   },
 }));
-
-function prepareDirectConnection(
-  draft: DirectConnectionDraft,
-  labels: DirectConnectionLabels,
-): PreparedDirectConnection {
-  const parsed = parseConnectionUri(buildDirectConnectionUri(draft, labels));
-  const endpoint = parsed.isIpv6
-    ? `[${parsed.host}]:${parsed.port}`
-    : `${parsed.host}:${parsed.port}`;
-
-  return {
-    uri: serializeConnectionUri(parsed),
-    endpoint,
-    useTls: parsed.useTls,
-    ...(parsed.password ? { password: parsed.password } : {}),
-  };
-}
-
-function draftFromConnectionUri(uri: string): DirectConnectionDraft {
-  const parsed = parseConnectionUri(uri);
-  return {
-    host: parsed.host,
-    port: String(parsed.port),
-    useTls: parsed.useTls,
-    password: parsed.password ?? "",
-  };
-}
 
 export interface AddHostModalProps {
   visible: boolean;
@@ -176,49 +148,39 @@ export interface AddHostModalProps {
 }
 
 export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostModalProps) {
-  const { theme } = useUnistyles();
+  return (
+    <AddHostModalContent
+      key={String(visible)}
+      visible={visible}
+      onClose={onClose}
+      onCancel={onCancel}
+      onSaved={onSaved}
+    />
+  );
+}
+
+function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostModalProps) {
   const { t } = useTranslation();
   const daemons = useHosts();
   const { probeAndUpsertDirectConnection } = useHostMutations();
+  const router = useRouter();
+  // A pairing link hands off to Pair a device. The compact sheet emits `onDismiss` while the
+  // route is being replaced; keep close/back suppressed for that navigation (see PairLinkModal).
+  const closeBlocked = useRef(false);
   const isMobile = useIsCompactFormFactor();
+  const keyboardPresent = useHardwareKeyboardPresent();
 
+  const [input, setInput] = useState<DirectConnectionInput>(openDirectConnection);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-  const [host, setHost] = useState("");
-  const [port, setPort] = useState(String(DEFAULT_JAGENTDESK_DAEMON_PORT));
-  const [useTls, setUseTls] = useState(false);
-  const [password, setPassword] = useState("");
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
-  const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
-  const [advancedUri, setAdvancedUri] = useState("");
-  const [inputResetKey, bumpInputResetKey] = useReducer((key: number) => key + 1, 0);
+  // Switching modes mounts the other mode's fields. They take focus when the user was typing
+  // or has a keyboard, so a phone's keyboard stays up instead of closing on the switch.
+  const [focusModeBody, setFocusModeBody] = useState(false);
+  const fieldFocused = useRef(false);
+  // URI mode keeps the Form body's height, so Cancel and Connect stay where they are.
+  const [formBodyHeight, setFormBodyHeight] = useState<number | null>(null);
 
-  const clearInput = useCallback(() => {
-    setHost("");
-    setPort(String(DEFAULT_JAGENTDESK_DAEMON_PORT));
-    setUseTls(false);
-    setPassword("");
-    setIsPasswordVisible(false);
-    setIsAdvancedOpen(false);
-    setAdvancedUri("");
-    bumpInputResetKey();
-  }, []);
-
-  const connectIcon = useMemo(
-    () => <Link2 size={16} color={theme.colors.accentForeground} />,
-    [theme.colors.accentForeground],
-  );
-  const hostFieldStyle = useMemo(() => [styles.field, styles.hostField], []);
-  const portFieldStyle = useMemo(() => [styles.field, styles.portField], []);
-  const checkboxStyle = useMemo(
-    () => [styles.checkbox, useTls ? styles.checkboxChecked : null],
-    [useTls],
-  );
-  const passwordInputStyle = useMemo(() => [styles.input, styles.passwordInput], []);
-  const useTlsAccessibilityState = useMemo(
-    () => ({ checked: useTls, disabled: isSaving }),
-    [isSaving, useTls],
-  );
+  const connectIcon = useMemo(() => <ThemedLink2 size={16} />, []);
   const directConnectionLabels = useMemo<DirectConnectionLabels>(
     () => ({
       hostRequired: t("pairing.direct.errors.hostRequired"),
@@ -237,50 +199,75 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   );
   const header = useMemo<SheetHeader>(() => ({ title: t("pairing.direct.title") }), [t]);
 
+  const formAvailable = canSwitchToForm(input);
+  const modeOptions = useMemo<SegmentedControlOption<DirectConnectionMode>[]>(
+    () => [
+      {
+        value: "form",
+        label: t("pairing.direct.modes.form"),
+        testID: "direct-mode-form",
+        disabled: !formAvailable,
+        ...(formAvailable ? {} : { tooltip: t("pairing.direct.modes.uriOnlyLink") }),
+      },
+      { value: "uri", label: t("pairing.direct.modes.uri"), testID: "direct-mode-uri" },
+    ],
+    [formAvailable, t],
+  );
+
+  // Each open mounts a fresh form (see AddHostModal), so closing needs no reset.
   const handleClose = useCallback(() => {
-    if (isSaving) return;
-    clearInput();
-    setErrorMessage("");
+    if (isSaving || closeBlocked.current) return;
     onClose();
-  }, [isSaving, clearInput, onClose]);
+  }, [isSaving, onClose]);
 
   const handleCancel = useCallback(() => {
-    if (isSaving) return;
-    clearInput();
-    setErrorMessage("");
+    if (isSaving || closeBlocked.current) return;
     (onCancel ?? onClose)();
-  }, [isSaving, clearInput, onCancel, onClose]);
+  }, [isSaving, onCancel, onClose]);
 
-  const handleSave = useCallback(async () => {
-    if (isSaving) return;
+  const commitInput = useCallback(
+    (next: DirectConnectionInput) => {
+      if (next.mode !== input.mode) {
+        setFocusModeBody(keyboardPresent || fieldFocused.current);
+        setErrorMessage("");
+      }
+      setInput(next);
+    },
+    [input.mode, keyboardPresent],
+  );
 
-    let connection: PreparedDirectConnection;
-    try {
-      connection = prepareDirectConnection(
-        { host, port, useTls, password },
-        directConnectionLabels,
-      );
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : directConnectionLabels.invalidConnection;
-      setErrorMessage(message);
-      return;
-    }
+  // JAgentDesk adaptation: a pairing link is verified by the Pair a device route, as from
+  // Paste pairing link, instead of being submitted here.
+  const startPairing = useCallback(
+    async (link: string) => {
+      parseAppPairingOffer(link);
+      closeBlocked.current = true;
+      try {
+        await savePendingPairingOffer({ offerUrl: link });
+        router.replace(`/pair-verify?offer=${encodeURIComponent(link)}` as Href);
+      } catch (error) {
+        closeBlocked.current = false;
+        throw error;
+      }
+    },
+    [router],
+  );
 
-    try {
-      setIsSaving(true);
-      setErrorMessage("");
-
-      const { profile, serverId, hostname } = await probeAndUpsertDirectConnection({
+  const connect = useCallback(
+    (connection: Extract<ResolvedDirectConnection, { kind: "direct" }>) =>
+      probeAndUpsertDirectConnection({
         endpoint: connection.endpoint,
         useTls: connection.useTls,
         ...(connection.password ? { password: connection.password } : {}),
-      });
-      const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
+      }),
+    [probeAndUpsertDirectConnection],
+  );
 
-      onSaved?.({ profile, serverId, hostname, isNewHost });
-      handleClose();
-    } catch (error) {
+  const describeFailure = useCallback(
+    (connection: ResolvedDirectConnection, error: unknown) => {
+      if (connection.kind === "pairing") {
+        return error instanceof Error ? error.message : directConnectionLabels.invalidConnection;
+      }
       const {
         title,
         detail,
@@ -290,95 +277,227 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         error,
         labels: directConnectionLabels,
       });
-      let combined: string;
       if (rawDetail && detail && rawDetail !== detail) {
-        combined = `${title}\n${detail}\n${t("pairing.direct.errors.details", {
-          detail: rawDetail,
-        })}`;
-      } else if (detail) {
-        combined = `${title}\n${detail}`;
-      } else {
-        combined = title;
+        return `${title}\n${detail}\n${t("pairing.direct.errors.details", { detail: rawDetail })}`;
       }
-      setErrorMessage(combined);
-      if (!isMobile) {
-        Alert.alert(t("pairing.direct.errors.failedTitle"), combined);
+      return detail ? `${title}\n${detail}` : title;
+    },
+    [directConnectionLabels, t],
+  );
+
+  const handleSave = useCallback(async () => {
+    if (isSaving) return;
+
+    let connection: ResolvedDirectConnection;
+    try {
+      connection = resolveConnection(input, directConnectionLabels);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : directConnectionLabels.invalidConnection,
+      );
+      return;
+    }
+
+    try {
+      setIsSaving(true);
+      setErrorMessage("");
+      if (connection.kind === "pairing") {
+        await startPairing(connection.link);
+        return;
+      }
+      const { profile, serverId, hostname } = await connect(connection);
+      const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
+      onSaved?.({ profile, serverId, hostname, isNewHost });
+      handleClose();
+    } catch (error) {
+      const message = describeFailure(connection, error);
+      setErrorMessage(message);
+      // URI mode has no Password field, so a rejected password is asked for here.
+      if (input.mode === "uri" && getConnectionAuthFailureReason(error)) {
+        setInput((current) => promptForPassword(current));
+        return;
+      }
+      if (connection.kind === "direct" && !isMobile) {
+        Alert.alert(t("pairing.direct.errors.failedTitle"), message);
       }
     } finally {
       setIsSaving(false);
     }
   }, [
+    connect,
     daemons,
+    describeFailure,
     directConnectionLabels,
     handleClose,
-    host,
+    input,
     isMobile,
     isSaving,
     onSaved,
-    password,
-    port,
-    probeAndUpsertDirectConnection,
+    startPairing,
     t,
-    useTls,
   ]);
 
-  const handleSubmitEditing = useCallback(() => {
+  const handleSubmit = useCallback(() => {
     void handleSave();
   }, [handleSave]);
 
-  const handleSavePress = useCallback(() => {
-    void handleSave();
-  }, [handleSave]);
+  const handleModeChange = useCallback(
+    (mode: DirectConnectionMode) => commitInput(switchMode(input, mode)),
+    [commitInput, input],
+  );
 
-  const handleToggleUseTls = useCallback(() => {
-    if (isSaving) return;
-    setUseTls((current) => !current);
-  }, [isSaving]);
-
-  const handleTogglePasswordVisibility = useCallback(() => {
-    setIsPasswordVisible((current) => !current);
+  const handleFieldFocus = useCallback(() => {
+    fieldFocused.current = true;
   }, []);
 
-  const handleToggleAdvanced = useCallback(() => {
-    if (!isAdvancedOpen) {
-      try {
-        setAdvancedUri(
-          buildDirectConnectionUri({ host, port, useTls, password }, directConnectionLabels),
-        );
-      } catch {
-        setAdvancedUri("");
-      }
-      setErrorMessage("");
-      setIsAdvancedOpen(true);
-      return;
-    }
+  const handleFieldBlur = useCallback(() => {
+    fieldFocused.current = false;
+  }, []);
 
-    try {
-      const next = draftFromConnectionUri(advancedUri);
-      setHost(next.host);
-      setPort(next.port);
-      setUseTls(next.useTls);
-      setPassword(next.password);
-      setErrorMessage("");
-      bumpInputResetKey();
-    } catch {
-      setErrorMessage("");
-    }
-    setIsAdvancedOpen(false);
-  }, [advancedUri, directConnectionLabels, host, isAdvancedOpen, password, port, useTls]);
+  const handleFormBodyLayout = useCallback((event: LayoutChangeEvent) => {
+    setFormBodyHeight(event.nativeEvent.layout.height);
+  }, []);
 
-  const AdvancedIcon = isAdvancedOpen ? ChevronDown : ChevronRight;
-  const PasswordIcon = isPasswordVisible ? EyeOff : Eye;
+  const uriBodyStyle = useMemo(
+    () => [styles.modeBody, formBodyHeight === null ? null : { minHeight: formBodyHeight }],
+    [formBodyHeight],
+  );
+
+  const fieldEvents = useMemo<FieldEvents>(
+    () => ({
+      autoFocus: focusModeBody,
+      onFocus: handleFieldFocus,
+      onBlur: handleFieldBlur,
+      onSubmit: handleSubmit,
+    }),
+    [focusModeBody, handleFieldBlur, handleFieldFocus, handleSubmit],
+  );
+
+  const footer = useMemo(
+    () => (
+      <View style={styles.footer}>
+        <Button
+          style={FLEX_ONE_STYLE}
+          variant="secondary"
+          onPress={handleCancel}
+          disabled={isSaving}
+        >
+          {t("pairing.direct.actions.cancel")}
+        </Button>
+        <Button
+          style={FLEX_ONE_STYLE}
+          variant="default"
+          onPress={handleSubmit}
+          disabled={isSaving}
+          leftIcon={connectIcon}
+          testID="direct-host-submit"
+        >
+          {isSaving ? t("pairing.direct.actions.connecting") : t("pairing.direct.actions.connect")}
+        </Button>
+      </View>
+    ),
+    [connectIcon, handleCancel, handleSubmit, isSaving, t],
+  );
 
   return (
     <AdaptiveModalSheet
       header={header}
       visible={visible}
       onClose={handleClose}
+      footer={footer}
+      snapPoints={SNAP_POINTS}
       testID="add-host-modal"
     >
-      <Text style={styles.helper}>{t("pairing.direct.helper")}</Text>
+      <SegmentedControl
+        options={modeOptions}
+        value={input.mode}
+        onValueChange={handleModeChange}
+        fill
+        testID="direct-mode"
+      />
 
+      {input.mode === "form" ? (
+        <View key="form" style={styles.modeBody} onLayout={handleFormBodyLayout}>
+          <DirectFormFields
+            input={input}
+            isSaving={isSaving}
+            fieldEvents={fieldEvents}
+            onChange={commitInput}
+          />
+        </View>
+      ) : (
+        <View key="uri" style={uriBodyStyle}>
+          <DirectUriFields
+            input={input}
+            isSaving={isSaving}
+            fieldEvents={fieldEvents}
+            onChange={commitInput}
+          />
+        </View>
+      )}
+
+      {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
+    </AdaptiveModalSheet>
+  );
+}
+
+interface FieldEvents {
+  /** Whether the mode's first field takes focus when it mounts. */
+  autoFocus: boolean;
+  onFocus: () => void;
+  onBlur: () => void;
+  onSubmit: () => void;
+}
+
+function DirectFormFields({
+  input,
+  isSaving,
+  fieldEvents,
+  onChange,
+}: {
+  input: DirectConnectionForm;
+  isSaving: boolean;
+  fieldEvents: FieldEvents;
+  onChange: (next: DirectConnectionInput) => void;
+}) {
+  const { t } = useTranslation();
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
+  const hostFieldStyle = useMemo(() => [styles.field, styles.hostField], []);
+  const portFieldStyle = useMemo(() => [styles.field, styles.portField], []);
+  const passwordInputStyle = useMemo(() => [styles.input, styles.passwordInput], []);
+  const checkboxStyle = useMemo(
+    () => [styles.checkbox, input.useTls ? styles.checkboxChecked : null],
+    [input.useTls],
+  );
+  const useTlsAccessibilityState = useMemo(
+    () => ({ checked: input.useTls, disabled: isSaving }),
+    [isSaving, input.useTls],
+  );
+
+  const handleHostChange = useCallback(
+    (host: string) => onChange(editHost(input, host)),
+    [input, onChange],
+  );
+  const handlePortChange = useCallback(
+    (port: string) => onChange(editForm(input, { port })),
+    [input, onChange],
+  );
+  const handlePasswordChange = useCallback(
+    (password: string) => onChange(editForm(input, { password })),
+    [input, onChange],
+  );
+  const handleToggleUseTls = useCallback(() => {
+    if (isSaving) return;
+    onChange(editForm(input, { useTls: !input.useTls }));
+  }, [input, isSaving, onChange]);
+  const handleTogglePasswordVisibility = useCallback(() => {
+    setIsPasswordVisible((current) => !current);
+  }, []);
+
+  const PasswordIcon = isPasswordVisible ? ThemedEyeOff : ThemedEye;
+
+  return (
+    <>
       <View style={styles.portRow}>
         <View style={hostFieldStyle}>
           <Text style={styles.label}>{t("pairing.direct.fields.host")}</Text>
@@ -386,12 +505,12 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
             testID="direct-host-input"
             nativeID="direct-host-input"
             accessibilityLabel={t("pairing.direct.fields.host")}
-            initialValue={host}
-            resetKey={`direct-host-${inputResetKey}`}
-            value={host}
-            onChangeText={setHost}
+            initialValue={input.host}
+            onChangeText={handleHostChange}
+            onFocus={fieldEvents.onFocus}
+            onBlur={fieldEvents.onBlur}
+            autoFocus={fieldEvents.autoFocus}
             placeholder="localhost"
-            placeholderTextColor={theme.colors.foregroundMuted}
             style={styles.input}
             autoCapitalize="none"
             autoCorrect={false}
@@ -406,41 +525,41 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
             testID="direct-port-input"
             nativeID="direct-port-input"
             accessibilityLabel={t("pairing.direct.fields.port")}
-            initialValue={port}
-            resetKey={`direct-port-${inputResetKey}`}
-            value={port}
-            onChangeText={setPort}
-            placeholder={String(DEFAULT_JAGENTDESK_DAEMON_PORT)}
-            placeholderTextColor={theme.colors.foregroundMuted}
+            initialValue={input.port}
+            onChangeText={handlePortChange}
+            onFocus={fieldEvents.onFocus}
+            onBlur={fieldEvents.onBlur}
+            placeholder={DEFAULT_PORT_LABEL}
             style={styles.input}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="number-pad"
             editable={!isSaving}
             returnKeyType="done"
-            onSubmitEditing={handleSubmitEditing}
+            onSubmitEditing={fieldEvents.onSubmit}
           />
         </View>
       </View>
 
-      <Pressable
+      <PressHighlight
         style={styles.checkboxRow}
         onPress={handleToggleUseTls}
         disabled={isSaving}
         accessibilityRole="checkbox"
         accessibilityLabel={t("pairing.direct.fields.useSsl")}
         accessibilityState={useTlsAccessibilityState}
+        aria-checked={input.useTls}
         testID="direct-ssl-toggle"
       >
         <View style={checkboxStyle}>
-          {useTls ? (
+          {input.useTls ? (
             <View testID="direct-ssl-toggle-checked">
-              <Check size={14} color={theme.colors.accentForeground} />
+              <ThemedCheck size={14} />
             </View>
           ) : null}
         </View>
         <Text style={styles.label}>{t("pairing.direct.fields.useSsl")}</Text>
-      </Pressable>
+      </PressHighlight>
 
       <View style={styles.field}>
         <Text style={styles.label}>{t("pairing.direct.fields.password")}</Text>
@@ -449,21 +568,20 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
             testID="direct-password-input"
             nativeID="direct-password-input"
             accessibilityLabel={t("pairing.direct.fields.password")}
-            initialValue={password}
-            resetKey={`direct-password-${inputResetKey}`}
-            value={password}
-            onChangeText={setPassword}
+            initialValue={input.password}
+            onChangeText={handlePasswordChange}
+            onFocus={fieldEvents.onFocus}
+            onBlur={fieldEvents.onBlur}
             placeholder={t("pairing.direct.fields.optional")}
-            placeholderTextColor={theme.colors.foregroundMuted}
             style={passwordInputStyle}
             autoCapitalize="none"
             autoCorrect={false}
             secureTextEntry={!isPasswordVisible}
             editable={!isSaving}
             returnKeyType="done"
-            onSubmitEditing={handleSubmitEditing}
+            onSubmitEditing={fieldEvents.onSubmit}
           />
-          <Pressable
+          <PressHighlight
             style={styles.iconButton}
             onPress={handleTogglePasswordVisibility}
             disabled={isSaving}
@@ -475,68 +593,91 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
             }
             testID="direct-password-visibility-toggle"
           >
-            <PasswordIcon size={18} color={theme.colors.foregroundMuted} />
-          </Pressable>
+            <PasswordIcon size={18} />
+          </PressHighlight>
         </View>
       </View>
-
-      <View style={styles.field}>
-        <Pressable
-          style={styles.advancedToggle}
-          onPress={handleToggleAdvanced}
-          disabled={isSaving}
-          accessibilityRole="button"
-          accessibilityLabel={
-            isAdvancedOpen ? t("pairing.direct.advanced.hide") : t("pairing.direct.advanced.show")
-          }
-          testID="direct-host-advanced-toggle"
-        >
-          <AdvancedIcon size={16} color={theme.colors.foregroundMuted} />
-          <Text style={styles.advancedText}>{t("pairing.direct.advanced.label")}</Text>
-        </Pressable>
-        {isAdvancedOpen ? (
-          <AdaptiveTextInput
-            testID="direct-host-uri-input"
-            nativeID="direct-host-uri-input"
-            accessibilityLabel={t("pairing.direct.fields.connectionUri")}
-            initialValue={advancedUri}
-            resetKey={`direct-host-uri-${inputResetKey}`}
-            value={advancedUri}
-            onChangeText={setAdvancedUri}
-            placeholder={`tcp://localhost:${DEFAULT_JAGENTDESK_DAEMON_PORT}?ssl=true`}
-            placeholderTextColor={theme.colors.foregroundMuted}
-            style={styles.input}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            editable={!isSaving}
-            returnKeyType="done"
-            onSubmitEditing={handleToggleAdvanced}
-          />
-        ) : null}
-        {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
-      </View>
-
-      <View style={styles.actions}>
-        <Button
-          style={FLEX_ONE_STYLE}
-          variant="secondary"
-          onPress={handleCancel}
-          disabled={isSaving}
-        >
-          {t("pairing.direct.actions.cancel")}
-        </Button>
-        <Button
-          style={FLEX_ONE_STYLE}
-          variant="default"
-          onPress={handleSavePress}
-          disabled={isSaving}
-          leftIcon={connectIcon}
-          testID="direct-host-submit"
-        >
-          {isSaving ? t("pairing.direct.actions.connecting") : t("pairing.direct.actions.connect")}
-        </Button>
-      </View>
-    </AdaptiveModalSheet>
+    </>
   );
 }
+
+function DirectUriFields({
+  input,
+  isSaving,
+  fieldEvents,
+  onChange,
+}: {
+  input: DirectConnectionUri;
+  isSaving: boolean;
+  fieldEvents: FieldEvents;
+  onChange: (next: DirectConnectionInput) => void;
+}) {
+  const { t } = useTranslation();
+  const handleUriChange = useCallback(
+    (uri: string) => onChange(editUri(input, uri)),
+    [input, onChange],
+  );
+  const handlePromptPasswordChange = useCallback(
+    (password: string) => onChange(editPromptPassword(input, password)),
+    [input, onChange],
+  );
+
+  return (
+    <>
+      <View style={styles.field}>
+        <Text style={styles.label}>{t("pairing.direct.fields.connectionUri")}</Text>
+        <AdaptiveTextInput
+          testID="direct-host-uri-input"
+          nativeID="direct-host-uri-input"
+          accessibilityLabel={t("pairing.direct.fields.connectionUri")}
+          initialValue={input.uri}
+          onChangeText={handleUriChange}
+          onFocus={fieldEvents.onFocus}
+          onBlur={fieldEvents.onBlur}
+          autoFocus={fieldEvents.autoFocus}
+          placeholder={`tcp://localhost:${DEFAULT_PORT_LABEL}?ssl=true`}
+          style={styles.input}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          editable={!isSaving}
+          returnKeyType="done"
+          onSubmitEditing={fieldEvents.onSubmit}
+        />
+      </View>
+
+      {input.prompt ? (
+        <View style={styles.field}>
+          <Text style={styles.label}>
+            {t("pairing.hostPassword.title", { host: input.prompt.host })}
+          </Text>
+          <AdaptiveTextInput
+            testID="direct-uri-password-input"
+            accessibilityLabel={t("pairing.hostPassword.label")}
+            placeholder={t("pairing.hostPassword.label")}
+            initialValue={input.prompt.password}
+            onChangeText={handlePromptPasswordChange}
+            onFocus={fieldEvents.onFocus}
+            onBlur={fieldEvents.onBlur}
+            autoFocus
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!isSaving}
+            returnKeyType="done"
+            onSubmitEditing={fieldEvents.onSubmit}
+            style={styles.input}
+          />
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+const ThemedLink2 = withUnistyles(Link2, (theme) => ({ color: theme.colors.accentForeground }));
+
+const ThemedCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.accentForeground }));
+
+const ThemedEye = withUnistyles(Eye, (theme) => ({ color: theme.colors.foregroundMuted }));
+
+const ThemedEyeOff = withUnistyles(EyeOff, (theme) => ({ color: theme.colors.foregroundMuted }));

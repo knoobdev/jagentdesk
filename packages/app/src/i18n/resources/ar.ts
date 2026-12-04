@@ -2025,9 +2025,12 @@ export const ar: TranslationResources = {
         description: "انضم إلى tailnet الخاص بك لاتصال مباشر.",
       },
     },
+    hostPassword: {
+      title: "كلمة المرور لـ {{host}}",
+      label: "كلمة مرور المضيف",
+    },
     direct: {
       title: "اتصال مباشر",
-      helper: "أدخل عنوان خادم JAgentDesk.",
       fields: {
         host: "Host",
         port: "ميناء",
@@ -2036,10 +2039,10 @@ export const ar: TranslationResources = {
         useSsl: "استخدم طبقة المقابس الآمنة",
         connectionUri: "معرف URI للاتصال",
       },
-      advanced: {
-        label: "متقدم",
-        show: "عرض متقدم",
-        hide: "إخفاء المتقدمة",
+      modes: {
+        form: "نموذج",
+        uri: "URI",
+        uriOnlyLink: "روابط الاقتران تعمل كـ URI فقط",
       },
       passwordVisibility: {
         show: "إظهار كلمة المرور",

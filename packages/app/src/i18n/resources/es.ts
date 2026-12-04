@@ -2024,9 +2024,12 @@ export const es: TranslationResources = {
         description: "Únete a tu tailnet para una conexión directa.",
       },
     },
+    hostPassword: {
+      title: "Contraseña de {{host}}",
+      label: "Contraseña del host",
+    },
     direct: {
       title: "Conexión directa",
-      helper: "Ingrese la dirección de un servidorJAgentDesk.",
       fields: {
         host: "Host",
         port: "Puerto",
@@ -2035,10 +2038,10 @@ export const es: TranslationResources = {
         useSsl: "Usar SSL",
         connectionUri: "URI de conexión",
       },
-      advanced: {
-        label: "Avanzado",
-        show: "Mostrar avanzado",
-        hide: "Ocultar avanzado",
+      modes: {
+        form: "Formulario",
+        uri: "URI",
+        uriOnlyLink: "Los enlaces de emparejamiento solo funcionan como URI",
       },
       passwordVisibility: {
         show: "Mostrar contraseña",

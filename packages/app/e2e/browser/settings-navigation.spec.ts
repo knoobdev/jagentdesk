@@ -14,7 +14,10 @@ import {
   expectSettingsHeader,
   openAddHostFlow,
   selectHostConnectionType,
-  toggleHostAdvanced,
+  selectDirectConnectionMode,
+  expectDirectConnectionMode,
+  expectDirectFormModeDisabled,
+  fillDirectHost,
   openCompactSettings,
   expectCompactSettingsList,
   expectSettingsSidebarVisible,
@@ -107,36 +110,45 @@ test.describe("Settings sidebar navigation", () => {
     await expectAddHostMethodOptions(page);
   });
 
-  test("direct connection advanced URI round-trips SSL and password into the form", async ({
-    page,
-  }) => {
+  test("direct connection converts between Form and URI modes", async ({ page }) => {
     await gotoAppShell(page);
     await openSettings(page);
     await openAddHostFlow(page);
     await selectHostConnectionType(page, "direct");
+    await expectDirectConnectionMode(page, "Form");
 
-    await toggleHostAdvanced(page);
-    await fillDirectHostUri(
-      page,
-      "tcp://example.jagentdesk.test:7443?ssl=true&password=shared-secret",
-    );
-    await toggleHostAdvanced(page);
-
-    await expectDirectHostFormValues(page, {
-      host: "example.jagentdesk.test",
-      port: "7443",
-      password: "shared-secret",
+    await test.step("a URI becomes Form fields", async () => {
+      await selectDirectConnectionMode(page, "URI");
+      await fillDirectHostUri(
+        page,
+        "tcp://example.jagentdesk.test:7443?ssl=true&password=shared-secret",
+      );
+      await selectDirectConnectionMode(page, "Form");
+      await expectDirectHostFormValues(page, {
+        host: "example.jagentdesk.test",
+        port: "7443",
+        password: "shared-secret",
+      });
+      await expectDirectHostSslEnabled(page);
+      await expectDirectHostUriHidden(page);
     });
-    await expectDirectHostSslEnabled(page);
-    await expectDirectHostUriHidden(page);
 
-    await toggleHostAdvanced(page);
-    await expectDirectHostUriValue(
-      page,
-      "tcp://example.jagentdesk.test:7443?ssl=true&password=shared-secret",
-    );
-    await toggleHostAdvanced(page);
-    await expectDirectHostUriHidden(page);
+    await test.step("Form fields become a URI", async () => {
+      await selectDirectConnectionMode(page, "URI");
+      await expectDirectHostUriValue(
+        page,
+        "tcp://example.jagentdesk.test:7443?ssl=true&password=shared-secret",
+      );
+    });
+
+    await test.step("a pairing link typed into Host stays a URI", async () => {
+      await selectDirectConnectionMode(page, "Form");
+      const link = "jagentdesk://pair#e30";
+      await fillDirectHost(page, link);
+      await expectDirectConnectionMode(page, "URI");
+      await expectDirectHostUriValue(page, link);
+      await expectDirectFormModeDisabled(page);
+    });
   });
 
   test("sidebar shows a Back to workspace row that leaves /settings", async ({ page }) => {

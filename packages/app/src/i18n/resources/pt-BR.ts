@@ -2008,9 +2008,12 @@ export const ptBR: TranslationResources = {
         description: "Entre na sua tailnet para uma conexão direta.",
       },
     },
+    hostPassword: {
+      title: "Senha de {{host}}",
+      label: "Senha do host",
+    },
     direct: {
       title: "Conexão direta",
-      helper: "Informe o endereço de um servidor JAgentDesk.",
       fields: {
         host: "Host",
         port: "Porta",
@@ -2019,10 +2022,10 @@ export const ptBR: TranslationResources = {
         useSsl: "Usar SSL",
         connectionUri: "URI da conexão",
       },
-      advanced: {
-        label: "Avançado",
-        show: "Mostrar avançado",
-        hide: "Ocultar avançado",
+      modes: {
+        form: "Formulário",
+        uri: "URI",
+        uriOnlyLink: "Links de pareamento só funcionam como URI",
       },
       passwordVisibility: {
         show: "Mostrar senha",

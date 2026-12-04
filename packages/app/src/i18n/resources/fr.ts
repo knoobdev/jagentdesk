@@ -2047,9 +2047,12 @@ export const fr: TranslationResources = {
         description: "Rejoignez votre tailnet pour une connexion directe.",
       },
     },
+    hostPassword: {
+      title: "Mot de passe pour {{host}}",
+      label: "Mot de passe de l’hôte",
+    },
     direct: {
       title: "Connexion directe",
-      helper: "Saisissez l\u2019adresse d\u2019un serveur JAgentDesk.",
       fields: {
         host: "H\u00F4te",
         port: "Port",
@@ -2058,10 +2061,10 @@ export const fr: TranslationResources = {
         useSsl: "Utiliser SSL",
         connectionUri: "URI de connexion",
       },
-      advanced: {
-        label: "Options avanc\u00E9es",
-        show: "Afficher les options avanc\u00E9es",
-        hide: "Masquer les options avanc\u00E9es",
+      modes: {
+        form: "Formulaire",
+        uri: "URI",
+        uriOnlyLink: "Les liens d’association ne fonctionnent qu’en URI",
       },
       passwordVisibility: {
         show: "Afficher le mot de passe",

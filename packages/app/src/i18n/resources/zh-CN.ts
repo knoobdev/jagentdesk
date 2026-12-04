@@ -1961,9 +1961,12 @@ export const zhCN: TranslationResources = {
         description: "加入你的 tailnet 以直接连接。",
       },
     },
+    hostPassword: {
+      title: "{{host}} 的密码",
+      label: "主机密码",
+    },
     direct: {
       title: "直接连接",
-      helper: "输入 JAgentDesk server 的地址。",
       fields: {
         host: "Host",
         port: "端口",
@@ -1972,10 +1975,10 @@ export const zhCN: TranslationResources = {
         useSsl: "使用 SSL",
         connectionUri: "连接 URI",
       },
-      advanced: {
-        label: "高级",
-        show: "显示高级选项",
-        hide: "隐藏高级选项",
+      modes: {
+        form: "表单",
+        uri: "URI",
+        uriOnlyLink: "配对链接只能以 URI 形式使用",
       },
       passwordVisibility: {
         show: "显示密码",
