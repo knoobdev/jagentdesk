@@ -300,6 +300,8 @@ interface ResumeAgentOptions {
   attention?: AttentionState;
   /** Skip replaying provider history into the timeline (a fast fork shows its parent's). */
   historyPrimed?: boolean;
+  /** Keep the session's history replay although the timeline is held (Reload agent reads it). */
+  keepHistoryReplay?: boolean;
 }
 
 interface PluginToolCall {
@@ -2858,10 +2860,18 @@ export class AgentManager {
    * The reopened session keeps its history replay: a session opened over a held timeline drops it
    * (spec 47 B5), and some providers replay their history only once per session.
    */
-  reconcileProviderHistory(agentId: string): Promise<ProviderHistoryReconcile> {
+  reconcileProviderHistory(
+    agentId: string,
+    options?: {
+      /** The session was just opened with its history replay kept; read it without reopening. */
+      reopen?: boolean;
+    },
+  ): Promise<ProviderHistoryReconcile> {
     return this.trackAgentRegistrationOperation(
       this.runLifecycleMutation(agentId, async () => {
-        await this.reloadAgentSessionInternal(agentId, undefined, { keepHistoryReplay: true });
+        if (options?.reopen !== false) {
+          await this.reloadAgentSessionInternal(agentId, undefined, { keepHistoryReplay: true });
+        }
         return this.reconcileReopenedProviderHistory(agentId);
       }),
     );

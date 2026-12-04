@@ -6318,11 +6318,13 @@ export class Session {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         broadcastTimeline: true,
+        keepHistoryReplay: historyPresent,
         logger: this.sessionLogger,
       });
     }
     if (historyPresent) {
-      await this.agentManager.reconcileProviderHistory(agentId);
+      // A loaded agent is reopened by the reconcile; one loaded just now kept its replay.
+      await this.agentManager.reconcileProviderHistory(agentId, { reopen: Boolean(existing) });
       return this.agentManager.getAgent(agentId) ?? snapshot;
     }
     await this.agentManager.hydrateTimelineFromProvider(agentId, { broadcast: true });
