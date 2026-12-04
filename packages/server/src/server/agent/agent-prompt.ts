@@ -20,8 +20,9 @@ import type {
   AgentPermissionRequest,
   AgentPromptInput,
   AgentRunOptions,
+  AgentStreamEvent,
 } from "./agent-sdk-types.js";
-import type { AgentManager, ManagedAgent } from "./agent-manager.js";
+import type { AgentManager, AgentManagerEvent, ManagedAgent } from "./agent-manager.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { ensureAgentLoaded } from "./agent-loading.js";
 import {
@@ -38,6 +39,7 @@ import { getParentAgentIdFromLabels } from "@jagentdesk/protocol/agent-labels";
 import type { ActiveTurnBehavior, AgentAttachment } from "@jagentdesk/protocol/messages";
 import type { DirectSendResult } from "./agent-messages/delivery.js";
 import { runQueuedProviderSwitch } from "./provider-switch-turn.js";
+import { createReportTracker } from "./finish-subscriptions/report-tracker.js";
 
 export type AgentUnarchiveController = Pick<AgentManager, "notifyAgentState" | "unarchiveSnapshot">;
 
@@ -471,6 +473,25 @@ export interface DurableAgentMessageOptions {
 const agentMessageDeliveries = new WeakMap<AgentManager, AgentMessageDelivery>();
 const agentMessageDeliveryTimings = new WeakMap<AgentManager, AgentMessageDeliveryTiming>();
 const durableAgentMessageOptions = new WeakMap<AgentManager, DurableAgentMessageOptions>();
+type AgentMessageEnqueuedListener = Parameters<AgentMessageDelivery["onEnqueued"]>[0];
+const agentMessageEnqueuedListeners = new WeakMap<
+  AgentManager,
+  Set<AgentMessageEnqueuedListener>
+>();
+
+/**
+ * Hears every message admitted to a recipient's queue. It does not create the delivery, so a
+ * finish subscription restored early in startup cannot start the queue before its store is set.
+ */
+export function onAgentMessageEnqueued(
+  agentManager: AgentManager,
+  listener: AgentMessageEnqueuedListener,
+): () => void {
+  const listeners = agentMessageEnqueuedListeners.get(agentManager) ?? new Set();
+  agentMessageEnqueuedListeners.set(agentManager, listeners);
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
 let defaultAgentMessageDeliveryTiming: AgentMessageDeliveryTiming = {};
 
@@ -577,6 +598,11 @@ export function getAgentMessageDelivery(
         { err: error, agentId: request.recipientId, messageIds: request.messageIds },
         "Agent message delivery failed",
       ),
+  });
+  delivery.onEnqueued((message) => {
+    for (const listener of agentMessageEnqueuedListeners.get(context.agentManager) ?? []) {
+      listener(message);
+    }
   });
   agentMessageDeliveries.set(context.agentManager, delivery);
   return delivery;
@@ -947,6 +973,18 @@ export function setupFinishNotification(
   let followingSince: string | null = params.restoredFollowingSince ?? null;
   let followLimitTimer: ReturnType<typeof setTimeout> | null = null;
   let unregisterFollower: (() => void) | null = null;
+  // Paseo #11583: a child that already messaged its caller this turn, and started no tool work
+  // after, gets no redundant `finished` notice when the turn ends.
+  const reportTracker = createReportTracker({ remote: false });
+  const unsubscribeReports = onAgentMessageEnqueued(agentManager, ({ recipientId, source }) => {
+    if (
+      recipientId === callerAgentId &&
+      source?.kind === "agent-message" &&
+      source.agentId === childAgentId &&
+      !source.serverId
+    )
+      reportTracker.markReported();
+  });
 
   const armedByManager = armedFinishNotifications.get(agentManager) ?? new Map();
   armedFinishNotifications.set(agentManager, armedByManager);
@@ -982,6 +1020,7 @@ export function setupFinishNotification(
     if (stopped) return;
     stopped = true;
     unsubscribe?.();
+    unsubscribeReports();
     unregisterFollower?.();
     if (followLimitTimer) clearTimeout(followLimitTimer);
     if (armedByManager.get(armedKey) === stop) {
@@ -1153,6 +1192,15 @@ export function setupFinishNotification(
     // Before the prompt's turn ends, a work change says nothing about its outcome.
     if (workChanged && !followingSince) return;
     const work = pendingWorkOf(agentManager, childAgentId);
+    // The child's own message already carried its reply: end, or keep following, silently.
+    if (reportTracker.isReported()) {
+      if (!work.length) {
+        stop();
+        return;
+      }
+      if (!followingSince) follow(new Date().toISOString());
+      return;
+    }
     if (!work.length) {
       notifySafely("finished");
       return;
@@ -1209,6 +1257,19 @@ export function setupFinishNotification(
     return;
   }
 
+  /** The child's turns and tool calls decide whether its report to the caller still stands. */
+  function trackReportActivity(managerEvent: AgentManagerEvent): void {
+    if (managerEvent.type !== "agent_stream" || managerEvent.agentId !== childAgentId) return;
+    const event: AgentStreamEvent = managerEvent.event;
+    if (event.type === "turn_started") {
+      reportTracker.onActivity({ type: "turn_started" });
+      return;
+    }
+    if (event.type !== "timeline" || !("item" in event) || event.item.type !== "tool_call") return;
+    const { callId, name, status } = event.item;
+    reportTracker.onActivity({ type: "tool_call", callId, name, status });
+  }
+
   unsubscribe = agentManager.subscribe(
     (event) => {
       if (stopped) {
@@ -1230,6 +1291,7 @@ export function setupFinishNotification(
         return;
       }
 
+      trackReportActivity(event);
       if (event.event.type === "turn_started") {
         hasSeenTurn = true;
         hasSeenRunning = true;
@@ -1241,6 +1303,7 @@ export function setupFinishNotification(
         // cancellation. The task settles only when the child becomes idle.
         if (agentManager.getAgent(childAgentId)?.lifecycle !== "idle") return;
         if (event.event.type === "turn_completed" && hasSeenRunning) {
+          reportTracker.onActivity({ type: "turn_completed" });
           settleTurnEnd();
         } else if (event.event.type === "turn_canceled" && hasSeenTurn) {
           notifySafely("was canceled");

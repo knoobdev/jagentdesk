@@ -256,6 +256,14 @@ export interface AgentMessageDelivery {
   withdrawPending(recipientId: string, matches: (source: AgentPromptSource) => boolean): number;
   /** The recipient's saved queue changed. */
   onChange(listener: (recipientId: string) => void): () => void;
+  /** A message was admitted to a recipient's queue (Paseo #11583). */
+  onEnqueued(
+    listener: (message: {
+      recipientId: string;
+      id: string;
+      source: AgentPromptSource | null;
+    }) => void,
+  ): () => void;
   /** A message left the queue without being delivered. */
   onWithdrawn(
     listener: (message: { recipientId: string; id: string }) => void | Promise<void>,
@@ -509,6 +517,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const maxWaitMs = dependencies.maxWaitMs ?? MAX_COLLECTING_MS;
   const changeListeners = new Set<(recipientId: string) => void>();
   const withdrawnListeners = new Set<Parameters<AgentMessageDelivery["onWithdrawn"]>[0]>();
+  const enqueuedListeners = new Set<Parameters<AgentMessageDelivery["onEnqueued"]>[0]>();
   let closed = false;
   let closing: Promise<void> | undefined;
 
@@ -522,6 +531,19 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
 
   function changed(recipientId: string): void {
     for (const listener of changeListeners) listener(recipientId);
+  }
+
+  function announceEnqueued(
+    recipientId: string,
+    id: string,
+    source: AgentPromptSource | null,
+  ): void {
+    for (const listener of enqueuedListeners)
+      try {
+        listener({ recipientId, id, source });
+      } catch (error) {
+        report(error, recipientId, [id]);
+      }
   }
 
   async function announceWithdrawn(recipientId: string, id: string): Promise<void> {
@@ -1273,6 +1295,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     item.saved = save(item, insertBeforeId, resolveAttachments);
     item.saved.catch(() => undefined);
     await item.saved;
+    announceEnqueued(recipientId, id, source);
     return item.receipt;
   }
 
@@ -1473,6 +1496,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     onChange(listener) {
       changeListeners.add(listener);
       return () => changeListeners.delete(listener);
+    },
+    onEnqueued(listener) {
+      enqueuedListeners.add(listener);
+      return () => enqueuedListeners.delete(listener);
     },
     onWithdrawn(listener) {
       withdrawnListeners.add(listener);

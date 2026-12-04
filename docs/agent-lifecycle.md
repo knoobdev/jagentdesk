@@ -72,7 +72,12 @@ wake-ups), or the child's own outstanding finish subscriptions. Heartbeats, recu
 other daemon background items never count: they are external triggers, not work the caller waits
 for.
 
-Every turn end reports `finished` at once (ADR-0081, Paseo #11175). With work still pending the
+Every turn end reports `finished` at once (ADR-0081, Paseo #11175), unless the child already sent an
+agent message to its caller during that turn and started no tool work after it (Paseo #11583): that
+message carried the reply, so a settled watch ends silently and a watch with pending work keeps
+following silently. A later turn or tool call clears the mark; errors, permission requests,
+cancellations and closes are never suppressed. Children on another host are not covered yet. With
+work still pending the
 notice says so ("It still has background work that will wake it. You will be notified again…") and
 the subscription follows the child: each later turn end reports `finished` again, and the child
 settling with nothing pending sends a final `finished` and removes the subscription, also when the
