@@ -85,7 +85,7 @@ describe("classifyHostBrowserRouting", () => {
         },
         activeConnectionId: localSocket.id,
         connectionStatus: "online",
-        supportsNetworkTunnel: true,
+        features: { networkTunnel: true },
       }),
     ).toEqual({ kind: "local" });
 
@@ -100,7 +100,7 @@ describe("classifyHostBrowserRouting", () => {
         },
         activeConnectionId: localTcp.id,
         connectionStatus: "online",
-        supportsNetworkTunnel: true,
+        features: { networkTunnel: true },
       }),
     ).toEqual({ kind: "local" });
   });
@@ -117,7 +117,7 @@ describe("classifyHostBrowserRouting", () => {
         },
         activeConnectionId: remoteTcp.id,
         connectionStatus: "online",
-        supportsNetworkTunnel: true,
+        features: { networkTunnel: true },
       }),
     ).toEqual({
       kind: "remote",
@@ -147,12 +147,12 @@ describe("classifyHostBrowserRouting", () => {
         },
         activeConnectionId: tailnetConn.id,
         connectionStatus: "online",
-        supportsNetworkTunnel: true,
+        features: { networkTunnel: true },
       }),
     ).toEqual({ kind: "remote", support: "transport_unsupported" });
   });
 
-  it("fails closed for old daemons, routed hosts, connecting hosts, and offline remote hosts", () => {
+  it("fails closed for old daemons, connecting hosts, and offline remote hosts", () => {
     expect(
       classifyHostBrowserRouting({
         serverId: "old-daemon",
@@ -164,20 +164,9 @@ describe("classifyHostBrowserRouting", () => {
         },
         activeConnectionId: remoteTcp.id,
         connectionStatus: "online",
-        supportsNetworkTunnel: false,
+        features: {},
       }),
     ).toEqual({ kind: "remote", support: "daemon_update_required" });
-
-    expect(
-      classifyHostBrowserRouting({
-        serverId: "routed-host",
-        connections: [routedConn],
-        activeConnection: { type: "routed", endpoint: "origin-1", display: "via origin-1" },
-        activeConnectionId: routedConn.id,
-        connectionStatus: "online",
-        supportsNetworkTunnel: true,
-      }),
-    ).toEqual({ kind: "remote", support: "routed_unsupported" });
 
     expect(
       classifyHostBrowserRouting({
@@ -186,7 +175,7 @@ describe("classifyHostBrowserRouting", () => {
         activeConnection: null,
         activeConnectionId: null,
         connectionStatus: "offline",
-        supportsNetworkTunnel: null,
+        features: null,
       }),
     ).toEqual({ kind: "remote", support: "host_offline" });
 
@@ -197,9 +186,112 @@ describe("classifyHostBrowserRouting", () => {
         activeConnection: null,
         activeConnectionId: null,
         connectionStatus: "connecting",
-        supportsNetworkTunnel: null,
+        features: null,
       }),
     ).toEqual({ kind: "remote", support: "host_connecting" });
+  });
+
+  describe("routed hosts (Paseo #11561)", () => {
+    const routedFeatures = { networkTunnel: true, routedNetworkTunnel: true };
+    const routedHost = {
+      serverId: "routed-host",
+      connections: [routedConn],
+      activeConnection: {
+        type: "routed" as const,
+        endpoint: "origin-1",
+        display: "via origin-1",
+      },
+      activeConnectionId: routedConn.id,
+      connectionStatus: "online" as const,
+      features: routedFeatures,
+    };
+    const origin = (connection: HostConnection, active: Record<string, string>) => ({
+      serverId: "origin-1",
+      connections: [connection],
+      activeConnection: active as never,
+      activeConnectionId: connection.id,
+      connectionStatus: "online" as const,
+      features: routedFeatures,
+    });
+    const localOrigin = origin(localSocket, {
+      type: "directSocket",
+      endpoint: "/tmp/jagentdesk.sock",
+      display: "socket",
+    });
+
+    it("tunnels through the local daemon's socket", () => {
+      expect(classifyHostBrowserRouting({ ...routedHost, origin: localOrigin })).toEqual({
+        kind: "remote",
+        support: "supported",
+        target: {
+          type: "routed",
+          serverId: "routed-host",
+          originServerId: "origin-1",
+          origin: { type: "directSocket", path: "/tmp/jagentdesk.sock" },
+        },
+      });
+    });
+
+    it("carries a direct TCP origin's password", () => {
+      const tcp: HostConnection = { ...remoteTcp, password: "origin-secret" } as HostConnection;
+      expect(
+        classifyHostBrowserRouting({
+          ...routedHost,
+          origin: origin(tcp, {
+            type: "directTcp",
+            endpoint: "10.0.0.5:6767",
+            display: "10.0.0.5:6767",
+          }),
+        }),
+      ).toMatchObject({
+        support: "supported",
+        target: {
+          origin: { type: "directTcp", endpoint: "10.0.0.5:6767", password: "origin-secret" },
+        },
+      });
+    });
+
+    it("needs routedNetworkTunnel on both daemons", () => {
+      expect(
+        classifyHostBrowserRouting({
+          ...routedHost,
+          features: { networkTunnel: true },
+          origin: localOrigin,
+        }),
+      ).toEqual({ kind: "remote", support: "daemon_update_required" });
+      expect(
+        classifyHostBrowserRouting({
+          ...routedHost,
+          origin: { ...localOrigin, features: { networkTunnel: true } },
+        }),
+      ).toEqual({ kind: "remote", support: "daemon_update_required" });
+    });
+
+    it("loads locally when Electron main cannot authenticate to the origin", () => {
+      expect(
+        classifyHostBrowserRouting({
+          ...routedHost,
+          origin: origin(relayConn, {
+            type: "relay",
+            endpoint: "relay.jagentdesk.test:443",
+            display: "relay",
+          }),
+        }),
+      ).toEqual({ kind: "remote", support: "transport_unsupported" });
+    });
+
+    it("waits for or reports an unknown or offline origin", () => {
+      expect(classifyHostBrowserRouting({ ...routedHost, origin: null })).toEqual({
+        kind: "remote",
+        support: "host_offline",
+      });
+      expect(
+        classifyHostBrowserRouting({
+          ...routedHost,
+          origin: { ...localOrigin, connectionStatus: "connecting" },
+        }),
+      ).toEqual({ kind: "remote", support: "host_connecting" });
+    });
   });
 
   it("routes only loopback URLs on supported remote hosts in Electron to a proxied browser tab", () => {

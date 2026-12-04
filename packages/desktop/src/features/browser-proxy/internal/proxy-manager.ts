@@ -10,6 +10,7 @@ import {
 } from "./socks5.js";
 import { TunnelMuxClient } from "./tunnel-mux.js";
 import type { BrowserProxyTarget, TunnelWireConnection } from "./tunnel-transport.js";
+import { originTargetsEqual } from "./target.js";
 import {
   connectThroughUpstream,
   UpstreamConnectError,
@@ -127,6 +128,13 @@ function targetsEqual(left: BrowserProxyTarget, right: BrowserProxyTarget): bool
       (left.useTls ?? false) === (right.useTls ?? false) &&
       left.daemonPublicKeyB64 === right.daemonPublicKeyB64 &&
       left.minimumSecurityMode === right.minimumSecurityMode
+    );
+  }
+  if (left.type === "routed" && right.type === "routed") {
+    return (
+      left.serverId === right.serverId &&
+      left.originServerId === right.originServerId &&
+      originTargetsEqual(left.origin, right.origin)
     );
   }
   return false;

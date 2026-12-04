@@ -149,7 +149,8 @@ export interface DesktopAttachedBrowserRegistration {
   webContentsId: number;
 }
 
-export type DesktopBrowserProxyTarget =
+/** A daemon Electron main dials directly and sends `tunnel_hello` to. */
+export type DesktopBrowserProxyDaemonTarget =
   | {
       type: "directTcp";
       endpoint: string;
@@ -162,6 +163,25 @@ export type DesktopBrowserProxyTarget =
       useTls?: boolean;
       daemonPublicKeyB64: string;
       minimumSecurityMode?: "protected";
+    };
+
+/**
+ * The daemon a routed host is reached through (Paseo #11561). Electron main opens a client session
+ * to it with the origin's own credentials, so only origins main can authenticate to qualify: the
+ * local daemon's socket or pipe, and a direct TCP daemon (with its password, if any).
+ */
+export type DesktopBrowserProxyOriginTarget =
+  | { type: "directTcp"; endpoint: string; useTls?: boolean; password?: string }
+  | { type: "directSocket"; path: string }
+  | { type: "directPipe"; path: string };
+
+export type DesktopBrowserProxyTarget =
+  | DesktopBrowserProxyDaemonTarget
+  | {
+      type: "routed";
+      serverId: string;
+      originServerId: string;
+      origin: DesktopBrowserProxyOriginTarget;
     };
 
 export type DesktopBrowserProxyStatus = "idle" | "connecting" | "ready" | "reconnecting" | "error";

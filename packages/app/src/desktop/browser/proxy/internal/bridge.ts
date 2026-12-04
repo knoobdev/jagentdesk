@@ -7,7 +7,12 @@ import {
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
-import { classifyHostBrowserRouting, type HostBrowserRouting } from "./classify";
+import {
+  classifyHostBrowserRouting,
+  routedOriginServerId,
+  type BrowserRoutingHost,
+  type HostBrowserRouting,
+} from "./classify";
 import { setHostBrowserRoutingReader } from "../route-url";
 
 const statusByServerId = new Map<string, DesktopBrowserProxyStatusSnapshot>();
@@ -136,21 +141,28 @@ export function installBrowserProxyRendererBridge(): void {
   });
 }
 
-export function readHostBrowserRouting(serverId: string): HostBrowserRouting {
+/** A host as browser routing reads it outside React: saved profile, runtime, server_info. */
+export function readBrowserRoutingHost(serverId: string): BrowserRoutingHost {
   const runtimeStore = getHostRuntimeStore();
   const host = runtimeStore.getHosts().find((entry) => entry.serverId === serverId) ?? null;
   const snapshot = runtimeStore.getSnapshot(serverId);
   const serverInfo = useSessionStore.getState().sessions[serverId]?.serverInfo ?? null;
-  const supportsNetworkTunnel =
-    serverInfo !== null ? serverInfo.features?.networkTunnel === true : null;
-
-  return classifyHostBrowserRouting({
+  return {
     serverId,
     connections: host?.connections ?? [],
     activeConnection: snapshot?.activeConnection ?? null,
     activeConnectionId: snapshot?.activeConnectionId ?? null,
     connectionStatus: snapshot?.connectionStatus ?? "offline",
-    supportsNetworkTunnel,
+    features: serverInfo ? (serverInfo.features ?? {}) : null,
+  };
+}
+
+export function readHostBrowserRouting(serverId: string): HostBrowserRouting {
+  const host = readBrowserRoutingHost(serverId);
+  const originServerId = routedOriginServerId(host.activeConnection);
+  return classifyHostBrowserRouting({
+    ...host,
+    origin: originServerId ? readBrowserRoutingHost(originServerId) : null,
   });
 }
 
@@ -205,7 +217,6 @@ export type PrepareHostBrowserPartitionResult =
       ok: false;
       reason:
         | "daemon_update_required"
-        | "routed_unsupported"
         | "transport_unsupported"
         | "host_offline"
         | "host_connecting"
@@ -237,13 +248,6 @@ export async function prepareHostBrowserPartition(
       ok: false,
       reason: "daemon_update_required",
       message: "Update this host daemon to browse through the host proxy.",
-    };
-  }
-  if (routing.support === "routed_unsupported") {
-    return {
-      ok: false,
-      reason: "routed_unsupported",
-      message: "Browser proxying is not available for multi-hop routed hosts.",
     };
   }
   if (routing.support === "transport_unsupported") {

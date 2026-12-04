@@ -12,7 +12,7 @@ import {
   type BrowserProxyStatus,
   type BrowserProxyStatusSnapshot,
 } from "./internal/proxy-manager.js";
-import type { BrowserProxyTarget } from "./internal/tunnel-transport.js";
+import type { BrowserProxyOriginTarget, BrowserProxyTarget } from "./internal/tunnel-transport.js";
 import type { UpstreamProxy } from "./internal/upstream-connect.js";
 
 export {
@@ -76,12 +76,41 @@ function parseRelayTarget(raw: Record<string, unknown>): BrowserProxyTarget | nu
   };
 }
 
+function parseOriginTarget(raw: unknown): BrowserProxyOriginTarget | null {
+  if (!isRecord(raw)) return null;
+  if (raw.type === "directSocket" || raw.type === "directPipe") {
+    const path = readNonEmptyString(raw.path);
+    return path ? { type: raw.type, path } : null;
+  }
+  if (raw.type === "directTcp") {
+    const endpoint = readNonEmptyString(raw.endpoint);
+    if (!endpoint) return null;
+    return {
+      type: "directTcp",
+      endpoint,
+      ...(typeof raw.useTls === "boolean" ? { useTls: raw.useTls } : {}),
+      ...(typeof raw.password === "string" && raw.password ? { password: raw.password } : {}),
+    };
+  }
+  return null;
+}
+
+// Paseo #11561: a routed host is tunnelled through its origin daemon.
+function parseRoutedTarget(raw: Record<string, unknown>): BrowserProxyTarget | null {
+  const serverId = readNonEmptyString(raw.serverId);
+  const originServerId = readNonEmptyString(raw.originServerId);
+  const origin = parseOriginTarget(raw.origin);
+  if (!serverId || !originServerId || !origin) return null;
+  return { type: "routed", serverId, originServerId, origin };
+}
+
 export function parseBrowserProxyTarget(raw: unknown): BrowserProxyTarget | null {
   if (!isRecord(raw) || typeof raw.type !== "string") {
     return null;
   }
   if (raw.type === "directTcp") return parseDirectTcpTarget(raw);
   if (raw.type === "relay") return parseRelayTarget(raw);
+  if (raw.type === "routed") return parseRoutedTarget(raw);
   return null;
 }
 

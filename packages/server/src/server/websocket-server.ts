@@ -2538,6 +2538,8 @@ export class VoiceAssistantWebSocketServer {
     pending: PendingConnection;
   }): void {
     const { ws, message, pending } = params;
+    // A routed channel also carries the physical host link's authority ceiling (Paseo #11561).
+    const admittedCeiling = this.virtualAdmissions.get(ws)?.permissions ?? null;
     this.clearPendingConnection(ws);
     this.socketIdentities.delete(ws);
     this.applicationSocketLease.release(ws);
@@ -2553,7 +2555,10 @@ export class VoiceAssistantWebSocketServer {
       return;
     }
 
-    if (!redeemed.permissions.includes("workspace.write")) {
+    if (
+      !redeemed.permissions.includes("workspace.write") ||
+      (admittedCeiling && !admittedCeiling.includes("workspace.write"))
+    ) {
       pending.connectionLogger.warn(
         { principalId: redeemed.principalId },
         "Rejected tunnel_hello lacking workspace.write permission",
@@ -2960,6 +2965,8 @@ export class VoiceAssistantWebSocketServer {
         agentConfigApply: true,
         // COMPAT(networkTunnel): added in v0.12.4, remove gate after 2027-05-26.
         networkTunnel: true,
+        // COMPAT(routedNetworkTunnel): added in v0.12.11, remove gate after 2027-06-01.
+        routedNetworkTunnel: true,
         // COMPAT(providerShownModels): added in v0.12.8, remove gate after 2027-06-01.
         providerShownModels: true,
         // COMPAT(uploadedImageAttachments): added in v0.12.8, remove gate after 2027-06-01.
