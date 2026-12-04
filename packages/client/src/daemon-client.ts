@@ -5898,6 +5898,8 @@ export class DaemonClient {
       attachments: options.attachments,
       activeTurnBehavior,
       ...(options?.skillIds?.length ? { skillIds: options.skillIds } : {}),
+      // The mode a message runs in decides where the host's queue splits turns (Paseo #11722).
+      ...(options?.sessionMode ? { sessionMode: options.sessionMode } : {}),
       // A host without provenance support would treat the field as unknown; only
       // send it when the host says it understands sender identity.
       ...(options?.sourceAgentId &&
@@ -5905,7 +5907,6 @@ export class DaemonClient {
         ? {
             sourceAgentId: options.sourceAgentId,
             sourceAgentServerId: options.sourceAgentServerId,
-            sessionMode: options.sessionMode,
           }
         : {}),
     });
