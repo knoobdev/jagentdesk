@@ -4,8 +4,11 @@ import type {
   UploadedFileAttachment,
   UploadedImage,
 } from "@jagentdesk/protocol/messages";
+import type { Logger } from "pino";
 import { readUploadedImageFile } from "../file-upload/index.js";
 import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-types.js";
+import { sniffRasterMimeType } from "./image-dimensions.js";
+import { preprocessImages } from "./preprocess-image.js";
 
 const REVIEW_LINE_MARKERS = { add: "+", remove: "-", context: " " } as const;
 
@@ -64,6 +67,7 @@ export async function resolveAgentPrompt(input: {
   text: string;
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentAttachment[];
+  logger?: Logger;
 }): Promise<AgentPromptInput> {
   const resolvedImages: ResolvedPromptImage[] = [...(input.images ?? [])];
   const uploadedImageAttachments: Array<UploadedFileAttachment & { role: "image" }> = [];
@@ -92,18 +96,39 @@ export async function resolveAgentPrompt(input: {
         jagentdeskHome: input.jagentdeskHome,
         uploadedImage,
       });
+      const storedMimeType = sniffRasterMimeType(file.bytes) ?? attachment.mimeType;
       resolvedImages.push({
         data: file.bytes.toString("base64"),
-        mimeType: attachment.mimeType,
+        mimeType: storedMimeType,
         uploadedImage: {
           ...uploadedImage,
+          mimeType: storedMimeType,
           size: file.size,
           path: file.resolvedPath,
         },
       });
     }
   }
-  return buildAgentPrompt(input.text, resolvedImages, remainingAttachments);
+  // Paseo #5119: every prompt's images pass one clamp (pixels and bytes) before they reach agent
+  // history; create, send and provider switch all resolve their prompt here. An image that cannot
+  // be clamped fails this send and leaves the session usable.
+  const processed =
+    resolvedImages.length > 0
+      ? ((await preprocessImages({
+          images: resolvedImages.map(({ data, mimeType }) => ({ data, mimeType })),
+          logger: input.logger,
+        })) ?? [])
+      : [];
+  const clampedImages: ResolvedPromptImage[] = [];
+  for (const [index, image] of processed.entries()) {
+    const uploadedImage = resolvedImages[index]?.uploadedImage;
+    clampedImages.push(
+      uploadedImage
+        ? { data: image.data, mimeType: image.mimeType, uploadedImage }
+        : { data: image.data, mimeType: image.mimeType },
+    );
+  }
+  return buildAgentPrompt(input.text, clampedImages, remainingAttachments);
 }
 
 export function renderPromptAttachmentAsText(attachment: AgentAttachment): string {

@@ -10670,6 +10670,7 @@ export class Session {
         text: specPhaseText ?? msg.text,
         images: msg.images,
         attachments: msg.attachments,
+        logger: this.sessionLogger,
       }),
       memory,
       { commandFirst },
