@@ -95,7 +95,7 @@ export async function expectReconnectingToastVisible(
   page: Page,
   options?: { timeout?: number },
 ): Promise<void> {
-  await expect(page.getByTestId("agent-reconnecting-toast")).toBeVisible({
+  await expect(page.getByTestId("agent-offline-strip")).toBeVisible({
     timeout: options?.timeout ?? 30_000,
   });
 }
@@ -104,7 +104,7 @@ export async function expectReconnectingToastGone(
   page: Page,
   options?: { timeout?: number },
 ): Promise<void> {
-  await expect(page.getByTestId("agent-reconnecting-toast")).toHaveCount(0, {
+  await expect(page.getByTestId("agent-offline-strip")).toHaveCount(0, {
     timeout: options?.timeout ?? 30_000,
   });
 }

@@ -1757,6 +1757,20 @@ describe("HostRuntimeStore", () => {
     store.boot();
     await registryLoaded;
 
+    // Registering the host reads its cached directory at once, with no connection and before any
+    // screen asks for it: an offline launch still lists its agents (Paseo #11348).
+    await vi.waitFor(() =>
+      expect(useSessionStore.getState().sessions[host.serverId]?.hasRestoredCachedDirectory).toBe(
+        true,
+      ),
+    );
+    expect(
+      useSessionStore.getState().sessions[host.serverId]?.agents.get(cachedAgent.id)?.title,
+    ).toBe("Cached agent");
+    expect(useSessionStore.getState().sessions[host.serverId]?.hasWorkspaceDirectorySnapshot).toBe(
+      true,
+    );
+
     await store.prepareAgentTimeline(host.serverId, cachedAgent.id);
     const restored = useSessionStore.getState().sessions[host.serverId];
     expect(restored?.agents.get(cachedAgent.id)?.title).toBe("Cached agent");

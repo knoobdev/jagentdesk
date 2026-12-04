@@ -100,6 +100,8 @@ export const FigcraftFilesListResponseSchema = response("figcraft.files.list.res
 
 export const FigcraftFilesReadRequestSchema = request("figcraft.files.read.request", {
   path: z.string(),
+  /** A page name: the bytes open on that page in the editor (spec 48.2, a page tile). */
+  page: z.string().nullable().optional(),
 });
 export const FigcraftFilesReadResponseSchema = response("figcraft.files.read.response", {
   name: z.string(),
@@ -205,8 +207,9 @@ export const FigcraftFigmaAccountSchema = z.object({
   lastError: z.string().nullable(),
   createdAt_ms: z.number(),
   /**
-   * Live sync like the Figma app (spec 48.2b, unofficial, opt-in): `off` | `sign_in_again` |
-   * `on` | `unavailable`. Absent from older daemons (off).
+   * Live sync like the Figma app (spec 48.2b, unofficial, opt-in): `off` | `not_signed_in` (on,
+   * never signed in) | `sign_in_again` (Figma refused the stored sign-in) | `on` | `unavailable`.
+   * Absent from older daemons (off).
    */
   liveSync: z.string().optional(),
   /** Why Live sync is unavailable or needs a new sign-in. */
@@ -293,6 +296,8 @@ export const FigcraftFigmaOpenRequestSchema = request("figcraft.figma.open.reque
   /** A file key or a figma.com file URL. */
   fileKey: z.string(),
   pageIds: z.array(z.string()).optional(),
+  /** The app's id for this import, for `figcraft.figma.open.cancel` and its progress pushes. */
+  openId: z.string().optional(),
 });
 export const FigcraftFigmaOpenResponseSchema = response("figcraft.figma.open.response", {
   file: FigcraftFileSchema.nullable(),
@@ -300,7 +305,28 @@ export const FigcraftFigmaOpenResponseSchema = response("figcraft.figma.open.res
   notes: z.array(z.string()),
   /** "Live sync is unavailable: …" when Live sync failed and the REST path opened the file. */
   notice: z.string().nullable().optional(),
+  /** Pages Figma would not return (spec 48.2c); they open empty, the rest open normally. */
+  pageErrors: z
+    .array(
+      z.object({
+        pageId: z.string(),
+        name: z.string(),
+        error: z.string(),
+        /** `too_large` | `forbidden` | `not_found` | `network` | …, for a readable message. */
+        errorCode: z.string().nullable().optional(),
+      }),
+    )
+    .optional(),
 });
+
+/** Stops an import in progress (spec 48.2c "Cancel"): nothing half-made is left behind. */
+export const FigcraftFigmaOpenCancelRequestSchema = request("figcraft.figma.open.cancel.request", {
+  openId: z.string(),
+});
+export const FigcraftFigmaOpenCancelResponseSchema = response(
+  "figcraft.figma.open.cancel.response",
+  { cancelled: z.boolean() },
+);
 
 export const FigcraftFigmaNotSavedSchema = z.object({
   nodeId: z.string().nullable(),
@@ -437,6 +463,21 @@ export const FigcraftFigmaSaveProgressSchema = z.object({
   payload: z.object({ path: z.string(), done: z.number(), total: z.number() }),
 });
 
+/** Opening a Figma file page by page (spec 48.2c): "Loading {{page}} ({{done}}/{{total}})…". */
+export const FigcraftFigmaOpenProgressSchema = z.object({
+  type: z.literal("figcraft.figma.open.progress"),
+  /** `fileKey` is the request's value as sent (a key or a figma.com URL). */
+  payload: z.object({
+    fileKey: z.string(),
+    page: z.string(),
+    done: z.number(),
+    total: z.number(),
+    openId: z.string().optional(),
+    /** `loading` (pages from Figma) | `converting` | `rendering` (previews). */
+    phase: z.string().optional(),
+  }),
+});
+
 export const FigcraftFigmaAccountsChangedSchema = z.object({
   type: z.literal("figcraft.figma.accounts.changed"),
   payload: z.object({ accounts: z.array(FigcraftFigmaAccountSchema) }),
@@ -462,6 +503,7 @@ export const FigcraftRequestSchemas = [
   FigcraftFigmaTeamsAddRequestSchema,
   FigcraftFigmaBrowseRequestSchema,
   FigcraftFigmaOpenRequestSchema,
+  FigcraftFigmaOpenCancelRequestSchema,
   FigcraftFigmaSaveRequestSchema,
   FigcraftFigmaCommentsListRequestSchema,
   FigcraftFigmaCommentsAddRequestSchema,
@@ -489,6 +531,7 @@ export const FigcraftResponseSchemas = [
   FigcraftFigmaTeamsAddResponseSchema,
   FigcraftFigmaBrowseResponseSchema,
   FigcraftFigmaOpenResponseSchema,
+  FigcraftFigmaOpenCancelResponseSchema,
   FigcraftFigmaSaveResponseSchema,
   FigcraftFigmaCommentsListResponseSchema,
   FigcraftFigmaCommentsAddResponseSchema,
@@ -502,6 +545,7 @@ export const FigcraftPushSchemas = [
   FigcraftStatusChangedSchema,
   FigcraftFileChangedSchema,
   FigcraftFigmaSaveProgressSchema,
+  FigcraftFigmaOpenProgressSchema,
   FigcraftFigmaAccountsChangedSchema,
 ] as const;
 
@@ -532,4 +576,5 @@ export const FIGCRAFT_WRITE_REQUEST_TYPES = [
   "figcraft.files.create.request",
   "figcraft.files.import.request",
   "figcraft.figma.open.request",
+  "figcraft.figma.open.cancel.request",
 ] as const satisfies readonly FigcraftRequest["type"][];

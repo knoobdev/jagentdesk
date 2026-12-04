@@ -148,6 +148,20 @@ export class FigcraftCli {
     });
   }
 
+  /**
+   * The document's bytes with page `index` as its current page, so the editor opens on it
+   * (`page.select` in a script; the saved file keeps `current_page`). `file` is not changed.
+   */
+  async withCurrentPage(file: string, index: number): Promise<Buffer> {
+    return this.withTemp(async (tmp) => {
+      const script = path.join(tmp, "page.json");
+      const out = path.join(tmp, `page${path.extname(file) || ".figcraft"}`);
+      await writeFile(script, JSON.stringify([{ command: "page.select", params: { index } }]));
+      await this.exec(["run", script, "--in", file, "--out", out], [tmp, path.dirname(file)], tmp);
+      return readFile(out);
+    });
+  }
+
   /** The document as FigCraft JSON (for Save to Figma's diff). */
   async toJson(file: string): Promise<FigcraftDocumentJson> {
     return this.withTemp(async (tmp) => {

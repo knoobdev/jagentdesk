@@ -1810,7 +1810,7 @@ function createToolCatalog(
         "Skill ids (from the Skills screen / create_skill) to invoke for this turn; the daemon prefixes the provider's native skill invocation.",
       ),
     activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional().describe(
-      'Leave this out unless the message cannot wait. Default "queue" waits for the running turn to end. "steer" joins it, or interrupts if the provider cannot steer. "interrupt" replaces it. A steer or interrupt carries messages queued before it, in order.',
+      'Default "steer": the message joins the running turn, or waits until the turn ends if the provider cannot steer. "queue": the message waits until the running turn ends. "interrupt": the running turn stops and a new turn starts with the message. A steer or interrupt carries earlier agent-queued messages ahead of it (never human-queued items), in order.',
     ),
   };
   const agentToAgentSendAgentPromptInputSchema = {
@@ -2966,7 +2966,7 @@ function createToolCatalog(
             : {}),
         },
         sessionMode,
-        activeTurnBehavior,
+        activeTurnBehavior: activeTurnBehavior ?? "steer",
         // The queue builds the invocation at dispatch, so the skills survive a restart.
         ...(skillIds?.length ? { skillIds } : {}),
         // Arm right before dispatch so the notification follows this task's turn.
@@ -3020,7 +3020,7 @@ function createToolCatalog(
     {
       title: "Send agent prompt",
       description:
-        "Send a message to another agent. Agent callers receive a receipt at once; read its guidance. Leave activeTurnBehavior out to queue until the running turn ends. Use a short steer or interrupt follow-up to deliver waiting messages now instead of resending them. An unread steer is lost if its turn stops or is interrupted, along with the messages it carried. Completion reports include the last response by default. JAgentDesk supplies caller identity.",
+        "Send a message to another agent. Agent callers receive a receipt at once; read its guidance. By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. Use a short steer or interrupt follow-up to deliver waiting messages now instead of resending them. An unread steer is lost if its turn stops or is interrupted, along with the agent-queued messages it carried. Completion reports include the last response by default. JAgentDesk supplies caller identity.",
       inputSchema: sendAgentPromptInputSchema,
       outputSchema: {
         success: z.boolean(),

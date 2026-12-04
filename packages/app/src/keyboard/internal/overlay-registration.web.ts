@@ -83,12 +83,25 @@ function getFocusableElements(scope: HTMLElement): HTMLElement[] {
   );
 }
 
-function focusFirstElement(scope: HTMLElement): void {
+// Whether the last input was a pointer rather than a key. An overlay opened with the mouse moves
+// focus into itself by script; Chromium paints :focus-visible on that focus whenever any key was
+// pressed earlier (typing in a search box is enough), which drew the green ring on a dialog's
+// close button (spec 48.2c). Listening from module load sees the click that opens the overlay.
+let lastInputWasPointer = false;
+// `focusVisible` is in the HTML spec and Chromium/Firefox, not yet in TypeScript's FocusOptions.
+const POINTER_FOCUS: FocusOptions & { focusVisible?: boolean } = { focusVisible: false };
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", () => (lastInputWasPointer = true), true);
+  document.addEventListener("keydown", () => (lastInputWasPointer = false), true);
+}
+
+export function focusFirstElement(scope: HTMLElement): void {
   const firstMenuItem = scope.querySelector<HTMLElement>(
     '[data-menu-item="true"]:not([data-menu-disabled="true"])',
   );
   const first = firstMenuItem ?? getFocusableElements(scope)[0];
-  (first ?? scope).focus();
+  // Keyboard users keep the ring; after a click there is nothing to point at.
+  (first ?? scope).focus(lastInputWasPointer ? POINTER_FOCUS : undefined);
 }
 
 function handleWebOverlayFocus(event: FocusEvent): void {

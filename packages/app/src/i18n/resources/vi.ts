@@ -186,6 +186,7 @@ export const vi = {
     },
   },
   composer: {
+    sendsWhenHostBack: "Sẽ gửi khi host trở lại.",
     placeholders: {
       desktop: "Nhắn cho agent, gắn @tệp, hoặc dùng /lệnh và /skills",
       mobile: "Tin nhắn, @tệp, /lệnh",

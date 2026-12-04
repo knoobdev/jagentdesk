@@ -175,6 +175,7 @@ export const ar: TranslationResources = {
     },
   },
   composer: {
+    sendsWhenHostBack: "يُرسل عند عودة المضيف.",
     placeholders: {
       desktop: "أرسل رسالة إلى الوكيل أو ضع علامة على @files أو استخدم /commands و /skills",
       mobile: "الرسالة، @files ، /commands",
@@ -335,6 +336,8 @@ export const ar: TranslationResources = {
   },
   agentPanel: {
     states: {
+      hostOfflineReconnecting: "المضيف غير متصل · جارٍ إعادة الاتصال…",
+      historyWhenHostBack: "تظهر الرسائل عند عودة المضيف.",
       notFound: "لم يتم العثور على Agent",
       failedToLoad: "فشل تحميل الوكيل",
       reconnecting: "جارٍ إعادة الاتصال...",

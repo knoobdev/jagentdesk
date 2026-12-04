@@ -159,6 +159,7 @@ export const ptBR: TranslationResources = {
     },
   },
   composer: {
+    sendsWhenHostBack: "Envia quando o host voltar.",
     placeholders: {
       desktop: "Envie uma mensagem ao agente, marque @files ou use /commands e /skills",
       mobile: "Mensagem, @files, /commands",
@@ -319,6 +320,8 @@ export const ptBR: TranslationResources = {
   },
   agentPanel: {
     states: {
+      hostOfflineReconnecting: "Host offline · Reconectando…",
+      historyWhenHostBack: "As mensagens aparecem quando o host voltar.",
       notFound: "Agente não encontrado",
       failedToLoad: "Falha ao carregar agente",
       reconnecting: "Reconectando...",

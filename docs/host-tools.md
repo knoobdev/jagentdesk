@@ -86,5 +86,7 @@ capabilities (every one `unsupported_os`) makes the built-in unavailable; its sc
 (`packages/server/src/server/plugins/builtin/state.ts`, `hostCapabilitiesUnavailableReason`).
 Sideload signs IPAs and manages Apple IDs with neither go-ios nor adb (spec 26, ADR-0085), so a
 host without them keeps it on and listed. A page shows what its missing tools block with
-`HostCapabilityNotes` (`packages/app/src/components/host-capability-notes.tsx`): one row per
-capability, its reason as a sentence, and the same in-place installer as this page.
+`HostCapabilityLines` (`packages/app/src/components/host-capability-notes.tsx`) inside the card the
+tool limits (Sideload: the Device card of the Install tab): one line per capability, its reason as
+a sentence, and the same in-place installer as this page. Never a separate notes card at the top of
+a page, and never a second line for the same tool (spec 26).

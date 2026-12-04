@@ -1,3 +1,4 @@
+import { connectionStatusLabel } from "./connection-status-label";
 import { builtinClientRegistry } from "@/plugins/builtin/loaded";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { openSettingsFromSidebar } from "@/navigation/settings-navigation";
@@ -267,7 +268,7 @@ function ConnectionFooter({ serverId, onNavigate }: { serverId: string; onNaviga
         <Text style={styles.muted}>
           {snapshot?.connectionStatus === "online"
             ? transportLabel
-            : (snapshot?.connectionStatus ?? "Disconnected")}
+            : connectionStatusLabel(snapshot?.connectionStatus)}
         </Text>
       </Pressable>
       <View style={styles.account}>

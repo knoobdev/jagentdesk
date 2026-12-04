@@ -126,6 +126,7 @@ export function FigcraftEditorFrame({
   webFiles,
   version,
   dark,
+  page = null,
   reloadToken,
   onDirty,
   onSaved,
@@ -138,6 +139,8 @@ export function FigcraftEditorFrame({
   const [srcdoc, setSrcdoc] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const mtimeRef = useRef<number | null>(file.mtime_ms);
+  // The clicked page applies to the first open; Reload opens the file as it is on disk.
+  const pageRef = useRef<string | null>(page);
   const readyRef = useRef(false);
   const callbacks = useRef({ onDirty, onSaved, onSaveFailed, onReady });
   callbacks.current = { onDirty, onSaved, onSaveFailed, onReady };
@@ -171,7 +174,12 @@ export function FigcraftEditorFrame({
     let cancelled = false;
     let detach: (() => void) | null = null;
     const sendFile = async (canvas: HTMLCanvasElement, win: Window & typeof globalThis) => {
-      const payload = await client.figcraft("figcraft.files.read.request", { path: file.path });
+      const payload = await client.figcraft(
+        "figcraft.files.read.request",
+        { path: file.path, page: pageRef.current },
+        { timeout: 120_000 },
+      );
+      pageRef.current = null;
       if (cancelled) return;
       if (payload.error || !payload.bytesBase64) {
         setFailure(payload.error ?? t("figcraft.editor.readFailed"));

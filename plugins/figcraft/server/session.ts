@@ -2,8 +2,12 @@ import type { Logger } from "pino";
 import type { FigcraftRequest } from "@jagentdesk/protocol/figcraft/rpc-schemas";
 import type { SessionOutboundMessage } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { FigcraftCliError } from "./cli.js";
-import { FigmaError } from "./figma/rest.js";
+import type { PageProgress } from "./figma/page-loader.js";
+import { cancelledError, FigmaError } from "./figma/rest.js";
 import { FigcraftError, type FigcraftService } from "./service.js";
+
+/** The page-tile render scale; the app's grid asks for the same, so the cache answers it. */
+const PREVIEW_SCALE = 0.5;
 
 // One client session's `figcraft.*` requests (spec 48.5; contract in docs/figcraft.md). Reading a
 // design watches it for this session, so the editor learns "This file changed on disk." when an
@@ -40,6 +44,7 @@ const EMPTY: Record<string, Record<string, unknown>> = {
   "figcraft.figma.teams.add.request": { account: null },
   "figcraft.figma.browse.request": { entries: [] },
   "figcraft.figma.open.request": { file: null, notes: [] },
+  "figcraft.figma.open.cancel.request": { cancelled: false },
   "figcraft.figma.save.request": {
     outcome: "failed",
     batchesDone: 0,
@@ -163,6 +168,58 @@ export class FigcraftSession {
     };
   }
 
+  /**
+   * Import from Figma (spec 48.2c): page by page, then figcraft-cli, then the preview renders the
+   * grid will ask for (same scale as the app's tiles), each step pushed as progress. Cancel aborts
+   * the Figma requests and rolls the import back.
+   */
+  private async openFigma(
+    message: Extract<FigcraftRequest, { type: "figcraft.figma.open.request" }>,
+  ) {
+    const service = this.service;
+    const account = service.accounts.get(message.accountId);
+    const controller = new AbortController();
+    const openId = message.openId ?? null;
+    if (openId) service.figmaOpens.set(openId, controller);
+    const progress = (step: PageProgress) =>
+      this.send({
+        type: "figcraft.figma.open.progress",
+        payload: { fileKey: message.fileKey, ...(openId ? { openId } : {}), ...step },
+      });
+    try {
+      const opened = await service.figma.open({
+        accountId: message.accountId,
+        fileKey: message.fileKey,
+        pageIds: message.pageIds,
+        teamName: account.teams[0]?.name ?? null,
+        onProgress: progress,
+        signal: controller.signal,
+        afterImport: async (working) => {
+          const pages = (await service.inspect(working)).pages;
+          for (const [index, page] of pages.entries()) {
+            if (controller.signal.aborted) break;
+            progress({ phase: "rendering", page: page.name, done: index, total: pages.length });
+            await service
+              .render({ path: working, page: page.name, scale: PREVIEW_SCALE })
+              .catch(() => undefined);
+          }
+          if (controller.signal.aborted) throw cancelledError();
+        },
+      });
+      service.touched();
+      const file =
+        (await service.listFiles({})).find((entry) => entry.path === opened.path) ?? null;
+      return {
+        file,
+        notes: opened.notes,
+        notice: opened.notice,
+        pageErrors: opened.pageErrors,
+      };
+    } finally {
+      if (openId) service.figmaOpens.delete(openId);
+    }
+  }
+
   // oxlint-disable-next-line max-lines-per-function, complexity
   private async dispatch(message: FigcraftRequest): Promise<Record<string, unknown>> {
     const service = this.service;
@@ -179,7 +236,7 @@ export class FigcraftSession {
           }),
         };
       case "figcraft.files.read.request": {
-        const read = await service.readFile(message.path);
+        const read = await service.readFile(message.path, message.page);
         this.watch(await service.resolveDesignPath(message.path));
         return {
           name: read.name,
@@ -245,18 +302,12 @@ export class FigcraftSession {
         return { account: service.accounts.get(message.accountId) };
       case "figcraft.figma.browse.request":
         return { entries: await service.figma.browse(message) };
-      case "figcraft.figma.open.request": {
-        const account = service.accounts.get(message.accountId);
-        const opened = await service.figma.open({
-          accountId: message.accountId,
-          fileKey: message.fileKey,
-          pageIds: message.pageIds,
-          teamName: account.teams[0]?.name ?? null,
-        });
-        service.touched();
-        const file =
-          (await service.listFiles({})).find((entry) => entry.path === opened.path) ?? null;
-        return { file, notes: opened.notes, notice: opened.notice };
+      case "figcraft.figma.open.request":
+        return this.openFigma(message);
+      case "figcraft.figma.open.cancel.request": {
+        const controller = service.figmaOpens.get(message.openId);
+        controller?.abort();
+        return { cancelled: Boolean(controller) };
       }
       case "figcraft.figma.save.request": {
         const file = await service.resolveDesignPath(message.path);

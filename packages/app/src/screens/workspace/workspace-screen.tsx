@@ -1811,6 +1811,9 @@ function useResolvedWorkspaceRouteState(input: {
     [hosts, input.serverId],
   );
   const hostSnapshot = useHostRuntimeSnapshot(input.serverId);
+  const hasRestoredCachedDirectory = useSessionStore(
+    (state) => state.sessions[input.serverId]?.hasRestoredCachedDirectory ?? false,
+  );
   const hostName = useMemo(() => getHostDisplayName(host, input.serverId), [host, input.serverId]);
   const isTailnet = useMemo(() => isTailnetHost(host), [host]);
   return useMemo(
@@ -1824,6 +1827,7 @@ function useResolvedWorkspaceRouteState(input: {
         localRetriesExhausted: hostSnapshot?.localRetriesExhausted ?? false,
         workspace: input.workspace,
         hasHydratedWorkspaces: input.hasHydratedWorkspaces,
+        hasRestoredCachedDirectory,
         recovery: input.recovery,
       }),
     [
@@ -1835,6 +1839,7 @@ function useResolvedWorkspaceRouteState(input: {
       hostSnapshot?.localRetriesExhausted,
       input.workspace,
       input.hasHydratedWorkspaces,
+      hasRestoredCachedDirectory,
       input.recovery,
     ],
   );
@@ -2604,6 +2609,16 @@ function WorkspaceScreenContent({
       workspaceRouteState.kind,
     ],
   );
+  // Paint each visible chat from its cached tail without waiting for the host. The viewed timeline
+  // sync only exists once the host has a client, so a cold offline launch would otherwise show
+  // nothing but a spinner (Paseo workspace-screen.tsx, #11348).
+  useEffect(() => {
+    for (const agentId of visibleAgentIds) {
+      void getHostRuntimeStore()
+        .prepareAgentTimeline(normalizedServerId, agentId)
+        .catch(() => undefined);
+    }
+  }, [normalizedServerId, visibleAgentIds]);
   useLayoutEffect(() => {
     if (!persistenceKey || !viewedTimelineSync) {
       return;

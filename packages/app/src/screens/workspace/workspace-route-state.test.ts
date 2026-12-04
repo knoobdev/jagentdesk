@@ -29,8 +29,9 @@ function createWorkspaceDescriptor(): WorkspaceDescriptor {
 
 function resolve(input: {
   workspace?: WorkspaceDescriptor | null;
-  connectionStatus?: "online" | "offline";
+  connectionStatus?: "online" | "offline" | "connecting" | "idle";
   hasHydratedWorkspaces?: boolean;
+  hasRestoredCachedDirectory?: boolean;
   recovery?: WorkspaceRecoveryModel;
   serverId?: string;
   isTailnet?: boolean;
@@ -45,6 +46,7 @@ function resolve(input: {
     localRetriesExhausted: input.localRetriesExhausted ?? false,
     workspace: input.workspace ?? null,
     hasHydratedWorkspaces: input.hasHydratedWorkspaces ?? true,
+    hasRestoredCachedDirectory: input.hasRestoredCachedDirectory ?? true,
     recovery: input.recovery ?? { kind: "checking" },
   });
 }
@@ -104,11 +106,43 @@ describe("resolveWorkspaceRouteState", () => {
     expect(resolve({ hasHydratedWorkspaces: false })).toEqual({
       kind: "loading",
       hostName: "Laptop",
+      waitingFor: "workspace",
     });
     expect(resolve({ recovery: { kind: "checking" } })).toEqual({
       kind: "loading",
       hostName: "Laptop",
+      waitingFor: "workspace",
     });
+  });
+
+  it("waits for the local cache before deciding a missing workspace needs the host", () => {
+    for (const connectionStatus of ["offline", "connecting", "online"] as const) {
+      expect(resolve({ connectionStatus, hasRestoredCachedDirectory: false })).toEqual({
+        kind: "loading",
+        hostName: "Laptop",
+        waitingFor: "cache",
+      });
+    }
+  });
+
+  it("treats a host that is still connecting as loading, not unreachable", () => {
+    for (const connectionStatus of ["connecting", "idle"] as const) {
+      expect(resolve({ connectionStatus })).toEqual({
+        kind: "loading",
+        hostName: "Laptop",
+        waitingFor: "connection",
+      });
+    }
+  });
+
+  it("shows a cached workspace while the cache has not finished and the host is offline", () => {
+    expect(
+      resolve({
+        workspace: createWorkspaceDescriptor(),
+        connectionStatus: "connecting",
+        hasRestoredCachedDirectory: false,
+      }),
+    ).toMatchObject({ kind: "reconnecting", connectionStatus: "connecting" });
   });
 
   it("keeps an ordinary missing route distinct from an explicit recovery request", () => {
@@ -476,7 +510,7 @@ describe("post-restore handoff state machine", () => {
         connectionStatus: "offline",
         lastError: "closed",
       },
-      { kind: "loading", hostName: "Laptop" },
+      { kind: "loading", hostName: "Laptop", waitingFor: "workspace" },
       { kind: "missing", hostName: "Laptop" },
       { kind: "recoveryUnavailable", hostName: "Laptop", message: "missing" },
       { kind: "recoveryInspectionFailed", hostName: "Laptop", error: "boom" },

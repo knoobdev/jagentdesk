@@ -117,7 +117,9 @@ describe("Live sync like the Figma app (unofficial)", () => {
       enabled: true,
       acceptRisk: true,
     });
-    expect((accepted.payload.account as { liveSync: string }).liveSync).toBe("sign_in_again");
+    // Never signed in: "not signed in", not "sign in again" (A48.3f).
+    expect((accepted.payload.account as { liveSync: string }).liveSync).toBe("not_signed_in");
+    expect(service.live.usable(accountId)).toBe(false);
   });
 
   it("stores the desktop sign-in only on the daemon: no cookie in responses, files or logs", async () => {

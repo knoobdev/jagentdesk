@@ -153,6 +153,7 @@ export const en = {
     },
   },
   composer: {
+    sendsWhenHostBack: "Sends when the host is back.",
     placeholders: {
       desktop: "Message the agent, tag @files, or use /commands and /skills",
       mobile: "Message, @files, /commands",
@@ -313,6 +314,8 @@ export const en = {
   },
   agentPanel: {
     states: {
+      hostOfflineReconnecting: "Host offline · Reconnecting…",
+      historyWhenHostBack: "Messages appear when the host is back.",
       notFound: "Agent not found",
       failedToLoad: "Failed to load agent",
       reconnecting: "Reconnecting...",
