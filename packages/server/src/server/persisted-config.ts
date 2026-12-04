@@ -323,6 +323,12 @@ export const PersistedConfigSchema = z
         relay: z
           .object({
             enabled: z.boolean().optional(),
+            requireProtectedSecurity: z
+              .boolean()
+              .optional()
+              .describe(
+                "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to true; set to false to allow legacy relay clients.",
+              ),
             endpoint: z.string().min(1).optional(),
             useTls: z.boolean().optional(),
           })
@@ -340,6 +346,20 @@ export const PersistedConfigSchema = z
         appendSystemPrompt: z.string().optional(),
         operatorContext: z.string().optional(),
         jira: z.object({ hideProviderConnectors: z.boolean().optional() }).strict().optional(),
+        // Paseo #11189 tool groups; the main switch stays `mcp.injectIntoAgents`.
+        tools: z
+          .object({
+            groups: z
+              .object({
+                orchestration: z.boolean().optional(),
+                schedules: z.boolean().optional(),
+                changeRequests: z.boolean().optional(),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict()
+          .optional(),
         terminalProfiles: z.array(TerminalProfileSchema).optional(),
         agentProfiles: z.array(AgentProfileSchema).optional(),
         orchestration: OrchestrationConfigSchema.optional(),

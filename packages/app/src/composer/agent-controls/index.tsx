@@ -112,6 +112,11 @@ import {
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { useHostFeature } from "@/runtime/host-features";
 import { ModelBrowserSwitchFromContext } from "@/components/model-browser";
+import {
+  setLiveAgentModel,
+  setLiveAgentOptions,
+  setLiveAgentThinkingOption,
+} from "@/composer/agent-mutations";
 
 interface AgentControlOption {
   id: string;
@@ -1087,7 +1092,8 @@ export const AgentControls = memo(function AgentControls({
         return;
       }
       try {
-        await client.setAgentModel(agentId, modelId);
+        const applied = await setLiveAgentModel({ serverId, agentId, modelId });
+        if (!applied) return;
         await updatePreferences((current) =>
           mergeProviderPreferences({
             preferences: current,
@@ -1100,7 +1106,7 @@ export const AgentControls = memo(function AgentControls({
         toast.error(toErrorMessage(error));
       }
     },
-    [agentId, agentProvider, client, toast, updatePreferences],
+    [agentId, agentProvider, client, serverId, toast, updatePreferences],
   );
   const handleSelectProviderAndModel = useCallback(
     async (provider: AgentProvider, modelId: string) => {
@@ -1182,15 +1188,14 @@ export const AgentControls = memo(function AgentControls({
           console.warn("[AgentControls] persist thinking preference failed", error);
         });
       }
-      void client
-        .setAgentThinkingOption(agentId, thinkingOptionId)
+      void setLiveAgentThinkingOption({ serverId, agentId, thinkingOptionId })
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
           console.warn("[AgentControls] setAgentThinkingOption failed", error);
           toast.error(toErrorMessage(error));
         });
     },
-    [activeModelId, agentId, agentProvider, client, toast, updatePreferences],
+    [activeModelId, agentId, agentProvider, client, serverId, toast, updatePreferences],
   );
 
   const handleSetOption = useCallback(
@@ -1211,12 +1216,14 @@ export const AgentControls = memo(function AgentControls({
       ).catch((error) => {
         console.warn("[AgentControls] persist option preference failed", error);
       });
-      void client.setAgentOptions(agentId, { [key]: value }).catch((error) => {
-        console.warn("[AgentControls] setAgentOptions failed", error);
-        toast.error(toErrorMessage(error));
-      });
+      void setLiveAgentOptions({ serverId, agentId, patch: { [key]: value } })
+        .then((notice) => showProviderNoticeToast(toast, notice))
+        .catch((error) => {
+          console.warn("[AgentControls] setAgentOptions failed", error);
+          toast.error(toErrorMessage(error));
+        });
     },
-    [agentId, agentProvider, client, toast, updatePreferences],
+    [agentId, agentProvider, client, serverId, toast, updatePreferences],
   );
 
   const agentOptionControls = useAgentOptionControls(agent, handleSetOption);

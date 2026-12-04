@@ -133,7 +133,6 @@ import {
   buildBinaryDiagnosticRows,
   buildCommandResolutionDiagnosticRows,
   readCommandVersionOutput,
-  resolveBinaryVersion,
 } from "./diagnostic-utils.js";
 import {
   compareWithLatestRelease,
@@ -3802,6 +3801,10 @@ function buildCodexCustomProviderConfig(
     model_provider: providerKey,
     model_providers: {
       [providerKey]: providerConfig,
+      // Codex resolves existing threads using the provider key saved on the thread.
+      ...(!CODEX_BUILTIN_MODEL_PROVIDER_IDS.has(customProvider.id)
+        ? { [customProvider.id]: providerConfig }
+        : {}),
     },
   };
 }
@@ -4659,6 +4662,23 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
+  /**
+   * The model provider to resume a custom-provider thread with: the thread's own provider when it
+   * belongs to this custom provider, else the explicit selection so Codex can reject a mismatch.
+   */
+  private async resolveResumeModelProvider(threadId: string): Promise<string | null> {
+    const customConfig = this.deps.customCodexConfig;
+    if (!customConfig || !this.client) return null;
+    const metadata = toObjectRecord(
+      await this.client.request("thread/read", { threadId, includeTurns: false }),
+    );
+    const savedProvider = toObjectRecord(metadata?.thread)?.modelProvider;
+    return typeof savedProvider === "string" &&
+      Object.hasOwn(customConfig.model_providers, savedProvider)
+      ? savedProvider
+      : customConfig.model_provider;
+  }
+
   private async ensureThreadLoaded(
     options: { allowArchivedHistory?: boolean } = {},
   ): Promise<void> {
@@ -4668,11 +4688,6 @@ export class CodexAppServerAgentSession implements AgentSession {
       cwd: this.config.cwd ?? null,
       excludeTurns: true,
     };
-    if (this.deps.customCodexConfig) {
-      // Resume otherwise prefers the provider stored on the thread, including
-      // the unnamespaced key emitted by earlier JAgentDesk versions.
-      params.modelProvider = this.deps.customCodexConfig.model_provider;
-    }
     const developerInstructions = this.threadDeveloperInstructions();
     if (developerInstructions) {
       params.developerInstructions = developerInstructions;
@@ -4685,6 +4700,13 @@ export class CodexAppServerAgentSession implements AgentSession {
       const loaded = toObjectRecord(await this.client.request("thread/loaded/list", {}));
       const ids = Array.isArray(loaded?.data) ? loaded.data : [];
       if (!ids.includes(this.currentThreadId)) {
+        if (codexConfig) {
+          const provider = await this.resolveResumeModelProvider(this.currentThreadId);
+          if (provider) {
+            params.modelProvider = provider;
+            codexConfig.model_provider = provider;
+          }
+        }
         const response = await this.client.request("thread/resume", params);
         this.rememberResolvedSandboxPolicy(response);
         this.rememberRestoredCollaborationMode(response);
@@ -5849,8 +5871,8 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   async canStopRuntime(): Promise<boolean> {
     if (
-      !this.client ||
-      this.client.hasPendingRequests() ||
+      this.connectionPromise ||
+      this.client?.hasPendingRequests() ||
       !this.currentThreadId ||
       this.activeForegroundTurnId ||
       this.currentTurnId ||
@@ -5860,6 +5882,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.pendingSubAgentNotificationsByThreadId.size
     )
       return false;
+    // A disposed transport cannot answer inventory requests. The normal close path
+    // still owns process cleanup.
+    if (!this.client || this.client.isDisposed()) return true;
     // Older app servers reject this request. A failed or malformed probe must retain
     // the process: command completion alone does not mean its terminal has exited.
     const loaded = z
@@ -8380,16 +8405,23 @@ export class CodexAppServerAgentClient implements AgentClient {
   private async readInstalledCodex(signal: AbortSignal): Promise<InstalledCodex> {
     const installed = await this.resolveInstalledCommand();
     if (!installed) return { status: "not_installed" };
-    const output = await readCommandVersionOutput({
-      command: installed.command,
-      args: [...installed.args, "--version"],
-      env: this.runtimeSettings?.env,
-      signal,
-    });
+    const output = await this.readLaunchVersion(installed, signal);
     return {
       status: "installed",
       version: readCodexVersionLabel(output),
     };
+  }
+
+  private readLaunchVersion(
+    launch: CodexAppServerLaunchPrefix,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    return readCommandVersionOutput({
+      command: launch.command,
+      args: [...launch.args, "--version"],
+      env: this.runtimeSettings?.env,
+      signal,
+    });
   }
 
   /** The command a session would launch, or null when Codex is not installed. */
@@ -8437,7 +8469,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       this.goalsEnabledPromise = (async () => {
         try {
           const launchPrefix = await resolveCodexLaunchPrefix(this.runtimeSettings);
-          const versionOutput = await resolveBinaryVersion(launchPrefix.command);
+          const versionOutput = await this.readLaunchVersion(launchPrefix);
           const enabled = codexVersionAtLeast(versionOutput, CODEX_GOALS_MIN_VERSION);
           this.logger.trace(
             {
@@ -8469,7 +8501,7 @@ export class CodexAppServerAgentClient implements AgentClient {
     try {
       const launchPrefix = await resolveCodexLaunchPrefix(this.runtimeSettings);
       signal?.throwIfAborted();
-      const versionOutput = await resolveBinaryVersion(launchPrefix.command, signal);
+      const versionOutput = await this.readLaunchVersion(launchPrefix, signal);
       signal?.throwIfAborted();
       const enabled = codexVersionAtLeast(versionOutput, CODEX_AUTO_REVIEW_MIN_VERSION);
       this.logger.trace(
@@ -8652,13 +8684,9 @@ export class CodexAppServerAgentClient implements AgentClient {
       // unless told otherwise, lists only the provider its own config selects.
       // Include legacy custom ids, but keep Codex built-in sessions separate.
       const customProviderConfig = this.customProviderConfig();
-      let modelProviders: string[] | undefined;
-      if (customProviderConfig && this.deps.customProvider) {
-        modelProviders = [customProviderConfig.model_provider];
-        if (!CODEX_BUILTIN_MODEL_PROVIDER_IDS.has(this.deps.customProvider.id)) {
-          modelProviders.push(this.deps.customProvider.id);
-        }
-      }
+      const modelProviders = customProviderConfig
+        ? Object.keys(customProviderConfig.model_providers)
+        : undefined;
       const allThreads = await readCodexThreadWindow(client, this.logger, {
         limit: listLimit,
         cwd: options?.cwd,

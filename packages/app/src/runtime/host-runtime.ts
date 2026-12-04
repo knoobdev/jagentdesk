@@ -1,3 +1,5 @@
+import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { resolveAppClientInfo } from "@/devices/client-info";
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { createHostLogger } from "./host-logger";
 import {
@@ -626,6 +628,7 @@ function createDefaultDeps(
         webSocketFactory: isNative ? nativeWebSocketFactory : defaultWebSocketFactory,
         clientId,
         clientType: "mobile" as const,
+        clientInfo: resolveAppClientInfo(),
         appVersion: resolveAppVersion() ?? undefined,
         runtimeGeneration,
         capabilities: appCapabilities,
@@ -2519,6 +2522,8 @@ export class HostRuntimeStore {
 
   async removeHost(serverId: string): Promise<void> {
     await this.revokePushNotifications({ client: this.getClient(serverId), serverId });
+    // A removed host loses the plugin approvals this device gave it (ADR-0087).
+    pluginExecutionApprovals.clearHost(serverId);
     this.unreadableHosts = forgetUnreadableHost(this.unreadableHosts, serverId);
     const removed = this.hosts.find((daemon) => daemon.serverId === serverId);
     if (removed) {

@@ -39,7 +39,12 @@ command succeeds. The Worker reset endpoint must be deployed before using the
 command.
 
 Ownership authentication runs before routing on both daemon control and data
-sockets. Noise authenticates the daemon to the client. Inside Noise, the client
+sockets. App data sockets must negotiate protected endpoint security (Noise NK
+with replay protection). Apps older than v0.12.11 offer only the legacy box
+channel and are refused with `protected endpoint security required`; set
+`daemon.relay.requireProtectedSecurity` to `false` in `config.json` to admit
+them while they update. Device agents always require protected mode.
+Noise authenticates the daemon to the client. Inside Noise, the client
 still completes device pairing and signs the daemon challenge. Revoke closes
 that device's connections across relay, tailnet, and direct transports. Admission
 is removed immediately; a stalled close is forcibly terminated after five seconds.

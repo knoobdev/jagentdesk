@@ -1,5 +1,6 @@
 import type { AudioEngine } from "@/audio";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
+import type { PluginExecutionApprovals } from "./execution-approval/store";
 import type { PluginRegistry } from "./registry";
 import { pluginSettingsKey, pluginSettingsPrefix } from "./settings/query";
 interface CatalogSyncInput {
@@ -12,9 +13,19 @@ interface CatalogSyncInput {
   registry: Pick<
     PluginRegistry,
     "installCatalog" | "getSnapshot" | "removeHost" | "setCatalogStatus"
+  > &
+    Partial<Pick<PluginRegistry, "isCompatible" | "pruneDisallowed">>;
+  /** Per-host client execution approval (ADR-0087); absent in unit tests of other mechanics. */
+  approvals?: Pick<
+    PluginExecutionApprovals,
+    "load" | "reconcileHostPlugins" | "clearHostPending" | "subscribe"
   >;
+  /** Plugins that ship with JAgentDesk run without asking. */
+  isBundledPlugin?: (pluginId: string) => boolean;
   onCatalogChanged?: () => void;
 }
+
+type CatalogPlugin = Awaited<ReturnType<DaemonClient["getPluginCatalog"]>>[number];
 export function syncPluginCatalog({
   serverId,
   client,
@@ -22,6 +33,8 @@ export function syncPluginCatalog({
   connected,
   supported,
   registry,
+  approvals,
+  isBundledPlugin,
   onCatalogChanged,
 }: CatalogSyncInput): () => void {
   if (supported === null) {
@@ -32,27 +45,53 @@ export function syncPluginCatalog({
   let cancelled = false;
   let refreshQueue = Promise.resolve();
   if (!supported || !audio) {
+    approvals?.clearHostPending(serverId);
     registry.removeHost(serverId);
     registry.setCatalogStatus(serverId, "ready");
     return () => {};
   }
+  // A dropped socket reconnects on the same client, so installations keep rendering offline;
+  // a plugin blocked meanwhile still stops at once.
   if (!connected) {
-    return () => {};
+    approvals?.clearHostPending(serverId);
+    return (
+      approvals?.subscribe(() => {
+        registry.pruneDisallowed?.(serverId);
+      }) ?? (() => {})
+    );
   }
   registry.setCatalogStatus(serverId, "loading");
+  let latestCatalog: CatalogPlugin[] | null = null;
+  let applying = false;
+  const applyCatalog = (replacePluginId?: string) => {
+    if (cancelled || !latestCatalog || applying) return;
+    applying = true;
+    try {
+      if (approvals) {
+        const promptableIds = latestCatalog
+          .filter(
+            (entry) =>
+              Boolean(entry.clientBundle) &&
+              !isBundledPlugin?.(entry.id) &&
+              (registry.isCompatible?.(entry) ?? true),
+          )
+          .map((entry) => entry.id);
+        approvals.reconcileHostPlugins(serverId, promptableIds);
+      }
+      registry.installCatalog(serverId, latestCatalog, { replacePluginId, client, audio });
+    } finally {
+      applying = false;
+    }
+  };
   const refresh = (replacePluginId?: string) => {
     refreshQueue = refreshQueue.then(() => {
       if (cancelled) return undefined;
       registry.setCatalogStatus(serverId, "loading");
-      return client
-        .getPluginCatalog()
-        .then((catalog) => {
+      return Promise.all([client.getPluginCatalog(), approvals?.load()])
+        .then(([catalog]) => {
           if (!cancelled) {
-            registry.installCatalog(serverId, catalog, {
-              replacePluginId,
-              client,
-              audio,
-            });
+            latestCatalog = catalog;
+            applyCatalog(replacePluginId);
             registry.setCatalogStatus(serverId, "ready");
           }
           return undefined;
@@ -96,8 +135,18 @@ export function syncPluginCatalog({
       if (typeof pluginId === "string") void refresh(pluginId);
     }
   });
+  const unsubscribeApprovals = approvals?.subscribe(() => {
+    if (cancelled) return;
+    if (latestCatalog) {
+      applyCatalog();
+      return;
+    }
+    registry.pruneDisallowed?.(serverId);
+  });
   return () => {
     cancelled = true;
     unsubscribe();
+    unsubscribeApprovals?.();
+    approvals?.clearHostPending(serverId);
   };
 }

@@ -1,3 +1,9 @@
+import {
+  BUILTIN_TOOL_GROUPS,
+  DEFAULT_DAEMON_TOOL_GROUPS,
+  type BuiltInToolGroup,
+} from "@jagentdesk/protocol/tool-groups";
+import { ConnectedClientsSection } from "@/devices/connected-clients-section";
 import { ContinuitySettingsCards } from "@/continuity/continuity-settings-cards";
 import { hostTransportLabelKey } from "@/types/host-connection";
 import {
@@ -239,6 +245,7 @@ export function HostPairDevicePage({ serverId }: { serverId: string }) {
         <PairDeviceRow serverId={serverId} />
       </SettingsSection>
       <PairedDevicesSection serverId={serverId} hostName={host.label} />
+      <ConnectedClientsSection serverId={serverId} />
     </View>
   );
 }
@@ -1117,6 +1124,17 @@ function InjectJAgentDeskToolsCard({ serverId }: { serverId: string }) {
     [patchConfig],
   );
 
+  // Paseo #11189: core tool groups under the main switch. Built-in plugin tools (browser, Docker,
+  // Kubernetes, databases…) keep their own switches below.
+  const handleGroupChange = useCallback(
+    (group: BuiltInToolGroup, next: boolean) => {
+      void patchConfig({
+        tools: { groups: { ...config?.tools?.groups, [group]: next } },
+      });
+    },
+    [config?.tools?.groups, patchConfig],
+  );
+
   if (!isConnected) return null;
 
   return (
@@ -1136,6 +1154,48 @@ function InjectJAgentDeskToolsCard({ serverId }: { serverId: string }) {
           accessibilityLabel={t("settings.host.orchestration.enableTools.accessibilityLabel")}
         />
       </View>
+      {config && config.mcp.injectIntoAgents !== false
+        ? BUILTIN_TOOL_GROUPS.map((group) => (
+            <ToolGroupRow
+              key={group}
+              group={group}
+              value={config.tools?.groups?.[group] ?? DEFAULT_DAEMON_TOOL_GROUPS[group]}
+              onChange={handleGroupChange}
+            />
+          ))
+        : null}
+    </View>
+  );
+}
+
+const toolGroupRowStyle = [settingsStyles.row, settingsStyles.rowBorder];
+
+function ToolGroupRow({
+  group,
+  value,
+  onChange,
+}: {
+  group: BuiltInToolGroup;
+  value: boolean;
+  onChange: (group: BuiltInToolGroup, next: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const handleChange = useCallback((next: boolean) => onChange(group, next), [group, onChange]);
+  return (
+    <View style={toolGroupRowStyle} testID={`host-page-tool-group-${group}`}>
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>
+          {t(`settings.host.orchestration.groups.${group}.title`)}
+        </Text>
+        <Text style={settingsStyles.rowHint}>
+          {t(`settings.host.orchestration.groups.${group}.hint`)}
+        </Text>
+      </View>
+      <Switch
+        value={value}
+        onValueChange={handleChange}
+        accessibilityLabel={t(`settings.host.orchestration.groups.${group}.title`)}
+      />
     </View>
   );
 }

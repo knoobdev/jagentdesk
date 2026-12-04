@@ -1,5 +1,9 @@
-import { expect, type Page } from "@playwright/test";
-import { identityColor, type IdentityColorName } from "@/styles/identity-colors";
+import { expect, type Locator, type Page } from "@playwright/test";
+import {
+  identityColor,
+  identityForeground,
+  type IdentityColorName,
+} from "@/styles/identity-colors";
 import { openSettings } from "./app";
 import { buildSeededHost } from "./daemon-registry";
 import { clickSettingsBackToWorkspace, openSettingsHost } from "./settings";
@@ -278,6 +282,20 @@ export async function expectHostAppearancePreview(
   );
   await expect(badge).toHaveCSS("background-color", toRgba(identityColor(input.color), 0.1));
   await expect(badge.locator("svg")).toHaveAttribute("stroke", identityColor(input.color));
+}
+
+export async function expectHostSelectorStatusIcon(
+  trigger: Locator,
+  options?: { color?: IdentityColorName },
+): Promise<void> {
+  const icon = trigger.getByTestId("host-status-icon");
+  await expect(icon).toBeVisible({ timeout: 15_000 });
+  await expect(icon.getByTestId("host-status-icon-dot")).toBeVisible();
+  const svg = icon.locator("svg");
+  await expect(svg).toBeVisible();
+  if (options?.color) {
+    await expect(svg).toHaveAttribute("stroke", identityForeground(options.color, "light"));
+  }
 }
 
 // The auto-seed fixture rewrites the host registry on every navigation. Setting the

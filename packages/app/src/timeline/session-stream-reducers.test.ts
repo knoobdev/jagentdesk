@@ -1455,7 +1455,7 @@ describe("processTimelineResponse", () => {
     });
   });
 
-  it("performs bootstrap tail init with catch-up side effect", () => {
+  it("performs bootstrap tail init without a redundant catch-up when no live rows overtook it", () => {
     const result = processTimelineResponse({
       ...baseTimelineInput,
       isInitializing: true,
@@ -1471,7 +1471,6 @@ describe("processTimelineResponse", () => {
       },
     });
 
-    // Bootstrap tail replaces
     expect(result.tail.length).toBeGreaterThan(0);
     expect(result.head).toEqual([]);
     expect(result.cursorChanged).toBe(true);
@@ -1480,8 +1479,42 @@ describe("processTimelineResponse", () => {
       startSeq: 1,
       endSeq: 5,
     });
+    expect(result.sideEffects.find((e) => e.type === "catch_up")).toBeUndefined();
+  });
 
-    // Should have catch-up side effect
+  it("performs bootstrap tail init with catch-up side effect when live head rows overtook the tail", () => {
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      isInitializing: true,
+      hasActiveInitDeferred: true,
+      initRequestDirection: "tail",
+      currentHead: [
+        {
+          id: "live-6",
+          kind: "assistant_message",
+          text: "live chunk past tail",
+          timestamp: new Date("2026-01-01T00:00:06.000Z"),
+          timelineCursor: { epoch: "epoch-1", seq: 6 },
+        },
+      ],
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        epoch: "epoch-1",
+        startCursor: { seq: 1 },
+        endCursor: { seq: 5 },
+        entries: [makeTimelineEntry(1, "first"), makeTimelineEntry(5, "last")],
+      },
+    });
+
+    expect(result.tail.length).toBeGreaterThan(0);
+    expect(result.cursorChanged).toBe(true);
+    expect(result.cursor).toEqual({
+      epoch: "epoch-1",
+      startSeq: 1,
+      endSeq: 5,
+    });
+
     const catchUp = result.sideEffects.find((e) => e.type === "catch_up");
     expect(catchUp).toBeDefined();
     expect(catchUp!.type === "catch_up" && catchUp!.cursor).toEqual({
@@ -2371,7 +2404,63 @@ describe("processTimelineResponse", () => {
         .map((item) => ({ id: item.id, messageId: item.messageId })),
     ).toEqual([
       { id: "local-prompt", messageId: undefined },
-      { id: "remote-prompt", messageId: "remote-prompt" },
+      { id: "remote-client-prompt", messageId: "remote-prompt" },
+    ]);
+  });
+
+  it("assigns unique row ids when batched user messages share a provider messageId", () => {
+    const sharedProviderMessageId = "9ffc3d6e-f0ff-4005-8675-e76e9c5eb5a8";
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      isInitializing: true,
+      hasActiveInitDeferred: true,
+      initRequestDirection: "tail",
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        epoch: "epoch-1",
+        startCursor: { seq: 1 },
+        endCursor: { seq: 2 },
+        entries: [
+          {
+            ...makeTimelineEntry(1, "first queued prompt", "user_message"),
+            item: {
+              type: "user_message",
+              text: "first queued prompt",
+              messageId: sharedProviderMessageId,
+              clientMessageId: "client-queued-1",
+            },
+          },
+          {
+            ...makeTimelineEntry(2, "second direct prompt", "user_message"),
+            item: {
+              type: "user_message",
+              text: "second direct prompt",
+              messageId: sharedProviderMessageId,
+              clientMessageId: "client-direct-2",
+            },
+          },
+        ],
+      },
+    });
+
+    expect(
+      result.tail.map((item) =>
+        item.kind === "user_message"
+          ? { id: item.id, clientMessageId: item.clientMessageId, messageId: item.messageId }
+          : null,
+      ),
+    ).toEqual([
+      {
+        id: "client-queued-1",
+        clientMessageId: "client-queued-1",
+        messageId: sharedProviderMessageId,
+      },
+      {
+        id: "client-direct-2",
+        clientMessageId: "client-direct-2",
+        messageId: sharedProviderMessageId,
+      },
     ]);
   });
 

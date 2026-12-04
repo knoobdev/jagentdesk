@@ -873,6 +873,11 @@ export interface SessionOptions {
   closeConnectionsForDevice?: (deviceId: string) => number;
   /** Paired devices with an open socket, for the device list's "Connected" chip. */
   listConnectedDeviceIds?: () => ReadonlySet<string>;
+  /** ADR-0087 "Connected clients": the host's live and retained sessions. */
+  listConnectedClients?: (options?: {
+    includeInternal?: boolean;
+  }) => import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot;
+  observeConnectedClients?: (listener: () => void) => () => void;
 }
 
 export type SessionLifecycleIntent =
@@ -1386,6 +1391,8 @@ export class Session {
       cancelPendingPairingRequest,
       closeConnectionsForDevice,
       listConnectedDeviceIds,
+      listConnectedClients,
+      observeConnectedClients,
     } = options;
     this.clientId = clientId;
     this.scopes = [...scopes];
@@ -1627,6 +1634,11 @@ export class Session {
     this.agentConfigSession = new AgentConfigSession({
       host: {
         emit: (msg) => this.emit(msg),
+        runAfterAgentUpdates: (agentId, action) =>
+          this.agentUpdates.runAfterUpdates(agentId, () => {
+            if (this.isCleanedUp) return;
+            action();
+          }),
       },
       operations: {
         ensureLoaded: async (agentId) => {
@@ -1679,6 +1691,8 @@ export class Session {
       cancelPendingPairingRequest,
       closeConnectionsForDevice,
       listConnectedDeviceIds,
+      listConnectedClients,
+      observeConnectedClients,
     });
     this.hubExecutionController = options.hubExecutionAgents
       ? new HubExecutionController({
@@ -1790,6 +1804,7 @@ export class Session {
       },
       spawnWorkspaceScript,
       globalServicePorts: loadPersistedConfig(this.jagentdeskHome).worktrees?.servicePorts,
+      tunnelManager: options.tunnelManager,
     });
     this.subscribeToOptionalManagers();
     this.workspaceDirectory = new WorkspaceDirectory({
@@ -2701,28 +2716,34 @@ export class Session {
           "agent.session.forward_stream",
         );
 
-        this.forwardAgentStream(event, serializedEvent);
+        const streamEventWithTimestamp =
+          event.timestamp !== undefined ? event : { ...event, timestamp: new Date().toISOString() };
+        // Stream frames keep FIFO order with this agent's queued agent_update frames.
+        this.agentUpdates.runAfterUpdates(event.agentId, () => {
+          if (this.isCleanedUp) return;
+          this.forwardAgentStream(streamEventWithTimestamp, serializedEvent);
 
-        if (event.event.type === "permission_requested") {
-          this.emit({
-            type: "agent_permission_request",
-            payload: {
-              agentId: event.agentId,
-              request: event.event.request,
-            },
-          });
-        } else if (event.event.type === "permission_resolved") {
-          this.emit({
-            type: "agent_permission_resolved",
-            payload: {
-              agentId: event.agentId,
-              requestId: event.event.requestId,
-              resolution: event.event.resolution,
-              // Undefined unless the provider no longer had the request; JSON drops it.
-              expired: event.event.expired,
-            },
-          });
-        }
+          if (event.event.type === "permission_requested") {
+            this.emit({
+              type: "agent_permission_request",
+              payload: {
+                agentId: event.agentId,
+                request: event.event.request,
+              },
+            });
+          } else if (event.event.type === "permission_resolved") {
+            this.emit({
+              type: "agent_permission_resolved",
+              payload: {
+                agentId: event.agentId,
+                requestId: event.event.requestId,
+                resolution: event.event.resolution,
+                // Undefined unless the provider no longer had the request; JSON drops it.
+                expired: event.event.expired,
+              },
+            });
+          }
+        });
 
         // Title updates may be applied asynchronously after agent creation.
       },
@@ -3823,6 +3844,8 @@ export class Session {
         return this.daemonSession.handleGetStatusRequest(msg);
       case "daemon.get_pairing_offer.request":
         return this.daemonSession.handleGetPairingOfferRequest(msg);
+      case "daemon.clients.list.request":
+        return this.daemonSession.handleListClientsRequest(msg, this.delivery);
       case "pairing.device.register.request":
         return this.daemonSession.handlePairingRegisterRequest(msg);
       case "pairing.device.cancel.request":
@@ -4197,6 +4220,10 @@ export class Session {
         return this.handleWorkspaceScriptStartRequest(msg);
       case "workspace.script.stop.request":
         return this.handleWorkspaceScriptStopRequest(msg);
+      case "workspace.script.tunnel.open.request":
+        return this.handleWorkspaceScriptTunnelRequest(msg);
+      case "workspace.script.tunnel.close.request":
+        return this.handleWorkspaceScriptTunnelRequest(msg);
       case "subscribe_terminal_request":
       case "unsubscribe_terminal_request":
       case "terminal_input":
@@ -6513,9 +6540,11 @@ export class Session {
 
     try {
       const existing = this.agentManager.getAgent(agentId);
-      const stored = existing ? null : await this.agentStorage.get(agentId);
+      // Check the record even when loaded: a timeline read loads an archived agent for history,
+      // and listing its commands would start the provider process.
+      const stored = await this.agentStorage.get(agentId);
       const agent =
-        existing || (stored && !stored.archivedAt)
+        !stored?.archivedAt && (existing || stored)
           ? await ensureAgentLoaded(agentId, {
               agentManager: this.agentManager,
               agentStorage: this.agentStorage,
@@ -8872,6 +8901,37 @@ export class Session {
     }
   }
 
+  /** Paseo #11490: open or close a running service's tunnel; the daemon owns its exposure ID. */
+  private async handleWorkspaceScriptTunnelRequest(
+    request: Extract<
+      SessionInboundMessage,
+      { type: "workspace.script.tunnel.open.request" | "workspace.script.tunnel.close.request" }
+    >,
+  ): Promise<void> {
+    const opening = request.type === "workspace.script.tunnel.open.request";
+    let script: import("@jagentdesk/protocol/messages").WorkspaceScriptPayload | null = null;
+    let error: string | null = null;
+    try {
+      script = opening
+        ? await this.workspaceScripts.openTunnel(request)
+        : await this.workspaceScripts.closeTunnel(request);
+    } catch (cause) {
+      const fallback = opening
+        ? "Failed to share the service"
+        : "Failed to stop sharing the service";
+      error = cause instanceof Error ? cause.message : fallback;
+    }
+    const payload = {
+      requestId: request.requestId,
+      workspaceId: request.workspaceId,
+      scriptName: request.scriptName,
+      script,
+      error,
+    };
+    if (opening) this.emit({ type: "workspace.script.tunnel.open.response", payload });
+    else this.emit({ type: "workspace.script.tunnel.close.response", payload });
+  }
+
   // COMPAT(desktopEditorBridge): added in v0.1.88, remove after 2026-12-03 once old clients no longer call daemon editor RPCs.
   private async handleLegacyListAvailableEditorsRequest(
     request: Extract<SessionInboundMessage, { type: "list_available_editors_request" }>,
@@ -9010,11 +9070,13 @@ export class Session {
             },
             {
               scope: { kind: "workspace", workspaceId: existing.workspaceId },
+              force: request.force,
               requestId: request.requestId,
               signal,
             },
           );
         },
+        request.force,
       );
 
       if (outcome.kind === "canceled") {
@@ -9040,6 +9102,8 @@ export class Session {
           workspaceId: request.workspaceId,
           archivedAt,
           error: null,
+          removedDirectory: outcome.result.removedDirectory,
+          directoryLeftBehind: outcome.result.directoryLeftBehind,
         },
       });
     } catch (error) {

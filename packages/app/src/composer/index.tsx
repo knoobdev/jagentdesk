@@ -118,7 +118,7 @@ import type {
   WorkspaceFileComposerAttachment,
   WorkspaceComposerAttachment,
 } from "@/attachments/types";
-import { type SelectedFile } from "@/attachments/selected-file";
+import { selectedFileFromWebFile, type SelectedFile } from "@/attachments/selected-file";
 import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
 import { usePluginAttachmentPicker } from "@/plugins/attachments/picker";
@@ -1049,6 +1049,7 @@ interface ComposerProps {
   onForgeChangeRequestAutoAttach?: (item: ForgeSearchItem) => void;
   cwd: string;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
+  getDraftRevision?: () => number;
   /** When true, auto-focuses the text input on web. */
   autoFocus?: boolean;
   /** Changing this value requests focus again while autoFocus remains true. */
@@ -1378,6 +1379,7 @@ function ComposerContentImpl({
   onForgeChangeRequestAutoAttach,
   cwd,
   clearDraft,
+  getDraftRevision,
   autoFocus = false,
   autoFocusKey,
   onFocusInput,
@@ -1661,7 +1663,16 @@ function ComposerContentImpl({
   );
 
   const runPluginClientSlashCommand = useCallback(
-    (resolved: { command: (typeof pluginClientSlashCommands)[number]; args: string }): boolean => {
+    (
+      resolved: { command: (typeof pluginClientSlashCommands)[number]; args: string },
+      hasAttachments: boolean,
+    ) => {
+      if (hasAttachments) {
+        setSendError(
+          t("composer.errors.removePluginCommandAttachments", { command: resolved.command.name }),
+        );
+        return;
+      }
       if (blurOnSubmit) messageInputRef.current?.blur();
       clearDraft("sent");
       replaceUserInput("");
@@ -1676,9 +1687,8 @@ function ComposerContentImpl({
           toastErrorRef.current(error instanceof Error ? error.message : String(error));
         },
       });
-      return true;
     },
-    [blurOnSubmit, clearDraft, replaceUserInput, resetSuppression, setSelectedAttachments],
+    [blurOnSubmit, clearDraft, replaceUserInput, resetSuppression, setSelectedAttachments, t],
   );
 
   const { pickImages } = useImageAttachmentPicker();
@@ -1893,6 +1903,7 @@ function ComposerContentImpl({
           await submitMessage(submitText, submitAttachments);
         },
         clearDraft,
+        getDraftRevision,
         setUserInput: replaceUserInput,
         setAttachments: (nextAttachments) => {
           setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(nextAttachments));
@@ -1914,6 +1925,7 @@ function ComposerContentImpl({
       beginSubmit,
       clearDraft,
       completeSubmit,
+      getDraftRevision,
       hasExternalContent,
       isAgentRunning,
       queueMessage,
@@ -1937,10 +1949,12 @@ function ComposerContentImpl({
       }
       const pluginSlashCommand = resolvePluginClientSlashCommand({
         text: payload.text,
-        hasAttachments: outgoingAttachments.length > 0,
         commands: pluginClientSlashCommands,
       });
-      if (pluginSlashCommand && runPluginClientSlashCommand(pluginSlashCommand)) return;
+      if (pluginSlashCommand) {
+        runPluginClientSlashCommand(pluginSlashCommand, outgoingAttachments.length > 0);
+        return;
+      }
 
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
@@ -2051,6 +2065,13 @@ function ComposerContentImpl({
       }
     },
     [addFiles, client, t],
+  );
+
+  const handlePasteFiles = useCallback(
+    (files: File[]) => {
+      void uploadSelectedFiles(files.map(selectedFileFromWebFile));
+    },
+    [uploadSelectedFiles],
   );
 
   const handlePickFile = useCallback(async () => {
@@ -2210,10 +2231,12 @@ function ComposerContentImpl({
       }
       const pluginSlashCommand = resolvePluginClientSlashCommand({
         text: payload.text,
-        hasAttachments: outgoingAttachments.length > 0,
         commands: pluginClientSlashCommands,
       });
-      if (pluginSlashCommand && runPluginClientSlashCommand(pluginSlashCommand)) return;
+      if (pluginSlashCommand) {
+        runPluginClientSlashCommand(pluginSlashCommand, outgoingAttachments.length > 0);
+        return;
+      }
       queueMessage(payload.text, outgoingAttachments);
     },
     [
@@ -2747,6 +2770,7 @@ function ComposerContentImpl({
                   attachmentMenuItems={attachmentMenuItems}
                   onAttachButtonRef={handleAttachButtonRef}
                   onAddImages={addImages}
+                  onPasteFiles={handlePasteFiles}
                   onPasteImages={handleNativePasteImages}
                   client={client}
                   isReadyForDictation={isDictationReady}

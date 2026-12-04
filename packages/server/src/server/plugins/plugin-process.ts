@@ -264,7 +264,10 @@ export function createPluginWorker(options: {
       !source.label.trim() ||
       typeof source.fetch !== "function" ||
       !source.input ||
-      typeof source.input.parseAsync !== "function"
+      typeof source.input.parseAsync !== "function" ||
+      (source.refresh !== undefined &&
+        source.refresh !== "automatic" &&
+        source.refresh !== "manual")
     ) {
       throw new Error(`Invalid usage source: ${source.id}`);
     }
@@ -616,6 +619,7 @@ export function createPluginWorker(options: {
           label: source.label,
           provider: source.provider,
           providers: source.providers ? [...source.providers] : undefined,
+          refresh: source.refresh,
           icon: source.icon
             ? await readPluginProviderIcon(message.pluginDirectory, source.icon)
             : undefined,

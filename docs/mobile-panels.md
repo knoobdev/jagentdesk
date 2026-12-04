@@ -80,7 +80,20 @@ definition, no longer eligible to begin.
 ## Integration rules
 
 - Callers request semantic targets through `panel-store`; they never write shared values.
-- Gesture behavior comes from the explicit open and close hooks in `mobile-panels/gestures.ts`.
+- Gesture behavior comes from the explicit hooks in `mobile-panels/gestures.ts`.
+- A horizontal scroller keeps the touches that start on it: no panel opens or closes under it. Use
+  `ScrollView` or `FlatList` from `components/ui/scroll-view` with `horizontal`; plugins get the same
+  components from `@jagentdesk/plugin/client/ui`. An `Animated.ScrollView` puts
+  `usePanelAwareHorizontalScrollGesture` on its own `GestureDetector`. The gesture blocks the
+  provider's pans and the nearest explorer close pan. Browsers scroll an overflow container
+  themselves and cancel the page's pointer stream, so the web `ScrollView` needs no gesture. The diff
+  document's scroller differs on purpose: at its leading edge it waits for the explorer close pan.
+- Navigation gestures accept touch pointers only. Mouse and pen fail at touch-down, so dragging a
+  mouse to select text on a hybrid laptop never moves a panel. Browsers without a touch screen
+  (`hooks/pointer-capabilities`) never enable them.
+- Phone web opens a drawer only from the 32px edge it slides in from, so interior swipes stay with
+  terminals, code blocks, and diff scrollers. Native drawers and the wide overlay open from anywhere.
+  Horizontal-scroll ownership and the open-gesture blocker still take precedence.
 - A focused interactive surface may block panel-opening gestures through
   `useBlockMobilePanelOpenGestures`. Register only while the conflicting interaction is active and
   unregister when the surface is hidden or unfocused. The blocker never disables gestures that close

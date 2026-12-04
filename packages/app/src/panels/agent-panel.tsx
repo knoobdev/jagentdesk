@@ -1244,6 +1244,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     // A second keyboard translation here moved the transcript off screen on iOS.
     <View
       style={animatedStaticStyles.content}
+      pointerEvents="box-none"
       onStartShouldSetResponderCapture={handleAttentionInteraction}
     >
       {streamSection}
@@ -1252,7 +1253,13 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       ) : null}
     </View>
   );
-  const contentContainer = <View style={styles.contentContainer}>{streamContent}</View>;
+  // Empty space stays box-none so a tap there reaches the dock background, which closes the
+  // keyboard. A new agent's draft has no list to claim it.
+  const contentContainer = (
+    <View style={styles.contentContainer} pointerEvents="box-none">
+      {streamContent}
+    </View>
+  );
   const composerFullscreen = useComposerFullscreen(composerEditingSession);
   const dock = (
     <ComposerDock fullscreen={composerFullscreen}>
@@ -1714,6 +1721,7 @@ function ActiveAgentComposer({
       onChangeAttachments={agentInputDraft.setAttachments}
       cwd={cwd}
       clearDraft={agentInputDraft.clear}
+      getDraftRevision={agentInputDraft.getRevision}
       autoFocus={isPaneFocused}
       autoFocusKey={String(agentInputDraft.attachmentFocusRequestId)}
       isSubmitLoading={isSubmitLoading}

@@ -366,6 +366,10 @@
             "enabled": {
               "type": "boolean"
             },
+            "requireProtectedSecurity": {
+              "description": "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to true; set to false to allow legacy relay clients.",
+              "type": "boolean"
+            },
             "endpoint": {
               "type": "string",
               "minLength": 1
@@ -412,6 +416,31 @@
             }
           },
           "additionalProperties": false
+        },
+        "tools": {
+          "type": "object",
+          "description": "Tool groups agents get from this host (Paseo #11189). The main switch is daemon.mcp.injectIntoAgents. An absent group is on.",
+          "additionalProperties": false,
+          "properties": {
+            "groups": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "orchestration": {
+                  "type": "boolean",
+                  "description": "Workspaces, agents, terminals and scripts."
+                },
+                "schedules": {
+                  "type": "boolean",
+                  "description": "Schedules and heartbeats."
+                },
+                "changeRequests": {
+                  "type": "boolean",
+                  "description": "Watching pull requests and merge requests."
+                }
+              }
+            }
+          }
         },
         "terminalProfiles": {
           "type": "array",
@@ -1523,6 +1552,9 @@
           }
         },
         "idleRuntimeCleanup": {
+          "type": "boolean"
+        },
+        "stopDetachedOnStop": {
           "type": "boolean"
         },
         "metadataGeneration": {

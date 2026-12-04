@@ -12,7 +12,8 @@ function finish() {
   process.exit(0);
 }
 
-process.stdout.write("\\x1b]11;?\\x07");
+// Raw mode before the query: a reply that arrives while the tty still echoes
+// would be printed on the capture line as a second "]11;rgb:".
 if (process.stdin.isTTY) {
   process.stdin.setRawMode(true);
 }
@@ -23,6 +24,7 @@ process.stdin.on("data", (chunk) => {
     finish();
   }
 });
+process.stdout.write("\\x1b]11;?\\x07");
 setTimeout(finish, 700);
 `;
 
@@ -47,7 +49,11 @@ test.describe("Terminal protocol queries", () => {
       const terminal = harness.terminalSurface(page);
       await terminal.pressSequentially("node osc11-capture.cjs\n", { delay: 0 });
 
-      await waitForTerminalContent(page, (text) => text.includes("JAGENTDESK_OSC11_CAPTURE:"), 10_000);
+      await waitForTerminalContent(
+        page,
+        (text) => text.includes("JAGENTDESK_OSC11_CAPTURE:"),
+        10_000,
+      );
       await page.waitForTimeout(500);
 
       const text = await getTerminalBufferText(page);

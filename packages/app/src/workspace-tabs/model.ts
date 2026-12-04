@@ -63,6 +63,19 @@ export interface WorkspaceTab {
   createdAt: number;
 }
 
+export function parseWorkspaceTabPersistenceKey(
+  workspaceKey: string,
+): { serverId: string; workspaceId: string } | null {
+  const separator = workspaceKey.indexOf(":");
+  if (separator <= 0 || separator === workspaceKey.length - 1) {
+    return null;
+  }
+  return {
+    serverId: workspaceKey.slice(0, separator),
+    workspaceId: workspaceKey.slice(separator + 1),
+  };
+}
+
 export function buildWorkspaceTabPersistenceKey(input: {
   serverId: string;
   workspaceId: string;

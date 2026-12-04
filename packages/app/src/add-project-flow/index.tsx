@@ -3,7 +3,6 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Folder, FolderPlus, Plus } from "lucide-react-native";
 import { AdaptiveModalSheet, type SheetKeyboard } from "@/components/adaptive-modal-sheet";
-import { HostStatusDot } from "@/components/host-status-dot";
 import { HostPicker } from "@/components/hosts/host-picker";
 import { GitHubIcon } from "@/components/icons/github-icon";
 import { Button } from "@/components/ui/button";
@@ -14,6 +13,7 @@ import { buildSettingsAddHostRoute } from "@/utils/host-routes";
 import { useHardwareKeyboardPresent, type KeyboardInputEvent } from "@/keyboard";
 import { Shortcut } from "@/components/ui/shortcut";
 import { FieldTrigger } from "@/screens/new-workspace/form/field-trigger";
+import { HostStatusIcon } from "@/hosts/host-status-icon";
 import {
   useAddProjectFlowStore,
   type AddProjectFlowRequest,
@@ -363,7 +363,7 @@ function HostPill({
   const [open, setOpen] = useState(false);
   const openPicker = useCallback(() => setOpen(true), []);
   const label = hosts.find((host) => host.serverId === hostId)?.label ?? hostId;
-  const icon = useMemo(() => <HostStatusDot serverId={hostId} />, [hostId]);
+  const renderIcon = useMemo(() => <HostStatusIcon serverId={hostId} size="sm" />, [hostId]);
   return (
     <HostPicker
       hosts={hosts}
@@ -384,7 +384,7 @@ function HostPill({
         label="Host"
         accessibilityLabel="Project host"
         tooltip="Host"
-        icon={icon}
+        icon={renderIcon}
         value={label}
         onPress={openPicker}
         disabled={disabled}

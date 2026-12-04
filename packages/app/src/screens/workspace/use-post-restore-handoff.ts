@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  createPostRestoreRevealHolds,
+  type PostRestoreRevealHolds,
+  usePostRestoreRevealHeld,
+} from "@/screens/workspace/post-restore-reveal-holds";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { WorkspaceRouteState } from "@/screens/workspace/workspace-route-state";
@@ -102,6 +107,7 @@ export function resolvePostRestoreDisplayedRouteState(input: {
   visibleAgentsTimelineSynced: boolean;
   visibleAgentsVisibilityStatus: ViewedTimelineStatus;
   visibleAgentsLoadingOlder: boolean;
+  isRevealHeld: boolean;
   routeState: WorkspaceRouteState;
 }): {
   displayedRouteState: WorkspaceRouteState;
@@ -120,6 +126,7 @@ export function resolvePostRestoreDisplayedRouteState(input: {
     visibleAgentsTimelineSynced,
     visibleAgentsVisibilityStatus,
     visibleAgentsLoadingOlder,
+    isRevealHeld,
     routeState,
   } = input;
   const isRestoringNow =
@@ -139,6 +146,7 @@ export function resolvePostRestoreDisplayedRouteState(input: {
   const isHandoffReadyToMount = hasReconciledTabs && areVisibleAgentsReadyToMount;
   const isHandoffReadyToRelease =
     isHandoffReadyToMount &&
+    !isRevealHeld &&
     (visibleAgentsVisibilityStatus === "error" || !visibleAgentsLoadingOlder);
   return {
     displayedRouteState: isWaitingForHandoffReveal ? handoff.archivedState : routeState,
@@ -169,6 +177,7 @@ export function usePostRestoreWorkspaceRouteState(input: {
   paneFocusSuspended: boolean;
 }): {
   displayedRouteState: WorkspaceRouteState;
+  revealHolds: PostRestoreRevealHolds;
   isHoldingHandoff: boolean;
   isPaneRouteFocused: boolean;
   effectivePaneFocusSuspended: boolean;
@@ -192,6 +201,8 @@ export function usePostRestoreWorkspaceRouteState(input: {
   const scopeKey = `${serverId}:${workspaceId}`;
   const [handoff, setHandoff] = useState<PostRestoreHandoffState | null>(null);
   const [mountedHandoff, setMountedHandoff] = useState<PostRestoreHandoffState | null>(null);
+  const [revealHolds] = useState(createPostRestoreRevealHolds);
+  const isRevealHeld = usePostRestoreRevealHeld(revealHolds);
 
   const reconciledHandoff = nextPostRestoreHandoff({ current: handoff, scopeKey, routeState });
   if (reconciledHandoff !== handoff) {
@@ -272,6 +283,7 @@ export function usePostRestoreWorkspaceRouteState(input: {
     visibleAgentsTimelineSynced,
     visibleAgentsVisibilityStatus,
     visibleAgentsLoadingOlder,
+    isRevealHeld,
     routeState,
   });
 
@@ -287,8 +299,8 @@ export function usePostRestoreWorkspaceRouteState(input: {
   useEffect(() => {
     if (!isWaitingForHandoffReveal) return;
     if (isHandoffReadyToRelease) {
-      // Wait 3 rAFs after hidden workspace chrome mounts so tab label `onLayout` and stream row
-      // ResizeObservers commit (and any underfilled history fetch starts) before lifting overlay.
+      // Chrome that waits on its own layout (tab label measurement) holds the reveal explicitly.
+      // The frames let stream row ResizeObservers commit and any underfilled history fetch start.
       return scheduleAnimationFrames(POST_RESTORE_LAYOUT_SETTLE_FRAMES, () => {
         setHandoff(null);
       });
@@ -301,6 +313,7 @@ export function usePostRestoreWorkspaceRouteState(input: {
 
   return {
     displayedRouteState,
+    revealHolds,
     isHoldingHandoff: isMountedBehindOverlay,
     isPaneRouteFocused: isRouteFocused && !isMountedBehindOverlay,
     effectivePaneFocusSuspended: paneFocusSuspended || isMountedBehindOverlay,

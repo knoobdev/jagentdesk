@@ -52,6 +52,19 @@ export const TunnelExposureSchema = z.object({
   updatedAt: z.string(),
 });
 
+/** A workspace service's tunnel, reported on its script payload (Paseo #11490). */
+export const WorkspaceScriptTunnelSchema = z.object({
+  exposureId: z.string(),
+  providerId: z.string(),
+  state: TunnelExposureStateSchema,
+  url: z.string().nullable(),
+  stability: TunnelStabilitySchema.nullable(),
+  detail: z.string().nullable(),
+  error: z.string().nullable(),
+});
+
+export type WorkspaceScriptTunnel = z.infer<typeof WorkspaceScriptTunnelSchema>;
+
 export type TunnelStabilityWire = z.infer<typeof TunnelStabilitySchema>;
 export type TunnelExposureState = z.infer<typeof TunnelExposureStateSchema>;
 export type TunnelProviderAvailability = z.infer<typeof TunnelProviderAvailabilitySchema>;

@@ -496,6 +496,8 @@ const PROJECT_GITHUB_CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 interface ImportAgentInputBase {
   cwd?: string;
   workspaceId?: string;
+  /** Import into a fresh workspace for `cwd` instead of the workspace already open there. */
+  newWorkspace?: boolean;
   labels?: Record<string, string>;
 }
 
@@ -646,6 +648,8 @@ export interface DaemonClientConfig {
   url: string;
   clientId: string;
   clientType?: "mobile" | "browser" | "cli" | "mcp";
+  /** Name and platform this client shows in the host's Connected clients list (ADR-0087). */
+  clientInfo?: import("@jagentdesk/protocol/daemon-clients").HelloClientInfo;
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
@@ -2327,6 +2331,8 @@ const DEFAULT_RECONNECT_BASE_DELAY_MS = 1500;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30000;
 
 const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
+// Allow the daemon's 120-second run-start wait to finish and return its result.
+const SEND_AGENT_MESSAGE_TIMEOUT_MS = 150_000;
 const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 // The daemon allows 90s per provider; retain its result through the delivery margin.
 const RECENT_PROVIDER_SESSIONS_TIMEOUT_MS = 100_000;
@@ -2994,6 +3000,8 @@ export class DaemonClient {
             failure = Object.assign(new Error("Paired device rejected or revoked"), {
               code: "authentication_failed",
             });
+          // A transport error may already have scheduled this socket's retry before its close.
+          if (this.reconnectTimeout && !failure) return;
           this.scheduleReconnect({
             reason,
             failure,
@@ -3285,6 +3293,39 @@ export class DaemonClient {
       })
     ).directory;
   }
+  /** ADR-0087 "Connected clients": the sessions connected to this host. */
+  async listConnectedClients(options?: {
+    includeInternal?: boolean;
+  }): Promise<import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot> {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "daemon.clients.list.request",
+        ...(options?.includeInternal ? { includeInternal: true } : {}),
+      },
+      responseType: "daemon.clients.list.response",
+    });
+    return { sessions: result.sessions };
+  }
+
+  observeConnectedClients(options?: {
+    includeInternal?: boolean;
+  }): OwnedSubscription<import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot> {
+    return this.owned.observe(async (accept) => {
+      const result = await this.sendCorrelatedSessionRequest({
+        message: {
+          type: "daemon.clients.list.request",
+          observe: true,
+          ...(options?.includeInternal ? { includeInternal: true } : {}),
+        },
+        responseType: "daemon.clients.list.response",
+      });
+      if (!result.subscriptionId) throw new Error("Host omitted subscription identity");
+      const snapshot = { sessions: result.sessions, subscriptionId: result.subscriptionId };
+      accept(snapshot);
+      return snapshot;
+    });
+  }
+
   observeHosts(): OwnedSubscription<HostDirectory> {
     this.requireConnectedHosts();
     return this.owned.observe(async (accept) => {
@@ -4257,6 +4298,8 @@ export class DaemonClient {
   listProjectSuggestions(options?: ProjectSuggestionsOptions): Promise<ProjectSuggestionsPayload> {
     return this.sendNamespacedCorrelatedSessionRequest<"project.suggestions.response">({
       requestId: options?.requestId,
+      // Provider session discovery can take 90 seconds before the daemon resolves project roots.
+      timeout: 120_000,
       message: {
         type: "project.suggestions.request",
         ...(options?.providers ? { providers: options.providers } : {}),
@@ -4397,15 +4440,61 @@ export class DaemonClient {
     });
   }
 
+  /** Tunnel providers the host's plugins registered (ADR-0079); empty until one is turned on. */
+  async listTunnelProviders(): Promise<
+    import("@jagentdesk/protocol/tunnels").TunnelProviderInfo[]
+  > {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "tunnel.providers.list.request" },
+      responseType: "tunnel.providers.list.response",
+    });
+    return result.providers;
+  }
+
+  /** Paseo #11490: share a running service through a tunnel provider (`workspaceScriptTunnels`). */
+  async openWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    providerId: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.tunnel.open.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      message: {
+        type: "workspace.script.tunnel.open.request",
+        workspaceId,
+        scriptName,
+        providerId,
+      },
+      responseType: "workspace.script.tunnel.open.response",
+      // Opening waits for the provider to report a public URL.
+      timeout: 0,
+    });
+  }
+
+  async closeWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.tunnel.close.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "workspace.script.tunnel.close.request", workspaceId, scriptName },
+      responseType: "workspace.script.tunnel.close.response",
+    });
+  }
+
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
+    options?: { force?: boolean },
   ): Promise<ArchiveWorkspacePayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "archive_workspace_request",
         workspaceId,
+        ...(options?.force === true ? { force: true } : {}),
       },
       responseType: "archive_workspace_response",
       // Archive may wait for a queued checkout operation and then run teardown/manager removal,
@@ -4977,6 +5066,7 @@ export class DaemonClient {
         : { provider: input.provider, sessionId: input.sessionId }),
       ...(input.cwd ? { cwd: input.cwd } : {}),
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      ...(input.newWorkspace ? { newWorkspace: true } : {}),
       ...(input.labels && Object.keys(input.labels).length > 0 ? { labels: input.labels } : {}),
     });
 
@@ -5668,6 +5758,7 @@ export class DaemonClient {
     const payload = await this.sendRequest({
       requestId,
       message,
+      timeout: SEND_AGENT_MESSAGE_TIMEOUT_MS,
       options: { skipQueue: true },
       select: (msg) => {
         if (msg.type !== "send_agent_message_response") {
@@ -6915,6 +7006,7 @@ export class DaemonClient {
       branchName?: string;
       workspaceId?: string;
       scope?: "workspace" | "worktree";
+      force?: boolean;
     },
     requestId?: string,
   ): Promise<JAgentDeskWorktreeArchivePayload> {
@@ -6927,6 +7019,7 @@ export class DaemonClient {
         branchName: input.branchName,
         ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
         ...(input.scope !== undefined ? { scope: input.scope } : {}),
+        ...(input.force ? { force: true } : {}),
       },
       responseType: "jagentdesk_worktree_archive_response",
       // Archive may wait for a queued checkout operation and then run teardown/manager removal,
@@ -9434,6 +9527,7 @@ export class DaemonClient {
         message: {
           type: "usage.list_reports.request",
           stream: true,
+          acceptsNotFetched: true,
           requestId,
           forceRefresh: options?.forceRefresh,
           reportIds: options?.reportIds,
@@ -13523,6 +13617,7 @@ export class DaemonClient {
           type: "hello",
           clientId: this.config.clientId,
           clientType: this.config.clientType ?? "cli",
+          ...(this.config.clientInfo ? { clientInfo: this.config.clientInfo } : {}),
           protocolVersion: 1,
           ...(this.config.sessionPermissions
             ? { sessionPermissions: this.config.sessionPermissions }

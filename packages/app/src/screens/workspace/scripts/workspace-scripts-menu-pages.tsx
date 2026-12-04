@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 import { View } from "react-native";
-import { Copy, Eye, Play, RotateCw, Square, SquareTerminal } from "lucide-react-native";
+import { Copy, Eye, Globe, Play, RotateCw, Square, SquareTerminal } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import {
@@ -22,6 +22,7 @@ import {
   useWorkspaceScriptActions,
   type WorkspaceScriptActions,
 } from "./use-workspace-script-actions";
+import { useServiceTunnels, type ServiceTunnels } from "./use-service-tunnels";
 
 type WorkspaceScript = WorkspaceDescriptor["scripts"][number];
 
@@ -31,6 +32,7 @@ const ThemedSquareTerminal = withUnistyles(SquareTerminal);
 const ThemedCopy = withUnistyles(Copy);
 const ThemedRotateCw = withUnistyles(RotateCw);
 const ThemedSquare = withUnistyles(Square);
+const ThemedGlobe = withUnistyles(Globe);
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const playFillTransparent = { fill: "transparent" };
@@ -45,6 +47,7 @@ const VIEW_TERMINAL_ICON = (
 const COPY_URL_ICON = <ThemedCopy size={ROW_ICON_SIZE} uniProps={mutedColorMapping} />;
 const RESTART_ICON = <ThemedRotateCw size={ROW_ICON_SIZE} uniProps={mutedColorMapping} />;
 const STOP_ICON = <ThemedSquare size={ROW_ICON_SIZE} uniProps={mutedColorMapping} />;
+const TUNNEL_ICON = <ThemedGlobe size={ROW_ICON_SIZE} uniProps={mutedColorMapping} />;
 const RUN_ICON = (
   <ThemedPlay size={ROW_ICON_SIZE} uniProps={mutedColorMapping} {...playFillTransparent} />
 );
@@ -99,6 +102,7 @@ export function useWorkspaceScriptsMenuPages({
     scripts,
     onScriptTerminalStarted,
   });
+  const tunnels = useServiceTunnels(serverId, workspaceId);
   const summary = useMemo(() => summarizeScripts(scripts), [scripts]);
 
   const trigger = useMemo(
@@ -129,11 +133,12 @@ export function useWorkspaceScriptsMenuPages({
             }
             onViewTerminal={onViewTerminal}
             onOpenUrlInBrowserTab={onOpenUrlInBrowserTab}
+            tunnels={tunnels}
           />
         ),
       })),
     ];
-  }, [actions, liveTerminalIds, onOpenUrlInBrowserTab, onViewTerminal, scripts, t]);
+  }, [actions, liveTerminalIds, onOpenUrlInBrowserTab, onViewTerminal, scripts, t, tunnels]);
 
   return { trigger, pages, needsAttention: summary.tone === "unhealthy" };
 }
@@ -247,6 +252,7 @@ interface ScriptPageProps {
   liveTerminalId: string | null;
   onViewTerminal: (terminalId: string) => void;
   onOpenUrlInBrowserTab: (url: string) => void;
+  tunnels: ServiceTunnels;
 }
 
 function ScriptPage(props: ScriptPageProps): ReactElement {
@@ -267,6 +273,7 @@ function RunningScriptPage({
   liveTerminalId,
   onViewTerminal,
   onOpenUrlInBrowserTab,
+  tunnels,
 }: ScriptPageProps): ReactElement {
   const { t } = useTranslation();
   const { scriptName } = script;
@@ -336,6 +343,7 @@ function RunningScriptPage({
       >
         {t("workspace.scripts.actions.stop")}
       </DropdownMenuItem>
+      <ServiceTunnelRows script={script} tunnels={tunnels} actions={actions} />
       {selected && targets.length > 1 ? (
         <>
           <DropdownMenuSeparator />
@@ -351,6 +359,106 @@ function RunningScriptPage({
         </>
       ) : null}
     </>
+  );
+}
+
+/**
+ * Paseo #11490: a running service's public tunnel. Shows Copy/Stop for an open tunnel, otherwise one
+ * Share row per available provider; nothing when no tunnel provider is turned on.
+ */
+function ServiceTunnelRows({
+  script,
+  tunnels,
+  actions,
+}: {
+  script: WorkspaceScript;
+  tunnels: ServiceTunnels;
+  actions: WorkspaceScriptActions;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  const { scriptName } = script;
+  const tunnel = script.tunnel ?? null;
+  const tunnelUrl = tunnel?.url ?? null;
+  const { copyUrl } = actions;
+  const handleCopy = useCallback(() => {
+    if (tunnelUrl) copyUrl({ kind: "direct", url: tunnelUrl, label: tunnelUrl });
+  }, [copyUrl, tunnelUrl]);
+  const handleStop = useCallback(() => tunnels.stopSharing(scriptName), [scriptName, tunnels]);
+  if (script.type !== "service" || typeof script.port !== "number") return null;
+  if (tunnel) {
+    return (
+      <>
+        <DropdownMenuSeparator />
+        {tunnelUrl ? (
+          <DropdownMenuItem
+            leading={COPY_URL_ICON}
+            description={tunnelUrl}
+            onSelect={handleCopy}
+            testID={`workspace-script-${scriptName}-tunnel-copy`}
+          >
+            {t("workspace.scripts.tunnel.copyUrl")}
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem
+          leading={STOP_ICON}
+          description={tunnelUrl ? undefined : t("workspace.scripts.tunnel.connecting")}
+          disabled={tunnels.isPending}
+          closeOnSelect={false}
+          onSelect={handleStop}
+          testID={`workspace-script-${scriptName}-tunnel-stop`}
+        >
+          {t("workspace.scripts.tunnel.stop")}
+        </DropdownMenuItem>
+      </>
+    );
+  }
+  if (tunnels.providers.length === 0) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      {tunnels.providers.map((provider) => (
+        <ServiceTunnelShareRow
+          key={provider.id}
+          scriptName={scriptName}
+          providerId={provider.id}
+          label={provider.label}
+          disabled={tunnels.isPending}
+          onShare={tunnels.share}
+        />
+      ))}
+    </>
+  );
+}
+
+function ServiceTunnelShareRow({
+  scriptName,
+  providerId,
+  label,
+  disabled,
+  onShare,
+}: {
+  scriptName: string;
+  providerId: string;
+  label: string;
+  disabled: boolean;
+  onShare: (scriptName: string, providerId: string) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handleSelect = useCallback(
+    () => onShare(scriptName, providerId),
+    [onShare, providerId, scriptName],
+  );
+  return (
+    <DropdownMenuItem
+      leading={TUNNEL_ICON}
+      description={label}
+      disabled={disabled}
+      closeOnSelect={false}
+      onSelect={handleSelect}
+      testID={`workspace-script-${scriptName}-tunnel-${providerId}`}
+    >
+      {t("workspace.scripts.tunnel.title")}
+    </DropdownMenuItem>
   );
 }
 

@@ -2,6 +2,7 @@ import {
   forwardRef,
   useCallback,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -114,7 +115,6 @@ const FindField = forwardRef<
       <FieldTextInput
         ref={ref}
         autoFocus={autoFocus}
-        selectTextOnFocus
         value={value}
         onChangeText={onChangeText}
         onKeyPress={onKeyPress}
@@ -141,10 +141,16 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
   const { t } = useTranslation();
   const input = useRef<TextInput>(null);
   const [replaceExpanded, setReplaceExpanded] = useState(false);
+  const queryRef = useRef(query);
+  queryRef.current = query;
   const focus = useCallback(() => {
     input.current?.focus();
+    input.current?.setSelection(0, queryRef.current.length);
   }, []);
   useImperativeHandle(ref, () => ({ focus }), [focus]);
+  // Select here rather than with selectTextOnFocus: React Native Web defers that
+  // selection to a timer, which then swallows keys typed right after the shortcut.
+  useLayoutEffect(focus, [focus]);
 
   const onKeyPress = useCallback(
     (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {

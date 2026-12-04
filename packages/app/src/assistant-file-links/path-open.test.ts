@@ -55,6 +55,32 @@ it("keeps unavailable probes and external paths on the existing file-open path",
   }
 });
 
+it("opens an existing absolute folder outside the workspace without a trailing slash", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "outside-folder-link-"));
+  roots.push(root);
+  const workspaceRoot = path.join(root, "workspace");
+  const folder = path.join(root, "reports").split(path.sep).join("/");
+  const file = path.join(root, "notes.txt").split(path.sep).join("/");
+  await mkdir(workspaceRoot);
+  await mkdir(folder);
+  await writeFile(file, "notes");
+
+  const client = {
+    listDirectory: (cwd: string, requestedPath: string) => {
+      const absolute = path.resolve(cwd, requestedPath);
+      if (path.relative(cwd, absolute).split(path.sep)[0] === "..") {
+        throw new Error("Access outside of workspace is not allowed");
+      }
+      return readdir(absolute);
+    },
+  };
+  const open = (target: string) =>
+    resolveInlinePathOpen({ file: target, directory: root, workspaceRoot, client });
+
+  await expect(open(file)).resolves.toEqual({ kind: "file" });
+  await expect(open(folder)).resolves.toEqual({ kind: "outsideDirectory", directoryPath: folder });
+});
+
 it("ignores an older probe after a newer file link opens", async () => {
   const { createInlinePathOpener } = await import("./path-open");
   let rejectProbe!: (error: Error) => void;

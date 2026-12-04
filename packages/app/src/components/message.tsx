@@ -1,3 +1,4 @@
+import { AppearanceText } from "@/appearance/text";
 import { useBuiltinToolCallCard } from "@/plugins/builtin/tool-call-cards";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
 import { useRevealedText } from "@/hooks/use-revealed-text";
@@ -511,9 +512,9 @@ function UserMessageText({
   }
   if (message.trim().length === 0) return null;
   return (
-    <Text selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
+    <AppearanceText selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
       {message}
-    </Text>
+    </AppearanceText>
   );
 }
 

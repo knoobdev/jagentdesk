@@ -66,6 +66,12 @@ export interface AgentUpdatesService {
   removeAgent(agentId: string): Promise<void>;
   /** Await all currently queued agent update emissions so callers can order follow-up broadcasts after them. */
   flushPendingUpdates(): Promise<void>;
+  /**
+   * Runs a per-agent outbound step (such as forwarding an `agent_stream` event) in strict FIFO
+   * order with queued `agent_update` frames for that agent. Runs synchronously when nothing is
+   * queued for the agent, and never waits on workspace broadcasts.
+   */
+  runAfterUpdates(agentId: string, action: () => void): Promise<void>;
   dispose(): void;
 }
 
@@ -175,6 +181,7 @@ function agentUpdateTargetId(update: AgentUpdatePayload): string {
 export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentUpdatesService {
   let subscription: AgentUpdatesSubscriptionState | null = null;
   const liveAgentUpdateTails = new Map<string, Promise<void>>();
+  const pendingWorkspaceUpdates = new Set<Promise<void>>();
 
   function emitLiveUpdate(sub: AgentUpdatesSubscriptionState, payload: AgentUpdatePayload): void {
     if (subscription !== sub) return;
@@ -342,7 +349,19 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
     return payload;
   }
 
-  async function emitLiveAgentUpdate(payload: AgentSnapshotPayload): Promise<void> {
+  function triggerWorkspaceUpdate(workspaceId: string): Promise<void> {
+    const update = deps.emitWorkspaceUpdateForWorkspaceId(workspaceId).catch((error) => {
+      deps.logger.error({ err: error }, "Failed to emit agent update");
+    });
+    pendingWorkspaceUpdates.add(update);
+    void update.finally(() => {
+      pendingWorkspaceUpdates.delete(update);
+    });
+    return update;
+  }
+
+  /** Publishes the agent row and returns the workspace whose update it owes. */
+  async function emitLiveAgentUpdate(payload: AgentSnapshotPayload): Promise<string | undefined> {
     try {
       const sub = subscription;
       payload = await deps.enrichAgentPayload(payload);
@@ -382,11 +401,10 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
 
       // A lifecycle change updates exactly the agent's owning workspace, never
       // every workspace sharing its cwd. Ownership is the agent's workspaceId.
-      if (payload.workspaceId) {
-        await deps.emitWorkspaceUpdateForWorkspaceId(payload.workspaceId);
-      }
+      return payload.workspaceId;
     } catch (error) {
       deps.logger.error({ err: error }, "Failed to emit agent update");
+      return undefined;
     }
   }
 
@@ -407,7 +425,14 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
 
   function forwardLiveAgent(agent: ManagedAgent): Promise<void> {
     const payload = toAgentPayload(agent);
-    return enqueueAgentUpdate(payload.id, () => emitLiveAgentUpdate(payload));
+    // Keep workspace broadcasts off the per-agent queue so a slow workspace rebuild cannot
+    // stall a subsequent agent_update (for example, running -> idle) or agent_stream frame.
+    let workspaceUpdate: Promise<void> | null = null;
+    const agentUpdate = enqueueAgentUpdate(payload.id, async () => {
+      const workspaceId = await emitLiveAgentUpdate(payload);
+      if (workspaceId) workspaceUpdate = triggerWorkspaceUpdate(workspaceId);
+    });
+    return agentUpdate.then(() => workspaceUpdate ?? undefined);
   }
 
   async function forwardStoredAgent(record: StoredAgentRecord): Promise<void> {
@@ -424,10 +449,23 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
   }
 
   async function flushPendingUpdates(): Promise<void> {
-    if (liveAgentUpdateTails.size === 0) return;
-    // Await a single snapshot of currently queued tails so pre-barrier updates settle
-    // ahead of workspace broadcasts without starving on unrelated active streams.
-    await Promise.allSettled(liveAgentUpdateTails.values());
+    if (liveAgentUpdateTails.size === 0 && pendingWorkspaceUpdates.size === 0) return;
+    // Await currently queued agent updates first (which may trigger workspace broadcasts),
+    // then settle any pending workspace updates.
+    if (liveAgentUpdateTails.size > 0) {
+      await Promise.allSettled(liveAgentUpdateTails.values());
+    }
+    if (pendingWorkspaceUpdates.size > 0) {
+      await Promise.allSettled(pendingWorkspaceUpdates);
+    }
+  }
+
+  function runAfterUpdates(agentId: string, action: () => void): Promise<void> {
+    if (!liveAgentUpdateTails.has(agentId)) {
+      action();
+      return Promise.resolve();
+    }
+    return enqueueAgentUpdate(agentId, action);
   }
 
   function dispose(): void {
@@ -445,6 +483,7 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
     forwardStoredAgent,
     removeAgent,
     flushPendingUpdates,
+    runAfterUpdates,
     dispose,
   };
 }

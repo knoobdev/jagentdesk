@@ -1,6 +1,8 @@
 import type pino from "pino";
 import type { ProviderAvailability } from "../../agent/agent-manager.js";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
+import type { DaemonClientsSnapshot } from "@jagentdesk/protocol/daemon-clients";
+import type { SessionDelivery } from "../owned-subscriptions/index.js";
 import { getPidLockInfo } from "../../pid-lock.js";
 import { readUnconfirmedTerminalCleanup } from "../../../terminal/terminal-worker-reaper.js";
 import { generateLocalPairingOffer } from "../../pairing-offer.js";
@@ -68,6 +70,9 @@ export interface DaemonSessionOptions {
   closeConnectionsForDevice?: (deviceId: string) => number;
   /** Paired devices with an open socket, for the device list's "Connected" chip. */
   listConnectedDeviceIds?: () => ReadonlySet<string>;
+  /** ADR-0087 "Connected clients": the host's live and retained sessions. */
+  listConnectedClients?: (options?: { includeInternal?: boolean }) => DaemonClientsSnapshot;
+  observeConnectedClients?: (listener: () => void) => () => void;
 }
 
 /**
@@ -109,6 +114,8 @@ export class DaemonSession {
     | null;
   private readonly closeConnectionsForDevice: ((deviceId: string) => number) | null;
   private readonly listConnectedDeviceIds: (() => ReadonlySet<string>) | null;
+  private readonly listConnectedClients: DaemonSessionOptions["listConnectedClients"];
+  private readonly observeConnectedClients: DaemonSessionOptions["observeConnectedClients"];
 
   constructor(options: DaemonSessionOptions) {
     this.host = options.host;
@@ -131,6 +138,8 @@ export class DaemonSession {
     this.cancelPendingPairingRequest = options.cancelPendingPairingRequest ?? null;
     this.closeConnectionsForDevice = options.closeConnectionsForDevice ?? null;
     this.listConnectedDeviceIds = options.listConnectedDeviceIds ?? null;
+    this.listConnectedClients = options.listConnectedClients;
+    this.observeConnectedClients = options.observeConnectedClients;
     this.selfUpdate = new DaemonSelfUpdateSessionController({
       clientId: this.clientId,
       daemonVersion: this.daemonVersion ?? null,
@@ -278,6 +287,47 @@ export class DaemonSession {
           ...(terminalsUnavailable ? { terminalsUnavailable } : {}),
         },
       });
+    }
+  }
+
+  async handleListClientsRequest(
+    msg: Extract<SessionInboundMessage, { type: "daemon.clients.list.request" }>,
+    delivery: SessionDelivery,
+  ): Promise<void> {
+    const readSnapshot = (): DaemonClientsSnapshot =>
+      this.listConnectedClients?.({ includeInternal: msg.includeInternal === true }) ?? {
+        sessions: [],
+      };
+    if (!msg.observe || !this.observeConnectedClients) {
+      const snapshot = readSnapshot();
+      this.host.emit({
+        type: "daemon.clients.list.response",
+        payload: { requestId: msg.requestId, sessions: snapshot.sessions },
+      });
+      return;
+    }
+    let stop = () => {};
+    const owner = delivery.begin("daemon-clients", undefined, () => stop());
+    try {
+      stop = this.observeConnectedClients(() => {
+        const snapshot = readSnapshot();
+        owner.emit({
+          type: "daemon.clients.changed",
+          payload: { subscriptionId: owner.id, sessions: snapshot.sessions },
+        });
+      });
+      const snapshot = readSnapshot();
+      this.host.emit({
+        type: "daemon.clients.list.response",
+        payload: {
+          requestId: msg.requestId,
+          subscriptionId: owner.id,
+          sessions: snapshot.sessions,
+        },
+      });
+    } catch (error) {
+      await owner.release();
+      throw error;
     }
   }
 

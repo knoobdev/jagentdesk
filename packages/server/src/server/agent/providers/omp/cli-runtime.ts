@@ -151,8 +151,12 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
         this.emit(event);
       }
     });
-    process.onExit(({ error }) => {
-      this.emit({ type: "process_exit", error: error.message });
+    process.onExit(({ error, stopTimedOut }) => {
+      this.emit({
+        type: "process_exit",
+        error: error.message,
+        ...(stopTimedOut ? { stopTimedOut } : {}),
+      });
     });
   }
 
@@ -188,8 +192,8 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
     await this.request({ type: "set_auto_compaction", enabled });
   }
 
-  async abort(): Promise<void> {
-    await this.requestStopWork({ type: "abort" });
+  async abort(canRetire?: () => boolean): Promise<void> {
+    await this.requestStopWork({ type: "abort" }, canRetire);
   }
 
   async getState(): Promise<OmpSessionState> {
@@ -328,8 +332,8 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
     return this.process.request(OmpRpcCommandSchema.parse(command), timeoutMs);
   }
 
-  private requestStopWork(command: OmpRpcCommand): Promise<void> {
-    return this.process.requestStopWork(OmpRpcCommandSchema.parse(command));
+  private requestStopWork(command: OmpRpcCommand, canRetire?: () => boolean): Promise<void> {
+    return this.process.requestStopWork(OmpRpcCommandSchema.parse(command), { canRetire });
   }
 
   private emit(event: OmpRuntimeEvent): void {

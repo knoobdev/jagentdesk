@@ -454,6 +454,7 @@ export function WorkspaceSetupDialog() {
           onChangeAttachments={chatDraft.setAttachments}
           cwd={sourceDirectory}
           clearDraft={chatDraft.clear}
+          getDraftRevision={chatDraft.getRevision}
           autoFocus
           commandDraft={composerState?.commandDraft}
           agentControls={agentControlsWithDisabled}

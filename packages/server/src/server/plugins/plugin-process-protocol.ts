@@ -55,6 +55,7 @@ export interface PluginUsageSourceMetadata {
   label: string;
   icon?: string;
   discover: boolean;
+  refresh?: "automatic" | "manual";
 }
 
 export interface PluginWorktreeManagerCapabilities {
@@ -316,6 +317,7 @@ const usageSourceMetadataSchema = z
     icon: z.string().optional(),
     discover: z.boolean(),
     provider: z.string().min(1).optional(),
+    refresh: z.enum(["automatic", "manual"]).optional(),
   })
   .strict();
 

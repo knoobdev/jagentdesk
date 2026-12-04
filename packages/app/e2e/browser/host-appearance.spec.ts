@@ -9,6 +9,7 @@ import {
   expectHostBadgeIconOnly,
   expectHostBadgeName,
   expectHostBadgeTinted,
+  expectHostSelectorStatusIcon,
   expectNoHostBadge,
   leaveHostAppearanceSettings,
   openHostAppearanceSettings,

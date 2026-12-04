@@ -1,3 +1,4 @@
+import { isToolInEnabledGroup } from "@jagentdesk/protocol/tool-groups";
 import { SessionLedgerUpdateInputSchema } from "../session-ledger/ledger-schema.js";
 import { ReportProgressInputSchema } from "@jagentdesk/protocol/agent-progress";
 import { addModelVisibleStructuredContent } from "./jagentdesk-tool-serialization.js";
@@ -88,6 +89,7 @@ import { TerminalInputModeTracker } from "@jagentdesk/protocol/terminal-input-mo
 import { type CreateJAgentDeskWorktreeWorkflowFn } from "../../worktree-session.js";
 import { computeNextRunAt, validateScheduleCadence } from "../../schedule/cron.js";
 import {
+  InvalidScheduleIdError,
   ScheduleNotFoundError,
   ScheduleStateConflictError,
   type ScheduleService,
@@ -1125,6 +1127,8 @@ function createToolCatalog(
     const plugin = builtinPluginForTool(name);
     if (plugin && options.builtinPlugins && !options.builtinPlugins.has(plugin)) return;
     if (!isJAgentDeskToolEnabled(options.jagentdeskToolPolicy, name)) return;
+    // Paseo #11189: Settings → Tools & prompts can switch off whole core tool groups.
+    if (!isToolInEnabledGroup(name, daemonConfigStore?.get().tools?.groups)) return;
     const operation = hostTools.get(name);
     if (operation) {
       localHostOperations.set(name, handler);
@@ -1441,7 +1445,7 @@ function createToolCatalog(
     try {
       schedule = await scheduleService.inspect(id);
     } catch (error) {
-      if (error instanceof ScheduleNotFoundError) {
+      if (error instanceof ScheduleNotFoundError || error instanceof InvalidScheduleIdError) {
         throw new JAgentDeskToolInputError(error.message);
       }
       throw error;
@@ -1468,7 +1472,7 @@ function createToolCatalog(
     try {
       return await action();
     } catch (error) {
-      if (error instanceof ScheduleStateConflictError) {
+      if (error instanceof ScheduleStateConflictError || error instanceof InvalidScheduleIdError) {
         throw new JAgentDeskToolInputError(error.message);
       }
       throw error;
@@ -2345,15 +2349,17 @@ function createToolCatalog(
     "archive_workspace",
     {
       title: "Archive workspace",
-      description: "Archive a workspace and everything it owns.",
-      inputSchema: { workspaceId: z.string().min(1) },
+      description:
+        "Archive a workspace. Keep worktrees with uncommitted changes unless force is true.",
+      inputSchema: { workspaceId: z.string().min(1), force: z.boolean().optional() },
       outputSchema: {
         workspaceId: z.string(),
         archivedAgentIds: z.array(z.string()),
         removedDirectory: z.boolean(),
+        directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
       },
     },
-    async ({ workspaceId }) => {
+    async ({ workspaceId, force }) => {
       if (!options.listActiveWorkspaces) {
         throw new Error("Active workspace lister is required to archive workspaces");
       }
@@ -2370,6 +2376,7 @@ function createToolCatalog(
         }),
         {
           requestId: "mcp:archive_workspace",
+          force,
           scope: { kind: "workspace", workspaceId: workspace.workspaceId },
         },
       );
@@ -2379,6 +2386,9 @@ function createToolCatalog(
           workspaceId,
           archivedAgentIds: result.archivedAgentIds,
           removedDirectory: result.removedDirectory,
+          ...(result.directoryLeftBehind
+            ? { directoryLeftBehind: result.directoryLeftBehind }
+            : {}),
         }),
       };
     },

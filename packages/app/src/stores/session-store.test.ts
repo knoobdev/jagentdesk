@@ -10,9 +10,41 @@ import {
   selectAgentTurnPresentation,
   selectAgentTimelineState,
   useSessionStore,
+  type Agent,
   type WorkspaceDescriptor,
 } from "./session-store";
 import type { StreamItem } from "../types/stream";
+
+function createTestAgent(agentId: string): Agent {
+  return {
+    serverId: "test-server",
+    id: agentId,
+    provider: "codex",
+    status: "idle",
+    activeTurn: null,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+    lastUserMessageAt: null,
+    lastActivityAt: new Date(0),
+    capabilities: {
+      supportsStreaming: true,
+      supportsSessionPersistence: true,
+      supportsDynamicModes: false,
+      supportsMcpServers: false,
+      supportsReasoningStream: false,
+      supportsToolInvocations: false,
+    },
+    currentModeId: null,
+    availableModes: [],
+    pendingPermissions: [],
+    persistence: null,
+    title: null,
+    cwd: "/repo",
+    model: null,
+    parentAgentId: null,
+    labels: {},
+  };
+}
 
 function createWorkspace(
   input: Partial<WorkspaceDescriptor> & Pick<WorkspaceDescriptor, "id">,
@@ -818,5 +850,37 @@ describe("removeWorkspace", () => {
     expect(after.sessions).toBe(before.sessions);
     expect(after.session).toBe(before.session);
     expect(after.workspaces).toBe(before.workspaces);
+  });
+});
+
+describe("setAgentOverlay", () => {
+  it("rolls back cleanly when an overlaid agent moves from agentDetails to agents mid-write", () => {
+    const store = useSessionStore.getState();
+    initializeTestSession();
+    const initial = { ...createTestAgent("agent-1"), thinkingOptionId: "low" };
+    store.setAgentDetails("test-server", new Map([["agent-1", initial]]));
+
+    // User edits thinking while the agent is only in agentDetails.
+    store.setAgentOverlay("test-server", "agent-1", (agent) => ({
+      ...agent,
+      thinkingOptionId: "high",
+    }));
+    expect(
+      useSessionStore.getState().sessions["test-server"]?.agentDetails.get("agent-1")
+        ?.thinkingOptionId,
+    ).toBe("high");
+
+    // Directory accept promotes the agent into `agents`, then clears `agentDetails`.
+    store.setAgents("test-server", new Map([["agent-1", initial]]));
+    store.setAgentDetails("test-server", new Map());
+    expect(
+      useSessionStore.getState().sessions["test-server"]?.agents.get("agent-1")?.thinkingOptionId,
+    ).toBe("high");
+
+    // Write fails -> clearing the overlay rolls `agents` back to the daemon value ("low").
+    store.setAgentOverlay("test-server", "agent-1", null);
+    expect(
+      useSessionStore.getState().sessions["test-server"]?.agents.get("agent-1")?.thinkingOptionId,
+    ).toBe("low");
   });
 });

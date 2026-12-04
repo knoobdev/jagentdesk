@@ -1,6 +1,12 @@
 import appPackage from "../../package.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The plugin host graph reaches expo-router, whose CommonJS build requires react-native's Flow
+// source, which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
+import { pluginExecutionApprovals } from "./execution-approval";
 import { pluginRegistry as registry } from "./registry";
 
 vi.mock("./navigation", () => ({
@@ -27,6 +33,9 @@ const pluginRegistry = {
     catalog: Parameters<typeof registry.installCatalog>[1],
     options: { replacePluginId?: string } = {},
   ) {
+    for (const entry of catalog) {
+      pluginExecutionApprovals.setDecision(serverId, entry.id, "approved");
+    }
     return registry.installCatalog(
       serverId,
       catalog.map((entry) => ({
@@ -73,6 +82,8 @@ function installedPluginIds(): string[] {
 afterEach(() => {
   pluginRegistry.removeHost("host-a");
   pluginRegistry.removeHost("host-b");
+  pluginExecutionApprovals.clearHost("host-a");
+  pluginExecutionApprovals.clearHost("host-b");
   Reflect.deleteProperty(globalThis, "__pluginCleanups");
 });
 

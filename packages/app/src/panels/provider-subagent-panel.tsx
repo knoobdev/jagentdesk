@@ -15,6 +15,7 @@ import {
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import type { PanelDescriptor, PanelRegistration } from "@/panels/panel-registry";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useSubagentsForParent, type SubagentRow } from "@/subagents/select";
 import { useSubagentSheetTab } from "@/subagents/sheet-tab";
@@ -132,7 +133,8 @@ function ProviderSubagentPanel() {
       state.sessions[serverId]?.agentDetails.get(target.parentAgentId) ??
       null,
   );
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const client = useHostRuntimeClient(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   // COMPAT(providerSubagents): added in v0.2.11, remove after 2027-01-12.
   // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove after 2027-03-14.
@@ -157,12 +159,12 @@ function ProviderSubagentPanel() {
   );
 
   useEffect(() => {
-    if (!client || !supported) return;
+    if (!client || !isConnected || !supported) return;
     void refreshProviderSubagents(client, serverId, target.parentAgentId).catch(() => undefined);
-  }, [client, serverId, supported, target.parentAgentId]);
+  }, [client, isConnected, serverId, supported, target.parentAgentId]);
 
   useEffect(() => {
-    if (!client || !supported) return;
+    if (!client || !isConnected || !supported) return;
     return observeProviderSubagentTimeline({
       client,
       serverId,
@@ -178,7 +180,7 @@ function ProviderSubagentPanel() {
         });
       },
     });
-  }, [client, supported, serverId, target.parentAgentId, target.subagentId]);
+  }, [client, isConnected, supported, serverId, target.parentAgentId, target.subagentId]);
 
   const loadOlder = useCallback((): boolean => {
     if (!client || !supported || isLoadingOlder || !timeline?.hasOlder || !timeline.epoch) {

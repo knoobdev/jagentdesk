@@ -1,6 +1,11 @@
 import type { AgentMessage } from "@jagentdesk/protocol/agent-message";
 import type { ToolCallDetail } from "@jagentdesk/protocol/agent-types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The module graph reaches expo-router, whose CommonJS build requires react-native's Flow source,
+// which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 
 import { buildToolCallPresentation, type ToolCallPresentationIcon } from "./presentation";
 

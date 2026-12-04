@@ -40,6 +40,7 @@ import { type EvaluatedPlugin } from "./types";
 import { resolvePluginIcon, parsePluginIcon, parseSerializablePluginIcon } from "./icons";
 import { pluginReactNativeRuntime } from "./react-native/runtime";
 import { parsePluginThemeContribution } from "./themes";
+import { evaluatePluginSource } from "./uncaught-errors";
 
 // eslint-disable-next-line no-restricted-imports -- plugin client runtime injects host ReactNative.
 
@@ -139,11 +140,12 @@ const pluginHostReactNativeRuntime = createPluginReactNativeRuntime(
 );
 
 export function runPluginClientBundle(
-  id: string,
+  installation: { serverId: string; pluginId: string },
   bundle: string,
   runtime: PluginClientRuntime,
   onChange: () => void = () => undefined,
 ): EvaluatedPlugin {
+  const id = installation.pluginId;
   const translations = new PluginTranslationRuntime(
     runtime.localeSource ?? { getLocale: () => "en", subscribe: () => () => {} },
   );
@@ -660,8 +662,7 @@ export function runPluginClientBundle(
     if (name === "zod") return Zod;
     throw new Error(`Module "${name}" is not available in plugin client code`);
   };
-  const evaluate: (source: string) => unknown = globalThis.eval;
-  const factory = evaluate(bundle);
+  const factory = evaluatePluginSource(bundle, installation);
   if (typeof factory !== "function")
     throw new Error(`Plugin ${id} client bundle is not executable`);
   const exports = factory(runtimeRequire);

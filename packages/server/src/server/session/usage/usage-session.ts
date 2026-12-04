@@ -22,6 +22,10 @@ export class UsageSession {
     try {
       if (!this.options.isEnabled()) throw new Error("Usage is off on this host.");
       if (!this.options.runtime) throw new Error("Plugin runtime is unavailable");
+      // COMPAT(usageNotFetched): added in v0.12.11, remove after 2027-06-04. Older clients reject
+      // the `not_fetched` status, so they get only reports that were fetched.
+      const visible = (report: UsageReportEntry) =>
+        msg.acceptsNotFetched === true || report.report.status !== "not_fetched";
       const reports = await this.options.runtime.listUsageReports({
         forceRefresh: msg.forceRefresh,
         reportIds: msg.reportIds,
@@ -29,16 +33,18 @@ export class UsageSession {
         // COMPAT(usageReportStreaming): added in v0.9.59, remove after 2027-05-25 once clients opt in.
         onReport:
           msg.stream === true
-            ? (report) =>
+            ? (report) => {
+                if (!visible(report)) return;
                 this.options.emit({
                   type: "usage.list_reports.update",
                   payload: { requestId: msg.requestId, report },
-                })
+                });
+              }
             : undefined,
       });
       this.options.emit({
         type: "usage.list_reports.response",
-        payload: { requestId: msg.requestId, reports, error: null },
+        payload: { requestId: msg.requestId, reports: reports.filter(visible), error: null },
       });
     } catch (error) {
       this.options.emit({

@@ -1,4 +1,11 @@
 import {
+  HelloClientInfoSchema,
+  DaemonClientsListRequestSchema,
+  DaemonClientsListResponseSchema,
+  DaemonClientsChangedSchema,
+} from "./daemon-clients.js";
+export * from "./daemon-clients.js";
+import {
   HostPairingRequestSchemas,
   HostPairingResponseSchemas,
   DeviceKindSchema,
@@ -34,6 +41,7 @@ import {
   TunnelExposureOpenResponseSchema,
   TunnelExposureCloseRequestSchema,
   TunnelExposureCloseResponseSchema,
+  WorkspaceScriptTunnelSchema,
 } from "./tunnels.js";
 export * from "./tunnels.js";
 import {
@@ -500,6 +508,14 @@ export const CrossProviderChildrenConfigSchema = z.object({
   allowed: z.array(ProviderModelRefSchema),
 });
 
+// Paseo #11189 tool groups. Each group is optional; an absent group is on.
+export const MutableDaemonToolGroupsSchema = z.object({
+  orchestration: z.boolean().optional(),
+  schedules: z.boolean().optional(),
+  changeRequests: z.boolean().optional(),
+});
+export type MutableDaemonToolGroups = z.infer<typeof MutableDaemonToolGroupsSchema>;
+
 export const MutableDaemonConfigSchema = z
   .object({
     mcp: z
@@ -508,6 +524,9 @@ export const MutableDaemonConfigSchema = z
       })
       .passthrough(),
     browserTools: MutableBrowserToolsConfigSchema.default({ enabled: true }),
+    // COMPAT(toolGroups): added in v0.12.11; optional because older daemons omit it. The main
+    // "Enable tools" switch stays `mcp.injectIntoAgents`.
+    tools: z.object({ groups: MutableDaemonToolGroupsSchema.optional() }).optional(),
     // Autonomous run (spec §20.12). Default OFF: opt-in per daemon.
     autorun: z.object({ enabled: z.boolean() }).default({ enabled: false }),
     // Session sharing (spec §21.11). Default OFF: opt-in per daemon.
@@ -520,6 +539,9 @@ export const MutableDaemonConfigSchema = z
         enabled: z.boolean(),
         endpoint: z.string().min(1),
         useTls: z.boolean(),
+        // Admit only relay clients that negotiate protected endpoint security. The daemon
+        // treats an absent value as true (Paseo #11864).
+        requireProtectedSecurity: z.boolean().optional(),
       })
       .optional(),
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
@@ -583,6 +605,7 @@ export const MutableDaemonConfigPatchSchema = z
       .record(z.string(), MutableDaemonProviderConfigSchema.partial().passthrough())
       .optional(),
     removeProviders: z.array(z.string().min(1)).optional(),
+    tools: z.object({ groups: MutableDaemonToolGroupsSchema.optional() }).optional(),
     metadataGeneration: MutableMetadataGenerationConfigPatchSchema.optional(),
     autorun: z.object({ enabled: z.boolean().optional() }).passthrough().optional(),
     sessionSharing: z.object({ enabled: z.boolean().optional() }).passthrough().optional(),
@@ -593,6 +616,7 @@ export const MutableDaemonConfigPatchSchema = z
         enabled: z.boolean().optional(),
         endpoint: z.string().min(1).optional(),
         useTls: z.boolean().optional(),
+        requireProtectedSecurity: z.boolean().optional(),
       })
       .passthrough()
       .optional(),
@@ -2399,6 +2423,9 @@ export const ProviderUsageListRequestMessageSchema = z.object({
 export const UsageListReportsRequestMessageSchema = z.object({
   type: z.literal("usage.list_reports.request"),
   stream: z.boolean().optional(),
+  // COMPAT(usageNotFetched): added in v0.12.11, remove after 2027-06-04. Clients that parse a
+  // `not_fetched` report set this; older clients never see manual sources nobody refreshed.
+  acceptsNotFetched: z.boolean().optional(),
   agentId: z.string().optional(),
   requestId: z.string(),
   reportIds: z.array(z.string()).optional(),
@@ -2420,6 +2447,9 @@ export const ImportAgentRequestMessageSchema = z.object({
   providerHandleId: z.string().optional(),
   cwd: z.string().optional(),
   workspaceId: z.string().optional(),
+  // Import into a fresh workspace for `cwd` instead of the workspace already open there.
+  // Daemons that predate this field ignore it and reuse that workspace.
+  newWorkspace: z.boolean().optional(),
   labels: z.record(z.string(), z.string()).optional(),
   requestId: z.string(),
 });
@@ -3987,6 +4017,7 @@ export const JAgentDeskWorktreeArchiveRequestSchema = z.object({
   // cwd resolves to the target directory, then removes the directory if it is
   // JAgentDesk-owned. Omitted/unknown values default to "workspace" for old-client safety.
   scope: z.enum(["workspace", "worktree"]).optional().default("workspace"),
+  force: z.boolean().optional(),
   // COMPAT(worktreeDiskDeletion): added in v0.1.97, ignored as of v0.1.97
   // (disk removal derived from scope + last-reference + ownership); field
   // retained for wire parse-compat, drop when floor >= v0.1.97.
@@ -4096,6 +4127,7 @@ export const ProjectGithubCloneRequestSchema = z.object({
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("archive_workspace_request"),
   workspaceId: z.string(),
+  force: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -4447,6 +4479,23 @@ export const WorkspaceScriptStartRequestSchema = z.object({
 
 export const WorkspaceScriptStopRequestSchema = z.object({
   type: z.literal("workspace.script.stop.request"),
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  requestId: z.string(),
+});
+
+// Paseo #11490: share a running workspace service through a tunnel provider. Tunnel provider
+// built-ins are off by default (ADR-0079), so nothing is shared until the user turns one on.
+export const WorkspaceScriptTunnelOpenRequestSchema = z.object({
+  type: z.literal("workspace.script.tunnel.open.request"),
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  providerId: z.string().min(1).max(256),
+  requestId: z.string(),
+});
+
+export const WorkspaceScriptTunnelCloseRequestSchema = z.object({
+  type: z.literal("workspace.script.tunnel.close.request"),
   workspaceId: z.string(),
   scriptName: z.string(),
   requestId: z.string(),
@@ -4912,6 +4961,7 @@ export const SubscriptionReleaseResponseSchema = z.object({
 });
 
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
+  DaemonClientsListRequestSchema,
   ...HostPairingRequestSchemas,
   TunnelProvidersListRequestSchema,
   TunnelExposuresListRequestSchema,
@@ -5209,6 +5259,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptListRequestSchema,
   WorkspaceScriptStartRequestSchema,
   WorkspaceScriptStopRequestSchema,
+  WorkspaceScriptTunnelOpenRequestSchema,
+  WorkspaceScriptTunnelCloseRequestSchema,
   SubscribeTerminalRequestSchema,
   UnsubscribeTerminalRequestSchema,
   TerminalInputSchema,
@@ -5679,6 +5731,8 @@ export const ServerInfoStatusPayloadSchema = z
         // Plugin tunnel providers (ADR-0079): tunnel.* RPCs for exposing a local HTTP service.
         // COMPAT(tunnelProviders): added in v0.12.8, remove gate after 2027-06-01.
         tunnelProviders: z.boolean().optional(),
+        // COMPAT(workspaceScriptTunnels): added in v0.12.11, remove gate after 2027-06-04.
+        workspaceScriptTunnels: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         workspaceSetupObservation: z.boolean().optional(),
@@ -5807,6 +5861,8 @@ export const ServerInfoStatusPayloadSchema = z
         relay: z.boolean().optional(),
         checkoutDiffAll: z.boolean().optional(),
         backgroundWorkspaces: z.boolean().optional(),
+        // COMPAT(connectedClients): added in v0.12.11, remove gate after 2027-06-04.
+        connectedClients: z.boolean().optional(),
       })
       .optional(),
   })
@@ -6014,6 +6070,8 @@ export const WorkspaceScriptPayloadSchema = z.object({
   health: WorkspaceScriptHealthSchema.nullable(),
   exitCode: z.number().nullable().optional().default(null),
   terminalId: z.string().nullable().optional().default(null),
+  // COMPAT(workspaceScriptTunnels): added in v0.12.11; optional so older clients and daemons agree.
+  tunnel: WorkspaceScriptTunnelSchema.nullable().optional(),
 });
 
 /**
@@ -6532,6 +6590,16 @@ export const WorkspaceScriptStopResponseMessageSchema = z.object({
   payload: WorkspaceScriptOperationPayloadSchema,
 });
 
+export const WorkspaceScriptTunnelOpenResponseMessageSchema = z.object({
+  type: z.literal("workspace.script.tunnel.open.response"),
+  payload: WorkspaceScriptOperationPayloadSchema,
+});
+
+export const WorkspaceScriptTunnelCloseResponseMessageSchema = z.object({
+  type: z.literal("workspace.script.tunnel.close.response"),
+  payload: WorkspaceScriptOperationPayloadSchema,
+});
+
 // COMPAT(desktopEditorBridge): added in v0.1.88, remove after 2026-12-03 once old clients no longer parse daemon editor RPC responses.
 export const LegacyListAvailableEditorsResponseMessageSchema = z.object({
   type: z.literal("list_available_editors_response"),
@@ -6562,6 +6630,8 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
     workspaceId: z.string(),
     archivedAt: z.string().nullable(),
     error: z.string().nullable(),
+    removedDirectory: z.boolean().optional(),
+    directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
     // An undo stopped this archive before it finished; `error` carries the reason.
     canceled: z.boolean().optional(),
   }),
@@ -8836,6 +8906,8 @@ export const JAgentDeskWorktreeArchiveResponseSchema = z.object({
   payload: z.object({
     success: z.boolean(),
     removedAgents: z.array(z.string()).optional(),
+    removedDirectory: z.boolean().optional(),
+    directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
     error: CheckoutErrorSchema.nullable(),
     requestId: z.string(),
   }),
@@ -9428,10 +9500,33 @@ const AvailableUsageReportSchema = z.object({
   balances: z.array(ProviderUsageBalanceSchema).optional(),
   details: z.array(ProviderUsageDetailSchema).optional(),
 });
+/**
+ * A failed fetch. `retryAt` is when the source says asking again can succeed, such as a vendor's
+ * rate limit ending; nothing polls the source before then except the user's Refresh.
+ */
+const UsageErrorReportSchema = z.object({
+  status: z.literal("error"),
+  error: z.string(),
+  retryAt: z.iso.datetime().optional(),
+});
 export const UsageReportSchema = z.discriminatedUnion("status", [
   AvailableUsageReportSchema,
   z.object({ status: z.literal("unavailable"), problem: UsageProblemSchema }),
-  z.object({ status: z.literal("error"), error: z.string() }),
+  UsageErrorReportSchema,
+]);
+/**
+ * When a usage source fetches. "manual" fetches only on the user's Refresh, never on a list,
+ * poll or observation. Absent means "automatic".
+ */
+export const UsageRefreshSchema = z.enum(["automatic", "manual"]);
+export type UsageRefresh = z.infer<typeof UsageRefreshSchema>;
+/**
+ * A report's latest outcome. `not_fetched` is a manual source the user has not refreshed since the
+ * daemon started; sources never return it.
+ */
+const UsageEntryReportSchema = z.discriminatedUnion("status", [
+  ...UsageReportSchema.options,
+  z.object({ status: z.literal("not_fetched") }),
 ]);
 
 export const UsageReportEntrySchema = z.object({
@@ -9443,7 +9538,9 @@ export const UsageReportEntrySchema = z.object({
   icon: z.string().optional(),
   /** Host hint for whether this report starts shown until the user overrides it. Absent means true. */
   defaultEnabled: z.boolean().optional(),
-  report: UsageReportSchema,
+  /** Absent means "automatic". */
+  refresh: UsageRefreshSchema.optional(),
+  report: UsageEntryReportSchema,
   // Successful completion time; fetchedAt remains the attempt timestamp for ordering.
   successfulAt: z.string().optional(),
   lastSuccessful: z
@@ -9455,7 +9552,7 @@ export const UsageReportEntrySchema = z.object({
         harness: z.string(),
         report: z.discriminatedUnion("status", [
           z.object({ status: z.literal("unavailable"), problem: UsageProblemSchema }),
-          z.object({ status: z.literal("error"), error: z.string() }),
+          UsageErrorReportSchema,
         ]),
       }),
     )
@@ -10095,6 +10192,8 @@ const SessionOutboundCoreOptions = [
   WorkspaceScriptListResponseMessageSchema,
   WorkspaceScriptStartResponseMessageSchema,
   WorkspaceScriptStopResponseMessageSchema,
+  WorkspaceScriptTunnelOpenResponseMessageSchema,
+  WorkspaceScriptTunnelCloseResponseMessageSchema,
   LegacyListAvailableEditorsResponseMessageSchema,
   LegacyOpenInEditorResponseMessageSchema,
   ArchiveWorkspaceResponseMessageSchema,
@@ -10452,6 +10551,8 @@ const SessionOutboundPluginOptions = [
   ...ProxyResponseSchemas,
   ...ProxyPushSchemas,
   ...AgentDetachedResponseSchemas,
+  DaemonClientsListResponseSchema,
+  DaemonClientsChangedSchema,
 ] as const;
 
 type SessionOutboundOptions = [
@@ -11692,6 +11793,8 @@ export const WSHelloMessageSchema = z.object({
   nonce: z.string().min(1).optional(),
   signature: z.string().min(1).optional(),
   devicePublicKeyB64: z.string().min(1).optional(),
+  // COMPAT(connectedClients): added in v0.12.11; older clients omit clientInfo and older daemons ignore it.
+  clientInfo: HelloClientInfoSchema.optional(),
 });
 
 export const WSRecordingStateMessageSchema = z.object({

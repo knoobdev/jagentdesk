@@ -3,6 +3,17 @@ import type { TunnelManager } from "./tunnels/index.js";
 import type { HostDial } from "@jagentdesk/client/node";
 import { ConnectedHosts, DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
+import {
+  buildConnectedClientsSnapshot,
+  createConnectedClientsNotifier,
+  type ConnectedClientIdentity,
+  type ConnectedClientRecord,
+} from "./connected-clients.js";
+import type {
+  DaemonClientsSnapshot,
+  HelloClientInfo,
+  WSClientType,
+} from "@jagentdesk/protocol/daemon-clients";
 import { HOST_ROUTE_OPCODE } from "@jagentdesk/protocol/binary-frames/index";
 import { OWNER_PERMISSIONS, type DaemonPermission } from "./authorization/index.js";
 import type { BotsService } from "./bots/service.js";
@@ -547,6 +558,9 @@ interface TrustedSessionConnection {
   kind: "trusted";
   session: Session;
   clientId: string;
+  clientType: WSClientType;
+  clientInfo: HelloClientInfo | null;
+  connectedAt: string;
   appVersion: string | null;
   clientCapabilities: Record<string, unknown> | null;
   connectionLogger: pino.Logger;
@@ -558,6 +572,7 @@ interface HubConnection {
   kind: "hub";
   session: Session;
   daemonId: string;
+  connectedAt: string;
   connectionLogger: pino.Logger;
   socket: WebSocketLike;
 }
@@ -712,6 +727,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly socketIdentities: Map<WebSocketLike, WebSocketConnectionIdentity> = new Map();
 
   private readonly externalSessionsByKey: Map<string, TrustedSessionConnection> = new Map();
+  private readonly connectedClientsNotifier = createConnectedClientsNotifier();
 
   private readonly serverId: string;
 
@@ -1526,6 +1542,73 @@ export class VoiceAssistantWebSocketServer {
     return closed;
   }
 
+  /** ADR-0087 "Connected clients": every live or retained session, newest-first after the caller. */
+  private listConnectedClientsForSession(
+    callerSession: Session | null,
+    options?: { includeInternal?: boolean },
+  ): DaemonClientsSnapshot {
+    const connections = new Set<SessionConnection>([
+      ...this.sessions.values(),
+      ...this.externalSessionsByKey.values(),
+    ]);
+    const records: ConnectedClientRecord[] = [];
+    for (const connection of connections) {
+      if (connection.kind === "hub") {
+        records.push({
+          sessionId: connection.session.getSessionId(),
+          principalId: `hub:${connection.daemonId}`,
+          clientType: "hub",
+          clientInfo: null,
+          appVersion: null,
+          permissions: connection.session.getPermissions(),
+          connectedAt: connection.connectedAt,
+          socketCount: 1,
+          isCurrentSession: connection.session === callerSession,
+          isEphemeralPlugin: false,
+          pluginId: null,
+          viaSessionId: null,
+          servesHostLink: false,
+          identity: { transport: "hub", peer: "external" },
+        });
+        continue;
+      }
+      let identity: ConnectedClientIdentity | null = null;
+      let servesHostLink = false;
+      for (const socket of connection.sockets) {
+        if (this.hostLinks.has(socket)) servesHostLink = true;
+        const socketIdentity = this.socketIdentities.get(socket);
+        if (socketIdentity)
+          identity = {
+            transport: socketIdentity.transport,
+            peer: socketIdentity.peer,
+            ...(socketIdentity.userAgent ? { userAgent: socketIdentity.userAgent } : {}),
+          };
+      }
+      const pluginId = connection.clientId.startsWith("plugin:")
+        ? connection.clientId.slice("plugin:".length)
+        : null;
+      records.push({
+        sessionId: connection.session.getSessionId(),
+        principalId: connection.principalId ?? "local",
+        clientType: connection.clientType,
+        clientInfo: connection.clientInfo,
+        appVersion: connection.appVersion,
+        permissions: connection.session.getPermissions(),
+        connectedAt: connection.connectedAt,
+        socketCount: connection.sockets.size,
+        isCurrentSession: connection.session === callerSession,
+        isEphemeralPlugin: pluginId !== null,
+        pluginId,
+        viaSessionId: null,
+        servesHostLink,
+        identity,
+      });
+    }
+    return buildConnectedClientsSnapshot(records, {
+      includeInternal: options?.includeInternal === true,
+    });
+  }
+
   /** Paired devices with at least one open socket right now (spec 15.11.1 "Connected"). */
   public listConnectedDeviceIds(): Set<string> {
     const ids = new Set<string>();
@@ -1653,6 +1736,7 @@ export class VoiceAssistantWebSocketServer {
       kind: "hub",
       session,
       daemonId: options.daemonId,
+      connectedAt: new Date().toISOString(),
       connectionLogger,
       socket: ws,
     };
@@ -1703,6 +1787,7 @@ export class VoiceAssistantWebSocketServer {
 
   public async close(): Promise<void> {
     this.prepareForShutdown();
+    this.connectedClientsNotifier.close();
     this.networkTunnel.close();
     this.sasPairing?.cancel("daemon_stopped");
     await this.connectedHosts.close();
@@ -2109,6 +2194,8 @@ export class VoiceAssistantWebSocketServer {
   private createSessionConnection(params: {
     ws: WebSocketLike;
     clientId: string;
+    clientType?: WSClientType;
+    clientInfo?: HelloClientInfo | null;
     appVersion: string | null;
     clientCapabilities: Record<string, unknown> | null;
     connectionLogger: pino.Logger;
@@ -2186,6 +2273,9 @@ export class VoiceAssistantWebSocketServer {
       kind: "trusted",
       session,
       clientId,
+      clientType: params.clientType ?? "mobile",
+      clientInfo: params.clientInfo ?? null,
+      connectedAt: new Date().toISOString(),
       appVersion,
       clientCapabilities,
       connectionLogger,
@@ -2193,6 +2283,7 @@ export class VoiceAssistantWebSocketServer {
       externalDisconnectCleanupTimeout: null,
     };
     session.updateClientCapabilities(clientCapabilities, ws);
+    this.connectedClientsNotifier.notify();
     return connection;
   }
 
@@ -2307,7 +2398,8 @@ export class VoiceAssistantWebSocketServer {
   }
 
   private createSocketSession(options: SocketSessionOptions): Session {
-    return new Session({
+    let created: Session | null = null;
+    created = new Session({
       creationService: this.creationService,
       connectedHosts: this.connectedHosts,
       sourceId: options.sourceId,
@@ -2387,6 +2479,9 @@ export class VoiceAssistantWebSocketServer {
         this.cancelPendingPairingRequest({ requestId, reason }),
       closeConnectionsForDevice: (deviceId) => this.closeConnectionsForDevice(deviceId),
       listConnectedDeviceIds: () => this.listConnectedDeviceIds(),
+      listConnectedClients: (listOptions) =>
+        this.listConnectedClientsForSession(created, listOptions),
+      observeConnectedClients: (listener) => this.connectedClientsNotifier.observe(listener),
       serviceProxy: this.serviceProxy ?? undefined,
       scriptRuntimeStore: this.scriptRuntimeStore ?? undefined,
       workspaceSetupSnapshots: this.workspaceSetupSnapshots,
@@ -2429,6 +2524,7 @@ export class VoiceAssistantWebSocketServer {
       getWebSocketRuntimeMetrics: () => this.lastRuntimeMetricsSnapshot,
       pluginRuntime: this.pluginRuntime ?? undefined,
     });
+    return created;
   }
 
   /**
@@ -2713,6 +2809,8 @@ export class VoiceAssistantWebSocketServer {
     const connection = this.createSessionConnection({
       ws,
       clientId,
+      clientType: message.clientType,
+      clientInfo: message.clientInfo ?? null,
       appVersion: message.appVersion ?? null,
       clientCapabilities: message.capabilities ?? null,
       connectionLogger,
@@ -2810,6 +2908,9 @@ export class VoiceAssistantWebSocketServer {
     }
     existing.sockets.add(ws);
     this.sessions.set(ws, existing);
+    existing.clientType = message.clientType;
+    if (message.clientInfo) existing.clientInfo = message.clientInfo;
+    this.connectedClientsNotifier.notify();
     pending.identity.sessionId = existing.session.getSessionId();
     this.syncBrowserToolsClientRegistration(existing);
     this.sendHelloResponse(ws, message);
@@ -2865,6 +2966,8 @@ export class VoiceAssistantWebSocketServer {
         uploadedImageAttachments: true,
         // COMPAT(tunnelProviders): added in v0.12.8, remove gate after 2027-06-01.
         ...(this.tunnelManager ? { tunnelProviders: true } : {}),
+        // COMPAT(workspaceScriptTunnels): added in v0.12.11, remove gate after 2027-06-04.
+        ...(this.tunnelManager ? { workspaceScriptTunnels: true } : {}),
         creationLifecycle: true,
         workspaceSetupObservation: true,
         providerInstallation: true,
@@ -3101,6 +3204,8 @@ export class VoiceAssistantWebSocketServer {
         hostStats: true,
         workspaceRequestReceipts: true,
         backgroundWorkspaces: true,
+        // COMPAT(connectedClients): added in v0.12.11, remove gate after 2027-06-04.
+        connectedClients: true,
       },
     };
   }
@@ -3274,6 +3379,7 @@ export class VoiceAssistantWebSocketServer {
     connection.sockets.delete(ws);
     connection.session.clearAgentTimelineSubscription(ws);
     this.socketIdentities.delete(ws);
+    this.connectedClientsNotifier.notify();
 
     if (connection.sockets.size === 0) {
       this.unregisterBrowserToolsClient(connection.clientId);
@@ -3354,6 +3460,7 @@ export class VoiceAssistantWebSocketServer {
     if (this.externalSessionsByKey.get(key) === connection) {
       this.externalSessionsByKey.delete(key);
     }
+    this.connectedClientsNotifier.notify();
     this.unregisterBrowserToolsClient(connection.clientId);
 
     connection.connectionLogger.trace(
@@ -4862,15 +4969,13 @@ function defaultPortForOriginProtocol(protocol: string): string | null {
   return null;
 }
 
+const CANONICAL_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0:0:0:0:0:0:0:1"]);
+
+// Only canonical loopback hosts are interchangeable; *.localhost subdomains and
+// sibling 127.x.y.z addresses remain distinct origins.
 function isLoopbackAlias(hostname: string): boolean {
   const normalized = stripIpv6Brackets(hostname).toLowerCase();
-  if (normalized === "localhost" || normalized.endsWith(".localhost")) {
-    return true;
-  }
-  if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") {
-    return true;
-  }
-  return /^127(?:\.\d{1,3}){3}$/.test(normalized);
+  return CANONICAL_LOOPBACK_HOSTS.has(normalized);
 }
 
 /**

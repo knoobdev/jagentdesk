@@ -514,6 +514,8 @@ export interface JAgentDeskDaemonConfig {
   relayEnabledMutable?: boolean;
   relayEndpoint?: string;
   relayUseTls?: boolean;
+  // Admit only protected relay clients; absent means true (Paseo #11864).
+  relayRequireProtectedSecurity?: boolean;
   // Directory of the app web build served to session-share guests as the real UI (ADR-0019).
   sessionShareAppDistDir?: string;
   git?: {
@@ -526,6 +528,8 @@ export interface JAgentDeskDaemonConfig {
   // Operator / engagement authorization context injected first into every agent's system prompt.
   operatorContext?: string;
   hideProviderJiraConnectors?: boolean;
+  /** Paseo #11189 tool groups from `daemon.tools.groups`. */
+  toolGroups?: import("@jagentdesk/protocol/messages").MutableDaemonToolGroups;
   terminalProfiles?: TerminalProfile[];
   orchestration?: OrchestrationConfig;
   staticDir: string;
@@ -658,6 +662,7 @@ function createInitialRelayConfig(config: JAgentDeskDaemonConfig): MutableDaemon
     enabled: config.relayEnabled ?? true,
     endpoint: config.relayEndpoint ?? DEFAULT_RELAY_ENDPOINT,
     useTls: config.relayUseTls ?? true,
+    requireProtectedSecurity: config.relayRequireProtectedSecurity ?? true,
   };
 }
 
@@ -709,6 +714,7 @@ function createInitialMutableDaemonConfig(config: JAgentDeskDaemonConfig): Mutab
     resumePrompt: config.resumePrompt ?? "Resume working.",
     operatorContext: config.operatorContext ?? "",
     jira: { hideProviderConnectors: config.hideProviderJiraConnectors !== false },
+    ...(config.toolGroups ? { tools: { groups: config.toolGroups } } : {}),
     orchestration: config.orchestration ?? createDefaultOrchestrationConfig(),
     ...continuityConfigFromStartup(config),
   };
@@ -1739,6 +1745,8 @@ export async function createJAgentDeskDaemon(
     const workspace = await workspaceProvisioning.createWorkspaceForDirectory(
       input.cwd,
       resolveFirstAgentPromptTitle(input.firstAgentContext),
+      undefined,
+      { inheritWorktreeProject: true },
     );
     workspaceAutoName.scheduleForDirectory({
       workspaceId: workspace.workspaceId,
@@ -2711,7 +2719,10 @@ export async function createJAgentDeskDaemon(
                       {
                         daemonKeyPair: daemonKeyPair.keyPair,
                         logger: relaySecurityLogger,
-                        requireProtectedMode: () => false,
+                        // Protected endpoint security is required unless the host turns it off
+                        // (daemon.relay.requireProtectedSecurity: false) for legacy apps.
+                        requireProtectedMode: () =>
+                          daemonConfigStore.get().relay?.requireProtectedSecurity !== false,
                       },
                       async (secured) => {
                         if (!wsServer) throw new Error("WebSocket server is not ready");
