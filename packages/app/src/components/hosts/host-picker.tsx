@@ -146,7 +146,7 @@ function AllHostsOption({
   const [hovered, setHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
-  const label = t("sidebar.display.hostFilter.all");
+  const label = t("sidebar.host.allHosts");
 
   return (
     <View
@@ -293,7 +293,7 @@ export function HostPicker({
   const options = useMemo(() => {
     const hostOptions = orderedHosts.map((host) => ({ id: host.serverId, label: host.label }));
     if (includeAllHost) {
-      hostOptions.unshift({ id: ALL_HOSTS_OPTION_ID, label: t("sidebar.display.hostFilter.all") });
+      hostOptions.unshift({ id: ALL_HOSTS_OPTION_ID, label: t("sidebar.host.allHosts") });
     }
     if (includeAddHost) {
       hostOptions.push({ id: ADD_HOST_OPTION_ID, label: t("settings.addHost") });

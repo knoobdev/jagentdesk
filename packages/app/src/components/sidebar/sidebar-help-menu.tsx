@@ -1,9 +1,7 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
-import { SidebarFooterIconHighlight } from "./sidebar-footer-icon-highlight";
 import { openChangelog } from "@/changelog";
 import { useCallback, useState } from "react";
 import { Text, View, type PressableStateCallbackType } from "react-native";
-import { Activity, CircleHelp, Keyboard, MoreVertical } from "lucide-react-native";
+import { Activity, Keyboard, MoreVertical } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
@@ -28,10 +26,8 @@ import { formatVersionWithPrefix } from "@/desktop/runtime";
 import { resolveAppVersion } from "@/utils/app-version";
 
 const ThemedActivity = withUnistyles(Activity);
-const ThemedCircleHelp = withUnistyles(CircleHelp);
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 const ThemedKeyboard = withUnistyles(Keyboard);
-const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
@@ -65,8 +61,6 @@ function HostVersionHint({ host }: { host: HostProfile }) {
 export function SidebarHelpMenu() {
   const { t } = useTranslation();
   const isCompactLayout = useIsCompactFormFactor();
-  const gumloop = useIsGumloopTheme();
-  const MenuIcon = gumloop ? ThemedMoreVertical : ThemedCircleHelp;
   const openAppDiagnostic = useAppDiagnosticStore((state) => state.open);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
   const [open, setOpen] = useState(false);
@@ -85,30 +79,19 @@ export function SidebarHelpMenu() {
     ],
     [open],
   );
-  const classicTriggerStyle = isCompactLayout ? styles.triggerTouch : styles.trigger;
-  const label = gumloop ? "More options" : t("sidebar.help.trigger");
+  const label = "More options";
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <Tooltip delayDuration={300} enabledOnDesktop={!open}>
         <TooltipTrigger asChild>
           <View>
             <DropdownMenuTrigger
-              style={gumloop ? gumloopTriggerStyle : classicTriggerStyle}
+              style={gumloopTriggerStyle}
               testID="sidebar-help"
               accessibilityRole="button"
               accessibilityLabel={label}
             >
-              {({ hovered, pressed, open: menuOpen }) => (
-                <>
-                  {gumloop ? null : <SidebarFooterIconHighlight visible={pressed || menuOpen} />}
-                  <MenuIcon
-                    size={gumloop ? 18 : ICON_SIZE.md}
-                    uniProps={
-                      gumloop || !hovered ? foregroundMutedColorMapping : foregroundColorMapping
-                    }
-                  />
-                </>
-              )}
+              <ThemedMoreVertical size={18} uniProps={foregroundMutedColorMapping} />
             </DropdownMenuTrigger>
           </View>
         </TooltipTrigger>
@@ -161,15 +144,6 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
   },
   gumloopTriggerHovered: { backgroundColor: theme.colors.surfaceSidebarHover },
-  triggerTouch: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  trigger: {
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: theme.spacing[1],
-    paddingHorizontal: theme.spacing[1],
-  },
   tooltipText: {
     fontSize: theme.fontSize.sm,
     color: theme.colors.popoverForeground,

@@ -14,7 +14,6 @@ import { botPermissionCardText } from "@/bots/permission-card-text";
 import { renderStreamRow, type RenderStreamItem } from "./stream-row";
 import { GumloopAgentHeader } from "@/components/gumloop-shell/chat-headers";
 import { GUMLOOP_MESSAGE_INDENT } from "@/components/gumloop-shell/chat-layout";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { indexBackgroundStarts, readBackgroundTimelineEvent } from "@/background-work/timeline";
 import { BackgroundTaskTimelineRow } from "@/background-work/timeline-row";
@@ -1096,7 +1095,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
-    const isGumloop = useIsGumloopTheme();
     const renderStreamItemContent = useCallback(
       (layoutItem: StreamLayoutItem) => {
         const item = layoutItem.item;
@@ -1212,14 +1210,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         // Nothing drawn (a bot's quiet reply) gets no turn header either.
         if (!rawContent) return null;
         const segment = providerSegments.get(item.id);
-        const content = isGumloop
-          ? wrapGumloopAgentItem({
-              layoutItem,
-              content: rawContent,
-              provider: segment?.provider ?? context.provider,
-              model: segment ? segment.model : agentModelLabel(context),
-            })
-          : rawContent;
+        const content = wrapGumloopAgentItem({
+          layoutItem,
+          content: rawContent,
+          provider: segment?.provider ?? context.provider,
+          model: segment ? segment.model : agentModelLabel(context),
+        });
         return renderStreamItemWithTurnFooter({
           content,
           layoutItem,
@@ -1233,7 +1229,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         context,
         getTurnIndent,
         handleForkAssistantTurn,
-        isGumloop,
         providerSegments,
         readOnly,
         renderStreamItemContent,

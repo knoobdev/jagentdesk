@@ -11,15 +11,12 @@ import { ContextStatusDot, ClusterStatusDot } from "./cluster-dot";
 import { buildClusterWorkloadsRoute } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useClusterNavStore } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopListStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { ClusterInfo, KubeContextInfo } from "@jagentdesk/protocol/cluster/rpc-schemas";
 
-/** Context rows: Gumloop's hairline divider color instead of the classic border. */
-function contextRowStyle(isGumloop: boolean) {
-  return isGumloop
-    ? [styles.contextRow, gumloopListStyles.row, gumloopListStyles.rowTwoLine]
-    : styles.contextRow;
+/** Context rows: hairline divider color. */
+function contextRowStyle() {
+  return [styles.contextRow, gumloopListStyles.row, gumloopListStyles.rowTwoLine];
 }
 
 function ContextRow({
@@ -48,13 +45,12 @@ function ContextRow({
     if (cluster) onDisconnect(cluster.id);
   }, [onDisconnect, cluster]);
 
-  const isGumloop = useIsGumloopTheme();
   let connectLabel = "Connect";
   if (busy) connectLabel = "Connecting…";
   else if (errored) connectLabel = "Retry";
 
   return (
-    <View style={contextRowStyle(isGumloop)}>
+    <View style={contextRowStyle()}>
       <View style={styles.contextHeader}>
         {cluster ? (
           <ClusterStatusDot state={cluster.state} />
@@ -112,7 +108,6 @@ export function ClustersScreen({ serverId }: { serverId: string }) {
   const client = useHostRuntimeClient(serverId);
   const clearLastCluster = useClusterNavStore((s) => s.clearLastCluster);
   const router = useRouter();
-  const isGumloop = useIsGumloopTheme();
 
   // Phones render this screen with no native header, so pad past the status
   // bar / notch. 0 on desktop, real inset on iOS + Android.
@@ -244,7 +239,7 @@ export function ClustersScreen({ serverId }: { serverId: string }) {
         {contexts.length === 0 ? (
           <Text style={styles.emptyText}>No Kubernetes contexts detected in ~/.kube/config.</Text>
         ) : (
-          <View style={isGumloop ? styles.sectionCardGumloop : styles.sectionCard}>
+          <View style={styles.sectionCardGumloop}>
             {contexts.map((ctx) => (
               <ContextRow
                 key={ctx.name}
@@ -273,7 +268,7 @@ const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
     minHeight: 0,
-    // pageCanvas is surface0 in classic themes, Gumloop's gray canvas behind white cards.
+    // pageCanvas: the canvas behind the cards.
     backgroundColor: theme.chrome.pageCanvas,
   },
   page: { flex: 1 },
@@ -328,12 +323,6 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     fontSize: theme.fontSize.xs,
     color: theme.colors.palette.red[500],
-  },
-  sectionCard: {
-    borderRadius: theme.borderRadius.lg,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    overflow: "hidden",
   },
   sectionCardGumloop: {
     borderRadius: theme.chrome.cardRadius,

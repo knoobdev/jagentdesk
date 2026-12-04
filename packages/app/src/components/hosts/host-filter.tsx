@@ -4,11 +4,11 @@ import { ChevronDown, Server } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { HostProfile } from "@/types/host-connection";
 import type { Theme } from "@/styles/theme";
+import { HostStatusIcon } from "@/hosts/host-status-icon";
 import {
   ALL_HOSTS_OPTION_ID,
   getHostPickerLabel,
   HostPicker,
-  HostStatusDotSlot,
 } from "@/components/hosts/host-picker";
 
 const ThemedServer = withUnistyles(Server);
@@ -76,7 +76,7 @@ export function HostFilter({
           {selectedHost === ALL_HOSTS_OPTION_ID ? (
             <ThemedServer size={14} uniProps={mutedColorMapping} />
           ) : (
-            <HostStatusDotSlot serverId={selectedHost} />
+            <HostStatusIcon serverId={selectedHost} size="sm" />
           )}
           <Text style={styles.filterTriggerText} numberOfLines={1}>
             {selectedHostLabel}

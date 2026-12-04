@@ -27,7 +27,6 @@ import {
   useDraftAgentCreateFlow,
   useHostRuntimeClient,
   useIsCompactFormFactor,
-  useIsGumloopTheme,
   useProvidersSnapshot,
   useSessionStore,
   type Agent,
@@ -369,7 +368,6 @@ export function DeviceChatPanel({
 }) {
   const { t } = useTranslation();
   const compact = useIsCompactFormFactor();
-  const gumloop = useIsGumloopTheme();
   const resize = usePanelResize();
   const { agent, open, setOpen } = chat;
   const close = useCallback(() => setOpen(false), [setOpen]);
@@ -386,7 +384,7 @@ export function DeviceChatPanel({
   const title = agent?.title || deviceAgentTitle(device);
   const body = (
     <>
-      <View style={gumloop && !compact ? [styles.header, styles.gumloopHeader] : styles.header}>
+      <View style={!compact ? [styles.header, styles.gumloopHeader] : styles.header}>
         <Pressable
           style={styles.titleButton}
           onPress={openFull}
@@ -396,7 +394,7 @@ export function DeviceChatPanel({
           testID="remote-device-chat-title"
         >
           <Text
-            style={gumloop && !compact ? [styles.title, styles.gumloopTitle] : styles.title}
+            style={!compact ? [styles.title, styles.gumloopTitle] : styles.title}
             numberOfLines={1}
           >
             {title}

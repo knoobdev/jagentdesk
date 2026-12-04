@@ -104,6 +104,7 @@ export { BackHeader } from "@/components/headers/back-header";
 export { Button } from "@/components/ui/button";
 export type { SheetHeader } from "@/components/adaptive-modal-sheet";
 export { Alert } from "@/components/ui/alert";
+export { HostCapabilityNotes, type HostCapabilityNote } from "@/components/host-capability-notes";
 export { Switch } from "@/components/ui/switch";
 export { CompactBackButton } from "@/components/headers/compact-back-button";
 export {
@@ -128,6 +129,7 @@ export { DiffViewer } from "@/components/diff-viewer";
 export { parseUnifiedDiff } from "@/utils/tool-call-parsers";
 export type { DesktopArgoCdBridge } from "@/desktop/host";
 export type { DesktopSignozBridge, DesktopSignozSignInResult } from "@/desktop/host";
+export type { DesktopFigmaLiveBridge, DesktopFigmaLiveSignInResult } from "@/desktop/host";
 export type { DesktopSentryBridge } from "@/desktop/host";
 export { FormTextInput, Field } from "@/components/ui/form-field";
 export { useToast } from "@/contexts/toast-context";
@@ -272,7 +274,6 @@ export { usageHistoryQueryKey, type UsageHistory } from "@/data/usage-history-qu
 export {
   useGumloopDesktopShell,
   useGumloopPageGutterStyle,
-  useIsGumloopTheme,
 } from "@/components/gumloop-shell/use-gumloop-chrome";
 
 // Fingerprint profile patches are shared with the desktop browser pane's profile sync.
@@ -357,3 +358,9 @@ export type {
 } from "./host";
 export { ChatActionCard, ChatCardButton } from "@/agent-stream/view";
 export { SettingsCard, SettingsRow } from "@/components/settings";
+export {
+  AppleAccountSetupUnavailable,
+  BuiltinAppleAccountSetup,
+  useAppleAccountSetupAvailable,
+} from "./apple-account-setup";
+export type { BuiltinAppleAccountSetupProps } from "./host";

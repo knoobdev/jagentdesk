@@ -32,21 +32,13 @@ import {
   type ProviderProfileModel,
   type ProviderRuntimeSettings,
 } from "./provider-launch-config.js";
-import { ClaudeAgentClient } from "./providers/claude/agent.js";
-import { CodexAppServerAgentClient } from "./providers/codex-app-server-agent.js";
-import { CopilotACPAgentClient } from "./providers/copilot-acp-agent.js";
-import { CursorACPAgentClient } from "./providers/cursor-acp-agent.js";
-import { GenericACPAgentClient } from "./providers/generic-acp-agent.js";
-import { KimiACPAgentClient } from "./providers/kimi-acp-agent.js";
-import { KiroACPAgentClient } from "./providers/kiro-acp-agent.js";
-import { OpenCodeRuntimeClient } from "./providers/opencode/runtime-client.js";
 import { type OpenCodeBridge } from "./providers/opencode/bridge.js";
-import { OmpAgentClient } from "./providers/omp/agent.js";
 import { type OmpRuntime } from "./providers/omp/runtime.js";
-import { PiRpcAgentClient } from "./providers/pi/agent.js";
-import { TraeACPAgentClient } from "./providers/trae-acp-agent.js";
-import { MockLoadTestAgentClient } from "./providers/mock-load-test-agent.js";
-import { MockSlowProviderClient } from "./providers/mock-slow-provider.js";
+import {
+  createAcpProviderClient,
+  getBuiltinProviderClientFactory,
+  type ProviderClientFactory,
+} from "./provider-clients.js";
 import { ToolPolicyUnsupportedError, mergeProviderOptions } from "./provider-options.js";
 import {
   AGENT_PROVIDER_DEFINITIONS,
@@ -143,7 +135,7 @@ export interface BuildProviderRegistryOptions {
   claudeSpawnEnv?: ClaudeSpawnEnvResolver;
 }
 
-interface ProviderClientFactoryOptions extends Pick<
+export interface ProviderClientFactoryOptions extends Pick<
   BuildProviderRegistryOptions,
   "workspaceGitService" | "managedProcesses" | "ompRuntime"
 > {
@@ -156,12 +148,6 @@ interface ProviderClientFactoryOptions extends Pick<
   openCodeProviderInjection?: OpenCodeProviderInjectionResolver;
   claudeSpawnEnv?: ClaudeSpawnEnvResolver;
 }
-
-type ProviderClientFactory = (
-  logger: Logger,
-  runtimeSettings?: ProviderRuntimeSettings,
-  options?: ProviderClientFactoryOptions,
-) => AgentClient;
 
 interface ResolvedProvider {
   definition: AgentProviderDefinition;
@@ -232,82 +218,6 @@ const HUB_E2E_PROVIDER_CONTRACT: ProviderContract = {
     };
   },
 };
-
-const PROVIDER_CLIENT_FACTORIES: Record<string, ProviderClientFactory> = {
-  claude: (logger, runtimeSettings, options) =>
-    new ClaudeAgentClient({
-      logger,
-      runtimeSettings,
-      ...(options?.claudeSpawnEnv && options.customProvider
-        ? {
-            spawnEnvOverlay: () =>
-              options.claudeSpawnEnv?.(options.customProvider?.id ?? "") ?? Promise.resolve(null),
-          }
-        : {}),
-    }),
-  codex: (logger, runtimeSettings, options) =>
-    new CodexAppServerAgentClient(logger, runtimeSettings, {
-      workspaceGitService: options?.workspaceGitService,
-      customProvider: options?.customProvider,
-    }),
-  copilot: (logger, runtimeSettings) =>
-    new CopilotACPAgentClient({
-      logger,
-      runtimeSettings,
-    }),
-  cursor: (logger, runtimeSettings) =>
-    new CursorACPAgentClient({
-      logger,
-      command: getCursorACPCommand(runtimeSettings),
-      env: runtimeSettings?.env,
-    }),
-  opencode: (logger, runtimeSettings, options) =>
-    new OpenCodeRuntimeClient(logger, runtimeSettings, {
-      managedProcesses: options?.managedProcesses,
-      bridge: options?.openCodeBridge,
-      ...(options?.openCodeProviderInjection && options.customProvider
-        ? {
-            providerConfigInjection: () =>
-              options.openCodeProviderInjection?.(options.customProvider?.id ?? "") ??
-              Promise.resolve(null),
-          }
-        : {}),
-    }),
-  pi: (logger, runtimeSettings) =>
-    new PiRpcAgentClient({
-      logger,
-      runtimeSettings,
-    }),
-  omp: (logger, runtimeSettings, options) =>
-    new OmpAgentClient({
-      logger,
-      runtimeSettings,
-      runtime: options?.ompRuntime,
-    }),
-  mock: (logger) => new MockLoadTestAgentClient(logger),
-  "mock-slow": () => new MockSlowProviderClient(),
-};
-
-function getCursorACPCommand(
-  runtimeSettings: ProviderRuntimeSettings | undefined,
-): [string, ...string[]] {
-  if (
-    runtimeSettings?.command?.mode === "replace" &&
-    isNonEmptyStringArray(runtimeSettings.command.argv)
-  ) {
-    return runtimeSettings.command.argv;
-  }
-
-  return ["cursor-agent", "acp"];
-}
-
-function getProviderClientFactory(provider: string): ProviderClientFactory {
-  const factory = PROVIDER_CLIENT_FACTORIES[provider];
-  if (!factory) {
-    throw new Error(`No provider client factory registered for '${provider}'`);
-  }
-  return factory;
-}
 
 function toRuntimeSettings(override?: ProviderOverride): ProviderRuntimeSettings | undefined {
   if (!override?.command && !override?.env && !override?.disallowedTools) {
@@ -904,7 +814,7 @@ function buildResolvedBuiltinProviders(
 
   for (const definition of definitions) {
     const override = providerOverrides[definition.id];
-    const factory = getProviderClientFactory(definition.id);
+    const factory = getBuiltinProviderClientFactory(definition.id);
     const mergedRuntimeSettings = mergeRuntimeSettings(
       runtimeSettings?.[definition.id],
       toRuntimeSettings(override),
@@ -1012,28 +922,14 @@ function addDerivedProviders(
         enabled: override.enabled !== false,
         derivedFromProviderId: null,
         providerOptions: configuredProviderOptions(override),
-        createBaseClient: (logger) => {
-          const acpOptions = {
+        createBaseClient: (logger) =>
+          createAcpProviderClient({
             logger,
             command,
             env: override.env,
             providerId,
             label: override.label ?? providerId,
-          };
-          if (providerId === "cursor") {
-            return new CursorACPAgentClient(acpOptions);
-          }
-          if (providerId === "kimi") {
-            return new KimiACPAgentClient(acpOptions);
-          }
-          if (providerId === "kiro") {
-            return new KiroACPAgentClient(acpOptions);
-          }
-          if (providerId === "traecli") {
-            return new TraeACPAgentClient(acpOptions);
-          }
-          return new GenericACPAgentClient(acpOptions);
-        },
+          }),
         contract:
           providerId === HUB_E2E_PROVIDER_ID
             ? HUB_E2E_PROVIDER_CONTRACT
@@ -1055,7 +951,7 @@ function addDerivedProviders(
       toRuntimeSettings(override),
     );
     const baseDefinition = baseProvider.definition;
-    const baseFactory = getProviderClientFactory(baseProviderId);
+    const baseFactory = getBuiltinProviderClientFactory(baseProviderId);
     const providerOptions = configuredProviderOptions(override) ?? baseProvider.providerOptions;
 
     resolvedProviders.set(providerId, {

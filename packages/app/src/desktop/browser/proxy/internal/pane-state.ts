@@ -52,13 +52,10 @@ function resolveRemoteUnavailablePaneState(
   proxyStatusSnapshot: CachedProxyStatus,
   localPartition: string,
 ): BrowserProxyPaneState {
-  // ADR-0065 §4: a host that cannot carry the tunnel (older daemon, routed or tailnet
-  // connection) keeps today's behaviour: the tab loads from this computer and says so.
-  if (
-    support === "daemon_update_required" ||
-    support === "routed_unsupported" ||
-    support === "transport_unsupported"
-  ) {
+  // ADR-0065 §4: a host that cannot carry the tunnel (older daemon, tailnet connection, or a
+  // routed host whose origin Electron main cannot reach) keeps today's behaviour: the tab loads
+  // from this computer and says so.
+  if (support === "daemon_update_required" || support === "transport_unsupported") {
     return {
       kind: "ready",
       partition: localPartition,

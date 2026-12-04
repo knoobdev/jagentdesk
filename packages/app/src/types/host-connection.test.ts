@@ -596,3 +596,75 @@ describe("saved host recovery", () => {
     expect(registry.unreadable.hosts).toEqual([]);
   });
 });
+
+// Paseo #11452: one daemon identity per host.
+describe("daemon identity", () => {
+  const direct: HostConnection = {
+    id: "direct:lan:6767",
+    type: "directTcp",
+    endpoint: "lan:6767",
+    password: "lan-secret",
+  };
+  const savedRelay: HostConnection = {
+    id: "relay:wss:relay.jagentdesk.local:443",
+    type: "relay",
+    endpoint: "relay.jagentdesk.local:443",
+    useTls: true,
+    daemonPublicKeyB64: "pk_saved",
+  };
+  const savedTailnet: HostConnection = {
+    id: "tailnet:100.64.0.2:6768",
+    type: "tailnet",
+    tailnetAddress: "100.64.0.2:6768",
+    daemonPublicKeyB64: "pk_saved",
+  };
+  const saved: HostProfile = {
+    ...makeHost("srv"),
+    label: "MacBook Pro",
+    connections: [direct, savedRelay, savedTailnet],
+    preferredConnectionId: savedRelay.id,
+  };
+
+  it("replaces the key on the same relay and drops the old key's other routes", () => {
+    const rotated: HostConnection = { ...savedRelay, daemonPublicKeyB64: "pk_new" };
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: [saved],
+      serverId: "srv",
+      connection: rotated,
+    });
+    expect(profile.connections).toEqual([direct, rotated]);
+    expect(profile.label).toBe("MacBook Pro");
+  });
+
+  it("drops routes to the old key when the new key arrives through another relay", () => {
+    const elsewhere: HostConnection = {
+      id: "relay:wss:other.jagentdesk.local:443",
+      type: "relay",
+      endpoint: "other.jagentdesk.local:443",
+      useTls: true,
+      daemonPublicKeyB64: "pk_new",
+    };
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: [saved],
+      serverId: "srv",
+      connection: elsewhere,
+    });
+    expect(profile.connections).toEqual([direct, elsewhere]);
+    expect(profile.preferredConnectionId).toBeNull();
+  });
+
+  it("keeps every route when the same key arrives through another relay", () => {
+    const elsewhere: HostConnection = {
+      ...savedRelay,
+      id: "relay:wss:other.jagentdesk.local:443",
+      endpoint: "other.jagentdesk.local:443",
+    };
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: [saved],
+      serverId: "srv",
+      connection: elsewhere,
+    });
+    expect(profile.connections).toEqual([direct, savedRelay, savedTailnet, elsewhere]);
+    expect(profile.preferredConnectionId).toBe(savedRelay.id);
+  });
+});

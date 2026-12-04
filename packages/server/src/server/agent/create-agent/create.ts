@@ -363,6 +363,7 @@ async function resolveSessionCreateAgent(
     text: trimmedPrompt ?? "",
     images: input.images,
     attachments: input.attachments,
+    logger: dependencies.logger,
   });
   const hasPromptContent = Array.isArray(prompt) ? prompt.length > 0 : prompt.length > 0;
   const clientMessageId = normalizeClientMessageId(input.clientMessageId);
@@ -379,6 +380,7 @@ async function resolveSessionCreateAgent(
     config: sessionConfig,
     source: input.source,
     createOptions: {
+      approveProjectResources: true,
       labels: input.labels,
       metadata: input.metadata,
       initialPrompt: trimmedPrompt,

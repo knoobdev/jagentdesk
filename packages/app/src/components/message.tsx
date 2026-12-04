@@ -1,3 +1,4 @@
+import { AppearanceText } from "@/appearance/text";
 import { useBuiltinToolCallCard } from "@/plugins/builtin/tool-call-cards";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
 import { useRevealedText } from "@/hooks/use-revealed-text";
@@ -7,7 +8,6 @@ import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import type { AgentMessage } from "@jagentdesk/protocol/agent-message";
 import { GUMLOOP_MESSAGE_INDENT } from "@/components/gumloop-shell/chat-layout";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { specModeBubbleText } from "@/components/spec-mode-bubble-text";
 import { useBuiltinUserMessageBody } from "@/plugins/builtin/surfaces";
@@ -32,6 +32,7 @@ import {
   useState,
   useEffect,
   useRef,
+  useLayoutEffect,
   memo,
   useMemo,
   useCallback,
@@ -512,9 +513,9 @@ function UserMessageText({
   }
   if (message.trim().length === 0) return null;
   return (
-    <Text selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
+    <AppearanceText selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
       {message}
-    </Text>
+    </AppearanceText>
   );
 }
 
@@ -593,7 +594,6 @@ export const UserMessage = memo(function UserMessage({
     ],
     [hasText],
   );
-  const isGumloop = useIsGumloopTheme();
   const trailingRowStyle = useMemo(
     () => [
       userMessageStylesheet.trailingRow,
@@ -662,9 +662,7 @@ export const UserMessage = memo(function UserMessage({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
-        <View
-          style={[userMessageStylesheet.bubble, isGumloop && userMessageStylesheet.gumloopBubble]}
-        >
+        <View style={[userMessageStylesheet.bubble, userMessageStylesheet.gumloopBubble]}>
           {bodyContent}
         </View>
         {hasText ? (
@@ -1156,7 +1154,9 @@ export const AssistantMessage = memo(function AssistantMessage({
     () => (renderedMessage.capped && phase === "complete" ? getUtf8ByteLength(message) : null),
     [message, phase, renderedMessage.capped],
   );
-  const revealedMessage = useRevealedText(renderedMessage.text, phase);
+  // The paced reveal re-renders only the Markdown below this View; layout reads the latest
+  // revealed text from this ref.
+  const revealedMessageRef = useRef(renderedMessage.text);
 
   const assistantContainerStyle = useMemo(
     () => [
@@ -1170,7 +1170,10 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
 
   const measureMessage = useStableEvent((event: import("react-native").LayoutChangeEvent) => {
-    setAssistantMessageHeight({ markdown: revealedMessage, ...event.nativeEvent.layout });
+    setAssistantMessageHeight({
+      markdown: revealedMessageRef.current,
+      ...event.nativeEvent.layout,
+    });
   });
   return (
     <View
@@ -1179,9 +1182,10 @@ export const AssistantMessage = memo(function AssistantMessage({
       style={assistantContainerStyle}
       onLayout={measureMessage}
     >
-      <MarkdownRenderer
-        text={revealedMessage}
-        streaming={phase !== "complete" || revealedMessage.length < renderedMessage.text.length}
+      <RevealedAssistantMarkdown
+        text={renderedMessage.text}
+        phase={phase}
+        revealedRef={revealedMessageRef}
         client={client}
         workspaceRoot={workspaceRoot}
         serverId={serverId}
@@ -1195,6 +1199,39 @@ export const AssistantMessage = memo(function AssistantMessage({
         </Text>
       ) : null}
     </View>
+  );
+});
+
+interface RevealedAssistantMarkdownProps {
+  text: string;
+  phase: MarkdownPhase;
+  revealedRef: React.RefObject<string>;
+  workspaceRoot?: string;
+  serverId?: string;
+  client?: DaemonClient | null;
+}
+
+/** Owns the paced reveal, so each reveal frame re-renders the Markdown and not the message. */
+const RevealedAssistantMarkdown = memo(function RevealedAssistantMarkdown({
+  text,
+  phase,
+  revealedRef,
+  workspaceRoot,
+  serverId,
+  client,
+}: RevealedAssistantMarkdownProps) {
+  const revealedMessage = useRevealedText(text, phase);
+  useLayoutEffect(() => {
+    revealedRef.current = revealedMessage;
+  }, [revealedRef, revealedMessage]);
+  return (
+    <MarkdownRenderer
+      text={revealedMessage}
+      streaming={phase !== "complete" || revealedMessage.length < text.length}
+      client={client}
+      workspaceRoot={workspaceRoot}
+      serverId={serverId}
+    />
   );
 });
 

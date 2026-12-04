@@ -75,7 +75,6 @@ test("an empty current page retains the cached range and settles the held footer
     serverId: SERVER_ID,
     replica,
     replaceDemandedAgentIds: () => undefined,
-    drainQueuedAgentMessage: () => undefined,
     ports: {
       canCheckFreshness: () => false,
       initialDeliveryMode: "selective",
@@ -184,7 +183,6 @@ test("replaces pre-rewind history when a live row arrives in a new epoch", async
     serverId: SERVER_ID,
     replica,
     replaceDemandedAgentIds: () => undefined,
-    drainQueuedAgentMessage: () => undefined,
     ports: {
       canCheckFreshness: () => false,
       initialDeliveryMode: "selective",
@@ -326,7 +324,6 @@ test("a chat that resumes far behind lands on the daemon's newest row and keeps 
     serverId: SERVER_ID,
     replica,
     replaceDemandedAgentIds: () => undefined,
-    drainQueuedAgentMessage: () => undefined,
     ports: {
       canCheckFreshness: () => false,
       initialDeliveryMode: "selective",

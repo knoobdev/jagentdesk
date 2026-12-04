@@ -1,3 +1,4 @@
+import { isPluginToolGroupEnabled, isToolInEnabledGroup } from "@jagentdesk/protocol/tool-groups";
 import { SessionLedgerUpdateInputSchema } from "../session-ledger/ledger-schema.js";
 import { ReportProgressInputSchema } from "@jagentdesk/protocol/agent-progress";
 import { addModelVisibleStructuredContent } from "./jagentdesk-tool-serialization.js";
@@ -23,7 +24,6 @@ import {
   type ToolHosts,
 } from "../host-operations/index.js";
 import type { FinishSubscriptions } from "../remote-finish-subscriptions/index.js";
-import { withSkillInvocation } from "../agent-prompt.js";
 import { AgentActiveTurnBehaviorSchema } from "@jagentdesk/protocol/messages";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
@@ -35,7 +35,7 @@ import { registerPluginTools } from "./plugin-tools.js";
 import { registerHostToolGroupTools, type HostToolGroups } from "./host-tool-groups.js";
 import { stat } from "node:fs/promises";
 import { z } from "zod";
-import { type BuiltinPluginId } from "@jagentdesk/protocol/builtin-plugins";
+import { BUILTIN_PLUGIN_IDS, type BuiltinPluginId } from "@jagentdesk/protocol/builtin-plugins";
 import { builtinPluginForTool } from "../../plugins/builtin/gates.js";
 import type { JsonValue } from "@jagentdesk/protocol/agent-types";
 import { ensureValidJson } from "../../json-utils.js";
@@ -88,6 +88,7 @@ import { TerminalInputModeTracker } from "@jagentdesk/protocol/terminal-input-mo
 import { type CreateJAgentDeskWorktreeWorkflowFn } from "../../worktree-session.js";
 import { computeNextRunAt, validateScheduleCadence } from "../../schedule/cron.js";
 import {
+  InvalidScheduleIdError,
   ScheduleNotFoundError,
   ScheduleStateConflictError,
   type ScheduleService,
@@ -1099,6 +1100,16 @@ function createToolCatalog(
   });
   const tools = new Map<string, JAgentDeskToolDefinition>();
   const builtinNames = new Set<string>();
+  // ADR-0087: a built-in's tool group switched off under "Enable tools" hides its tools while the
+  // built-in itself stays on.
+  const toolGroups = daemonConfigStore?.get().tools?.groups;
+  const builtinToolPlugins: ReadonlySet<BuiltinPluginId> | undefined = toolGroups?.plugins
+    ? new Set(
+        [...(options.builtinPlugins ?? BUILTIN_PLUGIN_IDS)].filter((id) =>
+          isPluginToolGroupEnabled(id, toolGroups),
+        ),
+      )
+    : options.builtinPlugins;
   const registerTool = (
     name: string,
     config: JAgentDeskToolConfig,
@@ -1123,8 +1134,10 @@ function createToolCatalog(
     )
       return;
     const plugin = builtinPluginForTool(name);
-    if (plugin && options.builtinPlugins && !options.builtinPlugins.has(plugin)) return;
+    if (plugin && builtinToolPlugins && !builtinToolPlugins.has(plugin)) return;
     if (!isJAgentDeskToolEnabled(options.jagentdeskToolPolicy, name)) return;
+    // Paseo #11189: Settings → Tools & prompts can switch off whole core tool groups.
+    if (!isToolInEnabledGroup(name, toolGroups)) return;
     const operation = hostTools.get(name);
     if (operation) {
       localHostOperations.set(name, handler);
@@ -1441,7 +1454,7 @@ function createToolCatalog(
     try {
       schedule = await scheduleService.inspect(id);
     } catch (error) {
-      if (error instanceof ScheduleNotFoundError) {
+      if (error instanceof ScheduleNotFoundError || error instanceof InvalidScheduleIdError) {
         throw new JAgentDeskToolInputError(error.message);
       }
       throw error;
@@ -1468,7 +1481,7 @@ function createToolCatalog(
     try {
       return await action();
     } catch (error) {
-      if (error instanceof ScheduleStateConflictError) {
+      if (error instanceof ScheduleStateConflictError || error instanceof InvalidScheduleIdError) {
         throw new JAgentDeskToolInputError(error.message);
       }
       throw error;
@@ -1856,6 +1869,56 @@ function createToolCatalog(
   type TopLevelCreateAgentArgs = z.infer<typeof canonicalTopLevelCreateAgentArgsSchema>;
   type LegacyTopLevelCreateAgentArgs = z.infer<typeof legacyTopLevelCreateAgentArgsSchema>;
 
+  const registerSpeakTool = () => {
+    registerTool(
+      "speak",
+      {
+        title: "Speak",
+        description:
+          "Speak text to the user via daemon-managed voice output. Blocks until playback completes.",
+        inputSchema: {
+          text: z
+            .string()
+            .trim()
+            .min(1, "text is required")
+            .max(4000, "text must be 4000 characters or fewer"),
+        },
+        outputSchema: {
+          ok: z.boolean(),
+        },
+      },
+      async (args, context) => {
+        if (!callerAgentId) {
+          throw new JAgentDeskToolInputError(
+            "speak is only available to agent-scoped tool sessions",
+          );
+        }
+        const handler = resolveSpeakHandler?.(callerAgentId) ?? null;
+        if (!handler) {
+          throw new JAgentDeskToolInputError(
+            `No speak handler registered for your session '${callerAgentId}'`,
+          );
+        }
+        await handler({
+          text: args.text,
+          callerAgentId,
+          signal: context?.signal,
+        });
+        return {
+          content: [],
+          structuredContent: ensureValidJson({ ok: true }),
+        };
+      },
+    );
+  };
+
+  // Voice-only (Paseo #11161): an agent in voice mode with agent tools off gets `speak` and
+  // nothing else.
+  if (options.voiceOnly) {
+    registerSpeakTool();
+    return toCatalog();
+  }
+
   if (orchestrationRuntime && callerAgentId && callerOrchestrationContext) {
     registerOrchestrationTools({
       registerTool,
@@ -1909,17 +1972,17 @@ function createToolCatalog(
     "remote-tasks",
     "custom-providers",
   ];
-  // After the voice-only early return: the agentic browser's tools, then skill authoring.
+  // Last: the agentic browser's tools, then skill authoring.
   const trailingBuiltinTools: BuiltinPluginId[] = ["browser-tools", "skills"];
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
     { only: earlyBuiltinTools },
   );
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
@@ -1934,16 +1997,15 @@ function createToolCatalog(
       );
   }
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
     "integrations",
   );
-  // Device, workbench and forge tools: available to every agent and registered before the
-  // voice-only early return so a voice session keeps them.
+  // Device, workbench and forge tools: available to every agent.
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
@@ -1951,64 +2013,21 @@ function createToolCatalog(
   );
   // Argo CD (spec 30.4) and any later default-slot feature tools follow Forge Hub.
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
     { except: [...earlyBuiltinTools, ...trailingBuiltinTools] },
   );
 
-  if (options.voiceOnly || options.enableVoiceTools || callerContext?.enableVoiceTools) {
-    registerTool(
-      "speak",
-      {
-        title: "Speak",
-        description:
-          "Speak text to the user via daemon-managed voice output. Blocks until playback completes.",
-        inputSchema: {
-          text: z
-            .string()
-            .trim()
-            .min(1, "text is required")
-            .max(4000, "text must be 4000 characters or fewer"),
-        },
-        outputSchema: {
-          ok: z.boolean(),
-        },
-      },
-      async (args, context) => {
-        if (!callerAgentId) {
-          throw new JAgentDeskToolInputError(
-            "speak is only available to agent-scoped tool sessions",
-          );
-        }
-        const handler = resolveSpeakHandler?.(callerAgentId) ?? null;
-        if (!handler) {
-          throw new JAgentDeskToolInputError(
-            `No speak handler registered for your session '${callerAgentId}'`,
-          );
-        }
-        await handler({
-          text: args.text,
-          callerAgentId,
-          signal: context?.signal,
-        });
-        return {
-          content: [],
-          structuredContent: ensureValidJson({ ok: true }),
-        };
-      },
-    );
-  }
-
-  if (options.voiceOnly) {
-    return toCatalog();
+  if (options.enableVoiceTools || callerContext?.enableVoiceTools) {
+    registerSpeakTool();
   }
 
   // Skill authoring is a normal chat-agent capability (not gated behind a
-  // workspace/DB/cluster), so it lives here after the voice-only early return.
+  // workspace/DB/cluster).
   builtinServerRegistry.registerAgentTools(
-    options.builtinPlugins,
+    builtinToolPlugins,
     registerTool,
     reserveBuiltinTool,
     builtinToolContext,
@@ -2345,15 +2364,17 @@ function createToolCatalog(
     "archive_workspace",
     {
       title: "Archive workspace",
-      description: "Archive a workspace and everything it owns.",
-      inputSchema: { workspaceId: z.string().min(1) },
+      description:
+        "Archive a workspace. Keep worktrees with uncommitted changes unless force is true.",
+      inputSchema: { workspaceId: z.string().min(1), force: z.boolean().optional() },
       outputSchema: {
         workspaceId: z.string(),
         archivedAgentIds: z.array(z.string()),
         removedDirectory: z.boolean(),
+        directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
       },
     },
-    async ({ workspaceId }) => {
+    async ({ workspaceId, force }) => {
       if (!options.listActiveWorkspaces) {
         throw new Error("Active workspace lister is required to archive workspaces");
       }
@@ -2370,6 +2391,7 @@ function createToolCatalog(
         }),
         {
           requestId: "mcp:archive_workspace",
+          force,
           scope: { kind: "workspace", workspaceId: workspace.workspaceId },
         },
       );
@@ -2379,6 +2401,9 @@ function createToolCatalog(
           workspaceId,
           archivedAgentIds: result.archivedAgentIds,
           removedDirectory: result.removedDirectory,
+          ...(result.directoryLeftBehind
+            ? { directoryLeftBehind: result.directoryLeftBehind }
+            : {}),
         }),
       };
     },
@@ -2928,11 +2953,11 @@ function createToolCatalog(
       throw new JAgentDeskToolInputError(`Agent ${agentId} not found`);
     }
     let notifying = false;
-    const receipt = enqueueAgentMessage(
+    const receipt = await enqueueAgentMessage(
       { agentManager, agentStorage, logger: childLogger },
       {
         recipientId: agentId,
-        prompt,
+        text: prompt,
         source: {
           kind: "agent-message",
           agentId: senderAgentId,
@@ -2942,18 +2967,8 @@ function createToolCatalog(
         },
         sessionMode,
         activeTurnBehavior,
-        preparePrompt: skillIds?.length
-          ? (preparedPrompt) =>
-              withSkillInvocation({
-                agentManager,
-                agentStorage,
-                agentId,
-                prompt: preparedPrompt,
-                skillIds,
-                skillInvocation: options.builtinDaemon?.port("skillInvocation") ?? null,
-                logger: childLogger,
-              })
-          : undefined,
+        // The queue builds the invocation at dispatch, so the skills survive a restart.
+        ...(skillIds?.length ? { skillIds } : {}),
         // Arm right before dispatch so the notification follows this task's turn.
         beforeDispatch: async () => {
           if (background) await armFinishNotification();
@@ -3043,7 +3058,6 @@ function createToolCatalog(
         await registration.ready;
         return true;
       }
-
       // Every agent send uses the shared queue; native skill prefixes are added at dispatch.
       if (callerAgentId) {
         return await sendQueuedAgentPrompt({
@@ -3080,6 +3094,25 @@ function createToolCatalog(
         }
         throw error;
       });
+
+      // Queued messages ahead of it need their own turn first (Paseo #11722), so it waits there.
+      if (dispatchResult.disposition === "queued") {
+        const { receipt } = dispatchResult;
+        void receipt.dispatched.catch(() => undefined);
+        return {
+          content: [],
+          structuredContent: ensureValidJson({
+            success: true,
+            deliveryStatus: receipt.status,
+            messageId: receipt.messageId,
+            activeTurnBehavior: receipt.activeTurnBehavior,
+            status: agentManager.getAgent(agentId)?.lifecycle ?? "idle",
+            lastMessage: null,
+            permission: null,
+            guidance: receipt.guidance,
+          }),
+        };
+      }
 
       // If not running in background, wait for completion
       if (!background) {

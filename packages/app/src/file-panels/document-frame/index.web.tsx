@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useRetainedPanelReleased } from "@/components/retained-panel";
 import { documentFrameSandbox } from "./sandbox";
 
 const frameStyle = { flex: 1, minHeight: 0, border: "none", backgroundColor: "white" } as const;
@@ -27,7 +28,9 @@ export function DocumentFrame({ url, testID }: { url: string; testID?: string })
     return () => lifetime.abort();
   }, [url]);
 
-  if (!url.startsWith("blob:") || document?.url !== url) return null;
+  // A sandboxed frame is its own renderer process: a panel left for five minutes lets it go.
+  const released = useRetainedPanelReleased();
+  if (!url.startsWith("blob:") || document?.url !== url || released) return null;
   return (
     <iframe
       title="Document preview"

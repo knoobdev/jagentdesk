@@ -49,8 +49,6 @@ import {
   type ImportProviderSessionContext,
   type ImportProviderSessionInput,
   type ListImportableSessionsOptions,
-  type ResolveAgentCreateConfigInput,
-  type ResolveAgentCreateConfigResult,
   type McpServerConfig,
   type ProviderCatalog,
   type SteerActiveTurnOptions,
@@ -66,9 +64,13 @@ import {
   runProviderRefreshActivity,
 } from "../provider-refresh-deadline.js";
 import {
-  isDefaultAgentCreateConfigUnattended,
-  resolveDefaultAgentCreateConfig,
-} from "../create-agent-mode.js";
+  isOpenCodeCreateConfigUnattended,
+  OPENCODE_AUTO_ACCEPT_FEATURE_ID,
+  OPENCODE_BUILD_MODE_ID,
+  OPENCODE_LEGACY_FULL_ACCESS_MODE_ID,
+  resolveOpenCodeCreateConfig,
+  withOpenCodeAutoAccept,
+} from "./opencode-create-config.js";
 import {
   checkProviderLaunchAvailable,
   createProviderEnvSpec,
@@ -146,10 +148,6 @@ const OPENCODE_CAPABILITIES: AgentCapabilityFlags = {
   supportsRewindBoth: true,
 };
 
-const OPENCODE_BUILD_MODE_ID = "build";
-
-const OPENCODE_LEGACY_FULL_ACCESS_MODE_ID = "full-access";
-
 const OPENCODE_DEFAULT_VARIANT_ID = "default";
 
 const EMPTY_OPENCODE_EVENT_SOURCE: OpenCodeEventSource = {
@@ -177,8 +175,6 @@ function createOpenCodeMessageId(
     .slice(-12);
   return `msg_${ascending}${random(14)}`;
 }
-
-const OPENCODE_AUTO_ACCEPT_FEATURE_ID = "auto_accept";
 
 const OPENCODE_PERSISTED_SESSION_LIMIT = 200;
 
@@ -262,60 +258,6 @@ function openCodeOpenOptionsPatch(input: {
   return isOpenCodeAutoAcceptEnabled(input.opened) && !isOpenCodeAutoAcceptEnabled(input.given)
     ? { [OPENCODE_AUTO_ACCEPT_FEATURE_ID]: true }
     : {};
-}
-
-function withOpenCodeAutoAccept(
-  providerOptions: ProviderOptions | undefined,
-  enabled: boolean,
-): ProviderOptions {
-  return {
-    ...providerOptions,
-    [OPENCODE_AUTO_ACCEPT_FEATURE_ID]: enabled,
-  };
-}
-
-function resolveOpenCodeCreateConfig(
-  input: ResolveAgentCreateConfigInput,
-): ResolveAgentCreateConfigResult {
-  const legacyFullAccess = input.requestedMode === OPENCODE_LEGACY_FULL_ACCESS_MODE_ID;
-  const parent = input.parent;
-  const isUnattendedCreate = input.unattended || parent?.isUnattended === true;
-  const inheritsUnattended = input.requestedMode === undefined && isUnattendedCreate;
-  const inheritedOpenCodeMode =
-    inheritsUnattended && parent?.provider === input.provider
-      ? (parent.modeId ?? undefined)
-      : undefined;
-  const requestedMode = legacyFullAccess
-    ? OPENCODE_BUILD_MODE_ID
-    : (input.requestedMode ?? inheritedOpenCodeMode);
-  const providerOptions =
-    legacyFullAccess ||
-    (isUnattendedCreate && input.providerOptions?.[OPENCODE_AUTO_ACCEPT_FEATURE_ID] === undefined)
-      ? withOpenCodeAutoAccept(input.providerOptions, true)
-      : input.providerOptions;
-
-  if (inheritsUnattended && requestedMode === undefined) {
-    // Unattendedness for OpenCode is carried by auto_accept (set above), not
-    // by any particular agent. Leave the mode unset so OpenCode uses its own
-    // default agent — `build` may not exist in the user's OpenCode config.
-    return { modeId: undefined, providerOptions };
-  }
-
-  const resolved = resolveDefaultAgentCreateConfig({
-    ...input,
-    requestedMode,
-    providerOptions,
-  });
-  return { ...resolved, providerOptions };
-}
-
-function isOpenCodeCreateConfigUnattended(
-  input: Parameters<typeof isDefaultAgentCreateConfigUnattended>[0],
-): boolean {
-  return (
-    isDefaultAgentCreateConfigUnattended(input) ||
-    input.config.providerOptions?.[OPENCODE_AUTO_ACCEPT_FEATURE_ID] === true
-  );
 }
 
 const OPENCODE_AUTO_ACCEPT_CONTROL: AgentOptionControl = {
@@ -5066,19 +5008,27 @@ class OpenCodeAgentSession implements AgentSession {
       sessionID: this.sessionId,
       directory: this.config.cwd,
     });
+    if (sessionResponse.error || !sessionResponse.data) {
+      throw new Error(
+        `Failed to load OpenCode session ${this.sessionId}: ${
+          sessionResponse.error ? toDiagnosticErrorMessage(sessionResponse.error) : "empty response"
+        }`,
+      );
+    }
+
     const response = await this.client.session.messages({
       sessionID: this.sessionId,
       directory: this.config.cwd,
     });
-
     if (response.error || !response.data) {
-      return;
+      throw new Error(
+        `Failed to load OpenCode session messages for ${this.sessionId}: ${
+          response.error ? toDiagnosticErrorMessage(response.error) : "empty response"
+        }`,
+      );
     }
 
-    const messages = filterOpenCodeRevertedMessages(
-      response.data,
-      sessionResponse.error ? null : sessionResponse.data?.revert,
-    );
+    const messages = filterOpenCodeRevertedMessages(response.data, sessionResponse.data.revert);
     for (const message of messages) {
       for (const event of buildOpenCodeReplayTimelineEvents(message)) {
         yield event;

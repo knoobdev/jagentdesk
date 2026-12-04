@@ -1,4 +1,3 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useMemo, type ReactNode } from "react";
 import type { LayoutChangeEvent } from "react-native";
 import { View, type StyleProp, type ViewStyle } from "react-native";
@@ -7,7 +6,6 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import {
   HEADER_INNER_HEIGHT,
   HEADER_INNER_HEIGHT_MOBILE,
-  HEADER_TOP_PADDING_MOBILE,
   useIsCompactFormFactor,
 } from "@/constants/layout";
 import { WindowChromeSafeArea } from "@/utils/desktop-window";
@@ -41,33 +39,26 @@ export function ScreenHeader({
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const isMobile = useIsCompactFormFactor();
-  const gumloop = useIsGumloopTheme();
-  // Only add extra padding on mobile for better touch targets; on desktop, only use safe area insets
-  const topPadding = isMobile ? HEADER_TOP_PADDING_MOBILE : 0;
-  const baseHorizontalPadding = isMobile ? theme.spacing[2] : theme.spacing[3];
-
-  const innerStyle = useMemo(
-    () => [styles.inner, { paddingTop: insets.top + topPadding }],
-    [insets.top, topPadding],
-  );
+  // Phones render the shell's compact header instead, so this frame only lays out wider screens.
+  const innerStyle = useMemo(() => [styles.inner, { paddingTop: insets.top }], [insets.top]);
   const rowStyle = useMemo(
     () => [
       styles.row,
-      !isMobile && desktopHeight ? { height: desktopHeight } : null,
+      desktopHeight ? { height: desktopHeight } : null,
       borderless && styles.borderless,
     ],
-    [borderless, desktopHeight, isMobile],
+    [borderless, desktopHeight],
   );
   const leftCombinedStyle = useMemo(() => [styles.left, leftStyle], [leftStyle]);
   const rightCombinedStyle = useMemo(() => [styles.right, rightStyle], [rightStyle]);
 
-  if (gumloop && isMobile) return null;
+  if (isMobile) return null;
   return (
     <View style={styles.header}>
       <View style={innerStyle}>
         <WindowChromeSafeArea
           placement="inline"
-          horizontalPadding={baseHorizontalPadding}
+          horizontalPadding={theme.spacing[3]}
           onLayout={onRowLayout}
           style={rowStyle}
         >

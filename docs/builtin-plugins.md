@@ -19,8 +19,10 @@ do not rename them.
 | `jira`             | Jira                                          | on      |               |
 | `argocd`           | Argo CD                                       | on      | `clusters`    |
 | `signoz`           | SigNoz ([guide](signoz.md))                   | off     |               |
+| `figcraft`         | FigCraft ([guide](figcraft.md))               | off     |               |
 | `mcp-manager`      | MCP servers ([guide](mcp-manager.md))         | on      |               |
 | `devices`          | Devices & simulators ([guide](simulators.md)) | on      |               |
+| `sideload`         | Sideload ([guide](simulators.md))             | on      |               |
 | `workbench`        | Workbench                                     | on      | `devices`     |
 | `forge-hub`        | Forge Hub ([forges](forge-providers.md))      | on      |               |
 | `skills`           | Skills                                        | on      |               |
@@ -35,7 +37,7 @@ do not rename them.
 
 The same Built-in list also holds `bots` ([Bots](bots.md)), `worktree-include`, the bundled
 provider plugins and the `*-usage-source` plugins. Those keep the SDK runtime described in
-[Plugins](plugins.md#bundled-plugins); this doc covers the 22 features above. The manifest in
+[Plugins](plugins.md#bundled-plugins); this doc covers the 23 features above. The manifest in
 `plugins/<id>/jagentdesk-plugin.json` is the source of truth for names, defaults and dependencies.
 
 ## Turning a built-in off
@@ -81,6 +83,16 @@ While a built-in is off:
 
 `server_info.features` flags derive from the same state (`BUILTIN_PLUGIN_FEATURES` in
 `packages/protocol/src/builtin-plugins.ts`), so older apps also hide disabled features.
+
+To keep a built-in on but take its tools away from agents, use its tool group under Settings →
+host → Tools & prompts → Enable tools (ADR-0087). Every enabled built-in that gives agents tools has
+one, and so does each MCP server a built-in ships (FigCraft's `figcraft` and `figma`); browser tools
+keep their own card. The switches live in `daemon.tools.groups.plugins.<id>` and
+`daemon.tools.groups.mcpServers.<id>` (absent means on). A change rebuilds the tool catalog at once,
+but it does not resume runtimes the way a built-in switch does: a provider that read its tool list
+at launch sees the change from its next launch. `BUILTIN_PLUGIN_TOOL_GROUPS` in
+`packages/protocol/src/tool-groups.ts` is the list; `plugin-tool-groups.test.ts` fails when a
+built-in registers tools without a group.
 
 ## Worktrees
 
@@ -158,8 +170,8 @@ would load it, and its CommonJS entry pulls raw React Native into the app's unit
   the caller id and labels, `requestPermission` / `requestHostToolPermission` (approval stays in
   core), the cluster and database registries, `service(handle)` and `provided(key)`. Do not check
   live plugin state in a tool handler. `slot` keeps catalog order: core installs each slot at a
-  fixed position, and a feature registers at most once per slot (Devices adds Sideload tools to
-  `accounts` and `sim_*` to `late`).
+  fixed position, and a feature registers at most once per slot (Sideload adds its tools to
+  `accounts`, Devices adds `sim_*` to `late`).
 - `host.backgroundService(create)` returns a handle to one instance per daemon, started and stopped
   with the plugin. `start(signal)` gets a new abort signal per enable; start and stop each have
   five seconds. Optional `idle()` runs once when the daemon starts with the plugin off.
@@ -173,7 +185,10 @@ would load it, and its CommonJS entry pulls raw React Native into the app's unit
 - `host.provide(key, get)` serves a port declared in `BuiltinPorts`. Core flows read ports
   (prompt delivery reads `skillInvocation` and `memory`, spawn reads `specMode`), and features that `require`
   this one read `BuiltinProvidedServices` entries with `provided(key)`. Devices provides the
-  simulator installer that Workbench's `sim_install_batch` uses.
+  simulator installer that Workbench's `sim_install_batch` uses. A consumer that works without the
+  provider reads it with `enabledPort(key)` instead and does not list it in `requires`: Devices
+  signs WebDriverAgent through Sideload's `sideload.signer` and answers `sideload_unavailable`
+  while Sideload is off, because an iPhone already signed keeps working (ADR-0085).
 - `host.botTriggerSource(source)` adds a source to the Bots poller while the plugin is on.
 
 Several daemons run in one test process, so keep daemon state in these per-daemon helpers, never in
@@ -211,6 +226,9 @@ renderers, tool call cards, attachment sources and pills, per-host mounts, messa
 assistant turn), agent inspector tabs, agent tracker pills, a Settings → host section page and permission card bodies.
 Read the interface for each signature.
 
+- `appleAccountSetup` is the client counterpart of a port: Sideload fills it, and Devices' touch
+  setup renders `BuiltinAppleAccountSetup` from the host API. While Sideload is off it shows
+  "Signing the control app needs the Sideload plugin." with "Turn on Sideload".
 - A permission card body (`permissionCard`) matches requests by their `metadata` and replaces only the
   body: core keeps the title, the buttons and the pending-permissions listing, so any device can answer. It is
   not filtered by host plugin state, because the request only exists when the feature's daemon side asked.
@@ -219,7 +237,8 @@ Read the interface for each signature.
   (`buildSettingsHostSectionItemRoute`) passes `itemId`, so a detail page never asks which item.
 - Use one destination for desktop and mobile. `group: "Tools"` puts it in the sidebar's Tools
   group. Order comes from `APP_NAV_ORDER` in `packages/app/src/components/sidebar/nav-order.ts`;
-  add a new destination there. `hostCapabilities` hides it on hosts that report none of them.
+  add a new destination there. `hostCapabilities` hides it only on hosts whose OS runs none of
+  them; a missing tool is a note on the page ([Host tools](host-tools.md#app)).
 - A destination drills the sidebar into the feature's left panel only when the feature registers
   one for its segment. `routeSegments` adds list/detail segments, `shortTitle` sets the drill-in
   title, and `section: true` makes a desktop-only section that also replaces the header (Argo CD).

@@ -4,7 +4,6 @@ import { StyleSheet } from "react-native-unistyles";
 import { useHostRuntimeClient } from "../../../packages/app/src/plugins/builtin/host-api";
 import { AdaptiveModalSheet } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import {
   gumloopListStyles,
   gumloopTabStyles,
@@ -85,7 +84,6 @@ interface ClusterHelmViewProps {
 
 export function ClusterHelmView({ serverId, clusterId }: ClusterHelmViewProps) {
   const client = useHostRuntimeClient(serverId);
-  const isGumloop = useIsGumloopTheme();
   const [releases, setReleases] = useState<HelmRelease[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -193,24 +191,12 @@ export function ClusterHelmView({ serverId, clusterId }: ClusterHelmViewProps) {
   return (
     <View style={styles.container}>
       <View style={styles.tableHeader}>
-        <Text style={[styles.tableHeaderName, isGumloop && gumloopListStyles.columnHeader]}>
-          Name
-        </Text>
-        <Text style={[styles.tableHeaderNamespace, isGumloop && gumloopListStyles.columnHeader]}>
-          Namespace
-        </Text>
-        <Text style={[styles.tableHeaderChart, isGumloop && gumloopListStyles.columnHeader]}>
-          Chart
-        </Text>
-        <Text style={[styles.tableHeaderRev, isGumloop && gumloopListStyles.columnHeader]}>
-          Rev
-        </Text>
-        <Text style={[styles.tableHeaderStatus, isGumloop && gumloopListStyles.columnHeader]}>
-          Status
-        </Text>
-        <Text style={[styles.tableHeaderUpdated, isGumloop && gumloopListStyles.columnHeader]}>
-          Updated
-        </Text>
+        <Text style={[styles.tableHeaderName, gumloopListStyles.columnHeader]}>Name</Text>
+        <Text style={[styles.tableHeaderNamespace, gumloopListStyles.columnHeader]}>Namespace</Text>
+        <Text style={[styles.tableHeaderChart, gumloopListStyles.columnHeader]}>Chart</Text>
+        <Text style={[styles.tableHeaderRev, gumloopListStyles.columnHeader]}>Rev</Text>
+        <Text style={[styles.tableHeaderStatus, gumloopListStyles.columnHeader]}>Status</Text>
+        <Text style={[styles.tableHeaderUpdated, gumloopListStyles.columnHeader]}>Updated</Text>
       </View>
       <FlatList
         data={releases}
@@ -244,13 +230,9 @@ const HelmReleaseRow = React.memo(function HelmReleaseRow({
   onSelectRelease,
 }: HelmReleaseRowProps) {
   const handlePress = useCallback(() => onSelectRelease(release), [onSelectRelease, release]);
-  const isGumloop = useIsGumloopTheme();
 
   return (
-    <Pressable
-      style={[styles.releaseRow, isGumloop && gumloopListStyles.row]}
-      onPress={handlePress}
-    >
+    <Pressable style={[styles.releaseRow, gumloopListStyles.row]} onPress={handlePress}>
       <Text style={styles.releaseName} numberOfLines={1}>
         {release.name}
       </Text>
@@ -271,14 +253,12 @@ const HelmReleaseRow = React.memo(function HelmReleaseRow({
 
 // ── Detail Modal ──
 
-/** Values / History: boxed buttons in classic, Gumloop's underlined text tabs otherwise. */
-function tabItemStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tabItem, active && styles.tabItemActive];
+/** Values / History: underlined text tabs. */
+function tabItemStyle(active: boolean) {
   return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
 }
 
-function tabItemTextStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tabItemText, active && styles.tabItemTextActive];
+function tabItemTextStyle(active: boolean) {
   return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
 }
 
@@ -357,16 +337,15 @@ function ClusterHelmDetail({
 
   const handleTabValues = useCallback(() => setTab("values"), []);
   const handleTabHistory = useCallback(() => setTab("history"), []);
-  const isGumloop = useIsGumloopTheme();
 
   return (
     <AdaptiveModalSheet header={header} visible onClose={onClose} scrollable={false}>
-      <View style={isGumloop ? styles.tabBarGumloop : styles.tabBar}>
-        <Pressable style={tabItemStyle(isGumloop, tab === "values")} onPress={handleTabValues}>
-          <Text style={tabItemTextStyle(isGumloop, tab === "values")}>Values</Text>
+      <View style={styles.tabBarGumloop}>
+        <Pressable style={tabItemStyle(tab === "values")} onPress={handleTabValues}>
+          <Text style={tabItemTextStyle(tab === "values")}>Values</Text>
         </Pressable>
-        <Pressable style={tabItemStyle(isGumloop, tab === "history")} onPress={handleTabHistory}>
-          <Text style={tabItemTextStyle(isGumloop, tab === "history")}>History</Text>
+        <Pressable style={tabItemStyle(tab === "history")} onPress={handleTabHistory}>
+          <Text style={tabItemTextStyle(tab === "history")}>History</Text>
         </Pressable>
       </View>
 
@@ -503,10 +482,8 @@ function HelmRevisionRow({ revision, rollbackRev, rollingBack, onRollback }: Hel
     [onRollback, revision.revision],
   );
 
-  const isGumloop = useIsGumloopTheme();
-
   return (
-    <View style={[styles.historyRow, isGumloop && gumloopListStyles.row]}>
+    <View style={[styles.historyRow, gumloopListStyles.row]}>
       <Text style={styles.historyRev}>{revision.revision}</Text>
       <Text style={styles.historyStatus} numberOfLines={1}>
         {revision.status}
@@ -544,7 +521,6 @@ function HelmHistoryContent({ client, clusterId, namespace, name }: HelmHistoryC
   const [rollingBack, setRollingBack] = useState(false);
   const [rollbackError, setRollbackError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const isGumloop = useIsGumloopTheme();
 
   const loadHistory = useCallback(() => {
     if (!client) {
@@ -637,15 +613,9 @@ function HelmHistoryContent({ client, clusterId, namespace, name }: HelmHistoryC
       ) : null}
       <View style={styles.historyTable}>
         <View style={styles.historyHeader}>
-          <Text style={[styles.historyHeaderRev, isGumloop && gumloopListStyles.columnHeader]}>
-            Rev
-          </Text>
-          <Text style={[styles.historyHeaderStatus, isGumloop && gumloopListStyles.columnHeader]}>
-            Status
-          </Text>
-          <Text style={[styles.historyHeaderUpdated, isGumloop && gumloopListStyles.columnHeader]}>
-            Updated
-          </Text>
+          <Text style={[styles.historyHeaderRev, gumloopListStyles.columnHeader]}>Rev</Text>
+          <Text style={[styles.historyHeaderStatus, gumloopListStyles.columnHeader]}>Status</Text>
+          <Text style={[styles.historyHeaderUpdated, gumloopListStyles.columnHeader]}>Updated</Text>
           <View style={styles.historyHeaderAction} />
         </View>
         {revisions.map((rev) => (
@@ -814,14 +784,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     textAlign: "right",
   },
   // ── Tab bar ──
-  tabBar: {
-    flexDirection: "row",
-    gap: theme.spacing[1],
-    paddingBottom: theme.spacing[3],
-    borderBottomWidth: theme.borderWidth[1],
-    borderBottomColor: theme.colors.border,
-    marginBottom: theme.spacing[3],
-  },
   tabBarGumloop: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -829,26 +791,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.chrome.cardBorder,
     marginBottom: theme.spacing[3],
-  },
-  tabItem: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  tabItemActive: {
-    backgroundColor: theme.colors.surface2,
-    borderColor: theme.colors.foregroundMuted,
-  },
-  tabItemText: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.foreground,
-  },
-  tabItemTextActive: {
-    color: theme.colors.foreground,
   },
   // ── Values ──
   valuesScroll: {

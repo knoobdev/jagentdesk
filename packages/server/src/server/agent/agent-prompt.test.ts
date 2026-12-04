@@ -6,7 +6,9 @@ import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentStorage } from "./agent-storage.js";
 import {
+  enqueueAgentMessage,
   formatSystemNotificationPrompt,
+  getAgentMessageDelivery,
   isSystemInjectedEnvelope,
   sendPromptToAgent,
   setupFinishNotification,
@@ -63,6 +65,12 @@ interface FinishNotificationScenario {
   finishChild(): void;
   finishChildAndReadParentPrompt(): Promise<string>;
   wasParentPrompted(): boolean;
+  /** Every prompt the caller received, in order. */
+  parentPrompts: string[];
+  /** The child messages its caller (send_agent_prompt), during its running turn. */
+  childReportsToCaller(text: string): Promise<void>;
+  /** The child's turn starts, optionally followed by a tool call. */
+  startChildTurn(toolCall?: { callId: string; name: string }): void;
 }
 
 function createFinishNotificationScenario(
@@ -71,6 +79,7 @@ function createFinishNotificationScenario(
   let subscriber: ((event: AgentManagerEvent) => void) | null = null;
   let resolveParentPrompt: ((prompt: string) => void) | null = null;
   let parentPrompted = false;
+  const parentPrompts: string[] = [];
 
   const childAgent: ManagedAgent = Object.create(null);
   Reflect.set(childAgent, "id", "child-agent");
@@ -119,6 +128,7 @@ function createFinishNotificationScenario(
   Reflect.set(agentManager, "deferPromptUntilPermissionResolved", () => {});
   Reflect.set(agentManager, "streamAgent", (_agentId: string, prompt: string) => {
     parentPrompted = true;
+    parentPrompts.push(prompt);
     resolveParentPrompt?.(prompt);
     if (options?.parentPromptError) throw options.parentPromptError;
     return (async function* noop() {})();
@@ -143,6 +153,9 @@ function createFinishNotificationScenario(
 
   return {
     startWatchingChild() {
+      // The stub keeps one subscriber: create the queue first so the watch is the one that hears
+      // the child.
+      void getAgentMessageDelivery({ agentManager, agentStorage, logger: createTestLogger() });
       setupFinishNotification({
         agentManager,
         agentStorage,
@@ -181,8 +194,76 @@ function createFinishNotificationScenario(
     wasParentPrompted() {
       return parentPrompted;
     },
+    parentPrompts,
+    async childReportsToCaller(text) {
+      const receipt = await enqueueAgentMessage(
+        { agentManager, agentStorage, logger: createTestLogger() },
+        {
+          recipientId: "caller-agent",
+          text,
+          source: { kind: "agent-message", agentId: "child-agent" },
+        },
+      );
+      void receipt.dispatched.catch(() => undefined);
+      // The stub never reports the caller's run as started; the prompt reaching it is enough.
+      while (!parentPrompts.some((prompt) => prompt.includes(text))) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    },
+    startChildTurn(toolCall) {
+      childAgent.lifecycle = "running";
+      subscriber?.({ type: "agent_state", agent: childAgent });
+      subscriber?.({
+        type: "agent_stream",
+        agentId: "child-agent",
+        event: { type: "turn_started", provider: "codex" },
+      });
+      if (toolCall)
+        subscriber?.({
+          type: "agent_stream",
+          agentId: "child-agent",
+          event: {
+            type: "timeline",
+            provider: "codex",
+            item: {
+              type: "tool_call",
+              callId: toolCall.callId,
+              name: toolCall.name,
+              status: "running",
+              error: null,
+              detail: { type: "plain_text", text: "" },
+            },
+          },
+        });
+    },
   };
 }
+
+test("a child that already reported to its caller gets no redundant finished notice (Paseo #11583)", async () => {
+  const scenario = createFinishNotificationScenario();
+  scenario.startWatchingChild();
+
+  scenario.startChildTurn();
+  await scenario.childReportsToCaller("Done: tests pass.");
+  scenario.finishChild();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(scenario.parentPrompts).toHaveLength(1);
+  expect(scenario.parentPrompts[0]).toContain("Done: tests pass.");
+});
+
+test("tool work after the report brings the finished notice back (Paseo #11583)", async () => {
+  const scenario = createFinishNotificationScenario();
+  scenario.startWatchingChild();
+
+  scenario.startChildTurn();
+  await scenario.childReportsToCaller("Halfway there.");
+  scenario.startChildTurn({ callId: "after-report", name: "shell" });
+  const finished = scenario.finishChildAndReadParentPrompt();
+
+  await expect(finished).resolves.toContain("finished");
+  expect(scenario.parentPrompts).toHaveLength(2);
+});
 
 test("isSystemInjectedEnvelope matches the envelope formatSystemNotificationPrompt produces", () => {
   expect(isSystemInjectedEnvelope(formatSystemNotificationPrompt("child finished"))).toBe(true);

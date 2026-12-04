@@ -531,7 +531,6 @@ function StatusWorkspaceRowWithMenu({
   const toast = useToast();
   const [isHidingWorkspace, setIsHidingWorkspace] = useState(false);
   const [isRenameOpen, setIsRenameOpen] = useState(false);
-  const isArchiving = workspace.archivingAt !== null || isHidingWorkspace;
 
   const redirectAfterArchive = useCallback(() => {
     redirectIfArchivingActiveWorkspace({
@@ -553,6 +552,10 @@ function StatusWorkspaceRowWithMenu({
     onArchiveStarted: redirectAfterArchive,
     onSetHiding: setIsHidingWorkspace,
   });
+  const isArchiving =
+    workspace.archivingAt !== null || isHidingWorkspace || archiveController.isConfirming;
+  const showArchiveIndicator =
+    workspace.archivingAt !== null || archiveController.isShowingArchiveIndicator;
 
   const handleArchive = useCallback(() => {
     if (isArchiving) return;
@@ -628,8 +631,9 @@ function StatusWorkspaceRowWithMenu({
         showShortcutBadge={showShortcutBadge}
         onPress={onPress}
         isArchiving={isArchiving}
+        showArchiveIndicator={showArchiveIndicator}
         archiveLabel={t("sidebar.workspace.actions.archive")}
-        archiveStatus={isArchiving ? "pending" : "idle"}
+        archiveStatus={showArchiveIndicator ? "pending" : "idle"}
         archivePendingLabel={t("sidebar.workspace.actions.archiving")}
         onSelectWorkspace={handleSelectWorkspace}
         onArchive={handleArchive}
@@ -666,6 +670,7 @@ function StatusWorkspaceRowInner({
   showShortcutBadge,
   onPress,
   isArchiving,
+  showArchiveIndicator,
   archiveLabel,
   archiveStatus = "idle",
   archivePendingLabel,
@@ -689,6 +694,7 @@ function StatusWorkspaceRowInner({
   showShortcutBadge: boolean;
   onPress: () => void;
   isArchiving: boolean;
+  showArchiveIndicator: boolean;
   archiveLabel?: string;
   archiveStatus?: "idle" | "pending" | "success";
   archivePendingLabel?: string;
@@ -729,13 +735,18 @@ function StatusWorkspaceRowInner({
   });
 
   return (
-    <SidebarWorkspaceRowFrame workspace={workspace} isSelectionMode={isSelectionMode}>
+    <SidebarWorkspaceRowFrame
+      workspace={workspace}
+      isSelectionMode={isSelectionMode}
+      showArchiveIndicator={showArchiveIndicator}
+    >
       {({ isHovered, contextMenuOpen, onContextMenuOpenChange, hoverHandlers }) => {
         const showShortcut = showShortcutBadge && shortcutNumber !== null;
         const {
           showDiffStat,
           showKebab: showKebabInSlot,
           showArchiveButton,
+          showArchivingSpinner,
           showScrim,
         } = resolveTrailingActionVisibility({
           hasDiffStat: Boolean(workspace.diffStat),
@@ -744,6 +755,7 @@ function StatusWorkspaceRowInner({
           isTouchPlatform,
           showShortcut,
           isSelectionMode,
+          showArchiveIndicator,
         });
         const shouldRenderActionSlot = Boolean(onArchive || workspace.diffStat);
         const workspaceRowStyle = getStatusWorkspaceRowStyle({ selected: rowSelected, isHovered });
@@ -788,7 +800,8 @@ function StatusWorkspaceRowInner({
                 leadingProjectIconDataUri={projectIconDataUri}
                 scriptIconKind={scriptIconKind}
                 isHovered={isHovered}
-                isLoading={isArchiving}
+                isLoading={false}
+                showArchiveIndicator={showArchiveIndicator}
                 isSelectionMode={isSelectionMode}
                 isBulkSelected={isBulkSelected}
                 shortcutNumber={shortcutNumber}
@@ -801,6 +814,7 @@ function StatusWorkspaceRowInner({
                     showBase={showDiffStat}
                     showKebab={showKebabInSlot}
                     showArchiveButton={showArchiveButton}
+                    showArchivingSpinner={showArchivingSpinner}
                     showScrim={showScrim}
                     isPinned={isPinned}
                     onTogglePin={onTogglePin}
@@ -830,6 +844,7 @@ function StatusWorkspaceActionSlot({
   showBase,
   showKebab,
   showArchiveButton,
+  showArchivingSpinner,
   showScrim,
   isPinned,
   onTogglePin,
@@ -848,6 +863,7 @@ function StatusWorkspaceActionSlot({
   showBase: boolean;
   showKebab: boolean;
   showArchiveButton: boolean;
+  showArchivingSpinner: boolean;
   showScrim: boolean;
   isPinned?: boolean;
   onTogglePin?: () => void;
@@ -878,9 +894,11 @@ function StatusWorkspaceActionSlot({
         scrim={showScrim}
         workspaceKey={workspace.workspaceKey}
         onArchiveButtonPress={showArchiveButton ? onArchive : undefined}
+        showArchiveIndicator={showArchivingSpinner}
       >
         {kebab.showKebab && onArchive ? (
           <SidebarWorkspaceMenu
+            serverId={workspace.serverId}
             {...kebab.menuProps}
             workspaceKey={workspace.workspaceKey}
             onCopyPath={onCopyPath}

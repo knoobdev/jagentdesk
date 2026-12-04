@@ -8,6 +8,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { builtinPluginStrings } from "./builtin-plugins";
 // Vietnamese (Tiếng Việt). Partial translation of the app shell; any missing key
@@ -41,6 +42,7 @@ export const vi = {
   sentry: sentryStrings.vi,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   subagents: {
     title: "Các tác tử con",
@@ -233,8 +235,6 @@ export const vi = {
       addIssueOrPr_mr: "Thêm issue hoặc MR",
       dropImagesHere: "Thả ảnh vào đây",
       dropFilesHere: "Thả tệp vào đây",
-      editQueuedMessage: "Sửa tin nhắn đã xếp hàng",
-      sendQueuedMessageNow: "Gửi tin nhắn đã xếp hàng ngay",
       openImage: "Mở ảnh đính kèm",
       removeImage: "Xoá ảnh đính kèm",
       removeFile: "Xoá tệp đính kèm",
@@ -277,6 +277,7 @@ export const vi = {
       noHost: "Không có host",
       switchTitle: "Đổi host",
       searchPlaceholder: "Tìm host...",
+      allHosts: "Tất cả host",
     },
     actions: {
       addProject: "Thêm dự án",

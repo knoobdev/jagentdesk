@@ -30,7 +30,7 @@ Workspace archive runs lifecycle teardown from the exact `cwd` but removes only 
 `worktreeRoot` after its last active reference disappears. Worktree recovery recreates that backing
 checkout from `mainRepoRoot`, then restores the relative path from `worktreeRoot` to `cwd`.
 
-JAgentDesk uses **file-based JSON persistence** for its core records. [Bots](bots.md) use SQLite (`bots/bots.sqlite`) for their transactional records and trigger deduplication. All data is validated at runtime with Zod schemas, and the schema file named in each section is the field reference. Core stores write atomically: write a temp file in the target directory, then rename it into place. There is no schema-versioning framework. Schemas add optional fields with defaults; the one record migration is the `workspaceId` backfill in `packages/server/src/server/migrations/`, and `persisted-config.ts` normalizes a few legacy provider and speech entries inline.
+JAgentDesk uses **file-based JSON persistence** for its core records. [Bots](bots.md) use SQLite (`bots/bots.sqlite`) for their transactional records and trigger deduplication, and agent message queues live in the [daemon database](#daemon-database). All data is validated at runtime with Zod schemas, and the schema file named in each section is the field reference. Core stores write atomically: write a temp file in the target directory, then rename it into place. There is no schema-versioning framework. Schemas add optional fields with defaults; the one record migration is the `workspaceId` backfill in `packages/server/src/server/migrations/`, and `persisted-config.ts` normalizes a few legacy provider and speech entries inline.
 
 All server-side stores live under `$JAGENTDESK_HOME` (defaults to `~/.jagentdesk`).
 
@@ -56,8 +56,7 @@ $JAGENTDESK_HOME/
 ├── agents/
 │   └── {sanitized-cwd}/
 │       └── {agentId}.json               # One file per agent
-├── agent-timelines/
-│   └── {agentId}.json                   # Projected-timeline snapshot (cache, safe to delete)
+├── agent-timelines/                     # v0.12.10 snapshots not imported yet (kept on failure)
 ├── schedules/
 │   └── {scheduleId}.json                # One file per schedule
 ├── chat/
@@ -68,6 +67,7 @@ $JAGENTDESK_HOME/
 │   └── bots.sqlite                      # Bots, items, rooms, trigger dedupe
 ├── orchestration/
 │   └── runtime.json                     # Orchestration assignments and handbacks
+├── jagentdesk.db                        # Daemon database (SQLite): agent histories, message queues
 ├── projects/
 │   ├── projects.json                    # Project registry
 │   ├── workspaces.json                  # Workspace registry
@@ -92,9 +92,8 @@ The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` b
 
 Each agent is stored as a separate JSON file, grouped by project directory. The record holds
 identity, configuration, the provider persistence handle, and status. It does not hold the
-timeline: the daemon keeps projected items in memory, snapshots them to `agent-timelines/`, and
-rebuilds them from provider history when the snapshot no longer matches
-([timeline-sync.md](timeline-sync.md#reopening-an-agent)).
+timeline: that lives in the [daemon database](#daemon-database)
+([timeline-sync.md](timeline-sync.md#where-history-comes-from)).
 
 Fields whose meaning the schema does not show:
 
@@ -113,6 +112,50 @@ Fields whose meaning the schema does not show:
 Terminals are live daemon state, not persisted JSON records. A terminal carries a `workspaceId` while it is running; workspace-scoped terminal lists include only terminals with the matching `workspaceId`. Legacy live terminals without an owner remain visible to unscoped terminal reads but contribute to no workspace status.
 
 Terminal activity contributes to the workspace status bucket **per `workspaceId`**: a working terminal drives `running` onto the workspace it carries only. Same-`cwd` siblings are untouched; terminal visibility is likewise `workspaceId`-scoped.
+
+---
+
+## Daemon database
+
+`$JAGENTDESK_HOME/jagentdesk.db` is one SQLite file that the daemon opens at startup with `node:sqlite`
+(`packages/server/src/server/daemon-database/`; `server/database/` is the Databases built-in).
+Agent histories and their provider children (`timeline_*`, Paseo #11410) and agent message queues
+live here. Each store is a `SchemaModule`: its own table-name prefix and an append-only list of
+migrations. The `timeline` module follows Paseo's migrations exactly; JAgentDesk's own timeline
+tables (pending provider imports, imported-snapshot versions) are a separate module,
+`timeline_provider_import`, so the two never collide.
+
+- **Migrations.** Startup runs every module's pending migrations in one transaction, so a failed
+  migration leaves the file as it was. `schema_versions` records each module's version and
+  `min_reader_version`. Mark a migration `breaking` when an older daemon cannot read the result,
+  for example a dropped or renamed column. An older daemon then refuses to start with
+  `DatabaseSchemaTooNewError`. Additive migrations leave older daemons working, and they ignore
+  modules they do not know. This matters because the app and the daemon update separately, and a
+  user can run an older daemon on the same `$JAGENTDESK_HOME`.
+- **Failure.** A file that SQLite cannot open stops the daemon with `DatabaseOpenError`, which
+  names the path. The daemon does not delete or recreate the file.
+- **Deleting an agent** deletes its history and its children's. Archiving keeps them.
+- **Access.** The file holds every prompt and reply, so the daemon sets it and its `-wal` and `-shm`
+  files to mode `0600` on every open. SQLite gives the WAL files it creates the mode of the database
+  file.
+- **Durability.** The database uses WAL with `synchronous = NORMAL`. A power loss can drop the
+  last commits but does not corrupt the file.
+- **Checkpoints.** A checkpoint syncs the file to disk and takes up to 100 ms. SQLite's
+  auto-checkpoint runs it on the committing thread, which stalled the event loop during streaming.
+  The daemon turns it off and checkpoints from a worker thread with its own connection. If the
+  worker exits, the daemon turns auto-checkpoint back on.
+- **Transactions.** `write` and `read` callbacks are synchronous, so a transaction never spans an
+  `await` and transactions never interleave.
+- **Node.** `node:sqlite` needs Node 22.16 or later. Node 22 prints an experimental warning once,
+  when the daemon opens the database.
+
+### Agent message queues
+
+`AgentMessageQueueStore` stores undelivered per-recipient messages in `agent_message_queue_items`
+and monotonic per-recipient sequence counters in `agent_message_queue_recipients`. Message text and
+structured payloads are stored as JSON strings so NUL bytes and lone surrogates round-trip through
+`node:sqlite`. JAgentDesk's second migration adds `skill_ids_json` for a message's native skills.
+See [agent-lifecycle.md](agent-lifecycle.md#agent-messages).
 
 ---
 

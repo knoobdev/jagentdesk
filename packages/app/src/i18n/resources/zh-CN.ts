@@ -10,6 +10,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -25,6 +26,7 @@ export const zhCN: TranslationResources = {
   sentry: sentryStrings.zhCN,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -199,6 +201,26 @@ export const zhCN: TranslationResources = {
       dictation: "听写",
       interruptBeforeVoice: "启动语音模式前请先中断 Agent",
     },
+    queue: {
+      title: "排队消息",
+      edit: "编辑排队消息",
+      sendNow: "立即发送排队消息",
+      cancel: "取消排队消息",
+      paused: "队列已暂停，发送消息后继续",
+      sentBy: "由 {{title}} 发送",
+      agentFinished: "{{title}} 已完成",
+      agentErrored: "{{title}} 出错",
+      agentNeedsPermission: "{{title}} 需要权限",
+      agentClosed: "{{title}} 已关闭",
+      changeRequestUpdate: "PR 更新",
+      changeRequestUpdate_mr: "MR 更新",
+      switchesTo: "切换到 {{provider}}",
+      attachmentCount_one: "{{count}} 个附件",
+      attachmentCount_other: "{{count}} 个附件",
+      alreadySending: "消息正在发送",
+      loadFailed: "无法加载队列",
+      retry: "重试",
+    },
     attachments: {
       addImage: "添加图片",
       pasteImage: "粘贴图片",
@@ -207,9 +229,8 @@ export const zhCN: TranslationResources = {
       addIssueOrPr_mr: "添加 issue 或 MR",
       dropImagesHere: "将图片拖放到这里",
       dropFilesHere: "Drop files here",
-      editQueuedMessage: "编辑排队消息",
-      sendQueuedMessageNow: "立即发送排队消息",
       openImage: "打开图片附件",
+      removeAttachment: "移除附件",
       removeImage: "移除图片附件",
       removeFile: "Remove file attachment",
       openGithub: "打开 {{kind}} {{number}}",
@@ -221,6 +242,7 @@ export const zhCN: TranslationResources = {
       removeReview: "移除 review 附件",
     },
     errors: {
+      removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       failedToSend: "发送消息失败",
       failedToCreateAgent: "创建 Agent 失败",
       noHostSelected: "未选择 Host",
@@ -937,6 +959,23 @@ export const zhCN: TranslationResources = {
         jagentdesk: "Memorable",
         direct: "直接地址",
       },
+      tunnel: {
+        title: "隧道",
+        connecting: "正在连接...",
+        reconnecting: "正在重新连接...",
+        ephemeralNote: "临时 URL",
+        openUrl: "打开隧道 URL",
+        copyUrl: "复制隧道 URL",
+        stop: "停止隧道",
+        loadingProviders: "正在检查隧道提供程序...",
+        noProviders: "没有可用的隧道提供程序。",
+        providersLoadFailed: "无法加载隧道提供程序。",
+        retry: "重试",
+        openFailed: "无法为 {{scriptName}} 打开隧道",
+        stopFailed: "无法停止 {{scriptName}} 的隧道",
+        errorFallback: "隧道连接失败。",
+        unavailable: "不可用",
+      },
       states: {
         runningCount: "{{count}} 个运行中",
         running: "正在运行",
@@ -1277,6 +1316,7 @@ export const zhCN: TranslationResources = {
       noHost: "没有 Host",
       switchTitle: "切换 Host",
       searchPlaceholder: "搜索 Hosts...",
+      allHosts: "所有 Hosts",
     },
     actions: {
       addProject: "添加 project",
@@ -1863,6 +1903,35 @@ export const zhCN: TranslationResources = {
       hostDisconnected: "Host 未连接",
     },
   },
+  connectedClients: {
+    title: "已连接的客户端",
+    thisDevice: "此设备",
+    loading: "正在加载已连接的客户端...",
+    empty: "没有已连接的客户端",
+    unavailable: "无法加载已连接的客户端",
+    updateTitle: "更新此主机以查看已连接的客户端",
+    updateHint: "此主机暂不支持报告已连接的客户端",
+    permissionTitle: "需要访问管理权限",
+    permissionHint: "当前会话无权查看已连接的客户端",
+    errorTitle: "无法加载已连接的客户端",
+    transport: {
+      local: "本地",
+      tailscale: "Tailscale",
+      relay: "中继",
+      hub: "Hub",
+      via: "经由 {{host}}",
+      viaHost: "经由主机",
+      direct: "直连",
+    },
+    kind: {
+      desktop: "桌面端",
+      web: "网页端",
+      mobile: "移动端",
+      hub: "Hub",
+      plugin: "插件",
+      client: "客户端",
+    },
+  },
   pairing: {
     hostConfirmation: {
       title: "Connect to this host?",
@@ -1911,9 +1980,12 @@ export const zhCN: TranslationResources = {
         description: "加入你的 tailnet 以直接连接。",
       },
     },
+    hostPassword: {
+      title: "{{host}} 的密码",
+      label: "主机密码",
+    },
     direct: {
       title: "直接连接",
-      helper: "输入 JAgentDesk server 的地址。",
       fields: {
         host: "Host",
         port: "端口",
@@ -1922,10 +1994,10 @@ export const zhCN: TranslationResources = {
         useSsl: "使用 SSL",
         connectionUri: "连接 URI",
       },
-      advanced: {
-        label: "高级",
-        show: "显示高级选项",
-        hide: "隐藏高级选项",
+      modes: {
+        form: "表单",
+        uri: "URI",
+        uriOnlyLink: "配对链接只能以 URI 形式使用",
       },
       passwordVisibility: {
         show: "显示密码",
@@ -2078,6 +2150,7 @@ export const zhCN: TranslationResources = {
       loading: "正在加载文件...",
       noPreview: "没有可用预览",
       binaryPreviewUnavailable: "二进制预览不可用",
+      tooLargeToDisplay: "此文件过大，无法显示",
       failedToLoad: "加载文件失败",
       failedToLoadPreview: "加载文件预览失败",
       editor: {
@@ -2413,6 +2486,14 @@ export const zhCN: TranslationResources = {
     },
     general: {
       title: "通用",
+      pluginExecutionBypass: {
+        label: "无需询问直接运行插件",
+        description: "任何已连接的主机都可以在 JAgentDesk 内运行插件代码，并访问您的其他主机",
+        confirmTitle: "无需询问直接运行插件？",
+        confirmMessage:
+          "任何已连接的主机都可以在 JAgentDesk 内运行插件代码，并访问您连接的其他主机。仅在信任您连接的每个主机时开启此选项。",
+        confirmAction: "开启",
+      },
       browserData: {
         title: "浏览器数据",
         siteData: "Cookie 和网站数据",
@@ -2827,9 +2908,27 @@ export const zhCN: TranslationResources = {
         title: "编排",
         unavailable: "连接到这个 Host 以管理编排",
         enableTools: {
-          title: "启用 JAgentDesk tools",
-          hint: "Agent 将能够管理 worktree、Agent 和计划",
-          accessibilityLabel: "注入 JAgentDesk tools",
+          title: "启用工具",
+          hint: "允许 JAgentDesk 和插件为智能体提供工具。",
+          accessibilityLabel: "启用工具",
+        },
+        groups: {
+          orchestration: {
+            title: "编排",
+            hint: "管理工作区、智能体、终端和脚本",
+          },
+          schedules: {
+            title: "计划任务",
+            hint: "创建和管理计划任务与心跳",
+          },
+          changeRequests: {
+            title: "PR 监控",
+            hint: "监控 Pull Request 和 Merge Request 的更新",
+          },
+        },
+        pluginGroups: {
+          hint: "供代理使用的 {{name}} 工具",
+          mcpHint: "供代理使用的 {{name}} MCP 工具",
         },
         systemPrompt: {
           title: "System prompt",
@@ -3394,6 +3493,27 @@ export const zhCN: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "评分卡",
+      health: "健康度",
+      review: "安全扫描",
+      checksPassed: "{{total}} 项中通过 {{passed}} 项",
+      signals: { hygiene: "规范性", maintenance: "维护" },
+      reviewStatuses: { passed: "通过", failed: "未通过" },
+      repositoryScan: "仓库扫描 {{commit}}",
+      npmScan: "npm 包扫描 {{version}}",
+      findings: "{{blocking}} 个阻断问题，{{advisory}} 个提示",
+      scannedOn: "扫描于 {{date}}",
+      noReview: "此目录条目暂无安全扫描。",
+      reviewCaption: "由社区目录自动检查，并非人工审核。",
+    },
+    updates: {
+      title: "更新",
+      release: "发布 {{version}}",
+      push: "最近一次推送到仓库",
+      open: "打开",
+    },
+    related: { title: "相关插件" },
     detail: {
       author: "Author",
       version: "Version",
@@ -3756,6 +3876,7 @@ export const zhCN: TranslationResources = {
     options: "设置",
     host: "主机",
     refreshFailed: "无法刷新用量",
+    notFetched: "尚未检查。{{source}} 用量仅在你刷新时更新。",
     noHosts: "没有已连接的主机",
     agentError: "无法加载用量：{{reason}}",
     pin: "固定",
@@ -3815,6 +3936,7 @@ export const zhCN: TranslationResources = {
       resetTimePassed: "重置时间已过",
       resettingNow: "正在重置",
       resetsIn: "将在 {{duration}}后重置",
+      retryingIn: "将在 {{duration}}后重试",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}} {{time}}",
       limitReached: "已达到上限",

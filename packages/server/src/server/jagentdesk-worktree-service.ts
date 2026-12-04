@@ -85,6 +85,7 @@ export async function createJAgentDeskWorktree(
           path: createdWorktree.worktree.worktreePath,
           branch: createdWorktree.worktree.branchName,
           sourceCheckout: workspaceCwdPlan.sourceCheckout,
+          untrusted: Boolean(createdWorktree.untrustedSource),
         },
       });
     }
@@ -118,6 +119,7 @@ export async function createJAgentDeskWorktree(
       expectsInitialAgent: Boolean(input.firstAgentContext),
       background: input.background,
       callerWorkspaceId: input.callerWorkspaceId,
+      untrustedSource: createdWorktree.untrustedSource,
       ...(input.createdBy ? { createdBy: input.createdBy } : {}),
     });
 

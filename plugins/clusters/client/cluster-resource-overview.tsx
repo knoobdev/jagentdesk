@@ -4,7 +4,6 @@ import { StyleSheet } from "react-native-unistyles";
 import { PodStatusDot } from "./cluster-dot";
 import { ClusterResourceEvents } from "./cluster-resource-events";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import {
   gumloopChipStyles,
   gumloopListStyles,
@@ -171,10 +170,8 @@ function buildRows(kind: string, spec: Obj, status: Obj, md: Obj, data?: Obj): R
   return rows;
 }
 
-/** Section label: small uppercase caption in classic, Gumloop's bordered group pill otherwise. */
+/** Section label: bordered group pill. */
 function SectionTitle({ title, count }: { title: string; count?: number }) {
-  const isGumloop = useIsGumloopTheme();
-  if (!isGumloop) return <Text style={styles.sectionTitle}>{title}</Text>;
   return (
     <View style={styles.groupRowGumloop}>
       <View style={gumloopListStyles.groupPill}>
@@ -208,11 +205,10 @@ function RevealButton({
 }
 
 function SummarySection({ rows }: { rows: Row[] }) {
-  const isGumloop = useIsGumloopTheme();
   return (
-    <View style={isGumloop ? styles.gridGumloop : styles.grid}>
+    <View style={styles.gridGumloop}>
       {rows.map((r) => (
-        <View key={r.label} style={[styles.gridRow, isGumloop && gumloopListStyles.row]}>
+        <View key={r.label} style={[styles.gridRow, gumloopListStyles.row]}>
           <Text style={styles.gridLabel}>{r.label}</Text>
           <Text style={styles.gridValue} numberOfLines={2}>
             {r.value}
@@ -224,11 +220,10 @@ function SummarySection({ rows }: { rows: Row[] }) {
 }
 
 function ChipList({ entries }: { entries: [string, string][] }) {
-  const isGumloop = useIsGumloopTheme();
   return (
     <View style={styles.chips}>
       {entries.map(([k, v]) => (
-        <View key={k} style={[styles.chip, isGumloop && gumloopChipStyles.chip]}>
+        <View key={k} style={[styles.chip, gumloopChipStyles.chip]}>
           <Text style={styles.chipText} numberOfLines={1}>
             {k}
             {v ? `: ${v}` : ""}
@@ -258,7 +253,6 @@ export function ClusterResourceOverview({
   // inline per-key Show/Hide toggle on the Data rows.
   revealSecret?: () => Promise<{ data: Record<string, string> | null; error: string | null }>;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const [revealedData, setRevealedData] = useState<Record<string, string> | null>(null);
   const [shownKeys, setShownKeys] = useState<Set<string>>(() => new Set());
   const [revealing, setRevealing] = useState(false);
@@ -397,7 +391,7 @@ export function ClusterResourceOverview({
         <View style={styles.section}>
           <SectionTitle title="Containers" count={containers.length} />
           {containers.map((c) => (
-            <View key={c.name} style={[styles.containerRow, isGumloop && gumloopListStyles.row]}>
+            <View key={c.name} style={[styles.containerRow, gumloopListStyles.row]}>
               {c.ready === undefined ? null : (
                 <PodStatusDot phase={c.ready ? "Running" : "Pending"} />
               )}
@@ -421,7 +415,7 @@ export function ClusterResourceOverview({
         <View style={styles.section}>
           <SectionTitle title="Conditions" count={conditions.length} />
           {conditions.map((c) => (
-            <View key={c.type} style={[styles.condRow, isGumloop && gumloopListStyles.row]}>
+            <View key={c.type} style={[styles.condRow, gumloopListStyles.row]}>
               <Text style={styles.condType} numberOfLines={1}>
                 {c.type}
               </Text>
@@ -467,25 +461,12 @@ const styles = StyleSheet.create((theme: Theme) => ({
   container: { flex: 1, minHeight: 0 },
   content: { padding: theme.spacing[3], gap: theme.spacing[4] },
   section: { gap: theme.spacing[2] },
-  sectionTitle: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foregroundExtraMuted,
-    textTransform: "uppercase" as const,
-    letterSpacing: 0.5,
-  },
   groupRowGumloop: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   gridGumloop: {
     borderWidth: 1,
     borderColor: theme.chrome.cardBorder,
     borderRadius: theme.chrome.cardRadius,
     backgroundColor: theme.chrome.cardBackground,
-    overflow: "hidden",
-  },
-  grid: {
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
     overflow: "hidden",
   },
   gridRow: {

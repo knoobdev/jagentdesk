@@ -10,6 +10,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -25,6 +26,7 @@ export const ar: TranslationResources = {
   sentry: sentryStrings.ar,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -214,6 +216,26 @@ export const ar: TranslationResources = {
       dictation: "الإملاء",
       interruptBeforeVoice: "قم بمقاطعة الوكيل قبل بدء الوضع الصوتي",
     },
+    queue: {
+      title: "الرسائل المنتظرة",
+      edit: "تعديل الرسالة في قائمة الانتظار",
+      sendNow: "إرسال الرسالة المنتظرة الآن",
+      cancel: "إلغاء الرسالة المنتظرة",
+      paused: "قائمة الانتظار متوقفة حتى ترسل رسالة",
+      sentBy: "أُرسلت بواسطة {{title}}",
+      agentFinished: "انتهى {{title}}",
+      agentErrored: "حدث خطأ في {{title}}",
+      agentNeedsPermission: "يحتاج {{title}} إلى إذن",
+      agentClosed: "أُغلق {{title}}",
+      changeRequestUpdate: "تحديث PR",
+      changeRequestUpdate_mr: "تحديث MR",
+      switchesTo: "ينتقل إلى {{provider}}",
+      attachmentCount_one: "المرفقات: {{count}}",
+      attachmentCount_other: "المرفقات: {{count}}",
+      alreadySending: "الرسالة قيد الإرسال بالفعل",
+      loadFailed: "تعذر تحميل قائمة الانتظار",
+      retry: "إعادة المحاولة",
+    },
     attachments: {
       addImage: "أضف صورة",
       pasteImage: "لصق صورة",
@@ -222,9 +244,8 @@ export const ar: TranslationResources = {
       addIssueOrPr_mr: "أضف مشكلة أو MR",
       dropImagesHere: "إسقاط الصور هنا",
       dropFilesHere: "Drop files here",
-      editQueuedMessage: "تحرير الرسالة في قائمة الانتظار",
-      sendQueuedMessageNow: "إرسال رسالة في قائمة الانتظار الآن",
       openImage: "فتح مرفق الصورة",
+      removeAttachment: "إزالة المرفق",
       removeImage: "إزالة مرفق الصورة",
       removeFile: "Remove file attachment",
       openGithub: "افتح {{kind}} {{number}}",
@@ -236,6 +257,7 @@ export const ar: TranslationResources = {
       removeReview: "إزالة مرفق المراجعة",
     },
     errors: {
+      removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       failedToSend: "فشل في إرسال الرسالة",
       failedToCreateAgent: "فشل في إنشاء الوكيل",
       noHostSelected: "لم يتم تحديد مضيف",
@@ -959,6 +981,23 @@ export const ar: TranslationResources = {
         jagentdesk: "Memorable",
         direct: "مباشر",
       },
+      tunnel: {
+        title: "نفق",
+        connecting: "جارٍ الاتصال...",
+        reconnecting: "جارٍ إعادة الاتصال...",
+        ephemeralNote: "رابط مؤقت",
+        openUrl: "فتح رابط النفق",
+        copyUrl: "نسخ رابط النفق",
+        stop: "إيقاف النفق",
+        loadingProviders: "جارٍ التحقق من مزوّدي الأنفاق...",
+        noProviders: "لا يوجد مزوّدو أنفاق متاحون.",
+        providersLoadFailed: "فشل تحميل مزوّدي الأنفاق.",
+        retry: "إعادة المحاولة",
+        openFailed: "فشل فتح النفق لـ {{scriptName}}",
+        stopFailed: "فشل إيقاف النفق لـ {{scriptName}}",
+        errorFallback: "فشل النفق.",
+        unavailable: "غير متاح",
+      },
       states: {
         runningCount: "{{count}} قيد التشغيل",
         running: "جري",
@@ -1323,6 +1362,7 @@ export const ar: TranslationResources = {
       noHost: "لا مضيف",
       switchTitle: "تبديل المضيف",
       searchPlaceholder: "بحث عن المضيفين...",
+      allHosts: "كل المضيفين",
     },
     actions: {
       addProject: "إضافة مشروع",
@@ -1927,6 +1967,35 @@ export const ar: TranslationResources = {
       hostDisconnected: "Host غير متصل",
     },
   },
+  connectedClients: {
+    title: "العملاء المتصلون",
+    thisDevice: "هذا الجهاز",
+    loading: "جارٍ تحميل العملاء المتصلين...",
+    empty: "لا يوجد عملاء متصلون",
+    unavailable: "تعذّر تحميل العملاء المتصلين",
+    updateTitle: "حدّث هذا المضيف لعرض العملاء المتصلين",
+    updateHint: "هذا المضيف لا يبلّغ عن العملاء المتصلين بعد",
+    permissionTitle: "مطلوب إذن إدارة الوصول",
+    permissionHint: "جلستك لا تملك إذن عرض العملاء المتصلين",
+    errorTitle: "تعذّر تحميل العملاء المتصلين",
+    transport: {
+      local: "محلي",
+      tailscale: "Tailscale",
+      relay: "التتابع",
+      hub: "Hub",
+      via: "عبر {{host}}",
+      viaHost: "عبر مضيف",
+      direct: "مباشر",
+    },
+    kind: {
+      desktop: "سطح المكتب",
+      web: "الويب",
+      mobile: "الجوّال",
+      hub: "Hub",
+      plugin: "إضافة",
+      client: "عميل",
+    },
+  },
   pairing: {
     hostConfirmation: {
       title: "Connect to this host?",
@@ -1975,9 +2044,12 @@ export const ar: TranslationResources = {
         description: "انضم إلى tailnet الخاص بك لاتصال مباشر.",
       },
     },
+    hostPassword: {
+      title: "كلمة المرور لـ {{host}}",
+      label: "كلمة مرور المضيف",
+    },
     direct: {
       title: "اتصال مباشر",
-      helper: "أدخل عنوان خادم JAgentDesk.",
       fields: {
         host: "Host",
         port: "ميناء",
@@ -1986,10 +2058,10 @@ export const ar: TranslationResources = {
         useSsl: "استخدم طبقة المقابس الآمنة",
         connectionUri: "معرف URI للاتصال",
       },
-      advanced: {
-        label: "متقدم",
-        show: "عرض متقدم",
-        hide: "إخفاء المتقدمة",
+      modes: {
+        form: "نموذج",
+        uri: "URI",
+        uriOnlyLink: "روابط الاقتران تعمل كـ URI فقط",
       },
       passwordVisibility: {
         show: "إظهار كلمة المرور",
@@ -2144,6 +2216,7 @@ export const ar: TranslationResources = {
       loading: "جارٍ تحميل الملف...",
       noPreview: "لا تتوفر معاينة",
       binaryPreviewUnavailable: "المعاينة الثنائية غير متاحة",
+      tooLargeToDisplay: "هذا الملف كبير جدًا بحيث لا يمكن عرضه",
       failedToLoad: "فشل تحميل الملف",
       failedToLoadPreview: "فشل تحميل معاينة الملف",
       editor: {
@@ -2484,6 +2557,15 @@ export const ar: TranslationResources = {
     },
     general: {
       title: "عام",
+      pluginExecutionBypass: {
+        label: "تشغيل الإضافات دون سؤال",
+        description:
+          "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل JAgentDesk والوصول إلى المضيفين الآخرين",
+        confirmTitle: "تشغيل الإضافات دون سؤال؟",
+        confirmMessage:
+          "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل JAgentDesk والوصول إلى المضيفين المتصلين الآخرين. فعّل هذا الخيار فقط إذا كنت تثق بكل مضيف تتصل به.",
+        confirmAction: "تفعيل",
+      },
       browserData: {
         title: "بيانات المتصفح",
         siteData: "ملفات تعريف الارتباط وبيانات المواقع",
@@ -2902,9 +2984,27 @@ export const ar: TranslationResources = {
         title: "التنسيق",
         unavailable: "اتصل بهذا المضيف لإدارة التنسيق",
         enableTools: {
-          title: "تمكين أدوات JAgentDesk",
-          hint: "سيتمكن الوكلاء من إدارة أشجار العمل والوكلاء والجداول الزمنية",
-          accessibilityLabel: "حقن أدوات JAgentDesk",
+          title: "تمكين الأدوات",
+          hint: "يسمح لـ JAgentDesk والإضافات بتوفير الأدوات للوكلاء.",
+          accessibilityLabel: "تمكين الأدوات",
+        },
+        groups: {
+          orchestration: {
+            title: "التنسيق",
+            hint: "إدارة مساحات العمل والوكلاء والطرفيات والسكربتات",
+          },
+          schedules: {
+            title: "الجداول الزمنية",
+            hint: "إنشاء وإدارة الجداول الزمنية ونبضات المتابعة",
+          },
+          changeRequests: {
+            title: "مراقبة طلبات السحب",
+            hint: "مراقبة تحديثات طلبات السحب والدمج",
+          },
+        },
+        pluginGroups: {
+          hint: "أدوات {{name}} للوكلاء",
+          mcpHint: "أدوات MCP من {{name}} للوكلاء",
         },
         systemPrompt: {
           title: "موجه النظام",
@@ -3472,6 +3572,27 @@ export const ar: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "بطاقة التقييم",
+      health: "الحالة",
+      review: "الفحص الأمني",
+      checksPassed: "{{passed}} من {{total}} فحوصات",
+      signals: { hygiene: "النظافة", maintenance: "الصيانة" },
+      reviewStatuses: { passed: "ناجح", failed: "فاشل" },
+      repositoryScan: "فحص المستودع {{commit}}",
+      npmScan: "فحص حزمة npm {{version}}",
+      findings: "{{blocking}} حاجبة، {{advisory}} استشارية",
+      scannedOn: "فُحص في {{date}}",
+      noReview: "لا يوجد فحص أمني لهذا الإدخال بعد.",
+      reviewCaption: "فحوصات آلية من الفهرس المجتمعي، وليست مراجعة يدوية.",
+    },
+    updates: {
+      title: "التحديثات",
+      release: "إصدار {{version}}",
+      push: "آخر دفع إلى المستودع",
+      open: "فتح",
+    },
+    related: { title: "إضافات ذات صلة" },
     detail: {
       author: "Author",
       version: "Version",
@@ -3839,6 +3960,7 @@ export const ar: TranslationResources = {
     options: "الإعدادات",
     host: "المضيف",
     refreshFailed: "تعذّر تحديث الاستخدام",
+    notFetched: "لم يتم التحقق بعد. لا يتم تحديث استخدام {{source}} إلا عند تحديثه.",
     noHosts: "لا توجد مضيفات متصلة",
     agentError: "تعذّر تحميل الاستخدام: {{reason}}",
     pin: "تثبيت",
@@ -3916,6 +4038,7 @@ export const ar: TranslationResources = {
       resetTimePassed: "مضى وقت إعادة التعيين",
       resettingNow: "تتم إعادة التعيين الآن",
       resetsIn: "تتم إعادة التعيين خلال {{duration}}",
+      retryingIn: "إعادة المحاولة خلال {{duration}}",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}}، {{time}}",
       limitReached: "تم بلوغ الحد",

@@ -323,6 +323,12 @@ export const PersistedConfigSchema = z
         relay: z
           .object({
             enabled: z.boolean().optional(),
+            requireProtectedSecurity: z
+              .boolean()
+              .optional()
+              .describe(
+                "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to true; set to false to allow legacy relay clients.",
+              ),
             endpoint: z.string().min(1).optional(),
             useTls: z.boolean().optional(),
           })
@@ -340,6 +346,42 @@ export const PersistedConfigSchema = z
         appendSystemPrompt: z.string().optional(),
         operatorContext: z.string().optional(),
         jira: z.object({ hideProviderConnectors: z.boolean().optional() }).strict().optional(),
+        // Paseo #11189 tool groups; the main switch stays `mcp.injectIntoAgents`.
+        tools: z
+          .object({
+            groups: z
+              .object({
+                orchestration: z
+                  .boolean()
+                  .describe("Workspaces, agents, terminals and scripts.")
+                  .optional(),
+                schedules: z.boolean().describe("Schedules and heartbeats.").optional(),
+                changeRequests: z
+                  .boolean()
+                  .describe("Watching pull requests and merge requests.")
+                  .optional(),
+                // ADR-0087: built-in plugin and built-in MCP server tool groups.
+                plugins: z
+                  .record(z.string(), z.boolean())
+                  .describe(
+                    "Built-in plugins that give agents tools, by id (docker, clusters, databases…). False keeps the plugin on but its tools away from agents.",
+                  )
+                  .optional(),
+                mcpServers: z
+                  .record(z.string(), z.boolean())
+                  .describe(
+                    "MCP servers that built-in plugins ship, by id (figcraft, figma). False keeps them away from agents.",
+                  )
+                  .optional(),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict()
+          .describe(
+            "Tool groups agents get from this host (Paseo #11189). The main switch is daemon.mcp.injectIntoAgents. An absent group is on.",
+          )
+          .optional(),
         terminalProfiles: z.array(TerminalProfileSchema).optional(),
         agentProfiles: z.array(AgentProfileSchema).optional(),
         orchestration: OrchestrationConfigSchema.optional(),

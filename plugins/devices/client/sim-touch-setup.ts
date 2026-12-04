@@ -1,4 +1,3 @@
-import type { SideloadAccountSummary } from "@jagentdesk/client/internal/daemon-client";
 import type { SimSignerAccount } from "@jagentdesk/protocol/simulator/rpc-schemas";
 import { deviceErrorCopy } from "./sim-device-errors";
 
@@ -11,6 +10,8 @@ export type TouchSetupStep =
   | { kind: "working"; message: string }
   | { kind: "choose_account"; accounts: SimSignerAccount[] }
   | { kind: "add_apple_id" }
+  // ADR-0085: Sideload, which signs WebDriverAgent, is turned off on the host.
+  | { kind: "sideload_off" }
   | { kind: "failed"; message: string }
   | { kind: "done" };
 
@@ -28,6 +29,7 @@ export function stepAfterPrepare(response: {
   if (response.error === "account_required" && response.accounts.length > 0) {
     return { kind: "choose_account", accounts: response.accounts };
   }
+  if (response.error === "sideload_unavailable") return { kind: "sideload_off" };
   if (response.error === "no_apple_account" || response.error === "apple_account_required") {
     return { kind: "add_apple_id" };
   }
@@ -38,23 +40,4 @@ export function stepAfterPrepare(response: {
 // possibly stale readiness the app holds).
 export function opensTouchSetup(error: string | null): boolean {
   return error === "wda_required";
-}
-
-// Add Apple ID inside the dialog: an Apple ID that is saved but signed out is offered as
-// "Sign in again" instead of a blank form; the terms show only before the first Apple ID.
-export function appleIdFormDefaults(accounts: readonly SideloadAccountSummary[]): {
-  appleId: string;
-  needsTerms: boolean;
-  source: "native" | "remote";
-  url: string;
-} {
-  const appleIds = accounts.filter((account) => account.auth === "apple_id");
-  const signedOut = appleIds.find((account) => !account.signedIn);
-  const remote = signedOut?.anisetteSource === "remote";
-  return {
-    appleId: signedOut?.appleId ?? "",
-    needsTerms: appleIds.length === 0,
-    source: remote ? "remote" : "native",
-    url: remote ? (signedOut?.anisetteUrl ?? "") : "",
-  };
 }

@@ -2,7 +2,12 @@ import { QueryClient } from "@tanstack/react-query";
 import { PluginTranslationRuntime } from "@jagentdesk/plugin/client/host";
 import { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { PluginNotificationOpenHandler } from "@jagentdesk/plugin/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The workspace layout handle reaches expo-router, whose CommonJS build requires React Native's
+// Flow source, which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn(), replace: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import {
   openPluginNotification,
   type PluginNotificationOpenRegistry,

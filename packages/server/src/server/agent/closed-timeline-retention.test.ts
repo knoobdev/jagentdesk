@@ -7,7 +7,9 @@ import { createTestAgentClient } from "../test-utils/fake-agent-client.js";
 import { AgentManager, MAX_RETAINED_CLOSED_TIMELINES } from "./agent-manager.js";
 
 // Spec 47.1 (B8): every agent ever opened used to keep its projected timeline in memory after it
-// closed, until the daemon restarted. Only the most recently closed ones stay now.
+// closed, until the daemon restarted. Paseo #11410 stores histories in the daemon database, so a
+// closed agent's history costs no memory and stays readable. Histories kept in memory only
+// (internal agents) are bounded: only the most recently closed ones stay.
 
 const logger = pino({ level: "silent" });
 let workdir: string;
@@ -24,14 +26,33 @@ function timelineStoreOf(manager: AgentManager): { has(agentId: string): boolean
   return (manager as unknown as { timelineStore: { has(agentId: string): boolean } }).timelineStore;
 }
 
-async function openAgent(manager: AgentManager): Promise<string> {
-  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
-    workspaceId: undefined,
-  });
+async function openAgent(manager: AgentManager, internal = true): Promise<string> {
+  const agent = await manager.createAgent(
+    { provider: "claude", cwd: workdir, internal },
+    undefined,
+    {
+      workspaceId: undefined,
+    },
+  );
   return agent.id;
 }
 
-test("keeps the timelines of the most recently closed agents and drops older ones", async () => {
+test("keeps a closed agent's stored history", async () => {
+  const manager = new AgentManager({
+    clients: { claude: createTestAgentClient("claude") },
+    logger,
+  });
+  const store = timelineStoreOf(manager);
+  const closed: string[] = [];
+  for (let index = 0; index < MAX_RETAINED_CLOSED_TIMELINES + 2; index += 1) {
+    const agentId = await openAgent(manager, false);
+    await manager.closeAgent(agentId);
+    closed.push(agentId);
+  }
+  expect(closed.every((agentId) => store.has(agentId))).toBe(true);
+});
+
+test("keeps the in-memory timelines of the most recently closed internal agents only", async () => {
   const manager = new AgentManager({
     clients: { claude: createTestAgentClient("claude") },
     logger,

@@ -112,6 +112,10 @@ linux:
     - deb
     - rpm
     - tar.gz
+rpm:
+  # Electron apps can bundle the same binaries under different install paths.
+  fpm:
+    - "--rpm-rpmbuild-define=_build_id_links none"
 appImage:
   # Keep the AppImage filename stable across versions so desktop shortcuts and
   # the local CLI symlink remain valid after a rebuild.

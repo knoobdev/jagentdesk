@@ -23,32 +23,26 @@ import { useBrowserTabRows } from "./rows";
 const ThemedGlobe = withUnistyles(Globe);
 const muted = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
-export type BrowserTabsHostButtonVariant = "gumloop" | "classic";
-
 /**
  * "Browser tabs" icon button in the sidebar host row, right before Notifications, with a count
  * badge (spec 04 §27d.1, spec 38 §4.2). Desktop only, and only while at least one browser webview
  * is alive, parked ones included. Opens the list of every live tab.
  */
-export function BrowserTabsHostButton({
-  variant = "gumloop",
-}: {
-  variant?: BrowserTabsHostButtonVariant;
-}) {
+export function BrowserTabsHostButton() {
   if (!getIsElectron()) return null;
-  return <BrowserTabsHostButtonContent variant={variant} />;
+  return <BrowserTabsHostButtonContent />;
 }
 
-function BrowserTabsHostButtonContent({ variant }: { variant: BrowserTabsHostButtonVariant }) {
+function BrowserTabsHostButtonContent() {
   const { t } = useTranslation();
   const rows = useBrowserTabRows();
   const summary = summarizeBrowserTabRows(rows);
   const triggerStyle = useCallback(
     ({ hovered, pressed, open }: { hovered: boolean; pressed: boolean; open: boolean }) => [
-      variant === "classic" ? styles.buttonClassic : styles.button,
+      styles.button,
       (hovered || pressed || open) && styles.buttonHovered,
     ],
-    [variant],
+    [],
   );
   if (summary.count === 0) return null;
   const label =
@@ -66,7 +60,7 @@ function BrowserTabsHostButtonContent({ variant }: { variant: BrowserTabsHostBut
               accessibilityLabel={label}
               testID="sidebar-browser-tabs"
             >
-              <ThemedGlobe size={variant === "classic" ? 16 : 18} uniProps={muted} />
+              <ThemedGlobe size={18} uniProps={muted} />
               <BrowserTabsBadge text={summary.badgeText} tone={summary.tone} />
             </DropdownMenuTrigger>
           </View>
@@ -114,13 +108,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     width: { xs: 44, md: 32 },
     height: { xs: 44, md: 32 },
     borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  buttonClassic: {
-    width: 28,
-    height: 28,
-    borderRadius: theme.borderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },

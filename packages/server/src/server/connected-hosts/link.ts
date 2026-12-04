@@ -7,10 +7,11 @@ import {
   encodeHostRouteFrame,
   type HostRouteFrame,
 } from "@jagentdesk/protocol/binary-frames/index";
-import type {
-  DaemonPermission,
-  SessionInboundMessage,
-  SessionOutboundMessage,
+import {
+  WSTunnelHelloMessageSchema,
+  type DaemonPermission,
+  type SessionInboundMessage,
+  type SessionOutboundMessage,
 } from "@jagentdesk/protocol/messages";
 
 /** A logical socket has no network resources or authority of its own. */
@@ -187,6 +188,9 @@ export class DaemonLinkEndpoint {
         () => this.parent.bufferedAmount() ?? 0,
         (data) => {
           const hello = JSON.parse(data);
+          // Paseo #11561: the WebSocketServer redeems a tunnel ticket under this channel's
+          // admitted ceiling.
+          if (WSTunnelHelloMessageSchema.safeParse(hello).success) return data;
           if (hello.type !== "hello" || typeof hello.clientId !== "string")
             throw new Error("Expected hello");
           return JSON.stringify({

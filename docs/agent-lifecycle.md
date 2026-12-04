@@ -72,7 +72,12 @@ wake-ups), or the child's own outstanding finish subscriptions. Heartbeats, recu
 other daemon background items never count: they are external triggers, not work the caller waits
 for.
 
-Every turn end reports `finished` at once (ADR-0081, Paseo #11175). With work still pending the
+Every turn end reports `finished` at once (ADR-0081, Paseo #11175), unless the child already sent an
+agent message to its caller during that turn and started no tool work after it (Paseo #11583): that
+message carried the reply, so a settled watch ends silently and a watch with pending work keeps
+following silently. A later turn or tool call clears the mark; errors, permission requests,
+cancellations and closes are never suppressed. Children on another host are not covered yet. With
+work still pending the
 notice says so ("It still has background work that will wake it. You will be notified again…") and
 the subscription follows the child: each later turn end reports `finished` again, and the child
 settling with nothing pending sends a final `finished` and removes the subscription, also when the
@@ -88,6 +93,19 @@ turn end as a settled `finished`.
 Agent sends default to `queue`. The recipient finishes its running turn, including compaction,
 then collects messages for two quiet seconds, capped at ten seconds from the first arrival.
 Finish notifications and change-request updates always queue. Bots and ORC use the same queue.
+
+The host owns the queue for every sender (Paseo #11424): the app, bots, ORC, MCP and CLI senders,
+finish notifications and change-request updates. A message is saved in the
+[daemon database](data-model.md#daemon-database) before the
+send is acknowledged and leaves it once the provider admitted it, so a restart keeps it. After a
+crash, a message that was being handed over when the daemon died is sent again unless the agent's
+history already holds it. A shutdown no longer flushes the queue into busy agents; it waits only
+for a hand-over in flight. A provider that refuses to start a turn leaves the message queued and
+holds the queue. The queue saves text and attachments, not the provider prompt: inline images
+become uploaded files, native skills are saved as ids and their invocation is built at delivery,
+and a person's queued message gets its memories (spec 41) when it is delivered. A sender's
+`beforeDispatch` hook (a bot's typing indicator, a background prompt arming its finish notice) is
+not saved; after a restart the restored message is delivered without it.
 
 Explicit `steer` joins the running turn; providers that cannot steer interrupt instead.
 `interrupt` replaces the turn. Both carry earlier queued messages in admission order. A user
@@ -329,6 +347,69 @@ Agent lifecycle status stays literal: a parent agent is `idle` when its own turn
 Workspace status is an aggregate activity signal computed **per `workspaceId`**. Ownership is never derived from `cwd` — many workspaces may share one directory, and same-`cwd` siblings do not clump under one status. Root agents and cross-workspace subagents contribute their normal state bucket to their own workspace. Same-workspace descendants contribute `running` to the nearest ancestor in that workspace; their non-running attention, permission, and error states stay in the parent's subagents track. This makes a cross-workspace subagent behave like a detached agent for workspace visibility and status without removing its parent relationship.
 
 Running provider-native subagents contribute `running` to the workspace owned by their parent agent. Their completed, failed, and canceled states stay in the parent's subagents track.
+
+Only the parent's current runtime makes a provider child running. A child's stored status is the last report about it, and that report can come from provider history or from a runtime an earlier daemon ran, so a stored `running` child does not make the workspace running or keep the parent's runtime alive. It counts again once the live session reports it running. Closing a runtime cancels the children that runtime reported running; children it never reported keep their stored status.
+
+A finished or failed workspace can be marked unread after it has been reviewed. The daemon restores
+attention on its newest eligible workspace-root agent, `error` for an agent whose lifecycle is
+`error` and `finished` otherwise, without sending a new notification. Opening a workspace restores
+its selected tab; attention on another agent remains unread until that agent is focused or the
+workspace is explicitly marked read.
+
+Attention is set by the agent finishing or failing and acknowledged by deliberate focus or
+interaction with its chat, including repeat clicks in an already focused pane. A completion
+arriving while focused stays unread until the next interaction; leaving does not acknowledge it. Loading an agent's runtime is
+neither, so resuming carries the stored attention and the stored last-activity time through
+untouched. Forging either makes a background resume look like the user read a workspace and like the
+agent worked in it just now, which rewrites the sidebar timestamp permanently — persisted
+`updatedAt` is what workspace `statusEnteredAt` is re-derived from on the next daemon start.
+
+The `failed` bucket follows unread `error` attention, not lifecycle status. An agent stays `error`
+until its next turn starts, so reading the chat dismisses the red dot the same way it dismisses the
+green one. For the same reason every new failure raises `error` attention, including a failed reload
+that leaves the lifecycle at `error`, and replaces unread `finished` attention; otherwise the failed
+agent would show the green dot or none. Subagents track marks are the exception: they follow the
+child's lifecycle, because the track is where a failed child stays visible.
+
+## The queue track
+
+The queue track is the list above the composer of the messages the host holds for the open agent
+(`packages/app/src/composer/queue/`). One list covers every sender, in the order the host sends
+them: your queued prompts, agent messages, finish notifications, and change-request updates.
+
+The host owns the [queue](#agent-messages). `packages/app/src/agent-queue/` reads it as the open
+agent's `agent.queue` synced collection through `packages/app/src/sync/`, subscribed while the
+agent's panel is visible. A hidden panel keeps its last rows and releases the subscription. When you
+return or the host reconnects, the client sends its cursor and gets back only the rows added,
+changed, or removed since. A queued message therefore survives a reload, is sent with
+every client closed, and shows on every client that views the agent. Files upload to the host before
+the message is queued, so any device can open a row's attachments.
+
+Rows take these commands:
+
+- **Send now** promotes the row as `interrupt` when your send behavior setting is `interrupt`, and
+  as `steer` otherwise (including `queue`, where the row is already waiting and Send now should not
+  cancel the turn).
+- **Edit** is offered on your own messages only. It withdraws the row, then replaces the composer
+  draft with its text and attachments. If the host
+  already started sending the row, the draft stays as it is.
+- **Cancel** withdraws the row.
+
+A message you send directly (`steer` or `interrupt`) takes the queued rows with it, ahead of your
+text.
+
+A queued message can carry a provider switch (`providerSwitch`, sent by other clients or the
+SDK); its row names the target and the host switches with `switchAgentProvider` when the message's
+turn comes, so the "Switched to …" row and the carried context are the same as a switch from the
+model menu (spec 40 §3). JAgentDesk's model menu still switches at once; it does not stage a switch
+with the next message.
+
+A row the host is `dispatching` takes no command. A held queue shows a paused notice. The notice
+does not name Stop, because a refused turn start holds the queue too.
+
+A host without `server_info.features.agentMessageQueue` has no queue track. The composer offers no
+Queue action there, and a `queue` send behavior sends as `steer`, so it does not cut the running
+turn.
 
 ## The subagents track
 

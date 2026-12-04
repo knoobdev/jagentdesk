@@ -638,6 +638,28 @@ test("membership retry cannot run while disconnected", async () => {
   expect(restored.agentIds).toEqual(["agent-a"]);
 });
 
+test("reopening a cached chat while its previous subscription is pending settles on that answer", async () => {
+  const world = new TimelineWorld();
+  world.freshnessEnabled = true;
+  const agentId = "agent-a";
+  world.cursors.set(agentId, { epoch: "cached", endSeq: 9 });
+  world.sync.replaceVisibleAgentIds("workspace", [agentId]);
+  world.sync.setConnected(true);
+
+  try {
+    const previous = await world.nextMembership();
+    world.sync.replaceVisibleAgentIds("workspace", []);
+    world.sync.replaceVisibleAgentIds("workspace", [agentId]);
+    previous.succeed({ timelines: { [agentId]: "current" } });
+
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus(agentId)).toBe("ready"));
+    expect(world.currentAnswers).toEqual([agentId]);
+    world.expectNoPendingFetch();
+  } finally {
+    world.sync.dispose();
+  }
+});
+
 test("quickly returning to an agent cancels its pending unsubscribe without another catch-up", async () => {
   const world = new TimelineWorld();
   world.sync.setConnected(true);
@@ -1043,6 +1065,38 @@ test("a resume check whose pass a tab change supersedes is asked again", async (
   expect(again?.cursors).toEqual({ "agent-a": { epoch: "epoch-agent-a", seq: 4 } });
   again?.succeed({ timelines: { "agent-a": "current" } });
   await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+});
+
+test("an opened chat without a cursor stays quiet for FRESHNESS_CHECK_QUIET_MS across subscribe and tail catch-up", async () => {
+  vi.useFakeTimers();
+  try {
+    const world = new TimelineWorld();
+    world.freshnessEnabled = true;
+    world.sync.setConnected(true);
+    world.sync.replaceVisibleAgentIds("pane", ["agent-a"]);
+
+    const membership = await world.nextMembership();
+    expect(membership.cursors).toEqual({});
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+
+    membership.succeed();
+    const fetch = await world.nextFetch("agent-a");
+    expect(fetch.request.direction).toBe("tail");
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS - 1);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+
+    fetch.respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
+    world.sync.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a chat shown again while its removal is unanswered still gets its check", async () => {

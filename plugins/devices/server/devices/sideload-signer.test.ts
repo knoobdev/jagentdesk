@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SideloadAccountSummary } from "@jagentdesk/protocol/sideload/rpc-schemas";
-import type { SideloadSigner } from "../sideload/sideload-service.js";
+import type { SideloadSignerPort as SideloadSigner } from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { createSideloadDeviceSigner } from "./sideload-signer.js";
 
 function account(overrides: Partial<SideloadAccountSummary>): SideloadAccountSummary {
@@ -135,8 +135,13 @@ describe("createSideloadDeviceSigner", () => {
     expect(first.bundleId).toMatch(/^dev\.jagentdesk\.wda\.[a-f0-9]{20}\.xctrunner$/);
   });
 
-  it("fails clearly when Sideload is not running yet", async () => {
+  // ADR-0085: Sideload is its own built-in; with it off, touch setup says so.
+  it("answers sideload_unavailable while the Sideload plugin is off", async () => {
     const signer = createSideloadDeviceSigner(() => null);
-    await expect(signer.listAccounts()).rejects.toThrow("Sideload is not running on this host");
+    await expect(signer.listAccounts()).rejects.toMatchObject({
+      code: "sideload_unavailable",
+      message: "Signing the control app needs the Sideload plugin.",
+    });
+    expect(await signer.installedExpiry?.("00008110-000A1B2C3D4E5F60", "dev.wda")).toBe(null);
   });
 });

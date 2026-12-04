@@ -11,8 +11,11 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   forceSend?: boolean;
   isAgentRunning: boolean;
   canSubmit: boolean;
-  queueMessage: (input: { message: string; attachments: TAttachment[] }) => void;
+  /** Resolves once the host has the message in its queue. */
+  queueMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
   submitMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
+  /** Draft revision; text typed after the submit started survives the send settling. */
+  getDraftRevision?: () => number;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
   setUserInput: (text: string) => void;
   setAttachments: (attachments: TAttachment[]) => void;
@@ -42,14 +45,7 @@ export async function submitAgentInput<TAttachment>(
     return "noop";
   }
 
-  if (input.isAgentRunning && !input.forceSend) {
-    input.queueMessage({ message: trimmedMessage, attachments });
-    if (shouldClearOnSubmit) {
-      input.setUserInput("");
-      input.setAttachments([]);
-    }
-    return "queued";
-  }
+  const shouldQueue = input.isAgentRunning && !input.forceSend;
 
   // Clear immediately so the submitted timeline row and composer state stay in sync.
   if (shouldClearOnSubmit) {
@@ -58,15 +54,22 @@ export async function submitAgentInput<TAttachment>(
   }
   input.setSendError(null);
   input.setIsProcessing(true);
+  const readRevision = input.getDraftRevision;
+  const submittedRevision = shouldClearOnSubmit && readRevision ? readRevision() : null;
+  const draftUnchangedSinceSubmit = () =>
+    !readRevision || submittedRevision === null || readRevision() === submittedRevision;
 
   try {
-    await input.submitMessage({ message: trimmedMessage, attachments });
-    input.clearDraft("sent");
+    const deliver = shouldQueue ? input.queueMessage : input.submitMessage;
+    await deliver({ message: trimmedMessage, attachments });
+    if (!shouldClearOnSubmit || draftUnchangedSinceSubmit()) {
+      input.clearDraft("sent");
+    }
     input.setIsProcessing(false);
-    return "submitted";
+    return shouldQueue ? "queued" : "submitted";
   } catch (error) {
     input.onSubmitError?.(error);
-    if (shouldClearOnSubmit) {
+    if (shouldClearOnSubmit && draftUnchangedSinceSubmit()) {
       input.setUserInput(trimmedMessage);
       input.setAttachments(attachments);
     }

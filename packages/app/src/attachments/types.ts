@@ -107,6 +107,8 @@ export type UserComposerAttachment =
   | { kind: "image"; metadata: AttachmentMetadata }
   | { kind: "file"; attachment: UploadedFileAttachment }
   | WorkspaceFileComposerAttachment
+  // An attachment taken back from a queued message. The host already holds it in wire form.
+  | { kind: "agent_attachment"; attachment: AgentAttachment }
   | { kind: "forge_issue"; item: ForgeSearchItem }
   | { kind: "forge_change_request"; item: ForgeSearchItem }
   // A Jira issue (spec 29.4); carries the wire attachment built when it was attached.

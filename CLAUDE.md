@@ -56,6 +56,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/skills.md](docs/skills.md)                                       | Native skills hub — sources, install scopes, composer use, training                                                                    |
 | [docs/memory.md](docs/memory.md)                                       | Memory built-in — project/global SQLite FTS5 store, auto-inject threshold and caps, tools, "Used N memories"                           |
 | [docs/mcp-manager.md](docs/mcp-manager.md)                             | MCP Manager built-in — install/sign-in/use any MCP server, `mcp_manager.*` protocol, cards, redirects, tool injection, secrets         |
+| [docs/figcraft.md](docs/figcraft.md)                                   | FigCraft built-in — pinned install, srcdoc editor in page-host mode, per-agent MCP, Figma accounts, Save to Figma via Codex native MCP |
 | [docs/kubernetes.md](docs/kubernetes.md)                               | Clusters built-in — resource browser, actions, Helm, per-cluster agent chat                                                            |
 | [docs/signoz.md](docs/signoz.md)                                       | SigNoz built-in — connections, browser sign-in and token refresh, roles, `signoz_*` tools, the cockpit RPC contract, SigNoz endpoints  |
 | [docs/databases.md](docs/databases.md)                                 | Databases built-in — engines, schema browser, data grid, SQL console, agent chat, secret storage                                       |
@@ -91,7 +92,8 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md)         | Isolated in-process daemon test harness                                                                                                |
 | [docs/browser-capture-harness.md](docs/browser-capture-harness.md)     | Real-Electron browser screenshot harness and compositor-surface gotcha                                                                 |
 | [docs/android.md](docs/android.md)                                     | App variants, local/cloud builds, EAS workflows, version codes, F-Droid source builds and store metadata                               |
-| [docs/releases/v0.12.10.md](docs/releases/v0.12.10.md)                 | Release notes for v0.12.10; older versions sit next to it in `docs/releases/`                                                          |
+| [docs/releases/v0.12.11.md](docs/releases/v0.12.11.md)                 | Release notes for v0.12.11; older versions sit next to it in `docs/releases/`                                                          |
+| [docs/paseo-port/0.19.0.md](docs/paseo-port/0.19.0.md)                 | Paseo 0.19.0 port ledger: every upstream PR, ported / already had / skipped / not done, with the JAgentDesk commit                     |
 | [SECURITY.md](SECURITY.md)                                             | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                                          |
 | [public-docs/security.md](public-docs/security.md)                     | Public security guide — architecture, connection methods, relay encryption, best practices                                             |
 

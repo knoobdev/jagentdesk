@@ -1,18 +1,43 @@
 import { mkdirSync } from "node:fs";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import {
-  StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { McpLogLine } from "@jagentdesk/protocol/mcp-manager/rpc-schemas";
 import { StoredOAuthProvider, type StoredClient } from "./oauth.js";
 import type { McpSecrets } from "./secrets.js";
 import type { CachedTool, ServerRecord } from "./store.js";
+
+// Spec 47.1: the MCP client SDK (~4 MB of daemon heap) loads with the first server that starts,
+// not with the daemon. An SDK error can only exist once this has resolved.
+async function importMcpSdk() {
+  const [client, auth, sse, stdio, streamableHttp] = await Promise.all([
+    import("@modelcontextprotocol/sdk/client/index.js"),
+    import("@modelcontextprotocol/sdk/client/auth.js"),
+    import("@modelcontextprotocol/sdk/client/sse.js"),
+    import("@modelcontextprotocol/sdk/client/stdio.js"),
+    import("@modelcontextprotocol/sdk/client/streamableHttp.js"),
+  ]);
+  return {
+    Client: client.Client,
+    UnauthorizedError: auth.UnauthorizedError,
+    SSEClientTransport: sse.SSEClientTransport,
+    StdioClientTransport: stdio.StdioClientTransport,
+    StreamableHTTPClientTransport: streamableHttp.StreamableHTTPClientTransport,
+    StreamableHTTPError: streamableHttp.StreamableHTTPError,
+  };
+}
+
+type McpSdk = Awaited<ReturnType<typeof importMcpSdk>>;
+let mcpSdk: McpSdk | null = null;
+let mcpSdkLoad: Promise<McpSdk> | null = null;
+
+function loadMcpSdk(): Promise<McpSdk> {
+  mcpSdkLoad ??= importMcpSdk().then((sdk) => {
+    mcpSdk = sdk;
+    return sdk;
+  });
+  return mcpSdkLoad;
+}
 
 // One installed server's live session (ADR-0078 §2): stdio child process in `<home>/mcp/<id>/`
 // with only its declared env (plus the SDK's PATH/USER/SHELL/TERM and HOME = its own folder), or
@@ -184,6 +209,8 @@ export class McpConnection {
   }
 
   private async connectClient(record: ServerRecord): Promise<Client> {
+    const { SSEClientTransport, StdioClientTransport, StreamableHTTPClientTransport } =
+      await loadMcpSdk();
     if (record.launch.transport === "stdio") {
       mkdirSync(this.deps.dir, { recursive: true });
       const env: Record<string, string> = { ...record.launch.env, HOME: this.deps.dir };
@@ -224,7 +251,8 @@ export class McpConnection {
       // Legacy servers answer the Streamable HTTP POST with 404/405 (spec back-compat section).
       if (
         launch.remoteTransport === "auto" &&
-        error instanceof StreamableHTTPError &&
+        mcpSdk !== null &&
+        error instanceof mcpSdk.StreamableHTTPError &&
         (error.code === 404 || error.code === 405)
       ) {
         this.log("event", "Streamable HTTP refused; trying the legacy SSE transport");
@@ -235,6 +263,7 @@ export class McpConnection {
   }
 
   private async connectWith(transport: Transport): Promise<Client> {
+    const { Client } = await loadMcpSdk();
     const client = new Client({ name: "JAgentDesk", version: "1.0.0" });
     try {
       await withDeadline(
@@ -351,12 +380,12 @@ function pickAnnotations(annotations: NonNullable<Tool["annotations"]>): CachedT
 }
 
 function isUnauthorized(error: unknown): boolean {
-  if (error instanceof UnauthorizedError) return true;
-  if (error instanceof StreamableHTTPError && error.code === 401) return true;
+  if (mcpSdk && error instanceof mcpSdk.UnauthorizedError) return true;
+  if (mcpSdk && error instanceof mcpSdk.StreamableHTTPError && error.code === 401) return true;
   return /\b401\b|unauthorized/iu.test(errorText(error)) && !/forbidden/iu.test(errorText(error));
 }
 
 function isTransportFailure(error: unknown): boolean {
-  if (error instanceof StreamableHTTPError && error.code === 404) return true;
+  if (mcpSdk && error instanceof mcpSdk.StreamableHTTPError && error.code === 404) return true;
   return /not connected|connection closed|closed|EPIPE|ECONNRESET|session/iu.test(errorText(error));
 }

@@ -11,7 +11,12 @@ import {
 } from "@/types/stream";
 import type { AgentStreamEventPayload } from "@jagentdesk/protocol/messages";
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The module graph reaches expo-router, whose CommonJS build requires react-native's Flow source,
+// which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import { buildAgentStreamRenderModel } from "./model";
 import { createStreamPresentation } from "./presentation";
 import { createReadingAnchor } from "./reading-anchor";
@@ -57,7 +62,11 @@ function installProbe(
       return function() {};
     } };
   })`;
-  const evaluated = runPluginClientBundle("probe-plugin", clientBundle, runtime);
+  const evaluated = runPluginClientBundle(
+    { serverId: "test-host", pluginId: "probe-plugin" },
+    clientBundle,
+    runtime,
+  );
   return {
     ...evaluated,
     serverId: "host-1",

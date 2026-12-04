@@ -68,6 +68,9 @@ const patchedPackages = [
   // part of the daemon's. The patch moves them to prototype getters that bind on first use, as
   // zod 4.4 already does for the builder methods. Upstream keeps the parse family eager on
   // purpose; keep the patch while the protocol's schemas are classic zod.
+  // `util.defineLazy` (24k calls in the renderer) and `util.cached` share one accessor pair per
+  // key or a class getter instead of closures per call, and drop the getter once it ran: the wire
+  // schemas' Node heap 46.7 -> 33.8 MB.
   { nodeModulesPath: "node_modules/zod", patchPrefix: "zod+" },
   {
     nodeModulesPath: "node_modules/react-native-draggable-flatlist",

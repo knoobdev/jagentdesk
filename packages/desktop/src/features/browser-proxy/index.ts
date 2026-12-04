@@ -12,6 +12,7 @@ import {
   type BrowserProxyStatus,
   type BrowserProxyStatusSnapshot,
 } from "./internal/proxy-manager.js";
+import { parseHostTransportSpec } from "@jagentdesk/protocol/host-target";
 import type { BrowserProxyTarget } from "./internal/tunnel-transport.js";
 import type { UpstreamProxy } from "./internal/upstream-connect.js";
 
@@ -45,44 +46,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readNonEmptyString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function parseDirectTcpTarget(raw: Record<string, unknown>): BrowserProxyTarget | null {
-  const endpoint = readNonEmptyString(raw.endpoint);
-  if (!endpoint) return null;
-  return {
-    type: "directTcp",
-    endpoint,
-    ...(typeof raw.useTls === "boolean" ? { useTls: raw.useTls } : {}),
-  };
-}
-
-function parseRelayTarget(raw: Record<string, unknown>): BrowserProxyTarget | null {
-  const serverId = readNonEmptyString(raw.serverId);
-  const relayEndpoint = readNonEmptyString(raw.relayEndpoint);
-  const daemonPublicKeyB64 = readNonEmptyString(raw.daemonPublicKeyB64);
-  if (!serverId || !relayEndpoint || !daemonPublicKeyB64) return null;
-  return {
-    type: "relay",
-    serverId,
-    relayEndpoint,
-    ...(typeof raw.useTls === "boolean" ? { useTls: raw.useTls } : {}),
-    daemonPublicKeyB64,
-    ...(raw.minimumSecurityMode === "protected" ? { minimumSecurityMode: "protected" } : {}),
-  };
-}
-
+/** A target the renderer sent over IPC; the shared parser of the transport contract. */
 export function parseBrowserProxyTarget(raw: unknown): BrowserProxyTarget | null {
-  if (!isRecord(raw) || typeof raw.type !== "string") {
-    return null;
-  }
-  if (raw.type === "directTcp") return parseDirectTcpTarget(raw);
-  if (raw.type === "relay") return parseRelayTarget(raw);
-  return null;
+  return parseHostTransportSpec(raw);
 }
 
 export function createElectronBrowserProxyController(options: {

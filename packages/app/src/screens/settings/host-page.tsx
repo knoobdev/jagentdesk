@@ -1,3 +1,15 @@
+import {
+  BUILTIN_PLUGIN_TOOL_GROUPS,
+  BUILTIN_TOOL_GROUPS,
+  DEFAULT_DAEMON_TOOL_GROUPS,
+  isPluginMcpServerToolGroupEnabled,
+  isPluginToolGroupEnabled,
+  PLUGIN_MCP_SERVER_TOOL_GROUPS,
+  type BuiltInToolGroup,
+} from "@jagentdesk/protocol/tool-groups";
+import { useBuiltinPlugins } from "@/plugins/builtin/hooks";
+import { useHostFeature } from "@/runtime/host-features";
+import { ConnectedClientsSection } from "@/devices/connected-clients-section";
 import { ContinuitySettingsCards } from "@/continuity/continuity-settings-cards";
 import { hostTransportLabelKey } from "@/types/host-connection";
 import {
@@ -239,6 +251,7 @@ export function HostPairDevicePage({ serverId }: { serverId: string }) {
         <PairDeviceRow serverId={serverId} />
       </SettingsSection>
       <PairedDevicesSection serverId={serverId} hostName={host.label} />
+      <ConnectedClientsSection serverId={serverId} />
     </View>
   );
 }
@@ -1117,6 +1130,17 @@ function InjectJAgentDeskToolsCard({ serverId }: { serverId: string }) {
     [patchConfig],
   );
 
+  // Paseo #11189: core tool groups under the main switch, then one group per enabled built-in that
+  // gives agents tools (PluginToolGroupRows). Browser tools keep their own card below.
+  const handleGroupChange = useCallback(
+    (group: BuiltInToolGroup, next: boolean) => {
+      void patchConfig({
+        tools: { groups: { ...config?.tools?.groups, [group]: next } },
+      });
+    },
+    [config?.tools?.groups, patchConfig],
+  );
+
   if (!isConnected) return null;
 
   return (
@@ -1136,6 +1160,152 @@ function InjectJAgentDeskToolsCard({ serverId }: { serverId: string }) {
           accessibilityLabel={t("settings.host.orchestration.enableTools.accessibilityLabel")}
         />
       </View>
+      {config && config.mcp.injectIntoAgents !== false
+        ? BUILTIN_TOOL_GROUPS.map((group) => (
+            <ToolGroupRow
+              key={group}
+              group={group}
+              value={config.tools?.groups?.[group] ?? DEFAULT_DAEMON_TOOL_GROUPS[group]}
+              onChange={handleGroupChange}
+            />
+          ))
+        : null}
+      {config && config.mcp.injectIntoAgents !== false ? (
+        <PluginToolGroupRows serverId={serverId} />
+      ) : null}
+    </View>
+  );
+}
+
+const PLUGIN_TOOL_GROUP_IDS: ReadonlySet<string> = new Set(BUILTIN_PLUGIN_TOOL_GROUPS);
+
+interface PluginToolGroupRowModel {
+  key: string;
+  kind: "plugins" | "mcpServers";
+  id: string;
+  name: string;
+}
+
+/**
+ * ADR-0087: each built-in that gives agents tools, and each MCP server a built-in ships (FigCraft,
+ * Figma), is a tool group under "Enable tools" while the built-in is on.
+ */
+function PluginToolGroupRows({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const supported = useHostFeature(serverId, "pluginToolGroups");
+  const { config, patchConfig } = useDaemonConfig(serverId);
+  const builtins = useBuiltinPlugins(serverId);
+  const groups = config?.tools?.groups;
+
+  const rows = useMemo((): PluginToolGroupRowModel[] => {
+    // A built-in that is on but unavailable on this host (missing Xcode, adb…) gives no tools.
+    const enabled = (builtins.data?.plugins ?? []).filter(
+      (plugin) => plugin.enabled && plugin.available,
+    );
+    const enabledIds = new Set<string>(enabled.map((plugin) => plugin.id));
+    return [
+      ...enabled
+        .filter((plugin) => PLUGIN_TOOL_GROUP_IDS.has(plugin.id))
+        .map((plugin) => ({
+          key: `plugin-${plugin.id}`,
+          kind: "plugins" as const,
+          id: plugin.id,
+          name: plugin.name,
+        })),
+      ...PLUGIN_MCP_SERVER_TOOL_GROUPS.filter((server) => enabledIds.has(server.pluginId)).map(
+        (server) => ({
+          key: `mcp-${server.id}`,
+          kind: "mcpServers" as const,
+          id: server.id,
+          name: server.name,
+        }),
+      ),
+    ];
+  }, [builtins.data?.plugins]);
+
+  const handleChange = useCallback(
+    (row: PluginToolGroupRowModel, next: boolean) => {
+      void patchConfig({ tools: { groups: { [row.kind]: { [row.id]: next } } } });
+    },
+    [patchConfig],
+  );
+
+  if (!supported || !config) return null;
+  return (
+    <>
+      {rows.map((row) => (
+        <PluginToolGroupRow
+          key={row.key}
+          row={row}
+          hint={t(
+            row.kind === "plugins"
+              ? "settings.host.orchestration.pluginGroups.hint"
+              : "settings.host.orchestration.pluginGroups.mcpHint",
+            { name: row.name },
+          )}
+          value={
+            row.kind === "plugins"
+              ? isPluginToolGroupEnabled(row.id, groups)
+              : isPluginMcpServerToolGroupEnabled(row.id, groups)
+          }
+          onChange={handleChange}
+        />
+      ))}
+    </>
+  );
+}
+
+function PluginToolGroupRow({
+  row,
+  hint,
+  value,
+  onChange,
+}: {
+  row: PluginToolGroupRowModel;
+  hint: string;
+  value: boolean;
+  onChange: (row: PluginToolGroupRowModel, next: boolean) => void;
+}) {
+  const handleChange = useCallback((next: boolean) => onChange(row, next), [row, onChange]);
+  return (
+    <View style={toolGroupRowStyle} testID={`host-page-tool-group-${row.key}`}>
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>{row.name}</Text>
+        <Text style={settingsStyles.rowHint}>{hint}</Text>
+      </View>
+      <Switch value={value} onValueChange={handleChange} accessibilityLabel={row.name} />
+    </View>
+  );
+}
+
+const toolGroupRowStyle = [settingsStyles.row, settingsStyles.rowBorder];
+
+function ToolGroupRow({
+  group,
+  value,
+  onChange,
+}: {
+  group: BuiltInToolGroup;
+  value: boolean;
+  onChange: (group: BuiltInToolGroup, next: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const handleChange = useCallback((next: boolean) => onChange(group, next), [group, onChange]);
+  return (
+    <View style={toolGroupRowStyle} testID={`host-page-tool-group-${group}`}>
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>
+          {t(`settings.host.orchestration.groups.${group}.title`)}
+        </Text>
+        <Text style={settingsStyles.rowHint}>
+          {t(`settings.host.orchestration.groups.${group}.hint`)}
+        </Text>
+      </View>
+      <Switch
+        value={value}
+        onValueChange={handleChange}
+        accessibilityLabel={t(`settings.host.orchestration.groups.${group}.title`)}
+      />
     </View>
   );
 }

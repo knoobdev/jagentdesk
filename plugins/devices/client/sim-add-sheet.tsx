@@ -8,7 +8,6 @@ import {
   Button,
   Skeleton,
   useSkeletonPulse,
-  useIsGumloopTheme,
   gumloopChipStyles,
   gumloopListStyles,
 } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -108,8 +107,7 @@ export function SimAddSheet({
   const [pending, setPending] = useState<"create" | "boot" | null>(null);
   const [done, setDone] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const isGumloop = useIsGumloopTheme();
-  const labelStyle = [styles.label, isGumloop && gumloopListStyles.columnHeader];
+  const labelStyle = [styles.label, gumloopListStyles.columnHeader];
 
   useEffect(() => {
     if (!visible || !client) return;
@@ -327,15 +325,14 @@ function Chip<T extends string>({
   onPick: (value: T) => void;
 }) {
   const onPress = useCallback(() => onPick(value), [onPick, value]);
-  const isGumloop = useIsGumloopTheme();
   return (
     <Pressable
       onPress={onPress}
-      style={chipStyle(isGumloop, active)}
+      style={chipStyle(active)}
       accessibilityRole="button"
       accessibilityState={active ? SELECTED : UNSELECTED}
     >
-      <Text style={chipTextStyle(isGumloop, active)}>{label}</Text>
+      <Text style={chipTextStyle(active)}>{label}</Text>
     </Pressable>
   );
 }
@@ -350,39 +347,34 @@ function TypeRow({
   onPick: (identifier: string) => void;
 }) {
   const onPress = useCallback(() => onPick(type.identifier), [onPick, type.identifier]);
-  const isGumloop = useIsGumloopTheme();
   return (
     <Pressable
       onPress={onPress}
-      style={typeRowStyle(isGumloop, active)}
+      style={typeRowStyle(active)}
       accessibilityRole="button"
       accessibilityState={active ? SELECTED : UNSELECTED}
     >
-      <Text style={typeTextStyle(isGumloop, active)}>{type.name}</Text>
+      <Text style={typeTextStyle(active)}>{type.name}</Text>
     </Pressable>
   );
 }
 
-// Gumloop: white bordered filter chips, the picked one lavender with violet text.
-function chipStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
-  return [styles.chip, active ? styles.chipActive : null];
+// White bordered filter chips, the picked one lavender with violet text.
+function chipStyle(active: boolean) {
+  return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
 }
 
-function chipTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
-  return [styles.chipText, active ? styles.chipTextActive : null];
+function chipTextStyle(active: boolean) {
+  return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
 }
 
-// Gumloop highlights the picked device type with the same lavender selection as its chips.
-function typeRowStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop && active) return [styles.typeRow, styles.typeRowActiveGumloop];
-  return [styles.typeRow, active ? styles.typeRowActive : null];
+// The picked device type gets the same lavender selection as the chips.
+function typeRowStyle(active: boolean) {
+  return [styles.typeRow, active ? styles.typeRowActiveGumloop : null];
 }
 
-function typeTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop && active) return [styles.typeText, gumloopChipStyles.textActive];
-  return [styles.typeText, active ? styles.chipTextActive : null];
+function typeTextStyle(active: boolean) {
+  return [styles.typeText, active ? gumloopChipStyles.textActive : null];
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -395,17 +387,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   muted: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2] },
-  chip: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.full,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  chipActive: { borderColor: theme.colors.accent, backgroundColor: theme.colors.surface2 },
-  chipText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
-  chipTextActive: { color: theme.colors.foreground },
   typeList: {
     borderWidth: 1,
     borderColor: theme.colors.border,
@@ -418,7 +399,6 @@ const styles = StyleSheet.create((theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
   },
-  typeRowActive: { backgroundColor: theme.colors.surface2 },
   typeRowActiveGumloop: { backgroundColor: theme.chrome.chipActiveBackground },
   typeText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
   input: {

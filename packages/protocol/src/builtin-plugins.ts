@@ -24,7 +24,10 @@ export interface BuiltinPluginManifest {
   /** Bundled providers need this executable on the host PATH. */
   command?: string;
   requires: readonly BuiltinPluginId[];
-  /** Alternatives: at least one capability must be available. */
+  /**
+   * Alternatives. The plugin is unavailable only when the host's OS runs none of them; a missing
+   * tool leaves it on (server `hostCapabilitiesUnavailableReason`, docs/host-tools.md).
+   */
   hostCapabilities?: readonly HostCapabilityId[];
 }
 
@@ -73,6 +76,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   argocd: ["argocd"],
   signoz: ["signoz"],
   sentry: ["sentry"],
+  figcraft: ["figcraft"],
   "mcp-manager": ["mcpManager"],
   "remote-devices": [
     "remoteDevices",
@@ -80,7 +84,8 @@ export const BUILTIN_PLUGIN_FEATURES = {
     "remoteDevicesLive15",
     "remoteDevicesVideo",
   ],
-  devices: ["devices", "sideload", "sideloadHostBrowse", "simsSmoothScreen"],
+  devices: ["devices", "simsSmoothScreen"],
+  sideload: ["sideload", "sideloadHostBrowse"],
   workbench: ["workbench"],
   "forge-hub": [
     "forgeHub",

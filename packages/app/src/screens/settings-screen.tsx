@@ -69,7 +69,7 @@ import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
 import { ComboboxTrigger } from "@/components/ui/combobox-trigger";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
 import { HostPicker as SharedHostPicker } from "@/components/hosts/host-picker";
-import { HostStatusDot } from "@/components/host-status-dot";
+import { HostStatusIcon } from "@/hosts/host-status-icon";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
 import { ClientHostDetailPage, ClientHostsSection } from "@/screens/settings/client-hosts-page";
@@ -132,6 +132,7 @@ import {
 import { HostOrchestrationPage } from "@/screens/settings/orchestration-page";
 import { HostPluginsPage } from "@/screens/settings/plugins-page";
 import { PluginSettingsContent } from "@/plugins/settings";
+import { PluginExecutionBypassRow } from "@/plugins/execution-approval/bypass-row";
 import { useInstalledPlugins } from "@/plugins/registry";
 import { resolvePluginIcon } from "@/plugins/icons";
 import { useHostFeature } from "@/runtime/host-features";
@@ -482,6 +483,7 @@ function GeneralSection({
             </DropdownMenu>
           </View>
         ) : null}
+        <PluginExecutionBypassRow />
       </View>
     </SettingsSection>
   );
@@ -840,7 +842,7 @@ function HostPicker({
       >
         {activeHost ? (
           <View style={sidebarStyles.pickerTriggerDot}>
-            <HostStatusDot serverId={activeHost.serverId} />
+            <HostStatusIcon serverId={activeHost.serverId} density />
           </View>
         ) : null}
         <Text

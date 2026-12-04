@@ -13,12 +13,31 @@ import type { BuiltinPluginId } from "@jagentdesk/protocol/builtin-plugins";
 import { builtinPluginCascade } from "@jagentdesk/protocol/builtin-plugins";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
-function DisabledPlugin({ serverId, id }: { serverId: string; id: BuiltinPluginId }) {
+/**
+ * "Plugin turned off" with a permission-gated "Turn on" (spec 36.3). A feature that depends on
+ * another one's service passes its own `title` and `turnOnLabel` (ADR-0085's Sideload card).
+ */
+export function BuiltinPluginTurnOnCard({
+  serverId,
+  id,
+  title,
+  turnOnLabel,
+  testID = "builtin-plugin-turned-off",
+}: {
+  serverId: string;
+  id: BuiltinPluginId;
+  title?: string;
+  turnOnLabel?: string;
+  testID?: string;
+}) {
   const { t } = useTranslation();
   const state = useBuiltinPlugins(serverId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const plugin = state.data?.plugins.find((entry) => entry.id === id);
+  // On but unable to run here (its OS runs none of its host capabilities, or a dependency is
+  // missing) is not "turned off": only the user's switch says that.
+  const unavailableHere = plugin?.enabled === true && !plugin.available;
   const enable = useCallback(async () => {
     setPending(true);
     setError(null);
@@ -30,8 +49,8 @@ function DisabledPlugin({ serverId, id }: { serverId: string; id: BuiltinPluginI
           .filter((entry) => related.includes(entry.id))
           .map((entry) => entry.name)
           .join(", ");
-        const title = t("builtinPlugins.alsoTurnOn", { names });
-        if (!(await confirmDialog({ title, message: title }))) return;
+        const question = t("builtinPlugins.alsoTurnOn", { names });
+        if (!(await confirmDialog({ title: question, message: question }))) return;
       }
       await state.set(id, true, related.length > 0);
     } catch (caught) {
@@ -43,9 +62,12 @@ function DisabledPlugin({ serverId, id }: { serverId: string; id: BuiltinPluginI
   return (
     <View style={styles.container}>
       <Alert
-        title={t("builtinPlugins.turnedOff")}
+        title={
+          title ??
+          (unavailableHere ? t("builtinPlugins.unavailableOnHost") : t("builtinPlugins.turnedOff"))
+        }
         description={plugin?.unavailableReason}
-        testID="builtin-plugin-turned-off"
+        testID={testID}
       >
         {state.data?.canManage && plugin?.available ? (
           <Button
@@ -54,7 +76,7 @@ function DisabledPlugin({ serverId, id }: { serverId: string; id: BuiltinPluginI
             disabled={pending || !state.connected}
             onPress={enable}
           >
-            {t(pending ? "builtinPlugins.turningOn" : "builtinPlugins.turnOn")}
+            {pending ? t("builtinPlugins.turningOn") : (turnOnLabel ?? t("builtinPlugins.turnOn"))}
           </Button>
         ) : null}
       </Alert>
@@ -75,7 +97,7 @@ export function BuiltinPluginScreenBoundary({
   children: ReactNode;
 }) {
   const enabled = useBuiltinPluginEnabled(serverId, id);
-  return enabled ? children : <DisabledPlugin serverId={serverId} id={id} />;
+  return enabled ? children : <BuiltinPluginTurnOnCard serverId={serverId} id={id} />;
 }
 function BuiltinHostScreenLayout({
   children,

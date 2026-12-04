@@ -15,6 +15,7 @@ import { MAX_HOOK_BODY_BYTES, type HookDelivery, type HookResponse } from "@jage
 import { FileSecretStore, type SecretStore } from "../database/secret-store.js";
 import type { RelayControlHandler } from "../relay-transport.js";
 import type { BotsService } from "./service.js";
+import { ConnectorQueueGate } from "./connector-queue-gate.js";
 import type { BotConnectorSummary } from "./hooks/connectors.js";
 import { SlackApi } from "./slack-api.js";
 
@@ -113,6 +114,7 @@ export class BotsSlack implements RelayControlHandler {
   private readonly operations = new Map<string, Promise<unknown>>();
   private readonly processing = new Set<string>();
   private flushingReplies = false;
+  private readonly queue = new ConnectorQueueGate(() => this.now());
   private readonly secrets: SecretStore;
   private readonly api: SlackApi;
   private readonly unsubscribe: () => void;
@@ -319,10 +321,12 @@ export class BotsSlack implements RelayControlHandler {
   }
   start(): void {
     this.enabled = true;
+    this.queue.reset();
     this.launch(this.sync());
     this.timer ??= setInterval(() => {
+      if (this.queue.sweepDue()) this.sweepReplies();
       this.launch(this.drain());
-      this.launch(this.flushReplies());
+      if (this.queue.repliesDue()) this.launch(this.flushReplies());
     }, 1000);
     this.timer.unref();
     this.launch(this.drain());
@@ -512,18 +516,22 @@ export class BotsSlack implements RelayControlHandler {
     this.bots.storage.db
       .prepare("INSERT OR IGNORE INTO slack_events(bot_id,event_id,expires,data) VALUES (?,?,?,?)")
       .run(botId, eventId, this.now() + DAY_MS, JSON.stringify({ hookId: hookId, event }));
+    this.queue.eventQueued();
     this.launch(this.drain());
     return respond(200);
   }
   private async drain(): Promise<void> {
-    if (!this.enabled) return;
+    if (!this.enabled || !this.queue.takeEvents()) return;
     const rows = this.bots.storage.db
       .prepare(
         "SELECT bot_id,event_id,data FROM slack_events WHERE data IS NOT NULL ORDER BY rowid",
       )
       .all() as { bot_id: string; event_id: string; data: string }[];
     for (const row of rows) {
-      if (!this.enabled || this.processing.has(row.bot_id)) continue;
+      if (!this.enabled || this.processing.has(row.bot_id)) {
+        this.queue.eventSkipped();
+        continue;
+      }
       this.processing.add(row.bot_id);
       this.launch(
         this.serial(row.bot_id, async () => {
@@ -533,7 +541,11 @@ export class BotsSlack implements RelayControlHandler {
           this.bots.storage.db
             .prepare("UPDATE slack_events SET data=NULL WHERE bot_id=? AND event_id=?")
             .run(row.bot_id, row.event_id);
-        }).finally(() => this.processing.delete(row.bot_id)),
+          // A failed event keeps its data and is tried again on the next tick, as before the gate.
+        }).finally(() => {
+          this.processing.delete(row.bot_id);
+          this.queue.eventQueued();
+        }),
       );
     }
   }
@@ -646,18 +658,19 @@ export class BotsSlack implements RelayControlHandler {
     this.bots.storage.db
       .prepare("INSERT OR IGNORE INTO slack_replies VALUES (?,?,?,?,?)")
       .run(id, botId, this.now() + DAY_MS, this.now(), JSON.stringify({ origin, text }));
+    this.queue.replyQueued();
     this.launch(this.flushReplies());
   }
   private async flushReplies(): Promise<void> {
     if (!this.enabled || this.flushingReplies) return;
     this.flushingReplies = true;
     try {
-      this.bots.storage.db.prepare("DELETE FROM slack_replies WHERE expires<=?").run(this.now());
+      const now = this.now();
       const rows = this.bots.storage.db
         .prepare(
-          "SELECT id,bot_id,data FROM slack_replies WHERE data IS NOT NULL AND retry_at<=? ORDER BY rowid",
+          "SELECT id,bot_id,data FROM slack_replies WHERE data IS NOT NULL AND retry_at<=? AND expires>? ORDER BY rowid",
         )
-        .all(this.now()) as { id: string; bot_id: string; data: string }[];
+        .all(now, now) as { id: string; bot_id: string; data: string }[];
       for (const row of rows) {
         if (!this.enabled) break;
         const payload = z
@@ -673,9 +686,20 @@ export class BotsSlack implements RelayControlHandler {
           this.options.logger.warn("Slack reply will be retried");
         }
       }
+      const next = this.bots.storage.db
+        .prepare(
+          "SELECT MIN(retry_at) AS at FROM slack_replies WHERE data IS NOT NULL AND expires>?",
+        )
+        .get(this.now()) as { at: number | null };
+      this.queue.repliesFlushed(next.at);
     } finally {
       this.flushingReplies = false;
     }
+  }
+  /** Delivered replies stay as receipts for a day; expired ones go once a minute. */
+  private sweepReplies(): void {
+    if (!this.enabled) return;
+    this.bots.storage.db.prepare("DELETE FROM slack_replies WHERE expires<=?").run(this.now());
   }
   private async sendReply(
     botId: string,

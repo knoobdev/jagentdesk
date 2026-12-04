@@ -10,6 +10,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -25,6 +26,7 @@ export const fr: TranslationResources = {
   sentry: sentryStrings.fr,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -201,6 +203,26 @@ export const fr: TranslationResources = {
       dictation: "Dictée",
       interruptBeforeVoice: "Interrompez l\u2019agent avant de d\u00E9marrer le mode vocal",
     },
+    queue: {
+      title: "Messages en attente",
+      edit: "Modifier le message en attente",
+      sendNow: "Envoyer maintenant le message en attente",
+      cancel: "Annuler le message en attente",
+      paused: "File en pause jusqu'à l'envoi d'un message",
+      sentBy: "Envoyé par {{title}}",
+      agentFinished: "{{title}} a terminé",
+      agentErrored: "{{title}} a échoué",
+      agentNeedsPermission: "{{title}} demande une autorisation",
+      agentClosed: "{{title}} s'est fermé",
+      changeRequestUpdate: "Mise à jour de PR",
+      changeRequestUpdate_mr: "Mise à jour de MR",
+      switchesTo: "Passe à {{provider}}",
+      attachmentCount_one: "{{count}} pièce jointe",
+      attachmentCount_other: "{{count}} pièces jointes",
+      alreadySending: "Le message est déjà en cours d'envoi",
+      loadFailed: "Impossible de charger la file",
+      retry: "Réessayer",
+    },
     attachments: {
       addImage: "Ajouter une image",
       pasteImage: "Coller une image",
@@ -209,9 +231,8 @@ export const fr: TranslationResources = {
       addIssueOrPr_mr: "Ajouter un ticket ou une MR",
       dropImagesHere: "Déposez des images ici",
       dropFilesHere: "D\u00E9posez des fichiers ici",
-      editQueuedMessage: "Modifier le message en file d\u2019attente",
-      sendQueuedMessageNow: "Envoyer maintenant le message en file d\u2019attente",
       openImage: "Ouvrir l\u2019image jointe",
+      removeAttachment: "Supprimer la pi\u00E8ce jointe",
       removeImage: "Retirer l\u2019image jointe",
       removeFile: "Retirer le fichier joint",
       openGithub: "Ouvrir {{kind}} {{number}}",
@@ -223,6 +244,7 @@ export const fr: TranslationResources = {
       removeReview: "Retirer la revue jointe",
     },
     errors: {
+      removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
       failedToSend: "Impossible d\u2019envoyer le message",
       failedToCreateAgent: "Impossible de cr\u00E9er l\u2019agent",
       noHostSelected: "Aucun hôte sélectionné",
@@ -957,6 +979,23 @@ export const fr: TranslationResources = {
         jagentdesk: "M\u00E9morable",
         direct: "Directe",
       },
+      tunnel: {
+        title: "Tunnel",
+        connecting: "Connexion...",
+        reconnecting: "Reconnexion...",
+        ephemeralNote: "URL temporaire",
+        openUrl: "Ouvrir l’URL du tunnel",
+        copyUrl: "Copier l’URL du tunnel",
+        stop: "Arrêter le tunnel",
+        loadingProviders: "Vérification des fournisseurs de tunnel...",
+        noProviders: "Aucun fournisseur de tunnel disponible.",
+        providersLoadFailed: "Impossible de charger les fournisseurs de tunnel.",
+        retry: "Réessayer",
+        openFailed: "Impossible d’ouvrir le tunnel pour {{scriptName}}",
+        stopFailed: "Impossible d’arrêter le tunnel pour {{scriptName}}",
+        errorFallback: "Échec du tunnel.",
+        unavailable: "Indisponible",
+      },
       states: {
         runningCount: "{{count}} en cours",
         running: "En cours",
@@ -1325,6 +1364,7 @@ export const fr: TranslationResources = {
       noHost: "Aucun hôte",
       switchTitle: "Changer d\u2019h\u00F4te",
       searchPlaceholder: "Rechercher des h\u00F4tes\u2026",
+      allHosts: "Tous les h\u00F4tes",
     },
     actions: {
       addProject: "Ajouter un projet",
@@ -1948,6 +1988,35 @@ export const fr: TranslationResources = {
       hostDisconnected: "L\u2019h\u00F4te n\u2019est pas connect\u00E9",
     },
   },
+  connectedClients: {
+    title: "Clients connectés",
+    thisDevice: "Cet appareil",
+    loading: "Chargement des clients connectés...",
+    empty: "Aucun client connecté",
+    unavailable: "Impossible de charger les clients connectés",
+    updateTitle: "Mettez cet hôte à jour pour voir les clients connectés",
+    updateHint: "Cet hôte ne signale pas encore les clients connectés",
+    permissionTitle: "Gestion des accès requise",
+    permissionHint: "Votre session n’est pas autorisée à voir les clients connectés",
+    errorTitle: "Impossible de charger les clients connectés",
+    transport: {
+      local: "Local",
+      tailscale: "Tailscale",
+      relay: "Relais",
+      hub: "Hub",
+      via: "Via {{host}}",
+      viaHost: "Via un hôte",
+      direct: "Direct",
+    },
+    kind: {
+      desktop: "Bureau",
+      web: "Web",
+      mobile: "Mobile",
+      hub: "Hub",
+      plugin: "Plugin",
+      client: "Client",
+    },
+  },
   pairing: {
     hostConfirmation: {
       title: "Se connecter \u00E0 cet h\u00F4te\u00A0?",
@@ -1997,9 +2066,12 @@ export const fr: TranslationResources = {
         description: "Rejoignez votre tailnet pour une connexion directe.",
       },
     },
+    hostPassword: {
+      title: "Mot de passe pour {{host}}",
+      label: "Mot de passe de l’hôte",
+    },
     direct: {
       title: "Connexion directe",
-      helper: "Saisissez l\u2019adresse d\u2019un serveur JAgentDesk.",
       fields: {
         host: "H\u00F4te",
         port: "Port",
@@ -2008,10 +2080,10 @@ export const fr: TranslationResources = {
         useSsl: "Utiliser SSL",
         connectionUri: "URI de connexion",
       },
-      advanced: {
-        label: "Options avanc\u00E9es",
-        show: "Afficher les options avanc\u00E9es",
-        hide: "Masquer les options avanc\u00E9es",
+      modes: {
+        form: "Formulaire",
+        uri: "URI",
+        uriOnlyLink: "Les liens d’association ne fonctionnent qu’en URI",
       },
       passwordVisibility: {
         show: "Afficher le mot de passe",
@@ -2172,6 +2244,7 @@ export const fr: TranslationResources = {
       loading: "Chargement du fichier\u2026",
       noPreview: "Aucun aperçu disponible",
       binaryPreviewUnavailable: "Aper\u00E7u indisponible pour un fichier binaire",
+      tooLargeToDisplay: "Ce fichier est trop volumineux pour être affiché",
       failedToLoad: "Impossible de charger le fichier",
       failedToLoadPreview: "Impossible de charger l\u2019aper\u00E7u du fichier",
       editor: {
@@ -2513,6 +2586,15 @@ export const fr: TranslationResources = {
     },
     general: {
       title: "Général",
+      pluginExecutionBypass: {
+        label: "Exécuter les plugins sans demander",
+        description:
+          "Tout hôte connecté peut exécuter du code de plugin dans JAgentDesk et accéder à vos autres hôtes",
+        confirmTitle: "Exécuter les plugins sans demander ?",
+        confirmMessage:
+          "Tout hôte connecté peut exécuter du code de plugin dans JAgentDesk et accéder à vos autres hôtes connectés. Activez cette option uniquement si vous faites confiance à chaque hôte auquel vous vous connectez.",
+        confirmAction: "Activer",
+      },
       browserData: {
         title: "Données du navigateur",
         siteData: "Cookies et données des sites",
@@ -2947,9 +3029,27 @@ export const fr: TranslationResources = {
         title: "Orchestration",
         unavailable: "Connectez-vous \u00E0 cet h\u00F4te pour g\u00E9rer l\u2019orchestration",
         enableTools: {
-          title: "Activer les outils JAgentDesk",
-          hint: "Les agents pourront g\u00E9rer les worktrees, les agents et les planifications",
-          accessibilityLabel: "Injecter les outils JAgentDesk",
+          title: "Activer les outils",
+          hint: "Autorise JAgentDesk et les plugins à fournir des outils aux agents.",
+          accessibilityLabel: "Activer les outils",
+        },
+        groups: {
+          orchestration: {
+            title: "Orchestration",
+            hint: "Gérer les workspaces, les agents, les terminaux et les scripts",
+          },
+          schedules: {
+            title: "Planifications",
+            hint: "Créer et gérer des planifications et des heartbeats",
+          },
+          changeRequests: {
+            title: "Suivi des PR",
+            hint: "Surveiller les pull requests et merge requests",
+          },
+        },
+        pluginGroups: {
+          hint: "Outils {{name}} pour les agents",
+          mcpHint: "Outils MCP {{name}} pour les agents",
         },
         systemPrompt: {
           title: "Prompt syst\u00E8me",
@@ -3533,6 +3633,28 @@ export const fr: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Bilan",
+      health: "Santé",
+      review: "Analyse de sécurité",
+      checksPassed: "{{passed}} vérifications sur {{total}}",
+      signals: { hygiene: "Hygiène", maintenance: "Maintenance" },
+      reviewStatuses: { passed: "Réussie", failed: "Échouée" },
+      repositoryScan: "Analyse du dépôt {{commit}}",
+      npmScan: "Analyse du paquet npm {{version}}",
+      findings: "{{blocking}} bloquants, {{advisory}} avertissements",
+      scannedOn: "analysé le {{date}}",
+      noReview: "Cette entrée du catalogue n’a pas encore d’analyse de sécurité.",
+      reviewCaption:
+        "Vérifications automatiques du catalogue communautaire, pas une revue manuelle.",
+    },
+    updates: {
+      title: "Mises à jour",
+      release: "Version {{version}} publiée",
+      push: "Dernier push sur le dépôt",
+      open: "Ouvrir",
+    },
+    related: { title: "Plugins associés" },
     detail: {
       author: "Author",
       version: "Version",
@@ -3895,6 +4017,8 @@ export const fr: TranslationResources = {
     options: "Paramètres",
     host: "Hôte",
     refreshFailed: "Impossible d’actualiser l’utilisation",
+    notFetched:
+      "Pas encore vérifié. L’utilisation de {{source}} n’est mise à jour que lorsque vous l’actualisez.",
     noHosts: "Aucun hôte connecté",
     agentError: "Impossible de charger l’utilisation : {{reason}}",
     pin: "Épingler",
@@ -3954,6 +4078,7 @@ export const fr: TranslationResources = {
       resetTimePassed: "Heure de réinitialisation dépassée",
       resettingNow: "réinitialisation en cours",
       resetsIn: "se réinitialise dans {{duration}}",
+      retryingIn: "Nouvel essai dans {{duration}}",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}}, {{time}}",
       limitReached: "Limite atteinte",

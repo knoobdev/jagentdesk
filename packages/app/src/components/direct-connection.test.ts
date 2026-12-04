@@ -1,0 +1,277 @@
+import { describe, expect, it } from "vitest";
+import {
+  canSwitchToForm,
+  editForm,
+  editHost,
+  editPromptPassword,
+  editUri,
+  openDirectConnection,
+  promptForPassword,
+  resolveConnection,
+  switchMode,
+  type DirectConnectionForm,
+  type DirectConnectionInput,
+} from "./direct-connection";
+
+const LABELS = { hostRequired: "Host is required", invalidPort: "Port is invalid" };
+// A host's Pair a device link. JAgentDesk has one pairing link format (Paseo's relay://,
+// #connect= and #offer= links are not pairing links here).
+function pairingLink(fields: { serverId: string; relay?: { endpoint: string } }): string {
+  const payload = {
+    v: 1,
+    serverId: fields.serverId,
+    host: "",
+    ip: fields.relay ? "" : "100.64.0.7",
+    port: 6767,
+    pk: "device-pair-key",
+    daemonPublicKeyB64: "daemon-key",
+    ...(fields.relay ? { relay: fields.relay } : {}),
+  };
+  return `jagentdesk://pair#${Buffer.from(JSON.stringify(payload)).toString("base64url")}`;
+}
+const RELAY_LINK = pairingLink({ serverId: "srv_abc", relay: { endpoint: "relay.test:443" } });
+const OFFER_LINK = pairingLink({ serverId: "srv_offer" });
+
+function form(fields: Partial<Omit<DirectConnectionForm, "mode">>): DirectConnectionInput {
+  const { host = "", ...rest } = fields;
+  return editForm(editHost(openDirectConnection(), host), rest);
+}
+
+function uri(text: string): DirectConnectionInput {
+  return editUri(switchMode(openDirectConnection(), "uri"), text);
+}
+
+describe("opening Direct connection", () => {
+  it("opens as an empty form on the default port", () => {
+    expect(openDirectConnection()).toEqual({
+      mode: "form",
+      host: "",
+      port: "6768",
+      useTls: false,
+      password: "",
+    });
+  });
+});
+
+describe("switching from Form to URI", () => {
+  it("leaves the URI empty when Host is empty", () => {
+    expect(switchMode(openDirectConnection(), "uri")).toEqual({
+      mode: "uri",
+      uri: "",
+      prompt: null,
+    });
+  });
+
+  it("carries host, port, SSL and password into the URI", () => {
+    const input = form({ host: "192.168.1.20", port: "6768", useTls: true, password: "pw" });
+    expect(switchMode(input, "uri")).toMatchObject({
+      uri: "tcp://192.168.1.20:6768?ssl=true&password=pw",
+    });
+  });
+
+  it("normalizes a pasted host:port or URL in Host", () => {
+    expect(switchMode(form({ host: "myhost:7000" }), "uri")).toMatchObject({
+      uri: "tcp://myhost:7000",
+    });
+    expect(switchMode(form({ host: "http://myhost:7000/" }), "uri")).toMatchObject({
+      uri: "tcp://myhost:7000",
+    });
+  });
+
+  it("brackets an IPv6 host", () => {
+    expect(switchMode(form({ host: "::1", port: "7000" }), "uri")).toMatchObject({
+      uri: "tcp://[::1]:7000",
+    });
+  });
+
+  it("encodes a password with reserved characters", () => {
+    const input = form({ host: "h", password: "a&b=c d" });
+    const switched = switchMode(input, "uri");
+    expect(switched).toMatchObject({ uri: "tcp://h:6768?password=a%26b%3Dc+d" });
+    expect(switchMode(switched, "form")).toMatchObject({ password: "a&b=c d" });
+  });
+
+  it("keeps an invalid port as text so Connect reports it", () => {
+    expect(switchMode(form({ host: "host", port: "abc" }), "uri")).toMatchObject({
+      uri: "tcp://host:abc",
+    });
+  });
+});
+
+describe("switching from URI to Form", () => {
+  it("opens the default form when the URI is empty", () => {
+    expect(switchMode(uri(""), "form")).toEqual(openDirectConnection());
+  });
+
+  it("fills the fields from a valid URI", () => {
+    expect(switchMode(uri("tcp://h:7443?ssl=true&password=x"), "form")).toEqual({
+      mode: "form",
+      host: "h",
+      port: "7443",
+      useTls: true,
+      password: "x",
+    });
+  });
+
+  it("parses a partial URI leniently", () => {
+    expect(switchMode(uri("tcp://myhost"), "form")).toMatchObject({
+      host: "myhost",
+      port: "6768",
+    });
+    expect(switchMode(uri("myhost:70"), "form")).toMatchObject({ host: "myhost", port: "70" });
+    expect(switchMode(uri("tcp://h:6768?pass"), "form")).toEqual({
+      mode: "form",
+      host: "h",
+      port: "6768",
+      useTls: false,
+      password: "",
+    });
+    expect(switchMode(uri("tcp://host:abc"), "form")).toMatchObject({
+      host: "host",
+      port: "abc",
+    });
+    expect(switchMode(uri("tcp://[::1]:7000?ssl=true"), "form")).toMatchObject({
+      host: "::1",
+      port: "7000",
+      useTls: true,
+    });
+  });
+
+  it("round-trips any form with a host", () => {
+    const forms = [
+      form({ host: "example.jagentdesk.test", port: "7443", useTls: true, password: "secret" }),
+      form({ host: "::1", port: "7000" }),
+      form({ host: "h", port: "abc" }),
+    ];
+    for (const input of forms) {
+      expect(switchMode(switchMode(input, "uri"), "form")).toEqual(input);
+    }
+  });
+
+  it("keeps a pairing link in URI mode", () => {
+    const relay = uri(RELAY_LINK);
+    expect(canSwitchToForm(relay)).toBe(false);
+    expect(switchMode(relay, "form")).toBe(relay);
+    expect(canSwitchToForm(uri("JAGENTDESK://pair#abc"))).toBe(false);
+    expect(canSwitchToForm(uri(OFFER_LINK))).toBe(false);
+    expect(canSwitchToForm(uri("tcp://h:1"))).toBe(true);
+  });
+});
+
+describe("typing in Host", () => {
+  it("keeps host:port and URL shapes in Host", () => {
+    for (const text of ["host:7000", "http://host:7000/", "[::1]:7000"]) {
+      expect(editHost(openDirectConnection(), text)).toMatchObject({ mode: "form", host: text });
+    }
+  });
+
+  it("moves a typed or pasted URI to URI mode", () => {
+    expect(editHost(openDirectConnection(), "tcp://h:7000?password=x")).toEqual({
+      mode: "uri",
+      uri: "tcp://h:7000?password=x",
+      prompt: null,
+    });
+    expect(editHost(openDirectConnection(), RELAY_LINK)).toMatchObject({
+      mode: "uri",
+      uri: RELAY_LINK,
+    });
+    expect(editHost(openDirectConnection(), "jagentdesk://pair#abc")).toMatchObject({
+      mode: "uri",
+    });
+    expect(editHost(openDirectConnection(), OFFER_LINK)).toEqual({
+      mode: "uri",
+      uri: OFFER_LINK,
+      prompt: null,
+    });
+  });
+});
+
+describe("password prompt", () => {
+  it("asks for the host's password and keeps it while the target stays the same", () => {
+    const prompted = editPromptPassword(promptForPassword(uri("tcp://h:7000")), "pw");
+    expect(prompted).toMatchObject({ prompt: { host: "h:7000", password: "pw" } });
+    expect(editUri(prompted, "tcp://h:7000?ssl=true")).toMatchObject({
+      prompt: { host: "h:7000", password: "pw" },
+    });
+    expect(editUri(prompted, "tcp://h:70")).toMatchObject({ prompt: null });
+  });
+
+  it("keeps the prompt while the URI is incomplete", () => {
+    const prompted = promptForPassword(uri("tcp://h:7000"));
+    expect(editUri(prompted, "tcp://")).toMatchObject({ prompt: { host: "h:7000" } });
+  });
+
+  it("names a paired host by its server id", () => {
+    expect(promptForPassword(uri(RELAY_LINK))).toMatchObject({ prompt: { host: "srv_abc" } });
+    expect(promptForPassword(uri(OFFER_LINK))).toMatchObject({ prompt: { host: "srv_offer" } });
+  });
+
+  it("keeps a typed password when the host asks again", () => {
+    const prompted = editPromptPassword(promptForPassword(uri("tcp://h:7000")), "wrong");
+    expect(promptForPassword(prompted)).toBe(prompted);
+  });
+});
+
+describe("resolving the connection", () => {
+  it("connects to the form fields in Form mode", () => {
+    expect(
+      resolveConnection(form({ host: "h", port: "7000", useTls: true, password: "pw" }), LABELS),
+    ).toEqual({
+      kind: "direct",
+      uri: "tcp://h:7000?ssl=true",
+      endpoint: "h:7000",
+      useTls: true,
+      password: "pw",
+    });
+  });
+
+  it("reports form validation errors", () => {
+    expect(() => resolveConnection(openDirectConnection(), LABELS)).toThrow("Host is required");
+    expect(() => resolveConnection(form({ host: "h", port: "abc" }), LABELS)).toThrow(
+      "Port is invalid",
+    );
+  });
+
+  it("connects to the URI in URI mode", () => {
+    expect(resolveConnection(uri("tcp://127.0.0.1:7000?password=pw"), LABELS)).toEqual({
+      kind: "direct",
+      uri: "tcp://127.0.0.1:7000",
+      endpoint: "127.0.0.1:7000",
+      useTls: false,
+      password: "pw",
+    });
+    expect(resolveConnection(uri("tcp://[::1]:7000"), LABELS)).toMatchObject({
+      endpoint: "[::1]:7000",
+    });
+  });
+
+  it("prefers the prompt password over the URI password", () => {
+    const input = editPromptPassword(promptForPassword(uri("tcp://h:7000?password=old")), "new");
+    expect(resolveConnection(input, LABELS)).toMatchObject({ password: "new" });
+  });
+
+  it("reports an invalid URI", () => {
+    expect(() => resolveConnection(uri("tcp://host:abc"), LABELS)).toThrow();
+    expect(() => resolveConnection(uri("tls://h:7000"), LABELS)).toThrow(
+      "Connection URI protocol must be tcp:",
+    );
+    expect(() => resolveConnection(uri(""), LABELS)).toThrow("Connection URI is required");
+  });
+
+  it("hands a pairing link to Pair a device", () => {
+    expect(resolveConnection(uri(OFFER_LINK), LABELS)).toEqual({
+      kind: "pairing",
+      link: OFFER_LINK,
+    });
+    expect(resolveConnection(uri(`  ${RELAY_LINK} `), LABELS)).toEqual({
+      kind: "pairing",
+      link: RELAY_LINK,
+    });
+  });
+
+  it("treats Paseo-style relay and offer links as invalid URIs", () => {
+    expect(() =>
+      resolveConnection(uri("relay://relay.test:443/srv_abc?key=daemon-key"), LABELS),
+    ).toThrow();
+  });
+});

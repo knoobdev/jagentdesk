@@ -3,7 +3,6 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useHostRuntimeClient } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopListStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 type Obj = Record<string, unknown>;
@@ -53,7 +52,6 @@ export function ClusterResourceEvents({
   kind: string;
 }) {
   const client = useHostRuntimeClient(serverId);
-  const isGumloop = useIsGumloopTheme();
   const [events, setEvents] = useState<EventRow[] | null>(null);
 
   useEffect(() => {
@@ -102,18 +100,14 @@ export function ClusterResourceEvents({
 
   return (
     <View style={styles.section}>
-      {isGumloop ? (
-        <View style={styles.groupRowGumloop}>
-          <View style={gumloopListStyles.groupPill}>
-            <Text style={gumloopListStyles.groupPillText}>Events</Text>
-          </View>
-          <Text style={gumloopListStyles.groupCount}>{events.length}</Text>
+      <View style={styles.groupRowGumloop}>
+        <View style={gumloopListStyles.groupPill}>
+          <Text style={gumloopListStyles.groupPillText}>Events</Text>
         </View>
-      ) : (
-        <Text style={styles.sectionTitle}>Events</Text>
-      )}
+        <Text style={gumloopListStyles.groupCount}>{events.length}</Text>
+      </View>
       {events.map((e) => (
-        <View key={e.key} style={[styles.row, isGumloop && gumloopListStyles.row]}>
+        <View key={e.key} style={[styles.row, gumloopListStyles.row]}>
           <View style={styles.badge}>
             <Text
               style={[styles.badgeText, e.type === "Warning" ? styles.warnText : styles.normalText]}
@@ -137,13 +131,6 @@ export function ClusterResourceEvents({
 
 const styles = StyleSheet.create((theme: Theme) => ({
   section: { gap: theme.spacing[2], paddingTop: theme.spacing[2] },
-  sectionTitle: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foregroundExtraMuted,
-    textTransform: "uppercase" as const,
-    letterSpacing: 0.5,
-  },
   groupRowGumloop: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   row: {
     flexDirection: "row",

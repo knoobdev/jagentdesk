@@ -31,6 +31,20 @@ async function setup(overrides: Record<string, unknown> = {}) {
   return { home, initial, store, state: new BuiltinPluginState(store) };
 }
 
+function missingTool(reason: string, installable: string[] = []) {
+  return { state: "missing_tool" as const, reason, version: null, installable };
+}
+function unsupportedOs(reason: string) {
+  return { state: "unsupported_os" as const, reason, version: null, installable: [] };
+}
+// A host whose OS runs none of Devices' capabilities.
+const unsupportedDeviceHost = {
+  iosSimulators: unsupportedOs("iOS simulators need a macOS host"),
+  androidDevices: unsupportedOs("The Android emulator does not run on Linux arm64"),
+  androidPhysical: unsupportedOs("No USB here."),
+  iosPhysical: unsupportedOs("No usbmuxd here"),
+};
+
 describe("static built-in plugin registry", () => {
   it("keeps the 23 feature defaults and adds bundled plugins independently of installed plugins", async () => {
     const { state } = await setup({ pluginsEnabled: false });
@@ -42,7 +56,7 @@ describe("static built-in plugin registry", () => {
           ({ id, enabled }) =>
             (STATIC_BUILTIN_PLUGIN_IDS as readonly string[]).includes(id) && enabled,
         ),
-    ).toHaveLength(18);
+    ).toHaveLength(20);
     expect(state.isEnabled("worktree-include")).toBe(true);
     expect(
       state
@@ -52,7 +66,7 @@ describe("static built-in plugin registry", () => {
             (STATIC_BUILTIN_PLUGIN_IDS as readonly string[]).includes(id) && !enabled,
         )
         .map(({ id }) => id),
-    ).toEqual(["signoz", "sentry", "autorun", "session-share", "browser-tools"]);
+    ).toEqual(["signoz", "sentry", "figcraft", "autorun", "session-share", "browser-tools"]);
     const loader = new BuiltinPluginLoader(undefined, []);
     expect(new Set(loader.ids)).toEqual(new Set(BUILTIN_PLUGIN_IDS));
   });
@@ -161,27 +175,46 @@ describe("static built-in plugin registry", () => {
 
   it("makes unavailable host features and their dependents unavailable without deleting preference", async () => {
     const { state } = await setup();
-    await state.setCapabilities({
-      androidDevices: {
-        state: "missing_tool",
-        reason: "Install adb",
-        version: null,
-        installable: ["adb"],
-      },
-    });
+    await state.setCapabilities(unsupportedDeviceHost);
     expect(state.list().find(({ id }) => id === "devices")).toMatchObject({
       enabled: true,
       available: false,
-      unavailableReason: "Install adb",
+      unavailableReason:
+        "iOS simulators need a macOS host. The Android emulator does not run on Linux arm64. No USB here. No usbmuxd here.",
     });
     expect(state.isEnabled("devices")).toBe(false);
     expect(state.list().find(({ id }) => id === "workbench")).toMatchObject({ available: false });
     await expect(state.set("devices", true)).rejects.toMatchObject({ code: "plugin_unavailable" });
     await state.setCapabilities({
+      ...unsupportedDeviceHost,
       androidDevices: { state: "available", reason: "", version: "1", installable: [] },
     });
     expect(state.isEnabled("devices")).toBe(true);
     expect(state.isEnabled("workbench")).toBe(true);
+  });
+
+  // Spec 26 / ADR-0085: a host without go-ios or adb still signs IPAs and manages Apple IDs, so a
+  // missing tool never turns a built-in off or hides it; its page lists what to install.
+  it("keeps Sideload and Devices on and listed when their host tools are only missing", async () => {
+    const { state } = await setup();
+    await state.setCapabilities({
+      iosSideload: missingTool("go-ios is needed to reach iPhones and iPads", ["go-ios"]),
+      iosSimulators: missingTool("Install Xcode to use iOS simulators"),
+      androidDevices: missingTool("The Android SDK is not installed on this host", ["android-sdk"]),
+      androidPhysical: missingTool(
+        "Install Android SDK Platform-Tools (adb) to use Android phones",
+        ["android-sdk"],
+      ),
+      iosPhysical: missingTool("go-ios is not installed on this host", ["go-ios"]),
+    });
+    for (const id of ["sideload", "devices", "workbench"] as const) {
+      const entry = state.list().find((plugin) => plugin.id === id)!;
+      expect(entry).toMatchObject({ enabled: true, available: true });
+      expect(entry.unavailableReason).toBeUndefined();
+      expect(state.isEnabled(id)).toBe(true);
+    }
+    expect(state.featureFlags().sideload).toBe(true);
+    expect(state.featureFlags().devices).toBe(true);
   });
 
   it("stops dependents first, restarts without a daemon restart, and preserves old agent snapshots", async () => {
@@ -224,8 +257,8 @@ describe("static built-in plugin registry", () => {
       ["jira.board.list.request", "jira"],
       ["argocd.app.sync.request", "argocd"],
       ["simulator/list", "devices"],
-      ["sideload.apps.list.request", "devices"],
-      ["android.install.start.request", "devices"],
+      ["sideload.apps.list.request", "sideload"],
+      ["android.install.start.request", "sideload"],
       ["proxy/capture/start", "workbench"],
       ["forge.connection.list.request", "forge-hub"],
       ["skills.catalog.request", "skills"],
@@ -264,19 +297,14 @@ it("keeps checking host probes pending and notifies when they settle", async () 
     expect(entry.available).toBe(true);
     expect(entry.unavailableReason).toBeUndefined();
   }
-  await state.setCapabilities({
-    androidDevices: {
-      state: "missing_tool",
-      reason: "Install adb",
-      version: null,
-      installable: ["adb"],
-    },
-  });
+  await state.setCapabilities(unsupportedDeviceHost);
   expect(snapshots.at(-1)?.find(({ id }) => id === "devices")).toMatchObject({
     available: false,
-    unavailableReason: "Install adb",
+    unavailableReason:
+      "iOS simulators need a macOS host. The Android emulator does not run on Linux arm64. No USB here. No usbmuxd here.",
   });
   await state.setCapabilities({
+    ...unsupportedDeviceHost,
     androidDevices: {
       state: "available",
       reason: "",

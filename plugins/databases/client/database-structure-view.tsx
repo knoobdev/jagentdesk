@@ -11,7 +11,6 @@ import { useDatabaseViewStore } from "./database-view-store";
 import { buildCreateTableDdl } from "./sql-ddl";
 import { Skeleton, useSkeletonPulse } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import {
   gumloopListStyles,
   gumloopTabStyles,
@@ -25,33 +24,28 @@ function keyLabel(c: DbColumn): string {
   return "";
 }
 
-/** Columns / DDL / Relationships: pill tabs in classic, underlined text tabs in Gumloop. */
-function tabStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tab, active && styles.tabActive];
+/** Columns / DDL / Relationships: underlined text tabs. */
+function tabStyle(active: boolean) {
   return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
 }
 
-function tabTextStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tabText, active && styles.tabTextActive];
+function tabTextStyle(active: boolean) {
   return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
 }
 
-/** Gumloop rows are separated by a hairline only; classic keeps the zebra stripe. */
-function gridRowStyle(isGumloop: boolean, alt: boolean) {
-  if (!isGumloop) return [styles.gridRow, alt && styles.gridRowAlt];
+/** Rows are separated by a hairline only. */
+function gridRowStyle() {
   return [styles.gridRow, gumloopListStyles.row];
 }
 
-function relHeaderStyle(isGumloop: boolean) {
-  return isGumloop ? [styles.relHeader, styles.relHeaderGumloop] : styles.relHeader;
+function relHeaderStyle() {
+  return [styles.relHeader, styles.relHeaderGumloop];
 }
 
-function GridHeader({ isGumloop }: { isGumloop: boolean }) {
-  const head = isGumloop
-    ? [styles.gridHeadText, gumloopListStyles.columnHeader]
-    : styles.gridHeadText;
+function GridHeader() {
+  const head = [styles.gridHeadText, gumloopListStyles.columnHeader];
   return (
-    <View style={isGumloop ? styles.gridHeaderGumloop : styles.gridHeader}>
+    <View style={styles.gridHeaderGumloop}>
       <Text style={[head, styles.cIdx]}>#</Text>
       <Text style={[head, styles.cName]}>Name</Text>
       <Text style={[head, styles.cType]}>Type</Text>
@@ -81,7 +75,6 @@ export function DatabaseStructureView({
   table: string;
 }) {
   const client = useHostRuntimeClient(serverId);
-  const isGumloop = useIsGumloopTheme();
   const listRefreshKey = useDatabaseViewStore((s) => s.listRefreshKey);
   const [columns, setColumns] = useState<DbColumn[]>([]);
   const [fks, setFks] = useState<DbForeignKey[]>([]);
@@ -133,9 +126,9 @@ export function DatabaseStructureView({
       <ScrollView style={styles.gridV}>
         <ScrollView horizontal contentContainerStyle={styles.gridVContent}>
           <View>
-            <GridHeader isGumloop={isGumloop} />
+            <GridHeader />
             {columns.map((c, i) => (
-              <View key={c.name} style={gridRowStyle(isGumloop, i % 2 === 1)}>
+              <View key={c.name} style={gridRowStyle()}>
                 <Text style={[styles.cIdx, styles.gridMuted]}>{i + 1}</Text>
                 <Text style={[styles.cName, styles.gridName]} numberOfLines={1}>
                   {c.name}
@@ -165,7 +158,7 @@ export function DatabaseStructureView({
   } else {
     body = (
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        <Text style={relHeaderStyle(isGumloop)}>References (outgoing)</Text>
+        <Text style={relHeaderStyle()}>References (outgoing)</Text>
         {outgoing.length === 0 ? (
           <Text style={styles.relEmpty}>None.</Text>
         ) : (
@@ -175,7 +168,7 @@ export function DatabaseStructureView({
             </Text>
           ))
         )}
-        <Text style={relHeaderStyle(isGumloop)}>Referenced by (incoming)</Text>
+        <Text style={relHeaderStyle()}>Referenced by (incoming)</Text>
         {incoming.length === 0 ? (
           <Text style={styles.relEmpty}>None.</Text>
         ) : (
@@ -191,15 +184,15 @@ export function DatabaseStructureView({
 
   return (
     <View style={styles.container}>
-      <View style={isGumloop ? styles.tabsGumloop : styles.tabs}>
-        <Pressable style={tabStyle(isGumloop, tab === "columns")} onPress={showColumns}>
-          <Text style={tabTextStyle(isGumloop, tab === "columns")}>Columns</Text>
+      <View style={styles.tabsGumloop}>
+        <Pressable style={tabStyle(tab === "columns")} onPress={showColumns}>
+          <Text style={tabTextStyle(tab === "columns")}>Columns</Text>
         </Pressable>
-        <Pressable style={tabStyle(isGumloop, tab === "ddl")} onPress={showDdl}>
-          <Text style={tabTextStyle(isGumloop, tab === "ddl")}>DDL</Text>
+        <Pressable style={tabStyle(tab === "ddl")} onPress={showDdl}>
+          <Text style={tabTextStyle(tab === "ddl")}>DDL</Text>
         </Pressable>
-        <Pressable style={tabStyle(isGumloop, tab === "relationships")} onPress={showRel}>
-          <Text style={tabTextStyle(isGumloop, tab === "relationships")}>Relationships</Text>
+        <Pressable style={tabStyle(tab === "relationships")} onPress={showRel}>
+          <Text style={tabTextStyle(tab === "relationships")}>Relationships</Text>
         </Pressable>
       </View>
       {body}
@@ -213,13 +206,12 @@ const SKELETON_LINE_WIDTHS = ["90%", "75%", "60%"] as const;
 /** Loading placeholder that mirrors the eventual tab layout (grid rows vs. text). */
 function StructureSkeleton({ tab }: { tab: Tab }) {
   const pulse = useSkeletonPulse();
-  const isGumloop = useIsGumloopTheme();
   if (tab === "columns") {
     return (
       <ScrollView style={styles.gridV}>
-        <GridHeader isGumloop={isGumloop} />
+        <GridHeader />
         {SKELETON_ROW_KEYS.map((key) => (
-          <View key={key} style={gridRowStyle(isGumloop, false)}>
+          <View key={key} style={gridRowStyle()}>
             <View style={[styles.cIdx, styles.skelCell]}>
               <Skeleton pulse={pulse} width={18} height={12} />
             </View>
@@ -262,14 +254,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   container: { flex: 1, minHeight: 0 },
   skelLineRow: { paddingVertical: theme.spacing[1] },
   skelCell: { paddingHorizontal: theme.spacing[2] },
-  tabs: {
-    flexDirection: "row",
-    gap: theme.spacing[1],
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[2],
-    borderBottomWidth: theme.borderWidth[1],
-    borderBottomColor: theme.colors.border,
-  },
   tabsGumloop: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -279,25 +263,10 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.chrome.cardBorder,
   },
-  tab: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.md,
-  },
-  tabActive: { backgroundColor: theme.colors.surface2 },
-  tabText: { fontSize: theme.fontSize.xs, color: theme.colors.foregroundMuted },
-  tabTextActive: { color: theme.colors.foreground },
   scroll: { flex: 1, minHeight: 0 },
   scrollContent: { padding: theme.spacing[3], gap: theme.spacing[1] },
   gridV: { flex: 1, minHeight: 0 },
   gridVContent: {},
-  gridHeader: {
-    flexDirection: "row",
-    paddingVertical: theme.spacing[1.5],
-    borderBottomWidth: theme.borderWidth[1],
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
   gridHeaderGumloop: {
     flexDirection: "row",
     paddingVertical: theme.spacing[1.5],
@@ -317,7 +286,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.colors.border,
   },
-  gridRowAlt: { backgroundColor: theme.colors.surface1 },
   gridCell: {
     fontSize: theme.fontSize.xs,
     color: theme.colors.foreground,

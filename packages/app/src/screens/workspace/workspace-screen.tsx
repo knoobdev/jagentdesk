@@ -6,11 +6,7 @@ import {
   WindowLayoutActions,
 } from "@/window-layout";
 import { Button } from "@/components/ui/button";
-import {
-  CompactWorkspaceActions,
-  CompactHeaderActionsPortal,
-  useCompactActionsInHeader,
-} from "./compact-workspace-actions";
+import { CompactWorkspaceActions, CompactHeaderActionsPortal } from "./compact-workspace-actions";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import { SheetTabs } from "./sheet-tabs";
@@ -18,15 +14,12 @@ import { SheetPaneHostProvider, type SheetPaneHost } from "./sheet-pane";
 import type { PaneHost } from "@/panels/panel-manifest";
 import { usePendingWorkspaceOpen } from "@/stores/workspace-layout-store";
 import { BuiltinWorkspaceHeaderControls } from "@/plugins/builtin/surfaces";
-import { PluginHeaderButtons, usePluginWorkspaceMenu } from "@/plugins/buttons/view";
+import { usePluginWorkspaceMenu } from "@/plugins/buttons/view";
 import { useActiveWorkspaceArchive } from "@/hooks/use-active-workspace-archive";
 import { usePrPaneData } from "@/git/pull-request-panel";
 import { COMPACT_CONTENT_WIDTH } from "@/constants/layout";
 import { findPaneById, collectAllPanes } from "@/stores/workspace-layout-store";
-import {
-  useGumloopDesktopShell,
-  useIsGumloopTheme,
-} from "@/components/gumloop-shell/use-gumloop-chrome";
+import { useGumloopDesktopShell } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   memo,
@@ -42,6 +35,7 @@ import {
 } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useIsFocused } from "expo-router/react-navigation";
+import { registerWorkspaceTabCloser } from "@/workspace-tabs/close-registry";
 import { BackHandler, Keyboard, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
@@ -161,7 +155,8 @@ import { removeResidentBrowserWebview } from "@/desktop/browser/resident-webview
 import { createWorkspaceBrowser, useBrowserStore } from "@/desktop/browser/store";
 import { getDesktopHost } from "@/desktop/host";
 import { buildProviderCommand } from "@/utils/provider-command-templates";
-import { generateDraftId } from "@/stores/draft-keys";
+import { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
+import { hasUnsavedDraft, useDraftStore } from "@/stores/draft-store";
 import { resolveWorkspaceRouteId } from "@/utils/workspace-identity";
 import {
   WorkspaceTabPresentationResolver,
@@ -196,6 +191,10 @@ import {
   canSyncVisibleAgents,
   usePostRestoreWorkspaceRouteState,
 } from "@/screens/workspace/use-post-restore-handoff";
+import {
+  type PostRestoreRevealHolds,
+  PostRestoreRevealHoldsProvider,
+} from "@/screens/workspace/post-restore-reveal-holds";
 import { renderWorkspaceRouteGate } from "@/screens/workspace/workspace-route-state-views";
 import { useWorkspaceRecovery } from "@/workspace-recovery/use-workspace-recovery";
 import type { WorkspaceRecoveryModel } from "@/workspace-recovery/model";
@@ -1452,10 +1451,9 @@ function WorkspaceHeaderTitleBar({
   onViewScriptTerminal,
   onOpenUrlInBrowserTab,
 }: WorkspaceHeaderTitleBarProps) {
-  // The breadcrumb needs desktop width; phones keep the single-line title.
-  const isGumloop = useIsGumloopTheme() && !isMobile;
-  // Gumloop: the focused agent's title, left-aligned right after the sidebar toggle (spec 38 §4.4).
-  if (isGumloop) {
+  // Desktop: the focused agent's title, left-aligned right after the sidebar toggle (spec 38 §4.4).
+  // Phones keep the single-line title.
+  if (!isMobile) {
     return (
       <View style={styles.headerTitleContainer}>
         <GumloopChatTitle enabled serverId={normalizedServerId} fallback={title} />
@@ -1469,30 +1467,7 @@ function WorkspaceHeaderTitleBar({
           <View style={styles.headerTitleSkeleton} />
         </View>
       ) : null}
-      {!isLoading && isGumloop ? (
-        // Gumloop breadcrumb: [space icon] Project / Title.
-        <View style={styles.headerTitleTextGroup}>
-          {showSubtitle ? (
-            <>
-              <View style={styles.gumloopCrumbIcon}>
-                <Text style={styles.gumloopCrumbIconText}>
-                  {subtitle.trim().charAt(0).toUpperCase()}
-                </Text>
-              </View>
-              <Text
-                testID="workspace-header-subtitle"
-                style={styles.gumloopCrumbProject}
-                numberOfLines={1}
-              >
-                {subtitle}
-              </Text>
-              <Text style={styles.gumloopCrumbSeparator}>/</Text>
-            </>
-          ) : null}
-          <ScreenTitle testID="workspace-header-title">{title}</ScreenTitle>
-        </View>
-      ) : null}
-      {isLoading || isGumloop ? null : (
+      {isLoading ? null : (
         <View style={styles.headerTitleTextGroup}>
           <ScreenTitle testID="workspace-header-title">{title}</ScreenTitle>
           {showSubtitle ? (
@@ -1507,9 +1482,6 @@ function WorkspaceHeaderTitleBar({
         </View>
       )}
       <View style={styles.compactHeaderMenuCluster}>
-        {!isMobile ? (
-          <PluginHeaderButtons serverId={normalizedServerId} workspaceId={normalizedWorkspaceId} />
-        ) : null}
         <WorkspaceHeaderMenu
           normalizedServerId={normalizedServerId}
           normalizedWorkspaceId={normalizedWorkspaceId}
@@ -1535,7 +1507,7 @@ function WorkspaceHeaderTitleBar({
           onCopyBranchName={onCopyBranchName}
           onOpenSetupTab={onOpenSetupTab}
         />
-        {isMobile && workspaceScripts.length > 0 ? (
+        {workspaceScripts.length > 0 ? (
           <WorkspaceScriptsButton
             serverId={normalizedServerId}
             workspaceId={normalizedWorkspaceId}
@@ -2242,7 +2214,8 @@ function WorkspaceScreenContent({
   const toast = useToast();
   const isMobile = useIsCompactFormFactor();
   const gumloopDesktop = useGumloopDesktopShell(true);
-  const actionsInCompactHeader = useCompactActionsInHeader(isMobile);
+  // Phones put the workspace `⋯` in the shell's compact header row (spec 38 §5).
+  const actionsInCompactHeader = isMobile;
   const isFocusModeEnabled = usePanelStore((state) => state.desktop.focusModeEnabled);
   const toggleFocusMode = usePanelStore((state) => state.toggleFocusMode);
 
@@ -2578,8 +2551,24 @@ function WorkspaceScreenContent({
         void getDesktopHost()?.browser?.unregisterWorkspaceBrowser?.(browserId);
       }
       closeWorkspaceTab(persistenceKey, normalizedTabId);
+      if (input.target?.kind === "draft") {
+        const draftKey = buildDraftStoreKey({
+          serverId: normalizedServerId,
+          agentId: "",
+          draftId: input.target.draftId,
+        });
+        const drafts = useDraftStore.getState();
+        drafts.clearDraftInput({ draftKey, lifecycle: "abandoned" });
+        drafts.clearDraftMetadata({ draftKey });
+      }
     },
-    [closeWorkspaceTab, hideWorkspaceAgent, persistenceKey, unpinWorkspaceAgent],
+    [
+      closeWorkspaceTab,
+      hideWorkspaceAgent,
+      normalizedServerId,
+      persistenceKey,
+      unpinWorkspaceAgent,
+    ],
   );
 
   const focusedPaneTabState = useMemo(
@@ -2646,6 +2635,7 @@ function WorkspaceScreenContent({
 
   const {
     displayedRouteState: displayedWorkspaceRouteState,
+    revealHolds,
     isHoldingHandoff,
     isPaneRouteFocused,
   } = usePostRestoreWorkspaceRouteState({
@@ -3294,13 +3284,13 @@ function WorkspaceScreenContent({
   );
 
   const confirmDiscardModifiedTab = useCallback(
-    async (tabId: string): Promise<boolean> => {
+    async (tabId: string, target?: WorkspaceTabTarget | null): Promise<boolean> => {
       const attributes = getPanelInstanceAttributes({
         serverId: normalizedServerId,
         workspaceId: normalizedWorkspaceId,
         tabId,
       });
-      if (!attributes.modified) return true;
+      if (!attributes.modified && !isDraftTabModified(normalizedServerId, target)) return true;
       const resumePendingSave = attributes.suspendPendingSave?.();
       const confirmed = await confirmDialog({
         title: t("workspace.tabs.confirmations.unsavedTitle"),
@@ -3331,7 +3321,7 @@ function WorkspaceScreenContent({
       if (!tab) {
         return;
       }
-      if (!(await confirmDiscardModifiedTab(tabId))) {
+      if (!(await confirmDiscardModifiedTab(tabId, tab.target))) {
         return;
       }
       if (tab.target.kind === "terminal") {
@@ -3353,6 +3343,12 @@ function WorkspaceScreenContent({
       handleCloseTerminalTab,
     ],
   );
+
+  // A plugin's `workspaceLayout.close` closes through this screen's prompts and cleanup.
+  useEffect(() => {
+    if (!persistenceKey) return;
+    return registerWorkspaceTabCloser(persistenceKey, handleCloseTabById);
+  }, [handleCloseTabById, persistenceKey]);
 
   const handleCopyAgentId = useCallback(
     async (agentId: string) => {
@@ -3510,6 +3506,7 @@ function WorkspaceScreenContent({
       const groups = classifyBulkClosableTabs(tabsToClose);
       const modifiedCount = tabsToClose.filter(
         (tab) =>
+          isDraftTabModified(normalizedServerId, tab.target) ||
           getPanelInstanceAttributes({
             serverId: normalizedServerId,
             workspaceId: normalizedWorkspaceId,
@@ -4667,18 +4664,29 @@ function WorkspaceScreenContent({
 
   return renderPostRestoreOverlayShell({
     isHoldingHandoff,
+    revealHolds,
     overlay: gatedWorkspaceScreen,
     content: workspaceContent,
   });
 }
 
+/** A New Agent draft tab with unsent text or attachments asks before it is discarded. */
+function isDraftTabModified(serverId: string, target: WorkspaceTabTarget | null | undefined) {
+  if (target?.kind !== "draft") return false;
+  const draftKey = buildDraftStoreKey({ serverId, agentId: "", draftId: target.draftId });
+  useDraftStore.getState().flushDraftText(draftKey);
+  return hasUnsavedDraft(useDraftStore.getState(), draftKey);
+}
+
 /** Keeps mounted workspace chrome hidden beneath the restoring gate during layout settle. */
 function renderPostRestoreOverlayShell({
   isHoldingHandoff,
+  revealHolds,
   overlay,
   content,
 }: {
   isHoldingHandoff: boolean;
+  revealHolds: PostRestoreRevealHolds;
   overlay: ReactNode;
   content: ReactNode;
 }): ReactNode {
@@ -4694,7 +4702,9 @@ function renderPostRestoreOverlayShell({
           accessibilityElementsHidden={isHoldingHandoff}
           importantForAccessibility={isHoldingHandoff ? "no-hide-descendants" : "auto"}
         >
-          {content}
+          <PostRestoreRevealHoldsProvider holds={isHoldingHandoff ? revealHolds : null}>
+            {content}
+          </PostRestoreRevealHoldsProvider>
         </View>
       ) : null}
       {overlay ? <View style={styles.postRestoreOverlay}>{overlay}</View> : null}
@@ -4780,29 +4790,6 @@ const styles = StyleSheet.create((theme) => ({
       xs: 0,
       md: theme.spacing[2],
     },
-  },
-  gumloopCrumbIcon: {
-    width: 18,
-    height: 18,
-    borderRadius: theme.borderRadius.base,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: theme.chrome.createBackground,
-  },
-  gumloopCrumbIconText: {
-    fontSize: 10,
-    fontWeight: theme.fontWeight.bold,
-    color: theme.chrome.createForeground,
-  },
-  gumloopCrumbProject: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.foregroundMuted,
-    flexShrink: 1,
-    maxWidth: "40%",
-  },
-  gumloopCrumbSeparator: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.foregroundExtraMuted,
   },
   headerProjectTitle: {
     color: theme.colors.foregroundMuted,

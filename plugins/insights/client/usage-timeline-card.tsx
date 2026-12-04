@@ -1,6 +1,5 @@
 import {
   formatTokenCount,
-  useIsGumloopTheme,
   gumloopTabStyles,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -99,7 +98,6 @@ export function UsageTimelineCard({ serverId }: { serverId: string }) {
   );
 
   const onLayout = useCallback((e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width), []);
-  const isGumloop = useIsGumloopTheme();
 
   let chartContent: ReactNode = null;
   if (buckets.length === 0) {
@@ -113,7 +111,7 @@ export function UsageTimelineCard({ serverId }: { serverId: string }) {
   }
 
   return (
-    <View style={isGumloop ? styles.cardGumloop : styles.card}>
+    <View style={styles.cardGumloop}>
       <View style={styles.head}>
         <View>
           <Text style={styles.title}>Usage over time</Text>
@@ -121,15 +119,9 @@ export function UsageTimelineCard({ serverId }: { serverId: string }) {
             {formatTokenCount(totals.tokens)} tokens · {formatUsd(totals.cost)}
           </Text>
         </View>
-        <View style={isGumloop ? gumloopTabStyles.row : styles.toggle}>
+        <View style={gumloopTabStyles.row}>
           {PERIODS.map((p) => (
-            <PeriodButton
-              key={p}
-              period={p}
-              active={p === period}
-              onSelect={setPeriod}
-              isGumloop={isGumloop}
-            />
+            <PeriodButton key={p} period={p} active={p === period} onSelect={setPeriod} />
           ))}
         </View>
       </View>
@@ -145,34 +137,30 @@ function PeriodButton({
   period,
   active,
   onSelect,
-  isGumloop,
 }: {
   period: Period;
   active: boolean;
   onSelect: (period: Period) => void;
-  isGumloop: boolean;
 }) {
   const handlePress = useCallback(() => onSelect(period), [onSelect, period]);
   return (
     <Pressable
       onPress={handlePress}
-      style={periodButtonStyle(isGumloop, active)}
+      style={periodButtonStyle(active)}
       testID={`usage-period-${period}`}
     >
-      <Text style={periodButtonTextStyle(isGumloop, active)}>{PERIOD_LABEL[period]}</Text>
+      <Text style={periodButtonTextStyle(active)}>{PERIOD_LABEL[period]}</Text>
     </Pressable>
   );
 }
 
-// Gumloop swaps the boxed segmented toggle for its underlined text tabs.
-function periodButtonStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
-  return [styles.toggleItem, active ? styles.toggleItemActive : null];
+// Underlined text tabs.
+function periodButtonStyle(active: boolean) {
+  return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
 }
 
-function periodButtonTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
-  return [styles.toggleText, active ? styles.toggleTextActive : null];
+function periodButtonTextStyle(active: boolean) {
+  return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
 }
 
 function BarChart({
@@ -245,14 +233,6 @@ function BarChart({
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  card: {
-    backgroundColor: theme.colors.surface1,
-    borderColor: theme.colors.border,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 12,
-    padding: 14,
-    gap: 12,
-  },
   cardGumloop: {
     backgroundColor: theme.chrome.cardBackground,
     borderColor: theme.chrome.cardBorder,
@@ -264,17 +244,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   head: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 8 },
   title: { color: theme.colors.foreground, fontSize: 14, fontWeight: "600" },
   subtitle: { color: theme.colors.foregroundMuted, fontSize: 12, marginTop: 2 },
-  toggle: {
-    flexDirection: "row",
-    backgroundColor: theme.colors.surface0,
-    borderRadius: 8,
-    padding: 2,
-    gap: 2,
-  },
-  toggleItem: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6 },
-  toggleItemActive: { backgroundColor: theme.colors.surface3 },
-  toggleText: { color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" },
-  toggleTextActive: { color: theme.colors.foreground },
   chartArea: { minHeight: CHART_HEIGHT, justifyContent: "center" },
   empty: { color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" },
 }));

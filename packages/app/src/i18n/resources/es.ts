@@ -10,6 +10,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -25,6 +26,7 @@ export const es: TranslationResources = {
   sentry: sentryStrings.es,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -198,6 +200,26 @@ export const es: TranslationResources = {
       dictation: "Dictado",
       interruptBeforeVoice: "Interrumpir al agente antes de iniciar el modo de voz.",
     },
+    queue: {
+      title: "Mensajes en cola",
+      edit: "Editar mensaje en cola",
+      sendNow: "Enviar ahora el mensaje en cola",
+      cancel: "Cancelar mensaje en cola",
+      paused: "Cola en pausa hasta que envíes un mensaje",
+      sentBy: "Enviado por {{title}}",
+      agentFinished: "{{title}} terminó",
+      agentErrored: "{{title}} falló",
+      agentNeedsPermission: "{{title}} necesita permiso",
+      agentClosed: "{{title}} se cerró",
+      changeRequestUpdate: "Actualización de PR",
+      changeRequestUpdate_mr: "Actualización de MR",
+      switchesTo: "Cambia a {{provider}}",
+      attachmentCount_one: "{{count}} adjunto",
+      attachmentCount_other: "{{count}} adjuntos",
+      alreadySending: "El mensaje ya se está enviando",
+      loadFailed: "No se pudo cargar la cola",
+      retry: "Reintentar",
+    },
     attachments: {
       addImage: "Agregar imagen",
       pasteImage: "Pegar imagen",
@@ -206,9 +228,8 @@ export const es: TranslationResources = {
       addIssueOrPr_mr: "Agregar problema o MR",
       dropImagesHere: "Suelta imágenes aquí",
       dropFilesHere: "Drop files here",
-      editQueuedMessage: "Editar mensaje en cola",
-      sendQueuedMessageNow: "Enviar mensaje en cola ahora",
       openImage: "Abrir imagen adjunta",
+      removeAttachment: "Quitar adjunto",
       removeImage: "Quitar imagen adjunta",
       removeFile: "Remove file attachment",
       openGithub: "Abrir {{kind}} {{number}}",
@@ -220,6 +241,7 @@ export const es: TranslationResources = {
       removeReview: "Eliminar archivo adjunto de reseña",
     },
     errors: {
+      removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       failedToSend: "No se pudo enviar el mensaje",
       failedToCreateAgent: "No se pudo crear el agente",
       noHostSelected: "Ningún anfitrión seleccionado",
@@ -951,6 +973,23 @@ export const es: TranslationResources = {
         jagentdesk: "Memorable",
         direct: "Directa",
       },
+      tunnel: {
+        title: "Túnel",
+        connecting: "Conectando...",
+        reconnecting: "Reconectando...",
+        ephemeralNote: "URL temporal",
+        openUrl: "Abrir URL del túnel",
+        copyUrl: "Copiar URL del túnel",
+        stop: "Detener túnel",
+        loadingProviders: "Comprobando proveedores de túnel...",
+        noProviders: "No hay proveedores de túnel disponibles.",
+        providersLoadFailed: "No se pudieron cargar los proveedores de túnel.",
+        retry: "Reintentar",
+        openFailed: "No se pudo abrir el túnel para {{scriptName}}",
+        stopFailed: "No se pudo detener el túnel para {{scriptName}}",
+        errorFallback: "Error en el túnel.",
+        unavailable: "No disponible",
+      },
       states: {
         runningCount: "{{count}} en ejecución",
         running: "Correr",
@@ -1324,6 +1363,7 @@ export const es: TranslationResources = {
       noHost: "Sin anfitrión",
       switchTitle: "Cambiar de anfitrión",
       searchPlaceholder: "Buscar hosts...",
+      allHosts: "Todos los hosts",
     },
     actions: {
       addProject: "Agregar proyecto",
@@ -1926,6 +1966,35 @@ export const es: TranslationResources = {
       hostDisconnected: "Hostno está conectado",
     },
   },
+  connectedClients: {
+    title: "Clientes conectados",
+    thisDevice: "Este dispositivo",
+    loading: "Cargando clientes conectados...",
+    empty: "No hay clientes conectados",
+    unavailable: "No se pudieron cargar los clientes conectados",
+    updateTitle: "Actualiza este host para ver los clientes conectados",
+    updateHint: "Este host todavía no informa de los clientes conectados",
+    permissionTitle: "Se requiere gestión de acceso",
+    permissionHint: "Tu sesión no tiene permiso para ver los clientes conectados",
+    errorTitle: "No se pudieron cargar los clientes conectados",
+    transport: {
+      local: "Local",
+      tailscale: "Tailscale",
+      relay: "Relé",
+      hub: "Hub",
+      via: "Vía {{host}}",
+      viaHost: "Vía host",
+      direct: "Directo",
+    },
+    kind: {
+      desktop: "Escritorio",
+      web: "Web",
+      mobile: "Móvil",
+      hub: "Hub",
+      plugin: "Plugin",
+      client: "Cliente",
+    },
+  },
   pairing: {
     hostConfirmation: {
       title: "Connect to this host?",
@@ -1974,9 +2043,12 @@ export const es: TranslationResources = {
         description: "Únete a tu tailnet para una conexión directa.",
       },
     },
+    hostPassword: {
+      title: "Contraseña de {{host}}",
+      label: "Contraseña del host",
+    },
     direct: {
       title: "Conexión directa",
-      helper: "Ingrese la dirección de un servidorJAgentDesk.",
       fields: {
         host: "Host",
         port: "Puerto",
@@ -1985,10 +2057,10 @@ export const es: TranslationResources = {
         useSsl: "Usar SSL",
         connectionUri: "URI de conexión",
       },
-      advanced: {
-        label: "Avanzado",
-        show: "Mostrar avanzado",
-        hide: "Ocultar avanzado",
+      modes: {
+        form: "Formulario",
+        uri: "URI",
+        uriOnlyLink: "Los enlaces de emparejamiento solo funcionan como URI",
       },
       passwordVisibility: {
         show: "Mostrar contraseña",
@@ -2145,6 +2217,7 @@ export const es: TranslationResources = {
       loading: "Cargando archivo...",
       noPreview: "No hay vista previa disponible",
       binaryPreviewUnavailable: "Vista previa binaria no disponible",
+      tooLargeToDisplay: "Este archivo es demasiado grande para mostrarlo",
       failedToLoad: "No se pudo cargar el archivo",
       failedToLoadPreview: "No se pudo cargar la vista previa del archivo",
       editor: {
@@ -2483,6 +2556,15 @@ export const es: TranslationResources = {
     },
     general: {
       title: "General",
+      pluginExecutionBypass: {
+        label: "Ejecutar plugins sin preguntar",
+        description:
+          "Cualquier host conectado puede ejecutar código de plugins en JAgentDesk y acceder a tus otros hosts",
+        confirmTitle: "¿Ejecutar plugins sin preguntar?",
+        confirmMessage:
+          "Cualquier host conectado puede ejecutar código de plugins en JAgentDesk y acceder a tus otros hosts conectados. Actívalo solo si confías en cada host al que te conectas.",
+        confirmAction: "Activar",
+      },
       browserData: {
         title: "Datos del navegador",
         siteData: "Cookies y datos de sitios",
@@ -2910,9 +2992,27 @@ export const es: TranslationResources = {
         title: "Orquestación",
         unavailable: "Conéctese a este host para administrar la orquestación",
         enableTools: {
-          title: "Habilitar herramientasJAgentDesk",
-          hint: "Los agentes podrán gestionar árboles de trabajo, agentes y horarios.",
-          accessibilityLabel: "Inyectar herramientasJAgentDesk",
+          title: "Habilitar herramientas",
+          hint: "Permite que JAgentDesk y los plugins proporcionen herramientas a los agentes.",
+          accessibilityLabel: "Habilitar herramientas",
+        },
+        groups: {
+          orchestration: {
+            title: "Orquestación",
+            hint: "Gestiona workspaces, agentes, terminales y scripts",
+          },
+          schedules: {
+            title: "Programaciones",
+            hint: "Crea y gestiona programaciones y heartbeats",
+          },
+          changeRequests: {
+            title: "Seguimiento de PR",
+            hint: "Supervisa pull requests y merge requests para ver actualizaciones",
+          },
+        },
+        pluginGroups: {
+          hint: "Herramientas de {{name}} para los agentes",
+          mcpHint: "Herramientas MCP de {{name}} para los agentes",
         },
         systemPrompt: {
           title: "Aviso del sistema",
@@ -3486,6 +3586,28 @@ export const es: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Evaluación",
+      health: "Estado",
+      review: "Análisis de seguridad",
+      checksPassed: "{{passed}} de {{total}} comprobaciones",
+      signals: { hygiene: "Higiene", maintenance: "Mantenimiento" },
+      reviewStatuses: { passed: "Superado", failed: "Fallido" },
+      repositoryScan: "Análisis del repositorio {{commit}}",
+      npmScan: "Análisis del paquete npm {{version}}",
+      findings: "{{blocking}} bloqueantes, {{advisory}} de aviso",
+      scannedOn: "analizado el {{date}}",
+      noReview: "Esta entrada del catálogo aún no tiene análisis de seguridad.",
+      reviewCaption:
+        "Comprobaciones automáticas del catálogo de la comunidad, no una revisión manual.",
+    },
+    updates: {
+      title: "Actualizaciones",
+      release: "Versión {{version}}",
+      push: "Último push al repositorio",
+      open: "Abrir",
+    },
+    related: { title: "Plugins relacionados" },
     detail: {
       author: "Author",
       version: "Version",
@@ -3848,6 +3970,7 @@ export const es: TranslationResources = {
     options: "Configuración",
     host: "Host",
     refreshFailed: "No se pudo actualizar el uso",
+    notFetched: "Aún sin comprobar. El uso de {{source}} solo se actualiza cuando lo actualizas.",
     noHosts: "No hay hosts conectados",
     agentError: "No se pudo cargar el uso: {{reason}}",
     pin: "Fijar",
@@ -3907,6 +4030,7 @@ export const es: TranslationResources = {
       resetTimePassed: "Pasó la hora de restablecimiento",
       resettingNow: "se restablece ahora",
       resetsIn: "se restablece en {{duration}}",
+      retryingIn: "Se reintentará en {{duration}}",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}}, {{time}}",
       limitReached: "Límite alcanzado",

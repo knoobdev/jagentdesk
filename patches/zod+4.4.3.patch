@@ -1950,3 +1950,219 @@ index 68d49aa..1b13d9a 100644
          else {
              const _json = result.schema;
              const processor = ctx.processors[def.type];
+diff --git a/node_modules/zod/v4/core/util.cjs b/node_modules/zod/v4/core/util.cjs
+--- a/node_modules/zod/v4/core/util.cjs
++++ b/node_modules/zod/v4/core/util.cjs
+@@ -84,18 +84,21 @@ function jsonStringifyReplacer(_, value) {
+         return value.toString();
+     return value;
+ }
++// One prototype getter for every cached value instead of an object literal with its own
++// accessor closure per call; the getter is released once it has run.
++class CachedValue {
++    constructor(getter) {
++        this.getter = getter;
++    }
++    get value() {
++        const value = this.getter();
++        Object.defineProperty(this, "value", { value });
++        this.getter = undefined;
++        return value;
++    }
++}
+ function cached(getter) {
+-    const set = false;
+-    return {
+-        get value() {
+-            if (!set) {
+-                const value = getter();
+-                Object.defineProperty(this, "value", { value });
+-                return value;
+-            }
+-            throw new Error("cached value already set");
+-        },
+-    };
++    return new CachedValue(getter);
+ }
+ function nullish(input) {
+     return input === null || input === undefined;
+@@ -115,27 +118,52 @@ function floatSafeRemainder(val, step) {
+     return ratio - roundedRatio;
+ }
+ const EVALUATING = /* @__PURE__*/ Symbol("evaluating");
++// One shared get/set pair per lazy key instead of two closures and a context per call: the
++// getter waits in a symbol slot on the object and is released once it returns a value. Same
++// behaviour as before: a getter that returns undefined runs again on the next read, a read
++// during its own evaluation returns undefined, and assignment replaces the value.
++const lazyAccessors = new Map();
++function lazyAccessor(key) {
++    let accessor = lazyAccessors.get(key);
++    if (accessor === undefined) {
++        const slot = Symbol(`zod.lazy:${String(key)}`);
++        accessor = {
++            slot,
++            get() {
++                const getter = this[slot];
++                if (getter === EVALUATING) {
++                    // Circular reference detected, return undefined to break the cycle
++                    return undefined;
++                }
++                if (typeof getter !== "function")
++                    return undefined;
++                this[slot] = EVALUATING;
++                const value = getter();
++                if (value === undefined) {
++                    this[slot] = getter;
++                    return undefined;
++                }
++                Object.defineProperty(this, key, { value, writable: true, configurable: true });
++                this[slot] = undefined;
++                return value;
++            },
++            set(v) {
++                Object.defineProperty(this, key, {
++                    value: v,
++                    // configurable: true,
++                });
++            },
++        };
++        lazyAccessors.set(key, accessor);
++    }
++    return accessor;
++}
+ function defineLazy(object, key, getter) {
+-    let value = undefined;
++    const accessor = lazyAccessor(key);
++    Object.defineProperty(object, accessor.slot, { value: getter, writable: true, configurable: true });
+     Object.defineProperty(object, key, {
+-        get() {
+-            if (value === EVALUATING) {
+-                // Circular reference detected, return undefined to break the cycle
+-                return undefined;
+-            }
+-            if (value === undefined) {
+-                value = EVALUATING;
+-                value = getter();
+-            }
+-            return value;
+-        },
+-        set(v) {
+-            Object.defineProperty(object, key, {
+-                value: v,
+-                // configurable: true,
+-            });
+-            // object[key] = v;
+-        },
++        get: accessor.get,
++        set: accessor.set,
+         configurable: true,
+     });
+ }
+diff --git a/node_modules/zod/v4/core/util.js b/node_modules/zod/v4/core/util.js
+--- a/node_modules/zod/v4/core/util.js
++++ b/node_modules/zod/v4/core/util.js
+@@ -26,18 +26,21 @@ export function jsonStringifyReplacer(_, value) {
+         return value.toString();
+     return value;
+ }
++// One prototype getter for every cached value instead of an object literal with its own
++// accessor closure per call; the getter is released once it has run.
++class CachedValue {
++    constructor(getter) {
++        this.getter = getter;
++    }
++    get value() {
++        const value = this.getter();
++        Object.defineProperty(this, "value", { value });
++        this.getter = undefined;
++        return value;
++    }
++}
+ export function cached(getter) {
+-    const set = false;
+-    return {
+-        get value() {
+-            if (!set) {
+-                const value = getter();
+-                Object.defineProperty(this, "value", { value });
+-                return value;
+-            }
+-            throw new Error("cached value already set");
+-        },
+-    };
++    return new CachedValue(getter);
+ }
+ export function nullish(input) {
+     return input === null || input === undefined;
+@@ -57,27 +60,52 @@ export function floatSafeRemainder(val, step) {
+     return ratio - roundedRatio;
+ }
+ const EVALUATING = /* @__PURE__*/ Symbol("evaluating");
++// One shared get/set pair per lazy key instead of two closures and a context per call: the
++// getter waits in a symbol slot on the object and is released once it returns a value. Same
++// behaviour as before: a getter that returns undefined runs again on the next read, a read
++// during its own evaluation returns undefined, and assignment replaces the value.
++const lazyAccessors = new Map();
++function lazyAccessor(key) {
++    let accessor = lazyAccessors.get(key);
++    if (accessor === undefined) {
++        const slot = Symbol(`zod.lazy:${String(key)}`);
++        accessor = {
++            slot,
++            get() {
++                const getter = this[slot];
++                if (getter === EVALUATING) {
++                    // Circular reference detected, return undefined to break the cycle
++                    return undefined;
++                }
++                if (typeof getter !== "function")
++                    return undefined;
++                this[slot] = EVALUATING;
++                const value = getter();
++                if (value === undefined) {
++                    this[slot] = getter;
++                    return undefined;
++                }
++                Object.defineProperty(this, key, { value, writable: true, configurable: true });
++                this[slot] = undefined;
++                return value;
++            },
++            set(v) {
++                Object.defineProperty(this, key, {
++                    value: v,
++                    // configurable: true,
++                });
++            },
++        };
++        lazyAccessors.set(key, accessor);
++    }
++    return accessor;
++}
+ export function defineLazy(object, key, getter) {
+-    let value = undefined;
++    const accessor = lazyAccessor(key);
++    Object.defineProperty(object, accessor.slot, { value: getter, writable: true, configurable: true });
+     Object.defineProperty(object, key, {
+-        get() {
+-            if (value === EVALUATING) {
+-                // Circular reference detected, return undefined to break the cycle
+-                return undefined;
+-            }
+-            if (value === undefined) {
+-                value = EVALUATING;
+-                value = getter();
+-            }
+-            return value;
+-        },
+-        set(v) {
+-            Object.defineProperty(object, key, {
+-                value: v,
+-                // configurable: true,
+-            });
+-            // object[key] = v;
+-        },
++        get: accessor.get,
++        set: accessor.set,
+         configurable: true,
+     });
+ }

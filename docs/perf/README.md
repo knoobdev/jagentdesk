@@ -30,7 +30,7 @@ node scripts/perf/bench.mjs --product jagentdesk --app … --label v0.12.10 --ou
 node scripts/perf/report.mjs --compare /abs/results/jagentdesk-v0.12.10.json /abs/results/paseo-v0.18.2.json
 ```
 
-`SKIP_SERVER=1` skips the server rebuild when only app code changed. `--profile` adds the profiling pass (see below). `--keep` keeps the run directory (daemon home, userData, daemon log) for debugging; it is removed otherwise. `--loop-minutes N` overrides the loop length.
+`SKIP_SERVER=1` skips the server rebuild when only app code changed. `--profile` adds the profiling pass (see below). `--stream-profile` records a renderer CPU profile over the stream phase and a 10 s trace inside it (see Profiling). For B6 iteration, `--stop-after stream` ends the scenario after the stream phase and `--idle-seconds N` shortens the idle phase; their B6 is comparable to a full run's, the rest of the table is not. `--keep` keeps the run directory (daemon home, userData, daemon log) for debugging; it is removed otherwise. `--loop-minutes N` overrides the loop length. `--extra-launches N` quits and reopens the app N more times after the measured launch (5 s apart, same daemon) and records each launch and their median (`timings.startupRepeats`, `timings.startupMedianMs`); the scenario then runs on the last launch.
 
 For Paseo, build a throwaway clone at the release tag (`git clone --shared --no-checkout <paseo clone> <dir> && git -C <dir> checkout v0.18.2`, then `npm ci`) and run the same two commands with `--product paseo`.
 
@@ -55,14 +55,14 @@ The guard:
 - **Memory** is the physical footprint, the number Activity Monitor shows (`top`'s MEM column). RSS is reported next to it; Electron helpers share framework pages, so summed RSS over-counts.
 - **CPU %** is cumulative CPU time between two samples divided by wall time; 100 % is one core. `ps`'s own `%cpu` is a decaying average and is not used.
 - Process roles: `main`, `renderer-main` (the app window), `renderer-webview` (agent browser tabs), `renderer-other`, `gpu`, `network`, `storage`, `utility:*`, `supervisor`, `daemon`, `daemon-child:*` (terminal worker, go-ios, tsnet bridge, esbuild). The daemon is found as the process listening on the daemon port; the supervisor is its parent.
-- **B5** is the time from the route change to the long agent's last user message (`FIXTURE-LONG-HISTORY-END`) being visible. **B7** is the time from process spawn to the first fixture workspace being visible in the sidebar, with the daemon already running.
+- **B5** is the time from the route change to the long agent's last user message (`FIXTURE-LONG-HISTORY-END`) being visible. **B7** is the time from process spawn to the first fixture workspace being visible in the sidebar, with the daemon already running. `timings.startupBreakdown` splits it, in ms from spawn: renderer navigation start (Electron main), DOM ready (bundle loaded and evaluated), first contentful paint. A single B7 moves by hundreds of ms with the machine's load, and the navigation start moves with it although no app code runs before it, so compare builds by launches interleaved in the same session (`--extra-launches`), not by B7 of runs hours apart. First paint to usable is bimodal (about 150 or 500 ms): the sidebar either renders from the renderer's persisted state or waits for the daemon's `fetch_workspaces_response` and the agents payload ([v0.12.11-perf6.md](v0.12.11-perf6.md)). `BENCH_WS_TRACE=1` logs each launch's WebSocket frames with their time from spawn.
 - **B9** needs an agent browser tab; the scenario opens none yet, so it reports n/a.
 
 ## Gotchas
 
 - The desktop app treats any unknown argv as CLI passthrough (`packages/desktop/src/daemon/cli/passthrough.ts`), so Playwright's `_electron.launch` (`--inspect=0`) turns the app into a CLI. The bench spawns the binary with no arguments and passes Chromium flags through `<PREFIX>_ELECTRON_FLAGS`, then attaches with `chromium.connectOverCDP`.
 - The display in the reference machine runs at 120 Hz, so a `requestAnimationFrame` loop runs 120 times a second there.
-- The mock provider keeps its history in memory. Restarting the daemon empties every timeline, which is why the dataset is seeded into the daemon the measured app uses instead of written to disk.
+- The mock provider keeps its own history in memory. From v0.12.11 the daemon stores every timeline in its database, so a restarted JAgentDesk daemon keeps the dataset; Paseo before 0.19 and JAgentDesk v0.12.10 lose it, which is why the dataset is seeded into the daemon the measured app uses instead of written to disk.
 - `emit N tool agent stream updates` in a mock prompt creates N tool-call rows at once (max 5,000 per turn), in both products; the long agent uses four 2,000-row turns.
 - `npm run build:server:clean` does not build `@jagentdesk/plugin`, so the server build fails from a clean tree. `build-desktop.sh` uses `npm run build:server`.
 - The machine's load changes the numbers. Record `uptime` (the JSON carries load at start and end) and repeat key runs when the machine is quiet.
@@ -75,5 +75,7 @@ The guard:
 
 - `profile.idle` / `profile.end`: largest objects by retained size with their dominator path, self size per constructor, detached DOM size; a 10 s trace summarised as events per second per process/thread and JS callbacks by trigger (`FireAnimationFrame`, `timer N ms`, events); `document.getAnimations()` at that moment.
 - `profile.allocations`: live sampled allocations from the end of the hidden phase to the end of the scenario, by source location and by module; `profile.allocationsBeforeHidden` covers the end of idle to the hidden phase (the CDP session ends when the bench detaches, see Gotchas).
+
+`--stream-profile` writes `<product>-<label>-stream.cpuprofile` and adds `streamProfile` to the JSON: self time per function and per module and inclusive time per function (`cpu`), and the trace summary with every renderer main-thread event (`trace.rendererMain`). It perturbs B6, so take B6 from plain runs. Forced layout shows up as self time of the JavaScript that read the geometry (a `scrollHeight` read, for example), not as a separate entry.
 
 Bundle positions map to source files when the renderer was exported with `--source-maps` (`build-desktop.sh` does this for JAgentDesk). `node scripts/perf/profile.mjs <file.heapsnapshot>` re-runs the snapshot analysis.

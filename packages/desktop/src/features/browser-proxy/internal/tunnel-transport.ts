@@ -9,45 +9,21 @@ import {
   type Transport as RelayClientTransport,
 } from "@jagentdesk/relay/e2ee";
 import { WebSocket, type RawData } from "ws";
+import { openRoutedTunnel } from "./routed-tunnel.js";
+import {
+  TunnelHandshakeError,
+  type BrowserProxyTarget,
+  type TunnelWireConnection,
+} from "./target.js";
 
-export type BrowserProxyTarget =
-  | {
-      type: "directTcp";
-      endpoint: string;
-      useTls?: boolean;
-    }
-  | {
-      type: "relay";
-      serverId: string;
-      relayEndpoint: string;
-      useTls?: boolean;
-      daemonPublicKeyB64: string;
-      minimumSecurityMode?: "protected";
-    };
-
-export interface TunnelReadyLimits {
-  maxFramePayloadBytes: number;
-  initialStreamWindowBytes: number;
-  initialConnectionWindowBytes: number;
-}
-
-export interface TunnelWireConnection {
-  readonly ready: TunnelReadyLimits;
-  sendBinary(bytes: Uint8Array): Promise<void>;
-  onBinary(handler: (bytes: Uint8Array) => void): () => void;
-  onClose(handler: (error?: Error) => void): () => void;
-  close(): void;
-}
-
-export class TunnelHandshakeError extends Error {
-  public readonly code: string;
-
-  public constructor(code: string, message: string) {
-    super(message);
-    this.name = "TunnelHandshakeError";
-    this.code = code;
-  }
-}
+export {
+  TunnelHandshakeError,
+  type BrowserProxyDaemonTarget,
+  type BrowserProxyOriginTarget,
+  type BrowserProxyTarget,
+  type TunnelReadyLimits,
+  type TunnelWireConnection,
+} from "./target.js";
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 
@@ -566,6 +542,9 @@ export async function openTunnelWireConnection(input: {
       ticket,
       timeoutMs,
     });
+  }
+  if (target.type === "routed") {
+    return await openRoutedTunnel({ target, ticket, timeoutMs });
   }
 
   return await openRelayE2eeTunnel({ target, ticket, timeoutMs });

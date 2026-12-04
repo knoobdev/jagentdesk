@@ -1,5 +1,5 @@
 import { AppearanceStyleBoundary } from "@/components/appearance-style-boundary";
-import { memo, useId, useMemo, useRef, useState } from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import { withUnistyles } from "react-native-unistyles";
 import {
@@ -25,12 +25,36 @@ import { useMarkdownSource, type MarkdownImageContext } from "./images";
 import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
 
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
+type AssistantFileLinkActions = ReturnType<typeof useAssistantFileLinkActions>;
 const MD4C_FLAGS = { latexMath: false, hardSoftBreaks: true, admonitions: true };
 
-const regularStyle = (theme: Theme) => createMarkdownStyles(theme);
-const compactStyle = (theme: Theme) => createMarkdownStyles(theme, true);
-const mutedStyle = (theme: Theme) => createMarkdownStyles(theme, false, true);
-const compactMutedStyle = (theme: Theme) => createMarkdownStyles(theme, true, true);
+/**
+ * `withUnistyles` calls its mapping on every render. A new `markdownStyle` object each reveal frame
+ * makes the web engine normalise the styles, rebuild every block style twice and hand every node
+ * new style props, so a mapping returns the same object until a theme section changes. Reading the
+ * sections through the theme proxy keeps the wrapper subscribed to theme changes.
+ */
+function memoByTheme<T>(build: (theme: Theme) => T): (theme: Theme) => T {
+  let sections: unknown[] | null = null;
+  let value: T;
+  return (theme) => {
+    const next = Object.values(theme);
+    if (
+      sections === null ||
+      next.length !== sections.length ||
+      next.some((section, index) => section !== sections?.[index])
+    ) {
+      sections = next;
+      value = build(theme);
+    }
+    return value;
+  };
+}
+
+const regularStyle = memoByTheme((theme) => createMarkdownStyles(theme));
+const compactStyle = memoByTheme((theme) => createMarkdownStyles(theme, true));
+const mutedStyle = memoByTheme((theme) => createMarkdownStyles(theme, false, true));
+const compactMutedStyle = memoByTheme((theme) => createMarkdownStyles(theme, true, true));
 const WEB_CONTAINER = { userSelect: "text" as const };
 
 export interface MarkdownRendererProps extends MarkdownImageContext {
@@ -114,7 +138,7 @@ const MarkdownPart = memo(function MarkdownPart({
   ...imageContext
 }: MarkdownPartProps) {
   const environment = useAssistantFileLinkEnvironment();
-  const actions = useAssistantFileLinkActions();
+  const actionsRef = useRef<AssistantFileLinkActions | null>(null);
   const environmentMatchesHost =
     !imageContext.serverId || imageContext.serverId === environment.serverId;
   const client =
@@ -141,6 +165,8 @@ const MarkdownPart = memo(function MarkdownPart({
   const pressLink = useStableEvent(({ url, sourceType }: LinkPressEvent) => {
     if (streaming && url === PENDING_MARKDOWN_LINK) return;
     const source = linkSource(url, sourceType);
+    const actions = actionsRef.current;
+    if (!actions) return;
     if (onLinkPress && !actions.canResolveFile(source)) onLinkPress(url);
     else actions.open(source, "main");
   });
@@ -182,6 +208,7 @@ const MarkdownPart = memo(function MarkdownPart({
           />
         ),
       )}
+      <FileLinkActionsBridge actionsRef={actionsRef} />
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
     </MarkdownStreamingContext.Provider>
   );
@@ -190,4 +217,20 @@ const MarkdownPart = memo(function MarkdownPart({
       <MarkdownRendererFrame imageSources={imageSources}>{content}</MarkdownRendererFrame>
     </AppearanceStyleBoundary>
   );
+});
+
+/**
+ * Link presses need the file-link actions, whose hook runs a query observer. A streaming part
+ * renders every reveal frame; this child renders only when the actions' own inputs change.
+ */
+const FileLinkActionsBridge = memo(function FileLinkActionsBridge({
+  actionsRef,
+}: {
+  actionsRef: RefObject<AssistantFileLinkActions | null>;
+}) {
+  const actions = useAssistantFileLinkActions();
+  useLayoutEffect(() => {
+    actionsRef.current = actions;
+  }, [actions, actionsRef]);
+  return null;
 });

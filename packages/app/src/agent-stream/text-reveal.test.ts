@@ -6,6 +6,8 @@ import {
   retargetTextReveal,
   visibleRevealedText,
   withholdPartialClosingFence,
+  nextTextRevealFrame,
+  TEXT_REVEAL_FRAME_INTERVAL_MS,
 } from "./text-reveal";
 describe("a closing fence still being typed", () => {
   const code = "Intro\n\n```ts\nconst a = 1;\n";
@@ -128,5 +130,25 @@ describe("a closing fence still being typed", () => {
     const state = beginTextReveal(`${code}\``);
     expect(visibleRevealedText(state, { streaming: true })).toBe(code);
     expect(visibleRevealedText(state, { streaming: false })).toBe(`${code}\``);
+  });
+});
+
+describe("reveal frame clock on a 120 Hz display", () => {
+  const vsync = 1000 / 120;
+
+  it("reveals on every second display frame, including one a few microseconds early", () => {
+    const first = nextTextRevealFrame(null, 1000);
+    expect(first?.frameAtMs).toBe(1000);
+    expect(nextTextRevealFrame(1000, 1000 + vsync)).toBeNull();
+    const early = nextTextRevealFrame(1000, 1000 + 2 * vsync - 0.002);
+    expect(early).not.toBeNull();
+    // The early frame stands for the grid line it is next to, not the one before it.
+    expect(early?.frameAtMs).toBeCloseTo(1000 + TEXT_REVEAL_FRAME_INTERVAL_MS, 6);
+  });
+
+  it("carries the remainder of a late frame forward", () => {
+    const late = nextTextRevealFrame(1000, 1000 + 3 * vsync);
+    expect(late?.elapsedMs).toBeCloseTo(3 * vsync, 6);
+    expect(late?.frameAtMs).toBeCloseTo(1000 + TEXT_REVEAL_FRAME_INTERVAL_MS, 6);
   });
 });

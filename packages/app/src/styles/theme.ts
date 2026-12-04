@@ -1,6 +1,6 @@
 import { isWeb } from "@/constants/platform";
 import { Platform, type ViewStyle } from "react-native";
-import { darkHighlightColors, lightHighlightColors } from "@jagentdesk/highlight";
+import { darkHighlightColors, lightHighlightColors } from "@jagentdesk/highlight/colors";
 
 export const baseColors = {
   // Base colors
@@ -160,9 +160,10 @@ const darkStatusColors = {
 // Semantic color tokens - Layer-based system
 const lightSemanticColors = {
   interactionHighlight: "rgba(0, 0, 0, 0.06)",
+  // Shell tokens mapped from this palette (PASEO_SHELL_TOKEN_SOURCES): surface3 and accent.
   selectedRow: "#e4e4e7",
   surfaceSidebarSelected: "#e4e4e7",
-  accentPink: "#FF4EA6",
+  accentPink: "#20744A",
   switchOn: "#20744A",
   statusSuccessBackground: "#dcfce7",
   statusDangerBackground: "#fee2e2",
@@ -247,6 +248,26 @@ const lightSemanticColors = {
 } as const;
 
 // ---------------------------------------------------------------------------
+// One shell for every theme (ADR-0084, spec 38 §1 #3)
+// ---------------------------------------------------------------------------
+
+/**
+ * Every theme renders the Gumloop shell (spec 38 §4–§5); a theme only changes colours. The shell
+ * reads Gumloop's token names. A Paseo palette (`light`, `dark`, `zinc`, `midnight`, `claude`,
+ * `ghostty`, `pureBlack`) that has no value of its own for one of them takes it from its nearest
+ * palette token, as listed here. Tokens a Paseo palette already defines (`surfaceSidebar`,
+ * `surfaceSidebarHover`, `statusWarning`, `statusDanger`, …) keep the palette's own value.
+ * `theme-shell-tokens.test.ts` checks every Paseo theme against this table.
+ */
+export const PASEO_SHELL_TOKEN_SOURCES = {
+  /** The selected sidebar/nav row: one step above the hover fill. */
+  selectedRow: "surface3",
+  surfaceSidebarSelected: "surface3",
+  /** Running, thinking, the terminal cursor: Gumloop's pink becomes the theme's accent. */
+  accentPink: "accent",
+} as const;
+
+// ---------------------------------------------------------------------------
 // Dark theme variant builder
 // ---------------------------------------------------------------------------
 
@@ -308,9 +329,9 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     surfaceSidebarHover: tint.surfaceSidebarHover ?? tint.surface2,
     surfaceWorkspace: tint.surface1,
     interactionHighlight: "rgba(255, 255, 255, 0.08)",
-    selectedRow: tint.surface3,
-    surfaceSidebarSelected: tint.surface3,
-    accentPink: "#FF4EA6",
+    selectedRow: tint[PASEO_SHELL_TOKEN_SOURCES.selectedRow],
+    surfaceSidebarSelected: tint[PASEO_SHELL_TOKEN_SOURCES.surfaceSidebarSelected],
+    accentPink: tint[PASEO_SHELL_TOKEN_SOURCES.accentPink],
     switchOn: tint.accent,
     statusSuccessBackground: "#1E3A2A",
     statusDangerBackground: "#3D1F21",
@@ -633,9 +654,8 @@ const commonTheme: CommonTheme = {
   opacity: OPACITY,
 };
 
-/** Semantic chrome shared by controls; the selected built-in theme owns shell structure. */
+/** Shell tokens shared by controls. Every theme renders the same shell (ADR-0084). */
 export interface ShellChrome {
-  kind: "classic" | "gumloop";
   /** Window background behind the top bar, rail and panel. */
   canvas: string;
   topBar: string;
@@ -676,8 +696,8 @@ export interface ShellChrome {
   tableRowHeight: number;
   /**
    * Row floors and vertical padding for plugin tables. They are tokens rather than a
-   * `chrome.kind` check because Unistyles on web compiles theme values to CSS variables, so a
-   * comparison inside a StyleSheet never matches there. Classic keeps its content-sized rows.
+   * theme check because Unistyles on web compiles theme values to CSS variables, so a
+   * comparison inside a StyleSheet never matches there.
    */
   tableRowMinHeight: number;
   tableRowTwoLineMinHeight: number;
@@ -711,7 +731,7 @@ export interface ShellChrome {
   menuGroupTitleWeight: "400" | "500" | "600";
 }
 
-interface ClassicChromeSource {
+interface ShellChromeSource {
   selectedRow: string;
   borderAccent: string;
   surface0: string;
@@ -723,16 +743,24 @@ interface ClassicChromeSource {
   foregroundMuted: string;
   accent: string;
   accentForeground: string;
+  primary: string;
+  primaryForeground: string;
+}
+
+interface ShellChromeOptions {
+  /** Composer border stops, bottom-left to top-right. A Paseo palette has none: its border. */
+  composerGradient?: readonly string[];
 }
 
 /**
- * Shell tokens for a theme without its own shell. Every theme carries the full set because Unistyles
- * on web compiles styles once against CSS variables, so a style reads `theme.chrome.topBar`
- * directly instead of branching on the theme. The classic shell never renders these.
+ * The shell tokens every theme carries (ADR-0084). Geometry, weights and sizes are Gumloop's
+ * (spec 38 §4.6); colours come from the theme's palette. Unistyles on web compiles styles once
+ * against CSS variables, so a style reads `theme.chrome.<token>` directly instead of branching on
+ * the theme. Rail, top bar, tab bar, search and hero-glow tokens are left over from the removed
+ * shells; nothing reads them.
  */
-function classicChrome(c: ClassicChromeSource): ShellChrome {
+function shellChrome(c: ShellChromeSource, options: ShellChromeOptions = {}): ShellChrome {
   return {
-    kind: "classic",
     canvas: c.surface0,
     topBar: c.surface0,
     railGradient: [c.surface1],
@@ -741,51 +769,52 @@ function classicChrome(c: ClassicChromeSource): ShellChrome {
     railActiveBackground: c.surface3,
     railActiveForeground: c.foreground,
     panelBorder: c.border,
-    createBackground: c.accent,
-    createForeground: c.accentForeground,
+    createBackground: c.primary,
+    createForeground: c.primaryForeground,
     searchBackground: c.surface1,
     searchBorder: c.border,
     searchForeground: c.foregroundMuted,
     selectedRow: c.selectedRow,
-    composerGradient: [c.border, c.border],
-    sendGradient: [c.accent, c.accent],
+    composerGradient: options.composerGradient ?? [c.border, c.border],
+    sendGradient: [c.primary, c.primary],
     heroGlow: c.surface1,
     tabBar: c.surface0,
     tabBarBorder: c.border,
     tabIdle: c.foregroundMuted,
     tabCreateBackground: c.accent,
     tabCreateForeground: c.accentForeground,
-    titleWeight: "300",
-    titleWeightCompact: "400",
-    buttonTextWeight: "400",
-    controlRadius: BORDER_RADIUS.lg,
-    modalRadius: 12,
-    searchHeight: 34,
-    searchRadius: BORDER_RADIUS.md,
+    titleWeight: "600",
+    titleWeightCompact: "600",
+    buttonTextWeight: "500",
+    controlRadius: 10,
+    modalRadius: 16,
+    searchHeight: 46,
+    searchRadius: 10,
+    // Spec 38 §4.6 "Bảng": every list/table row is 44px (72px read as too sparse).
     tableRowHeight: 44,
-    tableRowMinHeight: 0,
-    tableRowTwoLineMinHeight: 0,
-    tableRowPaddingVertical: SPACING[2],
-    switchWidth: 34,
-    switchHeight: 20,
-    switchThumbSize: 16,
-    outlineBackground: "transparent",
-    outlineBorder: c.borderAccent,
+    tableRowMinHeight: 44,
+    tableRowTwoLineMinHeight: 56,
+    tableRowPaddingVertical: 0,
+    switchWidth: 44,
+    switchHeight: 24,
+    switchThumbSize: 20,
+    outlineBackground: c.surface1,
+    outlineBorder: c.border,
     pageCanvas: c.surface0,
     cardBackground: c.surface1,
     cardBorder: c.border,
-    cardRadius: BORDER_RADIUS.lg,
+    cardRadius: 14,
     sectionTitleColor: c.foregroundMuted,
-    chipActiveBackground: c.surface3,
+    chipActiveBackground: c.surface1,
     chipActiveForeground: c.foreground,
-    sectionTitleWeight: "400",
-    rowTitleWeight: "400",
-    menuItemFontSize: FONT_SIZE.base,
-    menuItemHeight: 28,
-    contextMenuItemHeight: 36,
-    contextMenuItemPaddingVertical: SPACING[2],
-    menuGroupTitleSize: FONT_SIZE.sm,
-    menuGroupTitleWeight: "400",
+    sectionTitleWeight: "500",
+    rowTitleWeight: "500",
+    menuItemFontSize: FONT_SIZE.sm,
+    menuItemHeight: 32,
+    contextMenuItemHeight: 32,
+    contextMenuItemPaddingVertical: SPACING[1],
+    menuGroupTitleSize: FONT_SIZE.xs,
+    menuGroupTitleWeight: "600",
   };
 }
 
@@ -812,7 +841,7 @@ const darkShadow = {
 
 export function buildDarkTheme(
   semanticColors: Widen<ReturnType<typeof buildDarkSemanticColors>>,
-  chrome: ShellChrome = classicChrome(semanticColors),
+  chrome: ShellChrome = shellChrome(semanticColors),
 ) {
   return {
     colorScheme: "dark" as const,
@@ -881,6 +910,9 @@ export function buildLightSemanticColors(tint: LightThemeConfig): LightSemanticC
     surfaceSidebar: tint.surfaceSidebar,
     surfaceSidebarHover: tint.surface1,
     surfaceWorkspace: tint.surface0,
+    selectedRow: tint[PASEO_SHELL_TOKEN_SOURCES.selectedRow],
+    surfaceSidebarSelected: tint[PASEO_SHELL_TOKEN_SOURCES.surfaceSidebarSelected],
+    accentPink: tint[PASEO_SHELL_TOKEN_SOURCES.accentPink],
     foreground: tint.foreground,
     foregroundMuted: tint.foregroundMuted,
     foregroundExtraMuted: tint.foregroundExtraMuted,
@@ -939,7 +971,7 @@ const lightShadow = {
 
 export function buildLightTheme(
   semanticColors: LightSemanticColors,
-  chrome: ShellChrome = classicChrome(semanticColors),
+  chrome: ShellChrome = shellChrome(semanticColors),
 ) {
   return {
     colorScheme: "light" as const,
@@ -1162,52 +1194,11 @@ const gumloopDarkColors = {
 };
 
 function gumloopChrome(c: typeof gumloopLightColors, dark: boolean): ShellChrome {
-  return {
-    ...classicChrome(c),
-    kind: "gumloop",
-    canvas: c.surface0,
-    panelBorder: c.border,
-    createBackground: c.primary,
-    createForeground: c.primaryForeground,
-    searchBackground: c.surface1,
-    selectedRow: c.selectedRow,
+  return shellChrome(c, {
     composerGradient: dark
       ? ["rgba(247, 178, 122, 0.6)", "rgba(244, 166, 207, 0.6)", "rgba(159, 212, 247, 0.6)"]
       : ["#F7B27A", "#F4A6CF", "#9FD4F7"],
-    sendGradient: [c.primary, c.primary],
-    titleWeight: "600",
-    titleWeightCompact: "600",
-    buttonTextWeight: "500",
-    controlRadius: 10,
-    modalRadius: 16,
-    searchHeight: 46,
-    searchRadius: 10,
-    // Spec 38 §4.6 "Bảng": every Gumloop list/table row is 44px (72px read as too sparse).
-    tableRowHeight: 44,
-    tableRowMinHeight: 44,
-    tableRowTwoLineMinHeight: 56,
-    tableRowPaddingVertical: 0,
-    switchWidth: 44,
-    switchHeight: 24,
-    switchThumbSize: 20,
-    outlineBackground: c.surface1,
-    outlineBorder: c.border,
-    pageCanvas: c.surface0,
-    cardBackground: c.surface1,
-    cardBorder: c.border,
-    cardRadius: 14,
-    sectionTitleColor: c.foregroundMuted,
-    chipActiveBackground: c.surface1,
-    chipActiveForeground: c.foreground,
-    sectionTitleWeight: "500",
-    rowTitleWeight: "500",
-    menuItemFontSize: FONT_SIZE.sm,
-    menuItemHeight: 32,
-    contextMenuItemHeight: 32,
-    contextMenuItemPaddingVertical: SPACING[1],
-    menuGroupTitleSize: FONT_SIZE.xs,
-    menuGroupTitleWeight: "600",
-  };
+  });
 }
 export const GUMLOOP_LIGHT_CHROME = gumloopChrome(gumloopLightColors, false);
 export const GUMLOOP_DARK_CHROME = gumloopChrome(gumloopDarkColors, true);

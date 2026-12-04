@@ -37,11 +37,22 @@ export interface ResolveOrCreateWorkspaceIdInput {
 export interface ImportWorkspaceInput {
   cwd: string;
   requestedWorkspaceId?: string;
+  /** Place the import in a fresh workspace instead of the one already open at `cwd`. */
+  newWorkspace?: boolean;
 }
 
 export interface ImportWorkspaceResult<T> {
   value: T;
   createdWorkspace: PersistedWorkspaceRecord | null;
+}
+
+interface CreateDirectoryWorkspaceContext {
+  expectsInitialAgent?: boolean;
+  workspaceId?: string;
+  metadata?: Record<string, JsonValue>;
+  background?: boolean;
+  callerWorkspaceId?: string;
+  inheritWorktreeProject?: boolean;
 }
 
 export interface CreateWorktreeWorkspaceInput {
@@ -92,13 +103,7 @@ export interface WorkspaceProvisioningService {
     cwd: string,
     title?: string | null,
     projectId?: string,
-    context?: {
-      expectsInitialAgent?: boolean;
-      workspaceId?: string;
-      metadata?: Record<string, JsonValue>;
-      background?: boolean;
-      callerWorkspaceId?: string;
-    },
+    context?: CreateDirectoryWorkspaceContext,
   ): Promise<PersistedWorkspaceRecord>;
 
   createWorkspaceForWorktree(
@@ -185,7 +190,9 @@ export function createWorkspaceProvisioningService(deps: {
       projectRegistry.list(),
       workspaceRegistry.list(),
     ]);
-    const workspace = await findOrCreateWorkspaceForDirectory(input.cwd);
+    const workspace = input.newWorkspace
+      ? await createWorkspaceBesideDirectory(input.cwd)
+      : await findOrCreateWorkspaceForDirectory(input.cwd);
     const createdWorkspace = workspacesBeforeImport.some(
       (candidate) => candidate.workspaceId === workspace.workspaceId,
     )
@@ -279,20 +286,30 @@ export function createWorkspaceProvisioningService(deps: {
     cwd: string,
     title?: string | null,
     projectId?: string,
-    context?: {
-      expectsInitialAgent?: boolean;
-      workspaceId?: string;
-      metadata?: Record<string, JsonValue>;
-      background?: boolean;
-      callerWorkspaceId?: string;
-    },
+    context?: CreateDirectoryWorkspaceContext,
   ): Promise<PersistedWorkspaceRecord> {
     const normalizedCwd = resolve(cwd);
     const checkout = await workspaceGitService.getCheckout(normalizedCwd);
-    const project = projectId
-      ? await refreshProjectKind(await requireActiveProject(projectId), normalizedCwd, checkout)
-      : // COMPAT(workspaceCreateMissingProjectId): added in v0.1.107, remove after 2027-01-15.
-        await findOrCreateProjectForDirectory(normalizedCwd);
+    let project: PersistedProjectRecord;
+    if (projectId) {
+      project = await refreshProjectKind(
+        await requireActiveProject(projectId),
+        normalizedCwd,
+        checkout,
+      );
+    } else if (
+      context?.inheritWorktreeProject &&
+      checkout.isJAgentDeskOwnedWorktree &&
+      checkout.mainRepoRoot
+    ) {
+      project = await resolveSourceProjectForWorktree({
+        sourceCwd: normalizedCwd,
+        repoRoot: checkout.mainRepoRoot,
+      });
+    } else {
+      // COMPAT(workspaceCreateMissingProjectId): added in v0.1.107, remove after 2027-01-15.
+      project = await findOrCreateProjectForDirectory(normalizedCwd);
+    }
     const checkoutRoot = (checkout.isGit ? checkout.worktreeRoot : null) ?? normalizedCwd;
     // A directory inside a manager-owned checkout belongs to that manager too.
     const checkoutMetadata =
@@ -402,33 +419,50 @@ export function createWorkspaceProvisioningService(deps: {
     return refreshProjectKind(project);
   }
 
-  async function findOrCreateWorkspaceForDirectory(cwd: string): Promise<PersistedWorkspaceRecord> {
-    const normalizedCwd = resolve(cwd);
+  /**
+   * The public workspace that represents a directory: its oldest active one, or else its oldest
+   * archived one while that workspace's project is active.
+   */
+  async function findWorkspaceForDirectory(
+    normalizedCwd: string,
+  ): Promise<PersistedWorkspaceRecord | null> {
     const workspaces = await workspaceRegistry.list();
+    const byAge = (left: PersistedWorkspaceRecord, right: PersistedWorkspaceRecord) =>
+      Date.parse(left.createdAt) - Date.parse(right.createdAt) ||
+      left.workspaceId.localeCompare(right.workspaceId);
     const active = workspaces
       .filter(
         (workspace) => !workspace.archivedAt && areEquivalentPaths(workspace.cwd, normalizedCwd),
       )
-      .sort(
-        (left, right) =>
-          Date.parse(left.createdAt) - Date.parse(right.createdAt) ||
-          left.workspaceId.localeCompare(right.workspaceId),
-      )[0];
-    if (active) return refreshWorkspaceRecord(active);
+      .sort(byAge)[0];
+    if (active) return active;
     const archived = workspaces
       .filter(
         (workspace) => workspace.archivedAt && areEquivalentPaths(workspace.cwd, normalizedCwd),
       )
-      .sort(
-        (left, right) =>
-          Date.parse(left.createdAt) - Date.parse(right.createdAt) ||
-          left.workspaceId.localeCompare(right.workspaceId),
-      )[0];
-    if (archived) {
-      const project = await projectRegistry.get(archived.projectId);
-      if (project && !project.archivedAt) return ensureWorkspaceRecordUnarchived(archived);
-    }
-    return createWorkspaceForDirectory(normalizedCwd);
+      .sort(byAge)[0];
+    if (!archived) return null;
+    const project = await projectRegistry.get(archived.projectId);
+    return project && !project.archivedAt ? archived : null;
+  }
+
+  async function findOrCreateWorkspaceForDirectory(cwd: string): Promise<PersistedWorkspaceRecord> {
+    const normalizedCwd = resolve(cwd);
+    const existing = await findWorkspaceForDirectory(normalizedCwd);
+    if (!existing) return createWorkspaceForDirectory(normalizedCwd);
+    // Opening a directory explicitly recovers an archived workspace at that path.
+    return existing.archivedAt
+      ? ensureWorkspaceRecordUnarchived(existing)
+      : refreshWorkspaceRecord(existing);
+  }
+
+  /** A fresh workspace at `cwd`, in the project of the workspace already there when one exists. */
+  async function createWorkspaceBesideDirectory(cwd: string): Promise<PersistedWorkspaceRecord> {
+    const normalizedCwd = resolve(cwd);
+    const existing = await findWorkspaceForDirectory(normalizedCwd);
+    return createWorkspaceForDirectory(normalizedCwd, null, existing?.projectId, {
+      inheritWorktreeProject: true,
+    });
   }
 
   async function resolveOrCreateWorkspaceIdForCreateAgent(

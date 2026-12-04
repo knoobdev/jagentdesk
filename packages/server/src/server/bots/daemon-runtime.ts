@@ -379,7 +379,7 @@ export class DaemonBotRuntime implements BotRuntime {
     external?: BotExternalMessage,
   ): Promise<void> {
     if (sourceAgentId || external) {
-      const receipt = enqueueAgentMessage(
+      const receipt = await enqueueAgentMessage(
         {
           agentManager: this.deps.agentManager,
           agentStorage: this.deps.create.agentStorage,
@@ -387,7 +387,7 @@ export class DaemonBotRuntime implements BotRuntime {
         },
         {
           recipientId: agentId,
-          prompt: text,
+          text,
           messageId,
           source: external
             ? { kind: "external-message", senderId: external.senderId, title: external.title }

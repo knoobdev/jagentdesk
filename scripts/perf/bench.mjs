@@ -55,6 +55,13 @@ const { values: args } = parseArgs({
     probe: { type: "boolean", default: false },
     // With --probe: keep the app running N seconds after the check (vmmap, heap snapshots).
     hold: { type: "string" },
+    "extra-launches": { type: "string" },
+    // CPU profile of the renderer over the stream phase plus a 10 s trace inside it.
+    "stream-profile": { type: "boolean", default: false },
+    // "stream": end the scenario after the stream phase (B6 iteration).
+    "stop-after": { type: "string" },
+    // Idle length in seconds (B3 then covers the whole idle); for B6 iteration only.
+    "idle-seconds": { type: "string" },
   },
 });
 
@@ -67,9 +74,10 @@ for (const file of [executable, cli]) {
 }
 
 const quick = args.quick;
+const idleOverrideMs = args["idle-seconds"] ? Number(args["idle-seconds"]) * 1000 : null;
 const plan = {
-  idleMs: quick ? 60_000 : 120_000,
-  idleCpuWindowMs: 60_000,
+  idleMs: idleOverrideMs ?? (quick ? 60_000 : 120_000),
+  idleCpuWindowMs: idleOverrideMs ?? 60_000,
   streamMs: 60_000,
   backgroundAgentMs: 40_000,
   switchCount: 10,
@@ -442,6 +450,77 @@ async function killApp(app) {
   await delay(1_000);
 }
 
+// One launch against the running daemon, until the first fixture workspace is in the sidebar (B7),
+// with where the time went in ms from spawn: navigation, DOM ready, first paint.
+async function measuredLaunch(env, name, onLaunch) {
+  const launched = await launchApp(env, name);
+  // Tracked before the wait, so a launch that never becomes usable is still killed.
+  onLaunch(launched);
+  const wsTrace = [];
+  if (process.env.BENCH_WS_TRACE) {
+    launched.page.on("websocket", (ws) => {
+      wsTrace.push({ t: Date.now() - launched.startedAt, open: ws.url() });
+      const rec = (dir) => (f) => {
+        const text = typeof f.payload === "string" ? f.payload : `<bin ${f.payload.length}>`;
+        wsTrace.push({
+          t: Date.now() - launched.startedAt,
+          dir,
+          len: text.length,
+          head: text.slice(0, 140),
+        });
+      };
+      ws.on("framesent", rec(">"));
+      ws.on("framereceived", rec("<"));
+    });
+  }
+  await launched.page
+    .getByText(WORKSPACE_NAMES[0], { exact: false })
+    .first()
+    .waitFor({ state: "visible", timeout: 180_000 });
+  launched.startupMs = Date.now() - launched.startedAt;
+  launched.startupBreakdown = await launched.page
+    .evaluate(() => {
+      const nav = performance.getEntriesByType("navigation")[0];
+      const paint = performance.getEntriesByName("first-contentful-paint")[0];
+      return {
+        timeOrigin: performance.timeOrigin,
+        domContentLoaded: nav?.domContentLoadedEventEnd ?? null,
+        firstContentfulPaint: paint?.startTime ?? null,
+      };
+    })
+    .then((t) => {
+      const origin = t.timeOrigin - launched.startedAt;
+      const at = (value) => (value === null ? null : Math.round(origin + value));
+      return {
+        navigationStart: Math.round(origin),
+        domContentLoaded: at(t.domContentLoaded),
+        firstContentfulPaint: at(t.firstContentfulPaint),
+      };
+    })
+    .catch((error) => ({ error: String(error) }));
+  log(`usable after ${launched.startupMs} ms ${JSON.stringify(launched.startupBreakdown)}`);
+  if (process.env.BENCH_WS_TRACE) {
+    for (const e of wsTrace) log(`ws ${JSON.stringify(e)}`);
+  }
+  return launched;
+}
+
+async function repeatLaunches(env, first, count, onLaunch) {
+  const repeats = [{ startupMs: first.startupMs, ...first.startupBreakdown }];
+  let launched = first;
+  for (let i = 1; i <= count; i += 1) {
+    await killApp(launched);
+    onLaunch(null);
+    await delay(5_000);
+    launched = await measuredLaunch(env, `app-measured-${i}`, onLaunch);
+    repeats.push({ startupMs: launched.startupMs, ...launched.startupBreakdown });
+  }
+  const sorted = repeats.map((r) => r.startupMs).sort((a, b) => a - b);
+  const medianMs = sorted[Math.floor(sorted.length / 2)];
+  if (count > 0) log(`launch median ${medianMs} ms over ${sorted.length}`);
+  return { launched, repeats, medianMs };
+}
+
 async function main() {
   for (const [label, value] of [
     ["run dir", runDir],
@@ -560,18 +639,28 @@ async function main() {
 
     // Launch 2 is measured. The daemon keeps running, as it does when a user reopens the app.
     log("measured launch");
-    const launched = await launchApp(env, "app-measured");
-    running = launched;
+    let launched = await measuredLaunch(env, "app-measured", (app) => {
+      running = app;
+    });
+    result.timings.startupMs = launched.startupMs;
+    result.timings.startupBreakdown = launched.startupBreakdown;
+    // --extra-launches N: quit and reopen N more times against the same daemon. B7 of one launch
+    // moves by hundreds of ms with the machine's load; the median of several is comparable.
+    const repeated = await repeatLaunches(
+      env,
+      launched,
+      Number(args["extra-launches"] ?? 0),
+      (app) => {
+        running = app;
+      },
+    );
+    launched = repeated.launched;
+    result.timings.startupRepeats = repeated.repeats;
+    result.timings.startupMedianMs = repeated.medianMs;
     let { page } = launched;
-    await page
-      .getByText(WORKSPACE_NAMES[0], { exact: false })
-      .first()
-      .waitFor({ state: "visible", timeout: 180_000 });
-    result.timings.startupMs = Date.now() - launched.startedAt;
     await markPage(page);
     result.windowsAtStart = await launched.control("/windows");
     result.daemonChain = daemonChain(port);
-    log(`usable after ${result.timings.startupMs} ms`);
 
     const recorder = new Recorder({ app: launched, page, port, mainPid: launched.child.pid });
     await recorder.init();
@@ -588,29 +677,7 @@ async function main() {
     // --profile: numbers after this point are perturbed by the snapshot's forced GC and the
     // sampling profiler; use a plain run for the budget table.
     const appDistDir = path.join(appPath, "Contents", "Resources", "app-dist");
-    let profiler = null;
-    if (args.profile) {
-      log("profile at idle");
-      const prof = await import("./profile.mjs");
-      result.profile = {
-        idle: await prof.profileRenderer({
-          page,
-          outDir,
-          label: `${product.id}-${stamp}`,
-          appDistDir,
-          phase: "idle",
-        }),
-      };
-      const { url: inspectorUrl } = await launched.control("/inspector");
-      result.profile.mainIdle = await prof.profileMainProcess({
-        inspectorUrl,
-        outDir,
-        label: `${product.id}-${stamp}`,
-        phase: "idle",
-      });
-      profiler = { prof, inspectorUrl, cdp: await page.context().newCDPSession(page) };
-      await prof.startAllocationSampling(profiler.cdp);
-    }
+    const profiler = await startProfiling({ page, launched, appDistDir, result });
 
     // Open the 8,000-row agent: time until its last user message is on screen.
     log("open long agent");
@@ -627,140 +694,144 @@ async function main() {
 
     // One streamed turn while the agent is open.
     log("stream");
-    const stream = await recorder.phase("stream", plan.streamMs, () =>
-      sendNoWait(
-        cli,
-        cliProcessEnv,
-        dataset.longAgentId,
-        "Fixture: stream a long synthetic reply for the bench",
-      ),
-    );
-    result.phases.stream = phaseStats(stream);
+    await runStreamPhase({ page, recorder, cliProcessEnv, dataset, appDistDir, result });
     await delay(5_000);
-
-    // Switch through 10 workspaces.
-    log("switch workspaces");
-    const workspaceIds = workspaceIdList(dataset.workspaces);
-    const switchStartedAt = Date.now();
-    const switchWindow = await recorder.phase(
-      "switch",
-      plan.switchCount * plan.switchGapMs,
-      async () => {
-        for (let i = 0; i < plan.switchCount; i += 1) {
-          await navigate(page, `/h/${serverId}/workspace/${workspaceIds[i % workspaceIds.length]}`);
-          await delay(plan.switchGapMs);
-        }
-      },
-    );
-    result.phases.switch = phaseStats(switchWindow);
-    result.timings.switchTotalMs = Date.now() - switchStartedAt;
-
-    // Hidden window. While Playwright is attached the page stays "visible" after hide(), so the
-    // app would never learn it is hidden; the bench detaches for the phase (CPU comes from ps,
-    // not CDP) and reattaches to the same page after /show.
-    log("hidden");
-    if (profiler) {
-      const mapper = await profiler.prof.createSourceMapper(appDistDir);
-      result.profile.allocationsBeforeHidden = await profiler.prof.stopAllocationSampling(
-        profiler.cdp,
-        mapper,
+    const stopAfterStream = args["stop-after"] === "stream";
+    if (!stopAfterStream) {
+      // Switch through 10 workspaces.
+      log("switch workspaces");
+      const workspaceIds = workspaceIdList(dataset.workspaces);
+      const switchStartedAt = Date.now();
+      const switchWindow = await recorder.phase(
+        "switch",
+        plan.switchCount * plan.switchGapMs,
+        async () => {
+          for (let i = 0; i < plan.switchCount; i += 1) {
+            await navigate(
+              page,
+              `/h/${serverId}/workspace/${workspaceIds[i % workspaceIds.length]}`,
+            );
+            await delay(plan.switchGapMs);
+          }
+        },
       );
-    }
-    await launched.browser.close();
-    await launched.control("/hide");
-    await delay(5_000);
-    const hidden = await recorder.phase("hidden", plan.hiddenMs, null, { heap: false });
-    result.phases.hidden = phaseStats(hidden);
-    result.phases.hidden.visibility = await launched.control("/visibility");
-    await launched.control("/show");
-    Object.assign(launched, await connectPage(launched.cdpPort, launched.child));
-    page = launched.page;
-    await recorder.attach(page);
-    await assertNoReload(page, "the hidden phase");
-    if (profiler) {
-      profiler.cdp = await page.context().newCDPSession(page);
-      await profiler.prof.startAllocationSampling(profiler.cdp);
-    }
-    await delay(5_000);
+      result.phases.switch = phaseStats(switchWindow);
+      result.timings.switchTotalMs = Date.now() - switchStartedAt;
 
-    // An agent streams in another workspace while the window stays visible: what users see
-    // most of the day (sidebar status dots, unread markers), and where idle GPU time goes.
-    log("agent running in another workspace");
-    await navigate(page, `/h/${serverId}/workspace/${workspaceIds[1]}`);
-    await delay(3_000);
-    const background = await recorder.phase(
-      "background-agent",
-      plan.backgroundAgentMs,
-      async () => {
-        await sendNoWait(cli, cliProcessEnv, dataset.longAgentId, "Fixture: stream another reply");
-        if (!profiler) return;
-        await delay(10_000);
+      // Hidden window. While Playwright is attached the page stays "visible" after hide(), so the
+      // app would never learn it is hidden; the bench detaches for the phase (CPU comes from ps,
+      // not CDP) and reattaches to the same page after /show.
+      log("hidden");
+      if (profiler) {
         const mapper = await profiler.prof.createSourceMapper(appDistDir);
-        result.profile.backgroundAgent = {
-          trace: await profiler.prof.traceIdle(profiler.cdp, mapper, { seconds: 10 }),
-          animations: await profiler.prof.runningAnimations(page),
-        };
-      },
-    );
-    result.phases.backgroundAgent = phaseStats(background);
-    await delay(plan.streamMs - plan.backgroundAgentMs + 5_000);
+        result.profile.allocationsBeforeHidden = await profiler.prof.stopAllocationSampling(
+          profiler.cdp,
+          mapper,
+        );
+      }
+      await launched.browser.close();
+      await launched.control("/hide");
+      await delay(5_000);
+      const hidden = await recorder.phase("hidden", plan.hiddenMs, null, { heap: false });
+      result.phases.hidden = phaseStats(hidden);
+      result.phases.hidden.visibility = await launched.control("/visibility");
+      await launched.control("/show");
+      Object.assign(launched, await connectPage(launched.cdpPort, launched.child));
+      page = launched.page;
+      await recorder.attach(page);
+      await assertNoReload(page, "the hidden phase");
+      if (profiler) {
+        profiler.cdp = await page.context().newCDPSession(page);
+        await profiler.prof.startAllocationSampling(profiler.cdp);
+      }
+      await delay(5_000);
 
-    // Continuous use: switch workspaces, open and leave agents.
-    log(`loop ${plan.loopMs / 60_000} min`);
-    const loopStart = await recorder.sample("loop", { footprint: true });
-    const loopHeapStart = await recorder.heapSample("loop");
-    const loopStartedAt = Date.now();
-    let step = 0;
-    let lastSampleAt = Date.now();
-    while (Date.now() - loopStartedAt < plan.loopMs) {
-      const workspaceId = workspaceIds[step % workspaceIds.length];
-      await navigate(page, `/h/${serverId}/workspace/${workspaceId}`);
-      await delay(2_000);
-      const agent = dataset.agents[(step * 7) % dataset.agents.length];
-      await navigate(page, `/h/${serverId}/agent/${agent.agentId}`);
+      // An agent streams in another workspace while the window stays visible: what users see
+      // most of the day (sidebar status dots, unread markers), and where idle GPU time goes.
+      log("agent running in another workspace");
+      await navigate(page, `/h/${serverId}/workspace/${workspaceIds[1]}`);
       await delay(3_000);
-      step += 1;
-      if (Date.now() - lastSampleAt >= 30_000) {
-        await recorder.sample("loop", { footprint: true });
-        await recorder.heapSample("loop");
-        lastSampleAt = Date.now();
+      const background = await recorder.phase(
+        "background-agent",
+        plan.backgroundAgentMs,
+        async () => {
+          await sendNoWait(
+            cli,
+            cliProcessEnv,
+            dataset.longAgentId,
+            "Fixture: stream another reply",
+          );
+          if (!profiler) return;
+          await delay(10_000);
+          const mapper = await profiler.prof.createSourceMapper(appDistDir);
+          result.profile.backgroundAgent = {
+            trace: await profiler.prof.traceIdle(profiler.cdp, mapper, { seconds: 10 }),
+            animations: await profiler.prof.runningAnimations(page),
+          };
+        },
+      );
+      result.phases.backgroundAgent = phaseStats(background);
+      await delay(plan.streamMs - plan.backgroundAgentMs + 5_000);
+
+      // Continuous use: switch workspaces, open and leave agents.
+      log(`loop ${plan.loopMs / 60_000} min`);
+      const loopStart = await recorder.sample("loop", { footprint: true });
+      const loopHeapStart = await recorder.heapSample("loop");
+      const loopStartedAt = Date.now();
+      let step = 0;
+      let lastSampleAt = Date.now();
+      while (Date.now() - loopStartedAt < plan.loopMs) {
+        const workspaceId = workspaceIds[step % workspaceIds.length];
+        await navigate(page, `/h/${serverId}/workspace/${workspaceId}`);
+        await delay(2_000);
+        const agent = dataset.agents[(step * 7) % dataset.agents.length];
+        await navigate(page, `/h/${serverId}/agent/${agent.agentId}`);
+        await delay(3_000);
+        step += 1;
+        if (Date.now() - lastSampleAt >= 30_000) {
+          await recorder.sample("loop", { footprint: true });
+          await recorder.heapSample("loop");
+          lastSampleAt = Date.now();
+        }
+      }
+      await navigate(page, `/h/${serverId}/workspace/${workspaceIds[0]}`);
+      await delay(10_000);
+      const loopEnd = await recorder.sample("loop", { footprint: true });
+      const loopHeapEnd = await recorder.heapSample("loop");
+      result.phases.loop = {
+        seconds: (loopEnd.t - loopStart.t) / 1000,
+        steps: step,
+        start: byRole(loopStart, null),
+        end: byRole(loopEnd, cpuBetween(loopStart, loopEnd)),
+        heapStart: loopHeapStart,
+        heapEnd: loopHeapEnd,
+      };
+
+      if (profiler) {
+        log("profile after scenario");
+        const mapper = await profiler.prof.createSourceMapper(appDistDir);
+        result.profile.allocations = await profiler.prof.stopAllocationSampling(
+          profiler.cdp,
+          mapper,
+        );
+        result.profile.end = await profiler.prof.profileRenderer({
+          page,
+          outDir,
+          label: `${product.id}-${stamp}`,
+          appDistDir,
+          phase: "end",
+        });
+        result.profile.mainEnd = await profiler.prof.profileMainProcess({
+          inspectorUrl: profiler.inspectorUrl,
+          outDir,
+          label: `${product.id}-${stamp}`,
+          phase: "end",
+        });
+        // Last: SIGUSR1 opens the daemon's inspector on 127.0.0.1:9229. If the runtime did not
+        // handle the signal the daemon would exit, so nothing is measured after this.
+        result.profile.daemonEnd = await profileDaemon({ port, prof: profiler.prof });
       }
     }
-    await navigate(page, `/h/${serverId}/workspace/${workspaceIds[0]}`);
-    await delay(10_000);
-    const loopEnd = await recorder.sample("loop", { footprint: true });
-    const loopHeapEnd = await recorder.heapSample("loop");
-    result.phases.loop = {
-      seconds: (loopEnd.t - loopStart.t) / 1000,
-      steps: step,
-      start: byRole(loopStart, null),
-      end: byRole(loopEnd, cpuBetween(loopStart, loopEnd)),
-      heapStart: loopHeapStart,
-      heapEnd: loopHeapEnd,
-    };
-
-    if (profiler) {
-      log("profile after scenario");
-      const mapper = await profiler.prof.createSourceMapper(appDistDir);
-      result.profile.allocations = await profiler.prof.stopAllocationSampling(profiler.cdp, mapper);
-      result.profile.end = await profiler.prof.profileRenderer({
-        page,
-        outDir,
-        label: `${product.id}-${stamp}`,
-        appDistDir,
-        phase: "end",
-      });
-      result.profile.mainEnd = await profiler.prof.profileMainProcess({
-        inspectorUrl: profiler.inspectorUrl,
-        outDir,
-        label: `${product.id}-${stamp}`,
-        phase: "end",
-      });
-      // Last: SIGUSR1 opens the daemon's inspector on 127.0.0.1:9229. If the runtime did not
-      // handle the signal the daemon would exit, so nothing is measured after this.
-      result.profile.daemonEnd = await profileDaemon({ port, prof: profiler.prof });
-    }
-
     result.windowsAtEnd = await launched.control("/windows");
     result.samples = recorder.samples.map((s) => ({
       t: s.t,
@@ -810,6 +881,71 @@ async function profileDaemon({ port, prof }) {
     phase: "end",
     process: "daemon",
   });
+}
+
+/** --profile: idle snapshots of the renderer and main process, then allocation sampling. */
+async function startProfiling({ page, launched, appDistDir, result }) {
+  if (!args.profile) return null;
+  log("profile at idle");
+  const prof = await import("./profile.mjs");
+  result.profile = {
+    idle: await prof.profileRenderer({
+      page,
+      outDir,
+      label: `${product.id}-${stamp}`,
+      appDistDir,
+      phase: "idle",
+    }),
+  };
+  const { url: inspectorUrl } = await launched.control("/inspector");
+  result.profile.mainIdle = await prof.profileMainProcess({
+    inspectorUrl,
+    outDir,
+    label: `${product.id}-${stamp}`,
+    phase: "idle",
+  });
+  const profiler = { prof, inspectorUrl, cdp: await page.context().newCDPSession(page) };
+  await prof.startAllocationSampling(profiler.cdp);
+  return profiler;
+}
+
+/** One streamed turn while the long agent is open (B6); optionally CPU-profiled. */
+async function runStreamPhase({ page, recorder, cliProcessEnv, dataset, appDistDir, result }) {
+  // --stream-profile perturbs B6 (sampling profiler + trace); use plain runs for the table.
+  const streamProfiler = args["stream-profile"]
+    ? {
+        prof: await import("./profile.mjs"),
+        cdp: await page.context().newCDPSession(page),
+      }
+    : null;
+  if (streamProfiler) await streamProfiler.prof.startCpuProfile(streamProfiler.cdp);
+  const stream = await recorder.phase("stream", plan.streamMs, async () => {
+    await sendNoWait(
+      cli,
+      cliProcessEnv,
+      dataset.longAgentId,
+      "Fixture: stream a long synthetic reply for the bench",
+    );
+    if (!streamProfiler) return;
+    await delay(20_000);
+    const mapper = await streamProfiler.prof.createSourceMapper(appDistDir);
+    streamProfiler.trace = await streamProfiler.prof.traceIdle(streamProfiler.cdp, mapper, {
+      seconds: 10,
+    });
+  });
+  result.phases.stream = phaseStats(stream);
+  if (streamProfiler) {
+    const mapper = await streamProfiler.prof.createSourceMapper(appDistDir);
+    result.streamProfile = {
+      cpu: await streamProfiler.prof.stopCpuProfile(
+        streamProfiler.cdp,
+        mapper,
+        path.join(outDir, `${product.id}-${args.label ?? stamp}-stream.cpuprofile`),
+      ),
+      trace: streamProfiler.trace,
+    };
+    await streamProfiler.cdp.detach();
+  }
 }
 
 function sendNoWait(cliPath, env, agentId, prompt) {

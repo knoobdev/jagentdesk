@@ -12,8 +12,8 @@ import { OpenAISTT } from "./stt.js";
 import { OpenAITTS } from "./tts.js";
 
 describe("initializeOpenAiSpeechServices", () => {
-  test("uses REST OpenAI STT for voice and dictation", () => {
-    const services = initializeOpenAiSpeechServices({
+  test("uses REST OpenAI STT for voice and dictation", async () => {
+    const services = await initializeOpenAiSpeechServices({
       providers: {
         dictationStt: { provider: "openai", explicit: true },
         voiceTurnDetection: { provider: "local", explicit: false, enabled: false },
@@ -130,7 +130,7 @@ describe("OpenAI speech-to-text models", () => {
       voiceTts: { provider: "local", explicit: false },
     } as const;
 
-    const services = initializeOpenAiSpeechServices({
+    const services = await initializeOpenAiSpeechServices({
       providers,
       openaiConfig: resolveOpenAiSpeechConfig({ env: {}, persisted, providers }),
       existing: {

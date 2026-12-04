@@ -107,7 +107,15 @@ export function useAppNavItems(): AppNavItem[] {
         isActive: pathname.includes("/schedules"),
         testID: "rail-schedules",
       },
-      navItem("bots", Bot, t("bots.title"), t("bots.title"), targets.botsRoute, pathname, "/bots"),
+      navItem(
+        "bots",
+        Bot,
+        t("bots.jad.title"),
+        t("bots.jad.title"),
+        targets.botsRoute,
+        pathname,
+        "/bots",
+      ),
 
       navItem(
         "marketplace",

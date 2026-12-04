@@ -3553,6 +3553,29 @@ const x = 1;
     });
   });
 
+  it("adds the tracked fork owner to a branch hint recorded before the first push", async () => {
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/repo.git"], {
+      cwd: repoDir,
+    });
+    execFileSync("git", ["remote", "add", "fork", "https://github.com/contributor/repo.git"], {
+      cwd: repoDir,
+    });
+    const workspaceDir = join(jagentdeskHome, "worktrees", "repo", "first-push");
+    mkdirSync(join(jagentdeskHome, "worktrees", "repo"), { recursive: true });
+    execFileSync("git", ["worktree", "add", "-b", "feature", workspaceDir], { cwd: repoDir });
+    await writeJAgentDeskWorktreeMetadata(workspaceDir, {
+      baseRefName: "main",
+      changeRequestLookupTarget: { headRef: "feature", localBranchName: "feature" },
+    });
+    execFileSync("git", ["config", "branch.feature.remote", "fork"], { cwd: repoDir });
+    execFileSync("git", ["config", "branch.feature.merge", "refs/heads/feature"], { cwd: repoDir });
+
+    expect(await readPullRequestLookupTargetFromFacts(workspaceDir, jagentdeskHome)).toMatchObject({
+      headRef: "feature",
+      headRepositoryOwner: "contributor",
+    });
+  });
+
   it("does not replace a managed branch pin from shared push config", async () => {
     execFileSync("git", ["branch", "feature/pinned"], { cwd: repoDir });
     execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/repo.git"], {

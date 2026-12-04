@@ -181,9 +181,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       if (signal.aborted) return false;
       if (request && permissions.has(request.id)) continue;
       const title = result.final?.title ?? record.childAgentId;
-      const receipt = deps.messages().enqueue({
+      const receipt = await deps.messages().enqueue({
         recipientId: record.callerAgentId,
-        prompt: formatFinishNotificationBody({
+        text: formatFinishNotificationBody({
           childAgentId: record.childAgentId,
           serverId: record.serverId ?? deps.serverId,
           title,

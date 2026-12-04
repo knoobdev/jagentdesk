@@ -59,6 +59,7 @@ import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { registerDialogHandlers } from "./features/dialogs.js";
 import { registerArgoCdSsoHandlers } from "./features/argocd-sso.js";
 import { registerSignozSignInHandlers } from "./features/signoz-sign-in.js";
+import { registerFigmaLiveSignInHandlers } from "./features/figma-live-sign-in.js";
 import { registerNotificationHandlers } from "./features/notifications.js";
 import { registerOpenerHandlers } from "./features/opener.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
@@ -158,6 +159,10 @@ import {
   setProxiedSessionCheck,
   setStealthEnabled,
 } from "./features/browser-stealth.js";
+import {
+  installAppSessionPermissions,
+  resolveAppTrustedOrigin,
+} from "./features/session-permissions.js";
 import {
   applyProfileProxyToSession,
   loadProfileExtensions,
@@ -1614,6 +1619,16 @@ async function bootstrap(): Promise<void> {
   }
 
   await app.whenReady();
+  // The app's own window may use microphone audio, notifications, clipboard and fullscreen from
+  // its top-level frame only. Agentic browser sessions keep their own guest policy
+  // (installGuestPermissionPolicy, ADR-0026).
+  installAppSessionPermissions(session.defaultSession, {
+    trustedOrigin: resolveAppTrustedOrigin({
+      isPackaged: app.isPackaged,
+      appScheme: APP_SCHEME,
+      devServerUrl: DEV_SERVER_URL,
+    }),
+  });
   startPerTabBrowserProfileCleanup();
   // A plain Chrome UA for the agentic browser until a fingerprint profile arrives, and the
   // Client Hints Electron leaves off navigation requests.
@@ -1675,6 +1690,7 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerArgoCdSsoHandlers();
   registerSignozSignInHandlers();
+  registerFigmaLiveSignInHandlers();
   registerNotificationHandlers();
   registerOpenerHandlers();
   registerEditorTargetHandlers();

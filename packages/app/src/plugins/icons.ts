@@ -1,6 +1,6 @@
-import { createElement, type ComponentType, type ReactElement } from "react";
-import * as LucideIcons from "lucide-react-native";
+import { createElement, type ComponentType, type ReactElement, useSyncExternalStore } from "react";
 import { type LucideIcon } from "lucide-react-native";
+import { View } from "react-native";
 import {
   findSvgIconProblem,
   type PluginIconProps,
@@ -10,6 +10,13 @@ import {
 import { type PluginIcon } from "@jagentdesk/plugin/client";
 import { type IconProps } from "@jagentdesk/plugin/client/react-native";
 import { SvgXml } from "react-native-svg";
+import { LUCIDE_ICON_NAMES } from "./lucide-icon-names.generated";
+import {
+  getLucideIconSet,
+  loadLucideIconSet,
+  subscribeLucideIconSet,
+  type LucideIconSet,
+} from "./lucide-icon-set";
 
 /** Host surfaces may thin a Lucide stroke; SVG and plugin components ignore it. */
 type HostIconProps = PluginIconProps & { strokeWidth?: number };
@@ -21,15 +28,58 @@ const lucideIconComponents = new Map<string, HostIcon>();
 
 const svgIconComponents = new Map<string, HostIcon>();
 
-function findLucideIcon(name: string): LucideIcon | null {
-  const candidate = Reflect.get(LucideIcons, name);
-  if (candidate === LucideIcons.Icon || candidate === LucideIcons.createLucideIcon) return null;
+let lucideNames: Set<string> | null = null;
+
+/**
+ * Whether `name` is exported by Lucide as an icon: a base name, `<Name>Icon` or `Lucide<Name>`.
+ * Answers from the generated name list, so validation never loads the icon set.
+ */
+function isKnownLucideName(name: string): boolean {
+  lucideNames ??= new Set(LUCIDE_ICON_NAMES.split(","));
+  if (lucideNames.has(name)) return true;
+  if (name.startsWith("Lucide") && lucideNames.has(name.slice("Lucide".length))) return true;
+  return name.endsWith("Icon") && lucideNames.has(name.slice(0, -"Icon".length));
+}
+
+function lucideIconFrom(set: LucideIconSet, name: string): LucideIcon | null {
+  const candidate = Reflect.get(set, name);
+  if (candidate === set.Icon || candidate === set.createLucideIcon) return null;
   return isComponent(candidate) ? (candidate as LucideIcon) : null;
+}
+
+/** The icon when the set is loaded; null for an unknown name or while the set loads. */
+function findLucideIcon(name: string): LucideIcon | null {
+  if (!isKnownLucideName(name)) return null;
+  const set = getLucideIconSet();
+  return set ? lucideIconFrom(set, name) : null;
 }
 
 /** Whether `name` is a Lucide icon, so a caller can fall back before drawing nothing. */
 export function isLucideIconName(name: string): boolean {
-  return findLucideIcon(name) !== null;
+  return isKnownLucideName(name);
+}
+
+function useLucideIconSet(): LucideIconSet | null {
+  const set = useSyncExternalStore(subscribeLucideIconSet, getLucideIconSet, getLucideIconSet);
+  if (!set) void loadLucideIconSet().catch(() => {});
+  return set;
+}
+
+/**
+ * A Lucide icon named by string. Until the set has loaded it keeps the icon's square, so the
+ * layout does not move when the glyph appears.
+ */
+function LucideIconByName({
+  name,
+  size,
+  color,
+  strokeWidth,
+}: HostIconProps & { name: string }): ReactElement | null {
+  const set = useLucideIconSet();
+  const Lucide = set ? lucideIconFrom(set, name) : null;
+  if (Lucide) return createElement(Lucide, { size, color, strokeWidth });
+  const side = size ?? 24;
+  return createElement(View, { style: { width: side, height: side } });
 }
 
 function isComponent(value: unknown): boolean {
@@ -66,7 +116,7 @@ export function parseSerializablePluginIcon(
   if (typeof icon === "string") {
     const name = icon.trim();
     if (!name) throw new Error(`${owner} has no icon`);
-    if (!findLucideIcon(name)) throw invalidIcon(owner, `unknown Lucide icon "${name}"`);
+    if (!isKnownLucideName(name)) throw invalidIcon(owner, `unknown Lucide icon "${name}"`);
     return name;
   }
   if (!isSvgIcon(icon)) throw invalidIcon(owner, "expected a Lucide icon name or { svg }");
@@ -92,9 +142,9 @@ function MissingIcon(): null {
   return null;
 }
 
-function createLucideIcon(name: string, Lucide: LucideIcon): HostIcon {
+function createLucideIcon(name: string): HostIcon {
   function PluginLucideIcon({ size, color, strokeWidth }: HostIconProps) {
-    return createElement(Lucide, { size, color, strokeWidth });
+    return createElement(LucideIconByName, { name, size, color, strokeWidth });
   }
   PluginLucideIcon.displayName = `PluginLucideIcon(${name})`;
   return PluginLucideIcon;
@@ -103,9 +153,8 @@ function createLucideIcon(name: string, Lucide: LucideIcon): HostIcon {
 function lucideIconComponent(name: string): HostIcon {
   const cached = lucideIconComponents.get(name);
   if (cached) return cached;
-  const Lucide = findLucideIcon(name);
-  if (!Lucide) return MissingIcon;
-  const icon = createLucideIcon(name, Lucide);
+  if (!isKnownLucideName(name)) return MissingIcon;
+  const icon = createLucideIcon(name);
   lucideIconComponents.set(name, icon);
   return icon;
 }
@@ -142,7 +191,7 @@ export function PluginIconView({ icon, size, color }: PluginIconViewProps): Reac
 }
 
 function isRenderable(icon: PluginIcon): boolean {
-  if (typeof icon === "string") return findLucideIcon(icon) !== null;
+  if (typeof icon === "string") return isKnownLucideName(icon);
   if (isSvgIcon(icon)) return findSvgIconProblem(icon.svg) === null;
   return isComponent(icon);
 }
@@ -153,7 +202,13 @@ export function Icon(props: IconProps): ReactElement | null {
   if (!isRenderable(icon)) return null;
   if (typeof icon === "string") {
     const Component = findLucideIcon(icon);
-    return Component ? createElement(Component, { size: props.size, color: props.color }) : null;
+    if (Component) return createElement(Component, { size: props.size, color: props.color });
+    // Lucide's own defaults, so the icon draws the same once the set has loaded.
+    return createElement(LucideIconByName, {
+      name: icon,
+      size: props.size ?? 24,
+      color: props.color ?? "currentColor",
+    });
   }
   const size = props.size ?? 24;
   const color = props.color ?? "currentColor";

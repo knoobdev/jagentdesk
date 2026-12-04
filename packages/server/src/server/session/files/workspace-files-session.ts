@@ -26,6 +26,7 @@ import {
 } from "../../file-explorer/service.js";
 import { workspaceFileObserver, type FileObserver } from "../../file-explorer/observer.js";
 import { getProjectIcon } from "../../../utils/project-icon.js";
+import { DAEMON_STATE_ACCESS_MESSAGE, type DaemonStateGuard } from "../../daemon-state-guard.js";
 
 /**
  * What a workspace file-access request reaches outside its own domain: the
@@ -43,6 +44,7 @@ export interface WorkspaceFilesSessionOptions {
   host: WorkspaceFilesSessionHost;
   downloadTokenStore: DownloadTokenStore;
   jagentdeskHome: string;
+  daemonState: DaemonStateGuard;
   logger: pino.Logger;
   fileObserver?: FileObserver;
 }
@@ -52,7 +54,8 @@ export interface WorkspaceFilesSessionOptions {
  * contents (inline JSON or binary frames), receiving uploads, issuing download
  * tokens, and reading project icons. It owns the upload store and reaches no
  * workspace-git, registry, or subscription state — file I/O scoped to a cwd is
- * the whole concern.
+ * the whole concern. Every request is refused when its path resolves into the
+ * daemon's own state, whatever cwd the client names (Paseo #11452).
  */
 export class WorkspaceFilesSession {
   private readonly host: WorkspaceFilesSessionHost;
@@ -61,6 +64,7 @@ export class WorkspaceFilesSession {
   private readonly fileUploads: FileUploadStore;
   private readonly fileObserver: FileObserver;
   private readonly fileSubscriptions = new Map<string, () => void>();
+  private readonly daemonState: DaemonStateGuard;
 
   constructor(options: WorkspaceFilesSessionOptions) {
     this.host = options.host;
@@ -68,11 +72,21 @@ export class WorkspaceFilesSession {
     this.logger = options.logger;
     this.fileUploads = new FileUploadStore({ jagentdeskHome: options.jagentdeskHome });
     this.fileObserver = options.fileObserver ?? workspaceFileObserver;
+    this.daemonState = options.daemonState;
+  }
+
+  private reachesDaemonState(cwd: string, relativePath: string): boolean {
+    return this.daemonState.reachesDaemonState({ cwd, relativePath });
+  }
+
+  private assertOutsideDaemonState(cwd: string, relativePath: string): void {
+    if (this.reachesDaemonState(cwd, relativePath)) throw new Error(DAEMON_STATE_ACCESS_MESSAGE);
   }
 
   async handleFileSubscribeRequest(request: FileSubscribeRequest): Promise<void> {
     this.fileSubscriptions.get(request.subscriptionId)?.();
     try {
+      this.assertOutsideDaemonState(request.cwd, request.path);
       const subscription = await this.fileObserver.subscribe(
         { cwd: request.cwd, path: request.path },
         (version) => {
@@ -118,14 +132,16 @@ export class WorkspaceFilesSession {
   }
 
   async handleFileWriteRequest(request: FileWriteRequest): Promise<void> {
-    const result = await writeExplorerFile({
-      root: request.cwd,
-      relativePath: request.path,
-      content: request.content,
-      contentEncoding: request.contentEncoding,
-      expectedModifiedAt: request.expectedModifiedAt,
-      expectedRevision: request.expectedRevision,
-    });
+    const result = this.reachesDaemonState(request.cwd, request.path)
+      ? ({ status: "error", error: DAEMON_STATE_ACCESS_MESSAGE } as const)
+      : await writeExplorerFile({
+          root: request.cwd,
+          relativePath: request.path,
+          content: request.content,
+          contentEncoding: request.contentEncoding,
+          expectedModifiedAt: request.expectedModifiedAt,
+          expectedRevision: request.expectedRevision,
+        });
     this.host.emit({
       type: "fs.file.write.response",
       payload: { result, requestId: request.requestId },
@@ -160,11 +176,16 @@ export class WorkspaceFilesSession {
     }
 
     try {
+      this.assertOutsideDaemonState(cwd, requestedPath);
       if (mode === "list") {
-        const directory = await listDirectoryEntries({
+        const listed = await listDirectoryEntries({
           root: cwd,
           relativePath: requestedPath,
         });
+        const directory = {
+          ...listed,
+          entries: listed.entries.filter((entry) => !this.reachesDaemonState(cwd, entry.path)),
+        };
 
         this.host.emit(
           {
@@ -332,6 +353,7 @@ export class WorkspaceFilesSession {
     );
 
     try {
+      this.assertOutsideDaemonState(cwd, requestedPath);
       const info = await getDownloadableFileInfo({
         root: cwd,
         relativePath: requestedPath,

@@ -1,4 +1,3 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
 import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
 import { selectSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
@@ -299,6 +298,7 @@ interface WorkspaceRowInnerProps {
   drag: () => void;
   isDragging: boolean;
   isArchiving: boolean;
+  showArchiveIndicator: boolean;
   isCreating?: boolean;
   dragHandleProps?: DraggableListDragHandleProps;
   menuController: ReturnType<typeof useContextMenu> | null;
@@ -579,6 +579,7 @@ function ProjectMenuItems({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const localDaemonServerId = useLocalDaemonServerId();
   const handleOpenProjectSettings = useCallback(() => {
     if (!settingsTarget) return;
     router.navigate(buildProjectSettingsRoute(settingsTarget.serverId, settingsTarget.projectId));
@@ -628,6 +629,7 @@ function ProjectMenuItems({
         </ProjectMenuItem>
       ) : null}
       <OpenInFileManagerMenuItem
+        serverId={localDaemonServerId}
         surface={surface}
         path={projectPath}
         testID={`sidebar-project-menu-open-folder-${projectViewKey}`}
@@ -653,6 +655,7 @@ function WorkspaceRowRightGroup({
   isHovered,
   isTouchPlatform,
   isCreating,
+  showArchiveIndicator,
   isSelectionMode,
   showShortcutBadge,
   shortcutNumber,
@@ -674,6 +677,7 @@ function WorkspaceRowRightGroup({
   isHovered: boolean;
   isTouchPlatform: boolean;
   isCreating: boolean;
+  showArchiveIndicator: boolean;
   isSelectionMode: boolean;
   showShortcutBadge: boolean;
   shortcutNumber: number | null;
@@ -701,6 +705,7 @@ function WorkspaceRowRightGroup({
     showDiffStat,
     showKebab: showKebabInSlot,
     showArchiveButton,
+    showArchivingSpinner,
     showScrim,
   } = resolveTrailingActionVisibility({
     hasDiffStat: Boolean(activityLabel),
@@ -709,6 +714,7 @@ function WorkspaceRowRightGroup({
     isTouchPlatform,
     showShortcut,
     isSelectionMode,
+    showArchiveIndicator,
   });
   const kebab = useOpenKebabMenuVisibility(showKebabInSlot);
   const shouldRenderActionSlot = Boolean(onArchive || activityLabel);
@@ -733,9 +739,11 @@ function WorkspaceRowRightGroup({
             scrim={showScrim}
             workspaceKey={workspace.workspaceKey}
             onArchiveButtonPress={showArchiveButton ? onArchive : undefined}
+            showArchiveIndicator={showArchivingSpinner}
           >
             {onArchive ? (
               <SidebarWorkspaceMenu
+                serverId={workspace.serverId}
                 {...kebab.menuProps}
                 workspaceKey={workspace.workspaceKey}
                 onCopyPath={onCopyPath}
@@ -926,7 +934,6 @@ function ProjectHeaderRow({
   removeProjectStatus = "idle",
   dragHandleProps,
 }: ProjectHeaderRowProps) {
-  const gumloop = useIsGumloopTheme();
   const [isHovered, setIsHovered] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const isMobileBreakpoint = useIsCompactFormFactor();
@@ -993,18 +1000,18 @@ function ProjectHeaderRow({
 
   const projectRowStyle = useCallback(
     ({ pressed }: PressableStateCallbackType) => [
-      styles.projectRow(gumloop),
+      styles.projectRow,
       isDragging && styles.projectRowDragging,
       selected && styles.sidebarRowSelected,
       isHovered && styles.projectRowHovered,
       pressed && styles.projectRowPressed,
     ],
-    [gumloop, isDragging, selected, isHovered],
+    [isDragging, selected, isHovered],
   );
 
   const rowChildren = (
     <>
-      <View style={styles.projectRowLeft(gumloop)}>
+      <View style={styles.projectRowLeft}>
         <View style={styles.projectLeadingVisual}>
           <ProjectLeadingVisual
             displayName={displayName}
@@ -1122,6 +1129,7 @@ function WorkspaceRowInner({
   drag,
   isDragging,
   isArchiving,
+  showArchiveIndicator,
   isCreating = false,
   dragHandleProps,
   menuController,
@@ -1190,6 +1198,7 @@ function WorkspaceRowInner({
       isDragging={isDragging}
       isEditingTitle={isEditingTitle}
       isSelectionMode={isSelectionMode}
+      showArchiveIndicator={showArchiveIndicator}
     >
       {({ isHovered, contextMenuOpen, onContextMenuOpenChange, hoverHandlers }) => {
         const isDesktop = !isTouchPlatform;
@@ -1256,8 +1265,9 @@ function WorkspaceRowInner({
                 leadingProjectIconDataUri={leadingProjectIconDataUri}
                 scriptIconKind={scriptIconKind}
                 isHovered={isHovered}
-                isLoading={isArchiving || isCreating}
+                isLoading={isCreating}
                 isCreating={isCreating}
+                showArchiveIndicator={showArchiveIndicator}
                 isSelectionMode={isSelectionMode}
                 isBulkSelected={isBulkSelected}
                 shortcutNumber={shortcutNumber}
@@ -1269,6 +1279,7 @@ function WorkspaceRowInner({
                   isHovered={isHovered}
                   isTouchPlatform={isTouchPlatform}
                   isCreating={isCreating}
+                  showArchiveIndicator={showArchiveIndicator}
                   isSelectionMode={isSelectionMode}
                   showShortcutBadge={showShortcutBadge}
                   shortcutNumber={shortcutNumber}
@@ -1333,7 +1344,6 @@ function WorkspaceRowWithMenu({
   const toast = useToast();
   const [isHidingWorkspace, setIsHidingWorkspace] = useState(false);
   const rename = useSidebarWorkspaceRename(workspace);
-  const isArchiving = workspace.archivingAt !== null || isHidingWorkspace;
   const redirectAfterArchive = useCallback(() => {
     redirectIfArchivingActiveWorkspace({
       serverId: workspace.serverId,
@@ -1352,6 +1362,10 @@ function WorkspaceRowWithMenu({
     onArchiveStarted: redirectAfterArchive,
     onSetHiding: setIsHidingWorkspace,
   });
+  const isArchiving =
+    workspace.archivingAt !== null || isHidingWorkspace || archiveController.isConfirming;
+  const showArchiveIndicator =
+    workspace.archivingAt !== null || archiveController.isShowingArchiveIndicator;
 
   const handleArchive = useCallback(() => {
     if (isArchiving) {
@@ -1422,11 +1436,12 @@ function WorkspaceRowWithMenu({
         drag={drag}
         isDragging={isDragging}
         isArchiving={isArchiving}
+        showArchiveIndicator={showArchiveIndicator}
         isCreating={isCreating}
         dragHandleProps={dragHandleProps}
         menuController={null}
         archiveLabel={t("sidebar.workspace.actions.archive")}
-        archiveStatus={isArchiving ? "pending" : "idle"}
+        archiveStatus={showArchiveIndicator ? "pending" : "idle"}
         archivePendingLabel={t("sidebar.workspace.actions.archiving")}
         onSelectWorkspace={handleSelectWorkspace}
         onArchive={handleArchive}
@@ -2644,14 +2659,14 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     textAlign: "center",
   },
-  // Gumloop project rows share the nav geometry: 32 px, 16 px icon at x = 20, label at x = 40
+  // Project rows share the nav geometry: 32 px, 16 px icon at x = 20, label at x = 40
   // (spec 38 §4.2).
-  projectRow: (gumloop: boolean) => ({
+  projectRow: {
     position: "relative",
-    minHeight: gumloop ? 32 : 36,
-    paddingVertical: gumloop ? 0 : theme.spacing[2],
-    paddingHorizontal: gumloop ? 10 : theme.spacing[2],
-    marginHorizontal: gumloop ? 2 : 0,
+    minHeight: 32,
+    paddingVertical: 0,
+    paddingHorizontal: 10,
+    marginHorizontal: 2,
     borderRadius: theme.borderRadius.lg,
     marginBottom: theme.spacing[1],
     flexDirection: "row",
@@ -2659,7 +2674,7 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
     gap: theme.spacing[2],
     userSelect: "none",
-  }),
+  },
   projectRowHovered: {
     backgroundColor: theme.colors.surfaceSidebarHover,
   },
@@ -2680,13 +2695,13 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  projectRowLeft: (gumloop: boolean) => ({
+  projectRowLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: gumloop ? 4 : theme.spacing[2],
+    gap: 4,
     flex: 1,
     minWidth: 0,
-  }),
+  },
   projectTitleGroup: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,7 +1,6 @@
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
 import { Modal } from "@/components/ui/modal";
 import { gumloopListStyles } from "@/components/gumloop-shell/list-styles";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import {
   View,
   Text,
@@ -282,19 +281,18 @@ function SessionRow({
   const ProviderIcon = getProviderIcon(agent.provider);
   const pendingPermissionCount = agent.pendingPermissionCount ?? 0;
   const orchestrationRoleBadge = orchestrationRoleBadgeLabel(agent.labels);
-  const isGumloop = useIsGumloopTheme();
   const hasBackgroundWork = countRunningBackgroundWork(agent.backgroundWork) > 0;
 
   const pressableStyle = useCallback(
     ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.row,
-      isGumloop && gumloopListStyles.row,
-      isGumloop && gumloopRowHeightStyle(isMobile || hasBackgroundWork),
+      gumloopListStyles.row,
+      gumloopRowHeightStyle(isMobile || hasBackgroundWork),
       isSelected && styles.rowSelected,
       Boolean(hovered) && styles.rowHovered,
       pressed && styles.rowPressed,
     ],
-    [hasBackgroundWork, isGumloop, isMobile, isSelected],
+    [hasBackgroundWork, isMobile, isSelected],
   );
 
   const handlePress = useCallback(() => onPress(agent), [onPress, agent]);
@@ -328,11 +326,8 @@ function SessionRow({
             iconSize={theme.iconSize.xs}
             color={theme.colors.foregroundMuted}
           />
-          <View style={isGumloop ? gumloopListStyles.rowIconCircle : styles.providerIconWrap}>
-            <ProviderIcon
-              size={isGumloop ? theme.iconSize.md : theme.iconSize.sm}
-              color={theme.colors.foregroundMuted}
-            />
+          <View style={gumloopListStyles.rowIconCircle}>
+            <ProviderIcon size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
           </View>
           <Text style={sessionTitleStyle} numberOfLines={1}>
             {agent.title || t("agentList.fallbackTitle")}
@@ -432,9 +427,8 @@ export function AgentList({
   const insets = useSafeAreaInsets();
   const [actionAgent, setActionAgent] = useState<AggregatedAgent | null>(null);
   const compactWindow = useIsCompactFormFactor();
-  const isGumloop = useIsGumloopTheme();
   const { onLayout: measureList, isBelow: narrowList } = useContainerWidthBelow(600);
-  const isMobile = compactWindow || (isGumloop && narrowList);
+  const isMobile = compactWindow || narrowList;
   const { archiveAgent } = useArchiveAgent();
 
   const actionClient = useSessionStore((state) =>
@@ -522,28 +516,21 @@ export function AgentList({
   const renderItem: ListRenderItem<FlatListItem> = useCallback(
     ({ item, index }) => {
       if (item.type === "header") {
-        if (isGumloop) {
-          return (
-            <View
-              style={[
-                gumloopListStyles.groupRow,
-                index === 0 &&
-                  (embedded
-                    ? gumloopListStyles.embeddedFirstGroupRow
-                    : gumloopListStyles.firstGroupRow),
-              ]}
-            >
-              <View style={gumloopListStyles.groupPill}>
-                <Text style={gumloopListStyles.groupPillText}>
-                  {formatDateSectionLabel(t, item.section)}
-                </Text>
-              </View>
-            </View>
-          );
-        }
         return (
-          <View style={styles.sectionHeading}>
-            <Text style={styles.sectionTitle}>{formatDateSectionLabel(t, item.section)}</Text>
+          <View
+            style={[
+              gumloopListStyles.groupRow,
+              index === 0 &&
+                (embedded
+                  ? gumloopListStyles.embeddedFirstGroupRow
+                  : gumloopListStyles.firstGroupRow),
+            ]}
+          >
+            <View style={gumloopListStyles.groupPill}>
+              <Text style={gumloopListStyles.groupPillText}>
+                {formatDateSectionLabel(t, item.section)}
+              </Text>
+            </View>
           </View>
         );
       }
@@ -563,7 +550,6 @@ export function AgentList({
       embedded,
       handleAgentLongPress,
       handleAgentPress,
-      isGumloop,
       isMobile,
       selectedAgentId,
       showAttentionIndicator,
@@ -601,8 +587,8 @@ export function AgentList({
   );
 
   const listContentStyle = useMemo(
-    () => [styles.listContent, isGumloop && gumloopListStyles.listContent, contentContainerStyle],
-    [contentContainerStyle, isGumloop],
+    () => [styles.listContent, gumloopListStyles.listContent, contentContainerStyle],
+    [contentContainerStyle],
   );
   return (
     <>
@@ -673,19 +659,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingBottom: theme.spacing[6],
     gap: theme.spacing[1],
   },
-  sectionHeading: {
-    marginTop: theme.spacing[2],
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[3],
-    paddingHorizontal: theme.spacing[3],
-    marginBottom: theme.spacing[2],
-  },
-  sectionTitle: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.foregroundMuted,
-  },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -711,11 +684,6 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "nowrap",
     gap: theme.spacing[2],
     overflow: "hidden",
-  },
-  providerIconWrap: {
-    width: theme.iconSize.md,
-    alignItems: "center",
-    justifyContent: "center",
   },
   workspaceTitleText: {
     flexShrink: 0,

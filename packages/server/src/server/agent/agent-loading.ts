@@ -40,6 +40,8 @@ export interface EnsureAgentLoadedDeps {
   validProviders?: Iterable<AgentProvider>;
   broadcastTimeline?: boolean;
   purpose?: "history" | "interactive";
+  /** Keep the resumed session's history replay for a Reload agent read (Paseo #11410). */
+  keepHistoryReplay?: boolean;
   logger: Logger;
 }
 
@@ -116,7 +118,12 @@ export async function ensureAgentLoaded(
         handle,
         buildConfigOverrides(record),
         agentId,
-        { ...extractTimestamps(record), attention: extractAttention(record) },
+        {
+          ...extractTimestamps(record),
+          attention: extractAttention(record),
+          approveProjectResources: !record.archivedAt,
+          ...(deps.keepHistoryReplay ? { keepHistoryReplay: true } : {}),
+        },
         deps.purpose ? { purpose: deps.purpose } : undefined,
       );
       deps.logger.info({ agentId, provider: record.provider }, "Agent resumed from persistence");

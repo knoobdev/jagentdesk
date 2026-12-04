@@ -1,4 +1,3 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useAgentCommandEditingSession } from "@/agent-commands";
 import { pasteLinkedClipboardText } from "@/composer/pasted-text";
 import {
@@ -22,6 +21,7 @@ import {
   useRef,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useImperativeHandle,
   useMemo,
@@ -60,7 +60,8 @@ import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import { type MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
-import { isWeb, isNative } from "@/constants/platform";
+import { getIsElectron, isWeb, isNative } from "@/constants/platform";
+import { isRasterImageFile } from "@/attachments/file-types";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { RenderProfile } from "@/utils/render-profiler";
@@ -178,6 +179,7 @@ export interface MessageInputProps {
   attachmentMenuItems: AttachmentMenuItem[];
   onAttachButtonRef?: (node: View | null) => void;
   onAddImages?: (images: ImageAttachment[]) => void;
+  onPasteFiles?: (files: File[]) => void;
   onPasteImages?: (files: readonly NativePastedFile[]) => void;
   client: DaemonClient | null;
   /** Dictation start gate from host runtime (socket connected + directory ready). */
@@ -525,21 +527,35 @@ function getTextInputNativeElement(current: ComposerTextInputHandle | null): HTM
 interface PasteEffectArgs {
   textarea: HTMLElement | null;
   isConnected: boolean;
+  isSubmitLoading: boolean;
   disabled: boolean;
   isDictating: boolean;
   isRealtimeVoiceForCurrentAgent: boolean;
   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
+  onPasteFiles: ((files: File[]) => void) | undefined;
 }
 
 function usePasteEffect(args: PasteEffectArgs): void {
   const {
     textarea,
     isConnected,
+    isSubmitLoading,
     disabled,
     isDictating,
     isRealtimeVoiceForCurrentAgent,
     onAddImages,
+    onPasteFiles,
   } = args;
+
+  const pasteFiles = useEffectEvent((clipboardData: DataTransfer | null) => {
+    if (!isConnected || isSubmitLoading || !onPasteFiles || getIsElectron()) return false;
+
+    const files = Array.from(clipboardData?.files ?? []).filter((file) => !isRasterImageFile(file));
+    if (files.length === 0) return false;
+
+    onPasteFiles(files);
+    return true;
+  });
 
   useEffect(() => {
     if (!isWeb) return;
@@ -551,12 +567,13 @@ function usePasteEffect(args: PasteEffectArgs): void {
       if (disabled || isDictating || isRealtimeVoiceForCurrentAgent) return;
 
       const imageFiles = collectImageFilesFromClipboardData(event.clipboardData);
-      if (imageFiles.length === 0 && pasteLinkedClipboardText(textarea, event.clipboardData)) {
-        event.preventDefault();
-        return;
-      }
+      const didPasteFiles = pasteFiles(event.clipboardData);
+      if (didPasteFiles) event.preventDefault();
+
       if (imageFiles.length === 0) {
-        if (pasteLinkedClipboardText(textarea, event.clipboardData)) event.preventDefault();
+        if (!didPasteFiles && pasteLinkedClipboardText(textarea, event.clipboardData)) {
+          event.preventDefault();
+        }
         return;
       }
       if (!isConnected || !onAddImages) return;
@@ -888,7 +905,6 @@ function SendButtonTooltip({
   sendKeys: ShortcutChord | null | undefined;
   sendTooltipLabel: string;
 }) {
-  const gumloop = useIsGumloopTheme();
   if (!shouldShow) return null;
   return (
     <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
@@ -905,7 +921,7 @@ function SendButtonTooltip({
         <View
           style={[
             submitLabel ? styles.sendButtonDiscLabeled : styles.sendButtonDisc,
-            gumloop && styles.gumloopSendDisc,
+            styles.gumloopSendDisc,
           ]}
         >
           <SendButtonContent
@@ -1185,6 +1201,7 @@ interface ResolvedMessageInputProps {
   attachmentMenuItems: AttachmentMenuItem[];
   onAttachButtonRef: ((node: View | null) => void) | undefined;
   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
+  onPasteFiles: ((files: File[]) => void) | undefined;
   onPasteImages: ((files: readonly NativePastedFile[]) => void) | undefined;
   client: DaemonClient | null;
   isReadyForDictation: boolean | undefined;
@@ -1233,6 +1250,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     attachmentMenuItems: props.attachmentMenuItems,
     onAttachButtonRef: props.onAttachButtonRef,
     onAddImages: props.onAddImages,
+    onPasteFiles: props.onPasteFiles,
     onPasteImages: props.onPasteImages,
     client: props.client,
     isReadyForDictation: props.isReadyForDictation,
@@ -1288,12 +1306,11 @@ function resolvePresentationSendDisabled(input: {
 }
 
 function shouldShowFullscreenControl(
-  enabled: boolean,
   readOnly: boolean,
   overlayVisible: boolean,
   renderedLines: number,
 ) {
-  return enabled && !readOnly && !overlayVisible && renderedLines > 2;
+  return !readOnly && !overlayVisible && renderedLines > 2;
 }
 
 export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
@@ -1315,6 +1332,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       attachmentMenuItems,
       onAttachButtonRef,
       onAddImages,
+      onPasteFiles,
       onPasteImages,
       client,
       isReadyForDictation,
@@ -1868,6 +1886,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       isDictating,
       isRealtimeVoiceForCurrentAgent,
       onAddImages,
+      onPasteFiles,
+      isSubmitLoading,
     });
 
     const handleSelectionChange = useCallback(
@@ -2033,29 +2053,18 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       void handleStopRealtimeVoice();
     }, [handleStopRealtimeVoice]);
 
-    const isGumloop = useIsGumloopTheme();
     const showsShortcutHints = useShowsShortcutHints(isCompact);
-    const showFocusBorder = isInputFocused && !readOnly && !disabled;
     const inputWrapperCombinedStyle = useMemo(
       () => [
         styles.inputWrapper,
-        isGumloop && styles.inputWrapperGumloop,
-        isGumloop && isCompact && styles.inputWrapperGumloopCompact,
+        styles.inputWrapperGumloop,
+        isCompact && styles.inputWrapperGumloopCompact,
         Platform.OS !== "ios" && isCompact && !isFullscreen && styles.inputWrapperCompact,
         readOnly && styles.inputWrapperReadOnly,
-        showFocusBorder && styles.inputWrapperFocused,
         inputWrapperStyle,
         { opacity: surfacePresentation.input.opacity },
       ],
-      [
-        inputWrapperStyle,
-        isGumloop,
-        isCompact,
-        isFullscreen,
-        readOnly,
-        showFocusBorder,
-        surfacePresentation.input.opacity,
-      ],
+      [inputWrapperStyle, isCompact, isFullscreen, readOnly, surfacePresentation.input.opacity],
     );
     // `withUnistyles` maps this component's `style` into a `.hash > *` child
     // rule, which ties on specificity with react-native-web's own
@@ -2080,7 +2089,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const { kind: presentedActionKind, sendStandsIn } = resolvePresentedActionKind({
       primaryActionKind,
       isFullscreen,
-      emptySlotStandsIn: !isGumloop,
+      emptySlotStandsIn: false,
     });
     const isPresentedSendDisabled = resolvePresentationSendDisabled({
       standsIn: sendStandsIn,
@@ -2248,19 +2257,19 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       showsAttach: mode.showAttachments,
       showsAgentControls: leftContent != null,
     });
-    // The trailing slot holds a disc (voice mode, Send or Stop) unless Gumloop leaves it empty.
+    // The trailing slot holds a disc (voice mode, Send or Stop) unless the action leaves it empty.
     const trailingEdge = presentedActionKind === "none" ? "dictation" : "disc";
     const buttonRowStyle = useMemo(
       () => [
         styles.buttonRow,
-        // Gumloop's box has a minimum height; the toolbar sits on its bottom edge (spec 38 §4.4).
-        isGumloop && styles.buttonRowGumloop,
+        // The box has a minimum height; the toolbar sits on its bottom edge (spec 38 §4.4).
+        styles.buttonRowGumloop,
         {
           marginLeft: -composerToolbarOverhang(leadingEdge, controlSizing),
           marginRight: -composerToolbarOverhang(trailingEdge, controlSizing),
         },
       ],
-      [controlSizing, isGumloop, leadingEdge, trailingEdge],
+      [controlSizing, leadingEdge, trailingEdge],
     );
     const toolbar = useMemo(
       () => (
@@ -2407,12 +2416,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           inputWrapperStyle={inputWrapperCombinedStyle}
           inputPointerEvents={surfacePresentation.input.pointerEvents}
           attachmentSlot={attachmentSlot}
-          showFullscreenButton={shouldShowFullscreenControl(
-            isCompact || isGumloop,
-            readOnly,
-            showOverlay,
-            renderedLines,
-          )}
+          showFullscreenButton={shouldShowFullscreenControl(readOnly, showOverlay, renderedLines)}
           onEnter={enterFullscreen}
           overlay={voiceOverlay}
         />
@@ -2460,13 +2464,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   // into it" without swapping the border colour, which reads as an error state.
   inputWrapperReadOnly: {
     borderStyle: "dotted",
-  },
-  // A neutral step up from the resting `borderAccent`, never the accent. There is no hover
-  // step: `surface3` is fainter than the resting border in the pure black theme. The Gumloop
-  // shell draws its own gradient frame and keeps this wrapper borderless, so it shows only in
-  // the classic themes.
-  inputWrapperFocused: {
-    borderColor: theme.colors.surface4,
   },
   // The band the fullscreen glyph sits in is the input's own padding, so a tap
   // anywhere in it (under the glyph, or where the glyph would be) is a tap on the

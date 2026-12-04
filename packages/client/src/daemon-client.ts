@@ -449,6 +449,18 @@ import {
   type TestApiProvider,
 } from "@jagentdesk/protocol/custom-providers/rpc-schemas";
 import { CreationClient } from "./creation/index.js";
+import type { ActiveTurnBehavior, QueuedAgentMessagePayload } from "@jagentdesk/protocol/messages";
+import { AgentQueueCollection } from "@jagentdesk/protocol/sync/resources";
+import {
+  type CollectionState,
+  SyncedStoreRegistry,
+  type SyncBackoff,
+  type SyncPersistence,
+  type SyncRequestOptions,
+  type SyncResponse,
+  SyncRpcError,
+  type SyncStore,
+} from "./sync/index.js";
 import {
   LegacyProviderOptions,
   usesLegacyProviderOptions,
@@ -496,6 +508,8 @@ const PROJECT_GITHUB_CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 interface ImportAgentInputBase {
   cwd?: string;
   workspaceId?: string;
+  /** Import into a fresh workspace for `cwd` instead of the workspace already open there. */
+  newWorkspace?: boolean;
   labels?: Record<string, string>;
 }
 
@@ -646,6 +660,8 @@ export interface DaemonClientConfig {
   url: string;
   clientId: string;
   clientType?: "mobile" | "browser" | "cli" | "mcp";
+  /** Name and platform this client shows in the host's Connected clients list (ADR-0087). */
+  clientInfo?: import("@jagentdesk/protocol/daemon-clients").HelloClientInfo;
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
@@ -683,6 +699,10 @@ export interface DaemonClientConfig {
    * processes a wakeup per client every 10 s.
    */
   livenessHeartbeat?: boolean;
+  /** Keeps synced resource state between subscriptions. Defaults to 64 entries in memory. */
+  syncPersistence?: SyncPersistence;
+  /** Retry delays after a synced resource fails. Defaults to 1 s doubling up to 30 s. */
+  syncBackoff?: Partial<SyncBackoff>;
   /**
    * Tailnet transport only: when true the client waits for the daemon's
    * `challenge` message before sending `hello` instead of sending it on open.
@@ -731,6 +751,7 @@ export interface AgentMessageReceipt {
   deliveryStatus?: "queued";
   activeTurnBehavior?: AgentActiveTurnBehavior;
   guidance?: string;
+  messageId?: string;
 }
 
 export interface SendMessageOptions {
@@ -2125,6 +2146,20 @@ export type AgentBackgroundWorkListPayload =
   CorrelatedResponsePayload<"agent.background_work.list.response">;
 
 export type AgentBackgroundWorkItem = AgentBackgroundWorkListPayload["items"][number];
+export type AgentQueueItem = QueuedAgentMessagePayload;
+export interface AgentQueueListResult {
+  held: boolean;
+  items: AgentQueueItem[];
+}
+export type AgentQueueStore = SyncStore<CollectionState<AgentQueueItem, { held: boolean }>>;
+export type AgentQueueWithdrawPayload = CorrelatedResponsePayload<"agent.queue.withdraw.response">;
+export type AgentQueueWithdrawResult =
+  | { withdrawn: true; item: AgentQueueItem }
+  | { withdrawn: false; reason: "not_found" | "already_dispatching" };
+export type AgentQueuePromotePayload = CorrelatedResponsePayload<"agent.queue.promote.response">;
+export type AgentQueuePromoteResult =
+  | { promoted: true }
+  | { promoted: false; reason: "not_found" | "already_dispatching" };
 export type AgentBackgroundWorkDetail = NonNullable<
   CorrelatedResponsePayload<"agent.background_work.get_detail.response">["detail"]
 >;
@@ -2192,6 +2227,25 @@ type SignozResponseTypeOf<T extends SignozRequestType> = T extends `${infer Pref
 
 export type SignozResponsePayload<T extends SignozRequestType> = CorrelatedResponsePayload<
   SignozResponseTypeOf<T>
+>;
+
+// FigCraft (spec 48 / ADR-0086): one typed entry point for every `figcraft.*.request`.
+export type FigcraftRequestType = Extract<
+  SessionInboundMessage["type"],
+  `figcraft.${string}.request`
+>;
+
+export type FigcraftRequestParams<T extends FigcraftRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type FigcraftResponseTypeOf<T extends FigcraftRequestType> = T extends `${infer Prefix}.request`
+  ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+  : never;
+
+export type FigcraftResponsePayload<T extends FigcraftRequestType> = CorrelatedResponsePayload<
+  FigcraftResponseTypeOf<T>
 >;
 
 // Sentry (spec 44 / ADR-0070): one typed entry point for every `sentry.*.request`, like SigNoz.
@@ -2308,6 +2362,8 @@ const DEFAULT_RECONNECT_BASE_DELAY_MS = 1500;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30000;
 
 const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
+// Allow the daemon's 120-second run-start wait to finish and return its result.
+const SEND_AGENT_MESSAGE_TIMEOUT_MS = 150_000;
 const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 // The daemon allows 90s per provider; retain its result through the delivery margin.
 const RECENT_PROVIDER_SESSIONS_TIMEOUT_MS = 100_000;
@@ -2606,6 +2662,15 @@ export class DaemonClient {
     failed: (error) => this.logger.error({ err: error }, "Plugin subscription failed"),
   });
 
+  private readonly syncStores: SyncedStoreRegistry;
+  /**
+   * A synced resource partition. Collections fold themselves; streams take a reducer. The store is
+   * inert until subscribed and shares one host subscription with every store of the same key.
+   */
+  readonly sync: SyncedStoreRegistry["store"];
+  /** The current state of a synced resource partition, without keeping a subscription. */
+  readonly readSync: SyncedStoreRegistry["read"];
+
   private transport: DaemonTransport | null = null;
 
   private chunkedTransport: ChunkedTransport | null = null;
@@ -2745,6 +2810,23 @@ export class DaemonClient {
   private consecutiveLivenessFailures = 0;
 
   constructor(private config: DaemonClientConfig) {
+    this.syncStores = new SyncedStoreRegistry({
+      host: {
+        // Synced resources are generic over their message names; their wire schemas validate them.
+        request: (message, responseType, options) =>
+          this.sendCorrelatedSessionRequest({
+            requestId: options?.requestId,
+            timeout: options?.timeout,
+            message: message as unknown as SessionInboundMessage,
+            responseType: responseType as CorrelatedResponseType,
+          }) as unknown as Promise<SyncResponse>,
+        observe: (request) => this.observeSync(request),
+      },
+      persistence: config.syncPersistence,
+      backoff: config.syncBackoff,
+    });
+    this.sync = this.syncStores.store.bind(this.syncStores);
+    this.readSync = this.syncStores.read.bind(this.syncStores);
     this.logger = config.logger ?? consoleLogger;
     this.logConnectionPath = isRelayClientWebSocketUrl(this.config.url) ? "relay" : "direct";
     diagnosticClientCounter += 1;
@@ -2903,6 +2985,7 @@ export class DaemonClient {
       });
       this.lastServerInfoMessage = null;
       this.owned.disconnected();
+      this.syncStores.disconnected();
       this.registeredThisConnection = false;
       this.connectStageValue = "connecting";
       this.messagesSinceOpen = 0;
@@ -2975,6 +3058,8 @@ export class DaemonClient {
             failure = Object.assign(new Error("Paired device rejected or revoked"), {
               code: "authentication_failed",
             });
+          // A transport error may already have scheduled this socket's retry before its close.
+          if (this.reconnectTimeout && !failure) return;
           this.scheduleReconnect({
             reason,
             failure,
@@ -3106,6 +3191,7 @@ export class DaemonClient {
     this.resetConnectTimeout();
     this.disposeTransport(1000, "Client closed");
     this.clearWaiters(new Error("Daemon client closed"));
+    this.syncStores.clear();
     await this.owned.close();
     this.creations.close();
     this.rejectPendingSendQueue(new Error("Daemon client closed"));
@@ -3266,6 +3352,39 @@ export class DaemonClient {
       })
     ).directory;
   }
+  /** ADR-0087 "Connected clients": the sessions connected to this host. */
+  async listConnectedClients(options?: {
+    includeInternal?: boolean;
+  }): Promise<import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot> {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "daemon.clients.list.request",
+        ...(options?.includeInternal ? { includeInternal: true } : {}),
+      },
+      responseType: "daemon.clients.list.response",
+    });
+    return { sessions: result.sessions };
+  }
+
+  observeConnectedClients(options?: {
+    includeInternal?: boolean;
+  }): OwnedSubscription<import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot> {
+    return this.owned.observe(async (accept) => {
+      const result = await this.sendCorrelatedSessionRequest({
+        message: {
+          type: "daemon.clients.list.request",
+          observe: true,
+          ...(options?.includeInternal ? { includeInternal: true } : {}),
+        },
+        responseType: "daemon.clients.list.response",
+      });
+      if (!result.subscriptionId) throw new Error("Host omitted subscription identity");
+      const snapshot = { sessions: result.sessions, subscriptionId: result.subscriptionId };
+      accept(snapshot);
+      return snapshot;
+    });
+  }
+
   observeHosts(): OwnedSubscription<HostDirectory> {
     this.requireConnectedHosts();
     return this.owned.observe(async (accept) => {
@@ -4238,6 +4357,8 @@ export class DaemonClient {
   listProjectSuggestions(options?: ProjectSuggestionsOptions): Promise<ProjectSuggestionsPayload> {
     return this.sendNamespacedCorrelatedSessionRequest<"project.suggestions.response">({
       requestId: options?.requestId,
+      // Provider session discovery can take 90 seconds before the daemon resolves project roots.
+      timeout: 120_000,
       message: {
         type: "project.suggestions.request",
         ...(options?.providers ? { providers: options.providers } : {}),
@@ -4378,15 +4499,61 @@ export class DaemonClient {
     });
   }
 
+  /** Tunnel providers the host's plugins registered (ADR-0079); empty until one is turned on. */
+  async listTunnelProviders(): Promise<
+    import("@jagentdesk/protocol/tunnels").TunnelProviderInfo[]
+  > {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "tunnel.providers.list.request" },
+      responseType: "tunnel.providers.list.response",
+    });
+    return result.providers;
+  }
+
+  /** Paseo #11490: share a running service through a tunnel provider (`workspaceScriptTunnels`). */
+  async openWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    providerId: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.tunnel.open.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      message: {
+        type: "workspace.script.tunnel.open.request",
+        workspaceId,
+        scriptName,
+        providerId,
+      },
+      responseType: "workspace.script.tunnel.open.response",
+      // Opening waits for the provider to report a public URL.
+      timeout: 0,
+    });
+  }
+
+  async closeWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.tunnel.close.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "workspace.script.tunnel.close.request", workspaceId, scriptName },
+      responseType: "workspace.script.tunnel.close.response",
+    });
+  }
+
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
+    options?: { force?: boolean },
   ): Promise<ArchiveWorkspacePayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "archive_workspace_request",
         workspaceId,
+        ...(options?.force === true ? { force: true } : {}),
       },
       responseType: "archive_workspace_response",
       // Archive may wait for a queued checkout operation and then run teardown/manager removal,
@@ -4958,6 +5125,7 @@ export class DaemonClient {
         : { provider: input.provider, sessionId: input.sessionId }),
       ...(input.cwd ? { cwd: input.cwd } : {}),
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      ...(input.newWorkspace ? { newWorkspace: true } : {}),
       ...(input.labels && Object.keys(input.labels).length > 0 ? { labels: input.labels } : {}),
     });
 
@@ -5475,6 +5643,101 @@ export class DaemonClient {
     }
   }
 
+  async listAgentQueue(
+    agentId: string,
+    options: SyncRequestOptions = {},
+  ): Promise<AgentQueueListResult> {
+    this.assertAgentMessageQueueSupported();
+    const { items, meta } = await this.readSync(AgentQueueCollection, { agentId }, options);
+    return { held: meta.held, items: [...items] };
+  }
+
+  /** The agent's queue, kept current while subscribed. */
+  agentQueue(agentId: string): AgentQueueStore {
+    this.assertAgentMessageQueueSupported();
+    return this.sync(AgentQueueCollection, { agentId });
+  }
+
+  // A failed subscription request that is not a host answer means the connection is unusable.
+  private observeSync<T extends { subscriptionId: string }>(
+    request: (accept: (value: T) => void) => Promise<T>,
+  ): OwnedSubscription<T> {
+    let resetSource = false;
+    return this.owned.observe(
+      async (accept) => {
+        resetSource = false;
+        try {
+          return await request(accept);
+        } catch (error) {
+          resetSource =
+            !(error instanceof DaemonRpcError) &&
+            !(error instanceof SyncRpcError) &&
+            this.isConnected;
+          throw error;
+        }
+      },
+      undefined,
+      () => {
+        if (resetSource) {
+          this.disposeTransport(1001, "Subscription request failed");
+          this.scheduleReconnect({ reason: "Subscription request failed" });
+        }
+      },
+    );
+  }
+
+  async withdrawAgentQueueItem(
+    agentId: string,
+    messageId: string,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<AgentQueueWithdrawResult> {
+    this.assertAgentMessageQueueSupported();
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.withdraw.response">({
+        requestId: options.requestId,
+        timeout: options.timeout,
+        message: { type: "agent.queue.withdraw.request", agentId, messageId },
+      });
+    if (payload.error) throw new Error(payload.error);
+    if (payload.withdrawn) {
+      if (!payload.item) throw new Error("Missing withdrawn queue item.");
+      return { withdrawn: true, item: payload.item };
+    }
+    if (!payload.reason) throw new Error("Missing queue withdraw failure reason.");
+    return { withdrawn: false, reason: payload.reason };
+  }
+
+  async promoteAgentQueueItem(
+    agentId: string,
+    messageId: string,
+    activeTurnBehavior: ActiveTurnBehavior,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<AgentQueuePromoteResult> {
+    this.assertAgentMessageQueueSupported();
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.promote.response">({
+        requestId: options.requestId,
+        timeout: options.timeout,
+        message: {
+          type: "agent.queue.promote.request",
+          agentId,
+          messageId,
+          activeTurnBehavior,
+        },
+      });
+    if (payload.error) throw new Error(payload.error);
+    if (payload.promoted) return { promoted: true };
+    if (!payload.reason) throw new Error("Missing queue promote failure reason.");
+    return { promoted: false, reason: payload.reason };
+  }
+
+  private assertAgentMessageQueueSupported(): void {
+    // COMPAT(agentMessageQueue): added in v0.12.11, remove gate after 2027-06-01.
+    if (this.lastServerInfoMessage?.features?.agentMessageQueue !== true) {
+      throw new Error("Update the host to view or manage an agent's message queue.");
+    }
+  }
+
   async fetchProviderSubagentTimeline(
     parentAgentId: string,
     subagentId: string,
@@ -5635,6 +5898,8 @@ export class DaemonClient {
       attachments: options.attachments,
       activeTurnBehavior,
       ...(options?.skillIds?.length ? { skillIds: options.skillIds } : {}),
+      // The mode a message runs in decides where the host's queue splits turns (Paseo #11722).
+      ...(options?.sessionMode ? { sessionMode: options.sessionMode } : {}),
       // A host without provenance support would treat the field as unknown; only
       // send it when the host says it understands sender identity.
       ...(options?.sourceAgentId &&
@@ -5642,13 +5907,13 @@ export class DaemonClient {
         ? {
             sourceAgentId: options.sourceAgentId,
             sourceAgentServerId: options.sourceAgentServerId,
-            sessionMode: options.sessionMode,
           }
         : {}),
     });
     const payload = await this.sendRequest({
       requestId,
       message,
+      timeout: SEND_AGENT_MESSAGE_TIMEOUT_MS,
       options: { skipQueue: true },
       select: (msg) => {
         if (msg.type !== "send_agent_message_response") {
@@ -5667,6 +5932,7 @@ export class DaemonClient {
       ...(payload.deliveryStatus ? { deliveryStatus: payload.deliveryStatus } : {}),
       ...(payload.activeTurnBehavior ? { activeTurnBehavior: payload.activeTurnBehavior } : {}),
       ...(payload.guidance ? { guidance: payload.guidance } : {}),
+      ...(payload.messageId ? { messageId: payload.messageId } : {}),
     };
   }
 
@@ -6896,6 +7162,7 @@ export class DaemonClient {
       branchName?: string;
       workspaceId?: string;
       scope?: "workspace" | "worktree";
+      force?: boolean;
     },
     requestId?: string,
   ): Promise<JAgentDeskWorktreeArchivePayload> {
@@ -6908,6 +7175,7 @@ export class DaemonClient {
         branchName: input.branchName,
         ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
         ...(input.scope !== undefined ? { scope: input.scope } : {}),
+        ...(input.force ? { force: true } : {}),
       },
       responseType: "jagentdesk_worktree_archive_response",
       // Archive may wait for a queued checkout operation and then run teardown/manager removal,
@@ -9415,6 +9683,7 @@ export class DaemonClient {
         message: {
           type: "usage.list_reports.request",
           stream: true,
+          acceptsNotFetched: true,
           requestId,
           forceRefresh: options?.forceRefresh,
           reportIds: options?.reportIds,
@@ -11331,6 +11600,25 @@ export class DaemonClient {
     return this.sendNamespacedCorrelatedSessionRequest<
       RemoteDevicesResponseTypeOf<T>,
       RemoteDevicesResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
+  // ── FigCraft (spec 48 / ADR-0086) ──
+  // Gated on `server_info.features.figcraft`. Figma tokens and OAuth secrets never come back;
+  // failures arrive as `{ error, errorCode }`. A turned-off plugin rejects with `plugin_disabled`.
+  async figcraft<T extends FigcraftRequestType>(
+    type: T,
+    params: FigcraftRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<FigcraftResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.figcraft !== true)
+      throw new Error("Update the host or turn on FigCraft to use FigCraft");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      FigcraftResponseTypeOf<T>,
+      FigcraftResponsePayload<T>
     >({
       message: { ...params, type },
       timeout: options?.timeout,
@@ -13485,6 +13773,7 @@ export class DaemonClient {
           type: "hello",
           clientId: this.config.clientId,
           clientType: this.config.clientType ?? "cli",
+          ...(this.config.clientInfo ? { clientInfo: this.config.clientInfo } : {}),
           protocolVersion: 1,
           ...(this.config.sessionPermissions
             ? { sessionPermissions: this.config.sessionPermissions }
@@ -14183,6 +14472,7 @@ export class DaemonClient {
     this.terminalStreams.clearSlots();
     this.lastServerInfoMessage = null;
     this.owned.disconnected();
+    this.syncStores.disconnected();
 
     if (wasDisposed) {
       this.rejectConnect(new Error(reason ?? "Daemon client is disposed"));
@@ -14341,7 +14631,10 @@ export class DaemonClient {
   }
 
   private handleSessionMessage(msg: SessionOutboundMessage): void {
-    msg = this.legacyProviderOptions()?.normalize(msg) ?? msg;
+    // An `if` instead of `?.normalize(msg) ?? msg`: the `??` union of the whole outbound message
+    // union is past what TypeScript represents (TS2590).
+    const legacy = this.legacyProviderOptions();
+    if (legacy) msg = legacy.normalize(msg);
     const consumerMessage = normalizeProviderSnapshotUpdateMessage(msg);
     this.receiveCreationProgress(consumerMessage);
 
@@ -14357,6 +14650,7 @@ export class DaemonClient {
           this.reconnectAttempt = 0;
           this.updateConnectionState({ status: "connected" }, { event: "HELLO_SERVER_INFO" });
           this.owned.restore();
+          this.syncStores.connected();
           this.creations.reconnect();
           for (const type of this.messageHandlers.keys()) this.syncEventDemand(type);
           this.startLivenessHeartbeat();

@@ -79,7 +79,12 @@ sources, `release.ts` resolves and verifies downloads, `installer.ts` plans and 
 
 **Settings → host → Tools & prompts** (its "Host tools" section) lists every capability with its state, version
 and reason, has **Check again**, and installs a missing tool after showing its plan, with live
-output. Built-in destinations with `hostCapabilities` use the same report: **Devices** in the
-sidebar appears only on hosts that report a simulator, emulator, physical-device or sideload
-capability, and a built-in whose capability is missing shows as unavailable in Settings → host →
-Plugins ([Built-in feature plugins](builtin-plugins.md#turning-a-built-in-off)).
+output. Built-in plugins and destinations with `hostCapabilities` use the same report, by one rule:
+a missing tool never turns a feature off or hides it. Only a host whose OS runs none of the listed
+capabilities (every one `unsupported_os`) makes the built-in unavailable; its screen then says
+"Not available on this host", never "Plugin turned off", which means the user's switch
+(`packages/server/src/server/plugins/builtin/state.ts`, `hostCapabilitiesUnavailableReason`).
+Sideload signs IPAs and manages Apple IDs with neither go-ios nor adb (spec 26, ADR-0085), so a
+host without them keeps it on and listed. A page shows what its missing tools block with
+`HostCapabilityNotes` (`packages/app/src/components/host-capability-notes.tsx`): one row per
+capability, its reason as a sentence, and the same in-place installer as this page.

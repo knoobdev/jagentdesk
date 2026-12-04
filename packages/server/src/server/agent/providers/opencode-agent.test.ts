@@ -2155,6 +2155,120 @@ describe("OpenCode adapter startTurn error handling", () => {
     ]);
   });
 
+  test("streamHistory throws when session.messages fails or returns no data", async () => {
+    const errorClient = {
+      session: {
+        get: async () => ({ data: { revert: undefined }, error: undefined }),
+        messages: async () => ({
+          data: undefined,
+          error: { name: "ServerError", message: "backend unavailable" },
+        }),
+      },
+    } as never;
+
+    const errorSession = new __openCodeInternals.OpenCodeAgentSession(
+      { provider: "opencode", cwd: "/tmp/repo" },
+      errorClient,
+      "ses_msg_error",
+      createTestLogger(),
+      {},
+    );
+    await expect(Array.fromAsync(errorSession.streamHistory())).rejects.toThrow(
+      /Failed to load OpenCode session messages for ses_msg_error.*backend unavailable/,
+    );
+
+    const emptyClient = {
+      session: {
+        get: async () => ({ data: { revert: undefined }, error: undefined }),
+        messages: async () => ({ data: undefined, error: undefined }),
+      },
+    } as never;
+
+    const emptySession = new __openCodeInternals.OpenCodeAgentSession(
+      { provider: "opencode", cwd: "/tmp/repo" },
+      emptyClient,
+      "ses_msg_empty",
+      createTestLogger(),
+      {},
+    );
+    await expect(Array.fromAsync(emptySession.streamHistory())).rejects.toThrow(
+      /Failed to load OpenCode session messages for ses_msg_empty.*empty response/,
+    );
+  });
+
+  test("streamHistory throws when session.get fails on a reverted session, then filters reverted turns on retry", async () => {
+    let failGet = true;
+    let messagesCalls = 0;
+    const fakeClient = {
+      session: {
+        get: async () =>
+          failGet
+            ? {
+                data: undefined,
+                error: { name: "NotFoundError", message: "session missing" },
+              }
+            : {
+                data: { revert: { messageID: "msg_reverted" } },
+                error: undefined,
+              },
+        messages: async () => {
+          messagesCalls += 1;
+          return {
+            data: [
+              {
+                info: { id: "msg_kept", sessionID: "ses_get_error", role: "user" },
+                parts: [
+                  {
+                    id: "prt_kept",
+                    sessionID: "ses_get_error",
+                    messageID: "msg_kept",
+                    type: "text",
+                    text: "kept prompt",
+                  },
+                ],
+              },
+              {
+                info: { id: "msg_reverted", sessionID: "ses_get_error", role: "user" },
+                parts: [
+                  {
+                    id: "prt_reverted",
+                    sessionID: "ses_get_error",
+                    messageID: "msg_reverted",
+                    type: "text",
+                    text: "reverted prompt",
+                  },
+                ],
+              },
+            ],
+            error: undefined,
+          };
+        },
+      },
+    } as never;
+
+    const session = new __openCodeInternals.OpenCodeAgentSession(
+      { provider: "opencode", cwd: "/tmp/repo" },
+      fakeClient,
+      "ses_get_error",
+      createTestLogger(),
+      {},
+    );
+
+    await expect(Array.fromAsync(session.streamHistory())).rejects.toThrow(
+      /Failed to load OpenCode session ses_get_error.*session missing/,
+    );
+    expect(messagesCalls).toBe(0);
+
+    failGet = false;
+    expect(await Array.fromAsync(session.streamHistory())).toEqual([
+      {
+        type: "timeline",
+        provider: "opencode",
+        item: { type: "user_message", text: "kept prompt", messageId: "msg_kept" },
+      },
+    ]);
+  });
+
   test("emits turn_failed when client.session.promptAsync throws synchronously", async () => {
     // Yield the server-connected event, then park forever. The adapter waits
     // for that first event before sending the prompt.

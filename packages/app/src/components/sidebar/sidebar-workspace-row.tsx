@@ -99,6 +99,8 @@ export function SidebarWorkspaceRow({
     }
     archiveController.archive();
   }, [archiveController, isArchiving]);
+  const showArchiveIndicator =
+    workspace.archivingAt !== null || archiveController.isShowingArchiveIndicator;
 
   const handleCopyPath = useCallback(() => {
     let copyTargetDirectory: string;
@@ -184,12 +186,13 @@ export function SidebarWorkspaceRow({
         hostBadge={hostBadge}
         isCreating={isCreating}
         isArchiving={isArchiving}
+        showArchiveIndicator={showArchiveIndicator}
         onPress={onPress}
         drag={drag}
         isDragging={isDragging}
         dragHandleProps={dragHandleProps}
         archiveLabel={t("sidebar.workspace.actions.archive")}
-        archiveStatus={isArchiving ? "pending" : "idle"}
+        archiveStatus={showArchiveIndicator ? "pending" : "idle"}
         archivePendingLabel={t("sidebar.workspace.actions.archiving")}
         onArchive={handleArchive}
         onCopyBranchName={canCopyBranchName ? handleCopyBranchName : undefined}
@@ -220,6 +223,7 @@ interface WorkspaceRowBodyProps {
   hostBadge?: HostBadgeModel | null;
   isCreating: boolean;
   isArchiving: boolean;
+  showArchiveIndicator: boolean;
   onPress: () => void;
   drag?: () => void;
   isDragging: boolean;
@@ -243,6 +247,7 @@ function WorkspaceRowBody({
   hostBadge,
   isCreating,
   isArchiving,
+  showArchiveIndicator,
   onPress,
   drag,
   isDragging,
@@ -281,7 +286,11 @@ function WorkspaceRowBody({
   const accessibilityState = useMemo(() => ({ selected }), [selected]);
 
   return (
-    <SidebarWorkspaceRowFrame workspace={workspace} isDragging={isDragging}>
+    <SidebarWorkspaceRowFrame
+      workspace={workspace}
+      isDragging={isDragging}
+      showArchiveIndicator={showArchiveIndicator}
+    >
       {({ isHovered, contextMenuOpen, onContextMenuOpenChange, hoverHandlers }) => {
         const isDesktop = !isTouchPlatform;
         const showScriptsIcon = isDesktop && workspace.hasRunningScripts;
@@ -336,8 +345,9 @@ function WorkspaceRowBody({
                 hostBadge={hostBadge}
                 scriptIconKind={scriptIconKind}
                 isHovered={isHovered}
-                isLoading={isArchiving || isCreating}
+                isLoading={isCreating}
                 isCreating={isCreating}
+                showArchiveIndicator={showArchiveIndicator}
                 shortcutNumber={shortcutNumber}
                 showShortcutBadge={showShortcutBadge}
               >
@@ -346,6 +356,7 @@ function WorkspaceRowBody({
                   isHovered={isHovered}
                   isTouchPlatform={isTouchPlatform}
                   isCreating={isCreating}
+                  showArchiveIndicator={showArchiveIndicator}
                   showShortcutBadge={showShortcutBadge}
                   shortcutNumber={shortcutNumber}
                   archiveLabel={archiveLabel}
@@ -372,6 +383,7 @@ function WorkspaceRowTrailingActions({
   isHovered,
   isTouchPlatform,
   isCreating,
+  showArchiveIndicator,
   showShortcutBadge,
   shortcutNumber,
   archiveLabel,
@@ -388,6 +400,7 @@ function WorkspaceRowTrailingActions({
   isHovered: boolean;
   isTouchPlatform: boolean;
   isCreating: boolean;
+  showArchiveIndicator: boolean;
   showShortcutBadge: boolean;
   shortcutNumber: number | null;
   archiveLabel?: string;
@@ -406,6 +419,7 @@ function WorkspaceRowTrailingActions({
     showDiffStat,
     showKebab: showKebabInSlot,
     showArchiveButton,
+    showArchivingSpinner,
     showScrim,
   } = resolveTrailingActionVisibility({
     hasDiffStat: Boolean(workspace.diffStat),
@@ -413,6 +427,7 @@ function WorkspaceRowTrailingActions({
     isHovered,
     isTouchPlatform,
     showShortcut,
+    showArchiveIndicator,
   });
   const kebab = useOpenKebabMenuVisibility(showKebabInSlot);
   const shouldRenderActionSlot = Boolean(onArchive || workspace.diffStat);
@@ -437,9 +452,11 @@ function WorkspaceRowTrailingActions({
             scrim={showScrim}
             workspaceKey={workspace.workspaceKey}
             onArchiveButtonPress={showArchiveButton ? onArchive : undefined}
+            showArchiveIndicator={showArchivingSpinner}
           >
             {onArchive ? (
               <SidebarWorkspaceMenu
+                serverId={workspace.serverId}
                 {...kebab.menuProps}
                 workspaceKey={workspace.workspaceKey}
                 onCopyPath={onCopyPath}

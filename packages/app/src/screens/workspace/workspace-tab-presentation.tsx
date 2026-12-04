@@ -10,6 +10,8 @@ import { getPanelRegistration } from "@/panels/panel-registry";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import type { Theme } from "@/styles/theme";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { hasUnsavedDraft, useDraftStore } from "@/stores/draft-store";
 import { usePanelInstanceAttributes } from "@/panels/panel-instance-attributes";
 
 export interface WorkspaceTabPresentation {
@@ -75,6 +77,15 @@ function WorkspaceTabPresentationResolverInner({
   });
   const attributes = usePanelInstanceAttributes({ serverId, workspaceId, tabId: tab.tabId });
 
+  const draftKey =
+    tab.target.kind === "draft"
+      ? buildDraftStoreKey({ serverId, agentId: "", draftId: tab.target.draftId })
+      : null;
+  const draftModified = useDraftStore(
+    (state) => draftKey !== null && hasUnsavedDraft(state, draftKey),
+  );
+  const modified = attributes.modified || draftModified;
+
   const presentation = useMemo(
     () => ({
       key: tab.key,
@@ -82,7 +93,7 @@ function WorkspaceTabPresentationResolverInner({
       label: descriptor.label,
       subtitle: descriptor.subtitle,
       tooltip: descriptor.tooltip,
-      modified: attributes.modified,
+      modified,
       titleState: descriptor.titleState,
       icon: descriptor.icon,
       statusBucket: descriptor.statusBucket,
@@ -96,7 +107,7 @@ function WorkspaceTabPresentationResolverInner({
       descriptor.titleState,
       tab.key,
       tab.kind,
-      attributes.modified,
+      modified,
     ],
   );
 

@@ -247,6 +247,26 @@ A sheet or popover can mount in a separate React tree. Carry the installation's 
 through `usePluginRuntimeContextBridge`; the composer and New workspace contexts belong to the
 surface that opened it. Creating a second runtime loses that surface's draft and translation state.
 
+## Workspace layout
+
+`useWorkspaceLayout(workspaceId)`, `client.workspaceLayout(workspaceId)` and the command contexts'
+`workspaceLayout` (Paseo #11328) arrange a workspace's panes and tabs through the layout store
+(`packages/app/src/plugins/workspace-layout/`). Where JAgentDesk differs:
+
+- JAgentDesk's own panels are `jagentdesk/agent`, `subagent`, `terminal`, `browser`, `file`
+  (`path`, `lineStart`, `lineEnd`), `files`, `changes` and `pull-request`. Other kinds read back
+  under `jagentdesk/<kind>` and cannot be opened.
+- The Explorer is one app panel, not one per workspace. `explorer.show/hide/toggle` and opening
+  into the Explorer with focus change it only when the workspace is on screen; `explorer.visible`
+  reports the app panel.
+- `close` runs the workspace screen's own close (unsaved prompt, agent archive, terminal kill).
+  The screen registers it while mounted (`workspace-tabs/close-registry.ts`). Without it, a
+  passive tab closes in the stored layout and an agent or terminal tab stays open.
+- A split's `size` is ignored: splits take the UI's default share. `beside` uses another main
+  pane, splitting one off to the right on first use.
+- Tab titles come from a non-React reader (agent title, file name, plugin panel title, otherwise
+  the kind), not from the tab strip's descriptor hooks.
+
 ## Remaining host gaps
 
 The supported Paseo version range covers the ported runtime API, not every upstream host surface.

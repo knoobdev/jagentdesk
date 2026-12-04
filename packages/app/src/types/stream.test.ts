@@ -122,6 +122,104 @@ describe("user message identity", () => {
       },
     ]);
   });
+
+  it("assigns distinct row ids to batched user messages that share a provider messageId", () => {
+    const sharedProviderMessageId = "9ffc3d6e-f0ff-4005-8675-e76e9c5eb5a8";
+    const firstTimestamp = new Date("2026-11-29T13:00:00.000Z");
+    const secondTimestamp = new Date("2026-11-29T13:00:01.000Z");
+
+    const hydrated = hydrateStreamState(
+      [
+        {
+          event: {
+            type: "timeline",
+            provider: "claude",
+            item: {
+              type: "user_message",
+              text: "first queued prompt",
+              messageId: sharedProviderMessageId,
+              clientMessageId: "client-queued-1",
+            },
+          },
+          timestamp: firstTimestamp,
+          timelineCursor: { epoch: "epoch-1", seq: 1 },
+        },
+        {
+          event: {
+            type: "timeline",
+            provider: "claude",
+            item: {
+              type: "user_message",
+              text: "second direct prompt",
+              messageId: sharedProviderMessageId,
+              clientMessageId: "client-direct-2",
+            },
+          },
+          timestamp: secondTimestamp,
+          timelineCursor: { epoch: "epoch-1", seq: 2 },
+        },
+      ],
+      { source: "canonical" },
+    );
+
+    expect(hydrated).toHaveLength(2);
+    expect(hydrated.map((item) => item.id)).toEqual(["client-queued-1", "client-direct-2"]);
+    expect(hydrated).toMatchObject([
+      {
+        kind: "user_message",
+        id: "client-queued-1",
+        clientMessageId: "client-queued-1",
+        messageId: sharedProviderMessageId,
+        text: "first queued prompt",
+      },
+      {
+        kind: "user_message",
+        id: "client-direct-2",
+        clientMessageId: "client-direct-2",
+        messageId: sharedProviderMessageId,
+        text: "second direct prompt",
+      },
+    ]);
+
+    const afterFirstLive = applyStreamEvent({
+      tail: [],
+      head: [],
+      event: {
+        type: "timeline",
+        provider: "claude",
+        item: {
+          type: "user_message",
+          text: "first queued prompt",
+          messageId: sharedProviderMessageId,
+          clientMessageId: "client-queued-1",
+        },
+      },
+      timestamp: firstTimestamp,
+      timelineCursor: { epoch: "epoch-1", seq: 1 },
+    });
+    const afterSecondLive = applyStreamEvent({
+      tail: afterFirstLive.tail,
+      head: afterFirstLive.head,
+      event: {
+        type: "timeline",
+        provider: "claude",
+        item: {
+          type: "user_message",
+          text: "second direct prompt",
+          messageId: sharedProviderMessageId,
+          clientMessageId: "client-direct-2",
+        },
+      },
+      timestamp: secondTimestamp,
+      timelineCursor: { epoch: "epoch-1", seq: 2 },
+    });
+
+    expect(afterSecondLive.tail).toHaveLength(2);
+    expect(afterSecondLive.tail.map((item) => item.id)).toEqual([
+      "client-queued-1",
+      "client-direct-2",
+    ]);
+  });
 });
 
 function assistantTimeline(
@@ -474,6 +572,53 @@ describe("stream reducer canonical tool calls", () => {
     const tools = state.filter(isAgentToolCallItem);
     expect(tools.map((tool) => tool.turnId)).toEqual(["autonomous-turn-1", "autonomous-turn-2"]);
     expect(new Set(tools.map((tool) => tool.id)).size).toBe(2);
+  });
+
+  it("matches a tool call to its row with and without turn ids across a long history", () => {
+    const events: Parameters<typeof hydrateStreamState>[0] = [];
+    const at = (index: number) => new Date(Date.UTC(2025, 0, 1, 0, 0, index));
+    for (let index = 0; index < 3000; index += 1) {
+      const turnId = index % 3 === 0 ? undefined : `turn-${index % 2}`;
+      events.push({
+        event: canonicalToolTimeline({
+          provider: "claude",
+          callId: `call-${index}`,
+          ...(turnId ? { turnId } : {}),
+          name: "Bash",
+          status: "running",
+        }),
+        timestamp: at(index),
+      });
+    }
+    // The same call id without a turn id is another row than the one with a turn id.
+    events.push({
+      event: canonicalToolTimeline({
+        provider: "claude",
+        callId: "call-1",
+        name: "Bash",
+        status: "completed",
+      }),
+      timestamp: at(3000),
+    });
+    for (let index = 0; index < 3000; index += 1) {
+      const turnId = index % 3 === 0 ? undefined : `turn-${index % 2}`;
+      events.push({
+        event: canonicalToolTimeline({
+          provider: "claude",
+          callId: `call-${index}`,
+          ...(turnId ? { turnId } : {}),
+          name: "Bash",
+          status: "completed",
+        }),
+        timestamp: at(3001 + index),
+      });
+    }
+    const tools = hydrateStreamState(events).filter(isAgentToolCallItem);
+    expect(tools).toHaveLength(3001);
+    expect(tools.every((tool) => tool.payload.data.status === "completed")).toBe(true);
+    expect(tools[1]?.id).toBe("agent_tool_turn:turn-1/call-1");
+    expect(tools[3000]?.id).toBe("agent_tool_call-1");
+    expect(new Set(tools.map((tool) => tool.id)).size).toBe(3001);
   });
 
   it.each(["live", "canonical"] as const)(

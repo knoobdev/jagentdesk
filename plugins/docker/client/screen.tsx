@@ -5,7 +5,6 @@ import {
   gumloopListStyles,
   gumloopTabStyles,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Dimensions,
@@ -2021,20 +2020,10 @@ function MetaChip({
   );
 }
 
-/** Table column label: Gumloop's sentence-case gray header, the classic shell's uppercase. */
+/** Table column label: sentence-case gray header. */
 function ColumnHead({ label, style }: { label: string; style: StyleProp<TextStyle> }) {
-  const isGumloop = useIsGumloopTheme();
-  const resolvedStyle = useMemo(
-    () => (isGumloop ? [style, gumloopListStyles.columnHeader] : style),
-    [isGumloop, style],
-  );
-  return <Text style={resolvedStyle}>{isGumloop ? label : label.toUpperCase()}</Text>;
-}
-
-// Gumloop tabs are underlined text; the classic shell boxes them in a pill track.
-function detailTabRowStyle(isGumloop: boolean, isCompact: boolean) {
-  if (isGumloop) return gumloopTabStyles.row;
-  return isCompact ? styles.tabRowWrap : styles.tabRow;
+  const resolvedStyle = useMemo(() => [style, gumloopListStyles.columnHeader], [style]);
+  return <Text style={resolvedStyle}>{label}</Text>;
 }
 
 function ContainerDetail({
@@ -2060,7 +2049,6 @@ function ContainerDetail({
   onAction: (id: string, action: DockerAction) => void;
   onBack: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const [tab, setTab] = useState<DetailTab>("logs");
   const running = RUNNING_STATES.has(container.state);
   const paused = container.state === "paused";
@@ -2143,7 +2131,7 @@ function ContainerDetail({
       </ScrollView>
 
       <View style={styles.detailTabsWrap}>
-        <View style={detailTabRowStyle(isGumloop, isCompact)}>
+        <View style={gumloopTabStyles.row}>
           <TabButton label="Logs" active={tab === "logs"} onPress={showLogs} />
           <TabButton label="Stats" active={tab === "stats"} onPress={showStats} />
           <TabButton label="Inspect" active={tab === "inspect"} onPress={showInspect} />
@@ -2166,22 +2154,19 @@ function TabButton({
   active: boolean;
   onPress: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   return (
-    <Pressable style={dockerTabStyle(isGumloop, active)} onPress={onPress}>
-      <Text style={dockerTabTextStyle(isGumloop, active)}>{label}</Text>
+    <Pressable style={dockerTabStyle(active)} onPress={onPress}>
+      <Text style={dockerTabTextStyle(active)}>{label}</Text>
     </Pressable>
   );
 }
 
-function dockerTabStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
-  return active ? styles.tabActive : styles.tab;
+function dockerTabStyle(active: boolean) {
+  return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
 }
 
-function dockerTabTextStyle(isGumloop: boolean, active: boolean) {
-  if (isGumloop) return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
-  return active ? styles.tabTextActive : styles.tabText;
+function dockerTabTextStyle(active: boolean) {
+  return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
 }
 
 function LivePill() {
@@ -2204,7 +2189,6 @@ export function DockerScreen({
   sshDocker,
   hostServerId,
 }: { sshDocker?: SshDockerTarget; hostServerId?: string } = {}) {
-  const isGumloop = useIsGumloopTheme();
   const hosts = useHosts();
   const serverId = hostServerId ?? hosts[0]?.serverId ?? "";
   const hostClient = useHostRuntimeClient(serverId);
@@ -2223,9 +2207,9 @@ export function DockerScreen({
     () => [
       styles.contentContainer,
       styles.contentBelowHeader,
-      isGumloop && !isCompact && gumloopListStyles.pageContent,
+      !isCompact && gumloopListStyles.pageContent,
     ],
-    [isGumloop, isCompact],
+    [isCompact],
   );
 
   const tab = useDockerNavigation((state) => state.tabs[serverId] ?? "containers");
@@ -2400,7 +2384,7 @@ export function DockerScreen({
     () =>
       available ? (
         <View style={styles.toolbar}>
-          <View style={isGumloop ? gumloopTabStyles.row : styles.tabRow}>
+          <View style={gumloopTabStyles.row}>
             <TabButton
               label={`Containers · ${containers.length}`}
               active={tab === "containers"}
@@ -2433,7 +2417,6 @@ export function DockerScreen({
       ) : null,
     [
       available,
-      isGumloop,
       containers.length,
       images.length,
       volumes.length,
@@ -2632,33 +2615,6 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
     gap: theme.spacing[2],
     flexWrap: "wrap",
-  },
-  tabRow: {
-    flexDirection: "row",
-    gap: theme.spacing[1],
-    padding: theme.spacing[1],
-    backgroundColor: theme.colors.surface1,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-    alignSelf: "flex-start",
-  },
-  tab: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-  },
-  tabActive: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surface2,
-  },
-  tabText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
-  tabTextActive: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foreground,
   },
   searchBox: {
     flexDirection: "row",
@@ -2928,17 +2884,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[4],
     marginTop: theme.spacing[2],
     marginBottom: theme.spacing[1],
-  },
-  tabRowWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: theme.spacing[1],
-    padding: theme.spacing[1],
-    backgroundColor: theme.colors.surface1,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-    alignSelf: "stretch",
   },
   tabBody: {
     flex: 1,

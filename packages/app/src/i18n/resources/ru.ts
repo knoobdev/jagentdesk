@@ -10,6 +10,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -25,6 +26,7 @@ export const ru: TranslationResources = {
   sentry: sentryStrings.ru,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -217,6 +219,26 @@ export const ru: TranslationResources = {
       dictation: "Диктант",
       interruptBeforeVoice: "Прерывайте агента перед запуском голосового режима",
     },
+    queue: {
+      title: "Сообщения в очереди",
+      edit: "Изменить сообщение в очереди",
+      sendNow: "Отправить сообщение из очереди сейчас",
+      cancel: "Отменить сообщение в очереди",
+      paused: "Очередь приостановлена, пока вы не отправите сообщение",
+      sentBy: "Отправитель: {{title}}",
+      agentFinished: "{{title}}: готово",
+      agentErrored: "{{title}}: ошибка",
+      agentNeedsPermission: "{{title}}: нужно разрешение",
+      agentClosed: "{{title}}: закрыт",
+      changeRequestUpdate: "Обновление PR",
+      changeRequestUpdate_mr: "Обновление MR",
+      switchesTo: "Переключится на {{provider}}",
+      attachmentCount_one: "Вложений: {{count}}",
+      attachmentCount_other: "Вложений: {{count}}",
+      alreadySending: "Сообщение уже отправляется",
+      loadFailed: "Не удалось загрузить очередь",
+      retry: "Повторить",
+    },
     attachments: {
       addImage: "Добавить изображение",
       pasteImage: "Вставить изображение",
@@ -225,9 +247,8 @@ export const ru: TranslationResources = {
       addIssueOrPr_mr: "Добавить проблему или MR",
       dropImagesHere: "Скиньте изображения сюда",
       dropFilesHere: "Drop files here",
-      editQueuedMessage: "Изменить сообщение в очереди",
-      sendQueuedMessageNow: "Отправить сообщение в очереди сейчас",
       openImage: "Открыть прикрепленное изображение",
+      removeAttachment: "Удалить вложение",
       removeImage: "Удалить прикрепленное изображение",
       removeFile: "Remove file attachment",
       openGithub: "Открыть {{kind}} {{number}}",
@@ -239,6 +260,7 @@ export const ru: TranslationResources = {
       removeReview: "Удалить прикрепленный отзыв",
     },
     errors: {
+      removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
       failedToCreateAgent: "Не удалось создать агента.",
       noHostSelected: "Хост не выбран",
@@ -973,6 +995,23 @@ export const ru: TranslationResources = {
         jagentdesk: "Memorable",
         direct: "Прямой адрес",
       },
+      tunnel: {
+        title: "Туннель",
+        connecting: "Подключение...",
+        reconnecting: "Переподключение...",
+        ephemeralNote: "Временный URL",
+        openUrl: "Открыть URL туннеля",
+        copyUrl: "Скопировать URL туннеля",
+        stop: "Остановить туннель",
+        loadingProviders: "Проверка провайдеров туннелей...",
+        noProviders: "Нет доступных провайдеров туннелей.",
+        providersLoadFailed: "Не удалось загрузить провайдеров туннелей.",
+        retry: "Повторить",
+        openFailed: "Не удалось открыть туннель для {{scriptName}}",
+        stopFailed: "Не удалось остановить туннель для {{scriptName}}",
+        errorFallback: "Ошибка туннеля.",
+        unavailable: "Недоступно",
+      },
       states: {
         runningCount: "Запущено: {{count}}",
         running: "Выполняется",
@@ -1355,6 +1394,7 @@ export const ru: TranslationResources = {
       noHost: "Нет хоста",
       switchTitle: "Сменить хост",
       searchPlaceholder: "Поиск хостов...",
+      allHosts: "Все хосты",
     },
     actions: {
       addProject: "Добавить проект",
@@ -1967,6 +2007,35 @@ export const ru: TranslationResources = {
       hostDisconnected: "Host не подключен",
     },
   },
+  connectedClients: {
+    title: "Подключённые клиенты",
+    thisDevice: "Это устройство",
+    loading: "Загрузка подключённых клиентов...",
+    empty: "Нет подключённых клиентов",
+    unavailable: "Не удалось загрузить подключённых клиентов",
+    updateTitle: "Обновите этот хост, чтобы видеть подключённых клиентов",
+    updateHint: "Этот хост ещё не передаёт список подключённых клиентов",
+    permissionTitle: "Требуются права управления доступом",
+    permissionHint: "У текущей сессии нет прав для просмотра подключённых клиентов",
+    errorTitle: "Не удалось загрузить подключённых клиентов",
+    transport: {
+      local: "Локально",
+      tailscale: "Tailscale",
+      relay: "Ретранслятор",
+      hub: "Hub",
+      via: "Через {{host}}",
+      viaHost: "Через хост",
+      direct: "Напрямую",
+    },
+    kind: {
+      desktop: "Десктоп",
+      web: "Веб",
+      mobile: "Мобильный",
+      hub: "Hub",
+      plugin: "Плагин",
+      client: "Клиент",
+    },
+  },
   pairing: {
     hostConfirmation: {
       title: "Connect to this host?",
@@ -2015,9 +2084,12 @@ export const ru: TranslationResources = {
         description: "Подключитесь к своему tailnet для прямого соединения.",
       },
     },
+    hostPassword: {
+      title: "Пароль для {{host}}",
+      label: "Пароль хоста",
+    },
     direct: {
       title: "Прямое подключение",
-      helper: "Введите адрес сервера JAgentDesk.",
       fields: {
         host: "Host",
         port: "Порт",
@@ -2026,10 +2098,10 @@ export const ru: TranslationResources = {
         useSsl: "Использовать SSL",
         connectionUri: "URI подключения",
       },
-      advanced: {
-        label: "Передовой",
-        show: "Показать расширенные",
-        hide: "Скрыть расширенные",
+      modes: {
+        form: "Форма",
+        uri: "URI",
+        uriOnlyLink: "Ссылки для сопряжения работают только как URI",
       },
       passwordVisibility: {
         show: "Показать пароль",
@@ -2186,6 +2258,7 @@ export const ru: TranslationResources = {
       loading: "Загрузка файла...",
       noPreview: "Предварительный просмотр недоступен",
       binaryPreviewUnavailable: "Предварительный просмотр двоичного файла недоступен.",
+      tooLargeToDisplay: "Этот файл слишком велик для отображения",
       failedToLoad: "Не удалось загрузить файл",
       failedToLoadPreview: "Не удалось загрузить предварительный просмотр файла.",
       editor: {
@@ -2532,6 +2605,15 @@ export const ru: TranslationResources = {
     },
     general: {
       title: "Общий",
+      pluginExecutionBypass: {
+        label: "Запускать плагины без запроса",
+        description:
+          "Любой подключённый хост может выполнять код плагинов в JAgentDesk и обращаться к другим вашим хостам",
+        confirmTitle: "Запускать плагины без запроса?",
+        confirmMessage:
+          "Любой подключённый хост может выполнять код плагинов в JAgentDesk и обращаться к другим подключённым хостам. Включайте эту настройку, только если доверяете каждому хосту, к которому подключаетесь.",
+        confirmAction: "Включить",
+      },
       browserData: {
         title: "Данные браузера",
         siteData: "Файлы cookie и данные сайтов",
@@ -2959,9 +3041,27 @@ export const ru: TranslationResources = {
         title: "оркестровка",
         unavailable: "Подключитесь к этому хосту, чтобы управлять оркестрацией.",
         enableTools: {
-          title: "Включить инструменты JAgentDesk",
-          hint: "Агенты смогут управлять рабочими деревьями, агентами и расписаниями.",
-          accessibilityLabel: "Инструменты внедрения JAgentDesk",
+          title: "Включить инструменты",
+          hint: "Позволяет JAgentDesk и плагинам предоставлять агентам инструменты.",
+          accessibilityLabel: "Включить инструменты",
+        },
+        groups: {
+          orchestration: {
+            title: "Оркестрация",
+            hint: "Управление рабочими пространствами, агентами, терминалами и скриптами",
+          },
+          schedules: {
+            title: "Расписания",
+            hint: "Создание и управление расписаниями и heartbeat",
+          },
+          changeRequests: {
+            title: "Отслеживание PR",
+            hint: "Отслеживание обновлений pull request и merge request",
+          },
+        },
+        pluginGroups: {
+          hint: "Инструменты {{name}} для агентов",
+          mcpHint: "MCP-инструменты {{name}} для агентов",
         },
         systemPrompt: {
           title: "Системная подсказка",
@@ -3535,6 +3635,27 @@ export const ru: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Оценка",
+      health: "Состояние",
+      review: "Проверка безопасности",
+      checksPassed: "{{passed}} из {{total}} проверок",
+      signals: { hygiene: "Качество", maintenance: "Поддержка" },
+      reviewStatuses: { passed: "Пройдена", failed: "Не пройдена" },
+      repositoryScan: "Проверка репозитория {{commit}}",
+      npmScan: "Проверка npm-пакета {{version}}",
+      findings: "блокирующих: {{blocking}}, предупреждений: {{advisory}}",
+      scannedOn: "проверено {{date}}",
+      noReview: "Для этой записи каталога ещё нет проверки безопасности.",
+      reviewCaption: "Автоматические проверки каталога сообщества, а не ручной обзор.",
+    },
+    updates: {
+      title: "Обновления",
+      release: "Выпущена версия {{version}}",
+      push: "Последний push в репозиторий",
+      open: "Открыть",
+    },
+    related: { title: "Похожие плагины" },
     detail: {
       author: "Author",
       version: "Version",
@@ -3902,6 +4023,8 @@ export const ru: TranslationResources = {
     options: "Настройки",
     host: "Хост",
     refreshFailed: "Не удалось обновить использование",
+    notFetched:
+      "Ещё не проверено. Использование {{source}} обновляется, только когда вы его обновляете.",
     noHosts: "Нет подключённых хостов",
     agentError: "Не удалось загрузить использование: {{reason}}",
     pin: "Закрепить",
@@ -3961,6 +4084,7 @@ export const ru: TranslationResources = {
       resetTimePassed: "Время сброса прошло",
       resettingNow: "сброс сейчас",
       resetsIn: "сброс через {{duration}}",
+      retryingIn: "Повтор через {{duration}}",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}}, {{time}}",
       limitReached: "Лимит исчерпан",

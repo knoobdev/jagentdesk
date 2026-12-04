@@ -6,6 +6,7 @@ import {
 import { type ProviderRegistration } from "@jagentdesk/plugin/server/provider";
 import { PluginAgentClientRegistry } from "./plugin-provider.js";
 import { EventEmitter } from "node:events";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { type Logger } from "pino";
@@ -77,6 +78,11 @@ const DEFAULT_DIAGNOSTIC_TIMEOUT_MS = 120_000;
 
 const PROVIDER_REFRESH_DEADLINE_ENV = "JAGENTDESK_PROVIDER_REFRESH_TIMEOUT_MS";
 
+/**
+ * How long a background refresh waits on one workspace directory check. A stalled network or
+ * FUSE mount keeps its target rather than holding up every other workspace's refresh.
+ */
+const WORKSPACE_DIRECTORY_CHECK_TIMEOUT_MS = 1_000;
 export const GLOBAL_PROVIDER_SNAPSHOT_KEY = "jagentdesk:global";
 
 function validRefreshDeadline(value: unknown): number | undefined {
@@ -129,6 +135,8 @@ export interface ProviderSnapshotManagerOptions {
   /** Optional path to persist non-background provider catalogs across daemon restarts. */
   catalogCachePath?: string;
   diagnosticTimeoutMs?: number;
+  /** Checks that a workspace directory still exists before a background refresh probes it. */
+  statWorkspaceDirectory?: (cwd: string) => Promise<unknown>;
   openCodeBridge?: OpenCodeBridge;
   openCodeProviderInjection?: OpenCodeProviderInjectionResolver;
   claudeSpawnEnv?: ClaudeSpawnEnvResolver;
@@ -221,6 +229,8 @@ interface ProviderLoadOptions {
   providers: AgentProvider[];
   catalogScope: ProviderCatalogScope;
   force: boolean;
+  /** Probe again a provider whose catalogue failed (Paseo #11642); a passive read never does. */
+  retryError?: boolean;
 }
 
 interface ProviderLoad {
@@ -260,6 +270,9 @@ export class ProviderSnapshotManager {
   private readonly snapshots = new Map<string, Map<AgentProvider, ProviderSnapshotEntry>>();
 
   private readonly providerLoads = new Map<string, Map<AgentProvider, ProviderLoad>>();
+  private readonly statWorkspaceDirectory: (cwd: string) => Promise<unknown>;
+  /** One directory check per cwd at a time, so a stalled mount can't pile up blocked stats. */
+  private readonly directoryChecks = new Map<string, Promise<boolean>>();
 
   private readonly events = new EventEmitter();
 
@@ -325,6 +338,7 @@ export class ProviderSnapshotManager {
 
   constructor(options: ProviderSnapshotManagerOptions) {
     this.logger = options.logger;
+    this.statWorkspaceDirectory = options.statWorkspaceDirectory ?? stat;
     this.catalogCache = options.catalogCachePath
       ? new ProviderCatalogCache(options.catalogCachePath, this.logger)
       : null;
@@ -629,6 +643,9 @@ export class ProviderSnapshotManager {
   }
 
   async getProvider(input: ProviderSnapshotProviderOptions): Promise<ProviderSnapshotEntry> {
+    // A named lookup (creating an agent) retries a failed workspace catalogue, so fixing the
+    // project (a Pi extension conflict) does not need a manual refresh (Paseo #11642).
+    if (input.wait) await this.retryFailedWorkspaceProviders(input.cwd, [input.provider]);
     const entry = (await this.listProviders({ ...input, providers: [input.provider] })).find(
       (candidate) => candidate.provider === input.provider,
     );
@@ -636,6 +653,24 @@ export class ProviderSnapshotManager {
       throw new Error(`Provider ${input.provider} is not configured`);
     }
     return entry;
+  }
+
+  private async retryFailedWorkspaceProviders(
+    cwd: string | null | undefined,
+    providers: AgentProvider[],
+  ): Promise<void> {
+    const target = resolveProviderSnapshotTarget(cwd);
+    if (target.catalogScope.scope !== "workspace") return;
+    const snapshot = this.snapshots.get(target.snapshotCwd);
+    const failed = providers.filter((provider) => snapshot?.get(provider)?.status === "error");
+    if (!failed.length) return;
+    await this.loadProviders({
+      snapshotCwd: target.snapshotCwd,
+      catalogScope: target.catalogScope,
+      providers: failed,
+      force: false,
+      retryError: true,
+    });
   }
 
   async validateAgentConfiguration(
@@ -1356,7 +1391,8 @@ export class ProviderSnapshotManager {
       return existingLoad.promise;
     }
     const existingEntry = this.snapshots.get(options.snapshotCwd)?.get(options.provider);
-    if (existingEntry && existingEntry.status !== "loading" && !options.force) {
+    const retriesError = options.retryError === true && existingEntry?.status === "error";
+    if (existingEntry && existingEntry.status !== "loading" && !options.force && !retriesError) {
       return Promise.resolve();
     }
 
@@ -1792,7 +1828,8 @@ export class ProviderSnapshotManager {
 
   private async refreshInBackground(provider: AgentProvider): Promise<void> {
     if (this.endpointRejected.has(provider)) return;
-    const targets = new Set([GLOBAL_PROVIDER_SNAPSHOT_KEY, ...this.snapshots.keys()]);
+    const workspaces = await this.pruneMissingWorkspaceTargets();
+    const targets = new Set([GLOBAL_PROVIDER_SNAPSHOT_KEY, ...workspaces]);
     await Promise.all(
       [...targets].map((snapshotCwd) => {
         const running = this.getProviderLoad(snapshotCwd, provider);
@@ -1810,6 +1847,48 @@ export class ProviderSnapshotManager {
         });
       }),
     );
+  }
+
+  /**
+   * Forgets workspace targets whose directory is gone (archived or deleted worktrees) and returns
+   * the rest (Paseo #11646). Probing a missing cwd can only run into the provider's ready timeout,
+   * and those probes share each provider's discovery limit with the agents being created. A
+   * client that asks about the cwd again registers it again. A missing target with a load in
+   * flight is left alone, neither forgotten nor probed again, so its reader gets its own result.
+   */
+  private async pruneMissingWorkspaceTargets(): Promise<string[]> {
+    const cwds = [...this.snapshots.keys()].filter((cwd) => !isGlobalProviderSnapshotKey(cwd));
+    const missing = await Promise.all(cwds.map((cwd) => this.directoryIsMissing(cwd)));
+    const live: string[] = [];
+    cwds.forEach((cwd, index) => {
+      if (!missing[index]) {
+        live.push(cwd);
+        return;
+      }
+      if (this.providerLoads.get(cwd)?.size) return;
+      this.snapshots.delete(cwd);
+    });
+    return live;
+  }
+
+  private directoryIsMissing(cwd: string): Promise<boolean> {
+    let check = this.directoryChecks.get(cwd);
+    if (!check) {
+      check = this.statWorkspaceDirectory(cwd).then(
+        () => false,
+        (error: NodeJS.ErrnoException) =>
+          // Anything else (permissions, I/O) leaves the decision to the provider's own probe.
+          error.code === "ENOENT" || error.code === "ENOTDIR",
+      );
+      this.directoryChecks.set(cwd, check);
+      void check.finally(() => this.directoryChecks.delete(cwd));
+    }
+    // A check that doesn't answer in time counts as present, like other uncertain errors.
+    return withTimeout(
+      check,
+      WORKSPACE_DIRECTORY_CHECK_TIMEOUT_MS,
+      `Timed out checking workspace directory ${cwd}`,
+    ).catch(() => false);
   }
 
   private getProviderIds(): AgentProvider[] {

@@ -12,6 +12,7 @@ import {
 import { FileSecretStore, type SecretStore } from "../../database/secret-store.js";
 import type { RelayControlHandler } from "../../relay-transport.js";
 import type { BotsService } from "../service.js";
+import { ConnectorQueueGate } from "../connector-queue-gate.js";
 import type { BotConnectorEvent, BotConnectorEvents } from "./events.js";
 
 export type ConnectorKind = "github" | "gitlab" | "telegram";
@@ -79,6 +80,7 @@ export abstract class HookConnector implements RelayControlHandler {
   private readonly operations = new Map<string, Promise<unknown>>();
   private readonly processing = new Set<string>();
   private flushingReplies = false;
+  private readonly queue = new ConnectorQueueGate(() => this.now());
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly unsubscribers: (() => void)[] = [];
   private tablesReady = false;
@@ -294,10 +296,12 @@ export abstract class HookConnector implements RelayControlHandler {
   }
   start(): void {
     this.enabled = true;
+    this.queue.reset();
     this.launch(this.sync());
     this.timer ??= setInterval(() => {
+      if (this.queue.sweepDue()) this.sweepReplies();
       this.launch(this.drain());
-      this.launch(this.flushReplies());
+      if (this.queue.repliesDue()) this.launch(this.flushReplies());
     }, 1000);
     this.timer.unref();
     this.launch(this.drain());
@@ -372,19 +376,23 @@ export abstract class HookConnector implements RelayControlHandler {
       );
       for (const event of accepted.events)
         insert.run(this.kind, bot.id, event.eventId, now + DAY_MS, JSON.stringify(event.data));
+      this.queue.eventQueued();
       this.launch(this.drain());
     }
     return respond(accepted.status, accepted.body);
   }
   private async drain(): Promise<void> {
-    if (!this.enabled) return;
+    if (!this.enabled || !this.queue.takeEvents()) return;
     const rows = this.bots.storage.db
       .prepare(
         "SELECT bot_id,event_id,data FROM hook_events WHERE kind=? AND data IS NOT NULL ORDER BY rowid",
       )
       .all(this.kind) as { bot_id: string; event_id: string; data: string }[];
     for (const row of rows) {
-      if (!this.enabled || this.processing.has(row.bot_id)) continue;
+      if (!this.enabled || this.processing.has(row.bot_id)) {
+        this.queue.eventSkipped();
+        continue;
+      }
       this.processing.add(row.bot_id);
       this.launch(
         this.serial(row.bot_id, async () => {
@@ -397,7 +405,10 @@ export abstract class HookConnector implements RelayControlHandler {
               .prepare("UPDATE hook_events SET data=NULL WHERE kind=? AND bot_id=? AND event_id=?")
               .run(this.kind, row.bot_id, row.event_id);
           }
-        }).finally(() => this.processing.delete(row.bot_id)),
+        }).finally(() => {
+          this.processing.delete(row.bot_id);
+          this.queue.eventQueued();
+        }),
       );
     }
   }
@@ -418,18 +429,19 @@ export abstract class HookConnector implements RelayControlHandler {
         this.now(),
         JSON.stringify({ origin, text, id }),
       );
+    this.queue.replyQueued();
     this.launch(this.flushReplies());
   }
   private async flushReplies(): Promise<void> {
     if (!this.enabled || this.flushingReplies) return;
     this.flushingReplies = true;
     try {
-      this.bots.storage.db.prepare("DELETE FROM hook_replies WHERE expires<=?").run(this.now());
+      const now = this.now();
       const rows = this.bots.storage.db
         .prepare(
-          "SELECT id,bot_id,data FROM hook_replies WHERE kind=? AND data IS NOT NULL AND retry_at<=? ORDER BY rowid",
+          "SELECT id,bot_id,data FROM hook_replies WHERE kind=? AND data IS NOT NULL AND retry_at<=? AND expires>? ORDER BY rowid",
         )
-        .all(this.kind, this.now()) as { id: string; bot_id: string; data: string }[];
+        .all(this.kind, now, now) as { id: string; bot_id: string; data: string }[];
       for (const row of rows) {
         if (!this.enabled) break;
         const payload = z
@@ -448,9 +460,20 @@ export abstract class HookConnector implements RelayControlHandler {
           );
         }
       }
+      const next = this.bots.storage.db
+        .prepare(
+          "SELECT MIN(retry_at) AS at FROM hook_replies WHERE kind=? AND data IS NOT NULL AND expires>?",
+        )
+        .get(this.kind, this.now()) as { at: number | null };
+      this.queue.repliesFlushed(next.at);
     } finally {
       this.flushingReplies = false;
     }
+  }
+  /** Delivered replies stay as receipts for a day; expired ones go once a minute. */
+  private sweepReplies(): void {
+    if (!this.enabled) return;
+    this.bots.storage.db.prepare("DELETE FROM hook_replies WHERE expires<=?").run(this.now());
   }
   /** Earlier messages of this thread, for the bot's context (as slack.ts). */
   protected threadHistory(botId: string, rootId: string): string {

@@ -6,10 +6,7 @@ import { useBuiltinInspectorTabs } from "@/plugins/builtin/surfaces";
 import type { BuiltinInspectorTab } from "@/plugins/builtin/host";
 import { useInspectedAgentId } from "@/panels/builtin-inspector-panel";
 import { GUMLOOP_INSPECTOR_HOST } from "@/components/gumloop-shell/sidebar-state";
-import {
-  useGumloopDesktopShell,
-  useIsGumloopTheme,
-} from "@/components/gumloop-shell/use-gumloop-chrome";
+import { useGumloopDesktopShell } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   View,
@@ -102,7 +99,6 @@ export function CompactExplorerSidebar({
   isGit,
   onOpenFile,
 }: ExplorerSidebarProps) {
-  const gumloop = useIsGumloopTheme();
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const isOpen = usePanelStore((state) => selectIsFileExplorerOpen(state, { isCompact: true }));
@@ -163,7 +159,7 @@ export function CompactExplorerSidebar({
       </MobilePanelOverlay>
     </RetainedPanelActivity>
   );
-  return gumloop ? <Portal hostName={GUMLOOP_INSPECTOR_HOST}>{overlay}</Portal> : overlay;
+  return <Portal hostName={GUMLOOP_INSPECTOR_HOST}>{overlay}</Portal>;
 }
 
 export function ExplorerSidebar({
@@ -424,19 +420,18 @@ function ExplorerTabButton<T extends string>({
   children,
 }: ExplorerTabButtonProps<T>) {
   const handlePress = useCallback(() => onTabPress(tab), [onTabPress, tab]);
-  const gumloop = useIsGumloopTheme();
   const tabStyle = useMemo(
     () => [
       styles.tab,
       active && styles.tabActive,
-      gumloop && styles.gumloopTab,
-      gumloop && active && styles.gumloopTabActive,
+      styles.gumloopTab,
+      active && styles.gumloopTabActive,
     ],
-    [active, gumloop],
+    [active],
   );
   const tabTextStyle = useMemo(
-    () => [styles.tabText, gumloop && styles.gumloopTabText, active && styles.tabTextActive],
-    [active, gumloop],
+    () => [styles.tabText, styles.gumloopTabText, active && styles.tabTextActive],
+    [active],
   );
   return (
     <Pressable testID={testID} style={tabStyle} onPress={handlePress}>
@@ -522,8 +517,7 @@ function ExplorerSidebarContent({
   isOpen,
   onOpenFile,
 }: SidebarContentProps) {
-  const gumloop = useIsGumloopTheme();
-  const headerStyle = useMemo(() => [styles.header, gumloop && styles.gumloopHeader], [gumloop]);
+  const headerStyle = useMemo(() => [styles.header, styles.gumloopHeader], []);
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const toast = useToast();

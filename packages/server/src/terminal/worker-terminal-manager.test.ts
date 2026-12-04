@@ -202,6 +202,7 @@ async function startRealWorkerManager(
     getTerminalActivityUrl?: () => string | null;
     requestTimeoutMs?: number;
     jagentdeskHome?: string;
+    idleWorkerReleaseMs?: number;
   } = {},
 ): Promise<DaemonTerminalManager> {
   const { jagentdeskHome = createTemporaryHome(), ...rest } = options;
@@ -347,6 +348,49 @@ it("retires a killed worker's sessions and shares one replacement across concurr
     (entry) => !("error" in entry),
   );
   expect(remaining).toHaveLength(1);
+}, 30000);
+
+it("launches the worker with the first terminal and lets it go after the last one exits", async () => {
+  const jagentdeskHome = createTemporaryHome();
+  manager = await startRealWorkerManager({ jagentdeskHome, idleWorkerReleaseMs: 300 });
+  const liveRecords = async () =>
+    (await listTerminalWorkerRecords(jagentdeskHome)).filter((entry) => !("error" in entry));
+  expect(await liveRecords()).toHaveLength(0);
+
+  const command = () =>
+    nodeTerminalCommand("process.stdin.on('data', () => {}); setInterval(() => {}, 1000)");
+  const first = await manager.createTerminal({
+    workspaceId: "ws-idle",
+    cwd: jagentdeskHome,
+    ...command(),
+  });
+  const [launched] = await liveRecords();
+  if (!launched || "error" in launched) throw new Error("Missing worker record");
+  await first.killAndWait({ gracefulTimeoutMs: 1000, forceTimeoutMs: 500 });
+
+  // Within the pause, the next terminal reuses the same worker.
+  const second = await manager.createTerminal({
+    workspaceId: "ws-idle",
+    cwd: jagentdeskHome,
+    ...command(),
+  });
+  const [reused] = await liveRecords();
+  expect(reused && !("error" in reused) ? reused.record.pid : null).toBe(launched.record.pid);
+  await second.killAndWait({ gracefulTimeoutMs: 1000, forceTimeoutMs: 500 });
+
+  await waitForCondition(() => !isProcessAlive(launched.record.pid), 10000);
+  await waitForCondition(async () => (await liveRecords()).length === 0, 10000);
+  expect(await manager.getTerminals(jagentdeskHome)).toHaveLength(0);
+
+  // A later terminal launches a new worker.
+  const third = trackTerminal(
+    await manager.createTerminal({ workspaceId: "ws-idle", cwd: jagentdeskHome, ...command() }),
+  );
+  const [relaunched] = await liveRecords();
+  expect(relaunched && !("error" in relaunched) ? relaunched.record.pid : null).not.toBe(
+    launched.record.pid,
+  );
+  expect(manager.getTerminal(third.id)).toBeDefined();
 }, 30000);
 
 it("reconnects a live worker without replacing terminal sessions or processes", async () => {
@@ -1624,14 +1668,12 @@ async function workerRecords(jagentdeskHome: string): Promise<TerminalWorkerReco
 
 // A worker launched while the override is set reports that protocol version; the variable is
 // restored as soon as it is up, so later workers report the build's own.
-async function startManagerWithWorkerProtocol(
-  jagentdeskHome: string,
-  protocolVersion: number,
-): Promise<DaemonTerminalManager> {
+// A worker reads the override when it launches, which is the first terminal creation.
+async function withWorkerProtocol<T>(protocolVersion: number, run: () => Promise<T>): Promise<T> {
   const previous = process.env[TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV];
   process.env[TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV] = String(protocolVersion);
   try {
-    return await startRealWorkerManager({ jagentdeskHome });
+    return await run();
   } finally {
     if (previous === undefined) delete process.env[TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV];
     else process.env[TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV] = previous;
@@ -1646,11 +1688,14 @@ async function leaveWorkerWithTerminal(
 ): Promise<{ terminalId: string; programPid: number; workerPid: number; cwd: string }> {
   const cwd = mkdtempSync(join(tmpdir(), "worker-terminal-manager-protocol-"));
   temporaryDirs.push(cwd);
-  const previous = await startManagerWithWorkerProtocol(jagentdeskHome, protocolVersion);
-  const session = await previous.createTerminal({
-    workspaceId: "ws-protocol",
-    cwd,
-    ...nodeTerminalCommand("setInterval(() => {}, 1000);"),
+  const { previous, session } = await withWorkerProtocol(protocolVersion, async () => {
+    const started = await startRealWorkerManager({ jagentdeskHome });
+    const created = await started.createTerminal({
+      workspaceId: "ws-protocol",
+      cwd,
+      ...nodeTerminalCommand("setInterval(() => {}, 1000);"),
+    });
+    return { previous: started, session: created };
   });
   const [record] = await workerRecords(jagentdeskHome);
   await previous.detach();
@@ -1673,6 +1718,15 @@ it.each([1, 4])("hard cuts obsolete worker protocol %s, closing its terminals", 
     10000,
   );
   expect(manager.getTerminal(old.terminalId)).toBeUndefined();
+  // No worker runs until a terminal needs one; that one speaks the current protocol.
+  expect(await workerRecords(jagentdeskHome)).toHaveLength(0);
+  trackTerminal(
+    await manager.createTerminal({
+      workspaceId: "ws-protocol",
+      cwd: old.cwd,
+      ...nodeTerminalCommand("setInterval(() => {}, 1000);"),
+    }),
+  );
   const workers = await workerRecords(jagentdeskHome);
   expect(workers).toHaveLength(1);
   expect(workers[0]!.protocolVersion).toBe(TERMINAL_WORKER_PROTOCOL_VERSION);
@@ -1739,8 +1793,11 @@ it("leaves a worker from a newer JAgentDesk running, reports it incompatible, an
 
   await manager.closeTerminals();
 
-  expect(isProcessAlive(newer.workerPid)).toBe(false);
-  expect(isProcessAlive(newer.programPid)).toBe(false);
+  // The worker can close its socket before the OS reports both processes gone.
+  await waitForCondition(
+    () => !isProcessAlive(newer.programPid) && !isProcessAlive(newer.workerPid),
+    5000,
+  );
   expect(await workerRecords(jagentdeskHome)).toEqual([]);
 });
 
@@ -2375,8 +2432,10 @@ it.each(["replacement", "socket-overflow"] as const)(
         await new Promise<void>((resolve) => setImmediate(resolve));
         // Stall only the daemon event loop. The detached worker and PTY keep running,
         // filling the bounded worker socket and forcing its disconnect/re-adoption path.
+        // ConPTY takes 2-6 s to accept the burst on a loaded Windows runner, so give it
+        // far more than that before calling the write stuck.
         const stall = new Int32Array(new SharedArrayBuffer(4));
-        const deadline = Date.now() + 10000;
+        const deadline = Date.now() + 30000;
         while (!existsSync(drained) && Date.now() < deadline) Atomics.wait(stall, 0, 0, 25);
         expect(existsSync(drained), "terminal finished writing the overflow burst").toBe(true);
       }
@@ -2413,7 +2472,7 @@ it.each(["replacement", "socket-overflow"] as const)(
       await viewers.delivery.close();
     }
   },
-  40000,
+  60000,
 );
 
 it.each([true, false])(
@@ -2622,11 +2681,14 @@ it.each([false, true])(
       function nextRow() {
         return "\\x1b[31mrow-" + String(row++).padStart(5,"0") + " 界é🙂 " + "log ".repeat(20) + "\\x1b[0m\\r\\n";
       }
-      // Fill the initial history in batches to avoid a TTY write for every row.
-      for (let start = 0; start < 12050; start += 256) {
-        const count = Math.min(256, 12050 - start);
-        process.stdout.write(Array.from({ length: count }, nextRow).join(""));
+      // Write rows in batches: ConPTY on Windows pays for every TTY write.
+      function writeRows(total) {
+        for (let start = 0; start < total; start += 256) {
+          const count = Math.min(256, total - start);
+          process.stdout.write(Array.from({ length: count }, nextRow).join(""));
+        }
       }
+      writeRows(12050);
       process.stdout.write("READY\\r\\n");
       // A PTY can split one input write across reads (ConPTY does on Windows),
       // so match commands against everything read so far, not one chunk.
@@ -2635,7 +2697,7 @@ it.each([false, true])(
         input += data.toString();
         if (input.includes("BURST")) {
           input = "";
-          for (let i = 0; i < 4000; i++) process.stdout.write(nextRow());
+          writeRows(4000);
           process.stdout.write("BURST-DONE\\r\\n");
         } else if (input.includes("AFTER-CATCH-UP")) {
           input = "";

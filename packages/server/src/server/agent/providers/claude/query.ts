@@ -1,5 +1,5 @@
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { query, type Options, type Query, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, Query, SpawnOptions, query } from "@anthropic-ai/claude-agent-sdk";
 
 import {
   createProviderEnvSpec,
@@ -105,6 +105,12 @@ function applyRuntimeSettingsToClaudeOptions(
       // or the user overrides the command via runtime settings, use that directly.
       const isDefaultRuntime = resolved.command === "node" || resolved.command === "bun";
       const providerEnvSpec = createClaudeSpawnEnvSpec(spawnOptions.env, context);
+      // Keep the SDK's own version marker. Without it and without an entrypoint, Claude Code
+      // labels the process a bare `claude -p` run (`sdk-cli`) and never writes the automatic
+      // chat title (`ai-title`) to the transcript. The SDK sets this to its own version on
+      // every query, so the value never comes from a parent Claude Code session.
+      providerEnvSpec.envOverlay.CLAUDE_AGENT_SDK_VERSION =
+        spawnOptions.env.CLAUDE_AGENT_SDK_VERSION;
       const providerEnv = createExternalProcessEnv(spawnOptions.env, providerEnvSpec.envOverlay);
       const selfNodeCommand = isDefaultRuntime
         ? buildSelfNodeCommand(resolved.args, providerEnv)
@@ -138,8 +144,20 @@ function applyRuntimeSettingsToClaudeOptions(
   };
 }
 
-export function claudeQuery(input: ClaudeQueryInput, context: ClaudeQueryContext = {}): Query {
-  const launchQuery = context.queryFactory ?? query;
+// Spec 47.1: the SDK is 1.5 MB of source (~10 MB of daemon heap), so it loads with the first
+// Claude process, not with the daemon.
+let sdkQuery: Promise<typeof query> | null = null;
+
+function loadSdkQuery(): Promise<typeof query> {
+  sdkQuery ??= import("@anthropic-ai/claude-agent-sdk").then((sdk) => sdk.query);
+  return sdkQuery;
+}
+
+export async function claudeQuery(
+  input: ClaudeQueryInput,
+  context: ClaudeQueryContext = {},
+): Promise<Query> {
+  const launchQuery = context.queryFactory ?? (await loadSdkQuery());
   return launchQuery({
     ...input,
     options: applyRuntimeSettingsToClaudeOptions(input.options, context),

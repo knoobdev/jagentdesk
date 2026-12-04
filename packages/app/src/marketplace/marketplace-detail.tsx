@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Image as ExpoImage } from "expo-image";
-import { Check, Download, Package, Star, X } from "lucide-react-native";
+import { Check, Download, Package, Star } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
@@ -14,13 +14,16 @@ import { Button } from "@/components/ui/button";
 import type { Theme } from "@/styles/theme";
 import { npmDownloads, type MarketplacePlugin } from "@/marketplace/catalog";
 import type { MarketplaceInstallStatus } from "@/marketplace/marketplace-card";
+import {
+  RelatedPluginsSection,
+  ScorecardGlance,
+  ScorecardSection,
+  UpdatesSection,
+} from "@/marketplace/marketplace-scorecard";
 
-const ThemedCheck = withUnistyles(Check);
-const ThemedX = withUnistyles(X);
 const ThemedPackage = withUnistyles(Package);
 const ThemedStar = withUnistyles(Star);
 const ThemedDownload = withUnistyles(Download);
-const successColor = (theme: Theme) => ({ color: theme.colors.statusSuccess });
 const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const accentIconColor = (theme: Theme) => ({ color: theme.colors.foreground });
 
@@ -45,24 +48,6 @@ function MetaRow({ label, value }: MetaRowProps) {
       <Text style={styles.metaValue} numberOfLines={1}>
         {value}
       </Text>
-    </View>
-  );
-}
-
-interface HealthLineProps {
-  label: string;
-  ok: boolean;
-}
-
-function HealthLine({ label, ok }: HealthLineProps) {
-  return (
-    <View style={styles.healthLine}>
-      {ok ? (
-        <ThemedCheck size={14} uniProps={successColor} />
-      ) : (
-        <ThemedX size={14} uniProps={mutedColor} />
-      )}
-      <Text style={ok ? styles.healthOk : styles.healthOff}>{label}</Text>
     </View>
   );
 }
@@ -119,37 +104,14 @@ function PluginMetaCard({ plugin, t }: { plugin: MarketplacePlugin; t: Translate
   );
 }
 
-function PluginHealthSection({ plugin, t }: { plugin: MarketplacePlugin; t: Translate }) {
-  return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{t("marketplace.detail.health")}</Text>
-      <View style={styles.divider} />
-      <View style={styles.healthGrid}>
-        <HealthLine
-          label={t("marketplace.health.manifestValid")}
-          ok={plugin.health.manifestValid}
-        />
-        <HealthLine label={t("marketplace.health.hasReadme")} ok={plugin.health.hasReadme} />
-        <HealthLine label={t("marketplace.health.hasLicense")} ok={plugin.health.hasLicense} />
-        <HealthLine label={t("marketplace.health.hasTests")} ok={plugin.health.hasTests} />
-        <HealthLine
-          label={t("marketplace.health.hasTypecheck")}
-          ok={plugin.health.hasTypecheckScript}
-        />
-        <HealthLine
-          label={t("marketplace.health.updatedRecently")}
-          ok={plugin.health.updatedRecently}
-        />
-      </View>
-    </View>
-  );
-}
-
 interface MarketplaceDetailProps {
   plugin: MarketplacePlugin;
   installStatus: MarketplaceInstallStatus;
   onClose: () => void;
   onInstall: (plugin: MarketplacePlugin) => void;
+  /** Plugins that share a category; opening one replaces this detail. */
+  relatedPlugins?: readonly MarketplacePlugin[];
+  onOpenPlugin?: (plugin: MarketplacePlugin) => void;
 }
 
 export function MarketplaceDetail({
@@ -157,6 +119,8 @@ export function MarketplaceDetail({
   installStatus,
   onClose,
   onInstall,
+  relatedPlugins = [],
+  onOpenPlugin,
 }: MarketplaceDetailProps) {
   const { t } = useTranslation();
   const handleInstall = useCallback(() => onInstall(plugin), [onInstall, plugin]);
@@ -213,6 +177,8 @@ export function MarketplaceDetail({
         ) : null}
       </View>
 
+      <ScorecardGlance plugin={plugin} />
+
       <View style={styles.installRow}>
         <Button
           variant={installStatus === "installed" ? "outline" : "default"}
@@ -262,7 +228,9 @@ export function MarketplaceDetail({
         </View>
       ) : null}
 
-      <PluginHealthSection plugin={plugin} t={t} />
+      <ScorecardSection plugin={plugin} />
+
+      <UpdatesSection plugin={plugin} />
 
       <PluginMetaCard plugin={plugin} t={t} />
 
@@ -272,6 +240,9 @@ export function MarketplaceDetail({
           title={t("marketplace.detail.caveats")}
           description={plugin.caveats}
         />
+      ) : null}
+      {onOpenPlugin ? (
+        <RelatedPluginsSection plugins={relatedPlugins} onOpen={onOpenPlugin} />
       ) : null}
       <AttachmentLightbox source={lightboxSource} onClose={closeLightbox} />
     </AdaptiveModalSheet>
@@ -399,9 +370,5 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.foreground,
   },
-  healthGrid: { gap: theme.spacing[1.5] },
-  healthLine: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
-  healthOk: { fontSize: theme.fontSize.xs, color: theme.colors.foreground },
-  healthOff: { fontSize: theme.fontSize.xs, color: theme.colors.foregroundMuted },
   installRow: { flexDirection: "row" },
 }));

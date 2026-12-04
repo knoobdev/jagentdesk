@@ -205,9 +205,17 @@ clears the shared partition and every host partition, including ones only left o
 - **Tunnel.** The renderer mints a single-use ticket over the host's session (`workspace.write`);
   main opens a second WebSocket that starts with `tunnel_hello`. A relay or paired socket first gets
   the device-pairing `challenge`, which the tunnel skips. The daemon dials only its own loopback.
-- **Hosts without the tunnel** (older daemon, routed connection, tailnet connection) open the tab on
-  this computer's network with the strip "This page loads from this computer, not from {{host}}".
-  Tailnet is listed because the desktop's tsnet proxy address does not take a per-host target.
+- **Routed hosts** (reached through another daemon, [Connected hosts](connected-hosts.md)) tunnel
+  through that origin: main opens a client session to the origin and sends `tunnel_hello` as the
+  first frame of a host channel; the origin forwards it and the destination redeems the ticket,
+  refusing it when the link's admitted ceiling lacks `workspace.write`. Both daemons must advertise
+  `routedNetworkTunnel`. Main can only authenticate to an origin on the local socket or pipe or on
+  direct TCP (with its password): relay and tailnet origins need the paired-device signature that
+  only the renderer holds (`desktop/src/features/browser-proxy/internal/routed-tunnel.ts`).
+- **Hosts without the tunnel** (older daemon, tailnet connection, routed host whose origin main
+  cannot reach) open the tab on this computer's network with the strip "This page loads from this
+  computer, not from {{host}}". Tailnet is listed because the desktop's tsnet proxy address does
+  not take a per-host target.
 - **Testing on one machine.** Add the second daemon as `[::ffff:127.0.0.1]:<port>`: the app treats
   it as remote while it stays bound to loopback. Prove a page came through the tunnel by the owner
   process of the server-side connection (`lsof`), since both hosts share 127.0.0.1.

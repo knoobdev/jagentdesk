@@ -16,7 +16,7 @@ import { HostStatusDot } from "@/components/host-status-dot";
 import { isWeb as platformIsWeb } from "@/constants/platform";
 import { useAppSettings, type WorkspaceTitleSource } from "@/hooks/use-settings";
 import { useHosts } from "@/runtime/host-runtime";
-import { useHostFeatureMap } from "@/runtime/host-features";
+import { useHostFeatureAvailabilityMap } from "@/runtime/host-features";
 import { useToast } from "@/contexts/toast-context";
 import { useSidebarViewStore, type SidebarGroupMode } from "@/stores/sidebar-view-store";
 
@@ -62,8 +62,9 @@ export function SidebarDisplayPreferencesMenu() {
         .map((host) => host.serverId),
     [hostFilters, hosts],
   );
-  const sortFeatures = useHostFeatureMap(sortHostIds, "workspaceSortTimes");
-  const sortSupported = [...sortFeatures.values()].every(Boolean);
+  const sortFeatures = useHostFeatureAvailabilityMap(sortHostIds, "workspaceSortTimes");
+  // Cached workspaces are visible before their host sends server info.
+  const sortSupported = ![...sortFeatures.values()].includes(false);
   const handleSortSelect = useCallback(
     (sort: WorkspaceSort) => {
       if (sort !== "manual" && !sortSupported) {

@@ -15,6 +15,10 @@ export {
 export { PluginNewWorkspaceProvider } from "./new-workspace.js";
 
 export {
+  PluginWorkspaceLayoutProvider,
+  type PluginWorkspaceLayoutSource,
+} from "./workspace-layout.js";
+export {
   usePluginRuntimeContextBridge,
   type PluginRuntimeContextBridge,
 } from "./runtime-context-bridge.js";

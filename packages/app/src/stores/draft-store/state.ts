@@ -10,6 +10,7 @@ import {
   GitHubSearchItemSchema,
   UploadedFileAttachmentSchema,
   JiraIssueAttachmentSchema,
+  AgentAttachmentSchema,
 } from "@jagentdesk/protocol/messages";
 
 export const DRAFT_STORE_VERSION = 5;
@@ -101,6 +102,10 @@ export function isUserComposerAttachment(value: unknown): value is UserComposerA
   }
   if (record.kind === "jira_issue") {
     return JiraIssueAttachmentSchema.safeParse(record.attachment).success;
+  }
+  // Taken back from a queued message with Edit (Paseo #11424).
+  if (record.kind === "agent_attachment") {
+    return AgentAttachmentSchema.safeParse(record.attachment).success;
   }
   if (
     record.kind !== "forge_issue" &&
@@ -254,7 +259,11 @@ export function editDraftRecordText(
   text: string,
   now: number,
 ): DraftRecord {
-  if (record?.lifecycle === "active" && record.input.text === text) return record;
+  if (
+    record?.input.text === text &&
+    (record.lifecycle === "active" || record.lifecycle === "abandoned")
+  )
+    return record;
   const attachments = record?.lifecycle === "active" ? record.input.attachments : [];
   return {
     input: { text, attachments },

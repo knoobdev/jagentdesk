@@ -7,7 +7,6 @@ import {
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useHostRuntimeClient } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopChipStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 interface ClusterPodShellProps {
@@ -23,14 +22,12 @@ interface ClusterPodShellProps {
 
 const encoder = new TextEncoder();
 
-/** Container picker: Gumloop's filter chips replace the classic bordered chips. */
-function containerChipStyle(isGumloop: boolean, selected: boolean) {
-  if (!isGumloop) return [styles.containerChip, selected && styles.containerChipActive];
+/** Container picker: filter chips. */
+function containerChipStyle(selected: boolean) {
   return selected ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
 }
 
-function containerChipTextStyle(isGumloop: boolean, selected: boolean) {
-  if (!isGumloop) return [styles.containerChipText, selected && styles.containerChipTextActive];
+function containerChipTextStyle(selected: boolean) {
   return selected ? gumloopChipStyles.textActive : gumloopChipStyles.text;
 }
 
@@ -44,10 +41,9 @@ function ContainerChip({
   onSelect: (name: string) => void;
 }) {
   const handlePress = useCallback(() => onSelect(name), [name, onSelect]);
-  const isGumloop = useIsGumloopTheme();
   return (
-    <Pressable style={containerChipStyle(isGumloop, selected)} onPress={handlePress}>
-      <Text style={containerChipTextStyle(isGumloop, selected)} numberOfLines={1}>
+    <Pressable style={containerChipStyle(selected)} onPress={handlePress}>
+      <Text style={containerChipTextStyle(selected)} numberOfLines={1}>
         {name}
       </Text>
     </Pressable>
@@ -151,12 +147,10 @@ export function ClusterPodShell({
     onClose();
   }, [onClose]);
 
-  const isGumloop = useIsGumloopTheme();
-
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={isGumloop ? styles.headerTextGumloop : styles.headerText}>Shell</Text>
+        <Text style={styles.headerTextGumloop}>Shell</Text>
         <Pressable style={styles.closeButton} onPress={handleClose}>
           <Text style={styles.closeButtonText}>Close</Text>
         </Pressable>
@@ -216,13 +210,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     justifyContent: "space-between",
     marginBottom: theme.spacing[2],
   },
-  headerText: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foregroundExtraMuted,
-    textTransform: "uppercase" as const,
-    letterSpacing: 0.5,
-  },
   headerTextGumloop: {
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.semibold,
@@ -246,26 +233,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     flexWrap: "wrap",
     gap: theme.spacing[1.5],
     marginBottom: theme.spacing[2],
-  },
-  containerChip: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  containerChipActive: {
-    borderColor: theme.colors.accent,
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
-  containerChipText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.foregroundMuted,
-  },
-  containerChipTextActive: {
-    color: theme.colors.foreground,
-    fontWeight: theme.fontWeight.medium,
   },
   errorCard: {
     alignSelf: "flex-start",

@@ -11,8 +11,10 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "argocd",
   "signoz",
   "sentry",
+  "figcraft",
   "mcp-manager",
   "devices",
+  "sideload",
   "workbench",
   "forge-hub",
   "skills",
@@ -127,6 +129,13 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     requires: [],
   },
   {
+    id: "figcraft",
+    name: "FigCraft",
+    description: "Design interfaces in JAgentDesk with FigCraft, with or without a Figma account.",
+    defaultEnabled: false,
+    requires: [],
+  },
+  {
     id: "mcp-manager",
     name: "MCP servers",
     description:
@@ -137,16 +146,18 @@ export const GENERATED_BUILTIN_MANIFESTS = [
   {
     id: "devices",
     name: "Devices & simulators",
-    description: "Control devices and simulators, and sideload apps.",
+    description: "Control devices and simulators.",
     defaultEnabled: true,
     requires: [],
-    hostCapabilities: [
-      "iosSimulators",
-      "androidDevices",
-      "androidPhysical",
-      "iosPhysical",
-      "iosSideload",
-    ],
+    hostCapabilities: ["iosSimulators", "androidDevices", "androidPhysical", "iosPhysical"],
+  },
+  {
+    id: "sideload",
+    name: "Sideload",
+    description: "Sign and install iOS apps with your Apple ID, and install Android apps.",
+    defaultEnabled: true,
+    requires: [],
+    hostCapabilities: ["iosSideload", "androidDevices", "androidPhysical"],
   },
   {
     id: "workbench",

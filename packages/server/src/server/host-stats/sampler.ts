@@ -96,6 +96,7 @@ export class HostStatsSampler {
     this.starting = null;
     this.baseline = null;
     this.latest = null;
+    this.source.close?.();
   }
 
   private schedule(generation: number): void {

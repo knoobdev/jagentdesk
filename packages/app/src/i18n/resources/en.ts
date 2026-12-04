@@ -10,6 +10,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { pluginSettings } from "./plugin-settings";
 
@@ -24,6 +25,7 @@ export const en = {
   sentry: sentryStrings.en,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -192,6 +194,26 @@ export const en = {
       dictation: "Dictation",
       interruptBeforeVoice: "Interrupt the agent before starting voice mode",
     },
+    queue: {
+      title: "Queued messages",
+      edit: "Edit queued message",
+      sendNow: "Send queued message now",
+      cancel: "Cancel queued message",
+      paused: "Queue paused until you send a message",
+      sentBy: "Sent by {{title}}",
+      agentFinished: "{{title}} finished",
+      agentErrored: "{{title}} errored",
+      agentNeedsPermission: "{{title}} needs permission",
+      agentClosed: "{{title}} closed",
+      changeRequestUpdate: "PR update",
+      changeRequestUpdate_mr: "MR update",
+      switchesTo: "Switches to {{provider}}",
+      attachmentCount_one: "{{count}} attachment",
+      attachmentCount_other: "{{count}} attachments",
+      alreadySending: "Message is already sending",
+      loadFailed: "Couldn't load the queue",
+      retry: "Retry",
+    },
     attachments: {
       addImage: "Add image",
       pasteImage: "Paste image",
@@ -200,9 +222,8 @@ export const en = {
       addIssueOrPr_mr: "Add issue or MR",
       dropImagesHere: "Drop images here",
       dropFilesHere: "Drop files here",
-      editQueuedMessage: "Edit queued message",
-      sendQueuedMessageNow: "Send queued message now",
       openImage: "Open image attachment",
+      removeAttachment: "Remove attachment",
       removeImage: "Remove image attachment",
       removeFile: "Remove file attachment",
       openGithub: "Open {{kind}} {{number}}",
@@ -214,6 +235,7 @@ export const en = {
       removeReview: "Remove review attachment",
     },
     errors: {
+      removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       failedToSend: "Failed to send message",
       failedToCreateAgent: "Failed to create agent",
       noHostSelected: "No host selected",
@@ -935,6 +957,23 @@ export const en = {
         jagentdesk: "Memorable",
         direct: "Direct",
       },
+      tunnel: {
+        title: "Tunnel",
+        connecting: "Connecting...",
+        reconnecting: "Reconnecting...",
+        ephemeralNote: "Temporary URL",
+        openUrl: "Open tunnel URL",
+        copyUrl: "Copy tunnel URL",
+        stop: "Stop tunnel",
+        loadingProviders: "Checking tunnel providers...",
+        noProviders: "No tunnel providers available.",
+        providersLoadFailed: "Failed to load tunnel providers.",
+        retry: "Retry",
+        openFailed: "Failed to open tunnel for {{scriptName}}",
+        stopFailed: "Failed to stop tunnel for {{scriptName}}",
+        errorFallback: "Tunnel failed.",
+        unavailable: "Unavailable",
+      },
       states: {
         runningCount: "{{count}} running",
         running: "Running",
@@ -1307,6 +1346,7 @@ export const en = {
       noHost: "No host",
       switchTitle: "Switch host",
       searchPlaceholder: "Search hosts...",
+      allHosts: "All hosts",
     },
     actions: {
       addProject: "Add project",
@@ -1944,6 +1984,35 @@ export const en = {
       hostDisconnected: "Host is not connected",
     },
   },
+  connectedClients: {
+    title: "Connected clients",
+    thisDevice: "This device",
+    loading: "Loading connected clients...",
+    empty: "No connected clients",
+    unavailable: "Unable to load connected clients",
+    updateTitle: "Update this host to view connected clients",
+    updateHint: "This host does not report connected clients yet",
+    permissionTitle: "Access management required",
+    permissionHint: "Your session does not have permission to view connected clients",
+    errorTitle: "Could not load connected clients",
+    transport: {
+      local: "Local",
+      tailscale: "Tailscale",
+      relay: "Relay",
+      hub: "Hub",
+      via: "Via {{host}}",
+      viaHost: "Via host",
+      direct: "Direct",
+    },
+    kind: {
+      desktop: "Desktop",
+      web: "Web",
+      mobile: "Mobile",
+      hub: "Hub",
+      plugin: "Plugin",
+      client: "Client",
+    },
+  },
   pairing: {
     hostConfirmation: {
       title: "Connect to this host?",
@@ -1992,9 +2061,12 @@ export const en = {
         description: "Join your tailnet for a direct connection.",
       },
     },
+    hostPassword: {
+      title: "Password for {{host}}",
+      label: "Host password",
+    },
     direct: {
       title: "Direct connection",
-      helper: "Enter the address of a JAgentDesk server.",
       fields: {
         host: "Host",
         port: "Port",
@@ -2003,10 +2075,10 @@ export const en = {
         useSsl: "Use SSL",
         connectionUri: "Connection URI",
       },
-      advanced: {
-        label: "Advanced",
-        show: "Show advanced",
-        hide: "Hide advanced",
+      modes: {
+        form: "Form",
+        uri: "URI",
+        uriOnlyLink: "Pairing links only work as a URI",
       },
       passwordVisibility: {
         show: "Show password",
@@ -2161,6 +2233,7 @@ export const en = {
       loading: "Loading file...",
       noPreview: "No preview available",
       binaryPreviewUnavailable: "Binary preview unavailable",
+      tooLargeToDisplay: "This file is too large to display",
       failedToLoad: "Failed to load file",
       failedToLoadPreview: "Failed to load file preview",
       editor: {
@@ -2493,6 +2566,15 @@ export const en = {
     },
     general: {
       title: "General",
+      pluginExecutionBypass: {
+        label: "Run plugins without asking",
+        description:
+          "Any connected host can run plugin code inside JAgentDesk and reach your other hosts",
+        confirmTitle: "Run plugins without asking?",
+        confirmMessage:
+          "Any connected host can run plugin code inside JAgentDesk and reach your other connected hosts. Only turn this on if you trust every host you connect to.",
+        confirmAction: "Turn on",
+      },
       browserData: {
         title: "Browser data",
         siteData: "Cookies and site data",
@@ -2912,9 +2994,27 @@ export const en = {
         title: "Orchestration",
         unavailable: "Connect to this host to manage orchestration",
         enableTools: {
-          title: "Enable JAgentDesk tools",
-          hint: "Agents will be able to manage worktrees, agents and schedules",
-          accessibilityLabel: "Inject JAgentDesk tools",
+          title: "Enable tools",
+          hint: "Let JAgentDesk and plugins give tools to agents.",
+          accessibilityLabel: "Enable tools",
+        },
+        groups: {
+          orchestration: {
+            title: "Orchestration",
+            hint: "Manage workspaces, agents, terminals, and scripts",
+          },
+          schedules: {
+            title: "Schedules",
+            hint: "Create and manage schedules and heartbeats",
+          },
+          changeRequests: {
+            title: "PR watching",
+            hint: "Watch pull requests and merge requests for updates",
+          },
+        },
+        pluginGroups: {
+          hint: "{{name}} tools for agents",
+          mcpHint: "{{name}} MCP tools for agents",
         },
         systemPrompt: {
           title: "System prompt",
@@ -3483,6 +3583,27 @@ export const en = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Scorecard",
+      health: "Health",
+      review: "Security scan",
+      checksPassed: "{{passed}} of {{total}} checks",
+      signals: { hygiene: "Hygiene", maintenance: "Maintenance" },
+      reviewStatuses: { passed: "Passed", failed: "Failed" },
+      repositoryScan: "Repository scan {{commit}}",
+      npmScan: "npm package scan {{version}}",
+      findings: "{{blocking}} blocking, {{advisory}} advisory findings",
+      scannedOn: "scanned {{date}}",
+      noReview: "This catalog entry has no security scan yet.",
+      reviewCaption: "Automated checks by the community catalog, not a manual review.",
+    },
+    updates: {
+      title: "Updates",
+      release: "Released {{version}}",
+      push: "Last push to the repository",
+      open: "Open",
+    },
+    related: { title: "Related plugins" },
     detail: {
       author: "Author",
       version: "Version",
@@ -3845,6 +3966,7 @@ export const en = {
     options: "Settings",
     host: "Host",
     refreshFailed: "Unable to refresh usage",
+    notFetched: "Not checked yet. {{source}} usage updates only when you refresh it.",
     noHosts: "No connected hosts",
     agentError: "Unable to load usage: {{reason}}",
     pin: "Pin",
@@ -3904,6 +4026,7 @@ export const en = {
       resetTimePassed: "Reset time passed",
       resettingNow: "resetting now",
       resetsIn: "resets in {{duration}}",
+      retryingIn: "Retrying in {{duration}}",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}}, {{time}}",
       limitReached: "Limit reached",

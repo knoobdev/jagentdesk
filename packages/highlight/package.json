@@ -1,6 +1,6 @@
 {
   "name": "@jagentdesk/highlight",
-  "version": "0.12.10",
+  "version": "0.12.11",
   "files": [
     "dist",
     "!dist/**/*.map",
@@ -14,6 +14,16 @@
       "types": "./dist/index.d.ts",
       "source": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./colors": {
+      "types": "./dist/colors.d.ts",
+      "source": "./src/colors.ts",
+      "default": "./dist/colors.js"
+    },
+    "./themes": {
+      "types": "./dist/themes.d.ts",
+      "source": "./src/themes.ts",
+      "default": "./dist/themes.js"
     }
   },
   "publishConfig": {

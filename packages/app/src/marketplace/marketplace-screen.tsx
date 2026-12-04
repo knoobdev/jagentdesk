@@ -1,19 +1,7 @@
 import { gumloopTabStyles } from "@/components/gumloop-shell/list-styles";
-import {
-  useGumloopPageGutterStyle,
-  useIsGumloopTheme,
-} from "@/components/gumloop-shell/use-gumloop-chrome";
+import { useGumloopPageGutterStyle } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  FlatList,
-  Pressable,
-  Text,
-  View,
-  type ListRenderItemInfo,
-  type StyleProp,
-  type TextStyle,
-  type ViewStyle,
-} from "react-native";
+import { FlatList, Pressable, Text, View, type ListRenderItemInfo } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -47,6 +35,7 @@ import {
 import { MarketplaceCard, type MarketplaceInstallStatus } from "@/marketplace/marketplace-card";
 import { MarketplaceControls } from "@/marketplace/marketplace-controls";
 import { MarketplaceDetail } from "@/marketplace/marketplace-detail";
+import { relatedMarketplacePlugins } from "@/marketplace/scorecard";
 import { MarketplaceOverview } from "@/marketplace/marketplace-overview";
 import { installMarketplacePlugin } from "@/marketplace/install";
 import { ThemeCard, ThemeControls } from "@/marketplace/theme-card";
@@ -70,13 +59,8 @@ interface MarketplaceTabButtonProps {
 
 function MarketplaceTabButton({ label, active, onPress, testID }: MarketplaceTabButtonProps) {
   const state = useMemo(() => ({ selected: active }), [active]);
-  const isGumloop = useIsGumloopTheme();
-  let tabStyle: StyleProp<ViewStyle> = active ? styles.tabActive : styles.tab;
-  let textStyle: StyleProp<TextStyle> = active ? styles.tabTextActive : styles.tabText;
-  if (isGumloop) {
-    tabStyle = active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
-    textStyle = active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
-  }
+  const tabStyle = active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
+  const textStyle = active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
   return (
     <Pressable
       onPress={onPress}
@@ -157,7 +141,6 @@ function buildInstalledLookup(installed: PluginListItem[] | undefined): {
 }
 
 export function MarketplaceScreen() {
-  const isGumloop = useIsGumloopTheme();
   const { t } = useTranslation();
   const pageScroll = usePageScroll();
   const insets = useSafeAreaInsets();
@@ -317,6 +300,10 @@ export function MarketplaceScreen() {
   );
   const handleOpenDetail = useCallback((plugin: MarketplacePlugin) => setDetailPlugin(plugin), []);
   const handleCloseDetail = useCallback(() => setDetailPlugin(null), []);
+  const relatedPlugins = useMemo(
+    () => (detailPlugin ? relatedMarketplacePlugins(detailPlugin, plugins) : []),
+    [detailPlugin, plugins],
+  );
   const handleToggleCategory = useCallback(
     (value: string) => setCategories((prev) => toggleValue(prev, value)),
     [],
@@ -393,7 +380,7 @@ export function MarketplaceScreen() {
   const listHeader = useMemo(
     () => (
       <View style={styles.header}>
-        <View style={isGumloop ? [gumloopTabStyles.row, styles.gumloopTabRow] : styles.tabRow}>
+        <View style={[gumloopTabStyles.row, styles.gumloopTabRow]}>
           <MarketplaceTabButton
             label={t("marketplace.tabs.browse")}
             active={isBrowseTab}
@@ -452,7 +439,6 @@ export function MarketplaceScreen() {
       activeCount,
       categories,
       connected,
-      isGumloop,
       handleClearFilters,
       handleSelectBrowse,
       handleSelectThemes,
@@ -531,10 +517,14 @@ export function MarketplaceScreen() {
       />
       {detailPlugin ? (
         <MarketplaceDetail
+          // A related plugin opens as a fresh sheet, scrolled to the top (Paseo #11691).
+          key={detailPlugin.id}
           plugin={detailPlugin}
           installStatus={resolveStatus(detailPlugin)}
           onClose={handleCloseDetail}
           onInstall={handleInstall}
+          relatedPlugins={relatedPlugins}
+          onOpenPlugin={handleOpenDetail}
         />
       ) : null}
     </View>
@@ -549,33 +539,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   gumloopTabRow: { alignSelf: "flex-start" },
   cell: { flex: 1, marginBottom: theme.spacing[3] },
   header: { gap: theme.spacing[3], marginBottom: theme.spacing[1] },
-  tabRow: {
-    flexDirection: "row",
-    gap: theme.spacing[1],
-    padding: theme.spacing[1],
-    backgroundColor: theme.colors.surface1,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-    alignSelf: "flex-start",
-  },
-  tab: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-  },
-  tabActive: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surface2,
-  },
-  tabText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
-  tabTextActive: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foreground,
-  },
   loadMoreRow: {
     flexDirection: "row",
     justifyContent: "center",

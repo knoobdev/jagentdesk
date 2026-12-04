@@ -45,7 +45,6 @@ function createOwner() {
     serverId: SERVER_ID,
     replica,
     replaceDemandedAgentIds: () => undefined,
-    drainQueuedAgentMessage: () => undefined,
     ports: {
       canCheckFreshness: () => false,
       initialDeliveryMode: "selective",

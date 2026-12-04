@@ -47,7 +47,6 @@ import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { RetainedChatContent } from "./retained-chat-content";
 import { Button } from "@/components/ui/button";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { Composer } from "@/composer";
 import { BuiltinAgentItems, BuiltinComposerDocks } from "@/plugins/builtin/surfaces";
 import { getActiveMessageSubmissions } from "@/composer/submission/model";
@@ -1245,6 +1244,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     // A second keyboard translation here moved the transcript off screen on iOS.
     <View
       style={animatedStaticStyles.content}
+      pointerEvents="box-none"
       onStartShouldSetResponderCapture={handleAttentionInteraction}
     >
       {streamSection}
@@ -1253,7 +1253,13 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       ) : null}
     </View>
   );
-  const contentContainer = <View style={styles.contentContainer}>{streamContent}</View>;
+  // Empty space stays box-none so a tap there reaches the dock background, which closes the
+  // keyboard. A new agent's draft has no list to claim it.
+  const contentContainer = (
+    <View style={styles.contentContainer} pointerEvents="box-none">
+      {streamContent}
+    </View>
+  );
   const composerFullscreen = useComposerFullscreen(composerEditingSession);
   const dock = (
     <ComposerDock fullscreen={composerFullscreen}>
@@ -1340,11 +1346,10 @@ function TimelineSyncErrorCallout({
   onRetry: () => void;
 }) {
   const { t } = useTranslation();
-  const gumloop = useIsGumloopTheme();
   // Same rail and max width as the composer below it, so the two share left and right edges.
   return (
     <View
-      style={[styles.timelineSyncCalloutRail, gumloop && styles.timelineSyncCalloutRailGumloop]}
+      style={[styles.timelineSyncCalloutRail, styles.timelineSyncCalloutRailGumloop]}
       dataSet={CHAT_COLUMN_RAIL_DATASET}
     >
       <View style={styles.timelineSyncCallout} testID="agent-timeline-sync-error">
@@ -1716,6 +1721,7 @@ function ActiveAgentComposer({
       onChangeAttachments={agentInputDraft.setAttachments}
       cwd={cwd}
       clearDraft={agentInputDraft.clear}
+      getDraftRevision={agentInputDraft.getRevision}
       autoFocus={isPaneFocused}
       autoFocusKey={String(agentInputDraft.attachmentFocusRequestId)}
       isSubmitLoading={isSubmitLoading}

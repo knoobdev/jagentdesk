@@ -7,7 +7,12 @@ import {
   type PluginWorkspaceSnapshot,
 } from "@jagentdesk/plugin";
 import { type PluginCommandCenterItemContribution } from "@jagentdesk/plugin/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The workspace layout handle reaches expo-router, whose CommonJS build requires React Native's
+// Flow source, which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn(), replace: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import { z } from "zod";
 import type { InstalledPlugin } from "../types";
 import { buildPluginCommandCenterContributions } from "./contributions";

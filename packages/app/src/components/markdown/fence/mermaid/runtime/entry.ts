@@ -130,6 +130,7 @@ async function render(message: MermaidRuntimeRenderMessage): Promise<void> {
       colorScheme: message.colorScheme,
       height: size.height,
       width: size.width,
+      ...(element ? { svg: new XMLSerializer().serializeToString(element) } : {}),
     });
   } catch {
     if (message.revision === latestRevision) {

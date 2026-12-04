@@ -368,6 +368,93 @@ describe("DaemonConfigStore", () => {
     expect(Object.keys(persisted.plugins ?? {})).toEqual(["monitor"]);
   });
 
+  describe("plugin entries edited in config.json while the daemon runs", () => {
+    const other = { source: "directory", path: "/other", enabled: true } as const;
+    const local = { source: "directory", path: "/local", enabled: true } as const;
+    const initial = {
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    };
+
+    function createStoreWithPlugins(plugins: Record<string, typeof other | typeof local>) {
+      const jagentdeskHome = mkdtempSync(path.join(tmpdir(), "jagentdesk-daemon-config-store-"));
+      tempDirs.push(jagentdeskHome);
+      const store = new DaemonConfigStore(jagentdeskHome, initial, undefined);
+      store.patch({ plugins });
+      return { jagentdeskHome, store };
+    }
+
+    function writePlugins(jagentdeskHome: string, plugins: Record<string, unknown>) {
+      const configPath = path.join(jagentdeskHome, "config.json");
+      const persisted = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+      writeFileSync(configPath, JSON.stringify({ ...persisted, plugins }, null, 2) + "\n");
+    }
+
+    test("keeps a hand-added entry on disk when another plugin changes", () => {
+      const { jagentdeskHome, store } = createStoreWithPlugins({ other });
+      writePlugins(jagentdeskHome, { other, local });
+
+      store.patch({ plugins: { other: { ...other, enabled: false } } });
+
+      expect(loadPersistedConfig(jagentdeskHome).plugins).toEqual({
+        other: { ...other, enabled: false },
+        local,
+      });
+      expect(store.get().plugins).toEqual({ other: { ...other, enabled: false } });
+    });
+
+    test("does not write back an entry removed by hand when another plugin changes", () => {
+      const { jagentdeskHome, store } = createStoreWithPlugins({ other, local });
+      writePlugins(jagentdeskHome, { other });
+
+      store.patch({ plugins: { other: { ...other, enabled: false }, local } });
+
+      expect(loadPersistedConfig(jagentdeskHome).plugins).toEqual({
+        other: { ...other, enabled: false },
+      });
+    });
+
+    test("removing a plugin deletes only that entry from disk", () => {
+      const { jagentdeskHome, store } = createStoreWithPlugins({ other });
+      writePlugins(jagentdeskHome, { other, local });
+
+      store.patch({ removePlugins: ["other"] });
+
+      expect(loadPersistedConfig(jagentdeskHome).plugins).toEqual({ local });
+      expect(store.get().plugins).toEqual({});
+    });
+  });
+
+  test("patch persists tool groups under daemon.tools (Paseo #11189)", () => {
+    const jagentdeskHome = mkdtempSync(path.join(tmpdir(), "jagentdesk-daemon-config-store-"));
+    tempDirs.push(jagentdeskHome);
+    const store = new DaemonConfigStore(
+      jagentdeskHome,
+      {
+        mcp: { injectIntoAgents: true },
+        browserTools: { enabled: false },
+        providers: {},
+        metadataGeneration: { providers: [] },
+        autoArchiveAfterMerge: false,
+        enableTerminalAgentHooks: false,
+        appendSystemPrompt: "",
+      },
+      undefined,
+    );
+
+    store.patch({ tools: { groups: { schedules: false, changeRequests: true } } });
+
+    expect(loadPersistedConfig(jagentdeskHome).daemon?.tools).toEqual({
+      groups: { schedules: false, changeRequests: true },
+    });
+    expect(store.get().tools?.groups?.schedules).toBe(false);
+  });
+
   test("patch persists append system prompt into config.json", () => {
     const jagentdeskHome = mkdtempSync(path.join(tmpdir(), "jagentdesk-daemon-config-store-"));
     tempDirs.push(jagentdeskHome);
@@ -1080,6 +1167,28 @@ describe("DaemonConfigStore speech settings", () => {
       baseUrl: "http://127.0.0.1:11434/v1",
       via: "direct",
     });
+  });
+
+  // ADR-0085: Sideload left Devices; an existing host keeps Sideload as Devices was.
+  test.each([true, false])(
+    "turns Sideload %s with Devices on a host from before the split",
+    (on) => {
+      const { jagentdeskHome, store } = createSpeechStore({
+        builtinPlugins: { devices: { enabled: on }, docker: { enabled: true } },
+      });
+      expect(store.get().builtinPlugins?.sideload).toEqual({ enabled: on });
+      const disk = JSON.parse(readFileSync(path.join(jagentdeskHome, "config.json"), "utf8"));
+      expect(disk.builtinPlugins.sideload).toEqual({ enabled: on });
+    },
+  );
+
+  test("leaves a saved Sideload switch and a host without saved switches alone", () => {
+    const saved = createSpeechStore({
+      builtinPlugins: { devices: { enabled: true }, sideload: { enabled: false } },
+    });
+    expect(saved.store.get().builtinPlugins?.sideload).toEqual({ enabled: false });
+    const fresh = createSpeechStore({ builtinPlugins: { docker: { enabled: true } } });
+    expect(fresh.store.get().builtinPlugins?.sideload).toBeUndefined();
   });
 
   test("reports env overrides and removes fallback provenance after saving a key", () => {

@@ -1,10 +1,29 @@
-import { createContext, memo, type ReactNode, useContext } from "react";
+import { createContext, memo, type ReactNode, useContext, useEffect, useState } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 const RetainedPanelActiveContext = createContext(true);
 
 export function useRetainedPanelActive(): boolean {
   return useContext(RetainedPanelActiveContext);
+}
+
+// Spec 47.1: what a panel left more than five minutes ago may give back (a sandboxed frame is a
+// renderer process of its own). Same window as a left plugin screen (route-boundary.tsx).
+export const LEFT_PANEL_RELEASE_MS = 5 * 60_000;
+
+/** True once the surrounding retained panel has been inactive for `afterMs`; false while active. */
+export function useRetainedPanelReleased(afterMs: number = LEFT_PANEL_RELEASE_MS): boolean {
+  const active = useRetainedPanelActive();
+  const [released, setReleased] = useState(false);
+  useEffect(() => {
+    if (active) {
+      setReleased(false);
+      return;
+    }
+    const timer = setTimeout(() => setReleased(true), afterMs);
+    return () => clearTimeout(timer);
+  }, [active, afterMs]);
+  return released && !active;
 }
 
 interface RetainedPanelProps {

@@ -10,6 +10,7 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
+import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -25,6 +26,7 @@ export const ja: TranslationResources = {
   sentry: sentryStrings.ja,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
+  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -203,6 +205,26 @@ export const ja: TranslationResources = {
       dictation: "音声入力",
       interruptBeforeVoice: "音声モードを開始する前にエージェントを中断してください",
     },
+    queue: {
+      title: "キュー内のメッセージ",
+      edit: "キュー内のメッセージを編集",
+      sendNow: "キュー内のメッセージを今すぐ送信",
+      cancel: "キュー内のメッセージを取り消す",
+      paused: "メッセージを送信するまでキューは一時停止します",
+      sentBy: "{{title}} から送信",
+      agentFinished: "{{title}} が完了",
+      agentErrored: "{{title}} でエラー",
+      agentNeedsPermission: "{{title}} に許可が必要",
+      agentClosed: "{{title}} が終了",
+      changeRequestUpdate: "PR の更新",
+      changeRequestUpdate_mr: "MR の更新",
+      switchesTo: "{{provider}} に切り替え",
+      attachmentCount_one: "添付 {{count}} 件",
+      attachmentCount_other: "添付 {{count}} 件",
+      alreadySending: "メッセージはすでに送信中です",
+      loadFailed: "キューを読み込めませんでした",
+      retry: "再試行",
+    },
     attachments: {
       addImage: "画像を追加",
       pasteImage: "画像を貼り付け",
@@ -211,9 +233,8 @@ export const ja: TranslationResources = {
       addIssueOrPr_mr: "イシューまたはMRを追加",
       dropImagesHere: "ここに画像をドロップ",
       dropFilesHere: "ここにファイルをドロップ",
-      editQueuedMessage: "キューに入れたメッセージを編集",
-      sendQueuedMessageNow: "キューに入れたメッセージを今すぐ送信",
       openImage: "画像添付ファイルを開く",
+      removeAttachment: "添付を削除",
       removeImage: "画像添付ファイルを削除",
       removeFile: "ファイル添付ファイルを削除",
       openGithub: "{{kind}} {{number}}を開く",
@@ -225,6 +246,7 @@ export const ja: TranslationResources = {
       removeReview: "レビュー添付ファイルを削除",
     },
     errors: {
+      removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       failedToSend: "メッセージの送信に失敗しました",
       failedToCreateAgent: "エージェントの作成に失敗しました",
       noHostSelected: "ホストが選択されていません",
@@ -953,6 +975,23 @@ export const ja: TranslationResources = {
         jagentdesk: "Memorable",
         direct: "直接接続",
       },
+      tunnel: {
+        title: "トンネル",
+        connecting: "接続中...",
+        reconnecting: "再接続中...",
+        ephemeralNote: "一時URL",
+        openUrl: "トンネルURLを開く",
+        copyUrl: "トンネルURLをコピー",
+        stop: "トンネルを停止",
+        loadingProviders: "トンネルプロバイダーを確認中...",
+        noProviders: "利用可能なトンネルプロバイダーがありません。",
+        providersLoadFailed: "トンネルプロバイダーの読み込みに失敗しました。",
+        retry: "再試行",
+        openFailed: "{{scriptName}}のトンネル開始に失敗しました",
+        stopFailed: "{{scriptName}}のトンネル停止に失敗しました",
+        errorFallback: "トンネルエラーが発生しました。",
+        unavailable: "利用不可",
+      },
       states: {
         runningCount: "{{count}} 件実行中",
         running: "実行中",
@@ -1316,6 +1355,7 @@ export const ja: TranslationResources = {
       noHost: "ホストなし",
       switchTitle: "ホストを切り替え",
       searchPlaceholder: "ホストを検索...",
+      allHosts: "すべてのホスト",
     },
     actions: {
       addProject: "プロジェクトを追加",
@@ -1918,6 +1958,35 @@ export const ja: TranslationResources = {
       hostDisconnected: "ホストが接続されていません",
     },
   },
+  connectedClients: {
+    title: "接続中のクライアント",
+    thisDevice: "このデバイス",
+    loading: "接続中のクライアントを読み込み中...",
+    empty: "接続中のクライアントはありません",
+    unavailable: "接続中のクライアントを読み込めません",
+    updateTitle: "接続中のクライアントを表示するにはこのホストを更新してください",
+    updateHint: "このホストはまだ接続中のクライアントの報告に対応していません",
+    permissionTitle: "アクセス管理権限が必要です",
+    permissionHint: "このセッションには接続中のクライアントを表示する権限がありません",
+    errorTitle: "接続中のクライアントを読み込めませんでした",
+    transport: {
+      local: "ローカル",
+      tailscale: "Tailscale",
+      relay: "リレー",
+      hub: "Hub",
+      via: "{{host}} 経由",
+      viaHost: "ホスト経由",
+      direct: "ダイレクト",
+    },
+    kind: {
+      desktop: "デスクトップ",
+      web: "Web",
+      mobile: "モバイル",
+      hub: "Hub",
+      plugin: "プラグイン",
+      client: "クライアント",
+    },
+  },
   pairing: {
     hostConfirmation: {
       title: "Connect to this host?",
@@ -1966,9 +2035,12 @@ export const ja: TranslationResources = {
         description: "tailnet に参加して直接接続します。",
       },
     },
+    hostPassword: {
+      title: "{{host}} のパスワード",
+      label: "ホストのパスワード",
+    },
     direct: {
       title: "直接接続",
-      helper: "JAgentDeskサーバーのアドレスを入力してください。",
       fields: {
         host: "ホスト",
         port: "ポート",
@@ -1977,10 +2049,10 @@ export const ja: TranslationResources = {
         useSsl: "SSLを使用",
         connectionUri: "接続URI",
       },
-      advanced: {
-        label: "詳細設定",
-        show: "詳細設定を表示",
-        hide: "詳細設定を非表示",
+      modes: {
+        form: "フォーム",
+        uri: "URI",
+        uriOnlyLink: "ペアリングリンクはURIでのみ使用できます",
       },
       passwordVisibility: {
         show: "パスワードを表示",
@@ -2136,6 +2208,7 @@ export const ja: TranslationResources = {
       loading: "ファイルを読み込み中...",
       noPreview: "プレビューが利用できません",
       binaryPreviewUnavailable: "バイナリプレビューが利用できません",
+      tooLargeToDisplay: "このファイルは大きすぎて表示できません",
       failedToLoad: "ファイルの読み込みに失敗しました",
       failedToLoadPreview: "ファイルプレビューの読み込みに失敗しました",
       editor: {
@@ -2475,6 +2548,15 @@ export const ja: TranslationResources = {
     },
     general: {
       title: "一般",
+      pluginExecutionBypass: {
+        label: "確認せずにプラグインを実行",
+        description:
+          "接続中のどのホストも JAgentDesk 内でプラグインコードを実行し、他のホストにアクセスできます",
+        confirmTitle: "確認せずにプラグインを実行しますか？",
+        confirmMessage:
+          "接続中のどのホストも JAgentDesk 内でプラグインコードを実行し、接続中の他のホストにアクセスできます。接続するすべてのホストを信頼する場合にのみオンにしてください。",
+        confirmAction: "オンにする",
+      },
       browserData: {
         title: "ブラウザーデータ",
         siteData: "Cookie とサイトデータ",
@@ -2897,9 +2979,27 @@ export const ja: TranslationResources = {
         title: "オーケストレーション",
         unavailable: "オーケストレーションを管理するにはこのホストに接続してください",
         enableTools: {
-          title: "JAgentDeskツールを有効にする",
-          hint: "エージェントがワークツリー、エージェント、スケジュールを管理できるようになります",
-          accessibilityLabel: "JAgentDeskツールを有効にする",
+          title: "ツールを有効にする",
+          hint: "JAgentDesk とプラグインからエージェントへツールを提供します。",
+          accessibilityLabel: "ツールを有効にする",
+        },
+        groups: {
+          orchestration: {
+            title: "オーケストレーション",
+            hint: "ワークスペース、エージェント、ターミナル、スクリプトを管理します",
+          },
+          schedules: {
+            title: "スケジュール",
+            hint: "スケジュールとハートビートを作成・管理します",
+          },
+          changeRequests: {
+            title: "PRの監視",
+            hint: "プルリクエストやマージリクエストの更新を監視します",
+          },
+        },
+        pluginGroups: {
+          hint: "エージェント用の {{name}} ツール",
+          mcpHint: "エージェント用の {{name}} MCP ツール",
         },
         systemPrompt: {
           title: "システムプロンプト",
@@ -3473,6 +3573,27 @@ export const ja: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "スコアカード",
+      health: "健全性",
+      review: "セキュリティスキャン",
+      checksPassed: "{{total}}件中{{passed}}件",
+      signals: { hygiene: "品質", maintenance: "メンテナンス" },
+      reviewStatuses: { passed: "合格", failed: "不合格" },
+      repositoryScan: "リポジトリのスキャン {{commit}}",
+      npmScan: "npmパッケージのスキャン {{version}}",
+      findings: "ブロッキング{{blocking}}件、注意{{advisory}}件",
+      scannedOn: "{{date}}にスキャン",
+      noReview: "このエントリにはまだセキュリティスキャンがありません。",
+      reviewCaption: "コミュニティカタログによる自動チェックで、手動レビューではありません。",
+    },
+    updates: {
+      title: "更新",
+      release: "{{version}}をリリース",
+      push: "リポジトリへの最終プッシュ",
+      open: "開く",
+    },
+    related: { title: "関連プラグイン" },
     detail: {
       author: "Author",
       version: "Version",
@@ -3836,6 +3957,7 @@ export const ja: TranslationResources = {
     options: "設定",
     host: "ホスト",
     refreshFailed: "使用状況を更新できません",
+    notFetched: "まだ確認していません。{{source}} の使用状況は、更新したときだけ更新されます。",
     noHosts: "接続中のホストがありません",
     agentError: "使用状況を読み込めません: {{reason}}",
     pin: "ピン留め",
@@ -3895,6 +4017,7 @@ export const ja: TranslationResources = {
       resetTimePassed: "リセット時刻を過ぎています",
       resettingNow: "まもなくリセット",
       resetsIn: "{{duration}}後にリセット",
+      retryingIn: "{{duration}}後に再試行",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}} {{time}}",
       limitReached: "上限に達しました",

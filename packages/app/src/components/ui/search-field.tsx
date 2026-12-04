@@ -5,9 +5,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { Theme } from "@/styles/theme";
 import { TextInput, type TextInput as EditingTextInputHandle } from "react-native";
 
-const ThemedSearch = withUnistyles(Search, (theme: Theme) => ({
-  size: theme.chrome.kind === "gumloop" ? 18 : 14,
-}));
+const ThemedSearch = withUnistyles(Search);
 const ThemedX = withUnistyles(X);
 const ThemedTextInput = withUnistyles(TextInput, (theme: Theme) => ({
   // Placeholders sit at foregroundMuted and no dimmer — see docs/design.md §14.
@@ -62,7 +60,7 @@ export function SearchField({
     onChangeText("");
   }, [onChangeText]);
   const card = variant === "card";
-  const leadingIcon = <ThemedSearch uniProps={mutedColorMapping} />;
+  const leadingIcon = <ThemedSearch size={18} uniProps={mutedColorMapping} />;
 
   return (
     <View
