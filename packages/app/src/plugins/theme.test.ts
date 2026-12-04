@@ -1,11 +1,16 @@
 import { QueryClient } from "@tanstack/react-query";
 import type { PluginThemeContribution } from "@jagentdesk/plugin";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { contrastRatio } from "@/utils/color";
 import { darkTheme, lightTheme } from "@/styles/theme";
 import { collectPluginThemes, rememberPluginThemeHost } from "./themes";
 import { toPluginTheme } from "./theme";
 import type { InstalledPlugin } from "./types";
+
+// The plugin module graph reaches expo-router, whose CommonJS build requires react-native's Flow
+// source in node ("Unexpected token 'typeof'"); nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 
 const MOCHA: PluginThemeContribution = {
   id: "mocha",

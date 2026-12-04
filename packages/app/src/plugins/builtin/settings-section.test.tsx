@@ -56,18 +56,20 @@ beforeEach(() => {
   state.confirm.mockReset().mockResolvedValue(true);
 });
 afterEach(cleanup);
-it("renders all 44 names, defaults, descriptions and dependencies", () => {
+it("renders every built-in with its name, default, description and dependencies", () => {
   render(
     <QueryClientProvider client={queryClient}>
       <BuiltinPluginsSection serverId="host" />
     </QueryClientProvider>,
   );
-  expect(screen.getAllByRole("switch")).toHaveLength(44);
+  // Counted from the manifests: two branches that each add a built-in (Sideload, FigCraft) must
+  // not each pin their own total.
+  expect(screen.getAllByRole("switch")).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length);
   expect(
     screen
       .getAllByRole("switch")
       .filter((element) => element.getAttribute("aria-checked") === "true"),
-  ).toHaveLength(34);
+  ).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.filter((entry) => entry.defaultEnabled).length);
   expect(screen.getByText(/Requires SSH servers/).textContent).toContain(
     "Run and monitor tasks on SSH servers.",
   );
