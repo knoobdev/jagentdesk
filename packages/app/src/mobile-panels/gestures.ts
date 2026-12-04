@@ -6,7 +6,11 @@ import { isWeb } from "@/constants/platform";
 import { useHorizontalScrollOptional } from "@/contexts/horizontal-scroll-context";
 import { usePanelStore } from "@/stores/panel-store";
 import { canBeginMobilePanelGesture, isMobilePanelGestureCurrent } from "./model";
-import { useMobilePanelGestureRefs, useMobilePanelsRuntime } from "./provider";
+import {
+  useMobilePanelCloseGestureRefOptional,
+  useMobilePanelGestureRefs,
+  useMobilePanelsRuntime,
+} from "./provider";
 import { resolveMobilePanelGestureIntent } from "./gesture-intent";
 
 const MOBILE_WEB_EDGE_SWIPE_WIDTH = 32;
@@ -436,6 +440,7 @@ export function useCloseFileExplorerGesture() {
   return { gesture, gestureRef: rightCloseGestureRef };
 }
 
+/** Null outside MobilePanelsProvider, so a horizontal scroller can render anywhere (Paseo #11841). */
 export function useFileExplorerCloseGestureRef() {
-  return useMobilePanelsRuntime().rightCloseGestureRef;
+  return useMobilePanelCloseGestureRefOptional();
 }

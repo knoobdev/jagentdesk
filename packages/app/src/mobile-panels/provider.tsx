@@ -290,6 +290,15 @@ export function useMobilePanelsRuntime(): MobilePanelsRuntime {
 }
 
 /**
+ * The file explorer's close pan, or null outside the panels (a sheet, a modal or a screen mounted
+ * above MobilePanelsProvider). Paseo #11841 reads it from an optional context for the same reason:
+ * a horizontal scroller there must not require the panels.
+ */
+export function useMobilePanelCloseGestureRefOptional(): RefObject<GestureType | undefined> | null {
+  return useContext(MobilePanelsContext)?.rightCloseGestureRef ?? null;
+}
+
+/**
  * The panel pans a surface inside the panels can block. A sheet portaled above the panels has none.
  */
 export function useMobilePanelGestureRefs(): readonly RefObject<GestureType | undefined>[] {
