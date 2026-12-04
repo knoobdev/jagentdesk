@@ -18,6 +18,7 @@ import {
   parseVmStat,
   sumCpuTimes,
 } from "./parse.js";
+import { LineCommandHelper } from "./command-helper.js";
 
 const execFileAsync = promisify(execFile);
 const COMMAND_TIMEOUT_MS = 1500;
@@ -33,6 +34,8 @@ export interface HostStatsSource {
   memory(): Promise<MemoryUsage | null>;
   network(): Promise<NetworkTotals | null>;
   disk(): Promise<VolumeUsage | null>;
+  /** Releases what the readings hold between subscriptions (the macOS helper process). */
+  close?(): void;
 }
 
 async function run(command: string, args: string[]): Promise<string> {
@@ -45,9 +48,9 @@ async function run(command: string, args: string[]): Promise<string> {
 }
 
 /**
- * The OS sources per ADR-0066. Linux reads `/proc` only. macOS has no `/proc`, so it runs
- * `netstat -ibn` once per reading and `vm_stat` at most every `MEMORY_REFRESH_MS`; Windows runs
- * `netstat -e`. The disk is the volume
+ * The OS sources per ADR-0066. Linux reads `/proc` only. macOS has no `/proc`, so it asks one
+ * long-lived helper (command-helper.ts) for `netstat -ibn` once per reading and `vm_stat` at most
+ * every `MEMORY_REFRESH_MS`; Windows runs `netstat -e`. The disk is the volume
  * holding `diskPath` (the daemon's home); its mount point is looked up once.
  */
 export function createPlatformHostStatsSource(input: {
@@ -56,6 +59,10 @@ export function createPlatformHostStatsSource(input: {
   now?: () => number;
 }): HostStatsSource {
   const platform = input.platform ?? process.platform;
+  const helper =
+    platform === "darwin"
+      ? new LineCommandHelper({ commands: { net: "netstat -ibn", mem: "vm_stat" } })
+      : null;
   let volume: Promise<string> | null = null;
   const resolveVolume = (): Promise<string> => {
     volume ??= findVolume(input.diskPath, platform);
@@ -63,11 +70,16 @@ export function createPlatformHostStatsSource(input: {
   };
   // Spec 47.1: memory moves slowly and on macOS each reading spawns `vm_stat`, so it is read at
   // most every MEMORY_REFRESH_MS; CPU (no spawn) and network (a rate) are read every interval.
-  const memory = reuseFor(MEMORY_REFRESH_MS, () => readMemory(platform), input.now ?? Date.now);
+  const memory = reuseFor(
+    MEMORY_REFRESH_MS,
+    () => readMemory(platform, helper),
+    input.now ?? Date.now,
+  );
   return {
     cpuTimes: () => sumCpuTimes(os.cpus()),
-    memory: platform === "linux" ? () => readMemory(platform) : memory,
-    network: () => readNetwork(platform),
+    memory: platform === "linux" ? () => readMemory(platform, helper) : memory,
+    network: () => readNetwork(platform, helper),
+    close: () => helper?.close(),
     disk: async () => {
       const usage = diskFromStatfs(await statfs(input.diskPath));
       return usage ? { ...usage, volume: await resolveVolume() } : null;
@@ -75,14 +87,25 @@ export function createPlatformHostStatsSource(input: {
   };
 }
 
-async function readMemory(platform: NodeJS.Platform): Promise<MemoryUsage | null> {
-  if (platform === "darwin") return parseVmStat(await run("vm_stat", []), os.totalmem());
+async function readMemory(
+  platform: NodeJS.Platform,
+  helper: LineCommandHelper | null,
+): Promise<MemoryUsage | null> {
+  if (platform === "darwin") {
+    const output = helper ? await helper.run("mem") : await run("vm_stat", []);
+    return parseVmStat(output, os.totalmem());
+  }
   if (platform === "linux") return parseProcMeminfo(await readFile("/proc/meminfo", "utf8"));
   return memoryFromTotals(os.totalmem(), os.freemem());
 }
 
-async function readNetwork(platform: NodeJS.Platform): Promise<NetworkTotals | null> {
-  if (platform === "darwin") return parseNetstatIb(await run("netstat", ["-ibn"]));
+async function readNetwork(
+  platform: NodeJS.Platform,
+  helper: LineCommandHelper | null,
+): Promise<NetworkTotals | null> {
+  if (platform === "darwin") {
+    return parseNetstatIb(helper ? await helper.run("net") : await run("netstat", ["-ibn"]));
+  }
   if (platform === "linux") return parseProcNetDev(await readFile("/proc/net/dev", "utf8"));
   if (platform === "win32") return parseNetstatE(await run("netstat", ["-e"]));
   return null;

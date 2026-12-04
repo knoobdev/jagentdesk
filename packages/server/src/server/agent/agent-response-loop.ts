@@ -1,5 +1,6 @@
 import { z } from "zod";
-import Ajv, { type ErrorObject, type Options as AjvOptions } from "ajv";
+import { createRequire } from "node:module";
+import type { ErrorObject, Options as AjvOptions } from "ajv";
 import type { AgentProvider, AgentSessionConfig } from "./agent-sdk-types.js";
 import type { AgentManager } from "./agent-manager.js";
 
@@ -159,8 +160,13 @@ function buildZodValidator<T>(schema: z.ZodType, schemaName: string): SchemaVali
   };
 }
 
+// Spec 47.1: ajv loads with the first JSON-schema response, not with the daemon. It is CommonJS,
+// so a synchronous require keeps validator construction synchronous.
+const require = createRequire(import.meta.url);
+
 function buildJsonSchemaValidator<T>(schema: JsonSchema): SchemaValidator<T> {
-  const AjvConstructor = Ajv as unknown as {
+  const ajvModule = require("ajv") as { default?: unknown };
+  const AjvConstructor = (ajvModule.default ?? ajvModule) as unknown as {
     new (options?: AjvOptions): {
       compile: (input: JsonSchema) => ((value: unknown) => boolean) & {
         errors?: ErrorObject[] | null;

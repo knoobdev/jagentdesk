@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { isElectronRuntime } from "@/desktop/host";
+import { useRetainedPanelReleased } from "@/components/retained-panel";
 import { withPreviewCsp } from "./html-preview-csp";
 
 // `allow-scripts` alone: the file gets an opaque origin, so a plan page can run
@@ -50,6 +51,9 @@ export function FileHtmlPreview({ html, testID }: { html: string; testID?: strin
     () => `data:text/html;charset=utf-8,${encodeURIComponent(withPreviewCsp(html))}`,
     [html],
   );
+  // A sandboxed frame is its own renderer process: a panel left for five minutes lets it go and
+  // loads the document again when shown.
+  const released = useRetainedPanelReleased();
   if (source.length > MAX_DESKTOP_PREVIEW_URL_LENGTH && isElectronRuntime()) {
     return (
       <View role="status" style={styles.status}>
@@ -57,6 +61,7 @@ export function FileHtmlPreview({ html, testID }: { html: string; testID?: strin
       </View>
     );
   }
+  if (released) return <div data-testid={testID} style={iframeStyle} />;
   return (
     <iframe
       data-testid={testID}

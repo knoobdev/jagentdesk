@@ -8,8 +8,6 @@ import {
   type OpenAiSpeechProviderConfig,
   type OpenAiSttFeature,
 } from "./config.js";
-import { OpenAISTT } from "./stt.js";
-import { OpenAITTS } from "./tts.js";
 
 interface OpenAiCredentialState {
   openaiSttApiKey: string | undefined;
@@ -98,23 +96,26 @@ export function validateOpenAiCredentialRequirements(params: {
   }
 }
 
-function createOpenAiStt(params: {
+// Spec 47.1: the OpenAI SDK loads only when an OpenAI speech provider is configured.
+async function createOpenAiStt(params: {
   apiKey: string;
   openaiConfig: OpenAiSpeechProviderConfig | undefined;
   feature: OpenAiSttFeature;
   logger: Logger;
-}): SpeechToTextProvider {
+}): Promise<SpeechToTextProvider> {
+  const { OpenAISTT } = await import("./stt.js");
   const site =
     params.feature === "dictation" ? params.openaiConfig?.dictationStt : params.openaiConfig?.stt;
   const { apiKey: _sttApiKey, ...sttConfig } = site ?? {};
   return new OpenAISTT({ apiKey: params.apiKey, ...sttConfig }, params.logger);
 }
 
-function createOpenAiTts(
+async function createOpenAiTts(
   apiKey: string,
   openaiConfig: OpenAiSpeechProviderConfig | undefined,
   logger: Logger,
-): TextToSpeechProvider {
+): Promise<TextToSpeechProvider> {
+  const { OpenAITTS } = await import("./tts.js");
   const { apiKey: _ttsApiKey, ...ttsConfig } = openaiConfig?.tts ?? {};
   return new OpenAITTS(
     {
@@ -128,12 +129,12 @@ function createOpenAiTts(
   );
 }
 
-export function initializeOpenAiSpeechServices(params: {
+export async function initializeOpenAiSpeechServices(params: {
   providers: RequestedSpeechProviders;
   openaiConfig: OpenAiSpeechProviderConfig | undefined;
   existing: SpeechServices;
   logger: Logger;
-}): SpeechServices {
+}): Promise<SpeechServices> {
   const { providers, openaiConfig, existing, logger } = params;
   const openAiCredentials = resolveOpenAiCredentials(openaiConfig);
 
@@ -161,7 +162,7 @@ export function initializeOpenAiSpeechServices(params: {
     logger.info("OpenAI speech provider initialized");
 
     if (needsOpenAiStt && openAiCredentials.openaiSttApiKey) {
-      sttService = createOpenAiStt({
+      sttService = await createOpenAiStt({
         apiKey: openAiCredentials.openaiSttApiKey,
         openaiConfig,
         feature: "voiceMode",
@@ -170,11 +171,11 @@ export function initializeOpenAiSpeechServices(params: {
     }
 
     if (needsOpenAiTts && openAiCredentials.openaiTtsApiKey) {
-      ttsService = createOpenAiTts(openAiCredentials.openaiTtsApiKey, openaiConfig, logger);
+      ttsService = await createOpenAiTts(openAiCredentials.openaiTtsApiKey, openaiConfig, logger);
     }
 
     if (needsOpenAiDictation && openAiCredentials.openaiDictationApiKey) {
-      dictationSttService = createOpenAiStt({
+      dictationSttService = await createOpenAiStt({
         apiKey: openAiCredentials.openaiDictationApiKey,
         openaiConfig,
         feature: "dictation",

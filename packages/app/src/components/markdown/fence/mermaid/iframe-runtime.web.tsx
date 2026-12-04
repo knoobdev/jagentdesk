@@ -10,6 +10,7 @@ export interface MermaidRenderedMessage {
   colorScheme: DiagramColorScheme;
   height: number;
   width: number;
+  svg?: string;
 }
 
 interface MermaidIframeRuntimeProps {

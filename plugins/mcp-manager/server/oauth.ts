@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
@@ -24,6 +24,14 @@ import type { McpSecrets } from "./secrets.js";
 //
 // The PKCE code_verifier lives only in this process's memory for the flow's lifetime. Tokens and
 // the client registration are saved together in the secret store only after the exchange.
+
+// Spec 47.1: the SDK loads with the first sign-in, not with the daemon.
+async function auth(
+  ...args: Parameters<typeof import("@modelcontextprotocol/sdk/client/auth.js").auth>
+): ReturnType<typeof import("@modelcontextprotocol/sdk/client/auth.js").auth> {
+  const sdk = await import("@modelcontextprotocol/sdk/client/auth.js");
+  return sdk.auth(...args);
+}
 
 export const FLOW_TIMEOUT_MS = 5 * 60_000;
 export const LOOPBACK_CALLBACK_PATH = "/mcp/callback";

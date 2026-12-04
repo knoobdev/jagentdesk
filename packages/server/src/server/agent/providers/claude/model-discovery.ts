@@ -20,9 +20,9 @@ interface ClaudeModelDiscoveryOptions {
 type OpenDiscoveryQuery = (
   input: ClaudeQueryInput,
   context: ClaudeQueryContext,
-) => Pick<Query, "supportedModels" | "close">;
+) => DiscoveryQuery | Promise<DiscoveryQuery>;
 
-type DiscoveryQuery = ReturnType<OpenDiscoveryQuery>;
+type DiscoveryQuery = Pick<Query, "supportedModels" | "close">;
 
 // Discovery processes left to exit on their own after their caller stopped waiting.
 const exitingDiscoveries = new Map<ChildProcess, () => Promise<void>>();
@@ -60,7 +60,7 @@ export async function discoverClaudeModels(
   try {
     signal.throwIfAborted();
     const binary = await raceProviderRefreshAbort(signal, options.resolveBinary());
-    query = openQuery(
+    query = await openQuery(
       {
         prompt: input,
         options: {

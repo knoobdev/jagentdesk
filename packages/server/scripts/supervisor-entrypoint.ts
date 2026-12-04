@@ -68,8 +68,15 @@ function resolveDevWorkerEntry(): string {
   return candidate;
 }
 
+// Spec 47.1/47.2 (B1, B8, B10): V8 grows the young generation to two 16 MB semi-spaces under
+// load and keeps them committed, so the idle daemon's footprint carried up to 30 MB of empty
+// nursery after any burst (opening agents, a seed). 4 MB semi-spaces keep it at 8 MB; the old
+// generation stayed the same size (docs/perf/v0.12.11-perf5.md). Node/V8 flags, so they go
+// before the script in both the fork and the packaged Electron-as-node spawn.
+const WORKER_V8_ARGS = ["--max-semi-space-size=4"];
+
 function resolveWorkerExecArgv(workerEntry: string, devMode: boolean): string[] {
-  const execArgv = workerEntry.endsWith(".ts") ? ["--import", "tsx"] : [];
+  const execArgv = [...WORKER_V8_ARGS, ...(workerEntry.endsWith(".ts") ? ["--import", "tsx"] : [])];
   if (!devMode) {
     return execArgv;
   }
@@ -158,6 +165,7 @@ async function main(): Promise<void> {
       ? (resolvedWorkerEntry) => ({
           command: process.execPath,
           args: [
+            ...workerExecArgv,
             packagedNodeEntrypointRunner,
             "node-script",
             resolvedWorkerEntry,

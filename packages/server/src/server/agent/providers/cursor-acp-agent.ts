@@ -1,4 +1,3 @@
-import { zSessionConfigOption } from "@agentclientprotocol/sdk/dist/schema/zod.gen.js";
 import type { Logger } from "pino";
 import { z } from "zod";
 
@@ -32,15 +31,30 @@ export const CURSOR_FAST_FEATURE_OPTION: ACPConfigFeatureOption = {
   icon: "zap",
 };
 
-const CursorModelCatalogSchema = z.object({
-  models: z.array(
-    z.object({
-      value: z.string().min(1),
-      name: z.string(),
-      configOptions: z.array(zSessionConfigOption),
-    }),
-  ),
-});
+// Spec 47.1: built on the first catalog fetch, so the ACP SDK's schemas load with Cursor.
+let cursorModelCatalogSchema: Promise<ReturnType<typeof buildCursorModelCatalogSchema>> | null =
+  null;
+
+function buildCursorModelCatalogSchema(
+  zSessionConfigOption: typeof import("@agentclientprotocol/sdk/dist/schema/zod.gen.js").zSessionConfigOption,
+) {
+  return z.object({
+    models: z.array(
+      z.object({
+        value: z.string().min(1),
+        name: z.string(),
+        configOptions: z.array(zSessionConfigOption),
+      }),
+    ),
+  });
+}
+
+function loadCursorModelCatalogSchema(): Promise<ReturnType<typeof buildCursorModelCatalogSchema>> {
+  cursorModelCatalogSchema ??= import("@agentclientprotocol/sdk/dist/schema/zod.gen.js").then(
+    (schemas) => buildCursorModelCatalogSchema(schemas.zSessionConfigOption),
+  );
+  return cursorModelCatalogSchema;
+}
 
 // Cursor model switches persist CLI preferences, even in a throwaway probe session.
 // Its extension returns each model's parameter definitions without selecting it.
@@ -69,8 +83,9 @@ export async function resolveCursorCatalogModels({
 
 async function fetchCursorModelCatalog(connection: ACPCatalogModelResolverContext["connection"]) {
   try {
+    const schema = await loadCursorModelCatalogSchema();
     const response = await connection.extMethod("cursor/list_available_models", {});
-    return CursorModelCatalogSchema.parse(response);
+    return schema.parse(response);
   } catch (error) {
     const extensionUnavailable =
       typeof error === "object" && error !== null && "code" in error && error.code === -32601;

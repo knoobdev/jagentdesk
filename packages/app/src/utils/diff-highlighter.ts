@@ -1,4 +1,5 @@
-import { highlightCode, isLanguageSupported, type HighlightToken } from "@jagentdesk/highlight";
+import type { HighlightToken } from "@jagentdesk/highlight";
+import { highlighter } from "./highlighter";
 
 export interface DiffLine {
   type: "add" | "remove" | "context" | "header";
@@ -213,7 +214,7 @@ export function reconstructOldFile(hunks: DiffHunk[]): Map<number, string> {
  * 3. Map highlighted tokens back to diff lines using line numbers
  */
 export function highlightDiffFile(file: ParsedDiffFile): ParsedDiffFile {
-  if (!isLanguageSupported(file.path)) {
+  if (!highlighter().isLanguageSupported(file.path)) {
     return file;
   }
 
@@ -226,6 +227,7 @@ export function highlightDiffFile(file: ParsedDiffFile): ParsedDiffFile {
   const oldFileContent = buildFileContent(oldFileLines);
 
   // Highlight both versions
+  const { highlightCode } = highlighter();
   const newHighlighted = highlightCode(newFileContent, file.path);
   const oldHighlighted = highlightCode(oldFileContent, file.path);
 

@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Logger } from "pino";
 import type { McpServerConfig } from "../../agent-sdk-types.js";
-import { connectMcpServer, type McpClientConnection } from "../../mcp-client-connection.js";
+import type { McpClientConnection } from "../../mcp-client-connection.js";
+
+// Spec 47.1: the MCP client SDK loads with the first MCP server a session connects to.
+function loadMcpClient() {
+  return import("../../mcp-client-connection.js");
+}
 import type { JAgentDeskToolResult } from "../../tools/types.js";
 import type { OmpRpcHostToolDefinition } from "./rpc-types.js";
 
@@ -35,6 +40,7 @@ export class OmpMcpBridge {
     const connections = await Promise.all(
       Object.entries(servers ?? {}).map(async ([serverName, config]) => {
         try {
+          const { connectMcpServer } = await loadMcpClient();
           const connection = await connectMcpServer({
             config,
             cwd,

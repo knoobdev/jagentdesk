@@ -488,7 +488,7 @@ export function createSpeechService(
       speechConfig,
       logger,
     });
-    const nextOpenAiSpeech = initializeOpenAiSpeechServices({
+    const nextOpenAiSpeech = await initializeOpenAiSpeechServices({
       providers,
       openaiConfig,
       existing: {

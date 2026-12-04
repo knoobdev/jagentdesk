@@ -1,5 +1,5 @@
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { query, type Options, type Query, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, Query, SpawnOptions, query } from "@anthropic-ai/claude-agent-sdk";
 
 import {
   createProviderEnvSpec,
@@ -144,8 +144,20 @@ function applyRuntimeSettingsToClaudeOptions(
   };
 }
 
-export function claudeQuery(input: ClaudeQueryInput, context: ClaudeQueryContext = {}): Query {
-  const launchQuery = context.queryFactory ?? query;
+// Spec 47.1: the SDK is 1.5 MB of source (~10 MB of daemon heap), so it loads with the first
+// Claude process, not with the daemon.
+let sdkQuery: Promise<typeof query> | null = null;
+
+function loadSdkQuery(): Promise<typeof query> {
+  sdkQuery ??= import("@anthropic-ai/claude-agent-sdk").then((sdk) => sdk.query);
+  return sdkQuery;
+}
+
+export async function claudeQuery(
+  input: ClaudeQueryInput,
+  context: ClaudeQueryContext = {},
+): Promise<Query> {
+  const launchQuery = context.queryFactory ?? (await loadSdkQuery());
   return launchQuery({
     ...input,
     options: applyRuntimeSettingsToClaudeOptions(input.options, context),

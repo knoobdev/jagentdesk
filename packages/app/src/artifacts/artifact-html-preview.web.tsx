@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useRetainedPanelReleased } from "@/components/retained-panel";
 import type { ArtifactHtmlPreviewProps } from "./artifact-html-preview";
 
 // Live HTML/SVG artifact preview (web: electron renderer + guest web surface). Rendered in a
@@ -10,6 +11,10 @@ export function ArtifactHtmlPreview({ html }: ArtifactHtmlPreviewProps) {
     () => ({ width: "100%", height: "100%", border: "none", background: "#fff" }),
     [],
   );
+  // A sandboxed frame is its own renderer process: a panel left for five minutes lets it go and
+  // loads the artifact again when shown.
+  const released = useRetainedPanelReleased();
+  if (released) return <div style={style} />;
   return (
     <iframe
       title="Artifact preview"

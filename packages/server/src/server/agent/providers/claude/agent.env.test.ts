@@ -39,7 +39,7 @@ describe("Claude SDK env", () => {
     async ({ command, entrypoint }) => {
       let output = "";
       let exited = Promise.resolve<unknown[]>([]);
-      const query = claudeQuery(
+      const query = await claudeQuery(
         { prompt: "", options: {} },
         {
           runtimeSettings: { env: { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" } },

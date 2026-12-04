@@ -1,5 +1,5 @@
 import { createPrivateKey, sign } from "node:crypto";
-import forge from "node-forge";
+import { nodeForge } from "../forge.js";
 import type { AppleHttp } from "./http.js";
 import {
   TeamApiError,
@@ -69,7 +69,9 @@ function dateMs(value: string | null): number | null {
 
 /** OU of a certificate subject = the team id. */
 export function teamIdFromCertificate(der: Buffer): string | null {
-  const cert = forge.pki.certificateFromAsn1(forge.asn1.fromDer(der.toString("binary")));
+  const cert = nodeForge().pki.certificateFromAsn1(
+    nodeForge().asn1.fromDer(der.toString("binary")),
+  );
   const ou = cert.subject.getField("OU");
   return typeof ou?.value === "string" ? ou.value : null;
 }

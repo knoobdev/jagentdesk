@@ -3,7 +3,6 @@ import { createRequire } from "node:module";
 import * as pluginServerRuntime from "@jagentdesk/plugin/server";
 import * as pluginSharedRuntime from "@jagentdesk/plugin";
 import * as pluginProviderRuntime from "@jagentdesk/plugin/server/provider";
-import * as pluginAcpRuntime from "@jagentdesk/plugin/server/acp";
 import type { PluginServerContribution } from "@jagentdesk/plugin/server";
 import * as zod from "zod";
 import { isPluginClientOnlySdkSpecifier } from "./plugin-sdk-specifiers.js";
@@ -17,11 +16,12 @@ function runtimeRequire(name: string): unknown {
   if (name === "@jagentdesk/plugin") return pluginSharedRuntime;
   if (name === "@jagentdesk/plugin/server") return pluginServerRuntime;
   if (name === "@jagentdesk/plugin/server/provider") return pluginProviderRuntime;
-  if (name === "@jagentdesk/plugin/server/acp") return pluginAcpRuntime;
   if (name === "@jagentdesk/plugin/server/usage") return pluginUsageRuntime;
   if (name === "zod") return zod;
   if (name === "@jagentdesk/plugin/client/host")
     throw new Error(`${name} is private to the app host`);
+  // Spec 47.1: "@jagentdesk/plugin/server/acp" also lands here. It carries the ACP SDK, so only a
+  // bundle that asks for it loads it (require of an ES module, synchronous on Node >= 22.12).
   return nodeRequire(name);
 }
 

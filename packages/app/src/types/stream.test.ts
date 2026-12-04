@@ -574,6 +574,53 @@ describe("stream reducer canonical tool calls", () => {
     expect(new Set(tools.map((tool) => tool.id)).size).toBe(2);
   });
 
+  it("matches a tool call to its row with and without turn ids across a long history", () => {
+    const events: Parameters<typeof hydrateStreamState>[0] = [];
+    const at = (index: number) => new Date(Date.UTC(2025, 0, 1, 0, 0, index));
+    for (let index = 0; index < 3000; index += 1) {
+      const turnId = index % 3 === 0 ? undefined : `turn-${index % 2}`;
+      events.push({
+        event: canonicalToolTimeline({
+          provider: "claude",
+          callId: `call-${index}`,
+          ...(turnId ? { turnId } : {}),
+          name: "Bash",
+          status: "running",
+        }),
+        timestamp: at(index),
+      });
+    }
+    // The same call id without a turn id is another row than the one with a turn id.
+    events.push({
+      event: canonicalToolTimeline({
+        provider: "claude",
+        callId: "call-1",
+        name: "Bash",
+        status: "completed",
+      }),
+      timestamp: at(3000),
+    });
+    for (let index = 0; index < 3000; index += 1) {
+      const turnId = index % 3 === 0 ? undefined : `turn-${index % 2}`;
+      events.push({
+        event: canonicalToolTimeline({
+          provider: "claude",
+          callId: `call-${index}`,
+          ...(turnId ? { turnId } : {}),
+          name: "Bash",
+          status: "completed",
+        }),
+        timestamp: at(3001 + index),
+      });
+    }
+    const tools = hydrateStreamState(events).filter(isAgentToolCallItem);
+    expect(tools).toHaveLength(3001);
+    expect(tools.every((tool) => tool.payload.data.status === "completed")).toBe(true);
+    expect(tools[1]?.id).toBe("agent_tool_turn:turn-1/call-1");
+    expect(tools[3000]?.id).toBe("agent_tool_call-1");
+    expect(new Set(tools.map((tool) => tool.id)).size).toBe(3001);
+  });
+
   it.each(["live", "canonical"] as const)(
     "keeps current tool identity during %s updates when an older turn reports late",
     (source) => {

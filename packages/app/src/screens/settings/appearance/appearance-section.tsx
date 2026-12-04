@@ -10,7 +10,7 @@ import {
   SYNTAX_THEME_OPTIONS,
   type SyntaxThemeId,
   type SyntaxThemeOption,
-} from "@jagentdesk/highlight";
+} from "@jagentdesk/highlight/themes";
 import {
   DropdownMenu,
   DropdownMenuContent,

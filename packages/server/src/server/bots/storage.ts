@@ -146,6 +146,8 @@ export interface NewItemInput {
 
 export class BotStorage {
   readonly db: Database.Database;
+  // Spec 47.1 (B4): the service reads bots every second; compile each read query once.
+  private readonly readStatements = new Map<string, Database.Statement>();
   readonly botsRoot: string;
   constructor(readonly home: string) {
     this.botsRoot = join(home, "bots");
@@ -222,8 +224,12 @@ export class BotStorage {
     return this.db.transaction(run)();
   }
   private rows<T>(sql: string, schema: z.ZodType<T>, ...params: (string | number)[]): T[] {
-    return this.db
-      .prepare(sql)
+    let statement = this.readStatements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.readStatements.set(sql, statement);
+    }
+    return statement
       .all(...params)
       .map((row) => schema.parse(JSON.parse((row as { data: string }).data)));
   }
