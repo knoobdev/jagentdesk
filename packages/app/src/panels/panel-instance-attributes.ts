@@ -60,6 +60,14 @@ export function setPanelInstanceAttributes(
   for (const listener of allListeners) listener();
 }
 
+/** Calls `listener` whenever any panel's attributes change (the plugin layout handle reads them). */
+export function subscribeAllPanelInstanceAttributes(listener: () => void): () => void {
+  allListeners.add(listener);
+  return () => {
+    allListeners.delete(listener);
+  };
+}
+
 export function useModifiedPanelTabIds(input: {
   serverId: string;
   workspaceId: string;

@@ -22,6 +22,10 @@ export function usePluginPanelTab(): { tab: PluginTab; revision: number } {
       useWorkspaceLayoutStore.getState().setTabState(workspaceKey, tabId, value),
     [workspaceKey, tabId],
   );
-  const tab = useMemo(() => ({ state, setState, setModified }), [state, setState]);
+  // `id` is the tab in its workspace's layout, as `useWorkspaceLayout` reads it (Paseo #11328).
+  const tab = useMemo(
+    () => ({ id: tabId, state, setState, setModified }),
+    [tabId, state, setState],
+  );
   return { tab, revision: Math.max(panelRevision, fileNavigationRevision ?? 0) };
 }

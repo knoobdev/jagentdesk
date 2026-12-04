@@ -11,6 +11,7 @@ import type { PluginClientStateSource } from "@jagentdesk/plugin/client/host";
 import { resolvePluginPanelOpenLocation } from "./workspace-panels/locations";
 import type { PluginSurfaceRuntime } from "./surface-runtime";
 import type { InstalledPlugin } from "./types";
+import { pluginWorkspaceLayoutSource } from "./workspace-layout";
 
 export interface PluginNavigation {
   openScreen?(pluginId: string, input: PluginOpenScreenInput): void;
@@ -71,6 +72,7 @@ export function createPluginAgentActionContext(input: {
     ...createPluginCapabilities(plugin, runtime, navigation),
     workspace,
     agent,
+    workspaceLayout: pluginWorkspaceLayoutSource(plugin).layout(workspace.id),
     openPanel(panelId, options) {
       const panel = plugin.workspacePanels.find((candidate) => candidate.id === panelId);
       if (!panel) throw new Error(`Workspace panel is unavailable: ${panelId}`);
@@ -98,6 +100,7 @@ export function createPluginWorkspaceActionContext(input: {
     context: "workspace",
     ...createPluginCapabilities(plugin, runtime, navigation),
     workspace,
+    workspaceLayout: pluginWorkspaceLayoutSource(plugin).layout(workspace.id),
     openPanel(panelId, options) {
       const panel = plugin.workspacePanels.find(
         (candidate) => candidate.id === panelId && candidate.context === "workspace",

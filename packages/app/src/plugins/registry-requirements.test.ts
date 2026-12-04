@@ -46,6 +46,9 @@ function registry(version: string) {
         subscribe: () => {
           throw new Error("Subscriptions are not used here");
         },
+        workspaceLayout: () => {
+          throw new Error("Workspace layouts are not used here");
+        },
       };
     },
   });

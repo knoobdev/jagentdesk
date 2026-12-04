@@ -35,6 +35,7 @@ import {
 } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useIsFocused } from "expo-router/react-navigation";
+import { registerWorkspaceTabCloser } from "@/workspace-tabs/close-registry";
 import { BackHandler, Keyboard, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
@@ -3342,6 +3343,12 @@ function WorkspaceScreenContent({
       handleCloseTerminalTab,
     ],
   );
+
+  // A plugin's `workspaceLayout.close` closes through this screen's prompts and cleanup.
+  useEffect(() => {
+    if (!persistenceKey) return;
+    return registerWorkspaceTabCloser(persistenceKey, handleCloseTabById);
+  }, [handleCloseTabById, persistenceKey]);
 
   const handleCopyAgentId = useCallback(
     async (agentId: string) => {

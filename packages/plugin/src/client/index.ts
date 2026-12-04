@@ -128,6 +128,20 @@ export type { PluginI18n } from "./translations.js";
 
 export type { PluginText, PluginMessage, PluginTranslations } from "../text.js";
 
+export { PluginWorkspaceUnavailableError, useWorkspaceLayout } from "./workspace-layout.js";
+export type {
+  PluginWorkspaceLayout,
+  PluginWorkspaceLayoutEvent,
+  PluginWorkspaceLayoutState,
+  PluginPane,
+  PluginLayoutTab,
+  PluginTabLocation,
+  PluginPanelTarget,
+  PluginPanelTargetParams,
+  PluginTabPlacement,
+  PluginOpenTabOptions,
+} from "./workspace-layout.js";
+
 export type { WorkspaceRef, AgentRef, ProjectRef, TerminalRef } from "../refs.js";
 export { defineTranslations, useTranslation } from "./translations.js";
 
