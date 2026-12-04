@@ -35,7 +35,8 @@ import {
   type PendingWork,
 } from "./finish-subscriptions/index.js";
 import { getParentAgentIdFromLabels } from "@jagentdesk/protocol/agent-labels";
-import type { ActiveTurnBehavior } from "@jagentdesk/protocol/messages";
+import type { ActiveTurnBehavior, AgentAttachment } from "@jagentdesk/protocol/messages";
+import type { DirectSendResult } from "./agent-messages/delivery.js";
 import { runQueuedProviderSwitch } from "./provider-switch-turn.js";
 
 export type AgentUnarchiveController = Pick<AgentManager, "notifyAgentState" | "unarchiveSnapshot">;
@@ -359,8 +360,19 @@ export interface SendPromptToAgentParams {
   clearPendingPermissions?: boolean;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
   resumesTurn?: boolean;
+  /** Raw message text when the caller has it, used if queueing behind a boundary. */
+  text?: string;
+  /** Raw message attachments when the caller has them, used if queueing behind a boundary. */
+  attachments?: readonly AgentAttachment[];
+  /** Lazy attachment persistence invoked only when a direct prompt is queued behind a boundary. */
+  resolveAttachments?: () => Promise<AgentAttachment[]>;
+  /** The sender's identity for retries of `messageId` when queued behind a boundary. */
+  fingerprint?: string;
+  onDispatch?: (disposition: PromptDispatchDisposition) => void;
   logger: Logger;
 }
+
+export type SendDirectPromptResult = DirectSendResult<PromptDispatchResult>;
 
 export interface StartCreatedAgentInitialPromptParams {
   agentManager: AgentManager;
@@ -608,15 +620,23 @@ export async function closeAgentMessageDelivery(agentManager: AgentManager): Pro
  */
 export async function sendPromptToAgent(
   params: SendPromptToAgentParams,
-): Promise<PromptDispatchResult> {
+): Promise<SendDirectPromptResult> {
   return getAgentMessageDelivery(params).sendDirect(
     {
       recipientId: params.agentId,
       prompt: params.prompt,
+      text: params.text,
+      attachments: params.attachments,
+      resolveAttachments: params.resolveAttachments,
       source: await resolvePromptSource(params.source, params.agentManager, params.agentStorage),
       messageId: params.messageId,
       sessionMode: params.sessionMode,
+      activeTurnBehavior: params.activeTurnBehavior === "steer" ? "steer" : "interrupt",
+      clearPendingPermissions: params.clearPendingPermissions,
+      fingerprint: params.fingerprint,
       unarchive: params.unarchive,
+      onDispatch: params.onDispatch,
+      ...(params.skillIds?.length ? { skillIds: params.skillIds } : {}),
       resumesTurn: params.resumesTurn,
     },
     (joined) =>

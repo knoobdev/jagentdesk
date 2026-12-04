@@ -4,8 +4,8 @@ import { builtinServerRegistry } from "./plugins/builtin/loaded.js";
 import type { BuiltinDaemonScope, BuiltinServerSession } from "./plugins/builtin/host.js";
 import {
   formatSystemNotificationPrompt,
-  type PromptDispatchResult,
   getAgentMessageDelivery,
+  type SendDirectPromptResult,
   sendPreparedPromptToAgent,
   sendPromptToAgent,
   waitForAgentMessageDispatch,
@@ -10953,6 +10953,38 @@ export class Session {
     return true;
   }
 
+  /**
+   * A send that started no turn of its own. Queued: messages ahead of it need their own turn first
+   * (Paseo #11722). Steered or out of band: there is no new run to wait for, so it is acknowledged
+   * at once.
+   */
+  private async acknowledgeUnstartedSend(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+    agentId: string,
+    dispatchResult: SendDirectPromptResult | undefined,
+    memory: MemoryTurnInjection | null,
+  ): Promise<void> {
+    if (dispatchResult?.disposition === "queued") {
+      this.emit({
+        type: "send_agent_message_response",
+        payload: {
+          requestId: msg.requestId,
+          agentId,
+          accepted: true,
+          error: null,
+          deliveryStatus: "queued",
+          ...queuedReceiptFields(dispatchResult.receipt, msg.messageId),
+        },
+      });
+      return;
+    }
+    await this.commitTurnMemory(agentId, memory, msg.messageId);
+    this.emit({
+      type: "send_agent_message_response",
+      payload: { requestId: msg.requestId, agentId, accepted: true, error: null },
+    });
+  }
+
   /** What a queued message saves: images a client sent inline become uploaded files. */
   private async queuedAttachments(
     msg: Pick<
@@ -11028,35 +11060,51 @@ export class Session {
         "agent.session.send_agent_message",
       );
 
-      let dispatchResult: PromptDispatchResult | undefined;
+      let dispatchResult: SendDirectPromptResult | undefined;
+      const receiptRequest = {
+        text: msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+        skillIds: msg.skillIds,
+        activeTurnBehavior: msg.activeTurnBehavior,
+      };
       try {
-        const send = async () => {
+        const send = async (): Promise<"queued" | void> => {
           dispatchResult = await sendPromptToAgent({
             agentManager: this.agentManager,
             agentStorage: this.agentStorage,
             agentId,
             prompt,
+            // Kept in the queue if queued messages ahead of it need their own turn (Paseo #11722).
+            text: specPhase?.text ?? msg.text,
+            attachments: msg.images?.length ? undefined : msg.attachments,
+            ...(msg.images?.length
+              ? { resolveAttachments: () => this.queuedAttachments(msg) }
+              : {}),
+            fingerprint: msg.messageId ? fingerprintRequest(receiptRequest) : undefined,
             messageId: msg.messageId,
             source: msg.sourceAgentId
               ? { kind: "agent-message", agentId: msg.sourceAgentId }
               : undefined,
             activeTurnBehavior: msg.activeTurnBehavior === "steer" ? "steer" : "interrupt",
+            sessionMode: msg.sessionMode,
             skillIds: this.messageSkillIds(msg.skillIds, Boolean(specPhase)),
             skillInvocation: this.pluginRuntime?.builtinDaemon?.port("skillInvocation") ?? null,
             logger: this.sessionLogger,
           });
+          if (dispatchResult.disposition !== "queued") return;
+          void dispatchResult.receipt.dispatched.catch((error) => {
+            if (error instanceof Error && error.name === "AbortError") return;
+            this.handleAgentRunError(agentId, error, "Failed to dispatch queued agent message");
+          });
+          await this.agentQueue.flush({ agentId });
+          return "queued";
         };
         if (msg.messageId)
           await this.messageReceipts.send({
             agentId,
             messageId: msg.messageId,
-            request: {
-              text: msg.text,
-              images: msg.images,
-              attachments: msg.attachments,
-              skillIds: msg.skillIds,
-              activeTurnBehavior: msg.activeTurnBehavior,
-            },
+            request: receiptRequest,
             send,
           });
         else await send();
@@ -11076,19 +11124,8 @@ export class Session {
         return;
       }
 
-      // A steered message was injected into the already-running turn — there is
-      // no new run to wait for, so ack immediately (like an out-of-band prompt).
       if (!dispatchResult || dispatchResult.disposition !== "turn_started") {
-        await this.commitTurnMemory(agentId, memory, msg.messageId);
-        this.emit({
-          type: "send_agent_message_response",
-          payload: {
-            requestId: msg.requestId,
-            agentId,
-            accepted: true,
-            error: null,
-          },
-        });
+        await this.acknowledgeUnstartedSend(msg, agentId, dispatchResult, memory);
         return;
       }
 

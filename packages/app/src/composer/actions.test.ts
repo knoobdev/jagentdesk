@@ -700,6 +700,26 @@ describe("dispatchComposerAgentMessage", () => {
       },
     ]);
   });
+  it("clears the optimistic timeline bubble when a direct send is queued behind a boundary", async () => {
+    const client = createFakeSendClient();
+    client.sendAgentMessage = async (agentId, text, options) => {
+      client.calls.push({ agentId, text, options });
+      return { deliveryStatus: "queued", messageId: options.messageId };
+    };
+    const stream = createFakeStream();
+
+    await dispatchComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "follow up",
+      attachments: [],
+      submission: stream,
+      activeTurnBehavior: "interrupt",
+    });
+
+    expect(stream.tail.get("agent") ?? []).toEqual([]);
+    expect(stream.head.get("agent") ?? []).toEqual([]);
+  });
 });
 
 describe("enqueueComposerAgentMessage", () => {

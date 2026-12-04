@@ -3042,7 +3042,6 @@ function createToolCatalog(
         await registration.ready;
         return true;
       }
-
       // Every agent send uses the shared queue; native skill prefixes are added at dispatch.
       if (callerAgentId) {
         return await sendQueuedAgentPrompt({
@@ -3079,6 +3078,25 @@ function createToolCatalog(
         }
         throw error;
       });
+
+      // Queued messages ahead of it need their own turn first (Paseo #11722), so it waits there.
+      if (dispatchResult.disposition === "queued") {
+        const { receipt } = dispatchResult;
+        void receipt.dispatched.catch(() => undefined);
+        return {
+          content: [],
+          structuredContent: ensureValidJson({
+            success: true,
+            deliveryStatus: receipt.status,
+            messageId: receipt.messageId,
+            activeTurnBehavior: receipt.activeTurnBehavior,
+            status: agentManager.getAgent(agentId)?.lifecycle ?? "idle",
+            lastMessage: null,
+            permission: null,
+            guidance: receipt.guidance,
+          }),
+        };
+      }
 
       // If not running in background, wait for completion
       if (!background) {

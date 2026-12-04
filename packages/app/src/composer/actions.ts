@@ -200,6 +200,15 @@ export interface DispatchComposerAgentMessageInput {
   hiddenAttachments?: AgentAttachment[];
 }
 
+function isQueuedDeliveryResult(result: unknown): boolean {
+  return (
+    typeof result === "object" &&
+    result !== null &&
+    "deliveryStatus" in result &&
+    result.deliveryStatus === "queued"
+  );
+}
+
 export async function dispatchComposerAgentMessage(
   input: DispatchComposerAgentMessageInput,
 ): Promise<void> {
@@ -221,7 +230,7 @@ export async function dispatchComposerAgentMessage(
     // role "image"; inlining base64 overflowed relay and Android WebSocket limits.
     // COMPAT(uploadedImageAttachments): hosts without the feature still get inline images.
     const imagePayload = await prepareImagePayload(input, wirePayload.images);
-    await input.client.sendAgentMessage(input.agentId, input.text, {
+    const result = await input.client.sendAgentMessage(input.agentId, input.text, {
       messageId: clientMessageId,
       ...(imagePayload.images ? { images: imagePayload.images } : {}),
       attachments: [
@@ -232,6 +241,10 @@ export async function dispatchComposerAgentMessage(
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
       ...(input.skillIds?.length ? { skillIds: input.skillIds } : {}),
     });
+    if (isQueuedDeliveryResult(result)) {
+      input.submission.reject(input.agentId, clientMessageId);
+      return;
+    }
     input.submission.accept(input.agentId, clientMessageId);
   } catch (error) {
     const outcome = input.submission.reject(input.agentId, clientMessageId);

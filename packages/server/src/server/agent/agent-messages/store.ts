@@ -32,7 +32,10 @@ export interface PersistedQueuedMessage {
 export type EnqueueStoreInput = Omit<
   PersistedQueuedMessage,
   "seq" | "state" | "dispatchAttemptedAt"
->;
+> & {
+  /** Insert immediately before this queued item when present, preserving its position. */
+  insertBeforeId?: string;
+};
 
 export type EnqueueStoreResult =
   | { status: "inserted"; record: PersistedQueuedMessage }
@@ -72,6 +75,7 @@ export interface AgentMessageQueueStore {
   ): Promise<PersistedQueuedMessage[]>;
   revertDispatching(recipientId: string, ids: readonly string[]): Promise<void>;
   markHeld(recipientId: string): Promise<PersistedQueuedMessage[]>;
+  clearUrgency(recipientId: string, ids: readonly string[]): Promise<void>;
   promote(
     recipientId: string,
     targetId: string,

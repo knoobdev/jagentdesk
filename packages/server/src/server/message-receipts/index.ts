@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomic } from "../atomic-file.js";
@@ -13,7 +13,11 @@ interface SendMessageInput {
   agentId: string;
   messageId: string;
   request: unknown;
-  send: () => Promise<void>;
+  /**
+   * Delivers the message. Returning `"queued"` hands delivery ownership to the queue, so no
+   * completed receipt is written until `complete` is called on dispatch.
+   */
+  send: () => Promise<"queued" | void>;
   prepare?: () => Promise<void>;
 }
 
@@ -93,7 +97,13 @@ export class MessageReceipts {
     await input.prepare?.();
     const receipt = { fingerprint, agentId: input.agentId };
     await writeJsonFileAtomic(file, { ...receipt, state: "pending" });
-    await input.send();
+    const outcome = await input.send();
+    if (outcome === "queued") {
+      // The queue owns the message now and dedupes a retry by its id. `complete` writes the
+      // receipt once the message is delivered.
+      await rm(file, { force: true });
+      return;
+    }
     await writeJsonFileAtomic(file, { ...receipt, state: "completed" });
   }
 }
