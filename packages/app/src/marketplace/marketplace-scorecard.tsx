@@ -173,7 +173,9 @@ export function ScorecardSection({ plugin }: { plugin: MarketplacePlugin }) {
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <Text style={styles.cardTitle}>{t("marketplace.scorecard.health")}</Text>
-          <SemaphoreBar score={health.score} tone={health.tone} />
+          <View style={styles.headerMeter}>
+            <SemaphoreBar score={health.score} tone={health.tone} />
+          </View>
         </View>
         {health.signals.map((signal) => (
           <View key={signal.id} style={styles.signal}>
@@ -189,7 +191,11 @@ export function ScorecardSection({ plugin }: { plugin: MarketplacePlugin }) {
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <Text style={styles.cardTitle}>{t("marketplace.scorecard.review")}</Text>
-          {review ? <SemaphoreBar score={review.score} tone={review.tone} /> : null}
+          {review ? (
+            <View style={styles.headerMeter}>
+              <SemaphoreBar score={review.score} tone={review.tone} />
+            </View>
+          ) : null}
         </View>
         {review ? (
           <ReviewScanRows review={review} t={t} />
@@ -342,6 +348,8 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
     minWidth: 96,
   },
+  // A row gives the meter no width of its own; the segments share this one.
+  headerMeter: { width: 120 },
   signal: { gap: theme.spacing[1.5] },
   signalLabel: {
     fontSize: theme.fontSize.xs,
