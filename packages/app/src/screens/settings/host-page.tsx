@@ -1198,7 +1198,10 @@ function PluginToolGroupRows({ serverId }: { serverId: string }) {
   const groups = config?.tools?.groups;
 
   const rows = useMemo((): PluginToolGroupRowModel[] => {
-    const enabled = (builtins.data?.plugins ?? []).filter((plugin) => plugin.enabled);
+    // A built-in that is on but unavailable on this host (missing Xcode, adb…) gives no tools.
+    const enabled = (builtins.data?.plugins ?? []).filter(
+      (plugin) => plugin.enabled && plugin.available,
+    );
     const enabledIds = new Set<string>(enabled.map((plugin) => plugin.id));
     return [
       ...enabled
