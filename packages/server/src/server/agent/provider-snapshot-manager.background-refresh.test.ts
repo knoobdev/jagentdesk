@@ -82,9 +82,14 @@ interface TestProvider {
   hold?: Promise<void>;
 }
 
-function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProvider[] }) {
+function createHarness(options: {
+  enabled: AgentProvider[];
+  disabled?: AgentProvider[];
+  statWorkspaceDirectory?: (cwd: string) => Promise<unknown>;
+}) {
   const timers = new FakeRefreshTimers();
   const probes: Probe[] = [];
+  const probedCwds: string[] = [];
   const providers = new Map<AgentProvider, TestProvider>();
   const extraClients: Partial<Record<AgentProvider, AgentClient>> = {};
   for (const provider of [...options.enabled, ...(options.disabled ?? [])]) {
@@ -95,9 +100,10 @@ function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProv
       shutdowns: 0,
     };
     providers.set(provider, state);
-    extraClients[provider] = createClient(provider, state, () =>
-      probes.push({ minute: timers.minute, provider }),
-    );
+    extraClients[provider] = createClient(provider, state, (cwd) => {
+      probes.push({ minute: timers.minute, provider });
+      if (cwd) probedCwds.push(cwd);
+    });
   }
   const providerOverrides = Object.fromEntries(
     BUILTIN_PROVIDER_IDS.filter((id) => !options.enabled.includes(id)).map((id) => [
@@ -110,6 +116,9 @@ function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProv
     providerOverrides,
     extraClients,
     backgroundRefresh: { intervalMs: INTERVAL_MS, timers },
+    ...(options.statWorkspaceDirectory
+      ? { statWorkspaceDirectory: options.statWorkspaceDirectory }
+      : {}),
   });
   const changes: ProviderSnapshotEntry[][] = [];
   manager.on("change", (entries) => changes.push(entries));
@@ -117,6 +126,7 @@ function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProv
     manager,
     timers,
     probes,
+    probedCwds,
     changes,
     provider: (provider: AgentProvider) => providers.get(provider)!,
     globalEntry: (provider: AgentProvider) =>
@@ -127,7 +137,7 @@ function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProv
 function createClient(
   provider: AgentProvider,
   state: TestProvider,
-  onProbe: () => void,
+  onProbe: (cwd: string | undefined) => void,
 ): AgentClient {
   return {
     provider,
@@ -161,7 +171,7 @@ function createClient(
       state.shutdowns += 1;
     },
     async fetchCatalog(options) {
-      onProbe();
+      onProbe(options.scope === "workspace" ? options.cwd : undefined);
       state.forces.push(options.force === true);
       const hold = state.hold;
       state.hold = undefined;
@@ -183,6 +193,53 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe("ProviderSnapshotManager background refresh", () => {
+  test("drops workspace targets whose directory is gone and probes only the rest (Paseo #11646)", async () => {
+    const missing = "/tmp/jagentdesk-archived-worktree";
+    const present = "/tmp/jagentdesk-live-worktree";
+    const harness = createHarness({
+      enabled: ["codex"],
+      statWorkspaceDirectory: async (cwd) => {
+        if (cwd === missing) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+        return {};
+      },
+    });
+    try {
+      await harness.manager.warmUpSnapshotForCwd({ cwd: missing, providers: ["codex"] });
+      await harness.manager.warmUpSnapshotForCwd({ cwd: present, providers: ["codex"] });
+      harness.probedCwds.length = 0;
+
+      await harness.timers.advanceMinutes(30);
+
+      expect(harness.probedCwds).toEqual([present]);
+      // The missing workspace is forgotten; asking about it again registers it again.
+      await harness.manager.warmUpSnapshotForCwd({ cwd: missing, providers: ["codex"] });
+      expect(harness.probedCwds).toEqual([present, missing]);
+    } finally {
+      harness.manager.destroy();
+    }
+  });
+
+  test("keeps a workspace whose directory check never answers", async () => {
+    const stalled = "/tmp/jagentdesk-stalled-mount";
+    const harness = createHarness({
+      enabled: ["codex"],
+      statWorkspaceDirectory: (cwd) =>
+        cwd === stalled ? new Promise<never>(() => {}) : Promise.resolve({}),
+    });
+    try {
+      await harness.manager.warmUpSnapshotForCwd({ cwd: stalled, providers: ["codex"] });
+      harness.probedCwds.length = 0;
+
+      await harness.timers.advanceMinutes(30);
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      await settle();
+
+      expect(harness.probedCwds).toEqual([stalled]);
+    } finally {
+      harness.manager.destroy();
+    }
+  });
+
   test("refreshes each enabled provider once per interval, one provider per slot", async () => {
     const harness = createHarness({ enabled: ["codex", "claude", "opencode"], disabled: ["pi"] });
     try {
