@@ -171,6 +171,11 @@ export class AgentTimeline {
     return this.backendFor(scope).readRows(scope);
   }
 
+  /** The active user prompt rows, read without replies or tool output (the chat outline). */
+  readPromptRows(scope: TimelineScope): ProjectedTimelineRow[] {
+    return this.backendFor(scope).promptRows(scope);
+  }
+
   lastItem(scope: TimelineScope): AgentTimelineItem | null {
     return this.backendFor(scope).lastItem(scope);
   }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { selectReferenceProjectedTimelinePage } from "./test-utils/timeline-page-reference.js";
 import type { AgentTimelineItem } from "./agent-sdk-types.js";
-import { InMemoryAgentTimelineStore } from "./agent-timeline-store.js";
+import { AgentTimelineStore, InMemoryAgentTimelineStore } from "./agent-timeline-store.js";
+import { createStoredAgentTimeline } from "./timeline/index.js";
+import { openTestTimelineDatabase } from "./timeline/testing.js";
 
 describe("InMemoryAgentTimelineStore", () => {
   it("keeps a streaming assistant message whole when a steering prompt is recorded mid-stream", () => {
@@ -630,4 +632,31 @@ it("continues a scroll across appends and lifecycle collapse without losing sour
   expect(last.rows.map((row) => row.item)).toEqual([{ type: "assistant_message", text: "Done" }]);
   expect(last.endSeq).toBe(7);
   expect(last.hasNewer).toBe(false);
+});
+
+it("reads the chat outline's prompts alone, from memory and from the daemon database", () => {
+  const stores = [
+    new InMemoryAgentTimelineStore(),
+    new AgentTimelineStore(createStoredAgentTimeline(openTestTimelineDatabase())),
+  ];
+  for (const store of stores) {
+    store.initialize("agent", { epoch: "e" });
+    store.append("agent", { type: "user_message", text: "first", messageId: "u1" });
+    store.append("agent", { type: "assistant_message", text: "reply" });
+    store.append("agent", { type: "user_message", text: "second", messageId: "u2" });
+    store.append("agent", { type: "assistant_message", text: "reply" });
+  }
+  const [memory, stored] = stores.map((store) =>
+    store
+      .getPromptRows("agent")
+      .map((row) => ({
+        seq: row.seq,
+        text: row.item.type === "user_message" ? row.item.text : null,
+      })),
+  );
+  expect(memory).toEqual([
+    { seq: 1, text: "first" },
+    { seq: 3, text: "second" },
+  ]);
+  expect(stored).toEqual(memory);
 });

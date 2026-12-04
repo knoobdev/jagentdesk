@@ -79,6 +79,11 @@ export class AgentTimelineStore {
     return this.timeline.readRows(root(agentId));
   }
 
+  /** The user prompt rows, read without the rest of the history. */
+  getPromptRows(agentId: string): ProjectedTimelineRow[] {
+    return this.timeline.readPromptRows(root(agentId));
+  }
+
   /** Projected (displayed) row count, read without the rows. */
   size(agentId: string): number {
     return this.requireHead(agentId).size;

@@ -2186,6 +2186,12 @@ export class AgentManager {
     return this.timelineStore.getRows(id);
   }
 
+  /** The agent's user prompt rows, read without replies or tool output (the chat outline). */
+  getTimelinePromptRows(id: string): AgentTimelineRow[] {
+    this.requireAgent(id);
+    return this.timelineStore.getPromptRows(id);
+  }
+
   /**
    * Timeline rows of any stored agent — loaded or not, archived, on any provider — without
    * loading or resuming it (spec 42 §2b: agents read each other's history). The daemon holds

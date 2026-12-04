@@ -9572,7 +9572,8 @@ export class Session {
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
       });
-      const rows = await this.agentManager.getTimelineRows(msg.agentId);
+      // The outline needs only the prompts; the stored history reads them alone (Paseo #11410).
+      const rows = this.agentManager.getTimelinePromptRows(msg.agentId);
       const timeline = this.agentManager.fetchTimeline(msg.agentId, {
         direction: "tail",
         limit: 1,
