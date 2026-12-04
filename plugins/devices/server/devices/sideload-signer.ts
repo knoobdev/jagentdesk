@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
 import type { SideloadAccountSummary } from "@jagentdesk/protocol/sideload/rpc-schemas";
 import type { SimSignerAccount } from "@jagentdesk/protocol/simulator/rpc-schemas";
-import type { SideloadSigner } from "../sideload/sideload-service.js";
+import type { SideloadSignerPort } from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { DeviceError } from "./errors.js";
 import type { DeviceSigner } from "./wda-prepare.js";
+
+/** What touch setup answers while the Sideload built-in is off (ADR-0085). */
+export const SIDELOAD_PLUGIN_REQUIRED = "Signing the control app needs the Sideload plugin.";
 
 /** Label shown in "Signing WebDriverAgent with …" and the Enable touch account picker. */
 export function signerAccountLabel(account: SideloadAccountSummary): string {
@@ -11,14 +15,16 @@ export function signerAccountLabel(account: SideloadAccountSummary): string {
 }
 
 /**
- * Spec 27.4: touch setup signs WebDriverAgent with an Apple account from Sideload (26). The
- * Sideload service is created after the device hub at boot, so it is resolved on each call.
- * Accounts that need "Sign in again" are left out: signing with them would fail at Apple.
+ * Spec 27.4: touch setup signs WebDriverAgent with an Apple account from Sideload (26), a separate
+ * built-in reached through its `sideload.signer` port (ADR-0085). The port is resolved on each
+ * call, so turning Sideload off or on applies at once; while it is off, signing answers
+ * `sideload_unavailable`. Accounts that need "Sign in again" are left out: signing with them
+ * would fail at Apple.
  */
-export function createSideloadDeviceSigner(resolve: () => SideloadSigner | null): DeviceSigner {
-  const signer = (): SideloadSigner => {
+export function createSideloadDeviceSigner(resolve: () => SideloadSignerPort | null): DeviceSigner {
+  const signer = (): SideloadSignerPort => {
     const value = resolve();
-    if (!value) throw new Error("Sideload is not running on this host");
+    if (!value) throw new DeviceError("sideload_unavailable", SIDELOAD_PLUGIN_REQUIRED);
     return value;
   };
   return {
@@ -29,7 +35,7 @@ export function createSideloadDeviceSigner(resolve: () => SideloadSigner | null)
         .map((account) => ({ id: account.id, label: signerAccountLabel(account) }));
     },
     async installedExpiry(deviceUdid, bundleId) {
-      const app = (signer().listApps?.() ?? []).find(
+      const app = (resolve()?.listApps?.() ?? []).find(
         (entry) => entry.deviceUdid === deviceUdid && entry.bundleId === bundleId,
       );
       return app ? app.expiresAt_ms : null;

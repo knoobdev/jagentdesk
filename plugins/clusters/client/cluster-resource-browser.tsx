@@ -18,7 +18,6 @@ import { useClusterViewStore } from "../../../packages/app/src/plugins/builtin/h
 import { useIsCompactFormFactor } from "../../../packages/app/src/plugins/builtin/host-api";
 import { Skeleton, useSkeletonPulse } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopListStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 interface KindInfo {
@@ -134,10 +133,9 @@ function ResourceRow({
   metrics: MetricsEntry | undefined;
   onPress: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   const sub = isPod && item.phase ? `${item.namespace} · ${item.phase}` : item.namespace;
   return (
-    <Pressable style={[styles.row, isGumloop && gumloopListStyles.row]} onPress={onPress}>
+    <Pressable style={[styles.row, gumloopListStyles.row]} onPress={onPress}>
       <View style={styles.cellName}>
         {isPod && item.phase ? (
           <PodStatusDot phase={item.phase} statusReason={item.phase} />
@@ -169,16 +167,16 @@ function ResourceRow({
   );
 }
 
+/** Column header: sentence-case gray. */
+function columnHeaderStyle<T>(base: T) {
+  return [base, gumloopListStyles.columnHeader];
+}
+
+function toolbarTitleStyle() {
+  return [styles.toolbarTitle, styles.toolbarTitleGumloop];
+}
+
 /** Friendly message for a failed list — flags RBAC/permission errors clearly. */
-/** Column header: classic keeps its uppercase caption, Gumloop reads sentence-case gray. */
-function columnHeaderStyle<T>(isGumloop: boolean, base: T) {
-  return isGumloop ? [base, gumloopListStyles.columnHeader] : base;
-}
-
-function toolbarTitleStyle(isGumloop: boolean) {
-  return isGumloop ? [styles.toolbarTitle, styles.toolbarTitleGumloop] : styles.toolbarTitle;
-}
-
 function describeClusterListError(kind: string, raw: string): string {
   if (/forbidden|cannot list|not allowed|unauthorized|permission|rbac/i.test(raw)) {
     return `You don't have permission to view ${kind} in this cluster.\n\n${raw}`;
@@ -204,7 +202,6 @@ export function ClusterResourceBrowser({
   const showingOverview = useClusterNavStore((s) => s.showingOverview);
   const selectedNamespace = useClusterNavStore((s) => s.selectedNamespace);
   const isCompact = useIsCompactFormFactor();
-  const isGumloop = useIsGumloopTheme();
 
   const [kinds, setKinds] = useState<KindInfo[]>([]);
   const [items, setItems] = useState<ResourceItem[]>([]);
@@ -432,7 +429,7 @@ export function ClusterResourceBrowser({
     content = (
       <>
         <View style={styles.toolbar}>
-          <Text style={toolbarTitleStyle(isGumloop)}>{selectedKind}</Text>
+          <Text style={toolbarTitleStyle()}>{selectedKind}</Text>
           <Text style={styles.toolbarCount}>
             {query ? `${visibleItems.length}/${items.length}` : items.length}
           </Text>
@@ -454,34 +451,28 @@ export function ClusterResourceBrowser({
         </View>
         <View style={styles.header}>
           <Pressable style={styles.headerNameBtn} onPress={sortByName}>
-            <Text style={columnHeaderStyle(isGumloop, styles.headerName)}>
-              Name{sortArrow("name")}
-            </Text>
+            <Text style={columnHeaderStyle(styles.headerName)}>Name{sortArrow("name")}</Text>
           </Pressable>
-          {isCompact ? null : (
-            <Text style={columnHeaderStyle(isGumloop, styles.headerNs)}>Namespace</Text>
-          )}
+          {isCompact ? null : <Text style={columnHeaderStyle(styles.headerNs)}>Namespace</Text>}
           {isPodKind ? (
             <>
-              <Text style={columnHeaderStyle(isGumloop, styles.headerNarrow)}>Ready</Text>
+              <Text style={columnHeaderStyle(styles.headerNarrow)}>Ready</Text>
               {isCompact ? null : (
                 <>
-                  <Text style={columnHeaderStyle(isGumloop, styles.headerNarrow)}>Restarts</Text>
-                  <Text style={columnHeaderStyle(isGumloop, styles.headerStatus)}>Status</Text>
+                  <Text style={columnHeaderStyle(styles.headerNarrow)}>Restarts</Text>
+                  <Text style={columnHeaderStyle(styles.headerStatus)}>Status</Text>
                 </>
               )}
             </>
           ) : null}
           {!isCompact && isNodeOrPodKind && hasMetrics ? (
             <>
-              <Text style={columnHeaderStyle(isGumloop, styles.headerMetric)}>CPU</Text>
-              <Text style={columnHeaderStyle(isGumloop, styles.headerMetric)}>Mem</Text>
+              <Text style={columnHeaderStyle(styles.headerMetric)}>CPU</Text>
+              <Text style={columnHeaderStyle(styles.headerMetric)}>Mem</Text>
             </>
           ) : null}
           <Pressable onPress={sortByAge}>
-            <Text style={columnHeaderStyle(isGumloop, styles.headerAge)}>
-              Age{sortArrow("age")}
-            </Text>
+            <Text style={columnHeaderStyle(styles.headerAge)}>Age{sortArrow("age")}</Text>
           </Pressable>
         </View>
         {visibleItems.length === 0 ? (
@@ -539,22 +530,19 @@ const RESOURCE_SKELETON_KEYS = Array.from({ length: 10 }, (_, i) => `cluster-res
 /** Table placeholder shown while a resource kind's list is loading. */
 function ResourceListSkeleton({ kind, isCompact }: { kind: string | null; isCompact: boolean }) {
   const pulse = useSkeletonPulse();
-  const isGumloop = useIsGumloopTheme();
   return (
     <>
       <View style={styles.toolbar}>
-        <Text style={toolbarTitleStyle(isGumloop)}>{kind ?? ""}</Text>
+        <Text style={toolbarTitleStyle()}>{kind ?? ""}</Text>
         <Skeleton pulse={pulse} width={28} height={12} />
       </View>
       <View style={styles.header}>
-        <Text style={columnHeaderStyle(isGumloop, styles.headerName)}>Name</Text>
-        {isCompact ? null : (
-          <Text style={columnHeaderStyle(isGumloop, styles.headerNs)}>Namespace</Text>
-        )}
-        <Text style={columnHeaderStyle(isGumloop, styles.headerAge)}>Age</Text>
+        <Text style={columnHeaderStyle(styles.headerName)}>Name</Text>
+        {isCompact ? null : <Text style={columnHeaderStyle(styles.headerNs)}>Namespace</Text>}
+        <Text style={columnHeaderStyle(styles.headerAge)}>Age</Text>
       </View>
       {RESOURCE_SKELETON_KEYS.map((key) => (
-        <View key={key} style={[styles.row, isGumloop && gumloopListStyles.row]}>
+        <View key={key} style={[styles.row, gumloopListStyles.row]}>
           <View style={styles.cellName}>
             <Skeleton pulse={pulse} width={8} height={8} radius={4} />
             <View style={styles.cellNameInner}>

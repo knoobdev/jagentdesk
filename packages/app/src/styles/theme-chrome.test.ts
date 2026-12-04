@@ -26,9 +26,7 @@ const themes = {
   gumloopDark: gumloopDarkTheme,
 };
 
-const TOKEN_KEYS = Object.keys(GUMLOOP_LIGHT_CHROME).filter(
-  (key) => key !== "kind",
-) as (keyof ShellChrome)[];
+const TOKEN_KEYS = Object.keys(GUMLOOP_LIGHT_CHROME) as (keyof ShellChrome)[];
 const COLOR = /^(#|rgba?\(|transparent$)/;
 
 describe("theme shell chrome", () => {
@@ -50,11 +48,13 @@ describe("theme shell chrome", () => {
     }
   });
 
-  it("only the Gumloop theme brings the Gumloop shell", () => {
-    expect(gumloopLightTheme.chrome.kind).toBe("gumloop");
-    expect(gumloopDarkTheme.chrome.kind).toBe("gumloop");
-    for (const theme of [lightTheme, darkTheme, darkZincTheme, darkPureBlackTheme]) {
-      expect(theme.chrome.kind).toBe("classic");
+  // ADR-0084: one shell for every theme. Only colour tokens may differ between themes.
+  it.each(Object.entries(themes))("%s has the Gumloop shell geometry", (_name, theme) => {
+    for (const key of TOKEN_KEYS) {
+      const value: unknown = GUMLOOP_LIGHT_CHROME[key];
+      if (typeof value === "number" || key.includes("Weight")) {
+        expect(theme.chrome[key], key).toBe(value);
+      }
     }
   });
 
@@ -66,23 +66,15 @@ describe("theme shell chrome", () => {
     expect(GUMLOOP_LIGHT_CHROME.cardRadius).toBe(14);
   });
 
-  // Spec 38 §4.6 "Menu" (A38.4k): Gumloop menus read at 14 px on 32 px rows with 12/600 group
-  // titles; classic themes keep their menu sizes.
-  it("gives Gumloop menus 14 px labels, 32 px rows and 12/600 group titles", () => {
-    for (const chrome of [GUMLOOP_LIGHT_CHROME, GUMLOOP_DARK_CHROME]) {
+  // Spec 38 §4.6 "Menu" (A38.4k): menus read at 14 px on 32 px rows with 12/600 group titles in
+  // every theme (ADR-0084).
+  it("gives every theme's menus 14 px labels, 32 px rows and 12/600 group titles", () => {
+    for (const { chrome } of Object.values(themes)) {
       expect(chrome.menuItemFontSize).toBe(14);
       expect(chrome.menuItemHeight).toBe(32);
       expect(chrome.contextMenuItemHeight).toBe(32);
       expect(chrome.menuGroupTitleSize).toBe(12);
       expect(chrome.menuGroupTitleWeight).toBe("600");
-    }
-    for (const theme of [lightTheme, darkTheme, darkZincTheme, darkPureBlackTheme]) {
-      expect(theme.chrome.menuItemFontSize).toBe(16);
-      expect(theme.chrome.menuItemHeight).toBe(28);
-      expect(theme.chrome.contextMenuItemHeight).toBe(36);
-      expect(theme.chrome.contextMenuItemPaddingVertical).toBe(8);
-      expect(theme.chrome.menuGroupTitleSize).toBe(14);
-      expect(theme.chrome.menuGroupTitleWeight).toBe("400");
     }
   });
 });

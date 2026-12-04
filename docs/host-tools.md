@@ -80,6 +80,6 @@ sources, `release.ts` resolves and verifies downloads, `installer.ts` plans and 
 **Settings → host → Tools & prompts** (its "Host tools" section) lists every capability with its state, version
 and reason, has **Check again**, and installs a missing tool after showing its plan, with live
 output. Built-in destinations with `hostCapabilities` use the same report: **Devices** in the
-sidebar appears only on hosts that report a simulator, emulator, physical-device or sideload
-capability, and a built-in whose capability is missing shows as unavailable in Settings → host →
+sidebar appears only on hosts that report a simulator, emulator or physical-device capability,
+**Sideload** only on hosts that report `iosSideload` or an Android device capability, and a built-in whose capability is missing shows as unavailable in Settings → host →
 Plugins ([Built-in feature plugins](builtin-plugins.md#turning-a-built-in-off)).

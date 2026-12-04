@@ -6,7 +6,6 @@ import {
   TooltipContent,
   TooltipTrigger,
   useHostFeature,
-  useIsGumloopTheme,
   useHostRuntimeClient,
   useHostRuntimeIsConnected,
 } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -432,12 +431,9 @@ const ShareCard = memo(function ShareCard({
     [onToggleCapability, share.shareId],
   );
 
-  const isGumloop = useIsGumloopTheme();
-  // Gumloop drops the small uppercase eyebrow labels for sentence-case ink section titles.
-  const cardTitleStyle = isGumloop ? styles.sectionLabelGumloop : styles.cardTitle;
-  const sectionLabelStyle = isGumloop
-    ? [styles.sectionLabelGumloop, styles.sectionLabelGap]
-    : styles.sectionLabel;
+  // Sentence-case ink section titles.
+  const cardTitleStyle = styles.sectionLabelGumloop;
+  const sectionLabelStyle = [styles.sectionLabelGumloop, styles.sectionLabelGap];
   const pending = share.pendingRequests.filter((r) => r.status === "pending");
   const approved = share.pendingRequests.filter((r) => r.status === "approved");
   const guests = share.members;
@@ -692,19 +688,6 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface1,
-  },
-  cardTitle: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.xs,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  sectionLabel: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.xs,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginTop: theme.spacing[2],
   },
   sectionLabelGumloop: {
     color: theme.colors.foreground,

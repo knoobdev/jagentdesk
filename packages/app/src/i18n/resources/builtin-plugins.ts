@@ -11,5 +11,7 @@ export const builtinPluginStrings = {
   turnedOff: "Plugin turned off",
   turnOn: "Turn on",
   turningOn: "Turning on...",
+  sideloadRequired: "Signing the control app needs the Sideload plugin.",
+  turnOnSideload: "Turn on Sideload",
   inspectorNoAgent: "Open an agent to see this tab.",
 } as const;

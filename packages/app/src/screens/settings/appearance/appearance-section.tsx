@@ -1,4 +1,3 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { AppearanceText as Text } from "@/appearance/text";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -536,14 +535,15 @@ function SyntaxMenuItem({ option, selected, onChange }: SyntaxMenuItemProps) {
 
 interface SyntaxRowProps {
   value: SyntaxThemeId;
+  /** The Gumloop themes carry their own syntax palette (apply-appearance.ts), so there is no choice. */
+  gumloopSyntax: boolean;
   onChange: (id: SyntaxThemeId) => void;
 }
 
-function SyntaxRow({ value, onChange }: SyntaxRowProps) {
-  const gumloop = useIsGumloopTheme();
+function SyntaxRow({ value, gumloopSyntax, onChange }: SyntaxRowProps) {
   const { t } = useTranslation();
   const selectedLabel = syntaxLabelForId(value);
-  if (gumloop)
+  if (gumloopSyntax)
     return (
       <View style={settingsStyles.row}>
         <Text style={settingsStyles.rowTitle}>
@@ -819,7 +819,11 @@ export function AppearanceSection() {
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>
         <View style={settingsStyles.card}>
-          <SyntaxRow value={settings.syntaxTheme} onChange={handleSyntaxThemeChange} />
+          <SyntaxRow
+            value={settings.syntaxTheme}
+            gumloopSyntax={settings.theme === "gumloop" || settings.theme === "gumloopDark"}
+            onChange={handleSyntaxThemeChange}
+          />
         </View>
         <View style={styles.preview}>
           <AppearancePreview overrides={previewOverrides} />

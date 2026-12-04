@@ -1,4 +1,3 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { useCallback, useMemo } from "react";
 import { Gesture } from "react-native-gesture-handler";
 import { useSharedValue } from "react-native-reanimated";
@@ -57,8 +56,7 @@ export function useOpenAgentListGesture(enabled: boolean) {
     updateGesture,
     windowWidth: viewportWidth,
   } = useMobilePanelsRuntime();
-  const gumloop = useIsGumloopTheme();
-  const windowWidth = gumloop ? Math.min(324, viewportWidth * 0.85) : viewportWidth;
+  const windowWidth = Math.min(324, viewportWidth * 0.85);
   const horizontalScroll = useHorizontalScrollOptional();
   const { startedRevision, touchStartX, touchStartY } = useGestureState();
   const showMobileAgentList = usePanelStore((state) => state.showMobileAgentList);
@@ -98,7 +96,7 @@ export function useOpenAgentListGesture(enabled: boolean) {
           if (
             !canBeginMobilePanelGesture(motionState.value, "agent", position.value) ||
             horizontalScroll?.isAnyScrolledRight.value ||
-            ((isWeb || gumloop) && touchStartX.value > MOBILE_WEB_EDGE_SWIPE_WIDTH) ||
+            touchStartX.value > MOBILE_WEB_EDGE_SWIPE_WIDTH ||
             panIntent === "fail"
           ) {
             stateManager.fail();
@@ -126,7 +124,6 @@ export function useOpenAgentListGesture(enabled: boolean) {
           }
         }),
     [
-      gumloop,
       commit,
       enabled,
       beginGesture,
@@ -155,8 +152,7 @@ export function useCloseAgentListGesture() {
     updateGesture,
     windowWidth: viewportWidth,
   } = useMobilePanelsRuntime();
-  const gumloop = useIsGumloopTheme();
-  const windowWidth = gumloop ? Math.min(324, viewportWidth * 0.85) : viewportWidth;
+  const windowWidth = Math.min(324, viewportWidth * 0.85);
   const { startedRevision, touchStartX, touchStartY } = useGestureState();
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
   const commit = useRevisionCommit(showMobileAgent);

@@ -7,7 +7,6 @@ import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import type { AgentMessage } from "@jagentdesk/protocol/agent-message";
 import { GUMLOOP_MESSAGE_INDENT } from "@/components/gumloop-shell/chat-layout";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { specModeBubbleText } from "@/components/spec-mode-bubble-text";
 import { useBuiltinUserMessageBody } from "@/plugins/builtin/surfaces";
@@ -593,7 +592,6 @@ export const UserMessage = memo(function UserMessage({
     ],
     [hasText],
   );
-  const isGumloop = useIsGumloopTheme();
   const trailingRowStyle = useMemo(
     () => [
       userMessageStylesheet.trailingRow,
@@ -662,9 +660,7 @@ export const UserMessage = memo(function UserMessage({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
-        <View
-          style={[userMessageStylesheet.bubble, isGumloop && userMessageStylesheet.gumloopBubble]}
-        >
+        <View style={[userMessageStylesheet.bubble, userMessageStylesheet.gumloopBubble]}>
           {bodyContent}
         </View>
         {hasText ? (

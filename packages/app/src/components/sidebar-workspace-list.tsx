@@ -1,4 +1,3 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
 import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
 import { selectSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
@@ -926,7 +925,6 @@ function ProjectHeaderRow({
   removeProjectStatus = "idle",
   dragHandleProps,
 }: ProjectHeaderRowProps) {
-  const gumloop = useIsGumloopTheme();
   const [isHovered, setIsHovered] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const isMobileBreakpoint = useIsCompactFormFactor();
@@ -993,18 +991,18 @@ function ProjectHeaderRow({
 
   const projectRowStyle = useCallback(
     ({ pressed }: PressableStateCallbackType) => [
-      styles.projectRow(gumloop),
+      styles.projectRow,
       isDragging && styles.projectRowDragging,
       selected && styles.sidebarRowSelected,
       isHovered && styles.projectRowHovered,
       pressed && styles.projectRowPressed,
     ],
-    [gumloop, isDragging, selected, isHovered],
+    [isDragging, selected, isHovered],
   );
 
   const rowChildren = (
     <>
-      <View style={styles.projectRowLeft(gumloop)}>
+      <View style={styles.projectRowLeft}>
         <View style={styles.projectLeadingVisual}>
           <ProjectLeadingVisual
             displayName={displayName}
@@ -2644,14 +2642,14 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     textAlign: "center",
   },
-  // Gumloop project rows share the nav geometry: 32 px, 16 px icon at x = 20, label at x = 40
+  // Project rows share the nav geometry: 32 px, 16 px icon at x = 20, label at x = 40
   // (spec 38 §4.2).
-  projectRow: (gumloop: boolean) => ({
+  projectRow: {
     position: "relative",
-    minHeight: gumloop ? 32 : 36,
-    paddingVertical: gumloop ? 0 : theme.spacing[2],
-    paddingHorizontal: gumloop ? 10 : theme.spacing[2],
-    marginHorizontal: gumloop ? 2 : 0,
+    minHeight: 32,
+    paddingVertical: 0,
+    paddingHorizontal: 10,
+    marginHorizontal: 2,
     borderRadius: theme.borderRadius.lg,
     marginBottom: theme.spacing[1],
     flexDirection: "row",
@@ -2659,7 +2657,7 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
     gap: theme.spacing[2],
     userSelect: "none",
-  }),
+  },
   projectRowHovered: {
     backgroundColor: theme.colors.surfaceSidebarHover,
   },
@@ -2680,13 +2678,13 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  projectRowLeft: (gumloop: boolean) => ({
+  projectRowLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: gumloop ? 4 : theme.spacing[2],
+    gap: 4,
     flex: 1,
     minWidth: 0,
-  }),
+  },
   projectTitleGroup: {
     flexDirection: "row",
     alignItems: "center",

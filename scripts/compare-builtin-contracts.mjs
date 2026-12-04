@@ -29,10 +29,11 @@ const PLUGINS = {
   // forge.search.request is the core checkout search.
   "forge-hub": { rpc: ["forge."], exclude: ["forge.search.request"], tools: ["forge_"] },
   devices: {
-    rpc: ["simulator/", "sideload.", "android."],
-    tools: ["sim_", "sideload_", "android_"],
+    rpc: ["simulator/", "simulator."],
+    tools: ["sim_"],
     excludeTools: ["sim_install_batch"],
   },
+  sideload: { rpc: ["sideload.", "android."], tools: ["sideload_", "android_"] },
   workbench: { rpc: ["proxy/"], tools: ["proxy_", "sim_install_batch"] },
   skills: { rpc: ["skills/", "skills.", "agent.skills."], tools: ["create_skill", "update_skill"] },
   "spec-mode": { rpc: ["agent.spec_mode."], tools: [] },

@@ -5,7 +5,6 @@ import { X } from "lucide-react-native";
 import { useClusterNavStore } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useClusterViewStore } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopTabStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 const ThemedX = withUnistyles(X);
@@ -22,10 +21,9 @@ function Tab({
   onPress: () => void;
   onClose?: () => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   return (
-    <Pressable style={tabStyle(isGumloop, active)} onPress={onPress}>
-      <Text style={tabLabelStyle(isGumloop, active)} numberOfLines={1}>
+    <Pressable style={tabStyle(active)} onPress={onPress}>
+      <Text style={tabLabelStyle(active)} numberOfLines={1}>
         {label}
       </Text>
       {onClose ? (
@@ -42,14 +40,12 @@ function Tab({
   );
 }
 
-/** Gumloop swaps the boxed tabs for its underlined text tabs; classic keeps the pill. */
-function tabStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tab, active && styles.tabActive];
+/** Underlined text tabs. */
+function tabStyle(active: boolean) {
   return [styles.tabGumloop, active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab];
 }
 
-function tabLabelStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tabLabel, active && styles.tabLabelActive];
+function tabLabelStyle(active: boolean) {
   return [styles.tabLabel, active ? gumloopTabStyles.textActive : gumloopTabStyles.text];
 }
 
@@ -66,8 +62,6 @@ export function ClusterTabBar() {
   const selectedKind = useClusterNavStore((s) => s.selectedKind);
   const showingHelm = useClusterNavStore((s) => s.showingHelm);
 
-  const isGumloop = useIsGumloopTheme();
-
   const showList = useCallback(() => setActive(null), [setActive]);
 
   if (tabs.length === 0) return null;
@@ -75,11 +69,11 @@ export function ClusterTabBar() {
   const listLabel = showingHelm ? "Releases" : (selectedKind ?? "Resources");
 
   return (
-    <View style={isGumloop ? styles.barGumloop : styles.bar}>
+    <View style={styles.barGumloop}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={isGumloop ? styles.barContentGumloop : styles.barContent}
+        contentContainerStyle={styles.barContentGumloop}
       >
         <Tab label={listLabel} active={activeTabId === null} onPress={showList} />
         {tabs.map((tab) => (
@@ -116,18 +110,6 @@ function TabItem({
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  bar: {
-    borderBottomWidth: theme.borderWidth[1],
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  barContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1.5],
-  },
   barGumloop: {
     borderBottomWidth: 1,
     borderBottomColor: theme.chrome.cardBorder,
@@ -146,26 +128,10 @@ const styles = StyleSheet.create((theme: Theme) => ({
     gap: theme.spacing[1.5],
     maxWidth: 200,
   },
-  tab: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1.5],
-    maxWidth: 200,
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderRadius: theme.borderRadius.md,
-  },
-  tabActive: {
-    backgroundColor: theme.colors.surface0,
-  },
   tabLabel: {
     flexShrink: 1,
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
-  },
-  tabLabelActive: {
-    color: theme.colors.foreground,
-    fontWeight: theme.fontWeight.medium,
   },
   tabClose: {
     width: 16,

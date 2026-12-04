@@ -33,7 +33,6 @@ import { isNative, isWeb } from "../../../packages/app/src/plugins/builtin/host-
 import { useIsCompactFormFactor } from "../../../packages/app/src/plugins/builtin/host-api";
 import { buildDelete, buildInsert, buildUpdate, type Cell, type Dml } from "./sql-dml";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopListStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 const PAGE_SIZE = 100;
@@ -1593,17 +1592,13 @@ function HeaderCell({
 }) {
   const press = useCallback(() => onSort(column.name), [onSort, column.name]);
   const agg = useCallback(() => onAggregate(column.name), [onAggregate, column.name]);
-  const isGumloop = useIsGumloopTheme();
   let arrow = "";
   if (sortDir === "asc") arrow = " ↑";
   else if (sortDir === "desc") arrow = " ↓";
   return (
     <View style={[styles.headerCell, { width }]}>
       <Pressable style={styles.headerMain} onPress={press}>
-        <Text
-          style={[styles.headerText, isGumloop && gumloopListStyles.columnHeader]}
-          numberOfLines={1}
-        >
+        <Text style={[styles.headerText, gumloopListStyles.columnHeader]} numberOfLines={1}>
           {column.name}
           {arrow}
         </Text>
@@ -1625,12 +1620,6 @@ function editHint(canEdit: boolean, touch: boolean): string {
   return touch
     ? " · tap to select, double-tap to edit"
     : " · click to select, double-click to edit";
-}
-
-/** Classic zebra-stripes the grid; Gumloop separates rows with its hairline divider only. */
-function rowStripeStyle(isGumloop: boolean, rowIndex: number) {
-  if (isGumloop) return gumloopListStyles.row;
-  return rowIndex % 2 === 1 && styles.bodyRowAlt;
 }
 
 function ExistingRow({
@@ -1695,7 +1684,6 @@ function ExistingRow({
   );
   const handleLongPress = useCallback(() => onRowLongPress(rowIndex), [onRowLongPress, rowIndex]);
   const handleRecord = useCallback(() => onOpenRecord(rowIndex), [onOpenRecord, rowIndex]);
-  const isGumloop = useIsGumloopTheme();
   const gutterCtx = isWeb
     ? {
         onContextMenu: (e: { preventDefault?: () => void; clientX?: number; clientY?: number }) => {
@@ -1711,7 +1699,7 @@ function ExistingRow({
       style={[
         styles.bodyRow,
         { width: rowWidth },
-        rowStripeStyle(isGumloop, rowIndex),
+        gumloopListStyles.row,
         selected && styles.selectedRow,
         selected && isAnchor && styles.anchorRow,
         deleted && styles.deletedRow,
@@ -2460,7 +2448,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderBottomColor: theme.colors.border,
     ...(isWeb ? { userSelect: "none" as const } : null),
   },
-  bodyRowAlt: { backgroundColor: theme.colors.surface1 },
   // A multi-selected row (delete/clone target): a subtle translucent overlay fills
   // the WHOLE row (all cells are transparent, so the row-container background shows
   // through every column). Derived from the theme's selection tint

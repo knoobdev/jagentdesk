@@ -8,7 +8,6 @@ import { useDatabaseViewStore } from "./database-view-store";
 import { qualifyTable, quoteIdent } from "./sql-ident";
 import { Skeleton, useSkeletonPulse } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopListStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 const ThemedInput = withUnistyles(TextInput);
@@ -163,9 +162,8 @@ export function DatabaseFullTextSearch({
 
 function HitRow({ hit, onOpen }: { hit: TableHit; onOpen: (hit: TableHit) => void }) {
   const press = useCallback(() => onOpen(hit), [onOpen, hit]);
-  const isGumloop = useIsGumloopTheme();
   return (
-    <Pressable style={[styles.hit, isGumloop && gumloopListStyles.row]} onPress={press}>
+    <Pressable style={[styles.hit, gumloopListStyles.row]} onPress={press}>
       <View style={styles.hitInfo}>
         <Text style={styles.hitTable} numberOfLines={1} ellipsizeMode="middle">
           {hit.schema}.{hit.table}

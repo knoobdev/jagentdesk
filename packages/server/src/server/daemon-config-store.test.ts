@@ -1082,6 +1082,28 @@ describe("DaemonConfigStore speech settings", () => {
     });
   });
 
+  // ADR-0085: Sideload left Devices; an existing host keeps Sideload as Devices was.
+  test.each([true, false])(
+    "turns Sideload %s with Devices on a host from before the split",
+    (on) => {
+      const { jagentdeskHome, store } = createSpeechStore({
+        builtinPlugins: { devices: { enabled: on }, docker: { enabled: true } },
+      });
+      expect(store.get().builtinPlugins?.sideload).toEqual({ enabled: on });
+      const disk = JSON.parse(readFileSync(path.join(jagentdeskHome, "config.json"), "utf8"));
+      expect(disk.builtinPlugins.sideload).toEqual({ enabled: on });
+    },
+  );
+
+  test("leaves a saved Sideload switch and a host without saved switches alone", () => {
+    const saved = createSpeechStore({
+      builtinPlugins: { devices: { enabled: true }, sideload: { enabled: false } },
+    });
+    expect(saved.store.get().builtinPlugins?.sideload).toEqual({ enabled: false });
+    const fresh = createSpeechStore({ builtinPlugins: { docker: { enabled: true } } });
+    expect(fresh.store.get().builtinPlugins?.sideload).toBeUndefined();
+  });
+
   test("reports env overrides and removes fallback provenance after saving a key", () => {
     const { store } = createSpeechStore(
       { features: { voiceMode: { stt: { provider: "openai", model: "configured" } } } },

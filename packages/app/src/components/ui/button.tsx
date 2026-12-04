@@ -1,4 +1,3 @@
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { PageHeaderActionContext } from "@/components/headers/page-header-context";
 import { AppearanceText as Text } from "@/appearance/text";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -194,7 +193,6 @@ export function Button({
     loading?: boolean;
   }
 >) {
-  const gumloop = useIsGumloopTheme();
   const inPageHeader = useContext(PageHeaderActionContext);
   const [hovered, setHovered] = useState(false);
   const isDisabled = disabled || loading;
@@ -232,21 +230,21 @@ export function Button({
       styles.base,
       sizeStyle,
       variantStyle,
-      gumloop && styles.gumloopButton,
-      gumloop && size === "md" && styles.gumloopMedium,
-      gumloop && size === "sm" && styles.gumloopSmall,
-      gumloop && inPageHeader && styles.gumloopHeaderAction,
+      styles.gumloopButton,
+      size === "md" && styles.gumloopMedium,
+      size === "sm" && styles.gumloopSmall,
+      inPageHeader && styles.gumloopHeaderAction,
       pressed ? styles.pressed : null,
       isDisabled ? styles.disabled : null,
       style,
     ],
-    [gumloop, inPageHeader, size, sizeStyle, variantStyle, isDisabled, style],
+    [inPageHeader, size, sizeStyle, variantStyle, isDisabled, style],
   );
 
   const resolvedTextStyle = useMemo(
     () => [
       styles.text,
-      gumloop && styles.gumloopText,
+      styles.gumloopText,
       size === "xs" ? styles.textXs : null,
       variant === "default" ? styles.textDefault : null,
       variant === "destructive" ? styles.textDestructive : null,
@@ -254,7 +252,7 @@ export function Button({
       textStyle,
       isGhostHovered ? styles.textGhostHovered : null,
     ],
-    [gumloop, size, variant, textStyle, isGhostHovered],
+    [size, variant, textStyle, isGhostHovered],
   );
 
   const accessibilityState = useMemo(

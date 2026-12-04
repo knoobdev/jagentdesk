@@ -16,7 +16,6 @@ import { createMessageSubmissionWriter } from "../../../packages/app/src/plugins
 import { prepareBuiltinTurn } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useClusterChatStore } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopChipStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 const ThemedX = withUnistyles(X);
@@ -1240,32 +1239,26 @@ function YamlViewButtons({
   );
 }
 
-/** Section caption ("YAML", "Logs"): uppercase in classic, sentence-case ink in Gumloop. */
-function sectionLabelStyle(isGumloop: boolean) {
-  return isGumloop
-    ? [styles.yamlSectionLabel, styles.sectionLabelGumloop]
-    : styles.yamlSectionLabel;
+/** Section caption ("YAML", "Logs"): sentence-case ink. */
+function sectionLabelStyle() {
+  return [styles.yamlSectionLabel, styles.sectionLabelGumloop];
 }
 
-/** Log container picker: Gumloop's filter chips replace the accent-filled classic chips. */
-function containerChipStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.containerChip, active && styles.containerChipActive];
+/** Log container picker: filter chips. */
+function containerChipStyle(active: boolean) {
   return active ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
 }
 
-function containerChipTextStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.containerChipText, active && styles.containerChipTextActive];
+function containerChipTextStyle(active: boolean) {
   return active ? gumloopChipStyles.textActive : gumloopChipStyles.text;
 }
 
-/** Follow / Timestamps toggles read as chips in Gumloop (lavender when on). */
-function logToggleStyle(isGumloop: boolean, on: boolean) {
-  if (!isGumloop) return on ? styles.followButtonActive : styles.followButton;
+/** Follow / Timestamps toggles read as chips (lavender when on). */
+function logToggleStyle(on: boolean) {
   return on ? gumloopChipStyles.chipActive : gumloopChipStyles.chip;
 }
 
-function logToggleTextStyle(isGumloop: boolean, on: boolean) {
-  if (!isGumloop) return on ? styles.followButtonTextActive : styles.followButtonText;
+function logToggleTextStyle(on: boolean) {
   return on ? gumloopChipStyles.textActive : gumloopChipStyles.text;
 }
 
@@ -1282,12 +1275,11 @@ function DetailMainView({
   yamlBody: ReactNode;
   overviewBody: ReactNode;
 }) {
-  const isGumloop = useIsGumloopTheme();
   if (!visible) return null;
   if (showYaml) {
     return (
       <View style={styles.yamlContainer}>
-        <Text style={sectionLabelStyle(isGumloop)}>{editing ? "Edit YAML" : "YAML"}</Text>
+        <Text style={sectionLabelStyle()}>{editing ? "Edit YAML" : "YAML"}</Text>
         {yamlBody}
       </View>
     );
@@ -1353,7 +1345,6 @@ function ResourceDetailBody({
   handleStopPortForward,
 }: ResourceDetailBodyProps) {
   const handleCancelPfInput = useCallback(() => setPfShowInput(false), [setPfShowInput]);
-  const isGumloop = useIsGumloopTheme();
 
   return (
     <>
@@ -1427,29 +1418,24 @@ function ResourceDetailBody({
       {showLogs ? (
         <View style={styles.logsContainer}>
           <View style={styles.logsHeader}>
-            <Text style={sectionLabelStyle(isGumloop)}>Logs</Text>
+            <Text style={sectionLabelStyle()}>Logs</Text>
             <View style={styles.logsHeaderRight}>
               {containers.length > 1 ? (
                 <View style={styles.containerSelector}>
                   {containers.map((c) => (
                     <Pressable
                       key={c}
-                      style={containerChipStyle(isGumloop, selectedContainer === c)}
+                      style={containerChipStyle(selectedContainer === c)}
                       // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop
                       onPress={() => handleSelectContainer(c)}
                     >
-                      <Text style={containerChipTextStyle(isGumloop, selectedContainer === c)}>
-                        {c}
-                      </Text>
+                      <Text style={containerChipTextStyle(selectedContainer === c)}>{c}</Text>
                     </Pressable>
                   ))}
                 </View>
               ) : null}
-              <Pressable
-                style={logToggleStyle(isGumloop, followEnabled)}
-                onPress={handleToggleFollow}
-              >
-                <Text style={logToggleTextStyle(isGumloop, followEnabled)}>
+              <Pressable style={logToggleStyle(followEnabled)} onPress={handleToggleFollow}>
+                <Text style={logToggleTextStyle(followEnabled)}>
                   {followEnabled ? "Follow" : "Follow"}
                 </Text>
               </Pressable>
@@ -1464,11 +1450,8 @@ function ResourceDetailBody({
                   </Text>
                 </Pressable>
               ) : null}
-              <Pressable
-                style={logToggleStyle(isGumloop, logTimestamps)}
-                onPress={handleToggleTimestamps}
-              >
-                <Text style={logToggleTextStyle(isGumloop, logTimestamps)}>Timestamps</Text>
+              <Pressable style={logToggleStyle(logTimestamps)} onPress={handleToggleTimestamps}>
+                <Text style={logToggleTextStyle(logTimestamps)}>Timestamps</Text>
               </Pressable>
               {canDownloadLogs ? (
                 <Pressable style={styles.refreshButton} onPress={handleDownloadLogs}>
@@ -1789,25 +1772,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     alignItems: "center",
     gap: theme.spacing[1],
   },
-  containerChip: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.sm,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  containerChipActive: {
-    backgroundColor: theme.colors.accent,
-    borderColor: theme.colors.accent,
-  },
-  containerChipText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.foregroundMuted,
-  },
-  containerChipTextActive: {
-    color: theme.colors.accentForeground,
-  },
   refreshButton: {
     paddingHorizontal: theme.spacing[2],
     paddingVertical: theme.spacing[1],
@@ -1820,32 +1784,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontSize: theme.fontSize.xs,
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.foreground,
-  },
-  followButton: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  followButtonActive: {
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.accent,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.accent,
-  },
-  followButtonText: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.foreground,
-  },
-  followButtonTextActive: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.accentForeground,
   },
   centerContainer: {
     flex: 1,

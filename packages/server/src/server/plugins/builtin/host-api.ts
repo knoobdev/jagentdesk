@@ -34,6 +34,7 @@ export type {
   BuiltinAgentLaunchHints,
   BuiltinBotTriggerSource,
   BuiltinProvidedServices,
+  SideloadSignerPort,
   BuiltinServiceHandle,
   BuiltinServerHost,
   BuiltinBackgroundService,

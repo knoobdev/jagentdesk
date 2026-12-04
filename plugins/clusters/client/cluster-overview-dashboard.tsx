@@ -4,7 +4,6 @@ import { StyleSheet } from "react-native-unistyles";
 import { useHostRuntimeClient } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useClusterViewStore } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopListStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 /**
@@ -70,7 +69,6 @@ export function ClusterOverviewDashboard({
   clusterName?: string;
 }) {
   const client = useHostRuntimeClient(serverId);
-  const isGumloop = useIsGumloopTheme();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<OverviewData | null>(null);
@@ -180,19 +178,15 @@ export function ClusterOverviewDashboard({
 
       {data && data.nodes.length > 0 ? (
         <View style={styles.section}>
-          {isGumloop ? (
-            <View style={styles.groupRowGumloop}>
-              <View style={gumloopListStyles.groupPill}>
-                <Text style={gumloopListStyles.groupPillText}>Nodes</Text>
-              </View>
-              <Text style={gumloopListStyles.groupCount}>{data.nodes.length}</Text>
+          <View style={styles.groupRowGumloop}>
+            <View style={gumloopListStyles.groupPill}>
+              <Text style={gumloopListStyles.groupPillText}>Nodes</Text>
             </View>
-          ) : (
-            <Text style={styles.sectionTitle}>Nodes</Text>
-          )}
-          <View style={isGumloop ? styles.listGumloop : styles.list}>
+            <Text style={gumloopListStyles.groupCount}>{data.nodes.length}</Text>
+          </View>
+          <View style={styles.listGumloop}>
             {data.nodes.map((n) => (
-              <View key={nameOf(n)} style={[styles.listRow, isGumloop && gumloopListStyles.row]}>
+              <View key={nameOf(n)} style={[styles.listRow, gumloopListStyles.row]}>
                 <View style={styles.dotRun} />
                 <Text style={styles.listName} numberOfLines={1}>
                   {nameOf(n)}
@@ -209,10 +203,9 @@ export function ClusterOverviewDashboard({
 function PodHealthBar({ podStats }: { podStats: PodStats }) {
   const total = podStats.total || 1;
   const seg = (n: number) => `${(n / total) * 100}%` as const;
-  const isGumloop = useIsGumloopTheme();
   return (
     <View style={styles.section}>
-      <Text style={isGumloop ? styles.sectionTitleGumloop : styles.sectionTitle}>Pod health</Text>
+      <Text style={styles.sectionTitleGumloop}>Pod health</Text>
       <View style={styles.bar}>
         {podStats.running > 0 ? (
           <View style={[styles.barRun, { width: seg(podStats.running) }]} />
@@ -250,11 +243,10 @@ function Kpi({
   sub?: string;
   tone?: "default" | "warn";
 }) {
-  const isGumloop = useIsGumloopTheme();
   return (
-    <View style={isGumloop ? styles.kpiGumloop : styles.kpi}>
+    <View style={styles.kpiGumloop}>
       <Text style={tone === "warn" ? styles.kpiValueWarn : styles.kpiValue}>{value}</Text>
-      <Text style={[styles.kpiLabel, isGumloop && gumloopListStyles.columnHeader]}>{label}</Text>
+      <Text style={[styles.kpiLabel, gumloopListStyles.columnHeader]}>{label}</Text>
       {sub ? <Text style={styles.kpiSub}>{sub}</Text> : null}
     </View>
   );
@@ -284,17 +276,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   subtitle: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
   kpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[3] },
-  kpi: {
-    minWidth: 120,
-    flexGrow: 1,
-    flexBasis: 120,
-    gap: theme.spacing[1],
-    padding: theme.spacing[3],
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-    backgroundColor: theme.colors.surface1,
-  },
   kpiGumloop: {
     minWidth: 120,
     flexGrow: 1,
@@ -324,13 +305,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   kpiSub: { fontSize: theme.fontSize.xs, color: theme.colors.foregroundExtraMuted },
   section: { gap: theme.spacing[2] },
-  sectionTitle: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foregroundExtraMuted,
-    textTransform: "uppercase" as const,
-    letterSpacing: 0.5,
-  },
   sectionTitleGumloop: {
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.semibold,
@@ -373,12 +347,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     height: 8,
     borderRadius: 4,
     backgroundColor: theme.colors.foregroundExtraMuted,
-  },
-  list: {
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-    overflow: "hidden",
   },
   listGumloop: {
     borderWidth: 1,

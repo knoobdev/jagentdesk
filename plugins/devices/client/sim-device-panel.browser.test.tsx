@@ -80,6 +80,10 @@ vi.mock("../../../packages/app/src/plugins/builtin/host-api", async () => {
     LiveRateBadge: badge.LiveRateBadge,
     LiveTyping: typing.LiveTyping,
     useSurfaceInView: surfaceInView.useSurfaceInView,
+    // Sideload's Apple ID sign-in slot (ADR-0085); these tests never reach touch setup.
+    BuiltinAppleAccountSetup: () => null,
+    AppleAccountSetupUnavailable: () => null,
+    useAppleAccountSetupAvailable: () => true,
   };
 });
 

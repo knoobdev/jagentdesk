@@ -4,7 +4,6 @@ import { StyleSheet } from "react-native-unistyles";
 import type { QueryResult } from "@jagentdesk/protocol/database/rpc-schemas";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { GridScroll } from "./database-grid-scroll";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { gumloopListStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 
 const MIN_COL_WIDTH = 120;
@@ -18,12 +17,6 @@ const GUTTER_WIDTH = 56;
  * (viewport-edge scrollbars + pinned header on web), a row-number gutter, and column
  * widths estimated from the header + a sample of cells so wide values stay legible.
  */
-/** Classic zebra-stripes the grid; Gumloop separates rows with its hairline divider only. */
-function rowStripe(isGumloop: boolean, r: number) {
-  if (isGumloop) return gumloopListStyles.row;
-  return r % 2 === 1 && styles.bodyRowAlt;
-}
-
 export function DatabaseResultTable({
   result,
   startRow = 1,
@@ -48,7 +41,6 @@ export function DatabaseResultTable({
     });
   }, [result]);
   const totalWidth = useMemo(() => GUTTER_WIDTH + widths.reduce((sum, w) => sum + w, 0), [widths]);
-  const isGumloop = useIsGumloopTheme();
 
   const header = useMemo(
     () => (
@@ -58,10 +50,7 @@ export function DatabaseResultTable({
         </View>
         {result.columns.map((col, i) => (
           <View key={col.name} style={[styles.headerCell, { width: widths[i] }]}>
-            <Text
-              style={[styles.headerText, isGumloop && gumloopListStyles.columnHeader]}
-              numberOfLines={1}
-            >
+            <Text style={[styles.headerText, gumloopListStyles.columnHeader]} numberOfLines={1}>
               {col.name}
             </Text>
             {col.dataType ? (
@@ -73,7 +62,7 @@ export function DatabaseResultTable({
         ))}
       </View>
     ),
-    [totalWidth, result.columns, widths, isGumloop],
+    [totalWidth, result.columns, widths],
   );
 
   return (
@@ -82,7 +71,7 @@ export function DatabaseResultTable({
         // Rows are positional (no stable PK in an arbitrary result set), so the row
         // index is the correct key here.
         // eslint-disable-next-line react/no-array-index-key
-        <View key={r} style={[styles.bodyRow, { width: totalWidth }, rowStripe(isGumloop, r)]}>
+        <View key={r} style={[styles.bodyRow, { width: totalWidth }, gumloopListStyles.row]}>
           <View style={[styles.gutterCell, styles.bodyCell]}>
             <Text style={styles.gutterText}>{startRow + r}</Text>
           </View>
@@ -143,9 +132,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     flexDirection: "row",
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.colors.border,
-  },
-  bodyRowAlt: {
-    backgroundColor: theme.colors.surface1,
   },
   bodyCell: {
     paddingHorizontal: theme.spacing[2],

@@ -3,7 +3,6 @@ import {
   PageHeader,
   useHosts,
   usePageScroll,
-  useIsGumloopTheme,
   gumloopListStyles,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { type ReactElement } from "react";
@@ -18,7 +17,6 @@ import { SessionSharesCard } from "./shares-card";
 export function SharedSessionsScreen({ focused }: { focused?: boolean }): ReactElement {
   const gutter = useGumloopPageGutterStyle();
   const hosts = useHosts();
-  const isGumloop = useIsGumloopTheme();
   const pageScroll = usePageScroll();
 
   if (focused === false) {
@@ -39,7 +37,7 @@ export function SharedSessionsScreen({ focused }: { focused?: boolean }): ReactE
         ) : (
           hosts.map((host) => (
             <View key={host.serverId} style={styles.hostBlock}>
-              {hosts.length > 1 ? <HostLabel label={host.label} isGumloop={isGumloop} /> : null}
+              {hosts.length > 1 ? <HostLabel label={host.label} /> : null}
               <SessionSharesCard serverId={host.serverId} />
             </View>
           ))
@@ -49,11 +47,8 @@ export function SharedSessionsScreen({ focused }: { focused?: boolean }): ReactE
   );
 }
 
-// Gumloop labels each host's group of shares with its bordered uppercase group pill.
-function HostLabel({ label, isGumloop }: { label: string; isGumloop: boolean }): ReactElement {
-  if (!isGumloop) {
-    return <Text style={styles.hostLabel}>{label}</Text>;
-  }
+// Each host's group of shares is labelled with the bordered uppercase group pill.
+function HostLabel({ label }: { label: string }): ReactElement {
   return (
     <View style={styles.hostPillRow}>
       <View style={gumloopListStyles.groupPill}>
@@ -68,12 +63,6 @@ const styles = StyleSheet.create((theme) => ({
   body: { padding: theme.spacing[4], gap: theme.spacing[4] },
   hostBlock: { gap: theme.spacing[2] },
   hostPillRow: { flexDirection: "row" },
-  hostLabel: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.xs,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
   empty: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,

@@ -1,0 +1,14 @@
+{
+  "kind": "builtin",
+  "id": "sideload",
+  "name": "Sideload",
+  "description": "Sign and install iOS apps with your Apple ID, and install Android apps.",
+  "defaultEnabled": true,
+  "requires": [],
+  "hostCapabilities": ["iosSideload", "androidDevices", "androidPhysical"],
+  "builtinOrder": 10.5,
+  "builtinEntrypoints": {
+    "server": "server/index.ts",
+    "client": "client/index.tsx"
+  }
+}

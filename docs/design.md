@@ -1,6 +1,6 @@
 # Design
 
-Tokens — every color, font size, weight, spacing step, radius, icon size — live in `packages/app/src/styles/theme.ts`. Gumloop is the default theme. Tokens that differ between the Gumloop and classic shells live on `theme.chrome`; [themes.md](themes.md) owns the themes and the shell.
+Tokens — every color, font size, weight, spacing step, radius, icon size — live in `packages/app/src/styles/theme.ts`. Gumloop is the default theme. Shell tokens (control shape, weights, gradients) live on `theme.chrome`; [themes.md](themes.md) owns the themes and the one shell.
 
 ---
 
@@ -32,9 +32,9 @@ Hierarchy is conveyed through weight and color, not size. Most labels, titles, a
 
 Weight has three tiers, applied by role. Where the two shells disagree, the weight is a `theme.chrome` token; read the token, never hardcode the number.
 
-- **Screen titles** — the title at the top of a screen — use `<ScreenTitle>` (`packages/app/src/components/headers/screen-title.tsx`), which reads `chrome.titleWeightCompact` and `chrome.titleWeight`. Classic themes render `400` on compact and `300` on desktop; Gumloop renders `600` on both. The workspace screen header follows the same tokens (`packages/app/src/screens/workspace/workspace-screen.tsx`).
+- **Screen titles** — the title at the top of a screen — use `<ScreenTitle>` (`packages/app/src/components/headers/screen-title.tsx`), which reads `chrome.titleWeightCompact` and `chrome.titleWeight` (`600` on both). The workspace screen header follows the same tokens (`packages/app/src/screens/workspace/workspace-screen.tsx`).
 - **Structural labels** use `fontWeight.medium`. This applies to section labels above a stack of rows (`sectionTitle` in `packages/app/src/components/agent-list.tsx`, `packages/app/src/components/keyboard-shortcuts-dialog.tsx`), form field labels above an input inside a modal (`packages/app/src/components/add-host-modal.tsx`, `packages/app/src/components/pair-link-modal.tsx`), the title at the top of a modal/sheet/dialog (`packages/app/src/components/adaptive-modal-sheet.tsx`, `packages/app/src/components/ui/combobox.tsx`, `packages/app/src/components/welcome-screen.tsx`), action button labels in tight components such as the sidebar callout actions (`packages/app/src/components/sidebar-callout.tsx`), and inline data emphasis on dense metadata rows (`packages/app/src/components/file-explorer-pane.tsx`). Settings section titles read `chrome.sectionTitleWeight`.
-- **Content** uses `fontWeight.normal`. This applies to sidebar list-item titles (`packages/app/src/components/sidebar-workspace-list.tsx`, `packages/app/src/components/agent-list.tsx`), `<StatusBadge>` text (`packages/app/src/components/ui/status-badge.tsx`), and `<SidebarCallout>` titles (`packages/app/src/components/sidebar-callout.tsx`). Settings row titles read `chrome.rowTitleWeight` and `<Button>` text reads `chrome.buttonTextWeight`: `normal` on classic themes, `500` on Gumloop.
+- **Content** uses `fontWeight.normal`. This applies to sidebar list-item titles (`packages/app/src/components/sidebar-workspace-list.tsx`, `packages/app/src/components/agent-list.tsx`), `<StatusBadge>` text (`packages/app/src/components/ui/status-badge.tsx`), and `<SidebarCallout>` titles (`packages/app/src/components/sidebar-callout.tsx`). Settings row titles read `chrome.rowTitleWeight` and `<Button>` text reads `chrome.buttonTextWeight` (`500`).
 
 The rule, condensed: text that _names_ a surface or a group is `medium`. Text that lives _inside_ a surface or a group is `normal`, or the shell's content token. Top-of-screen titles are `<ScreenTitle>`.
 
@@ -42,7 +42,7 @@ Foreground is for the thing being acted on: row titles, section headings, the se
 
 `foregroundExtraMuted` is reserved for passive chrome that must sit behind muted text, such as an always-visible window control. Use the solid token instead of lowering SVG opacity; per-path opacity makes overlapping icon strokes render unevenly. Interactive hover and pressed states return to `foreground`.
 
-The primary CTA is one per surface. A `<Button variant="default">` filled with `chrome.createBackground` — `accent` on classic themes, `primary` (near-black in light Gumloop) on Gumloop — appears at most once on a page. Most pages have zero — settings is mostly toggles and text, the workspace pane is mostly content, the chat composer is the input itself.
+The primary CTA is one per surface. A `<Button variant="default">` filled with `chrome.createBackground` — the theme's `primary` (near-black in light Gumloop) — appears at most once on a page. Most pages have zero — settings is mostly toggles and text, the workspace pane is mostly content, the chat composer is the input itself.
 
 Destructive is a color, not a click. Restart-daemon and remove-host are `<Button variant="outline">` in the row trailing slot; the destructive surface only appears inside the `confirmDialog` (`packages/app/src/screens/settings/host-page.tsx`). Workspace archive opens a confirm dialog before any red appears (`packages/app/src/components/sidebar-workspace-list.tsx`). Red appears after the user has indicated intent.
 
@@ -56,7 +56,7 @@ The button is `<Button>` (`packages/app/src/components/ui/button.tsx`). It has f
 
 `secondary` is the paired action when two actions carry equal weight — filled with `surface3`. The component default is `secondary`, which matches its frequency in the codebase.
 
-`outline` is the low-frequency action that lives on a row — `chrome.outlineBackground` with `chrome.outlineBorder` (transparent with `borderAccent` on classic themes, `surface1` with `border` on Gumloop). Restart, Remove, Update on host detail (`packages/app/src/screens/settings/host-page.tsx`).
+`outline` is the low-frequency action that lives on a row — `chrome.outlineBackground` with `chrome.outlineBorder` (`surface1` with `border`). Restart, Remove, Update on host detail (`packages/app/src/screens/settings/host-page.tsx`).
 
 `ghost` is structural and non-committal — no border, no fill. Back arrows, header toggles, "Load more" footers (`packages/app/src/screens/sessions-screen.tsx`), more-affordances. Ghost is used when the affordance is part of the chrome, not a decision.
 
@@ -145,8 +145,7 @@ Compact is the `xs`/`sm` Unistyles breakpoint (below 600px), read with `useIsCom
 The list+detail pattern is canonical and reused across surfaces. The settings shell (`packages/app/src/screens/settings-screen.tsx`) and the projects screen (`packages/app/src/screens/projects-screen.tsx`) implement it:
 
 - On compact: full-screen list with `<BackHeader>` at the top. Tapping a row pushes a full-screen detail with its own `<BackHeader>` that returns to the list.
-- On desktop with a classic theme: a 320px sidebar on the left holds the list with `surfaceSidebar` background. The content pane on the right holds the selected detail with `<ScreenHeader>`, `<HeaderIconBadge>`, and `<ScreenTitle>`.
-- On desktop with Gumloop: the list portals into the app sidebar as a drill-in panel, and the detail fills the content area under a `<PageHeader>`. See [themes.md](themes.md#desktop).
+- On desktop: the list portals into the app sidebar as a drill-in panel, and the detail fills the content area under a `<PageHeader>`. See [themes.md](themes.md#desktop).
 
 The branching is one `useIsCompactFormFactor()` check at the top of the screen component. The list and the detail are the same components in every layout; only the framing changes.
 
@@ -196,7 +195,7 @@ Inline errors are a single sentence in `statusDanger` `xs` (`settingsStyles.rowE
 
 Page-level alerts — informational notices, success confirmations, warnings, or recoverable errors that need a small visible block on the page — use `<Alert>` (`packages/app/src/components/ui/alert.tsx`). Variants: `default`, `info`, `success`, `warning`, `error`. The chrome is quiet by design: a 1px tinted border, transparent background, a small variant-tinted icon, the title in the variant accent, the description in `foregroundMuted`. Actions go in the `children` slot as `<Button variant="outline" size="sm">` — recovery actions are low-frequency and outline keeps them quiet alongside the alert's accent (`packages/app/src/screens/project-settings-screen.tsx`). One `<Alert>` at a time per region.
 
-Sidebar callouts — cross-cutting alerts that apply across the whole app, like worktree setup and Rosetta runtime warnings — register through `useSidebarCallouts()` and render through `<SidebarCalloutSlot>` in the classic left sidebar (`packages/app/src/components/left-sidebar.tsx`) via `<SidebarCallout>` (`packages/app/src/components/sidebar-callout.tsx`). The Gumloop sidebar does not mount the slot. The chrome (top-border-only, full-width action buttons) is tuned for a sidebar column. Canonical sources: `packages/app/src/components/worktree-setup-callout-source.tsx` and `packages/app/src/desktop/rosetta-callout-source.tsx`. Never import `<SidebarCallout>` into a page — that's what `<Alert>` is for.
+Sidebar callouts — cross-cutting alerts that apply across the whole app, like worktree setup and Rosetta runtime warnings — register through `useSidebarCallouts()` and rendered through a slot in the classic left sidebar, removed with that shell (ADR-0084); the one sidebar has no callout slot yet, so these sources show nowhere until one is placed. The chrome (top-border-only, full-width action buttons) is tuned for a sidebar column. Canonical sources: `packages/app/src/components/worktree-setup-callout-source.tsx` and `packages/app/src/desktop/rosetta-callout-source.tsx`. Never import `<SidebarCallout>` into a page — that's what `<Alert>` is for.
 
 Imperative errors are `Alert.alert("Error", "Unable to ...")` (the React Native `Alert` API, not this component) for failures that interrupt the flow and have no place on the page.
 
@@ -228,7 +227,7 @@ Selected state on sidebar rows uses `chrome.selectedRow` (`<GumloopRow>`, `sideb
 
 ## 13. Status pills and badges
 
-The `<StatusBadge>` primitive (`packages/app/src/components/ui/status-badge.tsx`) is canonical and owns the colors. Variants: `success`, `error`, `muted`. On Gumloop it draws `statusSuccess` / `statusDanger` text on `statusSuccessBackground` / `statusDangerBackground` with a 4px radius; classic themes use a bordered full-radius pill.
+The `<StatusBadge>` primitive (`packages/app/src/components/ui/status-badge.tsx`) is canonical and owns the colors. Variants: `success`, `error`, `muted`. It draws `statusSuccess` / `statusDanger` text on `statusSuccessBackground` / `statusDangerBackground` with a 4px radius.
 
 Status dots — the small filled circles next to a host or agent name — are `borderRadius.full` filled with the status color (`statusSuccess`, `statusWarning`, `statusDanger`, or `foregroundMuted`). They sit in the trailing slot of a sidebar row or as a leading marker on a status pill.
 
@@ -263,7 +262,7 @@ Bespoke pills in `host-page.tsx`, `agent-list.tsx`, and `sidebar-workspace-list.
 
 | Pattern                                             | Reference                                                                                                                                                                      |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| App sidebar and drawer                              | `packages/app/src/components/gumloop-shell/sidebar.tsx`, `packages/app/src/components/gumloop-shell/drawer.tsx`; classic shell: `packages/app/src/components/left-sidebar.tsx` |
+| App sidebar and drawer                              | `packages/app/src/components/gumloop-shell/sidebar.tsx`, `packages/app/src/components/gumloop-shell/drawer.tsx`                                                                |
 | Sidebar navigation row                              | `packages/app/src/components/gumloop-shell/row.tsx`                                                                                                                            |
 | Full-screen page header                             | `packages/app/src/components/headers/page-header.tsx`                                                                                                                          |
 | List+detail (compact stack, desktop sidebar+pane)   | `packages/app/src/screens/settings-screen.tsx`, `packages/app/src/screens/projects-screen.tsx`                                                                                 |

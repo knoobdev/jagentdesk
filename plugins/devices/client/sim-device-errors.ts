@@ -7,7 +7,7 @@ const ERROR_COPY: Record<string, string> = {
   unsupported_on_platform: "This device does not support that action.",
   device_not_found: "The device is no longer connected to the host.",
   device_not_ready: "The device is not ready yet. Follow the steps above.",
-  sideload_unavailable: "Signing with an Apple account is not available on this host yet.",
+  sideload_unavailable: "Signing the control app needs the Sideload plugin.",
   account_required: "Choose the Apple account to sign WebDriverAgent with.",
   no_apple_account: "Sign in with an Apple ID to turn on touch.",
   apple_account_required: "Sign in with an Apple ID to turn on touch.",

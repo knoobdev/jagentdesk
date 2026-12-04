@@ -2,16 +2,10 @@
   "kind": "builtin",
   "id": "devices",
   "name": "Devices & simulators",
-  "description": "Control devices and simulators, and sideload apps.",
+  "description": "Control devices and simulators.",
   "defaultEnabled": true,
   "requires": [],
-  "hostCapabilities": [
-    "iosSimulators",
-    "androidDevices",
-    "androidPhysical",
-    "iosPhysical",
-    "iosSideload"
-  ],
+  "hostCapabilities": ["iosSimulators", "androidDevices", "androidPhysical", "iosPhysical"],
   "builtinOrder": 10,
   "builtinEntrypoints": {
     "server": "server/index.ts",

@@ -1312,6 +1312,7 @@ export const ptBR: TranslationResources = {
       noHost: "Nenhum host",
       switchTitle: "Trocar host",
       searchPlaceholder: "Buscar hosts...",
+      allHosts: "Todos os hosts",
     },
     actions: {
       addProject: "Adicionar projeto",

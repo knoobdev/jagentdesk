@@ -272,7 +272,6 @@ export { usageHistoryQueryKey, type UsageHistory } from "@/data/usage-history-qu
 export {
   useGumloopDesktopShell,
   useGumloopPageGutterStyle,
-  useIsGumloopTheme,
 } from "@/components/gumloop-shell/use-gumloop-chrome";
 
 // Fingerprint profile patches are shared with the desktop browser pane's profile sync.
@@ -357,3 +356,9 @@ export type {
 } from "./host";
 export { ChatActionCard, ChatCardButton } from "@/agent-stream/view";
 export { SettingsCard, SettingsRow } from "@/components/settings";
+export {
+  AppleAccountSetupUnavailable,
+  BuiltinAppleAccountSetup,
+  useAppleAccountSetupAvailable,
+} from "./apple-account-setup";
+export type { BuiltinAppleAccountSetupProps } from "./host";

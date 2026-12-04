@@ -22,7 +22,6 @@ import { useDatabaseViewStore } from "./database-view-store";
 import { useDatabaseChatStore } from "../../../packages/app/src/plugins/builtin/host-api";
 import { usePanelStore } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
-import { useIsGumloopTheme } from "../../../packages/app/src/plugins/builtin/host-api";
 import {
   gumloopListStyles,
   gumloopTabStyles,
@@ -44,25 +43,21 @@ type DbTab =
     }
   | { kind: "console" | "er" | "search"; id: string; label: string };
 
-/** Open-tab chip: Gumloop's underlined text tab replaces the boxed editor tab. */
-function dbTabStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tab, active && styles.tabActive];
+/** Open-tab chip: Gumloop's underlined text tab. */
+function dbTabStyle(active: boolean) {
   return [styles.tabGumloop, active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab];
 }
 
-function dbTabLabelStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.tabLabel, active && styles.tabLabelActive];
+function dbTabLabelStyle(active: boolean) {
   return [styles.tabLabelGumloop, active ? gumloopTabStyles.textActive : gumloopTabStyles.text];
 }
 
-/** Data / Structure switch: pill segments in classic, underlined text tabs in Gumloop. */
-function switchBtnStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.switchBtn, active && styles.switchBtnActive];
+/** Data / Structure switch: underlined text tabs. */
+function switchBtnStyle(active: boolean) {
   return active ? gumloopTabStyles.tabActive : gumloopTabStyles.tab;
 }
 
-function switchTextStyle(isGumloop: boolean, active: boolean) {
-  if (!isGumloop) return [styles.switchText, active && styles.switchTextActive];
+function switchTextStyle(active: boolean) {
   return active ? gumloopTabStyles.textActive : gumloopTabStyles.text;
 }
 
@@ -80,10 +75,9 @@ function DbTabChip({
 }) {
   const activate = useCallback(() => onActivate(tab), [onActivate, tab]);
   const close = useCallback(() => onClose(tab.id), [onClose, tab.id]);
-  const isGumloop = useIsGumloopTheme();
   return (
-    <Pressable style={dbTabStyle(isGumloop, active)} onPress={activate}>
-      <Text style={dbTabLabelStyle(isGumloop, active)} numberOfLines={1}>
+    <Pressable style={dbTabStyle(active)} onPress={activate}>
+      <Text style={dbTabLabelStyle(active)} numberOfLines={1}>
         {tab.label}
       </Text>
       <Pressable onPress={close} hitSlop={6} style={styles.tabClose} accessibilityLabel="Close tab">
@@ -105,12 +99,11 @@ function DbTabStrip({
   onActivate: (tab: DbTab) => void;
   onClose: (id: string) => void;
 }) {
-  const isGumloop = useIsGumloopTheme();
   return (
     <ScrollView
       horizontal
-      style={isGumloop ? styles.tabBarGumloop : styles.tabBar}
-      contentContainerStyle={isGumloop ? styles.tabBarContentGumloop : styles.tabBarContent}
+      style={styles.tabBarGumloop}
+      contentContainerStyle={styles.tabBarContentGumloop}
       showsHorizontalScrollIndicator={false}
     >
       {tabs.map((t) => (
@@ -150,7 +143,6 @@ export function DatabaseBrowseScreen({
   const insets = useSafeAreaInsets();
   const isCompact = useIsCompactFormFactor();
   const router = useRouter();
-  const isGumloop = useIsGumloopTheme();
 
   const selectedObject = useDatabaseNavStore((s) => s.selectedObject);
   const showingConsole = useDatabaseNavStore((s) => s.showingConsole);
@@ -394,18 +386,12 @@ export function DatabaseBrowseScreen({
       );
     content = (
       <View style={styles.leftColumn}>
-        <View style={isGumloop ? styles.viewSwitchGumloop : styles.viewSwitch}>
-          <Pressable
-            style={switchBtnStyle(isGumloop, objectView === "data")}
-            onPress={showDataView}
-          >
-            <Text style={switchTextStyle(isGumloop, objectView === "data")}>Data</Text>
+        <View style={styles.viewSwitchGumloop}>
+          <Pressable style={switchBtnStyle(objectView === "data")} onPress={showDataView}>
+            <Text style={switchTextStyle(objectView === "data")}>Data</Text>
           </Pressable>
-          <Pressable
-            style={switchBtnStyle(isGumloop, objectView === "structure")}
-            onPress={showStructureView}
-          >
-            <Text style={switchTextStyle(isGumloop, objectView === "structure")}>Structure</Text>
+          <Pressable style={switchBtnStyle(objectView === "structure")} onPress={showStructureView}>
+            <Text style={switchTextStyle(objectView === "structure")}>Structure</Text>
           </Pressable>
         </View>
         {inner}
@@ -472,10 +458,9 @@ export function DatabaseBrowseScreen({
 }
 
 function Meta({ label, value }: { label: string; value: string }) {
-  const isGumloop = useIsGumloopTheme();
   return (
     <View style={styles.meta}>
-      <Text style={[styles.metaLabel, isGumloop && gumloopListStyles.columnHeader]}>{label}</Text>
+      <Text style={[styles.metaLabel, gumloopListStyles.columnHeader]}>{label}</Text>
       <Text style={styles.metaValue} numberOfLines={1}>
         {value}
       </Text>
@@ -503,16 +488,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     minHeight: 0,
   },
   // Open-object tab strip (DataGrip-style) above the content pane.
-  tabBar: {
-    flexGrow: 0,
-    flexShrink: 0,
-    borderBottomWidth: theme.borderWidth[1],
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface0,
-  },
-  tabBarContent: {
-    alignItems: "stretch",
-  },
   tabBarGumloop: {
     flexGrow: 0,
     flexShrink: 0,
@@ -535,32 +510,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   tabLabelGumloop: {
     flexShrink: 1,
   },
-  tab: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1.5],
-    maxWidth: 220,
-    paddingLeft: theme.spacing[3],
-    paddingRight: theme.spacing[2],
-    paddingVertical: theme.spacing[2],
-    borderRightWidth: theme.borderWidth[1],
-    borderRightColor: theme.colors.border,
-    borderBottomWidth: 2,
-    borderBottomColor: "transparent",
-  },
-  tabActive: {
-    backgroundColor: theme.colors.surface1,
-    borderBottomColor: theme.colors.accent,
-  },
-  tabLabel: {
-    flexShrink: 1,
-    fontSize: theme.fontSize.xs,
-    fontFamily: theme.fontFamily.mono,
-    color: theme.colors.foregroundMuted,
-  },
-  tabLabelActive: {
-    color: theme.colors.foreground,
-  },
   tabClose: {
     padding: 2,
     borderRadius: theme.borderRadius.sm,
@@ -582,14 +531,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.foreground,
   },
-  viewSwitch: {
-    flexDirection: "row",
-    gap: theme.spacing[1],
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1.5],
-    borderBottomWidth: theme.borderWidth[1],
-    borderBottomColor: theme.colors.border,
-  },
   viewSwitchGumloop: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -598,21 +539,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     paddingTop: theme.spacing[1.5],
     borderBottomWidth: 1,
     borderBottomColor: theme.chrome.cardBorder,
-  },
-  switchBtn: {
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1],
-    borderRadius: theme.borderRadius.md,
-  },
-  switchBtnActive: {
-    backgroundColor: theme.colors.surface2,
-  },
-  switchText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.foregroundMuted,
-  },
-  switchTextActive: {
-    color: theme.colors.foreground,
   },
   overview: {
     flex: 1,

@@ -120,12 +120,11 @@ describe("Gumloop spec 38 §2 / §3", () => {
       }
     },
   );
-  it("defaults to Gumloop, removes ClickUp choices, and retains fonts and the Paseo shell", () => {
+  it("defaults to Gumloop, removes ClickUp choices, and retains fonts", () => {
     expect(DEFAULT_THEME).toBe("gumloop");
     expect(Object.keys(THEME_TO_UNISTYLES)).not.toContain("clickup");
     expect(Object.keys(THEME_TO_UNISTYLES)).not.toContain("clickupDark");
     expect(gumloopLightTheme.fontFamily).toEqual(lightTheme.fontFamily);
     expect(gumloopDarkTheme.fontFamily).toEqual(darkTheme.fontFamily);
-    expect(darkTheme.chrome.kind).toBe("classic");
   });
 });

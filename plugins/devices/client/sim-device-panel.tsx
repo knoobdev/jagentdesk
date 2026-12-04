@@ -27,6 +27,7 @@ import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { DeviceInputAction } from "@jagentdesk/protocol/remote-devices/wire";
 import type { SimButton, SimDevice } from "@jagentdesk/protocol/simulator/rpc-schemas";
 import {
+  AppleAccountSetupUnavailable,
   Button,
   LiveRateBadge,
   LiveTyping,
@@ -36,6 +37,7 @@ import {
   confirmDialog,
   isNative,
   isWeb,
+  useAppleAccountSetupAvailable,
   useIsCompactFormFactor,
   useSessionStore,
   type KeyboardSinkHandle,
@@ -202,14 +204,21 @@ function ControlOffCard({
 }
 
 function ReadinessCard({
+  serverId,
   device,
   onEnableTouch,
 }: {
+  serverId: string;
   device: SimDevice;
   onEnableTouch: () => void;
 }) {
+  const signingAvailable = useAppleAccountSetupAvailable(serverId);
   const readiness = device.readiness ?? "ready";
   if (readiness === "ready") return null;
+  // ADR-0085: signing WebDriverAgent needs the Sideload built-in; the screen still shows.
+  if (needsTouchSetup(device) && !signingAvailable) {
+    return <AppleAccountSetupUnavailable serverId={serverId} />;
+  }
   // Spec 27.4: touch not set up is not a blocker; the screen already shows.
   if (needsTouchSetup(device)) {
     return (
@@ -620,7 +629,9 @@ export function SimDevicePanel({
           </Button>
         </View>
       ) : null}
-      {enabled ? <ReadinessCard device={device} onEnableTouch={touch.open} /> : null}
+      {enabled ? (
+        <ReadinessCard serverId={serverId} device={device} onEnableTouch={touch.open} />
+      ) : null}
       {error ? (
         <Text style={styles.error} testID="device-error">
           {error}

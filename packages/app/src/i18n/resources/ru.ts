@@ -1355,6 +1355,7 @@ export const ru: TranslationResources = {
       noHost: "Нет хоста",
       switchTitle: "Сменить хост",
       searchPlaceholder: "Поиск хостов...",
+      allHosts: "Все хосты",
     },
     actions: {
       addProject: "Добавить проект",

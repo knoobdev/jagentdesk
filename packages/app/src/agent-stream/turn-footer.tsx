@@ -1,10 +1,9 @@
 import { GUMLOOP_MESSAGE_INDENT } from "@/components/gumloop-shell/chat-layout";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import type { AgentMetric } from "@jagentdesk/protocol/agent-types";
 import React, { memo, useCallback, useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { SPACING, type Theme } from "@/styles/theme";
+import { StyleSheet } from "react-native-unistyles";
+import { SPACING } from "@/styles/theme";
 import type { TurnTiming } from "@/timeline/turn-time";
 import { getAssistantReply, type StreamItem } from "@/types/stream";
 import {
@@ -21,16 +20,8 @@ import {
 import type { TurnFooterHost } from "./layout";
 import { AssistantForkMenu } from "@/components/assistant-fork-menu";
 import { isGuestShareMode } from "@/screens/share/guest-share-mode";
-import { SyncedLoader } from "@/components/synced-loader";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 
-const ThemedSyncedLoader = withUnistyles(SyncedLoader);
-const workingIndicatorColorMapping = (theme: Theme) => ({
-  color:
-    theme.colorScheme === "light"
-      ? theme.colors.palette.amber[700]
-      : theme.colors.palette.amber[500],
-});
 export const TURN_FOOTER_BOTTOM_SPACING = SPACING[8];
 // Every footer variant (running, completed with Copy, completed with only its duration) gets
 // this content height, so a turn ending swaps the footer's controls without moving the rows
@@ -136,18 +127,13 @@ const WorkingIndicator = memo(function WorkingIndicator({
   inFlightTurnStartedAt?: Date | null;
   onForkInFlightTurn?: InFlightTurnForkHandler;
 }) {
-  const gumloop = useIsGumloopTheme();
   const active = useRetainedPanelActive();
   return (
     <View style={stylesheet.turnFooterContent}>
       <View style={stylesheet.workingLoader}>
-        {gumloop ? (
-          <View style={stylesheet.thinkingDot} />
-        ) : (
-          <ThemedSyncedLoader size={14} uniProps={workingIndicatorColorMapping} />
-        )}
+        <View style={stylesheet.thinkingDot} />
       </View>
-      {gumloop ? <Text style={stylesheet.thinkingLabel}>Thinking…</Text> : null}
+      <Text style={stylesheet.thinkingLabel}>Thinking…</Text>
       {/* Match the completed-turn footer: actions precede timing metadata. Guests must not fork the
           agent (ADR-0019 — fork_context is out of the guest scope), so hide it on the guest surface. */}
       {onForkInFlightTurn && !isGuestShareMode() ? (
@@ -238,14 +224,9 @@ function CompletedTurnFooter({
 function TurnFooterRow({ children }: { children: ReactNode }) {
   // The Gumloop chat indents agent turns under the avatar; the footer follows, so the copy
   // glyph lines up with the reply text (spec 38 §4.4).
-  const isGumloop = useIsGumloopTheme();
   const rowStyle = useMemo(
-    () => [
-      stylesheet.streamItemWrapper,
-      stylesheet.turnFooterRow,
-      isGumloop && stylesheet.turnFooterRowGumloop,
-    ],
-    [isGumloop],
+    () => [stylesheet.streamItemWrapper, stylesheet.turnFooterRow, stylesheet.turnFooterRowGumloop],
+    [],
   );
   return (
     <View style={rowStyle} testID="turn-footer">

@@ -10,10 +10,7 @@ import { Button } from "../../../packages/app/src/plugins/builtin/host-api";
 import { Skeleton, useSkeletonPulse } from "../../../packages/app/src/plugins/builtin/host-api";
 import { confirmDialog } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useIsCompactFormFactor } from "../../../packages/app/src/plugins/builtin/host-api";
-import {
-  gumloopListStyles,
-  useIsGumloopTheme,
-} from "../../../packages/app/src/plugins/builtin/host-api";
+import { gumloopListStyles } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useHostRuntimeClient } from "../../../packages/app/src/plugins/builtin/host-api";
 import type {
   DaemonClient,
@@ -589,7 +586,6 @@ function ServersHome({
   onAuthSubmit: (serverId: string, answers: string[] | null) => void;
 }) {
   const isCompact = useIsCompactFormFactor();
-  const gumloopDesktop = useIsGumloopTheme() && !isCompact;
   const [tab, setTab] = useState<ServersTabId>("servers");
   const [query, setQuery] = useState("");
   const [selectedTags, setSelectedTags] = useState<ReadonlySet<string>>(new Set());
@@ -690,9 +686,9 @@ function ServersHome({
     () => [
       styles.contentContainer,
       styles.contentBelowHeader,
-      gumloopDesktop && gumloopListStyles.pageContent,
+      !isCompact && gumloopListStyles.pageContent,
     ],
-    [gumloopDesktop],
+    [isCompact],
   );
 
   return (

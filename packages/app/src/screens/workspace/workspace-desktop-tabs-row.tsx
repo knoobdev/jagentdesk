@@ -6,7 +6,6 @@ import { useInstalledPlugins } from "@/plugins/registry";
 import { useBuiltinInspectorTabs } from "@/plugins/builtin/surfaces";
 import { pluginPanelSupportsLocation } from "@/plugins/workspace-panels/locations";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import React, {
   useCallback,
   useEffect,
@@ -641,15 +640,14 @@ function TabChip({
   );
 
   const tabAccessibilityState = useMemo(() => ({ selected: isActive }), [isActive]);
-  // Gumloop marks the active view tab with an underline; the classic shell uses a top edge.
-  const isGumloop = useIsGumloopTheme();
+  // The active view tab is marked with an underline.
   const tabFocusIndicatorStyle = useMemo(
     () => [
       styles.tabFocusIndicator,
       !isFocused && styles.tabFocusIndicatorUnfocused,
-      isGumloop && styles.tabFocusIndicatorUnderline,
+      styles.tabFocusIndicatorUnderline,
     ],
-    [isGumloop, isFocused],
+    [isFocused],
   );
   const tabLabelSkeletonStyle = useMemo(
     () => [
@@ -661,11 +659,11 @@ function TabChip({
   const tabLabelStyle = useMemo(
     () => [
       styles.tabLabel,
-      isGumloop && styles.gumloopTabLabel,
+      styles.gumloopTabLabel,
       isHighlighted && styles.tabLabelActive,
       showTrailingAffordance && styles.tabLabelWithCloseButton,
     ],
-    [isGumloop, isHighlighted, showTrailingAffordance],
+    [isHighlighted, showTrailingAffordance],
   );
 
   return (
@@ -1026,10 +1024,9 @@ export function WorkspaceDesktopTabsRow({
     [layout.requiresHorizontalScrollFallback],
   );
 
-  const gumloop = useIsGumloopTheme();
   const rowStyle = useMemo(
-    () => [styles.tabsContainer, gumloop && host === "explorer" && styles.gumloopInspectorTabs],
-    [gumloop, host],
+    () => [styles.tabsContainer, host === "explorer" && styles.gumloopInspectorTabs],
+    [host],
   );
   const row = (
     <View style={rowStyle} testID="workspace-tabs-row" onLayout={handleTabsContainerLayout}>

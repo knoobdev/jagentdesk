@@ -47,7 +47,6 @@ import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { RetainedChatContent } from "./retained-chat-content";
 import { Button } from "@/components/ui/button";
-import { useIsGumloopTheme } from "@/components/gumloop-shell/use-gumloop-chrome";
 import { Composer } from "@/composer";
 import { BuiltinAgentItems, BuiltinComposerDocks } from "@/plugins/builtin/surfaces";
 import { getActiveMessageSubmissions } from "@/composer/submission/model";
@@ -1340,11 +1339,10 @@ function TimelineSyncErrorCallout({
   onRetry: () => void;
 }) {
   const { t } = useTranslation();
-  const gumloop = useIsGumloopTheme();
   // Same rail and max width as the composer below it, so the two share left and right edges.
   return (
     <View
-      style={[styles.timelineSyncCalloutRail, gumloop && styles.timelineSyncCalloutRailGumloop]}
+      style={[styles.timelineSyncCalloutRail, styles.timelineSyncCalloutRailGumloop]}
       dataSet={CHAT_COLUMN_RAIL_DATASET}
     >
       <View style={styles.timelineSyncCallout} testID="agent-timeline-sync-error">

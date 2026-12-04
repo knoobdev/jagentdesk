@@ -1324,6 +1324,7 @@ export const es: TranslationResources = {
       noHost: "Sin anfitrión",
       switchTitle: "Cambiar de anfitrión",
       searchPlaceholder: "Buscar hosts...",
+      allHosts: "Todos los hosts",
     },
     actions: {
       addProject: "Agregar proyecto",
