@@ -453,3 +453,13 @@ test("shutdown during observation setup owns rejection of the already-canceled n
   expect(await state.store.list()).toHaveLength(1);
   expect(state.delivery.prompts).toEqual([]);
 });
+
+test("finish notifications default to activeTurnBehavior steer", async () => {
+  const state = await scenario();
+  await state.service.register(intent);
+  await until(() => state.observation.waits.length === 1);
+
+  state.observation.waits[0]!.result.resolve(outcome("idle"));
+  await until(() => state.delivery.messages.length === 1);
+  expect(state.delivery.messages.map((message) => message.activeTurnBehavior)).toEqual(["steer"]);
+});

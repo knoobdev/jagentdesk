@@ -4671,7 +4671,7 @@ describe("send_agent_prompt MCP tool", () => {
     await vi.waitFor(() => expect(childFinishSubscriptionCount(spies.agentManager)).toBe(1));
     expect(spies.agentManager.waitForAgentEvent).not.toHaveBeenCalled();
     expect(response.structuredContent.guidance).toBe(
-      "Queued. The agent is idle, so your message starts a turn in about 2 seconds. You will get notified when the prompted agent finishes, errors, or needs permission. Do not poll for status; continue with other work until the notification arrives.",
+      "The agent is idle, so your message starts a turn now. You will get notified when the prompted agent finishes, errors, or needs permission. Do not poll for status; continue with other work until the notification arrives.",
     );
   });
 
@@ -6791,7 +6791,7 @@ describe("speak MCP tool", () => {
 describe("agent snapshot MCP serialization", () => {
   const logger = createTestLogger();
 
-  it("queues agent-to-agent prompts by default and honors an explicit interrupt", async () => {
+  it("steers agent-to-agent prompts by default and honors an explicit interrupt", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
     spies.agentManager.getAgent.mockImplementation((agentId: string) =>
       createManagedAgent({ id: agentId, cwd: "/tmp/workspace" }),
@@ -6809,7 +6809,13 @@ describe("agent snapshot MCP serialization", () => {
     expect(steered.success).toBe(true);
     await tool.handler({ ...(steered.data as Record<string, unknown>), notifyOnFinish: false });
     await vi.waitFor(() => expect(spies.agentManager.streamAgent).toHaveBeenCalled());
-    expect(spies.agentManager.steerOrReplaceActiveTurn).not.toHaveBeenCalled();
+    // An agent's default steer never replaces a turn the provider cannot steer (Paseo #11915).
+    expect(spies.agentManager.steerOrReplaceActiveTurn).toHaveBeenCalledWith(
+      "child-agent",
+      expect.anything(),
+      expect.objectContaining({ allowReplace: false }),
+      expect.anything(),
+    );
 
     spies.agentManager.steerOrReplaceActiveTurn.mockClear();
     await tool.handler({

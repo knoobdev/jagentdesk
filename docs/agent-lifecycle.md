@@ -90,9 +90,14 @@ turn end as a settled `finished`.
 
 ## Agent messages
 
-Agent sends default to `queue`. The recipient finishes its running turn, including compaction,
-then collects messages for two quiet seconds, capped at ten seconds from the first arrival.
-Finish notifications and change-request updates always queue. Bots and ORC use the same queue.
+Agent sends and finish notifications default to `steer` (Paseo #11915): the message enters the
+running turn without cutting it. On a provider that cannot steer (`AgentManager.canSteer` is false,
+ACP agents for example) a `steer` is admitted as `queue`, and a provider that refuses one steer
+mid-turn keeps the message queued; neither interrupts the turn. Finish notifications collect for
+two quiet seconds before they steer, so parallel completions arrive together. A `queue` message
+waits for the running turn to end, including compaction, then collects for two quiet seconds,
+capped at ten seconds from the first arrival. Change-request updates queue. Bots and ORC use the
+same queue.
 
 The host owns the queue for every sender (Paseo #11424): the app, bots, ORC, MCP and CLI senders,
 finish notifications and change-request updates. A message is saved in the
@@ -100,17 +105,21 @@ finish notifications and change-request updates. A message is saved in the
 send is acknowledged and leaves it once the provider admitted it, so a restart keeps it. After a
 crash, a message that was being handed over when the daemon died is sent again unless the agent's
 history already holds it. A shutdown no longer flushes the queue into busy agents; it waits only
-for a hand-over in flight. A provider that refuses to start a turn leaves the message queued and
-holds the queue. The queue saves text and attachments, not the provider prompt: inline images
+for a hand-over in flight. A dispatch that fails for a passing reason (a refused turn start, a run
+start that times out, a mode or RPC error) returns the batch to the queue and holds the queue until
+the next prompt; only a message that cannot be built at all (a missing local attachment) is dropped. The queue saves text and attachments, not the provider prompt: inline images
 become uploaded files, native skills are saved as ids and their invocation is built at delivery,
 and a person's queued message gets its memories (spec 41) when it is delivered. A sender's
 `beforeDispatch` hook (a bot's typing indicator, a background prompt arming its finish notice) is
 not saved; after a restart the restored message is delivered without it.
 
-Explicit `steer` joins the running turn; providers that cannot steer interrupt instead.
-`interrupt` replaces the turn. Both carry earlier queued messages in admission order. A user
-prompt carries the same queue and defaults to interrupt. Stop retains the queue for the next
-prompt when it stops a running or starting turn; stopping an idle recipient holds nothing.
+An agent's `steer` or `interrupt` carries earlier agent-queued messages ahead of it, in admission
+order, and leaves a person's queued messages where they are. A person's direct prompt (`steer` or
+`interrupt`, the default) runs by itself: the queue stays in the queue track and drains after that
+turn. A direct provider switch queues behind the messages meant for the current provider. Stop holds
+the queue when it stops a running or starting turn; stopping an idle recipient holds nothing. A held
+queue waits for a person's next direct prompt (which reopens it to drain after that turn), a newly
+admitted message, or Send now.
 
 A person, plugin or UI action may also send `queue`. It waits behind a running turn like an agent
 message but skips the quiet window, so an idle recipient starts at once. Sent alone it reaches the
@@ -395,8 +404,8 @@ Rows take these commands:
   already started sending the row, the draft stays as it is.
 - **Cancel** withdraws the row.
 
-A message you send directly (`steer` or `interrupt`) takes the queued rows with it, ahead of your
-text.
+A message you send directly (`steer` or `interrupt`) runs right away without taking the queued
+rows; they stay in the track and go after that turn ends (unless Stop held them).
 
 A queued message can carry a provider switch (`providerSwitch`, sent by other clients or the
 SDK); its row names the target and the host switches with `switchAgentProvider` when the message's

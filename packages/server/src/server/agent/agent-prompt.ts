@@ -97,9 +97,14 @@ async function steerOrReplaceActiveRun(
   if (options?.activeTurnBehavior !== "steer") {
     return null;
   }
-  const steerOptions = options.clearPendingPermissions
-    ? { ...options.runOptions, clearPendingPermissions: true }
-    : options.runOptions;
+  const steerOptions =
+    options.runOptions || options.clearPendingPermissions || options.replaceRunning === false
+      ? {
+          ...options.runOptions,
+          ...(options.clearPendingPermissions ? { clearPendingPermissions: true } : {}),
+          ...(options.replaceRunning === false ? { allowReplace: false } : {}),
+        }
+      : undefined;
   const result = await agentManager.steerOrReplaceActiveTurn(
     agentId,
     prompt,
@@ -108,6 +113,9 @@ async function steerOrReplaceActiveRun(
   );
   if (result.status === "steered") {
     return { disposition: "steered" };
+  }
+  if (result.status === "busy") {
+    throw new AgentTurnBusyError(`Agent ${agentId} is running`);
   }
   if (result.status === "replaced") {
     return { disposition: "turn_started", iterator: result.iterator };
@@ -342,6 +350,8 @@ export interface SendPromptToAgentParams {
    */
   source?: AgentPromptSource;
   activeTurnBehavior?: ActiveTurnBehavior;
+  /** Override whether an active turn that cannot steer may be interrupted/replaced. */
+  replaceRunning?: boolean;
   runOptions?: AgentRunOptions;
   /** Optional mode to set on the agent before the run starts. */
   sessionMode?: string;
@@ -587,7 +597,11 @@ export function getAgentMessageDelivery(
             sessionMode: request.sessionMode,
             providerSwitch: request.providerSwitch,
           })
-        : await sendPreparedPromptToAgent({ ...send, sessionMode: request.sessionMode });
+        : await sendPreparedPromptToAgent({
+            ...send,
+            replaceRunning: request.replaceRunning,
+            sessionMode: request.sessionMode,
+          });
       if (result.disposition === "turn_started") {
         await waitForQueuedRunStart(context.agentManager, request.recipientId, result.started);
       }
@@ -757,7 +771,7 @@ async function dispatchPrompt(
     : params.runOptions;
 
   return await startAgentRun(params.agentManager, params.agentId, prompt, params.logger, {
-    replaceRunning: !params.idleOnly,
+    replaceRunning: params.replaceRunning ?? !params.idleOnly,
     idleOnly: params.idleOnly,
     admit: params.admit,
     activeTurnBehavior: params.activeTurnBehavior,
@@ -1078,7 +1092,8 @@ export function setupFinishNotification(
           ...(record?.title ? { title: record.title } : {}),
           event: finishNotificationEvents[reason],
         },
-        activeTurnBehavior: "queue",
+        // A finish report steers when the provider supports it and queues until turn end otherwise.
+        activeTurnBehavior: "steer",
         unarchive: false,
       },
     );
