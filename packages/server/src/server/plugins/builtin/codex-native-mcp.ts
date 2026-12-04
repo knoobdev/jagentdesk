@@ -1,9 +1,5 @@
 import { mkdir } from "node:fs/promises";
 import pino, { type Logger } from "pino";
-import {
-  CodexAppServerClient,
-  CodexAppServerRpcError,
-} from "../../agent/providers/codex/app-server-transport.js";
 import { ensurePrivateDirectory } from "../../private-files.js";
 import { spawnProcess } from "../../../utils/spawn.js";
 
@@ -24,9 +20,13 @@ export interface NativeMcpRpcClient {
   dispose(): Promise<void>;
 }
 
-/** JSON-RPC "Method not found": the Codex binary predates native MCP calls. */
+/**
+ * JSON-RPC "Method not found": the Codex binary predates native MCP calls. Read from the error's
+ * code (CodexAppServerRpcError carries it) so this module never loads the Codex provider
+ * transport: host-api is in every idle daemon, the provider classes load on first use (spec 47.1).
+ */
 export function isNativeMcpUnknownMethod(error: unknown): boolean {
-  return error instanceof CodexAppServerRpcError && error.code === -32601;
+  return error instanceof Error && (error as { code?: unknown }).code === -32601;
 }
 
 /**
@@ -74,6 +74,8 @@ export async function spawnCodexNativeMcpClient(input: {
   );
   if (!child.stdin || !child.stdout || !child.stderr)
     throw new Error("Codex app-server started without pipe stdio");
+  const { CodexAppServerClient } =
+    await import("../../agent/providers/codex/app-server-transport.js");
   return new CodexAppServerClient(child as never, nativeMcpLogger());
 }
 
