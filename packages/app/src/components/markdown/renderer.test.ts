@@ -12,6 +12,11 @@ import { prepareMarkdownSource, PENDING_MARKDOWN_IMAGE } from "./source";
 import { normalizeMarkdownHtml } from "./html";
 import { createStreamingMarkdownSplitter } from "./streaming";
 
+// No prose pattern means the source cannot hold a prose link.
+function proseLinks(text: string, pattern: RegExp | undefined): string[] {
+  return pattern ? [...text.matchAll(pattern)].map(([match]) => match) : [];
+}
+
 describe("shared Markdown source adaptation", () => {
   it("keeps paragraphs, fences and quotes together for the library", () => {
     const source = "First paragraph.\n\nSecond paragraph.\n\n```ts\nconst n = 1;\n```\n\n> Quote";
@@ -333,9 +338,7 @@ it.each([
 
 it("recognizes bare Unicode filenames and preserves inline-code URLs", () => {
   const prepared = prepareMarkdownSource("Read 说明.md, or `https://example.com`.");
-  expect([..."说明.md,".matchAll(prepared.linkRecognition.text)].map(([text]) => text)).toEqual([
-    "说明.md",
-  ]);
+  expect(proseLinks("说明.md,", prepared.linkRecognition.text)).toEqual(["说明.md"]);
   expect(prepared.linkRecognition.inlineCode?.test("https://example.com")).toBe(true);
 });
 
@@ -908,7 +911,7 @@ it.each([
   "２０２４/１０/１６",
 ])("leaves non-path tokens unlinked in prose and inline code: %s", (token) => {
   const { linkRecognition } = prepareMarkdownSource(`Value ${token}, then continue.`);
-  expect([...`Value ${token}, then continue.`.matchAll(linkRecognition.text)]).toEqual([]);
+  expect(proseLinks(`Value ${token}, then continue.`, linkRecognition.text)).toEqual([]);
   expect(linkRecognition.inlineCode.test(token)).toBe(false);
 });
 
@@ -934,9 +937,7 @@ it.each([
   "https://example.com/path",
 ])("recognizes complete paths and URLs in prose and inline code: %s", (token) => {
   const { linkRecognition } = prepareMarkdownSource(`Open ${token} then continue.`);
-  expect(
-    [...`Open ${token} then continue.`.matchAll(linkRecognition.text)].map(([text]) => text),
-  ).toEqual([token]);
+  expect(proseLinks(`Open ${token} then continue.`, linkRecognition.text)).toEqual([token]);
   expect(linkRecognition.inlineCode.test(token)).toBe(true);
 });
 
@@ -950,15 +951,22 @@ it.each([
   "src/123",
 ])("requires stronger path intent in prose while preserving inline code: %s", (token) => {
   const { linkRecognition } = prepareMarkdownSource(`Compare ${token}, then continue.`);
-  expect([...`Compare ${token}, then continue.`.matchAll(linkRecognition.text)]).toEqual([]);
+  expect(proseLinks(`Compare ${token}, then continue.`, linkRecognition.text)).toEqual([]);
   expect(linkRecognition.inlineCode.test(token)).toBe(true);
+});
+
+it("leaves the prose pattern out only when the source cannot hold a prose link", () => {
+  expect(prepareMarkdownSource("Plain prose. It ends here.").linkRecognition.text).toBeUndefined();
+  for (const source of ["See a/b", "C:\\dir", "Open file.ts", "https://x.dev", "e.g. this"]) {
+    expect(prepareMarkdownSource(source).linkRecognition.text).toBeDefined();
+  }
 });
 
 it("keeps prose and inline-code recognition enabled through the native regex adapter", () => {
   const { linkRecognition } = prepareMarkdownSource("3/4 src/index.ts");
   const native = toNativeLinkRecognition(linkRecognition);
   expect(native.text).toMatchObject({
-    pattern: linkRecognition.text.source,
+    pattern: linkRecognition.text?.source,
     isDisabled: false,
     isDefault: false,
   });

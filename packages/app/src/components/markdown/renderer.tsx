@@ -1,5 +1,5 @@
 import { AppearanceStyleBoundary } from "@/components/appearance-style-boundary";
-import { memo, useId, useMemo, useRef, useState } from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import { withUnistyles } from "react-native-unistyles";
 import {
@@ -25,6 +25,7 @@ import { useMarkdownSource, type MarkdownImageContext } from "./images";
 import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
 
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
+type AssistantFileLinkActions = ReturnType<typeof useAssistantFileLinkActions>;
 const MD4C_FLAGS = { latexMath: false, hardSoftBreaks: true, admonitions: true };
 
 /**
@@ -137,7 +138,7 @@ const MarkdownPart = memo(function MarkdownPart({
   ...imageContext
 }: MarkdownPartProps) {
   const environment = useAssistantFileLinkEnvironment();
-  const actions = useAssistantFileLinkActions();
+  const actionsRef = useRef<AssistantFileLinkActions | null>(null);
   const environmentMatchesHost =
     !imageContext.serverId || imageContext.serverId === environment.serverId;
   const client =
@@ -164,6 +165,8 @@ const MarkdownPart = memo(function MarkdownPart({
   const pressLink = useStableEvent(({ url, sourceType }: LinkPressEvent) => {
     if (streaming && url === PENDING_MARKDOWN_LINK) return;
     const source = linkSource(url, sourceType);
+    const actions = actionsRef.current;
+    if (!actions) return;
     if (onLinkPress && !actions.canResolveFile(source)) onLinkPress(url);
     else actions.open(source, "main");
   });
@@ -205,6 +208,7 @@ const MarkdownPart = memo(function MarkdownPart({
           />
         ),
       )}
+      <FileLinkActionsBridge actionsRef={actionsRef} />
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
     </MarkdownStreamingContext.Provider>
   );
@@ -213,4 +217,20 @@ const MarkdownPart = memo(function MarkdownPart({
       <MarkdownRendererFrame imageSources={imageSources}>{content}</MarkdownRendererFrame>
     </AppearanceStyleBoundary>
   );
+});
+
+/**
+ * Link presses need the file-link actions, whose hook runs a query observer. A streaming part
+ * renders every reveal frame; this child renders only when the actions' own inputs change.
+ */
+const FileLinkActionsBridge = memo(function FileLinkActionsBridge({
+  actionsRef,
+}: {
+  actionsRef: RefObject<AssistantFileLinkActions | null>;
+}) {
+  const actions = useAssistantFileLinkActions();
+  useLayoutEffect(() => {
+    actionsRef.current = actions;
+  }, [actions, actionsRef]);
+  return null;
 });
