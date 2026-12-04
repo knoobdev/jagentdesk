@@ -340,7 +340,7 @@ meaning, restart recovery, idle runtime release, agent messages, and archive.
   the default fetch page is 200 items.
 - Timeline row `timestamp` values are canonical daemon-owned timestamps. Providers may supply original replay timestamps, but clients must not guess timestamp trust or hide time UI based on local clock heuristics.
 - Events stream to connected clients in real time; correctness is backed by authoritative timeline fetches and paged-to-completion catch-up.
-- Agent records persist to `$JAGENTDESK_HOME/agents/{cwd-with-dashes}/{agent-id}.json`. That storage path is derived from `cwd`, not from workspace id. The daemon keeps projected timeline items in memory; provider history is the durable transcript and rebuilds them on resume.
+- Agent records persist to `$JAGENTDESK_HOME/agents/{cwd-with-dashes}/{agent-id}.json`. That storage path is derived from `cwd`, not from workspace id. The daemon owns agent histories in its SQLite database (Paseo #11410); provider history is imported once and read again only by Reload agent or a rewind ([timeline-sync.md](timeline-sync.md#where-history-comes-from)).
 
 ## Right-sidebar boundary: directory-backed vs workspace-owned
 
