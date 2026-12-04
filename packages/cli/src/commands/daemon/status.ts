@@ -35,7 +35,16 @@ interface DaemonStatus {
   daemonVersion: string | null;
   desktopManaged: boolean;
   providers: ProviderBinaryStatus[];
+  /** Terminal processes the daemon's last cleanup could not confirm gone (Paseo #11658). */
+  terminalCleanupUnconfirmed?: TerminalCleanupUnconfirmed[];
   note?: string;
+}
+
+interface TerminalCleanupUnconfirmed {
+  pid: number;
+  role: string;
+  reason: string;
+  detail: string;
 }
 
 interface StatusRow {
@@ -133,6 +142,13 @@ function toStatusRows(status: DaemonStatus): StatusRow[] {
     { key: "Daemon Version", value: status.daemonVersion ?? "-" },
   ];
 
+  if (status.terminalCleanupUnconfirmed && status.terminalCleanupUnconfirmed.length > 0) {
+    rows.push({
+      key: "Terminal Cleanup Unconfirmed",
+      value: JSON.stringify(status.terminalCleanupUnconfirmed),
+    });
+  }
+
   if (status.note) {
     rows.push({ key: "Note", value: status.note });
   }
@@ -206,6 +222,7 @@ interface DaemonProbeResult {
   daemonVersion?: string | null;
   daemonNodeOverride?: string;
   daemonProviders?: ProviderBinaryStatus[];
+  terminalCleanupUnconfirmed?: TerminalCleanupUnconfirmed[];
   note?: string;
 }
 
@@ -264,6 +281,7 @@ async function probeDaemonOverWebsocket(args: {
       version: p.available ? null : (p.error ?? null),
       source: "daemon" as const,
     }));
+    const terminalCleanupUnconfirmed = statusPayload.terminalCleanupUnconfirmed;
 
     if (!state.running) {
       return {
@@ -271,6 +289,7 @@ async function probeDaemonOverWebsocket(args: {
         daemonVersion: statusPayload.version ?? daemonVersion,
         daemonNodeOverride: statusPayload.nodePath,
         daemonProviders,
+        terminalCleanupUnconfirmed,
         note: state.pidInfo
           ? `Connected daemon is reachable at ${host} even though local daemon PID ${state.pidInfo.pid} is stale`
           : `Connected daemon is reachable at ${host} but no local daemon PID file was found`,
@@ -282,6 +301,7 @@ async function probeDaemonOverWebsocket(args: {
       daemonVersion: statusPayload.version ?? daemonVersion,
       daemonNodeOverride: statusPayload.nodePath,
       daemonProviders,
+      terminalCleanupUnconfirmed,
     };
   } catch {
     return {
@@ -303,6 +323,7 @@ interface ProbeMergeState {
   daemonNode: string;
   daemonVersion: string | null;
   daemonProviders: ProviderBinaryStatus[] | undefined;
+  terminalCleanupUnconfirmed: TerminalCleanupUnconfirmed[] | undefined;
   note: string | undefined;
 }
 
@@ -314,6 +335,8 @@ function applyProbeToStatus(input: ProbeMergeState): Omit<ProbeMergeState, "prob
     daemonNode: probe.daemonNodeOverride ?? input.daemonNode,
     daemonVersion: probe.daemonVersion !== undefined ? probe.daemonVersion : input.daemonVersion,
     daemonProviders: probe.daemonProviders ?? input.daemonProviders,
+    terminalCleanupUnconfirmed:
+      probe.terminalCleanupUnconfirmed ?? input.terminalCleanupUnconfirmed,
     note: probe.note ? appendNote(input.note, probe.note) : input.note,
   };
 }
@@ -365,6 +388,7 @@ export async function runStatusCommand(
   let connectedDaemon: DaemonStatus["connectedDaemon"] = "not_probed";
   let daemonVersion: string | null = null;
   let daemonProviders: ProviderBinaryStatus[] | undefined;
+  let terminalCleanupUnconfirmed: TerminalCleanupUnconfirmed[] | undefined;
   const tailnet = selectTailnetStatus({ host: state.tailnetHost, listen: state.listen });
   let note: string | undefined;
 
@@ -375,16 +399,24 @@ export async function runStatusCommand(
 
   if (daemonTarget) {
     const probe = await probeDaemonOverWebsocket({ host: daemonTarget, state });
-    ({ connectedDaemon, localDaemon, daemonNode, daemonVersion, daemonProviders, note } =
-      applyProbeToStatus({
-        probe,
-        connectedDaemon,
-        localDaemon,
-        daemonNode,
-        daemonVersion,
-        daemonProviders,
-        note,
-      }));
+    ({
+      connectedDaemon,
+      localDaemon,
+      daemonNode,
+      daemonVersion,
+      daemonProviders,
+      terminalCleanupUnconfirmed,
+      note,
+    } = applyProbeToStatus({
+      probe,
+      connectedDaemon,
+      localDaemon,
+      daemonNode,
+      daemonVersion,
+      daemonProviders,
+      terminalCleanupUnconfirmed,
+      note,
+    }));
   }
 
   const cliVersion = resolveCliVersion();
@@ -415,6 +447,7 @@ export async function runStatusCommand(
     daemonVersion,
     desktopManaged: state.pidInfo?.desktopManaged === true,
     providers,
+    ...(terminalCleanupUnconfirmed ? { terminalCleanupUnconfirmed } : {}),
     note,
   };
 

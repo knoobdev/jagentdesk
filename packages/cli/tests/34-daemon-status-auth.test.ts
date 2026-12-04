@@ -1,6 +1,9 @@
 #!/usr/bin/env npx tsx
 
 import assert from "node:assert";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { writeTerminalCleanupRecord } from "../../server/src/terminal/terminal-worker-record.js";
 import { runLocalJAgentDesk } from "./helpers/local-cli.ts";
 import { startTestDaemon } from "./helpers/test-daemon.ts";
 
@@ -65,6 +68,53 @@ try {
     assert(!("runningAgents" in status), "status should not fetch agent counts");
     assert(!("idleAgents" in status), "status should not fetch agent counts");
     console.log("✓ password-authenticated status remains reachable\n");
+  }
+
+  {
+    console.log("Regression: status exposes unconfirmed terminal cleanup");
+    const unresolved = [
+      {
+        pid: 2_147_483_647,
+        role: "terminal program",
+        reason: "still alive",
+        detail: "fixture cleanup could not confirm termination",
+      },
+    ];
+    const cleanupPath = await writeTerminalCleanupRecord(daemon.jagentdeskHome, {
+      recordId: "cli-status-cleanup",
+      pid: 2_147_483_646,
+      bootId: null,
+      createdAt: "1970-01-01T00:00:00.000Z",
+      protocolVersion: 1,
+      jagentdeskVersion: "0.0.0-test",
+      socketPath: join(daemon.jagentdeskHome, "cli-status-cleanup.sock"),
+      secret: "cli-status-cleanup-secret",
+      terminals: [],
+      closing: { unresolved },
+    });
+    try {
+      const env = {
+        JAGENTDESK_HOME: daemon.jagentdeskHome,
+        JAGENTDESK_HOST: "",
+        JAGENTDESK_PASSWORD: "shared-secret",
+      };
+      const json = await runLocalJAgentDesk(["daemon", "status", "--json"], env);
+      const human = await runLocalJAgentDesk(["daemon", "status", "--no-color"], env);
+      assert.strictEqual(json.exitCode, 0, json.stderr);
+      assert.strictEqual(human.exitCode, 0, human.stderr);
+      assert.doesNotMatch(json.stdout + human.stdout, /shared-secret|cli-status-cleanup-secret/);
+      const status = JSON.parse(json.stdout);
+      assert.strictEqual(status.connectedDaemon, "reachable", json.stdout);
+      assert.deepStrictEqual(status.terminalCleanupUnconfirmed, unresolved);
+      const cleanupLine = human.stdout
+        .split(/\r?\n/)
+        .find((line) => line.startsWith("Terminal Cleanup Unconfirmed"));
+      assert.ok(cleanupLine, human.stdout);
+      assert.ok(cleanupLine.endsWith(JSON.stringify(unresolved)), cleanupLine);
+      console.log("✓ JSON and human status show the cleanup record\n");
+    } finally {
+      await rm(cleanupPath, { force: true });
+    }
   }
 } finally {
   await daemon.stop();
