@@ -1,9 +1,18 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.10`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.11`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.11 — 2026-12-04
+
+One app shell for every theme; a back button on device pages; Sideload as its own plugin; FigCraft (off by default)
+with Figma accounts, Save to Figma for every provider and opt-in Live sync; the Paseo 0.19.0 port with durable
+message queues and chat history owned by the host; Enable tools groups, Connected clients and plugin approval; another
+performance round (about 430 MB idle against Paseo's 577 MB). Breaking: relay requires protected end-to-end
+encryption, so update desktop and phone together; the CLI and daemon need Node.js 22.16 or later.
+Full notes: [docs/releases/v0.12.11.md](docs/releases/v0.12.11.md).
 
 ## v0.12.10 — 2026-12-02
 
