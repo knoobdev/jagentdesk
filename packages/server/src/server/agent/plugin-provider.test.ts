@@ -723,7 +723,7 @@ test("reload after failed plugin rewind replay resumes the committed fork", asyn
       await expect(manager.rewind(agentId, "user-B", "conversation")).rejects.toThrow(
         "replay failed",
       );
-      await manager.reloadAgentSession(agentId, undefined, { rehydrateFromDisk: true });
+      await manager.reloadAgentSession(agentId);
       await manager.hydrateTimelineFromProvider(agentId, { force: true });
       expect(messages()).toEqual(["A", "Reply A"]);
     },

@@ -177,7 +177,8 @@ describe("projected timeline retention", () => {
         error: null,
         detail: { type: "plain_text" as const, label: "Child", text: "x".repeat(seq * 128) },
       };
-      expect(store.append("agent", item)).toMatchObject({ seq, item });
+      // Paseo #11410: the owner stores rows within the item budget.
+      expect(store.append("agent", item)).toMatchObject({ seq, item: { callId: "child" } });
     }
     const result = store.fetch("agent", { limit: 0 });
     expect(result.rows).toHaveLength(1);
@@ -557,6 +558,12 @@ function assertSelectionMatchesReference(store: InMemoryAgentTimelineStore, agen
           limit,
           cursor: { epoch: "e", seq: cursorSeq },
         });
+        // Paseo #11410: an after cursor ahead of the history is a gap, served as a fresh tail.
+        if (actual.gap) {
+          expect(direction === "after" && cursorSeq > actual.window.maxSeq).toBe(true);
+          expect(actual.reset).toBe(true);
+          continue;
+        }
         const expected = selectReferenceProjectedTimelinePage({
           rows: store.getRows(agentId),
           bounds: actual.window,
@@ -575,6 +582,7 @@ function assertSelectionMatchesReference(store: InMemoryAgentTimelineStore, agen
           endSeq: actual.endSeq,
           hasOlder: actual.hasOlder,
           hasNewer: actual.hasNewer,
+          retirements: actual.retirements,
         });
       }
     }

@@ -14,7 +14,6 @@ import type { PluginSessionOpenRequest } from "@jagentdesk/plugin/server";
 import { ensureAgentLoaded, AgentNotFoundError } from "./agent-loading.js";
 import { randomUUID } from "node:crypto";
 import { AgentTurnChangedError } from "./agent-prompt.js";
-import { projectTimelineRows } from "./timeline-projection.js";
 import { readLastAssistantMessage } from "./assistant-message.js";
 import { isDefaultAgentCreateConfigUnattended } from "./create-agent-mode.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
@@ -136,20 +135,12 @@ import {
   isUnattendedHubExecutionAgent,
   type UnattendedPermissionPolicyAgent,
 } from "./unattended-permission-policy.js";
-import {
-  InMemoryAgentTimelineStore,
-  type SeedAgentTimelineOptions,
-} from "./agent-timeline-store.js";
-import type {
-  AgentTimelineSnapshotCapture,
-  AgentTimelineSnapshots,
-  StoredAgentTimelineSnapshot,
-} from "./agent-timeline-snapshots.js";
+import { AgentTimelineStore, type SeedAgentTimelineOptions } from "./agent-timeline-store.js";
+import { AgentTimeline, type TimelineEntry } from "./timeline/index.js";
 import {
   type AgentTimelineFetchOptions,
   type AgentTimelineFetchResult,
   type AgentTimelineRow,
-  type AgentTimelineStore,
 } from "./agent-timeline-store-types.js";
 import {
   AGENT_STREAM_COALESCE_DEFAULT_WINDOW_MS,
@@ -471,6 +462,12 @@ interface HydrateTimelineOptions {
   broadcastTimeline?: boolean;
 }
 
+/** What Reload agent found in the provider's history; see `reconcileProviderHistory`. */
+export type ProviderHistoryReconcile =
+  | { kind: "unchanged" }
+  | { kind: "appended" }
+  | { kind: "diverged"; reason: string };
+
 export type ImportablePersistedAgentQueryOptions = Omit<ListImportableSessionsOptions, "signal"> & {
   /**
    * When set, only providers in this set are scanned, in addition to the
@@ -556,10 +553,13 @@ export interface AgentManagerOptions {
     usage: AgentUsage;
   }) => void;
   onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
-  timelineStore?: InMemoryAgentTimelineStore;
-  durableTimelineStore?: AgentTimelineStore;
-  /** Projected-timeline snapshots that let a reopened agent skip its provider replay. */
-  timelineSnapshots?: AgentTimelineSnapshots;
+  /**
+   * The owner of agent histories (Paseo #11410). The daemon passes the one stored in its database,
+   * so histories outlive the process; without it they live in memory.
+   */
+  timeline?: AgentTimeline;
+  /** Wraps `timeline`; tests pass one to observe timeline calls. */
+  timelineStore?: AgentTimelineStore;
   terminalManager?: TerminalManager | null;
   mcpBaseUrl?: string;
   mcpAuthToken?: string;
@@ -1253,9 +1253,9 @@ export class AgentManager {
 
   private readonly agents = new Map<string, LiveManagedAgent>();
 
-  private readonly timelineStore: InMemoryAgentTimelineStore;
+  private readonly timelineStore: AgentTimelineStore;
 
-  private readonly providerSubagents = new ProviderSubagentStore();
+  private readonly providerSubagents: ProviderSubagentStore;
 
   private readonly backgroundWork = new AgentBackgroundWorkStore();
   private readonly backgroundWorkTimeline = new BackgroundWorkTimeline();
@@ -1280,10 +1280,6 @@ export class AgentManager {
   private readonly idFactory: () => string;
 
   private readonly registry?: AgentStorage;
-
-  private readonly durableTimelineStore?: AgentTimelineStore;
-
-  private readonly timelineSnapshots?: AgentTimelineSnapshots;
 
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
 
@@ -1407,11 +1403,11 @@ export class AgentManager {
     this.pluginLifecycle = options.pluginLifecycle;
     this.resolveJAgentDeskToolPolicy = options.resolveJAgentDeskToolPolicy ?? (() => undefined);
     this.pluginSessions = options.pluginSessions;
-    this.timelineStore = options.timelineStore ?? new InMemoryAgentTimelineStore();
+    this.timelineStore =
+      options.timelineStore ?? new AgentTimelineStore(options.timeline ?? new AgentTimeline());
+    this.providerSubagents = new ProviderSubagentStore(this.timelineStore.timeline);
     this.idFactory = options.idFactory ?? (() => randomUUID());
     this.registry = options.registry;
-    this.durableTimelineStore = options?.durableTimelineStore;
-    this.timelineSnapshots = this.attachTimelineSnapshots(options.timelineSnapshots);
     this.onAgentAttention = options?.onAgentAttention;
     this.onUsageBilled = options?.onUsageBilled;
     this.onWorkspaceStateMayHaveChanged = options?.onWorkspaceStateMayHaveChanged;
@@ -1845,7 +1841,7 @@ export class AgentManager {
         continue;
       }
 
-      const len = this.timelineStore.getItems(agent.id).length;
+      const len = this.timelineStore.size(agent.id);
       totalItems += len;
       if (len > maxItemsPerAgent) {
         maxItemsPerAgent = len;
@@ -2177,30 +2173,33 @@ export class AgentManager {
     return this.timelineStore.getItems(id);
   }
 
+  /** The number of rows the agent's timeline shows, read without the rows. */
+  getTimelineSize(id: string): number {
+    this.requireAgent(id);
+    return this.timelineStore.size(id);
+  }
+
   async getTimelineRows(id: string): Promise<AgentTimelineRow[]> {
     this.requireAgent(id);
-    if (this.durableTimelineStore) {
-      return projectTimelineRows({
-        rows: await this.durableTimelineStore.getCommittedRows(id),
-        mode: "projected",
-      }).map((entry) => Object.assign({ seq: entry.seqEnd }, entry));
-    }
     return this.timelineStore.getRows(id);
   }
 
   /**
-   * Committed timeline rows of any stored agent — loaded or not, archived, on any provider —
-   * without loading or resuming it (spec 42 §2b: agents read each other's history). Null when
-   * the agent is not loaded and the daemon keeps no durable timeline.
+   * Timeline rows of any stored agent — loaded or not, archived, on any provider — without
+   * loading or resuming it (spec 42 §2b: agents read each other's history). The daemon holds
+   * every agent's history (Paseo #11410). Null when it holds none for this agent yet: the agent
+   * has not loaded since its provider history was last to be imported.
    */
   async readAgentTimelineRows(id: string): Promise<AgentTimelineRow[] | null> {
     const normalizedId = validateAgentId(id, "readAgentTimelineRows");
     if (this.agents.has(normalizedId)) return this.getTimelineRows(normalizedId);
-    if (!this.durableTimelineStore) return null;
-    return projectTimelineRows({
-      rows: await this.durableTimelineStore.getCommittedRows(normalizedId),
-      mode: "projected",
-    }).map((entry) => Object.assign({ seq: entry.seqEnd }, entry));
+    if (
+      !this.timelineStore.has(normalizedId) ||
+      this.timelineStore.isProviderHistoryPending(normalizedId)
+    ) {
+      return null;
+    }
+    return this.timelineStore.getRows(normalizedId);
   }
 
   /** The timeline head of a loaded agent, or null when this agent is not loaded. Never loads. */
@@ -2427,15 +2426,11 @@ export class AgentManager {
     this.publishBackgroundWork(agentId, this.backgroundWork.clear(agentId));
   }
 
+  /** The provider children of loaded public agents; stored children of other agents are not listed. */
   listProviderSubagentActivity(): ProviderSubagentDescriptor[] {
-    const publicParentIds = new Set(
-      Array.from(this.agents.values())
-        .filter((agent) => !agent.internal)
-        .map((agent) => agent.id),
-    );
-    return this.providerSubagents
-      .listAll()
-      .filter((subagent) => publicParentIds.has(subagent.parentAgentId));
+    return Array.from(this.agents.values())
+      .filter((agent) => !agent.internal)
+      .flatMap((agent) => this.providerSubagents.list(agent.id));
   }
 
   getProviderSubagent(
@@ -2720,7 +2715,7 @@ export class AgentManager {
     mark("providerResume");
     if (purpose === "history") this.historySessions.add(session);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
-    const timelineSnapshot = await this.readValidTimelineSnapshot(resolvedAgentId, handle, session);
+    await this.verifyImportedTimelineSnapshot(resolvedAgentId, handle, session);
     mark("timelineSnapshot");
     this.logger.debug(
       { agentId: resolvedAgentId, provider: handle.provider, purpose, phases },
@@ -2728,7 +2723,6 @@ export class AgentManager {
     );
     return this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
-      timelineSnapshot,
       ...options,
       // The caller read its metadata before this turn in the lane; a setMetadata queued ahead of
       // it has saved a newer record, the one the open hooks saw.
@@ -2833,8 +2827,7 @@ export class AgentManager {
       });
       for (const event of imported.providerSubagentEvents ?? []) {
         const update = this.providerSubagents.apply(agent.id, event.provider, event.event);
-        this.timelineSnapshots?.markChanged(agent.id);
-        this.dispatch({ type: "provider_subagent", event: update });
+        if (update) this.dispatch({ type: "provider_subagent", event: update });
       }
       return agent;
     } finally {
@@ -2844,28 +2837,106 @@ export class AgentManager {
     }
   }
 
-  // Hot-reload an active agent session with config overrides. By default the
-  // in-memory timeline is preserved (used for voice-mode toggles and similar
-  // config swaps). When `rehydrateFromDisk` is set, the timeline is wiped so a
-  // new epoch is minted and provider history is re-streamed — this is what the
-  // user-facing "Reload agent" action wants when the on-disk session was
-  // mutated outside JAgentDesk.
+  // Hot-reload an active agent session with config overrides (voice-mode toggles and similar
+  // config swaps). The timeline is kept as it is. The user-facing "Reload agent" action then
+  // brings in what the provider's history adds with `reconcileProviderHistory` (Paseo #11410).
   reloadAgentSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: { rehydrateFromDisk?: boolean },
   ): Promise<ManagedAgent> {
     return this.trackAgentRegistrationOperation(
-      this.runLifecycleMutation(agentId, () =>
-        this.reloadAgentSessionInternal(agentId, overrides, options),
-      ),
+      this.runLifecycleMutation(agentId, () => this.reloadAgentSessionInternal(agentId, overrides)),
     );
+  }
+
+  /**
+   * Reload agent (Paseo #11410): reopens the agent's session and brings in what the provider's own
+   * history adds after the agent's history, which is never changed. Turns the provider has after
+   * the owned conversation (it was continued outside JAgentDesk) are appended as ordinary rows. A
+   * mismatch in the prompt sequence is reported as `diverged` and changes nothing.
+   *
+   * The reopened session keeps its history replay: a session opened over a held timeline drops it
+   * (spec 47 B5), and some providers replay their history only once per session.
+   */
+  reconcileProviderHistory(agentId: string): Promise<ProviderHistoryReconcile> {
+    return this.trackAgentRegistrationOperation(
+      this.runLifecycleMutation(agentId, async () => {
+        await this.reloadAgentSessionInternal(agentId, undefined, { keepHistoryReplay: true });
+        return this.reconcileReopenedProviderHistory(agentId);
+      }),
+    );
+  }
+
+  private async reconcileReopenedProviderHistory(
+    agentId: string,
+  ): Promise<ProviderHistoryReconcile> {
+    const agent = this.requireSessionAgent(agentId);
+    if (!agent.historyPrimed) {
+      await this.primeTimelineFromLegacyProviderHistory(agent, true);
+      return { kind: "appended" };
+    }
+    const { historyEntries, providerSubagentEvents } = await this.readProviderHistoryEvents(
+      agent.session.streamHistory(),
+    );
+    const timelineIndexes: number[] = [];
+    const entries: TimelineEntry[] = [];
+    historyEntries.forEach((entry, index) => {
+      if (entry.type !== "row") return;
+      timelineIndexes.push(index);
+      entries.push({
+        item: entry.event.item,
+        ...(entry.event.timestamp ? { timestamp: entry.event.timestamp } : {}),
+      });
+    });
+    const plan = this.timelineStore.timeline.planProviderHistory({ agentId }, entries);
+    this.logger.info({ agentId, result: plan.kind }, "agent.provider_history.reconciled");
+    if (plan.kind === "diverged") {
+      this.logger.warn({ agentId, reason: plan.reason }, "agent.provider_history.diverged");
+      return plan;
+    }
+    if (plan.kind === "unchanged") {
+      const sessionMetrics = historyEntries.findLast((entry) => entry.type === "session_metrics");
+      if (sessionMetrics) {
+        agent.sessionMetrics = sessionMetrics.metrics;
+        this.emitState(agent);
+      }
+      return plan;
+    }
+    const from = timelineIndexes[entries.length - plan.entries.length];
+    const held = new Set(this.providerSubagents.list(agentId).map((child) => child.id));
+    const replayed: ReplayedTimelineRow[] = [];
+    const updates: ProviderSubagentStoreEvent[] = [];
+    this.timelineStore.transaction(agentId, () => {
+      // Children the parent already holds keep their owned history, like the parent's.
+      for (const event of providerSubagentEvents) {
+        if (held.has(event.event.id)) continue;
+        const update = this.providerSubagents.apply(agentId, event.provider, event.event);
+        if (update) updates.push(update);
+      }
+      for (const entry of historyEntries.slice(from)) {
+        const row = this.replayProviderHistoryEntry(agent, entry);
+        if (row) replayed.push(row);
+      }
+    });
+    for (const event of updates) this.dispatch({ type: "provider_subagent", event });
+    const epoch = this.timelineStore.getEpoch(agentId);
+    for (const { event, row } of replayed) {
+      this.dispatchStream(agentId, event, { seq: row.seq, epoch, timestamp: row.timestamp });
+    }
+    this.touchUpdatedAt(agent);
+    this.emitState(agent);
+    return { kind: "appended" };
+  }
+
+  /** Whether the daemon holds the agent's history, so reading it needs no provider session. */
+  hasStoredHistory(agentId: string): boolean {
+    return this.timelineStore.has(agentId) && !this.timelineStore.isProviderHistoryPending(agentId);
   }
 
   private reloadAgentSessionInternal(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: { rehydrateFromDisk?: boolean },
+    options?: { keepHistoryReplay?: boolean },
   ): Promise<ManagedAgent> {
     return this.launchAgent(agentId, () => this.reopenAgentSession(agentId, overrides, options));
   }
@@ -2887,7 +2958,7 @@ export class AgentManager {
   private async reopenAgentSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: { rehydrateFromDisk?: boolean },
+    options?: { keepHistoryReplay?: boolean },
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
     let existing = this.requireSessionAgent(agentId);
@@ -2895,7 +2966,6 @@ export class AgentManager {
       await this.cancelAgentRunBefore(agentId, "reload");
       existing = this.requireSessionAgent(agentId);
     }
-    const rehydrateFromDisk = options?.rehydrateFromDisk ?? false;
     const preservedHistoryPrimed = existing.historyPrimed;
     const preservedLastUsage = existing.lastUsage;
     const preservedUsageTotals = existing.usageTotals;
@@ -2957,15 +3027,6 @@ export class AgentManager {
       await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
       this.assertAcceptingAgentRegistrations();
 
-      if (rehydrateFromDisk) {
-        // Wipe the in-memory timeline so registerSession mints a new epoch and
-        // hydrateTimelineFromProvider re-streams the freshly read provider history.
-        this.timelineStore.delete(agentId);
-        for (const event of this.providerSubagents.deleteParent(agentId)) {
-          this.dispatch({ type: "provider_subagent", event });
-        }
-      }
-
       // Preserve existing labels and timeline during reload.
       handedToRegistration = true;
       return this.registerSession(session, storedConfig, agentId, {
@@ -2979,13 +3040,14 @@ export class AgentManager {
         createdAt: existing.createdAt,
         updatedAt: existing.updatedAt,
         lastUserMessageAt: existing.lastUserMessageAt,
-        historyPrimed: rehydrateFromDisk ? false : preservedHistoryPrimed,
+        historyPrimed: preservedHistoryPrimed,
         lastUsage: preservedLastUsage,
         usageTotals: preservedUsageTotals,
         sessionMetrics: preservedSessionMetrics,
         lastError: preservedLastError,
         attention: preservedAttention,
         restoring: true,
+        keepHistoryReplay: options?.keepHistoryReplay === true,
       });
     } catch (error) {
       if (closedExisting) {
@@ -3176,8 +3238,6 @@ export class AgentManager {
     );
     await this.drainSessionEvents(agentId);
     if (canClose && !canClose()) return null;
-    // The snapshot needs the live session to name the history the timeline came from.
-    await this.timelineSnapshots?.flush(agentId);
     let closeError: unknown;
     try {
       await agent.session.close();
@@ -3230,8 +3290,7 @@ export class AgentManager {
         id: subagent.id,
         status: "canceled",
       });
-      this.timelineSnapshots?.markChanged(parentAgentId);
-      this.dispatch({ type: "provider_subagent", event });
+      if (event) this.dispatch({ type: "provider_subagent", event });
     }
   }
 
@@ -5951,103 +6010,51 @@ export class AgentManager {
     });
   }
 
+  /** Removes the agent's history and its provider children's for good. */
   async deleteCommittedTimeline(agentId: string): Promise<void> {
-    await this.timelineSnapshots?.delete(agentId);
-    await this.durableTimelineStore?.deleteAgent(agentId);
+    this.timelineStore.delete(agentId);
   }
 
   /**
-   * Reads the agent's timeline snapshot when the provider still reports the history it was
-   * projected from. A retained timeline, a missing snapshot or a changed history returns null,
-   * and the agent replays its provider history as before.
+   * A history imported from a v0.12.10 snapshot file is trusted, as the snapshot was, only while
+   * the provider still reports the history version it was projected from. Checked once, when the
+   * agent first loads after the import: a match keeps it; a changed or unreadable version replays
+   * the provider history into a new history, as a stale snapshot did.
    */
-  private async readValidTimelineSnapshot(
+  private async verifyImportedTimelineSnapshot(
     agentId: string,
     handle: AgentPersistenceHandle,
     session: AgentSession,
-  ): Promise<StoredAgentTimelineSnapshot | null> {
-    if (!this.timelineSnapshots || !session.readHistoryVersion || this.timelineStore.has(agentId)) {
-      return null;
-    }
-    const startedAt = performance.now();
-    const [snapshot, historyVersion] = await Promise.all([
-      this.timelineSnapshots.read(agentId),
-      session.readHistoryVersion().catch((error: unknown) => {
-        this.logger.warn({ err: error, agentId }, "Failed to read provider history version");
-        return null;
-      }),
-    ]);
-    if (!snapshot) return null;
+  ): Promise<void> {
+    if (this.agents.has(agentId)) return;
+    const source = this.timelineStore.timeline.describe({ agentId })?.snapshotSource;
+    if (!source) return;
+    const historyVersion = session.readHistoryVersion
+      ? await session.readHistoryVersion().catch((error: unknown) => {
+          this.logger.warn({ err: error, agentId }, "Failed to read provider history version");
+          return null;
+        })
+      : null;
     const current =
       historyVersion !== null &&
-      snapshot.provider === handle.provider &&
-      snapshot.sessionId === handle.sessionId &&
-      snapshot.historyVersion === historyVersion;
+      source.provider === handle.provider &&
+      source.sessionId === handle.sessionId &&
+      source.historyVersion === historyVersion;
+    if (this.agents.has(agentId) || !this.timelineStore.timeline.describe({ agentId })) return;
     this.logger.info(
-      {
-        agentId,
-        provider: handle.provider,
-        rows: snapshot.timeline.rows.length,
-        current,
-        durationMs: Math.round(performance.now() - startedAt),
-      },
+      { agentId, provider: handle.provider, current },
       current
-        ? "Restoring agent timeline from snapshot"
-        : "Agent timeline snapshot is outdated; replaying provider history",
+        ? "Keeping the agent timeline imported from its snapshot"
+        : "Imported agent timeline snapshot is outdated; replaying provider history",
     );
-    return current ? snapshot : null;
-  }
-
-  private attachTimelineSnapshots(
-    snapshots: AgentTimelineSnapshots | undefined,
-  ): AgentTimelineSnapshots | undefined {
-    snapshots?.attach((agentId) => this.captureTimelineSnapshot(agentId));
-    return snapshots;
-  }
-
-  private isTimelineSettled(agent: LiveManagedAgent): boolean {
-    return (
-      (agent.lifecycle === "idle" || agent.lifecycle === "error") &&
-      agent.activeForegroundTurnId === null &&
-      !this.runs.hasRun(agent.id) &&
-      !agent.pendingReplacement &&
-      !this.sessionEventTails.has(agent.id) &&
-      !this.providerSubagents.list(agent.id).some((child) => child.status === "running")
-    );
-  }
-
-  private async captureTimelineSnapshot(agentId: string): Promise<AgentTimelineSnapshotCapture> {
-    const agent = this.agents.get(agentId);
-    const sessionId = agent?.persistence?.sessionId;
-    if (
-      !agent ||
-      !sessionId ||
-      !agent.historyPrimed ||
-      !agent.session.readHistoryVersion ||
-      !this.timelineStore.has(agentId)
-    ) {
-      return { status: "skip" };
+    if (current) {
+      this.timelineStore.timeline.clearSnapshotSource({ agentId });
+      return;
     }
-    if (!this.isTimelineSettled(agent)) return { status: "busy" };
-    const historyVersion = await agent.session.readHistoryVersion();
-    if (historyVersion === null) return { status: "skip" };
-    // Rows are captured after the version, so they hold at least the history it names.
-    if (this.agents.get(agentId) !== agent || !this.isTimelineSettled(agent)) {
-      return { status: "busy" };
-    }
-    return {
-      status: "ready",
-      snapshot: {
-        version: 1,
-        agentId,
-        provider: agent.provider,
-        sessionId,
-        historyVersion,
-        writtenAt: new Date().toISOString(),
-        timeline: this.timelineStore.snapshot(agentId),
-        subagents: this.providerSubagents.snapshotParent(agentId),
-      },
-    };
+    this.timelineStore.transaction(agentId, () => {
+      this.providerSubagents.deleteParent(agentId);
+      this.timelineStore.initialize(agentId, { providerHistoryPending: true });
+    });
   }
 
   async getLastAssistantMessage(agentId: string): Promise<string | null> {
@@ -6084,29 +6091,11 @@ export class AgentManager {
   }
 
   private async getLastAssistantMessageFromStores(agentId: string): Promise<string | null> {
-    const liveSegment = this.getLastAssistantMessageSegmentFromTimeline(
-      this.timelineStore.getRows(agentId),
-    );
-    if (!this.durableTimelineStore) {
-      return liveSegment?.text ?? null;
-    }
-    if (!liveSegment) {
-      return await this.durableTimelineStore.getLastAssistantMessage(agentId);
-    }
-    if (!liveSegment.startsAtBeginning) {
-      return liveSegment.text;
-    }
-    const lastDurableItem = await this.durableTimelineStore.getLastItem(agentId);
-    if (lastDurableItem?.type !== "assistant_message") {
-      return liveSegment.text;
-    }
-    const durableMessage = await this.durableTimelineStore.getLastAssistantMessage(agentId);
-    return durableMessage ? `${durableMessage}${liveSegment.text}` : liveSegment.text;
+    return this.timelineStore.getLastAssistantMessage(agentId);
   }
 
   private async getLastItemFromStores(agentId: string): Promise<AgentTimelineItem | null> {
-    const lastLiveItem = this.timelineStore.getLastItem(agentId);
-    return lastLiveItem ?? (await this.durableTimelineStore?.getLastItem(agentId)) ?? null;
+    return this.timelineStore.getLastItem(agentId);
   }
 
   async waitForAgentEvent(
@@ -6283,8 +6272,6 @@ export class AgentManager {
       timeline?: AgentTimelineItem[];
       timelineRows?: AgentTimelineRow[];
       timelineNextSeq?: number;
-      /** A validated snapshot of this agent's projected timeline, restored instead of a replay. */
-      timelineSnapshot?: StoredAgentTimelineSnapshot | null;
       persistence?: AgentPersistenceHandle;
       historyPrimed?: boolean;
       lastUsage?: AgentUsage;
@@ -6304,6 +6291,8 @@ export class AgentManager {
        */
       launchedOptions: ProviderOptions;
       restoring?: boolean;
+      /** Keep the session's history replay although the timeline is held (Reload agent reads it). */
+      keepHistoryReplay?: boolean;
       initialTitle?: string | null;
       publishWhenReady?: boolean;
       workspaceId?: string;
@@ -6329,9 +6318,10 @@ export class AgentManager {
       const now = new Date();
       // Loading again: its timeline is no longer a closed one that may be dropped.
       this.closedTimelines.delete(resolvedAgentId);
-      const { durableTimelineHasRows } = await this.initializeAgentTimelineForRegister({
+      const { historyHeld } = this.initializeAgentTimelineForRegister({
         agentId: resolvedAgentId,
         now,
+        inMemory: config.internal === true,
         options,
       });
 
@@ -6345,13 +6335,17 @@ export class AgentManager {
           launchedOptions: options.launchedOptions,
         }),
         now,
-        durableTimelineHasRows,
+        historyHeld,
         background: options?.background === true,
         options,
       });
 
       managed.launchEnv = launchEnv;
-      discardHeldHistoryReplay(managed, options.restoring === true);
+      this.settleRestoredSession(managed, {
+        restoring: options.restoring === true,
+        keepHistoryReplay: options.keepHistoryReplay === true,
+        historyHeld,
+      });
 
       // Read history before publishing the agent: a provider failure must leave the
       // session unregistered so the registration catch closes it.
@@ -6414,6 +6408,19 @@ export class AgentManager {
     }
   }
 
+  /**
+   * A session opened over a held timeline: children stored as running belonged to the provider
+   * process that ran before, which is gone; and the history the session would replay is already
+   * held, so it is dropped (spec 47 B5) unless Reload agent is about to read it.
+   */
+  private settleRestoredSession(
+    managed: ActiveManagedAgent,
+    input: { restoring: boolean; keepHistoryReplay: boolean; historyHeld: boolean },
+  ): void {
+    if (input.restoring && input.historyHeld) this.cancelRunningProviderSubagents(managed.id);
+    discardHeldHistoryReplay(managed, input.restoring && !input.keepHistoryReplay);
+  }
+
   private assertAcceptingAgentRegistrations(): void {
     if (!this.acceptingAgentRegistrations) {
       throw new AgentManagerShuttingDownError();
@@ -6455,46 +6462,41 @@ export class AgentManager {
     return new Error(`Provider '${config.provider}' does not support MCP servers${source}`);
   }
 
-  private async initializeAgentTimelineForRegister(params: {
+  /**
+   * Opens the agent's history for registration (Paseo #11410: the daemon owns it). A held history
+   * is kept as it is, and the provider's own history is not replayed into it. An agent resumed
+   * without one gets an empty history marked pending, which its first history read fills.
+   */
+  private initializeAgentTimelineForRegister(params: {
     agentId: string;
     now: Date;
+    inMemory: boolean;
     options:
       | {
           timeline?: AgentTimelineItem[];
           timelineRows?: AgentTimelineRow[];
           timelineNextSeq?: number;
-          timelineSnapshot?: StoredAgentTimelineSnapshot | null;
-          persistence?: AgentPersistenceHandle;
+          historyPrimed?: boolean;
           createdAt?: Date;
           updatedAt?: Date;
         }
       | undefined;
-  }): Promise<{ durableTimelineHasRows: boolean }> {
-    const { agentId, now, options } = params;
-    const snapshot = options?.timelineSnapshot;
-    if (snapshot && !this.timelineStore.has(agentId)) {
-      this.timelineStore.restore(agentId, snapshot.timeline);
-      this.providerSubagents.restoreParent(agentId, snapshot.subagents);
-      return { durableTimelineHasRows: true };
-    }
-    const timelineAlreadyPrimed = this.timelineStore.has(agentId);
+  }): { historyHeld: boolean } {
+    const { agentId, now, inMemory, options } = params;
     const explicitTimelineSeed = buildExplicitTimelineSeedForRegister(now, options);
-    const shouldSeedFromDurable =
-      !explicitTimelineSeed && !this.timelineStore.has(agentId) && this.durableTimelineStore;
-    const durableTimelineSeed = shouldSeedFromDurable
-      ? await this.loadCommittedTimelineSeed(agentId, now)
-      : null;
-    const durableTimelineHasRows =
-      timelineAlreadyPrimed ||
-      (durableTimelineSeed != null && (durableTimelineSeed.nextSeq ?? 1) > 1);
-    const timelineSeed = explicitTimelineSeed ?? durableTimelineSeed;
-    if (timelineSeed || !this.timelineStore.has(agentId)) {
-      this.timelineStore.initialize(agentId, timelineSeed ?? { timestamp: now.toISOString() });
+    if (explicitTimelineSeed) {
+      this.timelineStore.initialize(agentId, { ...explicitTimelineSeed, inMemory });
+      return { historyHeld: true };
     }
-    if (options?.timelineRows?.length) {
-      this.enqueueDurableTimelineBulkInsert(agentId, options.timelineRows);
+    if (this.timelineStore.has(agentId)) {
+      return { historyHeld: !this.timelineStore.isProviderHistoryPending(agentId) };
     }
-    return { durableTimelineHasRows };
+    this.timelineStore.initialize(agentId, {
+      timestamp: now.toISOString(),
+      inMemory,
+      providerHistoryPending: options?.historyPrimed !== true,
+    });
+    return { historyHeld: false };
   }
 
   private buildManagedAgentForRegister(params: {
@@ -6503,7 +6505,7 @@ export class AgentManager {
     config: AgentSessionConfig;
     effectiveOptions: ProviderOptions;
     now: Date;
-    durableTimelineHasRows: boolean;
+    historyHeld: boolean;
     background: boolean;
     options:
       | {
@@ -6525,15 +6527,8 @@ export class AgentManager {
         }
       | undefined;
   }): ActiveManagedAgent {
-    const {
-      resolvedAgentId,
-      session,
-      config,
-      effectiveOptions,
-      now,
-      durableTimelineHasRows,
-      options,
-    } = params;
+    const { resolvedAgentId, session, config, effectiveOptions, now, historyHeld, options } =
+      params;
     return {
       id: resolvedAgentId,
       provider: config.provider,
@@ -6565,7 +6560,7 @@ export class AgentManager {
         options?.persistence ?? session.describePersistence(),
         config,
       ),
-      historyPrimed: options?.historyPrimed ?? durableTimelineHasRows,
+      historyPrimed: options?.historyPrimed ?? historyHeld,
       lastUserMessageAt: options?.lastUserMessageAt ?? null,
       lastUsage: options?.lastUsage,
       usageTotals: options?.usageTotals,
@@ -6576,19 +6571,6 @@ export class AgentManager {
       background: params.background,
       ...agentEntityData(options),
     } as ActiveManagedAgent;
-  }
-
-  private async loadCommittedTimelineSeed(
-    agentId: string,
-    now: Date,
-  ): Promise<SeedAgentTimelineOptions> {
-    if (!this.durableTimelineStore) {
-      return { timestamp: now.toISOString() };
-    }
-    return {
-      nextSeq: (await this.durableTimelineStore.getLatestCommittedSeq(agentId)) + 1,
-      timestamp: now.toISOString(),
-    };
   }
 
   private prepareAgentForClosure(
@@ -6626,7 +6608,12 @@ export class AgentManager {
     };
   }
 
+  /**
+   * A stored history stays when its agent closes (Paseo #11410). Only histories kept in process
+   * memory (internal agents) are bounded here: the oldest closed ones are dropped.
+   */
   private retainClosedTimeline(agentId: string): void {
+    if (!this.timelineStore.timeline.retainsInMemory(agentId)) return;
     this.closedTimelines.delete(agentId);
     this.closedTimelines.add(agentId);
     for (const oldest of this.closedTimelines) {
@@ -6643,11 +6630,16 @@ export class AgentManager {
     this.unappliedHostToolSets.delete(agentId);
     this.unavailableJAgentDeskTools.delete(agentId);
     this.launchedHostHints.delete(agentId);
-    this.timelineStore.delete(agentId);
     this.detachPluginTools(agentId);
-    for (const event of this.providerSubagents.deleteParent(agentId)) {
-      this.dispatch({ type: "provider_subagent", event });
+    // An archived agent keeps its stored history and children (Paseo #11410); clients drop the
+    // children from view. A history kept in memory only goes with the agent's state.
+    for (const subagent of this.providerSubagents.list(agentId)) {
+      this.dispatch({
+        type: "provider_subagent",
+        event: { type: "remove", parentAgentId: agentId, subagentId: subagent.id },
+      });
     }
+    if (this.timelineStore.timeline.retainsInMemory(agentId)) this.timelineStore.delete(agentId);
     this.clearProviderBackgroundWork(agentId);
     this.backgroundWork.forget(agentId);
     this.progress.forget(agentId);
@@ -6764,8 +6756,7 @@ export class AgentManager {
   ): Promise<void> {
     if (event.type === "provider_subagent") {
       const update = this.providerSubagents.apply(agent.id, event.provider, event.event);
-      this.timelineSnapshots?.markChanged(agent.id);
-      this.dispatch({ type: "provider_subagent", event: update });
+      if (update) this.dispatch({ type: "provider_subagent", event: update });
       return;
     }
     if (event.type === "background_work_ended") {
@@ -6968,14 +6959,65 @@ export class AgentManager {
     await this.primeTimelineFromLegacyProviderHistory(agent, broadcast);
   }
 
+  /**
+   * Replaces the agent's history with the provider's (a conversation rewind). The new history is
+   * written in one commit; clients get it once it is stored.
+   */
   private async forceHydrateTimelineFromLegacyProviderHistory(
     agent: ActiveManagedAgent,
     broadcast: boolean,
     broadcastTimeline: boolean,
   ): Promise<void> {
+    const { historyEntries, providerSubagentEvents } = await this.readProviderHistoryEvents(
+      agent.session.streamHistory(),
+    );
+
+    this.agentStreamCoalescer.flushAndDiscard(agent.id);
+    const removed: ProviderSubagentStoreEvent[] = [];
+    const applied: ProviderSubagentStoreEvent[] = [];
+    const replayed: ReplayedTimelineRow[] = [];
+    this.timelineStore.transaction(agent.id, () => {
+      removed.push(...this.providerSubagents.deleteParent(agent.id));
+      this.timelineStore.initialize(agent.id, {
+        timestamp: new Date().toISOString(),
+        inMemory: this.timelineStore.timeline.retainsInMemory(agent.id),
+      });
+      for (const event of providerSubagentEvents) {
+        const update = this.providerSubagents.apply(agent.id, event.provider, event.event);
+        if (update) applied.push(update);
+      }
+      for (const entry of historyEntries) {
+        const row = this.replayProviderHistoryEntry(agent, entry);
+        if (row) replayed.push(row);
+      }
+    });
+    agent.historyPrimed = true;
+
+    if (broadcast) {
+      for (const event of [...removed, ...applied]) {
+        this.dispatch({ type: "provider_subagent", event });
+      }
+    }
+    if (broadcastTimeline) {
+      const epoch = this.timelineStore.getEpoch(agent.id);
+      for (const { event, row } of replayed) {
+        this.dispatchStream(agent.id, event, { seq: row.seq, epoch, timestamp: row.timestamp });
+      }
+    }
+    this.touchUpdatedAt(agent);
+    this.emitState(agent);
+  }
+
+  /** Reads a provider history to its end before anything is written. */
+  private async readProviderHistoryEvents(
+    history: AsyncIterable<AgentStreamEvent> | Iterable<AgentStreamEvent>,
+  ): Promise<{
+    historyEntries: ProviderHistoryEntry[];
+    providerSubagentEvents: Extract<AgentStreamEvent, { type: "provider_subagent" }>[];
+  }> {
     const historyEntries: ProviderHistoryEntry[] = [];
     const providerSubagentEvents: Extract<AgentStreamEvent, { type: "provider_subagent" }>[] = [];
-    for await (const rawEvent of agent.session.streamHistory()) {
+    for await (const rawEvent of history) {
       const event = limitAgentStreamEventContent(rawEvent);
       if (event.type === "provider_subagent") {
         providerSubagentEvents.push(event);
@@ -6983,37 +7025,7 @@ export class AgentManager {
         historyEntries.push(...providerHistoryEntries(event));
       }
     }
-
-    this.agentStreamCoalescer.flushAndDiscard(agent.id);
-    await this.deleteCommittedTimeline(agent.id);
-    this.timelineStore.delete(agent.id);
-    this.timelineStore.initialize(agent.id, { timestamp: new Date().toISOString() });
-    agent.historyPrimed = true;
-
-    for (const event of this.providerSubagents.deleteParent(agent.id)) {
-      if (broadcast) {
-        this.dispatch({ type: "provider_subagent", event });
-      }
-    }
-    for (const event of providerSubagentEvents) {
-      const update = this.providerSubagents.apply(agent.id, event.provider, event.event);
-      this.timelineSnapshots?.markChanged(agent.id);
-      if (broadcast) {
-        this.dispatch({ type: "provider_subagent", event: update });
-      }
-    }
-    for (const entry of historyEntries) {
-      const replayed = this.replayProviderHistoryEntry(agent, entry);
-      if (replayed && broadcastTimeline) {
-        this.dispatchStream(agent.id, replayed.event, {
-          seq: replayed.row.seq,
-          epoch: this.timelineStore.getEpoch(agent.id),
-          timestamp: replayed.row.timestamp,
-        });
-      }
-    }
-    this.touchUpdatedAt(agent);
-    this.emitState(agent);
+    return { historyEntries, providerSubagentEvents };
   }
 
   /**
@@ -7041,6 +7053,11 @@ export class AgentManager {
     return { event, row };
   }
 
+  /**
+   * Imports the provider's history into the agent's history, once (Paseo #11410): the import and
+   * clearing the history's pending mark are one commit, so a restart before it imports again and
+   * one after it never does.
+   */
   private async primeTimelineFromLegacyProviderHistory(
     agent: ActiveManagedAgent,
     broadcast: boolean | (() => boolean),
@@ -7048,73 +7065,47 @@ export class AgentManager {
       | AsyncIterable<AgentStreamEvent>
       | Iterable<AgentStreamEvent> = agent.session.streamHistory(),
   ): Promise<void> {
-    const deferredBroadcast = typeof broadcast === "function";
-    const historyEntries: ProviderHistoryEntry[] = [];
-    const historySubagentEvents: Extract<AgentStreamEvent, { type: "provider_subagent" }>[] = [];
     agent.historyPrimed = false;
+    let read: Awaited<ReturnType<AgentManager["readProviderHistoryEvents"]>>;
     try {
-      // Collect the whole replay before touching either store. A stream that fails
-      // halfway then leaves the committed timeline as it was, instead of a partial
-      // copy the next attempt would append to.
-      for await (const rawEvent of history) {
-        const event = limitAgentStreamEventContent(rawEvent);
-        if (event.type === "provider_subagent") {
-          historySubagentEvents.push(event);
-          continue;
-        }
-        historyEntries.push(...providerHistoryEntries(event));
-      }
+      // Collect the whole replay before touching the history. A stream that fails halfway then
+      // leaves it as it was, instead of a partial copy the next attempt would append to.
+      read = await this.readProviderHistoryEvents(history);
     } catch (error) {
       this.logger.warn({ err: error, agentId: agent.id }, "Failed to hydrate provider history");
       throw error;
     }
-
-    // The replay is the timeline, so drop the rows a previous hydration committed.
-    // Keeping them would leave getTimelineRows reading one copy per hydration.
-    await this.deleteCommittedTimeline(agent.id);
+    const { historyEntries, providerSubagentEvents: historySubagentEvents } = read;
 
     const timelineEvents: ReplayedTimelineRow[] = [];
     const providerSubagentEvents: AgentManagerEvent[] = [];
-    for (const event of historySubagentEvents) {
-      const update = this.providerSubagents.apply(agent.id, event.provider, event.event);
-      this.timelineSnapshots?.markChanged(agent.id);
-      const managerEvent: AgentManagerEvent = { type: "provider_subagent", event: update };
-      if (deferredBroadcast) {
-        providerSubagentEvents.push(managerEvent);
-      } else if (broadcast) {
-        this.dispatch(managerEvent);
+    this.timelineStore.transaction(agent.id, () => {
+      for (const event of historySubagentEvents) {
+        const update = this.providerSubagents.apply(agent.id, event.provider, event.event);
+        if (update) providerSubagentEvents.push({ type: "provider_subagent", event: update });
       }
-    }
-    for (const entry of historyEntries) {
-      const replayed = this.replayProviderHistoryEntry(agent, entry);
-      if (!replayed) continue;
-      if (deferredBroadcast) {
-        timelineEvents.push(replayed);
-      } else if (broadcast) {
-        this.dispatchStream(agent.id, replayed.event, {
-          seq: replayed.row.seq,
-          epoch: this.timelineStore.getEpoch(agent.id),
-          timestamp: replayed.row.timestamp,
-        });
+      for (const entry of historyEntries) {
+        const replayed = this.replayProviderHistoryEntry(agent, entry);
+        if (replayed) timelineEvents.push(replayed);
       }
-    }
+      if (this.timelineStore.isProviderHistoryPending(agent.id)) {
+        this.timelineStore.markProviderHistoryImported(agent.id);
+      }
+    });
     agent.historyPrimed = true;
     if (historyEntries.some((entry) => entry.type === "session_metrics")) {
       this.emitState(agent);
     }
 
-    if (typeof broadcast !== "function" || !broadcast()) {
+    if (typeof broadcast === "function" ? !broadcast() : !broadcast) {
       return;
     }
     for (const event of providerSubagentEvents) {
       this.dispatch(event);
     }
+    const epoch = this.timelineStore.getEpoch(agent.id);
     for (const { event, row } of timelineEvents) {
-      this.dispatchStream(agent.id, event, {
-        seq: row.seq,
-        epoch: this.timelineStore.getEpoch(agent.id),
-        timestamp: row.timestamp,
-      });
+      this.dispatchStream(agent.id, event, { seq: row.seq, epoch, timestamp: row.timestamp });
     }
   }
 
@@ -7521,8 +7512,7 @@ export class AgentManager {
   }
 
   private stampTurnMetrics(agentId: string, metrics: AgentMetric[], turnId?: string): void {
-    const row = this.timelineStore.stampTurnMetrics(agentId, metrics, { turnId });
-    if (row) this.enqueueDurableTimelineUpdate(agentId, row);
+    this.timelineStore.stampTurnMetrics(agentId, metrics, { turnId });
   }
 
   private onStreamTurnCompleted(params: {
@@ -7910,12 +7900,7 @@ export class AgentManager {
     }
     if (!existing || existing.item.type !== "user_message") return null;
     if (messageId) {
-      const enriched = this.timelineStore.enrichSubmittedUserMessage(
-        agent.id,
-        clientMessageId,
-        messageId,
-      );
-      if (enriched) this.enqueueDurableTimelineUpdate(agent.id, enriched);
+      this.timelineStore.enrichSubmittedUserMessage(agent.id, clientMessageId, messageId);
     }
     return existing;
   }
@@ -7985,7 +7970,6 @@ export class AgentManager {
   ): AgentTimelineRow {
     item = limitAgentTimelineItemContent(item);
     const row = this.timelineStore.append(agentId, item, options);
-    this.enqueueDurableTimelineAppend(agentId, row);
     if (
       item.type === "tool_call" &&
       item.status === "completed" &&
@@ -8077,48 +8061,6 @@ export class AgentManager {
   private enqueueBackgroundPersist(agent: ManagedAgent): void {
     const task = this.persistSnapshot(agent).catch((err) => {
       this.logger.error({ err, agentId: agent.id }, "Failed to persist agent snapshot");
-    });
-    this.trackBackgroundTask(task);
-  }
-
-  private enqueueDurableTimelineAppend(agentId: string, row: AgentTimelineRow): void {
-    this.timelineSnapshots?.markChanged(agentId);
-    if (!this.durableTimelineStore) {
-      return;
-    }
-    const task = this.durableTimelineStore.bulkInsert(agentId, [row]).catch((err) => {
-      this.logger.error(
-        { err, agentId, seq: row.seq, itemType: row.item.type },
-        "Failed to append timeline row to durable store",
-      );
-    });
-    this.trackBackgroundTask(task);
-  }
-
-  private enqueueDurableTimelineBulkInsert(
-    agentId: string,
-    rows: readonly AgentTimelineRow[],
-  ): void {
-    if (!this.durableTimelineStore || rows.length === 0) {
-      return;
-    }
-    const task = this.durableTimelineStore.bulkInsert(agentId, rows).catch((err) => {
-      this.logger.error(
-        { err, agentId, rowCount: rows.length },
-        "Failed to seed durable timeline store",
-      );
-    });
-    this.trackBackgroundTask(task);
-  }
-
-  private enqueueDurableTimelineUpdate(agentId: string, row: AgentTimelineRow): void {
-    this.timelineSnapshots?.markChanged(agentId);
-    if (!this.durableTimelineStore) return;
-    const task = this.durableTimelineStore.updateCommittedRow(agentId, row).catch((err) => {
-      this.logger.error(
-        { err, agentId, seq: row.seq, itemType: row.item.type },
-        "Failed to enrich durable timeline row",
-      );
     });
     this.trackBackgroundTask(task);
   }

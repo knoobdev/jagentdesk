@@ -135,6 +135,7 @@ function selectProjectedEntriesTail(
     endSeq: bounds.maxSeq,
     hasOlder: start > 0,
     hasNewer: false,
+    retirements: [],
   };
 }
 
@@ -155,6 +156,7 @@ export function selectReferenceProjectedTimelinePage(input: {
       endSeq: null,
       hasOlder: false,
       hasNewer: false,
+      retirements: [],
     };
   }
 
@@ -167,6 +169,7 @@ export function selectReferenceProjectedTimelinePage(input: {
         endSeq: null,
         hasOlder: cursorSeq >= bounds.minSeq,
         hasNewer: cursorSeq < bounds.maxSeq,
+        retirements: [],
       };
     }
     if (input.direction === "before") {
@@ -177,6 +180,7 @@ export function selectReferenceProjectedTimelinePage(input: {
         endSeq: null,
         hasOlder: cursorSeq > bounds.minSeq,
         hasNewer: cursorSeq <= bounds.maxSeq,
+        retirements: [],
       };
     }
     return {
@@ -185,6 +189,7 @@ export function selectReferenceProjectedTimelinePage(input: {
       endSeq: null,
       hasOlder: false,
       hasNewer: false,
+      retirements: [],
     };
   }
 
@@ -207,6 +212,7 @@ export function selectReferenceProjectedTimelinePage(input: {
       endSeq: selected.endSeq,
       hasOlder: startSeq > bounds.minSeq,
       hasNewer: selected.endSeq !== null && selected.endSeq < bounds.maxSeq,
+      retirements: [],
     };
   }
 
@@ -219,6 +225,7 @@ export function selectReferenceProjectedTimelinePage(input: {
       endSeq: null,
       hasOlder: false,
       hasNewer: endSeq < bounds.maxSeq,
+      retirements: [],
     };
   }
 
@@ -229,6 +236,7 @@ export function selectReferenceProjectedTimelinePage(input: {
     endSeq,
     hasOlder: selected.hasOlder,
     hasNewer: endSeq < bounds.maxSeq,
+    retirements: [],
   };
 }
 

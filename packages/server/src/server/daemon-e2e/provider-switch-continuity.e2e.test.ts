@@ -11,10 +11,10 @@ import {
   type TestJAgentDeskDaemon,
 } from "../test-utils/jagentdesk-daemon.js";
 
-// Spec 40 §3 (mid-session provider switch) on the fake providers. These pin today's behaviour so
-// the durable SQLite timeline (Paseo #11410) can be switched in under them: same agent, same
-// timeline, a "Switched to …" row, a handoff for a provider that never ran the agent, a resume
-// with only the delta for one that did, and a same-provider pick that stays a model change.
+// Spec 40 §3 (mid-session provider switch) on the fake providers: same agent, same timeline, a
+// "Switched to …" row, a handoff for a provider that never ran the agent, a resume with only the
+// delta for one that did, and a same-provider pick that stays a model change. The daemon owns the
+// history in its database (Paseo #11410), so all of it survives a daemon restart.
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
@@ -39,8 +39,10 @@ function gitRepo(): string {
   return cwd;
 }
 
-async function startDaemon(): Promise<{ daemon: TestJAgentDeskDaemon; client: DaemonClient }> {
-  const daemon = await createTestJAgentDeskDaemon();
+async function startDaemon(
+  options: { jagentdeskHomeRoot?: string; cleanup?: boolean } = {},
+): Promise<{ daemon: TestJAgentDeskDaemon; client: DaemonClient }> {
+  const daemon = await createTestJAgentDeskDaemon(options);
   const client = new DaemonClient({
     url: `ws://127.0.0.1:${daemon.port}/ws`,
     appVersion: "0.12.11",
@@ -140,6 +142,48 @@ describe("daemon E2E (fake providers) - spec 40 §3 provider switch", () => {
     expect(current).toMatchObject({ provider: "codex", sessionId: codexSessionId });
     const rows = switchRows(await timelineItems(client, agent.id));
     expect(rows.map((row) => row.providerSwitch?.mode)).toEqual(["handoff", "resume"]);
+  });
+
+  test("the history survives a daemon restart, and a switch after the restart keeps it", async () => {
+    const homeRoot = mkdtempSync(path.join(tmpdir(), "daemon-provider-switch-home-"));
+    cleanups.push(() => rmSync(homeRoot, { recursive: true, force: true }));
+    const cwd = gitRepo();
+    const first = await startDaemon({ jagentdeskHomeRoot: homeRoot, cleanup: false });
+    const agent = await first.client.createAgent({ provider: "codex", cwd });
+    await sendAndFinish(first.client, agent.id, "Remember that the secret code is 4417.");
+    const codexSessionId = (await first.client.fetchAgent({ agentId: agent.id }))?.agent.persistence
+      ?.sessionId;
+    await first.client.switchAgentProvider(agent.id, "claude", null);
+    await sendAndFinish(first.client, agent.id, "A request on Claude.");
+    const before = await timelineItems(first.client, agent.id);
+    expect(userTexts(before)).toEqual([
+      "Remember that the secret code is 4417.",
+      "A request on Claude.",
+    ]);
+    await first.client.close();
+    await first.daemon.close();
+
+    // The fake providers keep no history of their own in the new daemon: what shows is the
+    // daemon's own.
+    const second = await startDaemon({ jagentdeskHomeRoot: homeRoot });
+    expect(await timelineItems(second.client, agent.id)).toEqual(before);
+
+    await second.client.switchAgentProvider(agent.id, "codex", null);
+    const ledger = (await second.client.getAgentLedger(agent.id)).ledger;
+    expect(ledger?.handoffs.at(-1)).toMatchObject({ mode: "delta", toProvider: "Codex" });
+    expect(ledger?.providerSessions.find((entry) => entry.current)).toMatchObject({
+      provider: "codex",
+      sessionId: codexSessionId,
+    });
+    await sendAndFinish(second.client, agent.id, "Back on Codex after the restart.");
+    const after = await timelineItems(second.client, agent.id);
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(userTexts(after)).toEqual([
+      "Remember that the secret code is 4417.",
+      "A request on Claude.",
+      "Back on Codex after the restart.",
+    ]);
+    expect(switchRows(after).map((row) => row.providerSwitch?.mode)).toEqual(["handoff", "resume"]);
   });
 
   test("a model of the agent's own provider stays a model change", async () => {
