@@ -14,7 +14,8 @@ import type { PluginSessionOpenRequest } from "@jagentdesk/plugin/server";
 import { ensureAgentLoaded, AgentNotFoundError } from "./agent-loading.js";
 import { randomUUID } from "node:crypto";
 import { AgentTurnChangedError } from "./agent-prompt.js";
-import { continuesAssistantMessage, projectTimelineRows } from "./timeline-projection.js";
+import { projectTimelineRows } from "./timeline-projection.js";
+import { readLastAssistantMessage } from "./assistant-message.js";
 import { isDefaultAgentCreateConfigUnattended } from "./create-agent-mode.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
 import { basename, resolve } from "node:path";
@@ -6071,27 +6072,15 @@ export class AgentManager {
     timeline: readonly Pick<AgentTimelineRow, "item" | "turnId">[],
   ): { text: string; startsAtBeginning: boolean } | null {
     // Collect the chunks of the last assistant message (Claude streams chunks). A turn the
-    // provider starts on its own has no user message before its reply.
-    const chunks: string[] = [];
+    // provider starts on its own has no user message before its reply. A notice inside a streamed
+    // reply does not end it when the chunks name the same message (Paseo #11578).
     let startsAtBeginning = false;
-    for (let i = timeline.length - 1; i >= 0; i--) {
-      const { item } = timeline[i];
-      if (chunks.length > 0 && !continuesAssistantMessage(timeline[i], timeline[i + 1])) {
-        break;
-      }
-      if (item.type !== "assistant_message") continue;
-      chunks.push(item.text);
-      startsAtBeginning = i === 0;
-    }
-
-    if (!chunks.length) {
-      return null;
-    }
-
-    return {
-      text: chunks.toReversed().join(""),
-      startsAtBeginning,
-    };
+    const indexed = timeline.map((row, index) => ({ ...row, index }));
+    const text = readLastAssistantMessage(indexed.toReversed(), (row, item) => {
+      startsAtBeginning = row.index === 0;
+      return item.text;
+    });
+    return text === null ? null : { text, startsAtBeginning };
   }
 
   private async getLastAssistantMessageFromStores(agentId: string): Promise<string | null> {

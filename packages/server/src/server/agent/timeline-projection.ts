@@ -4,6 +4,7 @@ import { timelineItemIdentity } from "@jagentdesk/protocol/timeline-identity";
 import type { AgentTimelineItem, ToolCallDetail } from "./agent-sdk-types.js";
 
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
+import { continuesAssistantMessage } from "./assistant-message.js";
 
 function continuesProjectedTurn(
   previous: Pick<AgentTimelineRow, "item" | "turnId">,
@@ -252,22 +253,7 @@ function mergeReasoningChunks(entries: readonly WorkingEntry[]): WorkingEntry[] 
   return output;
 }
 
-/**
- * Whether `next`, the row right after `previous`, is another chunk of the same assistant
- * message. A turn id or message id change starts a new message, which matters where rows
- * replayed from provider history carry no turn id.
- */
-export function continuesAssistantMessage(
-  previous: Pick<AgentTimelineRow, "item" | "turnId">,
-  next: Pick<AgentTimelineRow, "item" | "turnId">,
-): boolean {
-  return (
-    previous.item.type === "assistant_message" &&
-    next.item.type === "assistant_message" &&
-    previous.turnId === next.turnId &&
-    (next.item.messageId === undefined || next.item.messageId === previous.item.messageId)
-  );
-}
+export { continuesAssistantMessage } from "./assistant-message.js";
 
 /**
  * The index of the row in `rows` that `entry` continues, or null when `entry` starts a new
