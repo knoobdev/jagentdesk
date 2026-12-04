@@ -4,8 +4,8 @@ import { builtinServerRegistry } from "./plugins/builtin/loaded.js";
 import type { BuiltinDaemonScope, BuiltinServerSession } from "./plugins/builtin/host.js";
 import {
   formatSystemNotificationPrompt,
-  type PromptDispatchResult,
-  enqueueAgentMessage,
+  getAgentMessageDelivery,
+  type SendDirectPromptResult,
   sendPreparedPromptToAgent,
   sendPromptToAgent,
   waitForAgentMessageDispatch,
@@ -19,7 +19,6 @@ import {
   OWNER_PERMISSIONS,
   type DaemonPermission,
 } from "./authorization/index.js";
-import { withSkillInvocation } from "./agent/agent-prompt.js";
 import type {
   AgentActiveTurnBehavior,
   AgentBackgroundWorkActivityPayload,
@@ -89,6 +88,7 @@ import { CLIENT_CAPS, type ClientCapability } from "@jagentdesk/protocol/client-
 import { formatPluginSourceReference } from "@jagentdesk/protocol/plugin-source-reference";
 import { type PairingCodeManager } from "./pairing/pairing-code.js";
 import {
+  AgentQueueCollection,
   serializeAgentStreamEvent,
   type AgentSnapshotPayload,
   type AgentAttachment,
@@ -359,7 +359,15 @@ import {
 import { runGitCommand } from "../utils/run-git-command.js";
 import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
 import { resolveWorktreeSourceCwd } from "./workspace-source.js";
-import { type MessageReceipts } from "./message-receipts/index.js";
+import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
+import { writeUploadedImage } from "./file-upload/index.js";
+import type { AgentMessageDelivery } from "./agent/agent-messages/index.js";
+import {
+  createAgentQueueBackend,
+  toQueuedAgentMessagePayload,
+  type AgentQueueBackend,
+} from "./session/agent-queue-source.js";
+import { handleSyncRequest } from "./sync/index.js";
 import { isAbsolute, relative } from "node:path";
 import { applyRecordPatch } from "./record-patch.js";
 import {
@@ -679,7 +687,10 @@ export interface SessionOptions {
 
   agentStorage: AgentStorage;
 
-  messageReceipts: Pick<MessageReceipts, "send">;
+  messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  /** The daemon's message queue. Absent in tests: the session uses the agent manager's queue. */
+  agentMessages?: AgentMessageDelivery;
+  agentQueue?: AgentQueueBackend;
 
   projectRegistry: ProjectRegistry;
 
@@ -1052,6 +1063,35 @@ function resolveAgentSubscriptionSnapshotIds(
 // Connections on one daemon share refreshes; independent managers own independent agents.
 const pendingAgentRefreshes = new WeakMap<AgentManager, Map<string, Promise<ManagedAgent>>>();
 
+/** The daemon's message queue, or the agent manager's own when a test builds the session. */
+function resolveSessionAgentMessages(
+  options: SessionOptions,
+  logger: pino.Logger,
+): AgentMessageDelivery {
+  return (
+    options.agentMessages ??
+    getAgentMessageDelivery({
+      agentManager: options.agentManager,
+      agentStorage: options.agentStorage,
+      logger,
+    })
+  );
+}
+
+/** What a queued send's response reports. A retry the host already delivered has no receipt. */
+function queuedReceiptFields(
+  receipt: Awaited<ReturnType<AgentMessageDelivery["enqueue"]>> | undefined,
+  messageId: string | undefined,
+) {
+  if (receipt)
+    return {
+      activeTurnBehavior: receipt.activeTurnBehavior,
+      guidance: receipt.guidance,
+      messageId: receipt.messageId,
+    };
+  return messageId ? { messageId } : {};
+}
+
 export class Session {
   private readonly authorization: SessionAuthorization;
   private readonly connectedHostSession: ConnectedHostSession | null;
@@ -1331,7 +1371,10 @@ export class Session {
 
   private readonly workspaceScripts: WorkspaceScriptsService;
 
-  private readonly messageReceipts: Pick<MessageReceipts, "send">;
+  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  private readonly agentMessages: AgentMessageDelivery;
+  private readonly agentQueue: AgentQueueBackend;
+  private readonly ownsAgentQueue: boolean;
 
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
 
@@ -1430,6 +1473,9 @@ export class Session {
     this.jagentdeskHome = jagentdeskHome;
     this.createNetworkTunnelTicket = createNetworkTunnelTicket;
     this.messageReceipts = options.messageReceipts;
+    this.agentMessages = resolveSessionAgentMessages(options, logger);
+    this.ownsAgentQueue = !options.agentQueue;
+    this.agentQueue = this.resolveAgentQueue(options);
     this.creationService = resolveWorkspaceCreationService(options);
     this.worktreesRoot = worktreesRoot;
     // Paseo #11452: client file access never reaches daemon secrets; scoped clients also stay out
@@ -1588,20 +1634,13 @@ export class Session {
             (this.agentManager.getAgent(sourceAgentId) !== null ||
               Boolean(await this.agentStorage.get(sourceAgentId).catch(() => null)));
           if (authorIsAgent) {
-            const receipt = enqueueAgentMessage(
-              {
-                agentManager: this.agentManager,
-                agentStorage: this.agentStorage,
-                logger: this.sessionLogger,
-              },
-              {
-                recipientId: agentId,
-                prompt: text,
-                source: { kind: "agent-message", agentId: sourceAgentId },
-                activeTurnBehavior: "steer",
-                unarchive: false,
-              },
-            );
+            const receipt = await this.agentMessages.enqueue({
+              recipientId: agentId,
+              text,
+              source: { kind: "agent-message", agentId: sourceAgentId },
+              activeTurnBehavior: "steer",
+              unarchive: false,
+            });
             await receipt.dispatched;
             return;
           }
@@ -3213,6 +3252,7 @@ export class Session {
       () => this.dispatchAgentRewindMessage(msg, source),
       () => this.dispatchAgentRelationshipMessage(msg),
       () => this.dispatchAgentTimelineMessage(msg, source),
+      () => this.dispatchAgentQueueMessage(msg, source),
       () => this.dispatchAgentDetachedMessage(msg),
       () => this.dispatchHubExecutionMessage(msg),
       () => this.dispatchCreationMessage(msg, source),
@@ -3697,6 +3737,23 @@ export class Session {
         return this.handleAgentDetachedStopAllRequest(msg);
       case "agent.detached.stop.request":
         return this.handleAgentDetachedStopRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  /** The host's message queue (Paseo #11424). */
+  private dispatchAgentQueueMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.queue.sync.request":
+        return this.handleAgentQueueSyncRequest(msg, source);
+      case "agent.queue.withdraw.request":
+        return this.handleAgentQueueWithdrawRequest(msg);
+      case "agent.queue.promote.request":
+        return this.handleAgentQueuePromoteRequest(msg);
       default:
         return undefined;
     }
@@ -10269,6 +10326,128 @@ export class Session {
     return this.projectBackgroundWorkItems(this.agentManager.listAgentBackgroundWork(agentId));
   }
 
+  private resolveAgentQueue(options: SessionOptions): AgentQueueBackend {
+    if (options.agentQueue) return options.agentQueue;
+    return createAgentQueueBackend({
+      agentMessages: this.agentMessages,
+      onError: (error, { agentId }) =>
+        this.sessionLogger.error({ err: error, agentId }, "Failed to emit agent queue update"),
+    });
+  }
+
+  private handleAgentQueueSyncRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.sync.request" }>,
+    source?: object,
+  ): Promise<void> {
+    return handleSyncRequest({
+      resource: AgentQueueCollection,
+      backend: this.agentQueue,
+      delivery: this.delivery,
+      emitForSource: (message, target) => this.emitForSource(message, target),
+      request: msg,
+      sourceSocket: source,
+      authorize: async ({ agentId }) => {
+        const target = await this.resolveBackgroundWorkAgent(agentId);
+        if ("error" in target) throw new Error(target.error);
+      },
+    });
+  }
+
+  private async handleAgentQueueWithdrawRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.withdraw.request" }>,
+  ): Promise<void> {
+    try {
+      const target = await this.resolveBackgroundWorkAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const result = await this.agentMessages.withdraw(msg.agentId, msg.messageId);
+      if (result.status === "withdrawn") await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.withdraw.response",
+        payload:
+          result.status === "withdrawn"
+            ? {
+                requestId: msg.requestId,
+                agentId: msg.agentId,
+                messageId: msg.messageId,
+                withdrawn: true,
+                item: toQueuedAgentMessagePayload(result.item),
+                reason: null,
+                error: null,
+              }
+            : {
+                requestId: msg.requestId,
+                agentId: msg.agentId,
+                messageId: msg.messageId,
+                withdrawn: false,
+                item: null,
+                reason: result.status,
+                error: null,
+              },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.withdraw.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          messageId: msg.messageId,
+          withdrawn: false,
+          item: null,
+          reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async handleAgentQueuePromoteRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.promote.request" }>,
+  ): Promise<void> {
+    try {
+      const target = await this.resolveBackgroundWorkAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const outcome = await this.agentMessages.promote(
+        msg.agentId,
+        msg.messageId,
+        msg.activeTurnBehavior,
+      );
+      if (outcome === "promoted") await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.promote.response",
+        payload:
+          outcome === "promoted"
+            ? {
+                requestId: msg.requestId,
+                agentId: msg.agentId,
+                messageId: msg.messageId,
+                promoted: true,
+                reason: null,
+                error: null,
+              }
+            : {
+                requestId: msg.requestId,
+                agentId: msg.agentId,
+                messageId: msg.messageId,
+                promoted: false,
+                reason: outcome,
+                error: null,
+              },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.promote.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          messageId: msg.messageId,
+          promoted: false,
+          reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
   private async resolveBackgroundWorkAgent(
     agentId: string,
   ): Promise<{ agent: ManagedAgent | null; record: StoredAgentRecord | null } | { error: string }> {
@@ -10719,56 +10898,96 @@ export class Session {
     return skillIds;
   }
 
-  private queueAgentMessage(
+  /**
+   * Agent senders queue by default. A person, plugin, or UI action may ask to queue too: the
+   * message waits behind a running turn in the host's queue (Paseo #11424) and is delivered as a
+   * normal user prompt. The queue saves the text and attachments, not the provider prompt, so it
+   * survives a restart; images a client sent inline are saved as uploaded files first.
+   */
+  private async queueAgentMessage(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
     agentId: string,
-    prompt: AgentPromptInput,
-  ): boolean {
-    // Agent senders queue by default. A person, plugin, or UI action may ask to queue too: the
-    // message waits behind a running turn and is delivered as a normal user prompt.
-    if (msg.sourceAgentId || msg.activeTurnBehavior === "queue") {
-      const receipt = enqueueAgentMessage(
-        {
-          agentManager: this.agentManager,
-          agentStorage: this.agentStorage,
-          logger: this.sessionLogger,
-        },
-        {
-          recipientId: agentId,
-          prompt,
-          messageId: msg.messageId,
-          ...(msg.sourceAgentId
-            ? {
-                source: {
-                  kind: "agent-message" as const,
-                  agentId: msg.sourceAgentId,
-                  ...(msg.sourceAgentServerId ? { serverId: msg.sourceAgentServerId } : {}),
-                },
-              }
-            : {}),
-          sessionMode: msg.sessionMode,
-          activeTurnBehavior: msg.sourceAgentId
-            ? this.agentSenderBehavior(msg.activeTurnBehavior)
-            : "queue",
-          preparePrompt: msg.skillIds?.length
-            ? (preparedPrompt) =>
-                withSkillInvocation({
-                  agentManager: this.agentManager,
-                  agentStorage: this.agentStorage,
-                  agentId,
-                  prompt: preparedPrompt,
-                  skillIds: msg.skillIds,
-                  skillInvocation:
-                    this.pluginRuntime?.builtinDaemon?.port("skillInvocation") ?? null,
-                  logger: this.sessionLogger,
-                })
-            : undefined,
-          clearPendingPermissions: false,
-        },
-      );
-      receipt.dispatched.catch((error) => {
-        this.handleAgentRunError(agentId, error, "Failed to send agent message");
+    text: string,
+    skillIds: string[] | undefined,
+  ): Promise<boolean> {
+    if (!msg.sourceAgentId && msg.activeTurnBehavior !== "queue") return false;
+    const request = {
+      text: msg.text,
+      images: msg.images,
+      attachments: msg.attachments,
+      skillIds: msg.skillIds,
+      sourceAgentId: msg.sourceAgentId,
+      sourceAgentServerId: msg.sourceAgentServerId,
+      sessionMode: msg.sessionMode,
+      activeTurnBehavior: msg.activeTurnBehavior,
+    };
+    const fingerprint = msg.messageId ? fingerprintRequest(request) : undefined;
+    let receipt: Awaited<ReturnType<AgentMessageDelivery["enqueue"]>> | undefined;
+    const enqueue = async () => {
+      receipt = await this.agentMessages.enqueue({
+        recipientId: agentId,
+        messageId: msg.messageId,
+        fingerprint,
+        text,
+        attachments: await this.queuedAttachments(msg),
+        ...(msg.sourceAgentId
+          ? {
+              source: {
+                kind: "agent-message" as const,
+                agentId: msg.sourceAgentId,
+                ...(msg.sourceAgentServerId ? { serverId: msg.sourceAgentServerId } : {}),
+              },
+            }
+          : {}),
+        sessionMode: msg.sessionMode,
+        activeTurnBehavior: msg.sourceAgentId
+          ? this.agentSenderBehavior(msg.activeTurnBehavior)
+          : "queue",
+        ...(skillIds?.length ? { skillIds } : {}),
+        clearPendingPermissions: false,
       });
+      void receipt.dispatched.catch((error) => {
+        if (error instanceof Error && error.name === "AbortError") return;
+        this.handleAgentRunError(agentId, error, "Failed to dispatch queued agent message");
+      });
+    };
+    // The queue owns the message until it is delivered, so a retry is answered at once.
+    if (msg.messageId)
+      await this.messageReceipts.accept({
+        agentId,
+        messageId: msg.messageId,
+        request,
+        admit: enqueue,
+      });
+    else await enqueue();
+    // The queue track sees the message before the send is acknowledged (Paseo #11566).
+    await this.agentQueue.flush({ agentId });
+    this.emit({
+      type: "send_agent_message_response",
+      payload: {
+        requestId: msg.requestId,
+        agentId,
+        accepted: true,
+        error: null,
+        deliveryStatus: "queued",
+        ...queuedReceiptFields(receipt, msg.messageId),
+      },
+    });
+    return true;
+  }
+
+  /**
+   * A send that started no turn of its own. Queued: messages ahead of it need their own turn first
+   * (Paseo #11722). Steered or out of band: there is no new run to wait for, so it is acknowledged
+   * at once.
+   */
+  private async acknowledgeUnstartedSend(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+    agentId: string,
+    dispatchResult: SendDirectPromptResult | undefined,
+    memory: MemoryTurnInjection | null,
+  ): Promise<void> {
+    if (dispatchResult?.disposition === "queued") {
       this.emit({
         type: "send_agent_message_response",
         payload: {
@@ -10776,15 +10995,32 @@ export class Session {
           agentId,
           accepted: true,
           error: null,
-          deliveryStatus: receipt.status,
-          activeTurnBehavior: receipt.activeTurnBehavior,
-          guidance: receipt.guidance,
-          messageId: receipt.messageId,
+          deliveryStatus: "queued",
+          ...queuedReceiptFields(dispatchResult.receipt, msg.messageId),
         },
       });
-      return true;
+      return;
     }
-    return false;
+    await this.commitTurnMemory(agentId, memory, msg.messageId);
+    this.emit({
+      type: "send_agent_message_response",
+      payload: { requestId: msg.requestId, agentId, accepted: true, error: null },
+    });
+  }
+
+  /** What a queued message saves: images a client sent inline become uploaded files. */
+  private async queuedAttachments(
+    msg: Pick<
+      Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+      "images" | "attachments"
+    >,
+  ): Promise<AgentAttachment[]> {
+    const images = await Promise.all(
+      (msg.images ?? []).map((image) =>
+        writeUploadedImage({ jagentdeskHome: this.jagentdeskHome, ...image }),
+      ),
+    );
+    return [...images, ...(msg.attachments ?? [])];
   }
 
   /** An agent sender's message waits for the running turn to end unless it asks otherwise. */
@@ -10824,6 +11060,19 @@ export class Session {
       // The command must lead the turn, so attached skills are not prefixed to it.
       const specMode = this.pluginRuntime?.builtinDaemon?.enabledPort("specMode");
       const specPhase = await specMode?.prepareUserMessage(agentId, msg.text);
+      // A queued message gets its memories when it is delivered, in the daemon's queue.
+      if (
+        await this.queueAgentMessage(
+          msg,
+          agentId,
+          specPhase?.text ?? msg.text,
+          this.messageSkillIds(msg.skillIds, Boolean(specPhase)),
+        ).catch(async (error: unknown) => {
+          if (specPhase) await specMode?.revertPhaseStart(agentId, specPhase.phase);
+          throw error;
+        })
+      )
+        return;
       const { prompt, memory } = await this.buildSendPrompt(msg, agentId, specPhase?.text ?? null);
       this.sessionLogger.trace(
         {
@@ -10833,37 +11082,52 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
-      if (this.queueAgentMessage(msg, agentId, prompt)) return;
 
-      let dispatchResult: PromptDispatchResult | undefined;
+      let dispatchResult: SendDirectPromptResult | undefined;
+      const receiptRequest = {
+        text: msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+        skillIds: msg.skillIds,
+        activeTurnBehavior: msg.activeTurnBehavior,
+      };
       try {
-        const send = async () => {
+        const send = async (): Promise<"queued" | void> => {
           dispatchResult = await sendPromptToAgent({
             agentManager: this.agentManager,
             agentStorage: this.agentStorage,
             agentId,
             prompt,
+            // Kept in the queue if queued messages ahead of it need their own turn (Paseo #11722).
+            text: specPhase?.text ?? msg.text,
+            attachments: msg.images?.length ? undefined : msg.attachments,
+            ...(msg.images?.length
+              ? { resolveAttachments: () => this.queuedAttachments(msg) }
+              : {}),
+            fingerprint: msg.messageId ? fingerprintRequest(receiptRequest) : undefined,
             messageId: msg.messageId,
             source: msg.sourceAgentId
               ? { kind: "agent-message", agentId: msg.sourceAgentId }
               : undefined,
             activeTurnBehavior: msg.activeTurnBehavior === "steer" ? "steer" : "interrupt",
+            sessionMode: msg.sessionMode,
             skillIds: this.messageSkillIds(msg.skillIds, Boolean(specPhase)),
             skillInvocation: this.pluginRuntime?.builtinDaemon?.port("skillInvocation") ?? null,
             logger: this.sessionLogger,
           });
+          if (dispatchResult.disposition !== "queued") return;
+          void dispatchResult.receipt.dispatched.catch((error) => {
+            if (error instanceof Error && error.name === "AbortError") return;
+            this.handleAgentRunError(agentId, error, "Failed to dispatch queued agent message");
+          });
+          await this.agentQueue.flush({ agentId });
+          return "queued";
         };
         if (msg.messageId)
           await this.messageReceipts.send({
             agentId,
             messageId: msg.messageId,
-            request: {
-              text: msg.text,
-              images: msg.images,
-              attachments: msg.attachments,
-              skillIds: msg.skillIds,
-              activeTurnBehavior: msg.activeTurnBehavior,
-            },
+            request: receiptRequest,
             send,
           });
         else await send();
@@ -10883,19 +11147,8 @@ export class Session {
         return;
       }
 
-      // A steered message was injected into the already-running turn — there is
-      // no new run to wait for, so ack immediately (like an out-of-band prompt).
       if (!dispatchResult || dispatchResult.disposition !== "turn_started") {
-        await this.commitTurnMemory(agentId, memory, msg.messageId);
-        this.emit({
-          type: "send_agent_message_response",
-          payload: {
-            requestId: msg.requestId,
-            agentId,
-            accepted: true,
-            error: null,
-          },
-        });
+        await this.acknowledgeUnstartedSend(msg, agentId, dispatchResult, memory);
         return;
       }
 
@@ -11220,6 +11473,9 @@ export class Session {
     if (this.unsubscribeAgentEvents) {
       this.unsubscribeAgentEvents();
       this.unsubscribeAgentEvents = null;
+    }
+    if (this.ownsAgentQueue) {
+      this.agentQueue.close();
     }
     this.unsubscribeProjectMutations?.();
     this.unsubscribeProjectMutations = null;

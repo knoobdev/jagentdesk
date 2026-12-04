@@ -456,7 +456,7 @@ export class OrchestrationRuntime {
     senderAgentId: string;
   }): void {
     const logger = this.dependencies.logger.child({ module: "orchestration-runtime" });
-    const receipt = enqueueAgentMessage(
+    void enqueueAgentMessage(
       {
         agentManager: this.dependencies.agentManager,
         agentStorage: this.dependencies.agentStorage,
@@ -464,18 +464,19 @@ export class OrchestrationRuntime {
       },
       {
         recipientId: input.recipientId,
-        prompt: input.prompt,
+        text: input.prompt,
         source: { kind: "agent-message", agentId: input.senderAgentId },
         activeTurnBehavior: "queue",
         unarchive: false,
       },
-    );
-    receipt.dispatched.catch((error) => {
-      logger.warn(
-        { err: error, recipientId: input.recipientId },
-        "Orchestration message delivery failed",
-      );
-    });
+    )
+      .then((receipt) => receipt.dispatched)
+      .catch((error) => {
+        logger.warn(
+          { err: error, recipientId: input.recipientId },
+          "Orchestration message delivery failed",
+        );
+      });
   }
 
   private async createChild(input: {

@@ -1,4 +1,4 @@
-import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
+import type { SessionInboundMessage, SessionOutboundMessage } from "@jagentdesk/protocol/messages";
 
 // Naming is a protocol convention, not proof. Every nonconforming correlated output
 // must declare its originating request; additions to the wire union fail typecheck here.

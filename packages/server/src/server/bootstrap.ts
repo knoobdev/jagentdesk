@@ -59,6 +59,13 @@ import type { HttpFetch } from "./host-tools/release.js";
 import { setSharedHostToolInstaller } from "./host-tools/shared-installer.js";
 import { unarchiveAgentState } from "./agent/agent-prompt.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
+import {
+  agentMessageQueueSchema,
+  createSqliteAgentMessageQueueStore,
+  type AgentMessageDelivery,
+} from "./agent/agent-messages/index.js";
+import { openDaemonDatabase } from "./daemon-database/index.js";
+import type { AgentQueueBackend } from "./session/agent-queue-source.js";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import express from "express";
 import {
@@ -75,7 +82,7 @@ import {
   localFileUrl,
 } from "./agent-browser-shim/routes.js";
 import { createServer as createHTTPServer, type IncomingMessage, type ServerResponse } from "http";
-import { constants, existsSync, unlinkSync } from "fs";
+import { constants, existsSync, mkdirSync, unlinkSync } from "fs";
 import { open } from "fs/promises";
 import { randomUUID } from "node:crypto";
 import { getCachedHostMachineKind, primeHostMachineKind } from "./host-machine-kind.js";
@@ -750,6 +757,14 @@ export async function createJAgentDeskDaemon(
   // GUI-launched daemon otherwise inherits a minimal PATH and reports every
   // provider as "unavailable" even when the CLIs are installed.
   await enrichProcessPath(logger);
+  // The daemon's own SQLite file (Paseo #11740): durable agent message queues.
+  mkdirSync(config.jagentdeskHome, { recursive: true });
+  const database = openDaemonDatabase({
+    path: path.join(config.jagentdeskHome, "jagentdesk.db"),
+    modules: [agentMessageQueueSchema],
+    logger: rootLogger.child({ module: "database" }),
+  });
+  const agentMessageQueueStore = createSqliteAgentMessageQueueStore(database);
   const bootstrapStart = performance.now();
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
@@ -1332,7 +1347,16 @@ export async function createJAgentDeskDaemon(
     eligible: async (record) =>
       !record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt,
     dispatch: (agentId, prompt) =>
-      sendPromptToAgent({ agentId, prompt, agentManager, agentStorage, logger, unarchive: false }),
+      sendPromptToAgent({
+        agentId,
+        prompt,
+        agentManager,
+        agentStorage,
+        logger,
+        unarchive: false,
+        // Queued messages stay behind the resumed turn.
+        resumesTurn: true,
+      }),
     report: (agentId, err) => logger.error({ agentId, err }, "Agent restart recovery failed"),
   });
   await restartRecovery.prepareStartup();
@@ -1854,6 +1878,10 @@ export async function createJAgentDeskDaemon(
   });
 
   agentManager.setAgentArchivedCallback(async (agentId) => {
+    await wsServer?.agentMessages
+      .clearRecipient(agentId)
+      .catch((err) => logger.warn({ err, agentId }, "Could not clear archived agent's queue"));
+    wsServer?.agentQueue.evict({ agentId });
     await changeRequestWatches.archive(agentId);
     try {
       await scheduleService.completeForAgent(agentId);
@@ -2105,6 +2133,25 @@ export async function createJAgentDeskDaemon(
       botsHooks.stop();
     },
   });
+
+  /** A deleted agent's queue goes with it. */
+  function connectAgentMessageLifecycle(
+    agentMessages: AgentMessageDelivery,
+    agentQueue: AgentQueueBackend,
+  ): void {
+    agentManager.subscribe(
+      (event) => {
+        if (event.type !== "agent_removed") return;
+        void agentMessages
+          .clearRecipient(event.agentId)
+          .catch((err) =>
+            logger.warn({ err, agentId: event.agentId }, "Could not clear deleted agent's queue"),
+          );
+        agentQueue.evict({ agentId: event.agentId });
+      },
+      { replayState: false },
+    );
+  }
 
   const idleRuntimeCleanup = createIdleRuntimeCleanup({
     enabled: daemonConfigStore.get().idleRuntimeCleanup !== false,
@@ -2659,6 +2706,7 @@ export async function createJAgentDeskDaemon(
               workspaceArchiveOperations,
               config.pushNotifications,
               tunnelManager,
+              agentMessageQueueStore,
             );
             wsServer.setHostDial(async (target) => {
               const proxy = tsnetListener?.getTailnetSocks();
@@ -2706,6 +2754,12 @@ export async function createJAgentDeskDaemon(
             pluginRuntime.bindJAgentDeskSessionHost(wsServer);
             await pluginRuntime.start();
             providerSnapshotManager.settlePluginProviders();
+            connectAgentMessageLifecycle(wsServer.agentMessages, wsServer.agentQueue);
+            // Queues are restored before anything can prompt an agent or observe it as finished.
+            await wsServer.agentMessages.start({
+              waitForResume: (agentId) =>
+                restartRecovery.waitForResume(agentId, new AbortController().signal),
+            });
             restartRecovery.resumePending();
             await changeRequestWatches.start();
             tsnetListener = createTsnetListener({
@@ -2832,12 +2886,18 @@ export async function createJAgentDeskDaemon(
     scriptHealthMonitor.stop();
     unsubscribeIdleRuntimeCleanup();
     await idleRuntimeCleanup.close();
-    // Graceful shutdown delivers agent messages still waiting in a 2 s window
-    // (ADR-0029 decision 3); a crash loses them.
     wsServer?.prepareForShutdown();
     suspendFinishNotifications(agentManager);
     await changeRequestWatches.close();
-    await closeAgentMessageDelivery(agentManager).catch(() => undefined);
+    // Queued messages stay saved for the next start (Paseo #11424). Only a dispatch already in
+    // flight is given time to commit.
+    await withTimeout({
+      promise: closeAgentMessageDelivery(agentManager),
+      timeoutMs: 5_000,
+      label: "finish agent message dispatches",
+    }).catch((error) =>
+      logger.warn({ err: error }, "Agent message dispatches did not finish before shutdown"),
+    );
     // Freeze registration before taking the agent closure snapshot.
     botsService.suspendForShutdown();
     agentManager.prepareForShutdown();
@@ -2928,6 +2988,8 @@ export async function createJAgentDeskDaemon(
     if (listenTarget.type === "socket" && existsSync(listenTarget.path)) {
       unlinkSync(listenTarget.path);
     }
+    // Nothing writes a queue after the agents and the WebSocket server are closed.
+    database.close();
     if (terminalShutdownError) {
       throw terminalShutdownError;
     }

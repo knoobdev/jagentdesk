@@ -24,7 +24,6 @@ import {
   type ToolHosts,
 } from "../host-operations/index.js";
 import type { FinishSubscriptions } from "../remote-finish-subscriptions/index.js";
-import { withSkillInvocation } from "../agent-prompt.js";
 import { AgentActiveTurnBehaviorSchema } from "@jagentdesk/protocol/messages";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
@@ -2954,11 +2953,11 @@ function createToolCatalog(
       throw new JAgentDeskToolInputError(`Agent ${agentId} not found`);
     }
     let notifying = false;
-    const receipt = enqueueAgentMessage(
+    const receipt = await enqueueAgentMessage(
       { agentManager, agentStorage, logger: childLogger },
       {
         recipientId: agentId,
-        prompt,
+        text: prompt,
         source: {
           kind: "agent-message",
           agentId: senderAgentId,
@@ -2968,18 +2967,8 @@ function createToolCatalog(
         },
         sessionMode,
         activeTurnBehavior,
-        preparePrompt: skillIds?.length
-          ? (preparedPrompt) =>
-              withSkillInvocation({
-                agentManager,
-                agentStorage,
-                agentId,
-                prompt: preparedPrompt,
-                skillIds,
-                skillInvocation: options.builtinDaemon?.port("skillInvocation") ?? null,
-                logger: childLogger,
-              })
-          : undefined,
+        // The queue builds the invocation at dispatch, so the skills survive a restart.
+        ...(skillIds?.length ? { skillIds } : {}),
         // Arm right before dispatch so the notification follows this task's turn.
         beforeDispatch: async () => {
           if (background) await armFinishNotification();
@@ -3069,7 +3058,6 @@ function createToolCatalog(
         await registration.ready;
         return true;
       }
-
       // Every agent send uses the shared queue; native skill prefixes are added at dispatch.
       if (callerAgentId) {
         return await sendQueuedAgentPrompt({
@@ -3106,6 +3094,25 @@ function createToolCatalog(
         }
         throw error;
       });
+
+      // Queued messages ahead of it need their own turn first (Paseo #11722), so it waits there.
+      if (dispatchResult.disposition === "queued") {
+        const { receipt } = dispatchResult;
+        void receipt.dispatched.catch(() => undefined);
+        return {
+          content: [],
+          structuredContent: ensureValidJson({
+            success: true,
+            deliveryStatus: receipt.status,
+            messageId: receipt.messageId,
+            activeTurnBehavior: receipt.activeTurnBehavior,
+            status: agentManager.getAgent(agentId)?.lifecycle ?? "idle",
+            lastMessage: null,
+            permission: null,
+            guidance: receipt.guidance,
+          }),
+        };
+      }
 
       // If not running in background, wait for completion
       if (!background) {

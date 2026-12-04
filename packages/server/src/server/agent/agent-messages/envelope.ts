@@ -30,6 +30,8 @@ const sourceSchema = z.discriminatedUnion("kind", [
     event: z.enum(["finished", "errored", "permission-required", "closed"]),
   }),
 ]);
+/** Senders a delivery names. A schedule fire is marked by the schedule module alone. */
+export const agentPromptSourceSchema = sourceSchema;
 export type AgentPromptSource = z.infer<typeof sourceSchema>;
 type AgentNotificationEvent = Extract<AgentPromptSource, { kind: "agent-notification" }>["event"];
 
@@ -335,6 +337,20 @@ function projectSystemEnvelope(
   };
 }
 
+const AGENT_MESSAGE_CALL = "jagentdesk-agent-message:";
+const CHANGE_REQUEST_CALL = "jagentdesk-change-request:";
+const EXTERNAL_MESSAGE_CALL = "jagentdesk-external-message:";
+
+/** The delivery ids a timeline item stands for, as the projection below names them. */
+export function projectedMessageIds(item: AgentTimelineItem): string[] {
+  if (item.type === "user_message")
+    return [item.clientMessageId, item.messageId].filter((id) => id !== undefined);
+  if (item.type !== "tool_call") return [];
+  return [AGENT_MESSAGE_CALL, CHANGE_REQUEST_CALL, EXTERNAL_MESSAGE_CALL]
+    .filter((prefix) => item.callId.startsWith(prefix))
+    .map((prefix) => item.callId.slice(prefix.length));
+}
+
 /**
  * The daemon decides how each delivered message reads: a person's text stays a message, peer
  * messages keep their sender, and everything the daemon reports is a completed tool call.
@@ -348,7 +364,7 @@ function projectMessage(
   if (source.kind === "change-request-update") {
     return {
       type: "tool_call",
-      callId: `jagentdesk-change-request:${message.id}`,
+      callId: `${CHANGE_REQUEST_CALL}${message.id}`,
       name: "change_request_update",
       status: "completed",
       error: null,
@@ -358,7 +374,7 @@ function projectMessage(
   if (source.kind === "external-message") {
     return {
       type: "tool_call",
-      callId: `jagentdesk-external-message:${message.id}`,
+      callId: `${EXTERNAL_MESSAGE_CALL}${message.id}`,
       name: "external_message",
       status: "completed",
       error: null,
@@ -370,7 +386,7 @@ function projectMessage(
   if (source.kind === "agent-notification") {
     return {
       type: "tool_call",
-      callId: `jagentdesk-agent-message:${message.id}`,
+      callId: `${AGENT_MESSAGE_CALL}${message.id}`,
       agentMessage: { event: source.event, sender, text: message.text },
       name: NOTIFICATION_TOOL_NAMES[source.event],
       status: "completed",
@@ -385,7 +401,7 @@ function projectMessage(
   }
   return {
     type: "tool_call",
-    callId: `jagentdesk-agent-message:${message.id}`,
+    callId: `${AGENT_MESSAGE_CALL}${message.id}`,
     agentMessage: { event: "message", sender, text: message.text },
     // COMPAT(agentMessageToolEnvelope): added in v0.11.1; remove after 2027-04-08
     // once clients can accept a dedicated timeline variant. Older clients still

@@ -129,5 +129,8 @@
     "react-native-gesture-handler": "~2.32.0",
     "react-native-reanimated": "4.5.5",
     "react-native-worklets": "0.10.4"
+  },
+  "engines": {
+    "node": ">=22.16.0"
   }
 }
