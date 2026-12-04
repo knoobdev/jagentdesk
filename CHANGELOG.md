@@ -1,9 +1,15 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.11`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.12`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.12 — 2026-12-04
+
+Fix release: the phone app no longer crashes ("useMobilePanelsRuntime must be used within MobilePanelsProvider") when a
+sideways-scrolling list renders in a sheet, a modal or a screen above the side panels.
+Full notes: [docs/releases/v0.12.12.md](docs/releases/v0.12.12.md).
 
 ## v0.12.11 — 2026-12-04
 
