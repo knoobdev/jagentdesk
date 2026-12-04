@@ -34,7 +34,7 @@ function normalizeFormat(raw: unknown): OutputOptions["format"] {
 }
 
 /** Extract output options from command options */
-function extractOutputOptions(options: CommandOptions): OutputOptions {
+export function extractOutputOptions(options: CommandOptions): OutputOptions {
   const hasStructuredOutputSchema =
     typeof options.outputSchema === "string" && options.outputSchema.trim().length > 0;
 
