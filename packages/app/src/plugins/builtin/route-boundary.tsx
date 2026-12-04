@@ -35,6 +35,9 @@ export function BuiltinPluginTurnOnCard({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const plugin = state.data?.plugins.find((entry) => entry.id === id);
+  // On but unable to run here (its OS runs none of its host capabilities, or a dependency is
+  // missing) is not "turned off": only the user's switch says that.
+  const unavailableHere = plugin?.enabled === true && !plugin.available;
   const enable = useCallback(async () => {
     setPending(true);
     setError(null);
@@ -59,7 +62,10 @@ export function BuiltinPluginTurnOnCard({
   return (
     <View style={styles.container}>
       <Alert
-        title={title ?? t("builtinPlugins.turnedOff")}
+        title={
+          title ??
+          (unavailableHere ? t("builtinPlugins.unavailableOnHost") : t("builtinPlugins.turnedOff"))
+        }
         description={plugin?.unavailableReason}
         testID={testID}
       >

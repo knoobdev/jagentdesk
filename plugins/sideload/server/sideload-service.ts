@@ -32,7 +32,7 @@ import { runProcess, type RunProcess } from "./process.js";
 import { SideloadRefreshJob } from "./refresh-job.js";
 import { CodesignSigner, ZsignSigner, type Signer } from "./signer.js";
 import { SideloadStorage, type AppRecord } from "./storage.js";
-import { resolveAdb, resolveHostTool } from "./tools.js";
+import { resolveAdb, resolveGoIos, resolveHostTool } from "./tools.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -107,10 +107,7 @@ export class SideloadService implements SideloadSigner {
     const run = options.run ?? runProcess;
     const appleHttp = options.appleHttp ?? createAppleHttp(this.logger);
     this.storage = new SideloadStorage(options.jagentdeskHome);
-    this.goIos = new GoIos(
-      options.goIosPath ?? (() => resolveHostTool(options.jagentdeskHome, "ios")),
-      run,
-    );
+    this.goIos = new GoIos(options.goIosPath ?? (() => resolveGoIos(options.jagentdeskHome)), run);
     this.adb = new Adb(options.adbPath ?? (() => resolveAdb(options.jagentdeskHome)), run);
     this.signerFactory = options.signer ?? (() => this.defaultSigner());
     this.accounts = new SideloadAccounts({

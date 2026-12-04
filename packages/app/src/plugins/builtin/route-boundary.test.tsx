@@ -18,7 +18,16 @@ const state = vi.hoisted(() => ({
   enabled: false,
   data: {
     canManage: true,
-    plugins: [{ id: "docker", name: "Docker", enabled: false, available: true, requires: [] }],
+    plugins: [
+      {
+        id: "docker",
+        name: "Docker",
+        enabled: false,
+        available: true,
+        requires: [],
+        unavailableReason: undefined as string | undefined,
+      },
+    ],
   },
   set: vi.fn(),
   connected: true,
@@ -34,6 +43,14 @@ beforeEach(() => {
   state.enabled = false;
   state.focused = true;
   state.data.canManage = true;
+  state.data.plugins[0] = {
+    id: "docker",
+    name: "Docker",
+    enabled: false,
+    available: true,
+    requires: [],
+    unavailableReason: undefined,
+  };
   state.set.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
@@ -71,6 +88,26 @@ it("shows the disabled screen and lets an owner turn it on", async () => {
   expect(screen.getByText("Plugin turned off").textContent).toBe("Plugin turned off");
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
   await waitFor(() => expect(state.set).toHaveBeenCalledWith("docker", true, false));
+});
+it("says an on plugin is unavailable here instead of turned off", () => {
+  state.data.plugins[0] = {
+    ...state.data.plugins[0]!,
+    enabled: true,
+    available: false,
+    unavailableReason: "Docker needs a Linux, macOS or Windows host.",
+  };
+  render(
+    <BuiltinPluginScreenBoundary serverId="host" id="docker">
+      <span>Docker screen</span>
+    </BuiltinPluginScreenBoundary>,
+    { wrapper },
+  );
+  expect(screen.getByText("Not available on this host").textContent).toBe(
+    "Not available on this host",
+  );
+  expect(screen.queryByText("Plugin turned off")).toBe(null);
+  expect(screen.getByText("Docker needs a Linux, macOS or Windows host.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Turn on" })).toBe(null);
 });
 it("hides Turn on for a session without daemon.manage", () => {
   state.data.canManage = false;

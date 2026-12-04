@@ -45,6 +45,16 @@ export function resolveHostTool(jagentdeskHome: string, name: string): string | 
   return onPath(name);
 }
 
+/**
+ * go-ios: the copy the desktop app bundles (JAGENTDESK_GO_IOS_BIN, packages/desktop/src/main.ts),
+ * then what the installer downloaded, then PATH — the order the `iosSideload` probe uses.
+ */
+export function resolveGoIos(jagentdeskHome: string): string | null {
+  const bundled = process.env.JAGENTDESK_GO_IOS_BIN;
+  if (bundled && executable(bundled)) return bundled;
+  return resolveHostTool(jagentdeskHome, "ios");
+}
+
 export function resolveAdb(jagentdeskHome: string): string | null {
   const found = resolveHostTool(jagentdeskHome, "adb");
   if (found) return found;

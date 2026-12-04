@@ -9,6 +9,7 @@ export const builtinPluginStrings = {
   alsoTurnOn: "Also turn on {{names}}?",
   alsoTurnOff: "Also turn off {{names}}?",
   turnedOff: "Plugin turned off",
+  unavailableOnHost: "Not available on this host",
   turnOn: "Turn on",
   turningOn: "Turning on...",
   sideloadRequired: "Signing the control app needs the Sideload plugin.",

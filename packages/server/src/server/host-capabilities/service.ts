@@ -213,7 +213,9 @@ export class HostCapabilityService {
 
   /** go-ios to reach devices, zsign to sign (macOS falls back to codesign). */
   private async probeIosSideload(): Promise<HostCapability> {
-    const goIos = await this.runner.find("ios");
+    // The same go-ios real-device control finds: the desktop's bundled copy, then the one the
+    // host-tools installer downloaded, then PATH.
+    const goIos = await this.resolveGoIos();
     const goIosRuns = goIos ? (await this.runner.run(goIos, ["version"])).ok : false;
     const zsign = await this.runner.find("zsign");
     const zsignResult = zsign ? await this.runner.run(zsign, ["-v"]) : null;
@@ -290,10 +292,7 @@ export class HostCapabilityService {
 
   // Spec 27.2: go-ios (bundled with the desktop app, or installed) plus the OS's usbmuxd.
   private async probeIosPhysical(): Promise<HostCapability> {
-    const exe = this.host.platform === "win32" ? "ios.exe" : "ios";
-    const installed = path.join(this.host.jagentdeskHome, "tools", "bin", exe);
-    const goIos = (await this.bundledGoIos()) ?? (this.host.exists(installed) ? installed : null);
-    const resolved = goIos ?? (await this.runner.find("ios"));
+    const resolved = await this.resolveGoIos();
     if (!resolved) return missing("go-ios is not installed on this host", ["go-ios"]);
     const result = await this.runner.run(resolved, ["version"]);
     if (!result.ok || !/"version"/.test(result.stdout)) {
@@ -305,6 +304,13 @@ export class HostCapabilityService {
       );
     }
     return available(parseVersion(result.stdout));
+  }
+
+  private async resolveGoIos(): Promise<string | null> {
+    const exe = this.host.platform === "win32" ? "ios.exe" : "ios";
+    const installed = path.join(this.host.jagentdeskHome, "tools", "bin", exe);
+    const goIos = (await this.bundledGoIos()) ?? (this.host.exists(installed) ? installed : null);
+    return goIos ?? (await this.runner.find("ios"));
   }
 
   // The desktop app points the daemon at the go-ios it bundles (packages/desktop/src/main.ts).
