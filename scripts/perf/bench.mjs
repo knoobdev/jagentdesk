@@ -55,6 +55,7 @@ const { values: args } = parseArgs({
     probe: { type: "boolean", default: false },
     // With --probe: keep the app running N seconds after the check (vmmap, heap snapshots).
     hold: { type: "string" },
+    "extra-launches": { type: "string" },
   },
 });
 
@@ -442,6 +443,77 @@ async function killApp(app) {
   await delay(1_000);
 }
 
+// One launch against the running daemon, until the first fixture workspace is in the sidebar (B7),
+// with where the time went in ms from spawn: navigation, DOM ready, first paint.
+async function measuredLaunch(env, name, onLaunch) {
+  const launched = await launchApp(env, name);
+  // Tracked before the wait, so a launch that never becomes usable is still killed.
+  onLaunch(launched);
+  const wsTrace = [];
+  if (process.env.BENCH_WS_TRACE) {
+    launched.page.on("websocket", (ws) => {
+      wsTrace.push({ t: Date.now() - launched.startedAt, open: ws.url() });
+      const rec = (dir) => (f) => {
+        const text = typeof f.payload === "string" ? f.payload : `<bin ${f.payload.length}>`;
+        wsTrace.push({
+          t: Date.now() - launched.startedAt,
+          dir,
+          len: text.length,
+          head: text.slice(0, 140),
+        });
+      };
+      ws.on("framesent", rec(">"));
+      ws.on("framereceived", rec("<"));
+    });
+  }
+  await launched.page
+    .getByText(WORKSPACE_NAMES[0], { exact: false })
+    .first()
+    .waitFor({ state: "visible", timeout: 180_000 });
+  launched.startupMs = Date.now() - launched.startedAt;
+  launched.startupBreakdown = await launched.page
+    .evaluate(() => {
+      const nav = performance.getEntriesByType("navigation")[0];
+      const paint = performance.getEntriesByName("first-contentful-paint")[0];
+      return {
+        timeOrigin: performance.timeOrigin,
+        domContentLoaded: nav?.domContentLoadedEventEnd ?? null,
+        firstContentfulPaint: paint?.startTime ?? null,
+      };
+    })
+    .then((t) => {
+      const origin = t.timeOrigin - launched.startedAt;
+      const at = (value) => (value === null ? null : Math.round(origin + value));
+      return {
+        navigationStart: Math.round(origin),
+        domContentLoaded: at(t.domContentLoaded),
+        firstContentfulPaint: at(t.firstContentfulPaint),
+      };
+    })
+    .catch((error) => ({ error: String(error) }));
+  log(`usable after ${launched.startupMs} ms ${JSON.stringify(launched.startupBreakdown)}`);
+  if (process.env.BENCH_WS_TRACE) {
+    for (const e of wsTrace) log(`ws ${JSON.stringify(e)}`);
+  }
+  return launched;
+}
+
+async function repeatLaunches(env, first, count, onLaunch) {
+  const repeats = [{ startupMs: first.startupMs, ...first.startupBreakdown }];
+  let launched = first;
+  for (let i = 1; i <= count; i += 1) {
+    await killApp(launched);
+    onLaunch(null);
+    await delay(5_000);
+    launched = await measuredLaunch(env, `app-measured-${i}`, onLaunch);
+    repeats.push({ startupMs: launched.startupMs, ...launched.startupBreakdown });
+  }
+  const sorted = repeats.map((r) => r.startupMs).sort((a, b) => a - b);
+  const medianMs = sorted[Math.floor(sorted.length / 2)];
+  if (count > 0) log(`launch median ${medianMs} ms over ${sorted.length}`);
+  return { launched, repeats, medianMs };
+}
+
 async function main() {
   for (const [label, value] of [
     ["run dir", runDir],
@@ -560,18 +632,28 @@ async function main() {
 
     // Launch 2 is measured. The daemon keeps running, as it does when a user reopens the app.
     log("measured launch");
-    const launched = await launchApp(env, "app-measured");
-    running = launched;
+    let launched = await measuredLaunch(env, "app-measured", (app) => {
+      running = app;
+    });
+    result.timings.startupMs = launched.startupMs;
+    result.timings.startupBreakdown = launched.startupBreakdown;
+    // --extra-launches N: quit and reopen N more times against the same daemon. B7 of one launch
+    // moves by hundreds of ms with the machine's load; the median of several is comparable.
+    const repeated = await repeatLaunches(
+      env,
+      launched,
+      Number(args["extra-launches"] ?? 0),
+      (app) => {
+        running = app;
+      },
+    );
+    launched = repeated.launched;
+    result.timings.startupRepeats = repeated.repeats;
+    result.timings.startupMedianMs = repeated.medianMs;
     let { page } = launched;
-    await page
-      .getByText(WORKSPACE_NAMES[0], { exact: false })
-      .first()
-      .waitFor({ state: "visible", timeout: 180_000 });
-    result.timings.startupMs = Date.now() - launched.startedAt;
     await markPage(page);
     result.windowsAtStart = await launched.control("/windows");
     result.daemonChain = daemonChain(port);
-    log(`usable after ${result.timings.startupMs} ms`);
 
     const recorder = new Recorder({ app: launched, page, port, mainPid: launched.child.pid });
     await recorder.init();
