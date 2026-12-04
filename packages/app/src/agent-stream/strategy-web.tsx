@@ -1354,8 +1354,11 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     // Paced reveal commits inside a message without rerendering this viewport.
     // Observe those commits too, so the next frame sees the grown content at the
     // bottom instead of waiting for the resize notification after animation frames.
+    // Scroll now without the next-frame follow-up of forceStickToBottom: a reveal commits
+    // inside its own animation frame, and a follow-up would make every reveal step draw
+    // a second frame. Growth the commit causes later still reaches the resize observer.
     const contentChanges = new MutationObserver(() => {
-      if (isActiveRef.current && followOutputRef.current) forceStickToBottom();
+      if (isActiveRef.current && followOutputRef.current) scrollMessagesToBottom("auto");
     });
     if (contentNode)
       contentChanges.observe(contentNode, { childList: true, characterData: true, subtree: true });
@@ -1370,6 +1373,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     reportReadingPosition,
     scheduleHistoryStartPrependSettle,
     forceStickToBottom,
+    scrollMessagesToBottom,
     updateScrollMetrics,
     measureVirtualizedRows,
   ]);
