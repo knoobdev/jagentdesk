@@ -52,6 +52,17 @@ export interface MarketplaceNpm {
   publishedAt?: string;
 }
 
+/** The catalog's automated security scan of the repository or the published npm package. */
+export interface MarketplaceSecurityScan {
+  /** "passed", "failed", or a status a newer catalog adds; unknown values are shown as sent. */
+  status: string;
+  blockingFindings: number;
+  advisoryFindings: number;
+  scannedAt?: string;
+  commit?: string;
+  version?: string;
+}
+
 // Fields vary between entries, so everything beyond the identity/display core is
 // treated as optional and defensively normalized in `normalizePlugin`.
 export interface MarketplacePlugin {
@@ -82,6 +93,8 @@ export interface MarketplacePlugin {
   addedAt?: string;
   owner?: string;
   npm?: MarketplaceNpm;
+  security?: MarketplaceSecurityScan;
+  npmSecurity?: MarketplaceSecurityScan;
 }
 
 export type MarketplaceSort = "popular" | "recentlyAdded" | "recentlyReleased" | "alphabetical";
@@ -144,6 +157,21 @@ function normalizeNpm(value: unknown): MarketplaceNpm | undefined {
   };
 }
 
+function normalizeSecurityScan(value: unknown): MarketplaceSecurityScan | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const source = value as Record<string, unknown>;
+  const status = asOptionalString(source.status);
+  if (!status) return undefined;
+  return {
+    status,
+    blockingFindings: asNumber(source.blockingFindings),
+    advisoryFindings: asNumber(source.advisoryFindings),
+    scannedAt: asOptionalString(source.scannedAt),
+    commit: asOptionalString(source.commit),
+    version: asOptionalString(source.version),
+  };
+}
+
 // The catalog sends caveats as a list of sentences; older entries used one string.
 function normalizeCaveats(value: unknown): string | undefined {
   if (Array.isArray(value)) {
@@ -194,6 +222,8 @@ export function normalizePlugin(value: unknown): MarketplacePlugin | null {
     addedAt: asOptionalString(source.addedAt),
     owner: asOptionalString(source.owner),
     npm: normalizeNpm(source.npm),
+    security: normalizeSecurityScan(source.security),
+    npmSecurity: normalizeSecurityScan(source.npmSecurity),
   };
 }
 

@@ -35,6 +35,7 @@ import {
 import { MarketplaceCard, type MarketplaceInstallStatus } from "@/marketplace/marketplace-card";
 import { MarketplaceControls } from "@/marketplace/marketplace-controls";
 import { MarketplaceDetail } from "@/marketplace/marketplace-detail";
+import { relatedMarketplacePlugins } from "@/marketplace/scorecard";
 import { MarketplaceOverview } from "@/marketplace/marketplace-overview";
 import { installMarketplacePlugin } from "@/marketplace/install";
 import { ThemeCard, ThemeControls } from "@/marketplace/theme-card";
@@ -299,6 +300,10 @@ export function MarketplaceScreen() {
   );
   const handleOpenDetail = useCallback((plugin: MarketplacePlugin) => setDetailPlugin(plugin), []);
   const handleCloseDetail = useCallback(() => setDetailPlugin(null), []);
+  const relatedPlugins = useMemo(
+    () => (detailPlugin ? relatedMarketplacePlugins(detailPlugin, plugins) : []),
+    [detailPlugin, plugins],
+  );
   const handleToggleCategory = useCallback(
     (value: string) => setCategories((prev) => toggleValue(prev, value)),
     [],
@@ -516,6 +521,8 @@ export function MarketplaceScreen() {
           installStatus={resolveStatus(detailPlugin)}
           onClose={handleCloseDetail}
           onInstall={handleInstall}
+          relatedPlugins={relatedPlugins}
+          onOpenPlugin={handleOpenDetail}
         />
       ) : null}
     </View>

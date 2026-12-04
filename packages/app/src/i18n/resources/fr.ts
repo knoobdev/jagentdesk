@@ -3601,6 +3601,28 @@ export const fr: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Bilan",
+      health: "Santé",
+      review: "Analyse de sécurité",
+      checksPassed: "{{passed}} vérifications sur {{total}}",
+      signals: { hygiene: "Hygiène", maintenance: "Maintenance" },
+      reviewStatuses: { passed: "Réussie", failed: "Échouée" },
+      repositoryScan: "Analyse du dépôt {{commit}}",
+      npmScan: "Analyse du paquet npm {{version}}",
+      findings: "{{blocking}} bloquants, {{advisory}} avertissements",
+      scannedOn: "analysé le {{date}}",
+      noReview: "Cette entrée du catalogue n’a pas encore d’analyse de sécurité.",
+      reviewCaption:
+        "Vérifications automatiques du catalogue communautaire, pas une revue manuelle.",
+    },
+    updates: {
+      title: "Mises à jour",
+      release: "Version {{version}} publiée",
+      push: "Dernier push sur le dépôt",
+      open: "Ouvrir",
+    },
+    related: { title: "Plugins associés" },
     detail: {
       author: "Author",
       version: "Version",
