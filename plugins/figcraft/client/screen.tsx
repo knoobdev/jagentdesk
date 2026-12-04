@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import {
+  Image,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  type PressableStateCallbackType,
+} from "react-native";
 import { StyleSheet, UnistylesRuntime, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Download, Figma, MessageSquare, PenTool, Upload } from "lucide-react-native";
@@ -37,12 +45,11 @@ import {
 import { FigcraftEditorFrame } from "./editor-frame";
 import { FigmaBrowserModal } from "./figma-browser";
 import { FigcraftPanel } from "./panel";
+import { pngSize, TILE_LOADING, tileSize } from "./view-model";
 
 const ThemedArrowLeft = withUnistyles(ArrowLeft);
 const foregroundTint = (theme: Theme) => ({ color: theme.colors.foreground });
-
-/** Page previews by `path\0mtime\0page`, kept while the app runs (spec 48.2: cached). */
-const previewCache = new Map<string, string | null>();
+const TILE_PADDING = 8;
 
 function formatBytes(value: number | null): string {
   if (value === null) return "?";
@@ -93,26 +100,26 @@ function InstallCard({ status, retry }: { status: FigcraftStatus | null; retry: 
   );
 }
 
-function PagePreview({
-  serverId,
-  file,
-  page,
-}: {
-  serverId: string;
-  file: FigcraftFile;
-  page: FigcraftPage;
-}) {
-  const { t } = useTranslation();
+/** A rendered page preview: the PNG and its pixel size, or why there is none. */
+type Preview =
+  | { kind: "image"; uri: string; width: number; height: number }
+  | { kind: "empty" }
+  | { kind: "failed" };
+
+/** Page previews by `path\0mtime\0page`, kept while the app runs (spec 48.2: cached). */
+const previewCache = new Map<string, Preview>();
+
+function usePagePreview(serverId: string, file: FigcraftFile, page: FigcraftPage) {
   const client = useHostRuntimeClient(serverId);
   const key = `${file.path}\u0000${file.mtime_ms}\u0000${page.name}`;
-  const [uri, setUri] = useState<string | null | undefined>(previewCache.get(key));
+  const [preview, setPreview] = useState<Preview | undefined>(previewCache.get(key));
   useEffect(() => {
     if (!client || previewCache.has(key)) {
-      setUri(previewCache.get(key));
+      setPreview(previewCache.get(key));
       return undefined;
     }
     let cancelled = false;
-    setUri(undefined);
+    setPreview(undefined);
     client
       .figcraft(
         "figcraft.render.request",
@@ -120,34 +127,81 @@ function PagePreview({
         { timeout: 120_000 },
       )
       .then((payload) => {
-        const value = payload.pngBase64 ? `data:image/png;base64,${payload.pngBase64}` : null;
+        let value: Preview;
+        if (payload.pngBase64) {
+          const size = pngSize(payload.pngBase64);
+          value = size
+            ? { kind: "image", uri: `data:image/png;base64,${payload.pngBase64}`, ...size }
+            : { kind: "failed" };
+        } else value = { kind: payload.empty ? "empty" : "failed" };
         previewCache.set(key, value);
-        if (!cancelled) setUri(value);
+        if (!cancelled) setPreview(value);
         return value;
       })
       .catch(() => {
-        if (!cancelled) setUri(null);
+        // Not cached: the next visit tries again.
+        if (!cancelled) setPreview({ kind: "failed" });
       });
     return () => {
       cancelled = true;
     };
   }, [client, file.path, key, page.name]);
-  const source = useMemo(() => (uri ? { uri } : null), [uri]);
+  return preview;
+}
+
+/** A page tile (spec 48.2): the real rendered page, proportional; a click opens the editor. */
+function PagePreview({
+  serverId,
+  file,
+  page,
+  onOpen,
+}: {
+  serverId: string;
+  file: FigcraftFile;
+  page: FigcraftPage;
+  onOpen: (() => void) | null;
+}) {
+  const { t } = useTranslation();
+  const preview = usePagePreview(serverId, file, page);
+  const box = useMemo(
+    () => (preview?.kind === "image" ? tileSize(preview.width, preview.height) : TILE_LOADING),
+    [preview],
+  );
+  const source = useMemo(
+    () => (preview?.kind === "image" ? { uri: preview.uri } : null),
+    [preview],
+  );
+  const tileStyle = useCallback(
+    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.tile,
+      { width: box.width + TILE_PADDING * 2 },
+      onOpen && (hovered || pressed) ? styles.tileHovered : null,
+    ],
+    [box.width, onOpen],
+  );
+  let placeholder = t("figcraft.grid.rendering");
+  if (preview?.kind === "empty") placeholder = t("figcraft.grid.emptyPage");
+  else if (preview?.kind === "failed") placeholder = t("figcraft.grid.renderFailed");
   return (
-    <View style={styles.tile} testID={`figcraft-page-${page.name}`}>
-      <View style={styles.thumb}>
+    <Pressable
+      onPress={onOpen ?? undefined}
+      disabled={!onOpen}
+      accessibilityRole="button"
+      accessibilityLabel={page.name}
+      style={tileStyle}
+      testID={`figcraft-page-${page.name}`}
+    >
+      <View style={[styles.thumb, box]}>
         {source ? (
           <Image source={source} style={styles.thumbImage} resizeMode="contain" />
         ) : (
-          <Text style={styles.muted}>
-            {uri === null ? t("figcraft.grid.emptyPage") : t("figcraft.grid.rendering")}
-          </Text>
+          <Text style={styles.muted}>{placeholder}</Text>
         )}
       </View>
       <Text style={styles.tileLabel} numberOfLines={1}>
         {page.name}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -164,6 +218,7 @@ function PreviewGrid({
 }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
+  const pageErrors = useFigcraftView(serverId).pageErrors;
   const [pages, setPages] = useState<FigcraftPage[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -189,8 +244,10 @@ function PreviewGrid({
     <ScrollView contentContainerStyle={styles.gridContent} testID="figcraft-grid">
       <View style={styles.gridHeader}>
         <View style={styles.flex}>
-          <Text style={styles.fileTitle}>{file.name}</Text>
-          <Text style={styles.muted}>
+          <Text style={styles.fileTitle} numberOfLines={1}>
+            {file.name}
+          </Text>
+          <Text style={styles.muted} numberOfLines={1}>
             {file.source === "figma"
               ? t("figcraft.panel.figma", { team: file.groupLabel })
               : file.groupLabel}
@@ -199,20 +256,43 @@ function PreviewGrid({
           </Text>
         </View>
         {canEdit ? (
-          <Button variant="default" leftIcon={PenTool} onPress={onOpen} testID="figcraft-open">
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={PenTool}
+            onPress={onOpen}
+            testID="figcraft-open"
+          >
             {t("figcraft.grid.open")}
           </Button>
         ) : (
-          <Button variant="outline" disabled testID="figcraft-open-desktop">
+          <Button size="sm" variant="outline" disabled testID="figcraft-open-desktop">
             {t("figcraft.grid.openOnDesktop")}
           </Button>
         )}
       </View>
       {canEdit ? null : <Text style={styles.muted}>{t("figcraft.grid.openOnComputer")}</Text>}
       {error ? <Alert variant="error" title={error} /> : null}
+      {pageErrors?.path === file.path ? (
+        <View testID="figcraft-page-errors">
+          <Alert variant="warning" title={t("figcraft.figma.someFailed")}>
+            {pageErrors.lines.map((line) => (
+              <Text key={line} style={styles.notSaved}>
+                {line}
+              </Text>
+            ))}
+          </Alert>
+        </View>
+      ) : null}
       <View style={styles.grid}>
         {pages.map((page) => (
-          <PagePreview key={page.id} serverId={serverId} file={file} page={page} />
+          <PagePreview
+            key={page.id}
+            serverId={serverId}
+            file={file}
+            page={page}
+            onOpen={canEdit ? onOpen : null}
+          />
         ))}
       </View>
     </ScrollView>
@@ -833,11 +913,17 @@ const styles = StyleSheet.create((theme: Theme) => ({
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.foreground,
   },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[3] },
-  tile: { width: 240, gap: theme.spacing[1] },
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "flex-start",
+    gap: theme.spacing[2],
+    marginHorizontal: -TILE_PADDING,
+  },
+  tile: { padding: TILE_PADDING, gap: theme.spacing[2], borderRadius: theme.borderRadius.lg },
+  tileHovered: { backgroundColor: theme.colors.surfaceSidebarHover },
   thumb: {
-    height: 160,
-    borderRadius: theme.borderRadius.lg,
+    borderRadius: theme.borderRadius.md,
     borderWidth: 1,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface1,
@@ -846,7 +932,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     overflow: "hidden",
   },
   thumbImage: { width: "100%", height: "100%" },
-  tileLabel: { fontSize: 13, color: theme.colors.foreground },
+  tileLabel: { fontSize: 14, color: theme.colors.foreground },
   editor: { flex: 1, minHeight: 0 },
   editorBar: {
     flexDirection: "row",

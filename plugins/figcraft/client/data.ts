@@ -17,6 +17,8 @@ export interface FigcraftView {
   query: string;
   /** Bumped to make lists reload (a create, import, Figma open). */
   generation: number;
+  /** Pages a Figma open could not load (spec 48.2c), shown above that file's previews. */
+  pageErrors: { path: string; lines: string[] } | null;
 }
 
 interface FigcraftViewState {
@@ -25,7 +27,13 @@ interface FigcraftViewState {
   bump(serverId: string): void;
 }
 
-const EMPTY_VIEW: FigcraftView = { selectedPath: null, mode: "grid", query: "", generation: 0 };
+const EMPTY_VIEW: FigcraftView = {
+  selectedPath: null,
+  mode: "grid",
+  query: "",
+  generation: 0,
+  pageErrors: null,
+};
 
 export const useFigcraftViewStore = create<FigcraftViewState>((set) => ({
   views: {},

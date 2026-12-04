@@ -50,6 +50,10 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
   const [busy, setBusy] = useState(false);
   const [team, setTeam] = useState("");
   const [fileUrl, setFileUrl] = useState("");
+  const [opening, setOpening] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{ page: string; done: number; total: number } | null>(
+    null,
+  );
   const account = accounts.find((entry) => entry.id === accountId) ?? accounts[0] ?? null;
   const level = path.at(-1) ?? null;
 
@@ -78,29 +82,49 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
     };
   }, [account, client, level, visible]);
 
+  // "Loading {{page}} ({{done}}/{{total}})…" while the daemon fetches the file page by page.
+  useEffect(() => {
+    if (!client || !opening) return undefined;
+    return client.on("figcraft.figma.open.progress", (message) => {
+      if (message.payload.fileKey === opening && message.payload.done < message.payload.total)
+        setProgress(message.payload);
+    });
+  }, [client, opening]);
+
   const openFile = useCallback(
     async (fileKey: string) => {
       if (!client || !account) return;
       setBusy(true);
       setError(null);
+      setProgress(null);
+      setOpening(fileKey);
       try {
         const payload = await client.figcraft(
           "figcraft.figma.open.request",
           { accountId: account.id, fileKey },
-          { timeout: 300_000 },
+          { timeout: 30 * 60_000 },
         );
         if (payload.error || !payload.file) throw new Error(payload.error ?? "");
         if (payload.notice) toast.show(payload.notice);
+        const failed = (payload.pageErrors ?? []).map((entry) =>
+          t("figcraft.figma.pageFailed", { page: entry.name, reason: entry.error }),
+        );
         bump(serverId);
-        update(serverId, { selectedPath: payload.file.path, mode: "grid" });
+        update(serverId, {
+          selectedPath: payload.file.path,
+          mode: "grid",
+          pageErrors: failed.length > 0 ? { path: payload.file.path, lines: failed } : null,
+        });
         close();
       } catch (caught) {
         setError(errorText(caught));
       } finally {
         setBusy(false);
+        setOpening(null);
+        setProgress(null);
       }
     },
-    [account, bump, client, close, serverId, toast, update],
+    [account, bump, client, close, serverId, t, toast, update],
   );
 
   const addTeam = useCallback(async () => {
@@ -198,6 +222,17 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
               {t("figcraft.figma.addTeam")}
             </Button>
           </View>
+        ) : null}
+        {opening ? (
+          <Text style={styles.muted} testID="figcraft-figma-opening">
+            {progress
+              ? t("figcraft.figma.loadingPage", {
+                  page: progress.page,
+                  done: progress.done + 1,
+                  total: progress.total,
+                })
+              : t("figcraft.figma.opening")}
+          </Text>
         ) : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {!level && entries.length === 0 ? (

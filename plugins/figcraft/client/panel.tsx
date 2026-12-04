@@ -1,15 +1,21 @@
 import { useCallback, useMemo, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, TextInput, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { Figma, FileImage, FolderOpen, Plus, Search } from "lucide-react-native";
+import { ChevronDown, Figma, FileImage, FolderOpen, Plus, Search } from "lucide-react-native";
 import type { FigcraftFile } from "@jagentdesk/protocol/figcraft/rpc-schemas";
 import {
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   GumloopRow,
+  isWeb,
   useFilePicker,
   useHostFeature,
   useHostRuntimeClient,
+  useIsCompactFormFactor,
   useToast,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -27,7 +33,12 @@ import {
 import { useFigmaBrowserStore } from "./figma-browser";
 
 const ThemedSearch = withUnistyles(Search);
+const ThemedFolderOpen = withUnistyles(FolderOpen);
+const ThemedChevronDown = withUnistyles(ChevronDown);
+const ThemedFileImage = withUnistyles(FileImage);
+const ThemedFigma = withUnistyles(Figma);
 const mutedTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const foregroundTint = (theme: Theme) => ({ color: theme.colors.foreground });
 
 function relativeTime(ms: number): string {
   const minutes = Math.round((Date.now() - ms) / 60_000);
@@ -75,9 +86,71 @@ function FileRow({
 }
 
 /**
- * The FigCraft screen's own left column (spec 48.2, 38 §4.3): search, "+ New design", "Import…",
- * "Import from Figma" (with a connected account), and the designs grouped by workspace,
- * Designs and Figma team. On phones it is the drawer's drill-in and the screen's list.
+ * `Import ▾` (spec 48.2): "Import file…" (`.figcraft`, `.fig`, `.json`, `.svg`) and, with a
+ * connected Figma account, "Import from Figma". Looks like an outline `Button size="sm"`.
+ */
+function ImportMenu({
+  disabled,
+  canImportFromFigma,
+  onImportFile,
+  onImportFromFigma,
+}: {
+  disabled: boolean;
+  canImportFromFigma: boolean;
+  onImportFile: () => void;
+  onImportFromFigma: () => void;
+}) {
+  const { t } = useTranslation();
+  const triggerStyle = useCallback(
+    ({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.importTrigger,
+      (hovered || pressed) && !disabled ? styles.importTriggerHovered : null,
+      disabled ? styles.disabled : null,
+    ],
+    [disabled],
+  );
+  const fileIcon = useMemo(() => <ThemedFileImage size={16} uniProps={mutedTint} />, []);
+  const figmaIcon = useMemo(() => <ThemedFigma size={16} uniProps={mutedTint} />, []);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        style={triggerStyle}
+        disabled={disabled}
+        accessibilityLabel={t("figcraft.panel.importMenu")}
+        testID="figcraft-import"
+      >
+        <ThemedFolderOpen size={16} uniProps={foregroundTint} />
+        <Text style={styles.importText}>{t("figcraft.panel.importMenu")}</Text>
+        <ThemedChevronDown size={14} uniProps={mutedTint} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" width={240}>
+        <DropdownMenuItem
+          leading={fileIcon}
+          description={t("figcraft.panel.importFileHint")}
+          onSelect={onImportFile}
+          testID="figcraft-import-file"
+        >
+          {t("figcraft.panel.importFile")}
+        </DropdownMenuItem>
+        {canImportFromFigma ? (
+          <DropdownMenuItem
+            leading={figmaIcon}
+            onSelect={onImportFromFigma}
+            testID="figcraft-import-figma"
+          >
+            {t("figcraft.panel.importFromFigma")}
+          </DropdownMenuItem>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * The FigCraft screen's own left column (spec 48.2, 38 §4.3): search, one row of actions
+ * (`+ New design`, `Import ▾`), and the designs grouped by workspace, Designs and Figma team.
+ * A row opens the design in the editor on desktop and web; phones show its previews. On phones
+ * this is the drawer's drill-in and the screen's list.
  */
 export function FigcraftPanel({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
@@ -93,11 +166,15 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
   const { accounts } = useFigmaAccounts(serverId);
   const openBrowser = useFigmaBrowserStore((state) => state.open);
   const { pickFiles } = useFilePicker();
+  const compact = useIsCompactFormFactor();
   const [busy, setBusy] = useState(false);
+  // The canvas needs a browser engine and room (spec 48.2): a click opens it straight away.
+  const canEdit = isWeb && !compact;
 
   const select = useCallback(
-    (file: FigcraftFile) => update(serverId, { selectedPath: file.path, mode: "grid" }),
-    [serverId, update],
+    (file: FigcraftFile) =>
+      update(serverId, { selectedPath: file.path, mode: canEdit ? "editor" : "grid" }),
+    [canEdit, serverId, update],
   );
   const setQuery = useCallback((query: string) => update(serverId, { query }), [serverId, update]);
 
@@ -142,6 +219,7 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
     }
   }, [bump, client, pickFiles, serverId, toast, update]);
 
+  const pressImport = useCallback(() => void importDesign(), [importDesign]);
   const groups = groupFiles(files);
   return (
     <ScrollView contentContainerStyle={styles.content} testID="figcraft-panel">
@@ -162,32 +240,17 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
           leftIcon={Plus}
           onPress={createDesign}
           disabled={!ready || busy}
+          style={styles.newButton}
           testID="figcraft-new"
         >
           {t("figcraft.panel.newDesign").replace(/^\+\s*/, "")}
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          leftIcon={FolderOpen}
-          onPress={importDesign}
+        <ImportMenu
           disabled={!ready || busy}
-          testID="figcraft-import"
-        >
-          {t("figcraft.panel.import")}
-        </Button>
-        {accounts.length > 0 ? (
-          <Button
-            size="sm"
-            variant="outline"
-            leftIcon={Figma}
-            onPress={openBrowser}
-            disabled={!ready}
-            testID="figcraft-import-figma"
-          >
-            {t("figcraft.panel.importFromFigma")}
-          </Button>
-        ) : null}
+          canImportFromFigma={accounts.length > 0}
+          onImportFile={pressImport}
+          onImportFromFigma={openBrowser}
+        />
       </View>
       {groups.length === 0 ? <Text style={styles.empty}>{t("figcraft.panel.empty")}</Text> : null}
       {groups.map((group) => (
@@ -223,7 +286,22 @@ const styles = StyleSheet.create((theme: Theme) => ({
     backgroundColor: theme.colors.surface1,
   },
   searchInput: { flex: 1, fontSize: 13, color: theme.colors.foreground, paddingVertical: 0 },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2], paddingHorizontal: 2 },
+  actions: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  newButton: { flex: 1 },
+  importTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    minHeight: 32,
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: 10,
+    borderWidth: 1,
+    backgroundColor: theme.chrome.outlineBackground,
+    borderColor: theme.chrome.outlineBorder,
+  },
+  importTriggerHovered: { backgroundColor: theme.colors.surfaceSidebarHover },
+  importText: { fontSize: 14, fontWeight: "500", color: theme.colors.foreground },
+  disabled: { opacity: theme.opacity[50] },
   group: { gap: theme.spacing[1] },
   rows: { gap: 3 },
   heading: {

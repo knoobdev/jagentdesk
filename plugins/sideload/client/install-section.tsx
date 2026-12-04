@@ -15,11 +15,14 @@ import type {
 import {
   AdaptiveTextInput,
   Alert,
+  HostCapabilityLines,
   SegmentedControl,
   Switch,
   isWeb,
   useFilePicker,
+  useMissingHostCapabilities,
   useSessionStore,
+  type HostCapabilityNote,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { AndroidInstallCard } from "./android-panel";
 import { KeyedSwitch, MutationButton, ValueButton } from "./buttons";
@@ -114,6 +117,14 @@ function useDropZone(onFile: (file: File) => void) {
   return { ref, active };
 }
 
+// Installing on a phone needs host tools (go-ios, adb); signing, Export signed IPA and Apple IDs
+// need neither. A missing tool is one line in the Device card, with Install where the host can
+// install it (spec 26), never a card of its own and never a turned-off plugin (ADR-0085).
+const HOST_TOOL_NOTES: readonly HostCapabilityNote[] = [
+  { id: "iosSideload", label: "iPhone and iPad" },
+  { id: "androidPhysical", label: "Android" },
+];
+
 export function InstallSection({
   client,
   serverId,
@@ -135,6 +146,10 @@ export function InstallSection({
     (state) => state.sessions[serverId]?.serverInfo?.features?.sideloadHostBrowse === true,
   );
 
+  const missingTools = useMissingHostCapabilities(serverId, HOST_TOOL_NOTES);
+  // The probe's line replaces the device scan's reason for the same platform: one line each.
+  const iosToolMissing = missingTools.some((tool) => tool.id === "iosSideload");
+  const androidToolMissing = missingTools.some((tool) => tool.id === "androidPhysical");
   const gutter = useGumloopPageGutterStyle();
   return (
     <ScrollView contentContainerStyle={[styles.section, gutter]} testID="sideload-install">
@@ -169,10 +184,11 @@ export function InstallSection({
             onSelect={setDeviceId}
           />
         ))}
-        {devices.data?.iosUnavailableReason ? (
+        <HostCapabilityLines serverId={serverId} notes={HOST_TOOL_NOTES} />
+        {devices.data?.iosUnavailableReason && !iosToolMissing ? (
           <Text style={styles.muted}>iOS: {devices.data.iosUnavailableReason}</Text>
         ) : null}
-        {devices.data?.androidUnavailableReason ? (
+        {devices.data?.androidUnavailableReason && !androidToolMissing ? (
           <Text style={styles.muted}>Android: {devices.data.androidUnavailableReason}</Text>
         ) : null}
       </View>

@@ -4,12 +4,11 @@ import { StyleSheet } from "react-native-unistyles";
 import type { HostCapability, HostCapabilityId } from "@jagentdesk/protocol/host-capabilities";
 import { InstallToolButton, ToolInstallPanel } from "@/components/host-tool-install";
 import { useSessionStore } from "@/stores/session-store";
-import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 
 export interface HostCapabilityNote {
   id: HostCapabilityId;
-  /** What the capability lets the user do on this page ("iPhones and iPads"). */
+  /** Who the line is about, shown before the reason ("Android"). */
   label: string;
 }
 
@@ -20,91 +19,93 @@ export function capabilityNoteSentence(reason: string): string {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
-/**
- * A feature's missing host tools, one row per capability with an install action where the
- * installer has the tool. A missing tool limits part of a page; it never turns the feature off
- * (spec 26 / ADR-0085). Shows nothing while the host is checking or when every tool is there.
- */
-export function HostCapabilityNotes({
-  serverId,
-  notes,
-  intro,
-  testID = "host-capability-notes",
-}: {
-  serverId: string;
-  notes: readonly HostCapabilityNote[];
-  intro?: string;
-  testID?: string;
-}) {
+/** The notes whose capability the host reports as missing; empty while the host is checking. */
+export function useMissingHostCapabilities(
+  serverId: string,
+  notes: readonly HostCapabilityNote[],
+): (HostCapabilityNote & { capability: HostCapability })[] {
   const capabilities = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.capabilities?.host,
   );
-  const rows = notes.flatMap((note) => {
+  return notes.flatMap((note) => {
     const capability = capabilities?.[note.id];
     return capability && capability.state !== "available" ? [{ ...note, capability }] : [];
   });
+}
+
+/**
+ * A feature's missing host tools as lines inside the card they limit, each with an install
+ * action where the installer has the tool (spec 26: the Device card of Sideload's Install tab).
+ * A missing tool limits part of a page; it never turns the feature off (ADR-0085). There is no
+ * separate notes card at the top of a page.
+ */
+export function HostCapabilityLines({
+  serverId,
+  notes,
+}: {
+  serverId: string;
+  notes: readonly HostCapabilityNote[];
+}) {
+  const rows = useMissingHostCapabilities(serverId, notes);
   if (rows.length === 0) return null;
   return (
-    <View style={settingsStyles.card} testID={testID}>
-      {intro ? <Text style={styles.intro}>{intro}</Text> : null}
-      {rows.map((row, index) => (
-        <NoteRow
+    <View style={styles.lines}>
+      {rows.map((row) => (
+        <CapabilityLine
           key={row.id}
           serverId={serverId}
           id={row.id}
           label={row.label}
           capability={row.capability}
-          first={index === 0 && !intro}
         />
       ))}
     </View>
   );
 }
 
-function NoteRow({
+function CapabilityLine({
   serverId,
   id,
   label,
   capability,
-  first,
 }: {
   serverId: string;
   id: HostCapabilityId;
   label: string;
   capability: HostCapability;
-  first: boolean;
 }) {
   const [installing, setInstalling] = useState<string | null>(null);
   const handleClose = useCallback(() => setInstalling(null), []);
+  const reason = capabilityNoteSentence(capability.reason ?? "");
   return (
-    <View
-      style={[settingsStyles.row, !first && settingsStyles.rowBorder]}
-      testID={`host-capability-note-${id}`}
-    >
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{label}</Text>
-        {capability.reason ? (
-          <Text style={settingsStyles.rowHint}>{capabilityNoteSentence(capability.reason)}</Text>
-        ) : null}
-        {installing ? (
-          <ToolInstallPanel serverId={serverId} tool={installing} onClose={handleClose} />
-        ) : null}
+    <View testID={`host-capability-note-${id}`}>
+      <View style={styles.line}>
+        <Text style={styles.text}>{reason ? `${label}: ${reason}` : label}</Text>
+        {installing
+          ? null
+          : capability.installable.map((tool) => (
+              <InstallToolButton key={tool} tool={tool} onPress={setInstalling} />
+            ))}
       </View>
-      {installing
-        ? null
-        : capability.installable.map((tool) => (
-            <InstallToolButton key={tool} tool={tool} onPress={setInstalling} />
-          ))}
+      {installing ? (
+        <ToolInstallPanel serverId={serverId} tool={installing} onClose={handleClose} />
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  intro: {
+  lines: { gap: theme.spacing[2] },
+  line: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: theme.spacing[3],
+  },
+  text: {
+    flex: 1,
+    minWidth: 200,
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
-    paddingHorizontal: theme.spacing[4],
-    paddingTop: theme.spacing[3],
-    paddingBottom: theme.spacing[1],
   },
 }));
