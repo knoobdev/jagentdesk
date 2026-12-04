@@ -28,6 +28,11 @@ import {
 } from "./host-runtime";
 import { ReplicaCache } from "./replica-cache";
 
+// The module graph reaches expo-router, whose CommonJS build requires react-native's Flow source
+// in node ("Unexpected token 'typeof'"); nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
+
 class FakeDaemonClient {
   private state: ConnectionState = { status: "idle" };
   private listeners = new Set<(status: ConnectionState) => void>();
@@ -870,7 +875,7 @@ describe("HostRuntimeController", () => {
       deps: {
         ...makeDeps({}, []),
         connectToDaemon: async ({ host, connection }) => {
-          if (connection.id === "relay:relay.jagentdesk.sh:443") {
+          if (connection.id === "tailnet:tailnet.localhost:8082:443") {
             relayProbeStarted.resolve();
             return slowRelayProbe.promise;
           }
@@ -883,6 +888,7 @@ describe("HostRuntimeController", () => {
       },
     });
 
+    // JAgentDesk's test host has a Tailscale route where Paseo's has a relay one.
     // Startup runs the first probe cycle immediately; wait until the slower relay probe is in
     // flight, then measure active latency on demand before the relay probe resolves.
     const startPromise = controller.start({
@@ -912,7 +918,7 @@ describe("HostRuntimeController", () => {
       latencyMs: 14,
     });
     expect(
-      controller.getSnapshot().probeByConnectionId.get("relay:relay.jagentdesk.sh:443"),
+      controller.getSnapshot().probeByConnectionId.get("tailnet:tailnet.localhost:8082:443"),
     ).toEqual({
       status: "available",
       latencyMs: 90,
