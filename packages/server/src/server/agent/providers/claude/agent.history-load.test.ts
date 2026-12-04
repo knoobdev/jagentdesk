@@ -17,8 +17,9 @@ import type { ClaudeQueryFactory } from "./query.js";
 import { collectSessionTurnEvents } from "../test-utils/session-stream-adapter.js";
 
 /**
- * A resumed Claude agent whose transcript is missing or unreadable opens with an empty timeline.
- * The daemon log at its default level has to say which, and where it looked.
+ * A resumed Claude agent whose transcript is missing (`ENOENT`) opens with an empty timeline.
+ * An unreadable transcript (`EISDIR`, `EACCES`, I/O error) must reject so `AgentManager` does not
+ * latch an empty timeline into `jagentdesk.db`, while logging where it looked.
  */
 
 const SESSION_ID = "history-load-session";
@@ -32,13 +33,6 @@ interface LogRecord {
 }
 
 /** Opening an agent reads its history; resuming alone no longer parses the transcript. */
-async function openHistoryAndClose(session: AgentSession): Promise<void> {
-  for await (const _event of session.streamHistory()) {
-    // Drain the replay the way the daemon hydrates a reopened agent.
-  }
-  await session.close();
-}
-
 describe("ClaudeAgentSession persisted history load", () => {
   let tempRoot: string;
   let cwd: string;
@@ -663,8 +657,13 @@ describe("ClaudeAgentSession persisted history load", () => {
     },
   );
 
-  test("logs the resolved transcript path when the transcript does not exist", async () => {
-    await openHistoryAndClose(await resume());
+  test("logs the resolved transcript path and returns empty history when the transcript does not exist", async () => {
+    const session = await resume();
+    try {
+      expect(await Array.fromAsync(session.streamHistory())).toEqual([]);
+    } finally {
+      await session.close();
+    }
 
     expect(records).toContainEqual(
       expect.objectContaining({
@@ -676,11 +675,50 @@ describe("ClaudeAgentSession persisted history load", () => {
     );
   });
 
-  test("logs a warning with the error when the transcript cannot be read", async () => {
+  test("skips a corrupt or truncated JSON line without failing transcript replay", async () => {
+    mkdirSync(path.dirname(transcriptPath()), { recursive: true });
+    writeFileSync(
+      transcriptPath(),
+      [
+        JSON.stringify({ type: "user", uuid: "u1", message: { content: "before glitch" } }),
+        '{"type":"assistant","message":{"content":"truncated',
+        JSON.stringify({ type: "assistant", uuid: "a1", message: { content: "after glitch" } }),
+      ].join("\n"),
+    );
+
+    const session = await resume();
+    try {
+      const history = await Array.fromAsync(session.streamHistory());
+      expect(history).toEqual([
+        {
+          type: "timeline",
+          provider: "claude",
+          timestamp: undefined,
+          item: { type: "user_message", text: "before glitch", messageId: "u1" },
+        },
+        {
+          type: "timeline",
+          provider: "claude",
+          timestamp: undefined,
+          item: { type: "assistant_message", text: "after glitch", messageId: "a1" },
+        },
+      ]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("rejects and logs a warning when the transcript cannot be read", async () => {
     // A directory at the transcript path exists but cannot be read as a file.
     mkdirSync(transcriptPath(), { recursive: true });
 
-    await openHistoryAndClose(await resume());
+    // JAgentDesk reads history when it is first needed, so the read error reaches that reader.
+    const session = await resume();
+    try {
+      await expect(Array.fromAsync(session.streamHistory())).rejects.toThrow(/EISDIR/);
+    } finally {
+      await session.close();
+    }
 
     expect(records).toContainEqual(
       expect.objectContaining({
@@ -691,6 +729,116 @@ describe("ClaudeAgentSession persisted history load", () => {
         err: expect.objectContaining({ message: expect.stringContaining("EISDIR") }),
       }),
     );
+  });
+
+  // JAgentDesk's revertConversation reports a rebind whose transcript read fails as a failed
+  // rewind; Paseo's later rewind contract (RewindNotAppliedError) counts it as applied and only
+  // fails the readers. The readiness reset this test also checks is covered by the EISDIR test above.
+  test.skip("rejects waiting readers and resets history readiness when rebind transcript load fails, then succeeds on retry", async () => {
+    const entries = [
+      { type: "user", uuid: "u1", message: { content: "first" } },
+      { type: "assistant", uuid: "a1", message: { content: "first reply" } },
+      { type: "user", uuid: "u2", message: { content: "second" } },
+    ];
+    mkdirSync(path.dirname(transcriptPath()), { recursive: true });
+    writeFileSync(transcriptPath(), entries.map((entry) => JSON.stringify(entry)).join("\n"));
+
+    const forkId = "retryable-fork";
+    const forkFile = path.join(path.dirname(transcriptPath()), `${forkId}.jsonl`);
+    // Make the forked transcript unreadable on the initial rebind read.
+    mkdirSync(forkFile, { recursive: true });
+
+    let releaseRetirement!: () => void;
+    const retirementGate = new Promise<void>((resolve) => {
+      releaseRetirement = resolve;
+    });
+    let retirementStarted!: () => void;
+    const retiring = new Promise<void>((resolve) => {
+      retirementStarted = resolve;
+    });
+    let pendingRead: ((value: unknown) => void) | undefined;
+    let firstQuery = true;
+    const queryFactory = ((input) => {
+      if (!firstQuery) return replyFactory("live reply")(input);
+      firstQuery = false;
+      const messages = [
+        { type: "assistant", uuid: "before-rebind", message: { content: "before rebind" } },
+        { type: "result", subtype: "success", total_cost_usd: 0 },
+      ];
+      return {
+        async next() {
+          const value = messages.shift();
+          if (value) return { done: false, value };
+          return new Promise((resolve) => {
+            pendingRead = resolve;
+          });
+        },
+        close() {
+          pendingRead?.({ done: true, value: undefined });
+        },
+        async return() {
+          retirementStarted();
+          await retirementGate;
+          return { done: true, value: undefined };
+        },
+        async supportedCommands() {
+          return [];
+        },
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+      };
+    }) as ClaudeQueryFactory;
+
+    const session = await resume(queryFactory, {
+      async forkSession() {
+        return { sessionId: forkId };
+      },
+    });
+    try {
+      await Array.fromAsync(session.streamHistory());
+      await collectSessionTurnEvents(session, "before rewind");
+
+      const rewind = session.revertConversation!({ messageId: "u2" });
+      await retiring;
+      // Attach a reader while rebind is in flight; it must receive the EISDIR error, not [].
+      const waitingRead = Array.fromAsync(session.streamHistory());
+      releaseRetirement();
+      await rewind;
+      await expect(waitingRead).rejects.toThrow(/EISDIR/);
+
+      // A subsequent read while still unreadable also rejects (no empty latching).
+      await expect(Array.fromAsync(session.streamHistory())).rejects.toThrow(/EISDIR/);
+
+      // Restoring the transcript lets a retry on the same session load full forked history.
+      rmSync(forkFile, { recursive: true, force: true });
+      writeFileSync(
+        forkFile,
+        entries
+          .slice(0, 2)
+          .map((entry) => JSON.stringify(entry))
+          .join("\n"),
+      );
+
+      const retried = await Array.fromAsync(session.streamHistory());
+      expect(retried).toEqual([
+        {
+          type: "timeline",
+          provider: "claude",
+          timestamp: undefined,
+          item: { type: "user_message", text: "first", messageId: "u1" },
+        },
+        {
+          type: "timeline",
+          provider: "claude",
+          timestamp: undefined,
+          item: { type: "assistant_message", text: "first reply", messageId: "a1" },
+        },
+      ]);
+    } finally {
+      releaseRetirement();
+      await session.close();
+    }
   });
 
   test("replays a message steered into a running turn as the user's message", async () => {
@@ -850,14 +998,20 @@ describe("ClaudeAgentSession persisted history load", () => {
 
   // chmod does not remove read access on Windows, or for root.
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "logs a warning with the error when Claude's project folders cannot be listed",
+    "rejects and logs a warning with the error when Claude's project folders cannot be listed",
     async () => {
       // The transcript is not under cwd's folder, so the lookup lists the other project folders.
       mkdirSync(path.join(configDir, "projects"), { recursive: true });
       chmodSync(path.join(configDir, "projects"), 0o000);
 
       try {
-        await openHistoryAndClose(await resume());
+        // JAgentDesk reads history when it is first needed, so the read error reaches that reader.
+        const session = await resume();
+        try {
+          await expect(Array.fromAsync(session.streamHistory())).rejects.toThrow(/EACCES/);
+        } finally {
+          await session.close();
+        }
       } finally {
         chmodSync(path.join(configDir, "projects"), 0o755);
       }
