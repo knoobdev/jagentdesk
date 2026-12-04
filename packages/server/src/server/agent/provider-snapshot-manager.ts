@@ -221,6 +221,8 @@ interface ProviderLoadOptions {
   providers: AgentProvider[];
   catalogScope: ProviderCatalogScope;
   force: boolean;
+  /** Probe again a provider whose catalogue failed (Paseo #11642); a passive read never does. */
+  retryError?: boolean;
 }
 
 interface ProviderLoad {
@@ -629,6 +631,9 @@ export class ProviderSnapshotManager {
   }
 
   async getProvider(input: ProviderSnapshotProviderOptions): Promise<ProviderSnapshotEntry> {
+    // A named lookup (creating an agent) retries a failed workspace catalogue, so fixing the
+    // project (a Pi extension conflict) does not need a manual refresh (Paseo #11642).
+    if (input.wait) await this.retryFailedWorkspaceProviders(input.cwd, [input.provider]);
     const entry = (await this.listProviders({ ...input, providers: [input.provider] })).find(
       (candidate) => candidate.provider === input.provider,
     );
@@ -636,6 +641,24 @@ export class ProviderSnapshotManager {
       throw new Error(`Provider ${input.provider} is not configured`);
     }
     return entry;
+  }
+
+  private async retryFailedWorkspaceProviders(
+    cwd: string | undefined,
+    providers: AgentProvider[],
+  ): Promise<void> {
+    const target = resolveProviderSnapshotTarget(cwd);
+    if (target.catalogScope.scope !== "workspace") return;
+    const snapshot = this.snapshots.get(target.snapshotCwd);
+    const failed = providers.filter((provider) => snapshot?.get(provider)?.status === "error");
+    if (!failed.length) return;
+    await this.loadProviders({
+      snapshotCwd: target.snapshotCwd,
+      catalogScope: target.catalogScope,
+      providers: failed,
+      force: false,
+      retryError: true,
+    });
   }
 
   async validateAgentConfiguration(
@@ -1356,7 +1379,8 @@ export class ProviderSnapshotManager {
       return existingLoad.promise;
     }
     const existingEntry = this.snapshots.get(options.snapshotCwd)?.get(options.provider);
-    if (existingEntry && existingEntry.status !== "loading" && !options.force) {
+    const retriesError = options.retryError === true && existingEntry?.status === "error";
+    if (existingEntry && existingEntry.status !== "loading" && !options.force && !retriesError) {
       return Promise.resolve();
     }
 
