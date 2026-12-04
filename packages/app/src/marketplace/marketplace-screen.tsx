@@ -517,6 +517,8 @@ export function MarketplaceScreen() {
       />
       {detailPlugin ? (
         <MarketplaceDetail
+          // A related plugin opens as a fresh sheet, scrolled to the top (Paseo #11691).
+          key={detailPlugin.id}
           plugin={detailPlugin}
           installStatus={resolveStatus(detailPlugin)}
           onClose={handleCloseDetail}
