@@ -406,6 +406,8 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
       onClose={handleClose}
       footer={footer}
       snapPoints={SNAP_POINTS}
+      // The footer sits under the content: size it to the open snap, or it lands off screen.
+      sizeContentToCurrentSnapPoint
       testID="add-host-modal"
     >
       <SegmentedControl
