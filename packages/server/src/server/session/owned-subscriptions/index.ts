@@ -271,7 +271,10 @@ export class SessionDelivery {
       return false;
     }
     if (owner.active && owner.source.active) {
-      const reply = owner.source.modern ? message : legacyMessage(message);
+      // Not a conditional expression: its type over the whole outbound union is past what
+      // TypeScript represents (TS2590).
+      let reply: SessionOutboundMessage = message;
+      if (!owner.source.modern) reply = legacyMessage(message);
       this.sendOwned(owner, reply);
     }
     return true;
@@ -321,12 +324,15 @@ export class SessionDelivery {
       signal: owner.cancellation.signal,
       emit: (message) => {
         if (!owner.active || !source.active) return;
-        const tagged =
+        // Not a conditional expression (TS2590 over the whole outbound union).
+        let tagged: SessionOutboundMessage;
+        if (
           source.modern ||
           message.type === "fs.file.update" ||
           message.type === "checkout_diff_update"
-            ? withSubscriptionId(message, responseId)
-            : legacyMessage(message);
+        )
+          tagged = withSubscriptionId<SessionOutboundMessage>(message, responseId);
+        else tagged = legacyMessage(message);
         this.sendOwned(owner, tagged);
       },
       emitBinary: (frame) => {

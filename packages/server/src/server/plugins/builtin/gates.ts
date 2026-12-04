@@ -12,6 +12,7 @@ const RPC_PREFIXES: readonly [BuiltinPluginId, readonly string[]][] = [
   ["argocd", ["argocd."]],
   ["signoz", ["signoz."]],
   ["sentry", ["sentry."]],
+  ["figcraft", ["figcraft."]],
   ["mcp-manager", ["mcp_manager."]],
   ["remote-devices", ["remote_devices."]],
   ["devices", ["simulator/", "simulator."]],

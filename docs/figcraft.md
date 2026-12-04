@@ -1,0 +1,154 @@
+# FigCraft
+
+The `figcraft` built-in ("FigCraft", off by default) runs the FigCraft design app
+(github.com/storytold/figcraft, MIT OR Apache-2.0) inside JAgentDesk: a Tools screen, an embedded
+editor, an agent chat, an MCP server for agents, and an optional Figma account. Spec 48 and
+ADR-0086 in the spec repo. Code: `plugins/figcraft/`.
+
+## Install
+
+Turning it on downloads the release pinned in `plugins/figcraft/server/release.ts` (the CLI for the
+host's OS/arch plus `figcraft-web`) into `$JAGENTDESK_HOME/builtin-plugins/figcraft/<version>/`.
+Each archive is hashed while it streams and must match the SHA-256 copied from the release's
+`SHA256SUMS.txt`; a mismatch installs nothing and the screen shows the error with Retry. Linux and
+Windows have no separate CLI asset, so the app archive is downloaded and only `figcraft-cli` is
+used. To update FigCraft, change the version and every hash together.
+
+Every one-shot CLI run (`render`, `convert`, `export`, `run`) passes `--automation-read-root` /
+`--automation-write-root`, so a design file cannot make the CLI touch the rest of the disk.
+
+## Protocol
+
+Schemas: `packages/protocol/src/figcraft/rpc-schemas.ts`. Client: `client.figcraft(type, params)`,
+gated on `server_info.features.figcraft`. Names follow [RPC namespacing](rpc-namespacing.md), so
+spec 48.5's `figcraft.status` is `figcraft.get_status`, `figcraft.web.asset` is
+`figcraft.web.get_asset` and `writeAccess` is `write_access`. Added beyond 48.5:
+`install.retry`, `files.create`, `files.import`, `files.inspect` (page list for the preview grid)
+and `figma.teams.add` (Figma's REST API cannot list a user's teams; the user pastes a team URL).
+
+File bytes travel base64. The web build is served in 2 MB slices (`offset`, `length`); the
+25 MB wasm would not fit one message. Pushes: `figcraft.status.changed`, `figcraft.file.changed`
+(a design this session read changed on disk), `figcraft.figma.save.progress`,
+`figcraft.figma.accounts.changed`.
+
+## The embedded editor
+
+The editor is an `<iframe srcdoc>`. A srcdoc document has the app's origin on every web target
+(browser and Electron), which FigCraft's host bridge requires, without a custom protocol, a static
+route or a service worker. The app turns the web build's files into `blob:` URLs and rewrites the
+glue's `./snippets/…` import to its blob URL (`client/editor-page.ts`).
+
+A srcdoc page has no query string, so `?host=parent&save=managed` cannot be used. The page sets
+`data-host="page" data-save="managed"` on FigCraft's canvas instead and the app exchanges the
+`figcraft:*` messages as CustomEvents on that canvas (craft-web-host contract v1, same fields).
+Build `bytes` with the frame's own `Uint8Array`: FigCraft checks `instanceof` in its realm.
+
+Save is confirmed: the app answers `figcraft:saved` only after `figcraft.files.write` succeeded
+(atomic write, `conflict` when the file changed since it was read). Without an answer FigCraft keeps
+the changes unsaved and reports it after 30 s. Downloaded bytes stay in IndexedDB per version and
+hash. Phones get previews and chat only.
+
+## Agents
+
+While the plugin is on, it registers `figcraft-cli mcp --headless` in the core registry
+`packages/server/src/server/plugins/builtin/plugin-mcp-servers.ts`. MCP Manager lists it as a
+built-in server (`builtinPluginId`, command not editable) and gives every agent its tools as
+`mcp__figcraft__<tool>`. One process per agent, read and write root = the agent's cwd (Designs when
+it has none), stopped after five idle minutes; turning the plugin off stops them all. The tool list
+is read once per FigCraft version into `mcp-tools.json`.
+
+The same registry carries `figma` (ADR-0086 §2b, spec 48.4): while a Figma account is connected and
+the Figma connection is `Ready`, the daemon is a local MCP server whose tools are Figma's Remote MCP
+tools (`figma/mcp-proxy.ts`), each call forwarded through the Codex transport above. Every agent of
+every provider that gets JAgentDesk's MCP tools (Claude Code, Codex, OpenCode, ACP, custom API
+providers) sees `mcp__figma__<tool>` without signing in to Figma itself. Risky tools (`use_figma`)
+go through MCP Manager's permission card (`askBeforeRiskyCalls`, spec 46.5); read-only ones do not.
+Removing the last account, losing the connection or turning the plugin off unregisters it; agents
+lose the tools on their next turn.
+
+## Figma
+
+Accounts belong to this plugin (the old Figma built-in stays removed, ADR-0055). Records live in
+`builtin-plugins/figcraft/figma/accounts.json`; tokens, OAuth client ids and secrets only in the
+built-in secret store under `figcraft/figma/<accountId>/`. A personal access token goes in
+`X-Figma-Token`; OAuth tokens in `Authorization: Bearer`.
+
+Opening a Figma file writes `figma/files/<account>/<fileKey>/`: `source.json` (REST file JSON,
+image fills in `images/<ref>.png` where `figcraft-cli` looks for them), `<name>.figcraft` (the
+working copy), `baseline.json` and `meta.json`. FigCraft renumbers nodes on import, so `meta.json`
+keeps the FigCraft id → Figma id map from a parallel walk of both trees (pairs by order and name).
+
+Save to Figma (`server/figma/save-plan.ts`) diffs `baseline.json` against the working copy:
+updates in tree order, then created layers (parents first), then deletions. Each batch is one
+Plugin API script for `use_figma` on `https://mcp.figma.com/mcp`. Properties FigCraft has and the
+mapping does not (gradients, grid layout, reparenting, vector creation) go to "Not saved to Figma".
+Done batches are recorded in `meta.json`, so Retry continues with the next one; a timeout or a
+declined approval is reported as an unknown outcome to check in Figma before retrying.
+
+### The Codex transport
+
+Figma's Remote MCP accepts only clients in its catalog, so the plugin uses Codex as an MCP client,
+never as a provider (ADR-0086 §2b). On "Allow saving to Figma" it downloads the Codex release pinned
+in `plugins/figcraft/server/codex/installer.ts` (openai/codex, Apache-2.0; hashes checked as for
+FigCraft) into `builtin-plugins/figcraft/codex/<version>/` and always runs that binary: never a
+`codex` on PATH, never `~/.codex`. `codex app-server` gets the plugin's own CODEX*HOME
+(`codex/home`, which also keeps Figma's OAuth tokens), no `OPENAI*_`/`CODEX\__` variables
+(`nativeMcpEnv`), and only native MCP methods on one ephemeral thread (`mcpServerStatus/list`,
+`mcpServer/oauth/login`, `mcpServer/tool/call`), never `turn/start`, so no OpenAI account and no
+model are involved. Claude Code cannot be the transport: it has no MCP tool call outside a model
+turn.
+
+Status texts: `Not set up` · `Preparing Figma connection…` (the download) · `Needs sign-in on
+{{host}}` · `Ready` · `Unavailable: {{reason}}` (a failed download or hash, an unsupported
+platform). `codex/figma-allowed.json` marks that the user allowed saving, so a daemon restart or
+turning the plugin back on starts the transport again without a download or a sign-in prompt.
+An account with Live sync on saves without the transport.
+
+## Live sync (unofficial, opt-in)
+
+"Live sync like the Figma app (unofficial)" is a per-account switch, off by default. It uses
+Figma's private multiplayer protocol, so Figma can break it at any time and its Acceptable Use
+Policy may get the account suspended; the daemon refuses to turn it on without `acceptRisk`,
+which the app sends only after the risk dialog. Code: `plugins/figcraft/server/figma/live/`
+(protocol notes ported from allan-simon/figma-kiwi-protocol, MIT; the Kiwi codec from craft-libs
+`crates/kiwi`, MIT OR Apache-2.0).
+
+- Sign-in: the desktop "Sign in to Figma" window (`packages/desktop/src/features/figma-live-sign-in.ts`)
+  runs figma.com on a throwaway partition. The user signs in and opens any file; the page's
+  `wss://www.figma.com/api/multiplayer/<key>?…` request gives the sync address and the partition's
+  figma.com cookies the session. Both go inbound to `figcraft.figma.live.sign_in` and live only in
+  the secret store (`figcraft/figma/<id>/live`). No response, push, file or log carries them.
+  Phones and plain web say to sign in on the desktop app.
+- Keep the captured query string byte for byte: Figma rejects a re-serialized one. Only the file
+  key and `tracking_session_id` are swapped (`multiplayerTemplate`, `urlForFile`).
+- Frames: the first is `fig-wire` + version + the compressed binary schema; every later one is a
+  zstd Kiwi `Message`. Read the schema from that frame on every connection; never ship one.
+  zstd comes from `node:zlib` (Node 22.15+).
+- Open: the initial NODE_CHANGES become a `.fig` canvas (`fig-kiwi`, version 101, deflated schema
+  and message) that `figcraft-cli convert` imports. Name and version still come from one REST
+  `?depth=1` call, so the version dialog works as on the official path.
+- Save to Figma: the same diff as the official path, as NodeChanges (`live/plan.ts`), sent in
+  batches on one connection; each resolves when the server echoes its `ackID`. Created layers get
+  the sending connection's `sessionID` at send time, so a Retry on a new connection still creates
+  them in its own namespace. Fields missing from the server's `NodeChange` go to "Not saved to
+  Figma". A save Live sync began always finishes over Live sync, so the official path never
+  replays its batches.
+- Failure: a refused cookie (401/403) → `sign_in_again` and the cookie is deleted; anything else
+  → `unavailable` for 10 minutes, during which open and save use the official path without
+  trying Live sync (the notice says why). Turning the switch off and on, or signing in again,
+  clears the wait.
+- Phase 2 of ADR-0086 (other people's changes appearing live in an open FigCraft) is not built:
+  connections close after each open or save.
+
+## Test seams
+
+Environment variables read when the service starts: `JAGENTDESK_FIGCRAFT_RELEASE_URL` (release
+downloads), `JAGENTDESK_FIGCRAFT_FIGMA_API_URL` and `_FIGMA_AUTH_URL` (Figma REST and OAuth),
+`JAGENTDESK_FIGCRAFT_FIGMA_MCP_URL` (the endpoint given to the Codex client),
+`JAGENTDESK_FIGCRAFT_CODEX_RELEASE_URL` (Codex downloads; the pinned hashes still apply),
+`JAGENTDESK_FIGCRAFT_FIGMA_MULTIPLAYER_ORIGIN` (a local multiplayer origin Live sync may accept
+besides figma.com). Tests use the real pinned release (downloaded once into the OS temp dir),
+`server/test-support/fake-figma.ts`, `fake-figma-mcp.ts`, `fake-codex.ts`, `fake-codex-release.ts`
+and `fake-multiplayer.ts`; never the real Figma API, figma.com or a real cookie. Two tests run the
+real pinned Codex (its archive downloaded once from GitHub and served locally) against the local
+fake Figma MCP: `codex/transport.e2e.test.ts` and `figma-mcp-agents.e2e.test.ts` (A48.3e).

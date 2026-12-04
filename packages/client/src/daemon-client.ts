@@ -2194,6 +2194,25 @@ export type SignozResponsePayload<T extends SignozRequestType> = CorrelatedRespo
   SignozResponseTypeOf<T>
 >;
 
+// FigCraft (spec 48 / ADR-0086): one typed entry point for every `figcraft.*.request`.
+export type FigcraftRequestType = Extract<
+  SessionInboundMessage["type"],
+  `figcraft.${string}.request`
+>;
+
+export type FigcraftRequestParams<T extends FigcraftRequestType> = Omit<
+  Extract<SessionInboundMessage, { type: T }>,
+  "type" | "requestId"
+>;
+
+type FigcraftResponseTypeOf<T extends FigcraftRequestType> = T extends `${infer Prefix}.request`
+  ? Extract<CorrelatedResponseType, `${Prefix}.response`>
+  : never;
+
+export type FigcraftResponsePayload<T extends FigcraftRequestType> = CorrelatedResponsePayload<
+  FigcraftResponseTypeOf<T>
+>;
+
 // Sentry (spec 44 / ADR-0070): one typed entry point for every `sentry.*.request`, like SigNoz.
 export type SentryRequestType = Extract<SessionInboundMessage["type"], `sentry.${string}.request`>;
 
@@ -11337,6 +11356,25 @@ export class DaemonClient {
     });
   }
 
+  // ── FigCraft (spec 48 / ADR-0086) ──
+  // Gated on `server_info.features.figcraft`. Figma tokens and OAuth secrets never come back;
+  // failures arrive as `{ error, errorCode }`. A turned-off plugin rejects with `plugin_disabled`.
+  async figcraft<T extends FigcraftRequestType>(
+    type: T,
+    params: FigcraftRequestParams<T>,
+    options?: { timeout?: number },
+  ): Promise<FigcraftResponsePayload<T>> {
+    if (this.lastServerInfoMessage?.features?.figcraft !== true)
+      throw new Error("Update the host or turn on FigCraft to use FigCraft");
+    return this.sendNamespacedCorrelatedSessionRequest<
+      FigcraftResponseTypeOf<T>,
+      FigcraftResponsePayload<T>
+    >({
+      message: { ...params, type },
+      timeout: options?.timeout,
+    });
+  }
+
   // ── Sentry (spec 44 / ADR-0070) ──
   // Gated on `server_info.features.sentry`. Tokens and client secrets never come back; failures
   // arrive as `{ error, errorCode }` on the response payload. A turned-off plugin rejects with
@@ -14341,7 +14379,10 @@ export class DaemonClient {
   }
 
   private handleSessionMessage(msg: SessionOutboundMessage): void {
-    msg = this.legacyProviderOptions()?.normalize(msg) ?? msg;
+    // An `if` instead of `?.normalize(msg) ?? msg`: the `??` union of the whole outbound message
+    // union is past what TypeScript represents (TS2590).
+    const legacy = this.legacyProviderOptions();
+    if (legacy) msg = legacy.normalize(msg);
     const consumerMessage = normalizeProviderSnapshotUpdateMessage(msg);
     this.receiveCreationProgress(consumerMessage);
 

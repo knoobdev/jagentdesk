@@ -3053,6 +3053,8 @@ export class VoiceAssistantWebSocketServer {
         signoz: true,
         // Sentry (spec 44 / ADR-0070): the built-in plugin state masks this (default off).
         sentry: true,
+        // FigCraft (spec 48 / ADR-0086): the built-in plugin state masks this (default off).
+        figcraft: true,
         // MCP Manager (spec 46 / ADR-0078): the built-in plugin state masks this (default on).
         mcpManager: true,
         // Remote devices (spec 45 / ADR-0072): the built-in plugin state masks this (default on).

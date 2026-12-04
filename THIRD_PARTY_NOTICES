@@ -34,3 +34,67 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ================================================================================
+Vendor: allan-simon
+Project: figma-kiwi-protocol (https://github.com/allan-simon/figma-kiwi-protocol), commit 2bb4d6a
+Used: the multiplayer wire protocol knowledge and code FigCraft's Live sync is ported from
+(plugins/figcraft/server/figma/live/session.ts and wire.ts: lib/session.mjs, lib/kiwi.mjs,
+lib/builder.mjs and lat.md/wire-protocol.md).
+License: MIT
+--------------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2026 Allan Simon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+================================================================================
+Vendor: storytold
+Project: craft-libs (https://github.com/storytold/craft-libs), rev d45308b7
+Used: the Kiwi codec (crates/kiwi/src/lib.rs), ported to plugins/figcraft/server/figma/live/kiwi.ts,
+and the .fig canvas layout (crates/fig/src/canvas.rs). FigCraft itself (github.com/storytold/figcraft)
+is downloaded at run time, not shipped; its notice is in its own release.
+License: MIT OR Apache-2.0 (used under MIT)
+--------------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+================================================================================
+Vendor: openai
+Project: Codex (https://github.com/openai/codex), release rust-v0.173.0
+Used: not shipped. The FigCraft built-in downloads this pinned release at run time (hash-checked)
+and runs it only as an MCP client for Figma's Remote MCP (plugins/figcraft/server/codex/).
+License: Apache-2.0 (see the release).
+================================================================================

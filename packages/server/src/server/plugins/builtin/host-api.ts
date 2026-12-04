@@ -184,3 +184,18 @@ export {
   type LiveVideoPacketLike,
   type LiveVideoPusherDeps,
 } from "../../live-video/live-video-push.js";
+// Built-in MCP servers listed by MCP Manager (spec 46, 48.4): FigCraft registers, MCP Manager reads.
+export {
+  pluginMcpServers,
+  PluginMcpServers,
+  type PluginMcpServer,
+  type PluginMcpTool,
+  type PluginMcpCallResult,
+} from "./plugin-mcp-servers.js";
+// A private Codex app-server as a model-free MCP client (ADR-0040): FigCraft's Save to Figma.
+export {
+  isNativeMcpUnknownMethod,
+  nativeMcpEnv,
+  spawnCodexNativeMcpClient,
+  type NativeMcpRpcClient,
+} from "./codex-native-mcp.js";

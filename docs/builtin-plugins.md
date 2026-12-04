@@ -19,6 +19,7 @@ do not rename them.
 | `jira`             | Jira                                          | on      |               |
 | `argocd`           | Argo CD                                       | on      | `clusters`    |
 | `signoz`           | SigNoz ([guide](signoz.md))                   | off     |               |
+| `figcraft`         | FigCraft ([guide](figcraft.md))               | off     |               |
 | `mcp-manager`      | MCP servers ([guide](mcp-manager.md))         | on      |               |
 | `devices`          | Devices & simulators ([guide](simulators.md)) | on      |               |
 | `sideload`         | Sideload ([guide](simulators.md))             | on      |               |

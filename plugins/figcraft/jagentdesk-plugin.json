@@ -1,0 +1,13 @@
+{
+  "kind": "builtin",
+  "id": "figcraft",
+  "name": "FigCraft",
+  "description": "Design interfaces in JAgentDesk with FigCraft, with or without a Figma account.",
+  "defaultEnabled": false,
+  "requires": [],
+  "builtinOrder": 9.7,
+  "builtinEntrypoints": {
+    "server": "server/index.ts",
+    "client": "client/index.tsx"
+  }
+}

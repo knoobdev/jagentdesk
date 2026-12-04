@@ -5,6 +5,7 @@ import {
 } from "@jagentdesk/protocol/mcp-manager/rpc-schemas";
 import {
   getHostName,
+  pluginMcpServers,
   sendPromptToAgent,
   type BuiltinServerHost,
   type BuiltinSessionContribution,
@@ -60,6 +61,7 @@ export function register(host: BuiltinServerHost) {
           return relay ? `${relay.useTls ? "https" : "http"}://${relay.endpoint}` : null;
         },
         endpoints: endpointOverrides(),
+        pluginServers: pluginMcpServers(context),
       });
       service.setAgentHooks({
         agentExists: (agentId) => Boolean(context.agentManager.getAgent(agentId)),
