@@ -32,7 +32,12 @@ import { openTestTimelineDatabase } from "./timeline/testing.js";
 import { toAgentPayload } from "./agent-projections.js";
 import { projectTimelineRows } from "./timeline-projection.js";
 import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
-import { formatSystemNotificationPrompt, startAgentRun } from "./agent-prompt.js";
+import {
+  AgentTurnBusyError,
+  formatSystemNotificationPrompt,
+  sendPreparedPromptToAgent,
+  startAgentRun,
+} from "./agent-prompt.js";
 import { formatAgentMessage } from "./agent-messages/envelope.js";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
@@ -14977,6 +14982,66 @@ test("archiveAgent still rejects unknown agent ids", async () => {
     );
   } finally {
     await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("streamAgent throws AgentTurnBusyError and non-replacing steerOrReplaceActiveTurn returns busy without replacing an active turn", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-non-replacing-steer-"));
+  const session = new SteeringTestSession({ provider: "codex", cwd: workdir });
+  session.steerResult = "unavailable";
+  const client = new (class extends TestAgentClient {
+    override async createSession(): Promise<AgentSession> {
+      return session;
+    }
+  })();
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const providerStarted = new Promise<void>((resolve) => {
+    const unsubscribe = session.subscribe((event) => {
+      if (event.type === "turn_started") {
+        unsubscribe();
+        resolve();
+      }
+    });
+  });
+  try {
+    await startAgentRun(manager, agent.id, "initial turn", logger);
+    await manager.waitForAgentRunStart(agent.id);
+    await providerStarted;
+
+    expect(() => manager.streamAgent(agent.id, "competing turn")).toThrow(AgentTurnBusyError);
+
+    const steerResult = await manager.steerOrReplaceActiveTurn(agent.id, "mid-turn steer", {
+      allowReplace: false,
+    });
+    expect(steerResult).toEqual({ status: "busy" });
+    expect(session.interruptCount).toBe(0);
+    expect(session.startPrompts).toEqual(["initial turn"]);
+
+    await expect(
+      sendPreparedPromptToAgent({
+        agentManager: manager,
+        agentStorage: storage,
+        agentId: agent.id,
+        prompt: "mid-turn steer",
+        activeTurnBehavior: "steer",
+        replaceRunning: false,
+        logger,
+      }),
+    ).rejects.toBeInstanceOf(AgentTurnBusyError);
+
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: "active-turn-1" });
+    await vi.waitFor(() => expect(manager.hasInFlightRun(agent.id)).toBe(false));
+
+    await expect(
+      manager.steerOrReplaceActiveTurn(agent.id, "after settle", { allowReplace: false }),
+    ).resolves.toEqual({ status: "inactive" });
+  } finally {
+    await manager.closeAgent(agent.id);
     rmSync(workdir, { recursive: true, force: true });
   }
 });

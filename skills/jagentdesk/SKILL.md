@@ -63,6 +63,14 @@ Agent-scoped `create_agent` defaults `notifyOnFinish` to true. Set it to `false`
 
 **`send_agent_prompt`** — `{ agentId, prompt }`. Use for follow-ups to an existing agent. Agent-scoped prompt calls default to `background: true` and `notifyOnFinish: true`; top-level calls default to blocking with no callback. For a synchronous follow-up, pass `background: false` and use the returned result.
 
+When the agent is mid-turn, `activeTurnBehavior` decides what happens. Leave it out unless you want other handling:
+
+- `steer` (default): the agent reads the message at its next step and keeps working. If its provider cannot steer (or refuses the steer), the message waits until the turn ends instead of interrupting it.
+- `queue`: wait until the running turn ends.
+- `interrupt`: stop the running turn and start a new turn with the message.
+
+Read `guidance` in the response. If your message is waiting for the turn to end and cannot wait, send a short `interrupt` follow-up instead of resending; it carries your earlier queued messages ahead of it.
+
 **`update_agent`** — `{ agentId, name?, labels?, settings? }`. Use `settings` for runtime changes on an existing agent: `modeId`, `model`, `thinkingOptionId`, and provider-specific `features`. For Codex fast mode, pass `settings: { features: { "fast_mode": true } }`.
 
 **`list_agents`** — filter by `cwd`, `statuses`, `sinceHours`, `includeArchived`.

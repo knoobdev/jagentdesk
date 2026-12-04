@@ -155,7 +155,11 @@ function createFinishNotificationScenario(
     startWatchingChild() {
       // The stub keeps one subscriber: create the queue first so the watch is the one that hears
       // the child.
-      void getAgentMessageDelivery({ agentManager, agentStorage, logger: createTestLogger() });
+      void getAgentMessageDelivery({
+        agentManager,
+        agentStorage,
+        logger: options?.logger ?? createTestLogger(),
+      });
       setupFinishNotification({
         agentManager,
         agentStorage,
@@ -541,13 +545,13 @@ test("finish notifications log a rejected parent prompt without an unhandled rej
   await scenario.finishChildAndReadParentPrompt();
   await captured.nextRecord;
 
+  // A failed dispatch keeps the notice queued and holds the queue (Paseo #11915); the failure
+  // is logged by the delivery instead of dropping the notice.
   await vi.waitFor(() =>
     expect(captured.records).toContainEqual(
       expect.objectContaining({
-        msg: "Failed to notify caller agent",
-        childAgentId: "child-agent",
-        callerAgentId: "caller-agent",
-        reason: "finished",
+        msg: "Agent message delivery failed",
+        agentId: "caller-agent",
         err: expect.objectContaining({ message: "parent provider rejected replacement" }),
       }),
     ),
