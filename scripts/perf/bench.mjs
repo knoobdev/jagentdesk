@@ -449,6 +449,23 @@ async function measuredLaunch(env, name, onLaunch) {
   const launched = await launchApp(env, name);
   // Tracked before the wait, so a launch that never becomes usable is still killed.
   onLaunch(launched);
+  const wsTrace = [];
+  if (process.env.BENCH_WS_TRACE) {
+    launched.page.on("websocket", (ws) => {
+      wsTrace.push({ t: Date.now() - launched.startedAt, open: ws.url() });
+      const rec = (dir) => (f) => {
+        const text = typeof f.payload === "string" ? f.payload : `<bin ${f.payload.length}>`;
+        wsTrace.push({
+          t: Date.now() - launched.startedAt,
+          dir,
+          len: text.length,
+          head: text.slice(0, 140),
+        });
+      };
+      ws.on("framesent", rec(">"));
+      ws.on("framereceived", rec("<"));
+    });
+  }
   await launched.page
     .getByText(WORKSPACE_NAMES[0], { exact: false })
     .first()
@@ -475,6 +492,9 @@ async function measuredLaunch(env, name, onLaunch) {
     })
     .catch((error) => ({ error: String(error) }));
   log(`usable after ${launched.startupMs} ms ${JSON.stringify(launched.startupBreakdown)}`);
+  if (process.env.BENCH_WS_TRACE) {
+    for (const e of wsTrace) log(`ws ${JSON.stringify(e)}`);
+  }
   return launched;
 }
 

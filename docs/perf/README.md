@@ -30,7 +30,7 @@ node scripts/perf/bench.mjs --product jagentdesk --app … --label v0.12.10 --ou
 node scripts/perf/report.mjs --compare /abs/results/jagentdesk-v0.12.10.json /abs/results/paseo-v0.18.2.json
 ```
 
-`SKIP_SERVER=1` skips the server rebuild when only app code changed. `--profile` adds the profiling pass (see below). `--keep` keeps the run directory (daemon home, userData, daemon log) for debugging; it is removed otherwise. `--loop-minutes N` overrides the loop length.
+`SKIP_SERVER=1` skips the server rebuild when only app code changed. `--profile` adds the profiling pass (see below). `--keep` keeps the run directory (daemon home, userData, daemon log) for debugging; it is removed otherwise. `--loop-minutes N` overrides the loop length. `--extra-launches N` quits and reopens the app N more times after the measured launch (5 s apart, same daemon) and records each launch and their median (`timings.startupRepeats`, `timings.startupMedianMs`); the scenario then runs on the last launch.
 
 For Paseo, build a throwaway clone at the release tag (`git clone --shared --no-checkout <paseo clone> <dir> && git -C <dir> checkout v0.18.2`, then `npm ci`) and run the same two commands with `--product paseo`.
 
@@ -55,7 +55,7 @@ The guard:
 - **Memory** is the physical footprint, the number Activity Monitor shows (`top`'s MEM column). RSS is reported next to it; Electron helpers share framework pages, so summed RSS over-counts.
 - **CPU %** is cumulative CPU time between two samples divided by wall time; 100 % is one core. `ps`'s own `%cpu` is a decaying average and is not used.
 - Process roles: `main`, `renderer-main` (the app window), `renderer-webview` (agent browser tabs), `renderer-other`, `gpu`, `network`, `storage`, `utility:*`, `supervisor`, `daemon`, `daemon-child:*` (terminal worker, go-ios, tsnet bridge, esbuild). The daemon is found as the process listening on the daemon port; the supervisor is its parent.
-- **B5** is the time from the route change to the long agent's last user message (`FIXTURE-LONG-HISTORY-END`) being visible. **B7** is the time from process spawn to the first fixture workspace being visible in the sidebar, with the daemon already running.
+- **B5** is the time from the route change to the long agent's last user message (`FIXTURE-LONG-HISTORY-END`) being visible. **B7** is the time from process spawn to the first fixture workspace being visible in the sidebar, with the daemon already running. `timings.startupBreakdown` splits it, in ms from spawn: renderer navigation start (Electron main), DOM ready (bundle loaded and evaluated), first contentful paint. A single B7 moves by hundreds of ms with the machine's load, and the navigation start moves with it although no app code runs before it, so compare builds by launches interleaved in the same session (`--extra-launches`), not by B7 of runs hours apart. First paint to usable is bimodal (about 150 or 500 ms): the sidebar either renders from the renderer's persisted state or waits for the daemon's `fetch_workspaces_response` and the agents payload ([v0.12.11-perf6.md](v0.12.11-perf6.md)). `BENCH_WS_TRACE=1` logs each launch's WebSocket frames with their time from spawn.
 - **B9** needs an agent browser tab; the scenario opens none yet, so it reports n/a.
 
 ## Gotchas
