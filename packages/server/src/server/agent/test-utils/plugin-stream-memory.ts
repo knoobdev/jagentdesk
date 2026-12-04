@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path, { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProviderEvent, ProviderRegistration } from "@jagentdesk/plugin/server/provider";
 import pino from "pino";
 import { PluginAgentClientRegistry } from "../plugin-provider.js";
-import { InMemoryAgentTimelineStore } from "../agent-timeline-store.js";
+import { AgentTimelineStore } from "../agent-timeline-store.js";
+import {
+  createStoredAgentTimeline,
+  timelineProviderImportSchema,
+  timelineSchema,
+} from "../timeline/index.js";
+import { openDaemonDatabase } from "../../daemon-database/index.js";
 import { AgentManager } from "../agent-manager.js";
 import { AgentStorage } from "../agent-storage.js";
 import { buildProviderRegistry } from "../provider-registry.js";
@@ -67,7 +73,13 @@ const registrations: ProviderRegistration[] = Array.from({ length: 3 }, (_, inde
   },
 }));
 plugins.replace(registrations);
-const store = new InMemoryAgentTimelineStore();
+// The daemon's timeline lives in its database (Paseo #11410), not in the heap measured here.
+const database = openDaemonDatabase({
+  path: path.join(root, "jagentdesk.db"),
+  modules: [timelineSchema, timelineProviderImportSchema],
+  logger,
+});
+const store = new AgentTimelineStore(createStoredAgentTimeline(database));
 const manager = new AgentManager({
   clients: plugins.clients(),
   providerDefinitions: buildProviderRegistry(logger, { pluginProviders: plugins.definitions() }),
@@ -160,7 +172,8 @@ for (let index = 0; index < sessions.length; index++) {
   assert.equal(rootItems, steps * 2);
   assert.equal(childItems, steps * 2);
   await manager.archiveAgent(agents[index]!.id);
-  assert.equal(store.has(agents[index]!.id), false);
+  // An archived agent keeps its stored history.
+  assert.equal(store.has(agents[index]!.id), true);
   assert.equal(
     manager.listAgents().some((agent) => agent.id === agents[index]!.id),
     false,
@@ -168,6 +181,7 @@ for (let index = 0; index < sessions.length; index++) {
 }
 await plugins.shutdown();
 await manager.flushForShutdown();
+database.close();
 await rm(root, { recursive: true, force: true });
 global.gc();
 const closed = process.memoryUsage().heapUsed - before;

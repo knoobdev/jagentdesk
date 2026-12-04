@@ -6131,7 +6131,7 @@ export class Session {
       await unarchiveAgentState(this.agentStorage, this.agentManager, snapshot.id);
       await this.agentManager.hydrateTimelineFromProvider(snapshot.id);
       await this.agentUpdates.forwardLiveAgent(snapshot);
-      const timelineSize = this.agentManager.getTimeline(snapshot.id).length;
+      const timelineSize = this.agentManager.getTimelineSize(snapshot.id);
       if (requestId) {
         const agentPayload = await this.buildAgentPayload(snapshot);
         this.emit({
@@ -6266,7 +6266,7 @@ export class Session {
           });
       }
       const snapshot = await refresh;
-      const timelineSize = this.agentManager.getTimeline(agentId).length;
+      const timelineSize = this.agentManager.getTimelineSize(agentId);
       await this.agentUpdates.forwardLiveAgent(snapshot);
       if (requestId) {
         this.emit({
@@ -6307,13 +6307,15 @@ export class Session {
 
   private async refreshAgentFromPersistence(agentId: string): Promise<ManagedAgent> {
     await unarchiveAgentState(this.agentStorage, this.agentManager, agentId);
+    // Without a stored history, loading the agent imports the provider's; with one, Reload agent
+    // keeps it and brings in what the provider added (Paseo #11410).
+    const historyPresent = this.agentManager.hasStoredHistory(agentId);
     let snapshot: ManagedAgent;
     const existing = this.agentManager.getAgent(agentId);
     if (existing) {
       await this.interruptAgentIfRunning(agentId);
-      snapshot = await this.agentManager.reloadAgentSession(agentId, undefined, {
-        rehydrateFromDisk: true,
-      });
+      // Reconciling below reopens the session itself.
+      snapshot = historyPresent ? existing : await this.agentManager.reloadAgentSession(agentId);
     } else {
       const record = await this.agentStorage.get(agentId);
       if (!record) {
@@ -6333,8 +6335,14 @@ export class Session {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         broadcastTimeline: true,
+        keepHistoryReplay: historyPresent,
         logger: this.sessionLogger,
       });
+    }
+    if (historyPresent) {
+      // A loaded agent is reopened by the reconcile; one loaded just now kept its replay.
+      await this.agentManager.reconcileProviderHistory(agentId, { reopen: Boolean(existing) });
+      return this.agentManager.getAgent(agentId) ?? snapshot;
     }
     await this.agentManager.hydrateTimelineFromProvider(agentId, { broadcast: true });
     return snapshot;
@@ -9586,7 +9594,8 @@ export class Session {
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
       });
-      const rows = await this.agentManager.getTimelineRows(msg.agentId);
+      // The outline needs only the prompts; the stored history reads them alone (Paseo #11410).
+      const rows = this.agentManager.getTimelinePromptRows(msg.agentId);
       const timeline = this.agentManager.fetchTimeline(msg.agentId, {
         direction: "tail",
         limit: 1,

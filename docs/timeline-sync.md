@@ -5,34 +5,42 @@ Agent chat delivery has two paths:
 1. **Live stream** — `agent_stream` WebSocket messages for immediacy. These may be delta-shaped lifecycle updates.
 2. **Authoritative history** — `fetch_agent_timeline_request` for correctness. This always returns full projected timeline items, never lifecycle deltas.
 
-The daemon retains projected items in memory. Each source event advances the stream sequence,
-then replaces the previous tool state or merges into the current text item. Intermediate payloads
-are never retained for history or catch-up. Provider history is the durable transcript authority.
+The daemon owns every agent's history (Paseo #11410). It keeps projected rows in the
+[daemon database](data-model.md#daemon-database), one history per agent plus one per provider
+child, behind the timeline owner in `packages/server/src/server/agent/timeline/`. Each source
+event advances the stream sequence, then replaces the previous tool state or merges into the
+current text item, in the same commit. Intermediate payloads are never stored. A streamed text
+chunk is stored beside its row (`timeline_text`), so a long reply never rewrites its earlier text.
 
-## Reopening an agent
+## Where history comes from
 
-A months-long agent has tens of megabytes of provider history, and replaying all of it on open
-took 12–50 s on a busy daemon. So the daemon keeps a snapshot of each agent's projected rows,
-epoch and provider-subagent cards in `$JAGENTDESK_HOME/agent-timelines/{agentId}.json`
-(`packages/server/src/server/agent/agent-timeline-snapshots.ts`), with a history version the
-provider reports (`AgentSession.readHistoryVersion`): where the Claude transcript's last
-timeline record ends plus the subagent transcripts' size and mtime, the Codex rollout's size and
-mtime, OpenCode's session update time and newest message. The Claude version skips trailing
-bookkeeping because Claude Code appends `cost-state`, `mode` and `tools-used` records every time
-a resumed session starts or exits, including the slash-command lookup the app runs on open.
-
-- Opening an agent restores the snapshot when the provider still reports the same version. The
-  epoch is restored too, so cursors and cached ranges a client holds stay valid. Otherwise the
-  provider history replays as before and the snapshot is rewritten.
-- A snapshot is written only while the agent is settled (no run, no running child), a few seconds
-  after its timeline last changed, and when the agent closes. Rows and version taken mid-turn
-  could disagree; a version that moved on just costs a replay.
-- The snapshot is a cache. A missing, unreadable or outdated file means a replay, never lost
-  history. Rewind and refresh delete it before they rebuild from the provider.
-- Claude no longer parses its transcript at resume. It reads it on the first replay, turn or
-  rewind; when the daemon already holds the timeline, that read only indexes turns and drops
-  the timeline (`discardHistoryReplay`).
-- Providers without `readHistoryVersion` (ACP agents, Pi) always replay.
+- **Live turns** are written as they stream. A restart, a provider switch (spec 40) or a closed
+  chat keeps them, epoch included, so cursors and cached ranges a client holds stay valid.
+- **Provider history is imported once.** An agent resumed without a stored history gets an empty
+  one marked pending (`timeline_provider_history_pending`); its first history read replays the
+  provider's transcript into it and clears the mark in one transaction. A restart before that
+  commit imports again; after it, the provider's history is never replayed into it.
+- **Reload agent** keeps the stored history and appends what the provider's history has after it
+  (the chat was continued in the provider's own CLI). It compares prompts by provider id and text
+  (`planProviderHistory`); any mismatch is logged as `agent.provider_history.diverged` and changes
+  nothing. Reload reopens the session with its history replay kept, because a session opened over
+  a held history drops it and Claude replays its transcript only once per session.
+- **A conversation rewind** still rebuilds the history from the provider's, as a new epoch
+  (`timeline_replacement`). The storage also holds Paseo's retirement rewind (`retire`,
+  `timeline_retirements`); JAgentDesk does not use it yet, so fetch results carry no retirements.
+- **Internal agents** keep their history in memory only and leave nothing on disk; only the 16
+  most recently closed ones stay (`MAX_RETAINED_CLOSED_TIMELINES`).
+- **v0.12.10 snapshots** (`agent-timelines/{agentId}.json`) are imported into the database at
+  the first start, before any agent loads, one transaction per agent; a file is deleted only after
+  its import committed, and a file that cannot be read or imported stays where it is
+  (`agent-timeline-snapshot-import.ts`). An imported history keeps the provider history version
+  its snapshot named and is trusted only while the provider still reports it: the first load
+  checks it, and a changed version replays the provider history as a stale snapshot did.
+- Claude does not parse its transcript at resume. It reads it on the first import, turn or
+  rewind; when the daemon already holds the history, that read only indexes turns and drops
+  the replay (`discardHistoryReplay`).
+- An `after` cursor ahead of the stored history (lost commits, a restored database) is a gap and
+  gets a fresh tail, so the client does not drop new rows.
 
 The invariants are:
 
@@ -41,7 +49,8 @@ The invariants are:
 > through backward pagination.
 
 Tool output is bounded before it enters either delivery path. Canonical shell tool output is sliced
-to 64 KiB, and the same bounded item is used for durable timeline rows and live stream events.
+to 64 KiB, and the timeline owner stores every row within the item budget, so stored rows and live
+stream events carry the same bounded item.
 Provider history hydration applies the same rule so reopening an agent cannot restore an oversized
 tool payload.
 

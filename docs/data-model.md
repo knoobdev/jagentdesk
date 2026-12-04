@@ -56,8 +56,7 @@ $JAGENTDESK_HOME/
 ├── agents/
 │   └── {sanitized-cwd}/
 │       └── {agentId}.json               # One file per agent
-├── agent-timelines/
-│   └── {agentId}.json                   # Projected-timeline snapshot (cache, safe to delete)
+├── agent-timelines/                     # v0.12.10 snapshots not imported yet (kept on failure)
 ├── schedules/
 │   └── {scheduleId}.json                # One file per schedule
 ├── chat/
@@ -68,7 +67,7 @@ $JAGENTDESK_HOME/
 │   └── bots.sqlite                      # Bots, items, rooms, trigger dedupe
 ├── orchestration/
 │   └── runtime.json                     # Orchestration assignments and handbacks
-├── jagentdesk.db                     # Daemon database (SQLite): agent message queues
+├── jagentdesk.db                        # Daemon database (SQLite): agent histories, message queues
 ├── projects/
 │   ├── projects.json                    # Project registry
 │   ├── workspaces.json                  # Workspace registry
@@ -93,9 +92,8 @@ The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` b
 
 Each agent is stored as a separate JSON file, grouped by project directory. The record holds
 identity, configuration, the provider persistence handle, and status. It does not hold the
-timeline: the daemon keeps projected items in memory, snapshots them to `agent-timelines/`, and
-rebuilds them from provider history when the snapshot no longer matches
-([timeline-sync.md](timeline-sync.md#reopening-an-agent)).
+timeline: that lives in the [daemon database](#daemon-database)
+([timeline-sync.md](timeline-sync.md#where-history-comes-from)).
 
 Fields whose meaning the schema does not show:
 
@@ -121,8 +119,11 @@ Terminal activity contributes to the workspace status bucket **per `workspaceId`
 
 `$JAGENTDESK_HOME/jagentdesk.db` is one SQLite file that the daemon opens at startup with `node:sqlite`
 (`packages/server/src/server/daemon-database/`; `server/database/` is the Databases built-in).
-Agent message queues live here. Each store is a `SchemaModule`: its own table-name prefix and an
-append-only list of migrations.
+Agent histories and their provider children (`timeline_*`, Paseo #11410) and agent message queues
+live here. Each store is a `SchemaModule`: its own table-name prefix and an append-only list of
+migrations. The `timeline` module follows Paseo's migrations exactly; JAgentDesk's own timeline
+tables (pending provider imports, imported-snapshot versions) are a separate module,
+`timeline_provider_import`, so the two never collide.
 
 - **Migrations.** Startup runs every module's pending migrations in one transaction, so a failed
   migration leaves the file as it was. `schema_versions` records each module's version and
@@ -133,6 +134,7 @@ append-only list of migrations.
   user can run an older daemon on the same `$JAGENTDESK_HOME`.
 - **Failure.** A file that SQLite cannot open stops the daemon with `DatabaseOpenError`, which
   names the path. The daemon does not delete or recreate the file.
+- **Deleting an agent** deletes its history and its children's. Archiving keeps them.
 - **Access.** The file holds every prompt and reply, so the daemon sets it and its `-wal` and `-shm`
   files to mode `0600` on every open. SQLite gives the WAL files it creates the mode of the database
   file.

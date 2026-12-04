@@ -215,7 +215,12 @@ import type { RequestedSpeechProviders } from "./speech/speech-types.js";
 import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
 import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
 import { AgentManager } from "./agent/agent-manager.js";
-import { AgentTimelineSnapshots } from "./agent/agent-timeline-snapshots.js";
+import { importAgentTimelineSnapshots } from "./agent/agent-timeline-snapshot-import.js";
+import {
+  createStoredAgentTimeline,
+  timelineProviderImportSchema,
+  timelineSchema,
+} from "./agent/timeline/index.js";
 import { AgentStorage } from "./agent/agent-storage.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
 import { AgentToolCatalogCache } from "./agent/agent-tool-catalog-cache.js";
@@ -757,13 +762,15 @@ export async function createJAgentDeskDaemon(
   // GUI-launched daemon otherwise inherits a minimal PATH and reports every
   // provider as "unavailable" even when the CLIs are installed.
   await enrichProcessPath(logger);
-  // The daemon's own SQLite file (Paseo #11740): durable agent message queues.
+  // The daemon's own SQLite file (Paseo #11740): durable agent message queues, and agent
+  // histories with their provider children (Paseo #11410).
   mkdirSync(config.jagentdeskHome, { recursive: true });
   const database = openDaemonDatabase({
     path: path.join(config.jagentdeskHome, "jagentdesk.db"),
-    modules: [agentMessageQueueSchema],
+    modules: [agentMessageQueueSchema, timelineSchema, timelineProviderImportSchema],
     logger: rootLogger.child({ module: "database" }),
   });
+  const agentTimeline = createStoredAgentTimeline(database);
   const agentMessageQueueStore = createSqliteAgentMessageQueueStore(database);
   const bootstrapStart = performance.now();
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
@@ -1237,8 +1244,10 @@ export async function createJAgentDeskDaemon(
   });
   const providerSnapshotManager = agentProviderRuntime.snapshotManager;
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
-  const timelineSnapshots = new AgentTimelineSnapshots({
+  // v0.12.10 kept a JSON snapshot per agent; move them into the database before any agent loads.
+  await importAgentTimelineSnapshots({
     directory: path.join(config.jagentdeskHome, "agent-timelines"),
+    timeline: agentTimeline,
     logger,
   });
   // Remaining quota per provider for failover and list_child_providers (spec 40 §4–§5).
@@ -1248,7 +1257,7 @@ export async function createJAgentDeskDaemon(
   const agentManager: AgentManager = new AgentManager({
     hasActiveVoiceTools,
     pluginLifecycle: pluginRuntime,
-    timelineSnapshots,
+    timeline: agentTimeline,
     resolveContinuityConfig: () => {
       const current = daemonConfigStore.get();
       return {
@@ -2903,7 +2912,6 @@ export async function createJAgentDeskDaemon(
     agentManager.prepareForShutdown();
     await restartRecovery.captureRunningAgents();
     await closeAllAgents(logger, agentManager);
-    timelineSnapshots.dispose();
     await withTimeout({
       promise: pluginRuntime.drainEvents(),
       timeoutMs: 5_000,

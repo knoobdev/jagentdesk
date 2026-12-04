@@ -62,7 +62,7 @@ The guard:
 
 - The desktop app treats any unknown argv as CLI passthrough (`packages/desktop/src/daemon/cli/passthrough.ts`), so Playwright's `_electron.launch` (`--inspect=0`) turns the app into a CLI. The bench spawns the binary with no arguments and passes Chromium flags through `<PREFIX>_ELECTRON_FLAGS`, then attaches with `chromium.connectOverCDP`.
 - The display in the reference machine runs at 120 Hz, so a `requestAnimationFrame` loop runs 120 times a second there.
-- The mock provider keeps its history in memory. Restarting the daemon empties every timeline, which is why the dataset is seeded into the daemon the measured app uses instead of written to disk.
+- The mock provider keeps its own history in memory. From v0.12.11 the daemon stores every timeline in its database, so a restarted JAgentDesk daemon keeps the dataset; Paseo before 0.19 and JAgentDesk v0.12.10 lose it, which is why the dataset is seeded into the daemon the measured app uses instead of written to disk.
 - `emit N tool agent stream updates` in a mock prompt creates N tool-call rows at once (max 5,000 per turn), in both products; the long agent uses four 2,000-row turns.
 - `npm run build:server:clean` does not build `@jagentdesk/plugin`, so the server build fails from a clean tree. `build-desktop.sh` uses `npm run build:server`.
 - The machine's load changes the numbers. Record `uptime` (the JSON carries load at start and end) and repeat key runs when the machine is quiet.

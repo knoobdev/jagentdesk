@@ -47,7 +47,7 @@ function applyToStore(observations: SubagentObservation[]): ProviderSubagentDesc
   const store = new ProviderSubagentStore();
   let descriptor: ProviderSubagentDescriptor | null = null;
   for (const event of foldSubagentObservations(observations)) {
-    const applied = store.apply("parent", "claude", event);
+    const applied = store.apply("parent", "claude", event)!;
     if (applied.type === "upsert") descriptor = applied.subagent;
   }
   return descriptor;

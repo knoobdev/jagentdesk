@@ -76,7 +76,7 @@ describe("foldSubagentObservations", () => {
 
     let descriptor = null;
     for (const event of events) {
-      const applied = store.apply("parent", "claude", event);
+      const applied = store.apply("parent", "claude", event)!;
       if (applied.type === "upsert") descriptor = applied.subagent;
     }
 
@@ -110,7 +110,7 @@ describe("subtitle observations", () => {
       { kind: "status", id: "toolu_1", status: "completed" },
       { kind: "subtitle", id: "toolu_1", subtitle: "Explore · Opus 5 · 32.3k tokens" },
     ])) {
-      const applied = store.apply("parent", "claude", event);
+      const applied = store.apply("parent", "claude", event)!;
       if (applied.type === "upsert") descriptor = applied.subagent;
     }
     expect(descriptor).toMatchObject({
@@ -126,7 +126,7 @@ describe("subtitle observations", () => {
       { kind: "declared", id: "toolu_1", title: "Explore", description: "Find the code" },
       { kind: "subtitle", id: "toolu_1", subtitle: "Explore · Opus 5" },
     ])) {
-      const applied = store.apply("parent", "claude", event);
+      const applied = store.apply("parent", "claude", event)!;
       if (applied.type === "upsert") descriptor = applied.subagent;
     }
     expect(descriptor).toMatchObject({

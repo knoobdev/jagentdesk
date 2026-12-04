@@ -360,8 +360,9 @@ export class DurableContext {
     const settings = this.settings();
     const ledger = await this.deps.store.read(agent.id);
     const durable = ledger.durable ?? emptyDurableState();
-    const rows = this.deps.rows(agent.id);
     const clearPending = durable.pendingRegrounding !== null;
+    // The whole history is read only to re-ground after a compaction; it is stored in the daemon
+    // database (Paseo #11410), so an ordinary turn does not pay for it.
     const block =
       durable.pendingRegrounding && settings.regroundAfterCompaction
         ? await this.buildRegrounding({
@@ -369,7 +370,7 @@ export class DurableContext {
             prompt,
             text,
             ledger,
-            rows,
+            rows: this.deps.rows(agent.id),
             compactionId: durable.pendingRegrounding.compactionId,
           })
         : null;

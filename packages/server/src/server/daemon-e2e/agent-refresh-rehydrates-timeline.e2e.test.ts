@@ -6,7 +6,10 @@ import pino from "pino";
 
 import { ClaudeAgentClient } from "../agent/providers/claude/agent.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
-import { createTestJAgentDeskDaemon, type TestJAgentDeskDaemon } from "../test-utils/jagentdesk-daemon.js";
+import {
+  createTestJAgentDeskDaemon,
+  type TestJAgentDeskDaemon,
+} from "../test-utils/jagentdesk-daemon.js";
 
 function sanitizeClaudeProjectPath(cwd: string): string {
   return cwd.replace(/[\\/._:]/g, "-");
@@ -54,7 +57,7 @@ function timelineText(entries: ReadonlyArray<{ item: { type: string; text?: stri
     .join("\n");
 }
 
-describe("daemon E2E - refresh rehydrates timeline from on-disk session", () => {
+describe("daemon E2E - Reload agent brings in what the on-disk session added", () => {
   let claudeConfigDir: string;
   let prevClaudeConfigDir: string | undefined;
   let cwd: string;
@@ -99,7 +102,7 @@ describe("daemon E2E - refresh rehydrates timeline from on-disk session", () => 
     }
   }, 60_000);
 
-  test("refresh picks up entries appended externally and advances the epoch", async () => {
+  test("Reload agent appends entries added externally and keeps the history", async () => {
     const logger = pino({ level: "silent" });
     daemon = await createTestJAgentDeskDaemon({
       agentClients: {
@@ -151,6 +154,59 @@ describe("daemon E2E - refresh rehydrates timeline from on-disk session", () => 
     expect(afterText).toContain("second hello");
     expect(afterText).toContain("second reply");
     expect(after.entries.length).toBeGreaterThan(countBefore);
-    expect(after.epoch).not.toBe(epochBefore);
+    // Paseo #11410: the kept rows are the same rows, so cursors clients hold stay valid.
+    expect(after.epoch).toBe(epochBefore);
+    expect(after.entries.slice(0, countBefore)).toEqual(before.entries);
+
+    // Reloading again finds nothing new.
+    await client.refreshAgent(imported.id);
+    const again = await client.fetchAgentTimeline(imported.id, {
+      direction: "tail",
+      limit: 0,
+      projection: "canonical",
+    });
+    expect(again.epoch).toBe(epochBefore);
+    expect(again.entries).toEqual(after.entries);
+  }, 30_000);
+
+  test("Reload agent keeps the history when an earlier prompt was edited externally", async () => {
+    const logger = pino({ level: "silent" });
+    daemon = await createTestJAgentDeskDaemon({
+      agentClients: {
+        claude: new ClaudeAgentClient({
+          logger,
+          resolveBinary: async () => "/test/claude/bin",
+        }),
+      },
+      logger,
+    });
+    client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+    await client.connect();
+    await client.fetchAgents({ subscribe: {} });
+    const imported = await client.importAgent({ provider: "claude", sessionId, cwd });
+    const before = await client.fetchAgentTimeline(imported.id, {
+      direction: "tail",
+      limit: 0,
+      projection: "canonical",
+    });
+
+    // The session file now holds a different first prompt, with only its spacing changed.
+    const edited: ClaudeJsonlEntry[] = [
+      userEntry(sessionId, cwd, "first  hello", "user-uuid-1"),
+      assistantEntry(sessionId, cwd, "first reply"),
+      userEntry(sessionId, cwd, "second hello", "user-uuid-2"),
+      assistantEntry(sessionId, cwd, "second reply"),
+    ];
+    writeFileSync(sessionFile, `${edited.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+    await client.refreshAgent(imported.id);
+
+    const after = await client.fetchAgentTimeline(imported.id, {
+      direction: "tail",
+      limit: 0,
+      projection: "canonical",
+    });
+    expect(after.epoch).toBe(before.epoch);
+    expect(after.entries).toEqual(before.entries);
   }, 30_000);
 });

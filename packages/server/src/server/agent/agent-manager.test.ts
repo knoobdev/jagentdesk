@@ -27,6 +27,8 @@ import {
 import { agentIdentityInstruction } from "./durable-context/instructions.js";
 import { AgentStorage } from "./agent-storage.js";
 import { InMemoryAgentTimelineStore } from "./agent-timeline-store.js";
+import { createStoredAgentTimeline } from "./timeline/index.js";
+import { openTestTimelineDatabase } from "./timeline/testing.js";
 import { toAgentPayload } from "./agent-projections.js";
 import { projectTimelineRows } from "./timeline-projection.js";
 import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
@@ -34,12 +36,6 @@ import { formatSystemNotificationPrompt, startAgentRun } from "./agent-prompt.js
 import { formatAgentMessage } from "./agent-messages/envelope.js";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
-import type {
-  AgentTimelineFetchOptions,
-  AgentTimelineFetchResult,
-  AgentTimelineRow,
-  AgentTimelineStore,
-} from "./agent-timeline-store-types.js";
 import type {
   AgentClient,
   AgentCreateSessionOptions,
@@ -123,73 +119,6 @@ const TEST_CAPABILITIES = {
   supportsReasoningStream: false,
   supportsToolInvocations: false,
 } as const;
-
-class RecordingTimelineStore implements AgentTimelineStore {
-  readonly writes: AgentTimelineRow[][] = [];
-  private readonly memory = new InMemoryAgentTimelineStore();
-
-  private ensure(agentId: string): void {
-    if (!this.memory.has(agentId)) this.memory.initialize(agentId);
-  }
-
-  async appendCommitted(
-    agentId: string,
-    item: AgentTimelineItem,
-    options?: { timestamp?: string; turnId?: string },
-  ): Promise<AgentTimelineRow> {
-    this.ensure(agentId);
-    return this.memory.append(agentId, item, options);
-  }
-
-  async fetchCommitted(
-    agentId: string,
-    options?: AgentTimelineFetchOptions,
-  ): Promise<AgentTimelineFetchResult> {
-    this.ensure(agentId);
-    return this.memory.fetch(agentId, options);
-  }
-
-  async getLatestCommittedSeq(agentId: string): Promise<number> {
-    return this.memory.has(agentId) ? (this.memory.getRows(agentId).at(-1)?.seq ?? 0) : 0;
-  }
-
-  async getCommittedRows(agentId: string): Promise<AgentTimelineRow[]> {
-    return this.memory.has(agentId) ? this.memory.getRows(agentId) : [];
-  }
-
-  async getLastItem(agentId: string): Promise<AgentTimelineItem | null> {
-    return this.memory.has(agentId) ? this.memory.getLastItem(agentId) : null;
-  }
-
-  async getLastAssistantMessage(agentId: string): Promise<string | null> {
-    return this.memory.has(agentId) ? this.memory.getLastAssistantMessage(agentId) : null;
-  }
-
-  async deleteAgent(agentId: string): Promise<void> {
-    this.memory.delete(agentId);
-  }
-
-  async bulkInsert(agentId: string, rows: readonly AgentTimelineRow[]): Promise<void> {
-    this.writes.push(rows.map((row) => ({ ...row })));
-    this.ensure(agentId);
-    for (const row of rows) {
-      this.memory.append(agentId, row.item, {
-        timestamp: row.timestamp,
-        turnId: row.turnId,
-      });
-    }
-  }
-
-  async updateCommittedRow(agentId: string, row: AgentTimelineRow): Promise<void> {
-    this.ensure(agentId);
-    const rows = this.memory.getRows(agentId);
-    const index = rows.findIndex((candidate) => candidate.seq === row.seq);
-    if (index >= 0) {
-      rows[index] = row;
-      this.memory.initialize(agentId, { rows });
-    }
-  }
-}
 
 function createFeature(args: { id: string; label: string; value: boolean }): AgentFeature {
   return {
@@ -860,12 +789,12 @@ test("a completed OpenCode model switch does not depend on another session read"
   }
 });
 
-test("uses an injected timeline store without making it a production requirement", async () => {
+test("stores agent history in the daemon database's timeline (Paseo #11410)", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-timeline-store-"));
-  const store = new RecordingTimelineStore();
+  const database = openTestTimelineDatabase();
   const manager = new AgentManager({
     clients: { codex: new TestAgentClient() },
-    durableTimelineStore: store,
+    timeline: createStoredAgentTimeline(database),
     logger,
   });
   let agentId: string | null = null;
@@ -877,7 +806,8 @@ test("uses an injected timeline store without making it a production requirement
     await manager.appendTimelineItem(agent.id, { type: "assistant_message", text: "stored" });
     await manager.flush();
 
-    expect(store.writes.flat()).toContainEqual(
+    // Another owner over the same database (a restarted daemon) reads it.
+    expect(createStoredAgentTimeline(database).readRows({ agentId: agent.id })).toContainEqual(
       expect.objectContaining({ item: { type: "assistant_message", text: "stored" } }),
     );
     await expect(manager.getTimelineRows(agent.id)).resolves.toContainEqual(
@@ -3011,9 +2941,7 @@ test("reload releases the original writer before resuming the same session", asy
       workspaceId: undefined,
     });
     for (let i = 0; i < 3; i++) {
-      const reloaded = await manager.reloadAgentSession(created.id, undefined, {
-        rehydrateFromDisk: true,
-      });
+      const reloaded = await manager.reloadAgentSession(created.id);
       expect(reloaded.id).toBe(created.id);
       expect(reloaded.persistence?.sessionId).toBe(created.persistence?.sessionId);
     }
@@ -5272,7 +5200,7 @@ test("reloadAgentSession preserves timeline and does not force history replay", 
   expect(afterHydrate).toEqual(beforeReload);
 });
 
-test("reloadAgentSession clears provider children before rehydrating from disk", async () => {
+test("Reload agent keeps the agent's provider children and ends the running ones", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-provider-child-reload-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   let activeSession: TestAgentSession | null = null;
@@ -5308,9 +5236,13 @@ test("reloadAgentSession clears provider children before rehydrating from disk",
   });
   await vi.waitFor(() => expect(manager.listProviderSubagents(snapshot.id)).toHaveLength(1));
 
-  await manager.reloadAgentSession(snapshot.id, undefined, { rehydrateFromDisk: true });
+  await manager.reloadAgentSession(snapshot.id);
+  await manager.reconcileProviderHistory(snapshot.id);
 
-  expect(manager.listProviderSubagents(snapshot.id)).toEqual([]);
+  // Paseo #11410: the daemon owns the children's history like the parent's; Reload agent keeps it.
+  expect(manager.listProviderSubagents(snapshot.id)).toEqual([
+    expect.objectContaining({ id: "stale-child", title: "Stale child", status: "canceled" }),
+  ]);
 });
 
 test("reloadAgentSession terminalizes running provider children when preserving history", async () => {
@@ -12916,10 +12848,10 @@ test("commits startup notices once on create and after restored history", async 
       return new NotifyingSession({ provider: "codex", cwd: workdir });
     }
   })();
-  const store = new RecordingTimelineStore();
+  const database = openTestTimelineDatabase();
   const manager = new AgentManager({
     clients: { codex: client },
-    durableTimelineStore: store,
+    timeline: createStoredAgentTimeline(database),
     logger,
   });
   const ids: string[] = [];
@@ -12946,7 +12878,9 @@ test("commits startup notices once on create and after restored history", async 
       notice,
     ]);
     await manager.flush();
-    expect(store.writes.flat()).toContainEqual(expect.objectContaining({ item: notice }));
+    expect(createStoredAgentTimeline(database).readRows({ agentId: resumed.id })).toContainEqual(
+      expect.objectContaining({ item: notice }),
+    );
   } finally {
     for (const id of ids) await manager.closeAgent(id);
     rmSync(workdir, { recursive: true, force: true });
@@ -13718,7 +13652,7 @@ function completedTurns(events: AgentManagerEvent[]) {
 
 test("a completed turn's metrics go out with the turn and stay on its footer row", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-turn-metrics-"));
-  const store = new RecordingTimelineStore();
+  const database = openTestTimelineDatabase();
   const metrics: AgentMetric[] = [
     { label: "Model", value: "GPT-5.4" },
     { label: "Cache", value: "82%", tone: "ok" },
@@ -13741,7 +13675,7 @@ test("a completed turn's metrics go out with the turn and stay on its footer row
         turnMetrics: metrics,
       }),
     },
-    durableTimelineStore: store,
+    timeline: createStoredAgentTimeline(database),
     logger,
   });
   const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
@@ -13849,19 +13783,24 @@ test.each(["first load", "forced refresh"])(
       clients: { codex: fakeCodexEmitting({ history }) },
       logger,
     });
-    // The agent's model is known, but a replayed turn may have run on another one.
-    const agent = await manager.createAgent(
-      { provider: "codex", cwd: workdir, model: "gpt-5.4" },
-      undefined,
-      { workspaceId: undefined },
-    );
+    // The agent's model is known, but a replayed turn may have run on another one. On first load
+    // a resumed agent imports its provider history once (Paseo #11410).
+    const agent =
+      path === "first load"
+        ? await manager.resumeAgentFromPersistence({
+            provider: "codex",
+            sessionId: "existing",
+            metadata: { cwd: workdir, model: "gpt-5.4" },
+          })
+        : await manager.createAgent(
+            { provider: "codex", cwd: workdir, model: "gpt-5.4" },
+            undefined,
+            {
+              workspaceId: undefined,
+            },
+          );
 
-    if (path === "forced refresh") {
-      await manager.hydrateTimelineFromProvider(agent.id, { force: true });
-    } else {
-      await manager.reloadAgentSession(agent.id, undefined, { rehydrateFromDisk: true });
-      await manager.hydrateTimelineFromProvider(agent.id);
-    }
+    await manager.hydrateTimelineFromProvider(agent.id, { force: path === "forced refresh" });
 
     expect(manager.fetchTimeline(agent.id).rows.map((row) => row.turnMetrics ?? null)).toEqual([
       null,
@@ -13893,18 +13832,20 @@ test.each(["first load", "forced refresh"])(
       clients: { codex: fakeCodexEmitting({ history }) },
       logger,
     });
-    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
-      workspaceId: undefined,
-    });
+    const agent =
+      path === "first load"
+        ? await manager.resumeAgentFromPersistence({
+            provider: "codex",
+            sessionId: "existing",
+            metadata: { cwd: workdir },
+          })
+        : await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+            workspaceId: undefined,
+          });
     const events: AgentManagerEvent[] = [];
     manager.subscribe((event) => events.push(event), { agentId: agent.id, replayState: false });
 
-    if (path === "forced refresh") {
-      await manager.hydrateTimelineFromProvider(agent.id, { force: true });
-    } else {
-      await manager.reloadAgentSession(agent.id, undefined, { rehydrateFromDisk: true });
-      await manager.hydrateTimelineFromProvider(agent.id);
-    }
+    await manager.hydrateTimelineFromProvider(agent.id, { force: path === "forced refresh" });
 
     expect(events).toContainEqual(
       expect.objectContaining({

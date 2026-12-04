@@ -1,12 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { TimelineProjection, type ProjectedTimelineRow } from "./timeline-projection.js";
-import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
 import type { AgentMetric, AgentTimelineItem } from "./agent-sdk-types.js";
 import type {
   AgentTimelineFetchOptions,
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "./agent-timeline-store-types.js";
+import type { ProjectedTimelineRow } from "./timeline-projection.js";
+import { AgentTimeline, type TimelineHead, type TimelineScope } from "./timeline/index.js";
 
 export interface SeedAgentTimelineOptions {
   items?: readonly AgentTimelineItem[];
@@ -14,91 +13,84 @@ export interface SeedAgentTimelineOptions {
   epoch?: string;
   nextSeq?: number;
   timestamp?: string;
+  /** Keep the history in process memory only (internal agents leave nothing on disk). */
+  inMemory?: boolean;
+  /** The provider's own history still has to be read into this one; see `TimelineSeed`. */
+  providerHistoryPending?: boolean;
 }
 
-/** The projected state of one timeline, enough to restore it without its source events. */
-export interface AgentTimelineSnapshot {
-  epoch: string;
-  nextSeq: number;
-  rows: ProjectedTimelineRow[];
+function root(agentId: string): TimelineScope {
+  return { agentId };
 }
 
-interface AgentTimelineState {
-  epoch: string;
-  projection: TimelineProjection;
-  minSeq: number;
-  nextSeq: number;
-}
-const DEFAULT_TIMELINE_FETCH_LIMIT = 200;
-function cloneRow<T extends AgentTimelineRow>(row: T): T {
-  return { ...row };
-}
-
-export class InMemoryAgentTimelineStore {
-  private readonly states = new Map<string, AgentTimelineState>();
+/**
+ * An agent's root timeline by agent id, over the timeline owner (Paseo #11410). With the daemon
+ * database behind the owner, the history outlives the process: `delete` removes it for good.
+ */
+export class AgentTimelineStore {
+  constructor(readonly timeline: AgentTimeline) {}
 
   has(agentId: string): boolean {
-    return this.states.has(agentId);
+    return this.timeline.describe(root(agentId)) !== null;
   }
 
+  /** Whether the agent's provider history is still to be imported into its history. */
+  isProviderHistoryPending(agentId: string): boolean {
+    return this.timeline.describe(root(agentId))?.providerHistoryPending === true;
+  }
+
+  markProviderHistoryImported(agentId: string): void {
+    this.timeline.markProviderHistoryImported(root(agentId));
+  }
+
+  /** Creates the agent's history with a new identity, replacing any existing history. */
   initialize(agentId: string, options?: SeedAgentTimelineOptions): void {
-    const timestamp = options?.timestamp ?? new Date().toISOString();
-    const rows = options?.rows?.length
-      ? options.rows.map(cloneRow)
-      : this.buildRowsFromItems(options?.items ?? [], options?.nextSeq ?? 1, timestamp);
-    const nextSeq = rows.reduce((next, row) => Math.max(next, row.seq + 1), options?.nextSeq ?? 1);
-    const projection = new TimelineProjection(rows);
-    this.states.set(agentId, {
-      epoch: options?.epoch ?? randomUUID(),
-      projection,
-      minSeq: projection.getRows()[0]?.seqStart ?? 0,
-      nextSeq,
-    });
+    this.timeline.create(
+      root(agentId),
+      {
+        ...(options?.rows?.length ? { rows: options.rows } : {}),
+        ...(options?.items?.length
+          ? { entries: options.items.map((item) => ({ item, timestamp: options.timestamp })) }
+          : {}),
+        ...(options?.epoch ? { epoch: options.epoch } : {}),
+        ...(options?.nextSeq !== undefined ? { nextSeq: options.nextSeq } : {}),
+        ...(options?.timestamp ? { timestamp: options.timestamp } : {}),
+        ...(options?.providerHistoryPending ? { providerHistoryPending: true } : {}),
+      },
+      { inMemory: options?.inMemory === true },
+    );
   }
 
+  /** Removes the agent's history and its provider children's. */
   delete(agentId: string): void {
-    this.states.delete(agentId);
+    this.timeline.delete(root(agentId));
   }
 
-  snapshot(agentId: string): AgentTimelineSnapshot {
-    const state = this.requireState(agentId);
-    return { epoch: state.epoch, nextSeq: state.nextSeq, rows: state.projection.getRows() };
-  }
-
-  /**
-   * Restores a snapshot with its epoch, so cursors a client holds for it stay valid. The store
-   * takes ownership of the snapshot's rows.
-   */
-  restore(agentId: string, snapshot: AgentTimelineSnapshot): void {
-    const projection = TimelineProjection.fromProjectedRows(snapshot.rows);
-    const lastSeq = snapshot.rows.reduce((max, row) => Math.max(max, row.seqEnd), 0);
-    this.states.set(agentId, {
-      epoch: snapshot.epoch,
-      projection,
-      minSeq: snapshot.rows[0]?.seqStart ?? 0,
-      nextSeq: Math.max(snapshot.nextSeq, lastSeq + 1),
-    });
+  /** Runs `fn` as one commit of the agent's history: all of its writes apply, or none. */
+  transaction<T>(agentId: string, fn: () => T): T {
+    return this.timeline.transaction(agentId, fn);
   }
 
   getItems(agentId: string): AgentTimelineItem[] {
-    return this.requireState(agentId)
-      .projection.getRows()
-      .map((row) => row.item);
+    return this.timeline.readRows(root(agentId)).map((row) => row.item);
   }
 
   getRows(agentId: string): ProjectedTimelineRow[] {
-    return this.requireState(agentId).projection.getRows().map(cloneRow);
+    return this.timeline.readRows(root(agentId));
+  }
+
+  /** The user prompt rows, read without the rest of the history. */
+  getPromptRows(agentId: string): ProjectedTimelineRow[] {
+    return this.timeline.readPromptRows(root(agentId));
+  }
+
+  /** Projected (displayed) row count, read without the rows. */
+  size(agentId: string): number {
+    return this.requireHead(agentId).size;
   }
 
   getSubmittedUserMessage(agentId: string, clientMessageId: string): AgentTimelineRow | null {
-    const row = this.requireState(agentId)
-      .projection.getRows()
-      .find(
-        (candidate) =>
-          candidate.item.type === "user_message" &&
-          candidate.item.clientMessageId === clientMessageId,
-      );
-    return row ? cloneRow(row) : null;
+    return this.timeline.findSubmittedPrompt(root(agentId), clientMessageId);
   }
 
   enrichSubmittedUserMessage(
@@ -106,10 +98,7 @@ export class InMemoryAgentTimelineStore {
     clientMessageId: string,
     providerMessageId: string,
   ): AgentTimelineRow | null {
-    return this.requireState(agentId).projection.enrichSubmittedUserMessage(
-      clientMessageId,
-      providerMessageId,
-    );
+    return this.timeline.attachProviderMessageId(root(agentId), clientMessageId, providerMessageId);
   }
 
   /** Records a completed turn's metrics on its footer row. Null when the turn has none. */
@@ -118,57 +107,20 @@ export class InMemoryAgentTimelineStore {
     metrics: AgentMetric[],
     options?: { turnId?: string },
   ): AgentTimelineRow | null {
-    return this.requireState(agentId).projection.stampTurnMetrics(metrics, options?.turnId);
+    return this.timeline.stampTurnMetrics(root(agentId), metrics, options);
   }
 
   getEpoch(agentId: string): string {
-    return this.requireState(agentId).epoch;
+    return this.requireHead(agentId).epoch;
   }
 
   getHead(agentId: string): { epoch: string; seq: number } {
-    const state = this.requireState(agentId);
-    return { epoch: state.epoch, seq: state.nextSeq - 1 };
+    const head = this.requireHead(agentId);
+    return { epoch: head.epoch, seq: head.seq };
   }
 
   fetch(agentId: string, options?: AgentTimelineFetchOptions): AgentTimelineFetchResult {
-    const state = this.requireState(agentId);
-    const direction = options?.direction ?? "tail";
-    const cursor = options?.cursor;
-    const hasRows = state.minSeq !== 0;
-    const window = { minSeq: state.minSeq, maxSeq: state.nextSeq - 1, nextSeq: state.nextSeq };
-    const staleCursor = cursor !== undefined && cursor.epoch !== state.epoch;
-    const gap =
-      !staleCursor &&
-      direction === "after" &&
-      cursor !== undefined &&
-      hasRows &&
-      cursor.seq < state.minSeq - 1;
-    const reset = staleCursor || gap;
-    const page = state.projection.selectPage({
-      bounds: window,
-      direction: reset ? "tail" : direction,
-      cursorSeq: cursor?.seq,
-      limit: options?.limit ?? DEFAULT_TIMELINE_FETCH_LIMIT,
-      wholeTurns: options?.wholeTurns,
-    });
-    return {
-      epoch: state.epoch,
-      direction,
-      reset,
-      staleCursor,
-      gap,
-      window,
-      hasOlder: page.hasOlder,
-      hasNewer: page.hasNewer,
-      startSeq: page.startSeq,
-      endSeq: page.endSeq,
-      // Stored rows are already within budget; this bounds assistant and reasoning merges.
-      rows: page.entries.map((entry) =>
-        Object.assign({ seq: entry.seqEnd }, entry, {
-          item: limitAgentTimelineItemContent(entry.item),
-        }),
-      ),
-    };
+    return this.timeline.fetch(root(agentId), options);
   }
 
   append(
@@ -176,51 +128,35 @@ export class InMemoryAgentTimelineStore {
     item: AgentTimelineItem,
     options?: { timestamp?: string; providerMessageId?: string; turnId?: string },
   ): AgentTimelineRow {
-    const state = this.requireState(agentId);
-    const row: AgentTimelineRow = {
-      seq: state.nextSeq,
-      timestamp: options?.timestamp ?? new Date().toISOString(),
-      item,
-      ...(options?.turnId ? { turnId: options.turnId } : {}),
-      ...(options?.providerMessageId ? { providerMessageId: options.providerMessageId } : {}),
-    };
-    state.nextSeq += 1;
-    if (state.minSeq === 0) state.minSeq = row.seq;
-    state.projection.append(row);
-    return cloneRow(row);
+    const [commit] = this.timeline.append(root(agentId), [
+      {
+        item,
+        ...(options?.timestamp ? { timestamp: options.timestamp } : {}),
+        ...(options?.turnId ? { turnId: options.turnId } : {}),
+        ...(options?.providerMessageId ? { providerMessageId: options.providerMessageId } : {}),
+      },
+    ]);
+    return commit.row;
   }
 
   getLastItem(agentId: string): AgentTimelineItem | null {
-    const state = this.requireState(agentId);
-    return state.projection.getLastItem(state.nextSeq - 1);
+    return this.timeline.lastItem(root(agentId));
   }
 
   getLastAssistantMessage(agentId: string): string | null {
-    return this.requireState(agentId).projection.getLastAssistantMessage();
+    return this.timeline.lastAssistantMessage(root(agentId));
   }
 
-  private requireState(agentId: string): AgentTimelineState {
-    const state = this.states.get(agentId);
-    if (!state) {
-      throw new Error(`Unknown agent '${agentId}'`);
-    }
-    return state;
+  private requireHead(agentId: string): TimelineHead {
+    const head = this.timeline.describe(root(agentId));
+    if (!head) throw new Error(`Unknown agent '${agentId}'`);
+    return head;
   }
+}
 
-  private buildRowsFromItems(
-    items: readonly AgentTimelineItem[],
-    startSeq: number,
-    timestamp: string,
-  ): AgentTimelineRow[] {
-    let nextSeq = startSeq;
-    return items.map((item) => {
-      const row: AgentTimelineRow = {
-        seq: nextSeq,
-        timestamp,
-        item,
-      };
-      nextSeq += 1;
-      return row;
-    });
+/** Timelines kept in process memory only: tests, and callers that must leave nothing on disk. */
+export class InMemoryAgentTimelineStore extends AgentTimelineStore {
+  constructor() {
+    super(new AgentTimeline());
   }
 }
