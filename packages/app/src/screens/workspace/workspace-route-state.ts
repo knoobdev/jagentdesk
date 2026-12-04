@@ -28,7 +28,7 @@ export type WorkspaceRouteState =
       serverId: string;
       lastError: string | null;
     }
-  | { kind: "loading"; hostName: string }
+  | { kind: "loading"; hostName: string; waitingFor: WorkspaceLoadingSource }
   | { kind: "missing"; hostName: string }
   | { kind: "needsHostUpgrade"; hostName: string }
   | {
@@ -39,6 +39,12 @@ export type WorkspaceRouteState =
   | { kind: "recoveryUnavailable"; hostName: string; message: string }
   | { kind: "recoveryInspectionFailed"; hostName: string; error: string };
 
+/**
+ * What a missing workspace is waiting on. The local cache answers without the host; "connection"
+ * and "workspace" wait on the host, first for it to connect, then for it to send the workspace.
+ */
+export type WorkspaceLoadingSource = "cache" | "connection" | "workspace";
+
 export function resolveWorkspaceRouteState(input: {
   hostName: string;
   serverId: string;
@@ -48,6 +54,8 @@ export function resolveWorkspaceRouteState(input: {
   localRetriesExhausted: boolean;
   workspace: WorkspaceDescriptor | null;
   hasHydratedWorkspaces: boolean;
+  /** The host's cached directory has been read, so a workspace it holds is in the store. */
+  hasRestoredCachedDirectory: boolean;
   recovery: WorkspaceRecoveryModel;
 }): WorkspaceRouteState {
   if (input.workspace) {
@@ -68,6 +76,10 @@ export function resolveWorkspaceRouteState(input: {
     };
   }
 
+  if (!input.hasRestoredCachedDirectory) {
+    return { kind: "loading", hostName: input.hostName, waitingFor: "cache" };
+  }
+
   if (input.connectionStatus !== "online") {
     if (input.localRetriesExhausted && !input.isTailnet) {
       return {
@@ -76,6 +88,10 @@ export function resolveWorkspaceRouteState(input: {
         serverId: input.serverId,
         lastError: input.lastError,
       };
+    }
+    // A host that is still connecting has not failed yet, so the workspace is still loading.
+    if (input.connectionStatus === "connecting" || input.connectionStatus === "idle") {
+      return { kind: "loading", hostName: input.hostName, waitingFor: "connection" };
     }
     return {
       kind: "unreachable",
@@ -88,7 +104,7 @@ export function resolveWorkspaceRouteState(input: {
   }
 
   if (!input.hasHydratedWorkspaces) {
-    return { kind: "loading", hostName: input.hostName };
+    return { kind: "loading", hostName: input.hostName, waitingFor: "workspace" };
   }
   if (input.recovery.kind === "idle") {
     return { kind: "missing", hostName: input.hostName };
@@ -96,7 +112,7 @@ export function resolveWorkspaceRouteState(input: {
 
   switch (input.recovery.kind) {
     case "checking":
-      return { kind: "loading", hostName: input.hostName };
+      return { kind: "loading", hostName: input.hostName, waitingFor: "workspace" };
     case "needsHostUpgrade":
       return { kind: "needsHostUpgrade", hostName: input.hostName };
     case "recoverable":

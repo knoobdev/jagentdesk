@@ -6,7 +6,10 @@ import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatConnectionStatus } from "@/utils/daemons";
-import type { WorkspaceRouteState } from "@/screens/workspace/workspace-route-state";
+import type {
+  WorkspaceLoadingSource,
+  WorkspaceRouteState,
+} from "@/screens/workspace/workspace-route-state";
 import type { Theme } from "@/styles/theme";
 
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
@@ -31,7 +34,9 @@ export function renderWorkspaceRouteGate(input: {
 }): React.ReactNode {
   switch (input.state.kind) {
     case "loading":
-      return <WorkspaceConnecting hostName={input.state.hostName} />;
+      return (
+        <WorkspaceConnecting waitingFor={input.state.waitingFor} hostName={input.state.hostName} />
+      );
     case "missing":
       return (
         <WorkspaceEmptyState
@@ -108,16 +113,32 @@ function getWorkspaceHostStateTitle(
   return t("workspace.route.cannotReachHost", { hostName: state.hostName });
 }
 
-function WorkspaceConnecting({ hostName }: { hostName: string }) {
+/**
+ * A workspace the store does not hold yet. The local cache read is too short to label; a wait on
+ * the host says whether it is the connection or the workspace itself (Paseo #11348).
+ */
+function WorkspaceConnecting({
+  waitingFor,
+  hostName,
+}: {
+  waitingFor: WorkspaceLoadingSource;
+  hostName: string;
+}) {
   const { t } = useTranslation();
 
   return (
-    <View style={styles.emptyState}>
+    <View style={styles.emptyState} testID="workspace-loading">
       <ThemedLoadingSpinner size="small" uniProps={foregroundMutedColorMapping} />
-      <View style={styles.textStack}>
-        <Text style={styles.title}>{t("workspace.route.loading")}</Text>
-        <Text style={styles.description}>{hostName}</Text>
-      </View>
+      {waitingFor === "cache" ? null : (
+        <View style={styles.textStack}>
+          <Text style={styles.title}>
+            {waitingFor === "connection"
+              ? t("workspace.route.connecting")
+              : t("workspace.route.loading")}
+          </Text>
+          <Text style={styles.description}>{hostName}</Text>
+        </View>
+      )}
     </View>
   );
 }
