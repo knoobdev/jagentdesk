@@ -205,8 +205,9 @@ export const FigcraftFigmaAccountSchema = z.object({
   lastError: z.string().nullable(),
   createdAt_ms: z.number(),
   /**
-   * Live sync like the Figma app (spec 48.2b, unofficial, opt-in): `off` | `sign_in_again` |
-   * `on` | `unavailable`. Absent from older daemons (off).
+   * Live sync like the Figma app (spec 48.2b, unofficial, opt-in): `off` | `not_signed_in` (on,
+   * never signed in) | `sign_in_again` (Figma refused the stored sign-in) | `on` | `unavailable`.
+   * Absent from older daemons (off).
    */
   liveSync: z.string().optional(),
   /** Why Live sync is unavailable or needs a new sign-in. */
@@ -300,6 +301,10 @@ export const FigcraftFigmaOpenResponseSchema = response("figcraft.figma.open.res
   notes: z.array(z.string()),
   /** "Live sync is unavailable: …" when Live sync failed and the REST path opened the file. */
   notice: z.string().nullable().optional(),
+  /** Pages Figma would not return (spec 48.2c); they open empty, the rest open normally. */
+  pageErrors: z
+    .array(z.object({ pageId: z.string(), name: z.string(), error: z.string() }))
+    .optional(),
 });
 
 export const FigcraftFigmaNotSavedSchema = z.object({
@@ -437,6 +442,13 @@ export const FigcraftFigmaSaveProgressSchema = z.object({
   payload: z.object({ path: z.string(), done: z.number(), total: z.number() }),
 });
 
+/** Opening a Figma file page by page (spec 48.2c): "Loading {{page}} ({{done}}/{{total}})…". */
+export const FigcraftFigmaOpenProgressSchema = z.object({
+  type: z.literal("figcraft.figma.open.progress"),
+  /** `fileKey` is the request's value as sent (a key or a figma.com URL). */
+  payload: z.object({ fileKey: z.string(), page: z.string(), done: z.number(), total: z.number() }),
+});
+
 export const FigcraftFigmaAccountsChangedSchema = z.object({
   type: z.literal("figcraft.figma.accounts.changed"),
   payload: z.object({ accounts: z.array(FigcraftFigmaAccountSchema) }),
@@ -502,6 +514,7 @@ export const FigcraftPushSchemas = [
   FigcraftStatusChangedSchema,
   FigcraftFileChangedSchema,
   FigcraftFigmaSaveProgressSchema,
+  FigcraftFigmaOpenProgressSchema,
   FigcraftFigmaAccountsChangedSchema,
 ] as const;
 

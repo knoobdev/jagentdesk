@@ -1134,6 +1134,7 @@ const OUTBOUND_PERMISSION = {
   "figcraft.status.changed": "daemon.read",
   "figcraft.file.changed": "daemon.read",
   "figcraft.figma.save.progress": "daemon.read",
+  "figcraft.figma.open.progress": "daemon.read",
   "figcraft.figma.accounts.changed": "daemon.read",
   "figcraft.figma.accounts.list.response": "daemon.read",
   "figcraft.figma.accounts.connect.response": "daemon.manage",

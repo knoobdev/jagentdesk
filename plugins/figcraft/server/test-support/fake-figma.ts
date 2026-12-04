@@ -9,6 +9,176 @@ export const FAKE_TOKEN = "fake-personal-token";
 export const FAKE_TEAM_ID = "1234567";
 export const FAKE_PROJECT_ID = "777";
 export const FAKE_FILE_KEY = "FileKeySample01";
+/** A file too large for one request: only page by page, and one page only frame by frame. */
+export const FAKE_LARGE_FILE_KEY = "LargeFileKey02";
+/** Figma's body for a response that would be too big (HTTP 400). */
+export const TOO_LARGE = {
+  status: 400,
+  err: "Request too large. If applicable, filter by query params.",
+};
+
+interface FakeNode {
+  id: string;
+  name: string;
+  type: string;
+  children?: FakeNode[];
+  [key: string]: unknown;
+}
+
+const rgb = (r: number, g: number, b: number) => ({
+  type: "SOLID",
+  color: { r: r / 255, g: g / 255, b: b / 255, a: 1 },
+});
+const PALETTE = [rgb(79, 70, 229), rgb(13, 148, 136), rgb(234, 88, 12), rgb(219, 39, 119)];
+
+/** A neutral app screen: header bar, title, two cards and a button. 6 nodes. */
+function screenFrame(id: string, name: string, x: number, accent: number): FakeNode {
+  const box = (dx: number, dy: number, width: number, height: number) => ({
+    absoluteBoundingBox: { x: x + dx, y: dy, width, height },
+  });
+  const color = PALETTE[accent % PALETTE.length];
+  return {
+    id,
+    name,
+    type: "FRAME",
+    ...box(0, 0, 375, 812),
+    fills: [rgb(248, 250, 252)],
+    children: [
+      { id: `${id}a`, name: "Header", type: "RECTANGLE", ...box(0, 0, 375, 96), fills: [color] },
+      {
+        id: `${id}b`,
+        name: "Title",
+        type: "TEXT",
+        characters: name,
+        ...box(24, 120, 280, 36),
+        style: { fontFamily: "Inter", fontSize: 28, fontWeight: 700 },
+        fills: [rgb(15, 23, 42)],
+      },
+      {
+        id: `${id}c`,
+        name: "Card",
+        type: "RECTANGLE",
+        cornerRadius: 16,
+        ...box(24, 184, 327, 180),
+        fills: [rgb(255, 255, 255)],
+        strokes: [rgb(226, 232, 240)],
+        strokeWeight: 1,
+      },
+      {
+        id: `${id}d`,
+        name: "Card",
+        type: "RECTANGLE",
+        cornerRadius: 16,
+        ...box(24, 388, 327, 180),
+        fills: [rgb(241, 245, 249)],
+      },
+      {
+        id: `${id}e`,
+        name: "Button",
+        type: "RECTANGLE",
+        cornerRadius: 12,
+        ...box(24, 716, 327, 52),
+        fills: [color],
+      },
+    ],
+  };
+}
+
+function page(id: string, name: string, children: FakeNode[]): FakeNode {
+  return {
+    id,
+    name,
+    type: "CANVAS",
+    backgroundColor: { r: 0.96, g: 0.96, b: 0.96, a: 1 },
+    children,
+  };
+}
+
+/**
+ * "Large sample board": `Cover` (1 screen), `Screens` (10 screens — too large as one page, fine
+ * as frames), `Flows` (3 screens) and, with `unloadablePage`, `Archive` (one frame with more
+ * nodes than one request may carry: that page fails, the others open).
+ */
+export function largeFile(version: string, unloadablePage: boolean) {
+  const screens = (prefix: string, names: string[]) =>
+    names.map((name, index) => screenFrame(`${prefix}:${index + 1}`, name, index * 455, index));
+  const pages = [
+    page("10:0", "Cover", screens("11", ["Welcome"])),
+    page(
+      "20:0",
+      "Screens",
+      screens("21", [
+        "Sign in",
+        "Home",
+        "Search",
+        "Results",
+        "Details",
+        "Cart",
+        "Checkout",
+        "Receipt",
+        "Profile",
+        "Settings",
+      ]),
+    ),
+    page("30:0", "Flows", screens("31", ["Step one", "Step two", "Step three"])),
+  ];
+  if (unloadablePage) {
+    const crowded = screenFrame("41:1", "Everything", 0, 0);
+    crowded.children = Array.from({ length: 60 }, (_, index) => ({
+      id: `41:1n${index}`,
+      name: `Dot ${index}`,
+      type: "RECTANGLE",
+      absoluteBoundingBox: {
+        x: (index % 10) * 36,
+        y: 120 + Math.floor(index / 10) * 36,
+        width: 24,
+        height: 24,
+      },
+      fills: [PALETTE[index % PALETTE.length]],
+    }));
+    pages.push(page("40:0", "Archive", [crowded]));
+  }
+  return {
+    name: "Large sample board",
+    lastModified: "2026-11-01T00:00:00Z",
+    version,
+    schemaVersion: 0,
+    document: { id: "0:0", name: "Document", type: "DOCUMENT", children: pages },
+    components: {},
+    componentSets: {},
+    styles: {},
+  };
+}
+
+function countNodes(node: FakeNode): number {
+  return 1 + (node.children ?? []).reduce((sum, child) => sum + countNodes(child), 0);
+}
+
+function findNode(node: FakeNode, id: string): FakeNode | null {
+  if (node.id === id) return node;
+  for (const child of node.children ?? []) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** `depth` levels of children kept below `node` (Figma's `depth` query parameter). */
+function cut(node: FakeNode, depth: number | null): FakeNode {
+  if (depth === null || !node.children) return node;
+  if (depth <= 0) {
+    const { children: _children, ...rest } = node;
+    return rest as FakeNode;
+  }
+  return { ...node, children: node.children.map((child) => cut(child, depth - 1)) };
+}
+
+export interface FakeFigmaOptions {
+  /** Most nodes one response may carry before the fake answers "Request too large" (40). */
+  maxNodesPerRequest?: number;
+  /** Adds the large file's `Archive` page, which cannot be loaded at all. */
+  unloadablePage?: boolean;
+}
 
 export function sampleFile(version: string) {
   return {
@@ -100,7 +270,15 @@ function authorized(req: http.IncomingMessage): boolean {
 }
 
 /** `port` 0 picks a free port; the live proof harness passes a fixed one. */
-export async function startFakeFigma(port = 0): Promise<FakeFigma> {
+export async function startFakeFigma(port = 0, options: FakeFigmaOptions = {}): Promise<FakeFigma> {
+  const maxNodes = options.maxNodesPerRequest ?? 40;
+  const fileFor = (key: string): FakeNode & { document: FakeNode } => {
+    const file =
+      key === FAKE_FILE_KEY
+        ? sampleFile(state.version)
+        : largeFile(state.version, options.unloadablePage === true);
+    return file as unknown as FakeNode & { document: FakeNode };
+  };
   const state = {
     version: "100",
     restCalls: [] as string[],
@@ -145,16 +323,49 @@ export async function startFakeFigma(port = 0): Promise<FakeFigma> {
         return json(res, 200, {
           files: [
             { key: FAKE_FILE_KEY, name: "Sample board", last_modified: "2026-11-01T00:00:00Z" },
+            {
+              key: FAKE_LARGE_FILE_KEY,
+              name: "Large sample board",
+              last_modified: "2026-11-01T00:00:00Z",
+            },
           ],
         });
-      if (url.pathname === `/v1/files/${FAKE_FILE_KEY}`) {
-        const file = sampleFile(state.version);
-        if (url.searchParams.get("depth") === "1")
-          file.document.children = file.document.children.map((page) => ({
-            ...page,
-            children: [],
-          }));
-        return json(res, 200, file);
+      const fileMatch = /^\/v1\/files\/([A-Za-z0-9]+)(\/nodes|\/images)?$/.exec(url.pathname);
+      const fileKey = fileMatch?.[1];
+      if (fileKey === FAKE_FILE_KEY || fileKey === FAKE_LARGE_FILE_KEY) {
+        const file = fileFor(fileKey);
+        const depthParam = url.searchParams.get("depth");
+        const depth = depthParam === null ? null : Number(depthParam);
+        if (fileMatch?.[2] === "/images") return json(res, 200, { meta: { images: {} } });
+        if (fileMatch?.[2] === "/nodes") {
+          const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
+          const found = ids.map((id) => [id, findNode(file.document, id)] as const);
+          const nodes = found.map(([id, node]) => [id, node ? cut(node, depth) : null] as const);
+          const size = nodes.reduce((sum, [, node]) => sum + (node ? countNodes(node) : 0), 0);
+          if (size > maxNodes) return json(res, 400, TOO_LARGE);
+          return json(res, 200, {
+            name: file.name,
+            lastModified: file.lastModified,
+            version: file.version,
+            nodes: Object.fromEntries(
+              nodes.map(([id, node]) => [
+                id,
+                node
+                  ? {
+                      document: node,
+                      components: {},
+                      componentSets: {},
+                      styles: {},
+                      schemaVersion: 0,
+                    }
+                  : null,
+              ]),
+            ),
+          });
+        }
+        // Like Figma with a big file: the whole file in one response is refused.
+        if (depth === null) return json(res, 400, TOO_LARGE);
+        return json(res, 200, { ...file, document: cut(file.document, depth) });
       }
       if (url.pathname === `/v1/files/${FAKE_FILE_KEY}/comments`) {
         if (req.method === "POST") {

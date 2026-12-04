@@ -9,6 +9,7 @@ import { fakeCodex, type FakeCodex } from "./test-support/fake-codex.js";
 import { startFakeCodexRelease, type FakeCodexRelease } from "./test-support/fake-codex-release.js";
 import {
   FAKE_FILE_KEY,
+  FAKE_LARGE_FILE_KEY,
   FAKE_PROJECT_ID,
   FAKE_TEAM_ID,
   FAKE_TOKEN,
@@ -58,7 +59,8 @@ async function edit(file: string, steps: unknown[]): Promise<void> {
 }
 
 beforeAll(async () => {
-  figma = await startFakeFigma();
+  // The Archive page of the large file cannot be loaded at all (A48.3f: per-page errors).
+  figma = await startFakeFigma(0, { unloadablePage: true });
   process.env.JAGENTDESK_FIGCRAFT_FIGMA_API_URL = figma.url;
   codex = fakeCodex(figma.mcpUrl);
   root = await mkdtemp(path.join(os.tmpdir(), "figcraft-figma-"));
@@ -121,6 +123,7 @@ describe("FigCraft with a Figma account", () => {
     const files = await service.figma.browse({ accountId: account.id, projectId: FAKE_PROJECT_ID });
     expect(files).toEqual([
       expect.objectContaining({ id: FAKE_FILE_KEY, kind: "file", name: "Sample board" }),
+      expect.objectContaining({ id: FAKE_LARGE_FILE_KEY, kind: "file" }),
     ]);
     const opened = await service.figma.open({
       accountId: account.id,
@@ -140,6 +143,60 @@ describe("FigCraft with a Figma account", () => {
       }),
     ]);
     const preview = await service.render({ path: working, scale: 1 });
+    expect(preview.png.subarray(1, 4).toString()).toBe("PNG");
+  });
+
+  it("opens a file Figma refuses whole: depth=1, then page by page, a too-large page frame by frame (A48.3f)", async () => {
+    const [account] = service.accounts.list();
+    const before = figma.restCalls.length;
+    const progress: string[] = [];
+    const opened = await service.figma.open({
+      accountId: account.id,
+      fileKey: FAKE_LARGE_FILE_KEY,
+      onProgress: (step) => progress.push(`${step.page} ${step.done}/${step.total}`),
+    });
+    const calls = figma.restCalls.slice(before);
+    // Never the whole file: every file request is bounded (depth) or node-scoped.
+    const fileCalls = calls.filter((call) =>
+      call.startsWith(`GET /v1/files/${FAKE_LARGE_FILE_KEY}`),
+    );
+    expect(fileCalls[0]).toBe(`GET /v1/files/${FAKE_LARGE_FILE_KEY}?depth=1`);
+    for (const call of fileCalls)
+      expect(call.includes("depth=") || call.includes("/nodes?")).toBe(true);
+    // "Screens" was refused whole, then fetched shallow and as groups of frames.
+    expect(calls).toContain(`GET /v1/files/${FAKE_LARGE_FILE_KEY}/nodes?ids=20%3A0&depth=1`);
+    expect(progress).toEqual(["Cover 0/4", "Screens 1/4", "Flows 2/4", "Archive 3/4", " 4/4"]);
+    // The page that cannot load is named; the other pages are there with every screen.
+    expect(opened.pageErrors).toEqual([
+      expect.objectContaining({
+        pageId: "40:0",
+        name: "Archive",
+        error: expect.stringMatching(/Request too large/),
+      }),
+    ]);
+    const info = await service.inspect(opened.path);
+    expect(info.pages.map((entry) => entry.name)).toEqual(["Cover", "Screens", "Flows", "Archive"]);
+    const source = JSON.parse(
+      await readFile(path.join(path.dirname(opened.path), "source.json"), "utf8"),
+    ) as {
+      version: string;
+      document: { children: { name: string; children: { name: string }[] }[] };
+    };
+    expect(source.version).toBe(figma.version);
+    expect(source.document.children.map((entry) => entry.children.length)).toEqual([1, 10, 3, 0]);
+    expect(source.document.children[1].children.map((entry) => entry.name)).toEqual([
+      "Sign in",
+      "Home",
+      "Search",
+      "Results",
+      "Details",
+      "Cart",
+      "Checkout",
+      "Receipt",
+      "Profile",
+      "Settings",
+    ]);
+    const preview = await service.render({ path: opened.path, page: "Screens", scale: 0.25 });
     expect(preview.png.subarray(1, 4).toString()).toBe("PNG");
   });
 

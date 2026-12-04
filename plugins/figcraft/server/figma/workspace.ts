@@ -11,6 +11,7 @@ import type { FigcraftCli, FigcraftDocumentJson } from "../cli.js";
 import type { FigmaAccounts } from "./accounts.js";
 import { planLiveSave, type LiveOp } from "./live/plan.js";
 import { splitLiveBatches, type LiveSync } from "./live/live-sync.js";
+import { loadFigmaFileByPages, type FigmaPageError, type PageProgress } from "./page-loader.js";
 import { FigmaRemoteOutcomeUnknownError, type FigmaRemote } from "./remote.js";
 import { FigmaError, parseFigmaFileKey, parseFigmaTeamId, type FigmaRestClient } from "./rest.js";
 import {
@@ -24,11 +25,12 @@ import {
 } from "./save-plan.js";
 
 // Figma files opened in FigCraft (spec 48.2b–48.3b). Opening writes a working copy under
-// `<root>/figma/<accountId>/<fileKey>/`: `source.json` (the REST file JSON, images in
-// `images/<imageRef>.png` beside it, the layout `figcraft-cli` reads), `<name>.figcraft` (what the
-// editor and agents change), `baseline.json` (FigCraft JSON of the version Figma has) and
-// `meta.json` (version, FigCraft id → Figma id, a Save to Figma still in progress). Save (⌘S)
-// writes only the working copy; Save to Figma sends the diff as `use_figma` batches.
+// `<root>/figma/<accountId>/<fileKey>/`: `source.json` (the REST file JSON put together page by
+// page, images in `images/<imageRef>.png` beside it, the layout `figcraft-cli` reads),
+// `<name>.figcraft` (what the editor and agents change), `baseline.json` (FigCraft JSON of the
+// version Figma has) and `meta.json` (version, FigCraft id → Figma id, a Save to Figma still in
+// progress). Save (⌘S) writes only the working copy; Save to Figma sends the diff as `use_figma`
+// batches.
 
 const MAX_OPS_PER_BATCH = 20;
 const MAX_BATCH_BYTES = 40 * 1024;
@@ -159,26 +161,36 @@ export class FigmaWorkspace {
 
   // ── open ──
 
-  /** Fetches the file (per page when `pageIds` is set), its image fills, and imports it. */
+  /** Fetches the file page by page (spec 48.2c), its image fills, and imports it. */
   async open(input: {
     accountId: string;
     fileKey: string;
     pageIds?: string[];
     teamName?: string | null;
-  }): Promise<{ path: string; notes: string[]; notice: string | null }> {
+    onProgress?: (progress: PageProgress) => void;
+  }): Promise<{
+    path: string;
+    notes: string[];
+    notice: string | null;
+    pageErrors: FigmaPageError[];
+  }> {
     const fileKey = parseFigmaFileKey(input.fileKey);
     if (!fileKey) throw new FigmaError("invalid_input", "Paste a Figma file URL or file key.");
     let notice: string | null = null;
     if (this.live?.usable(input.accountId)) {
       try {
-        return { ...(await this.openLive({ ...input, fileKey })), notice: null };
+        return { ...(await this.openLive({ ...input, fileKey })), notice: null, pageErrors: [] };
       } catch (error) {
         notice = await this.live.failed(input.accountId, error);
       }
     }
     const dir = this.fileDir(input.accountId, fileKey);
-    const rest = await this.rest.getJson<FigmaRestFile>(input.accountId, `/v1/files/${fileKey}`, {
-      ids: input.pageIds?.length ? input.pageIds.join(",") : undefined,
+    const { file: rest, pageErrors } = await loadFigmaFileByPages({
+      rest: this.rest,
+      accountId: input.accountId,
+      fileKey,
+      pageIds: input.pageIds,
+      onProgress: input.onProgress,
     });
     if (!rest.document) throw new FigmaError("figma_error", "Figma returned no document.");
     await rm(dir, { recursive: true, force: true });
@@ -204,7 +216,7 @@ export class FigmaWorkspace {
       via: "official",
     };
     await writeMeta(dir, meta);
-    return { path: working, notes, notice };
+    return { path: working, notes, notice, pageErrors };
   }
 
   /** Live sync: the multiplayer scenegraph as a `.fig`, imported by FigCraft (no REST limits). */

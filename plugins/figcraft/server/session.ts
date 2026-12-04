@@ -252,11 +252,21 @@ export class FigcraftSession {
           fileKey: message.fileKey,
           pageIds: message.pageIds,
           teamName: account.teams[0]?.name ?? null,
+          onProgress: (progress) =>
+            this.send({
+              type: "figcraft.figma.open.progress",
+              payload: { fileKey: message.fileKey, ...progress },
+            }),
         });
         service.touched();
         const file =
           (await service.listFiles({})).find((entry) => entry.path === opened.path) ?? null;
-        return { file, notes: opened.notes, notice: opened.notice };
+        return {
+          file,
+          notes: opened.notes,
+          notice: opened.notice,
+          pageErrors: opened.pageErrors,
+        };
       }
       case "figcraft.figma.save.request": {
         const file = await service.resolveDesignPath(message.path);
