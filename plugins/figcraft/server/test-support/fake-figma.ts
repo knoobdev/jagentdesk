@@ -11,6 +11,8 @@ export const FAKE_PROJECT_ID = "777";
 export const FAKE_FILE_KEY = "FileKeySample01";
 /** A file too large for one request: only page by page, and one page only frame by frame. */
 export const FAKE_LARGE_FILE_KEY = "LargeFileKey02";
+/** A file in the project this account may not open (Figma answers 403). */
+export const FAKE_NO_ACCESS_FILE_KEY = "NoAccessFile03";
 /** Figma's body for a response that would be too big (HTTP 400). */
 export const TOO_LARGE = {
   status: 400,
@@ -173,6 +175,57 @@ function cut(node: FakeNode, depth: number | null): FakeNode {
   return { ...node, children: node.children.map((child) => cut(child, depth - 1)) };
 }
 
+/** `/v1/files/{key}/nodes?ids=…&depth=…`: 400 "Request too large" past `maxNodes` nodes. */
+function nodesAnswer(
+  file: FakeNode & { document: FakeNode },
+  idList: string,
+  depth: number | null,
+  maxNodes: number,
+): { status: number; payload: unknown } {
+  const ids = idList.split(",").filter(Boolean);
+  const nodes = ids.map((id) => {
+    const node = findNode(file.document, id);
+    return [id, node ? cut(node, depth) : null] as const;
+  });
+  const size = nodes.reduce((sum, [, node]) => sum + (node ? countNodes(node) : 0), 0);
+  if (size > maxNodes) return { status: 400, payload: TOO_LARGE };
+  const entry = (node: FakeNode) => ({
+    document: node,
+    components: {},
+    componentSets: {},
+    styles: {},
+    schemaVersion: 0,
+  });
+  return {
+    status: 200,
+    payload: {
+      name: file.name,
+      lastModified: file.lastModified,
+      version: file.version,
+      nodes: Object.fromEntries(nodes.map(([id, node]) => [id, node ? entry(node) : null])),
+    },
+  };
+}
+
+/** The sample project's files: two with Figma-style thumbnails, one this account cannot open. */
+function projectFiles(thumbnail: (key: string) => string) {
+  return [
+    {
+      key: FAKE_FILE_KEY,
+      name: "Sample board",
+      last_modified: "2026-11-01T00:00:00Z",
+      thumbnail_url: thumbnail(FAKE_FILE_KEY),
+    },
+    {
+      key: FAKE_LARGE_FILE_KEY,
+      name: "Large sample board",
+      last_modified: "2026-11-01T00:00:00Z",
+      thumbnail_url: thumbnail(FAKE_LARGE_FILE_KEY),
+    },
+    { key: FAKE_NO_ACCESS_FILE_KEY, name: "Archived board", last_modified: "2026-10-01T00:00:00Z" },
+  ];
+}
+
 export interface FakeFigmaOptions {
   /** Most nodes one response may carry before the fake answers "Request too large" (40). */
   maxNodesPerRequest?: number;
@@ -180,6 +233,14 @@ export interface FakeFigmaOptions {
   unloadablePage?: boolean;
   /** Holds each `/nodes` answer this long, so the harness can see page-by-page progress. */
   nodesDelayMs?: number;
+  /** Holds team and project listings this long (the dialog's loading skeleton). */
+  browseDelayMs?: number;
+}
+
+/** A neutral file thumbnail like Figma's CDN serves (no auth): colour blocks on white. */
+function thumbnailSvg(key: string): string {
+  const hue = [...key].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 360;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64"><rect width="96" height="64" fill="#f8fafc"/><rect width="96" height="14" fill="hsl(${hue} 70% 50%)"/><rect x="8" y="22" width="36" height="34" rx="4" fill="#e2e8f0"/><rect x="52" y="22" width="36" height="34" rx="4" fill="hsl(${hue} 60% 85%)"/></svg>`;
 }
 
 export function sampleFile(version: string) {
@@ -308,8 +369,19 @@ export async function startFakeFigma(port = 0, options: FakeFigmaOptions = {}): 
         );
         return;
       }
+      const thumb = /^\/thumbs\/([A-Za-z0-9]+)\.svg$/.exec(url.pathname);
+      if (thumb) {
+        res.writeHead(200, { "content-type": "image/svg+xml" });
+        res.end(thumbnailSvg(thumb[1]));
+        return;
+      }
       state.restCalls.push(`${req.method} ${url.pathname}${url.search}`);
       if (!authorized(req)) return json(res, 403, { status: 403, err: "Invalid token" });
+      const thumbnail = (key: string) => `http://${req.headers.host}/thumbs/${key}.svg`;
+      const browse = (payload: unknown) =>
+        options.browseDelayMs
+          ? void setTimeout(() => json(res, 200, payload), options.browseDelayMs)
+          : json(res, 200, payload);
       if (url.pathname === "/v1/me")
         return json(res, 200, {
           id: "9001",
@@ -317,23 +389,16 @@ export async function startFakeFigma(port = 0, options: FakeFigmaOptions = {}): 
           email: "sample.user@test.invalid",
         });
       if (url.pathname === `/v1/teams/${FAKE_TEAM_ID}/projects`)
-        return json(res, 200, {
+        return browse({
           name: "Sample team",
           projects: [{ id: FAKE_PROJECT_ID, name: "Sample project" }],
         });
       if (url.pathname === `/v1/projects/${FAKE_PROJECT_ID}/files`)
-        return json(res, 200, {
-          files: [
-            { key: FAKE_FILE_KEY, name: "Sample board", last_modified: "2026-11-01T00:00:00Z" },
-            {
-              key: FAKE_LARGE_FILE_KEY,
-              name: "Large sample board",
-              last_modified: "2026-11-01T00:00:00Z",
-            },
-          ],
-        });
+        return browse({ files: projectFiles(thumbnail) });
       const fileMatch = /^\/v1\/files\/([A-Za-z0-9]+)(\/nodes|\/images)?$/.exec(url.pathname);
       const fileKey = fileMatch?.[1];
+      if (fileKey === FAKE_NO_ACCESS_FILE_KEY)
+        return json(res, 403, { status: 403, err: "File not accessible" });
       if (fileKey === FAKE_FILE_KEY || fileKey === FAKE_LARGE_FILE_KEY) {
         const file = fileFor(fileKey);
         const depthParam = url.searchParams.get("depth");
@@ -344,30 +409,8 @@ export async function startFakeFigma(port = 0, options: FakeFigmaOptions = {}): 
             options.nodesDelayMs
               ? void setTimeout(() => json(res, status, payload), options.nodesDelayMs)
               : json(res, status, payload);
-          const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
-          const found = ids.map((id) => [id, findNode(file.document, id)] as const);
-          const nodes = found.map(([id, node]) => [id, node ? cut(node, depth) : null] as const);
-          const size = nodes.reduce((sum, [, node]) => sum + (node ? countNodes(node) : 0), 0);
-          if (size > maxNodes) return reply(400, TOO_LARGE);
-          return reply(200, {
-            name: file.name,
-            lastModified: file.lastModified,
-            version: file.version,
-            nodes: Object.fromEntries(
-              nodes.map(([id, node]) => [
-                id,
-                node
-                  ? {
-                      document: node,
-                      components: {},
-                      componentSets: {},
-                      styles: {},
-                      schemaVersion: 0,
-                    }
-                  : null,
-              ]),
-            ),
-          });
+          const answer = nodesAnswer(file, url.searchParams.get("ids") ?? "", depth, maxNodes);
+          return reply(answer.status, answer.payload);
         }
         // Like Figma with a big file: the whole file in one response is refused.
         if (depth === null) return json(res, 400, TOO_LARGE);

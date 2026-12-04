@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   FigcraftFigmaBrowseEntry,
@@ -13,7 +14,13 @@ import { planLiveSave, type LiveOp } from "./live/plan.js";
 import { splitLiveBatches, type LiveSync } from "./live/live-sync.js";
 import { loadFigmaFileByPages, type FigmaPageError, type PageProgress } from "./page-loader.js";
 import { FigmaRemoteOutcomeUnknownError, type FigmaRemote } from "./remote.js";
-import { FigmaError, parseFigmaFileKey, parseFigmaTeamId, type FigmaRestClient } from "./rest.js";
+import {
+  cancelledError,
+  FigmaError,
+  parseFigmaFileKey,
+  parseFigmaTeamId,
+  type FigmaRestClient,
+} from "./rest.js";
 import {
   createdFromResult,
   mapFigmaIds,
@@ -90,7 +97,8 @@ export class FigmaWorkspace {
     const out: { path: string; meta: FigmaFileMeta }[] = [];
     if (!existsSync(this.root)) return out;
     for (const account of await readdir(this.root, { withFileTypes: true })) {
-      if (!account.isDirectory()) continue;
+      // `.staging` holds imports in progress and the copy an import replaces: never listed.
+      if (!account.isDirectory() || account.name.startsWith(".")) continue;
       for (const file of await readdir(path.join(this.root, account.name), {
         withFileTypes: true,
       })) {
@@ -161,13 +169,20 @@ export class FigmaWorkspace {
 
   // ── open ──
 
-  /** Fetches the file page by page (spec 48.2c), its image fills, and imports it. */
+  /**
+   * Fetches the file page by page (spec 48.2c), its image fills, and imports it. The import is
+   * built in `.staging/` and swapped in at the end, so a failure or a cancel (`signal`) never
+   * leaves a half-made file. `afterImport` runs on the swapped-in copy (the preview renders); if
+   * it throws, the copy this import replaced comes back.
+   */
   async open(input: {
     accountId: string;
     fileKey: string;
     pageIds?: string[];
     teamName?: string | null;
     onProgress?: (progress: PageProgress) => void;
+    signal?: AbortSignal;
+    afterImport?: (working: string) => Promise<void>;
   }): Promise<{
     path: string;
     notes: string[];
@@ -184,39 +199,97 @@ export class FigmaWorkspace {
         notice = await this.live.failed(input.accountId, error);
       }
     }
-    const dir = this.fileDir(input.accountId, fileKey);
+    const signal = input.signal;
     const { file: rest, pageErrors } = await loadFigmaFileByPages({
       rest: this.rest,
       accountId: input.accountId,
       fileKey,
       pageIds: input.pageIds,
       onProgress: input.onProgress,
+      signal,
     });
     if (!rest.document) throw new FigmaError("figma_error", "Figma returned no document.");
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(path.join(dir, "images"), { recursive: true });
-    await this.downloadImages(input.accountId, fileKey, rest.document, path.join(dir, "images"));
-    const source = path.join(dir, "source.json");
-    await writeFile(source, JSON.stringify(rest));
     const name = safeName(rest.name ?? fileKey);
-    const working = path.join(dir, `${name}.figcraft`);
-    const notes = await this.cli.convert(source, working);
-    const baseline = await this.cli.toJson(working);
-    await writeFile(path.join(dir, "baseline.json"), JSON.stringify(baseline));
-    const meta: FigmaFileMeta = {
-      accountId: input.accountId,
-      fileKey,
-      name,
-      teamName: input.teamName ?? this.accounts.get(input.accountId).teams[0]?.name ?? null,
-      version: rest.version ?? "",
-      lastModified: rest.lastModified ?? null,
-      openedAt_ms: Date.now(),
-      idMap: mapFigmaIds(rest, baseline),
-      pending: null,
-      via: "official",
-    };
-    await writeMeta(dir, meta);
+    const { staging, notes } = await this.stage({ ...input, fileKey, rest, name });
+    const working = await this.swapIn(staging, input.accountId, fileKey, name, input.afterImport);
     return { path: working, notes, notice, pageErrors };
+  }
+
+  /** Builds the working copy in `.staging/`; removes it on any failure or cancel. */
+  private async stage(input: {
+    accountId: string;
+    fileKey: string;
+    teamName?: string | null;
+    rest: FigmaRestFile & { document?: FigmaRestNode };
+    name: string;
+    onProgress?: (progress: PageProgress) => void;
+    signal?: AbortSignal;
+  }): Promise<{ staging: string; notes: string[] }> {
+    const { rest, name, fileKey, signal } = input;
+    const staging = path.join(this.root, ".staging", `${fileKey}-${randomUUID().slice(0, 8)}`);
+    try {
+      await mkdir(path.join(staging, "images"), { recursive: true });
+      await this.downloadImages(
+        input.accountId,
+        fileKey,
+        rest.document as FigmaRestNode,
+        path.join(staging, "images"),
+        signal,
+      );
+      const source = path.join(staging, "source.json");
+      await writeFile(source, JSON.stringify(rest));
+      if (signal?.aborted) throw cancelledError();
+      input.onProgress?.({ phase: "converting", page: "", done: 0, total: 1 });
+      const stagedWorking = path.join(staging, `${name}.figcraft`);
+      const notes = await this.cli.convert(source, stagedWorking);
+      const baseline = await this.cli.toJson(stagedWorking);
+      await writeFile(path.join(staging, "baseline.json"), JSON.stringify(baseline));
+      if (signal?.aborted) throw cancelledError();
+      await writeMeta(staging, {
+        accountId: input.accountId,
+        fileKey,
+        name,
+        teamName: input.teamName ?? this.accounts.get(input.accountId).teams[0]?.name ?? null,
+        version: rest.version ?? "",
+        lastModified: rest.lastModified ?? null,
+        openedAt_ms: Date.now(),
+        idMap: mapFigmaIds(rest, baseline),
+        pending: null,
+        via: "official",
+      });
+      return { staging, notes };
+    } catch (error) {
+      await rm(staging, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  /**
+   * Moves a staged copy into place. The copy it replaces waits in `.staging/` until `afterImport`
+   * succeeds; if that throws (the user cancelled during the previews), the old copy comes back.
+   */
+  private async swapIn(
+    staging: string,
+    accountId: string,
+    fileKey: string,
+    name: string,
+    afterImport?: (working: string) => Promise<void>,
+  ): Promise<string> {
+    const dir = this.fileDir(accountId, fileKey);
+    const working = path.join(dir, `${name}.figcraft`);
+    const previous = existsSync(dir) ? `${staging}.previous` : null;
+    await mkdir(path.dirname(dir), { recursive: true });
+    if (previous) await rename(dir, previous);
+    await rename(staging, dir);
+    try {
+      await afterImport?.(working);
+    } catch (error) {
+      await rm(dir, { recursive: true, force: true });
+      if (previous) await rename(previous, dir);
+      throw error;
+    }
+    if (previous) await rm(previous, { recursive: true, force: true });
+    return working;
   }
 
   /** Live sync: the multiplayer scenegraph as a `.fig`, imported by FigCraft (no REST limits). */
@@ -266,6 +339,7 @@ export class FigmaWorkspace {
     fileKey: string,
     document: FigmaRestNode,
     into: string,
+    signal?: AbortSignal,
   ): Promise<void> {
     const refs = new Set<string>();
     const visit = (node: FigmaRestNode) => {
@@ -278,11 +352,13 @@ export class FigmaWorkspace {
     const images = await this.rest.getJson<{ meta?: { images?: Record<string, string> } }>(
       accountId,
       `/v1/files/${fileKey}/images`,
+      undefined,
+      signal,
     );
     for (const ref of refs) {
       const url = images.meta?.images?.[ref];
       if (!url || !/^[A-Za-z0-9]+$/.test(ref)) continue;
-      await writeFile(path.join(into, `${ref}.png`), await this.rest.getBytes(url));
+      await writeFile(path.join(into, `${ref}.png`), await this.rest.getBytes(url, signal));
     }
   }
 

@@ -60,8 +60,14 @@ export class FigmaRestClient {
     this.now = options.now ?? Date.now;
   }
 
-  getJson<T>(accountId: string, path: string, query?: FigmaQuery): Promise<T> {
-    return this.request<T>(accountId, "GET", path, query, undefined);
+  /** `signal` cancels the request (an import the user cancelled): `FigmaError("cancelled")`. */
+  getJson<T>(
+    accountId: string,
+    path: string,
+    query?: FigmaQuery,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return this.request<T>(accountId, "GET", path, query, undefined, signal);
   }
 
   postJson<T>(accountId: string, path: string, body: unknown): Promise<T> {
@@ -69,12 +75,12 @@ export class FigmaRestClient {
   }
 
   /** Downloads a Figma-returned URL (image fill, render). Never authenticated. */
-  async getBytes(url: string): Promise<Buffer> {
+  async getBytes(url: string, signal?: AbortSignal): Promise<Buffer> {
     let response: Response;
     try {
-      response = await this.fetchImpl(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      response = await this.fetchImpl(url, { signal: withTimeout(signal) });
     } catch (error) {
-      throw networkError(error);
+      throw signal?.aborted ? cancelledError() : networkError(error);
     }
     if (!response.ok) {
       await response.body?.cancel();
@@ -89,18 +95,20 @@ export class FigmaRestClient {
     path: string,
     query: FigmaQuery | undefined,
     body: unknown,
+    signal?: AbortSignal,
   ): Promise<T> {
+    if (signal?.aborted) throw cancelledError();
     const blocked = this.blockedUntil.get(accountId);
     if (blocked && blocked > this.now())
       throw new FigmaError("rate_limited", "Figma limited requests for this account.", blocked);
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(query ?? {}))
       if (value !== undefined) url.searchParams.set(key, String(value));
-    let response = await this.send(accountId, method, url.toString(), body);
+    let response = await this.send(accountId, method, url.toString(), body, signal);
     if (response.status === 401) {
       await response.body?.cancel();
       this.tokens.invalidate(accountId);
-      response = await this.send(accountId, method, url.toString(), body);
+      response = await this.send(accountId, method, url.toString(), body, signal);
     }
     if (response.status === 429) {
       const seconds = Number(response.headers.get("retry-after"));
@@ -128,7 +136,13 @@ export class FigmaRestClient {
     }
   }
 
-  private async send(accountId: string, method: string, url: string, body: unknown) {
+  private async send(
+    accountId: string,
+    method: string,
+    url: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ) {
     const token = await this.tokens.accessToken(accountId);
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -140,10 +154,10 @@ export class FigmaRestClient {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: withTimeout(signal),
       });
     } catch (error) {
-      throw networkError(error);
+      throw signal?.aborted ? cancelledError() : networkError(error);
     }
   }
 }
@@ -157,6 +171,15 @@ async function errorDetail(response: Response): Promise<string | null> {
     // Non-JSON error pages carry no usable detail.
   }
   return null;
+}
+
+function withTimeout(signal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+export function cancelledError(): FigmaError {
+  return new FigmaError("cancelled", "Import cancelled.");
 }
 
 function networkError(error: unknown): FigmaError {

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -10,6 +11,7 @@ import { startFakeCodexRelease, type FakeCodexRelease } from "./test-support/fak
 import {
   FAKE_FILE_KEY,
   FAKE_LARGE_FILE_KEY,
+  FAKE_NO_ACCESS_FILE_KEY,
   FAKE_PROJECT_ID,
   FAKE_TEAM_ID,
   FAKE_TOKEN,
@@ -124,7 +126,9 @@ describe("FigCraft with a Figma account", () => {
     expect(files).toEqual([
       expect.objectContaining({ id: FAKE_FILE_KEY, kind: "file", name: "Sample board" }),
       expect.objectContaining({ id: FAKE_LARGE_FILE_KEY, kind: "file" }),
+      expect.objectContaining({ id: FAKE_NO_ACCESS_FILE_KEY, kind: "file", thumbnailUrl: null }),
     ]);
+    expect(files[0].thumbnailUrl).toMatch(/\/thumbs\/FileKeySample01\.svg$/);
     const opened = await service.figma.open({
       accountId: account.id,
       fileKey: `https://www.figma.com/design/${FAKE_FILE_KEY}/Sample-board`,
@@ -153,8 +157,9 @@ describe("FigCraft with a Figma account", () => {
     const opened = await service.figma.open({
       accountId: account.id,
       fileKey: FAKE_LARGE_FILE_KEY,
-      onProgress: (step) => progress.push(`${step.page} ${step.done}/${step.total}`),
+      onProgress: (step) => progress.push(`${step.phase} ${step.page} ${step.done}/${step.total}`),
     });
+    service.touched(); // the session does this after an open: the file list reloads
     const calls = figma.restCalls.slice(before);
     // Never the whole file: every file request is bounded (depth) or node-scoped.
     const fileCalls = calls.filter((call) =>
@@ -165,7 +170,14 @@ describe("FigCraft with a Figma account", () => {
       expect(call.includes("depth=") || call.includes("/nodes?")).toBe(true);
     // "Screens" was refused whole, then fetched shallow and as groups of frames.
     expect(calls).toContain(`GET /v1/files/${FAKE_LARGE_FILE_KEY}/nodes?ids=20%3A0&depth=1`);
-    expect(progress).toEqual(["Cover 0/4", "Screens 1/4", "Flows 2/4", "Archive 3/4", " 4/4"]);
+    expect(progress).toEqual([
+      "loading Cover 0/4",
+      "loading Screens 1/4",
+      "loading Flows 2/4",
+      "loading Archive 3/4",
+      "loading  4/4",
+      "converting  0/1",
+    ]);
     // The page that cannot load is named; the other pages are there with every screen.
     expect(opened.pageErrors).toEqual([
       expect.objectContaining({
@@ -198,6 +210,65 @@ describe("FigCraft with a Figma account", () => {
     ]);
     const preview = await service.render({ path: opened.path, page: "Screens", scale: 0.25 });
     expect(preview.png.subarray(1, 4).toString()).toBe("PNG");
+  });
+
+  it("opens the editor on a clicked page: a copy with that page current, the file unchanged", async () => {
+    const copy = (await service.listFiles({})).find(
+      (file) => file.figmaFileKey === FAKE_LARGE_FILE_KEY,
+    ) as { path: string };
+    const before = await readFile(copy.path);
+    const read = await service.readFile(copy.path, "Flows");
+    expect(Buffer.compare(read.bytes, before)).not.toBe(0);
+    expect(Buffer.compare(await readFile(copy.path), before)).toBe(0);
+    const out = path.join(root, "flows-copy.figcraft");
+    await writeFile(out, read.bytes);
+    const json = await service.cli.toJson(out);
+    const flows = json.pages[2];
+    expect(json.nodes[String(flows)]?.name).toBe("Flows");
+    expect((json as unknown as { current_page: number }).current_page).toBe(flows);
+    // The first page or an unknown name: the file as it is.
+    expect(Buffer.compare((await service.readFile(copy.path, "Cover")).bytes, before)).toBe(0);
+  });
+
+  it("Cancel stops the import: no half-made file, and the earlier copy comes back (A48.3g)", async () => {
+    const [account] = service.accounts.list();
+    const listed = async () => (await service.listFiles({})).map((file) => file.path).sort();
+    const before = await listed();
+    const copy = before.find((file) => file.includes(FAKE_LARGE_FILE_KEY)) as string;
+    const bytes = await readFile(copy);
+    // Cancelled while loading pages.
+    const loading = new AbortController();
+    await expect(
+      service.figma.open({
+        accountId: account.id,
+        fileKey: FAKE_LARGE_FILE_KEY,
+        signal: loading.signal,
+        onProgress: (step) => {
+          if (step.page === "Screens") loading.abort();
+        },
+      }),
+    ).rejects.toMatchObject({ code: "cancelled" });
+    // Cancelled while rendering previews: the new copy is rolled back.
+    await expect(
+      service.figma.open({
+        accountId: account.id,
+        fileKey: FAKE_LARGE_FILE_KEY,
+        afterImport: async () => {
+          throw new Error("cancelled during previews");
+        },
+      }),
+    ).rejects.toThrow(/previews/);
+    expect(await listed()).toEqual(before);
+    expect(Buffer.compare(await readFile(copy), bytes)).toBe(0);
+    const staging = path.join(root, "figma", "files", ".staging");
+    expect(existsSync(staging) ? await readdir(staging) : []).toEqual([]);
+  });
+
+  it("a file the account cannot open fails with forbidden (the app's readable message)", async () => {
+    const [account] = service.accounts.list();
+    await expect(
+      service.figma.open({ accountId: account.id, fileKey: FAKE_NO_ACCESS_FILE_KEY }),
+    ).rejects.toMatchObject({ code: "forbidden" });
   });
 
   it("Allow saving to Figma: Not set up → Needs sign-in (Figma's URL) → Ready (codex)", async () => {

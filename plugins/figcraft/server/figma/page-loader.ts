@@ -1,4 +1,4 @@
-import { FigmaError, type FigmaRestClient } from "./rest.js";
+import { cancelledError, FigmaError, type FigmaRestClient } from "./rest.js";
 import type { FigmaRestFile, FigmaRestNode } from "./save-plan.js";
 
 // Opening a Figma file page by page (spec 48.2c). `GET /v1/files/{key}` without limits answers
@@ -29,6 +29,8 @@ export interface FigmaPageError {
   pageId: string;
   name: string;
   error: string;
+  /** The `FigmaError` code (`too_large`, `forbidden`, …) for the app's readable message. */
+  errorCode: string | null;
 }
 
 export interface LoadedFigmaFile {
@@ -42,6 +44,8 @@ export interface LoadedFigmaFile {
 }
 
 export interface PageProgress {
+  /** `loading` (pages from Figma), `converting` (figcraft-cli), `rendering` (preview cache). */
+  phase: "loading" | "converting" | "rendering";
   page: string;
   done: number;
   total: number;
@@ -61,19 +65,27 @@ export async function loadFigmaFileByPages(input: {
   fileKey: string;
   pageIds?: string[];
   onProgress?: (progress: PageProgress) => void;
+  signal?: AbortSignal;
 }): Promise<LoadedFigmaFile> {
-  const { rest, accountId, fileKey } = input;
-  const head = await rest.getJson<HeadFile>(accountId, `/v1/files/${fileKey}`, { depth: 1 });
+  const { rest, accountId, fileKey, signal } = input;
+  const head = await rest.getJson<HeadFile>(
+    accountId,
+    `/v1/files/${fileKey}`,
+    { depth: 1 },
+    signal,
+  );
   if (!head.document) throw new FigmaError("figma_error", "Figma returned no document.");
   const wanted = input.pageIds?.length ? new Set(input.pageIds) : null;
   const pages = (head.document.children ?? []).filter((page) => !wanted || wanted.has(page.id));
   const merged = { components: {} as Styles, componentSets: {} as Styles, styles: {} as Styles };
   const pageErrors: FigmaPageError[] = [];
   const nodes = async (ids: string[], depth?: number): Promise<NodesEntry[]> => {
-    const response = await rest.getJson<NodesResponse>(accountId, `/v1/files/${fileKey}/nodes`, {
-      ids: ids.join(","),
-      depth,
-    });
+    const response = await rest.getJson<NodesResponse>(
+      accountId,
+      `/v1/files/${fileKey}/nodes`,
+      { ids: ids.join(","), depth },
+      signal,
+    );
     return ids.map((id) => {
       const entry = response.nodes?.[id];
       if (!entry?.document) throw new FigmaError("not_found", `Figma did not return node ${id}.`);
@@ -107,29 +119,23 @@ export async function loadFigmaFileByPages(input: {
 
   const loaded: FigmaRestNode[] = [];
   for (const [index, page] of pages.entries()) {
-    input.onProgress?.({ page: page.name ?? page.id, done: index, total: pages.length });
+    if (signal?.aborted) throw cancelledError();
+    input.onProgress?.({
+      phase: "loading",
+      page: page.name ?? page.id,
+      done: index,
+      total: pages.length,
+    });
     try {
       loaded.push(await loadPage(page));
     } catch (error) {
-      if (
-        error instanceof FigmaError &&
-        (error.code === "auth_failed" || error.code === "rate_limited")
-      )
-        throw error;
-      pageErrors.push({
-        pageId: page.id,
-        name: page.name ?? page.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      if (stopsTheOpen(error)) throw error;
+      pageErrors.push(pageError(page, error));
       loaded.push({ ...page, children: [] });
     }
   }
-  input.onProgress?.({ page: "", done: pages.length, total: pages.length });
-  if (pages.length > 0 && pageErrors.length === pages.length)
-    throw new FigmaError(
-      "figma_error",
-      `Could not load any page: ${pageErrors.map((entry) => `${entry.name}: ${entry.error}`).join("; ")}`,
-    );
+  input.onProgress?.({ phase: "loading", page: "", done: pages.length, total: pages.length });
+  if (pages.length > 0 && pageErrors.length === pages.length) throw noPageError(pageErrors);
   return {
     file: {
       name: head.name,
@@ -141,4 +147,31 @@ export async function loadFigmaFileByPages(input: {
     },
     pageErrors,
   };
+}
+
+/** Errors that end the whole open rather than one page: sign-in, rate limit, the user's cancel. */
+function stopsTheOpen(error: unknown): boolean {
+  return (
+    error instanceof FigmaError && ["auth_failed", "rate_limited", "cancelled"].includes(error.code)
+  );
+}
+
+function pageError(page: FigmaRestNode, error: unknown): FigmaPageError {
+  return {
+    pageId: page.id,
+    name: page.name ?? page.id,
+    error: error instanceof Error ? error.message : String(error),
+    errorCode: error instanceof FigmaError ? error.code : null,
+  };
+}
+
+/** Every page failed: the open fails, with the shared code when all pages failed the same way. */
+function noPageError(pageErrors: FigmaPageError[]): FigmaError {
+  const first = pageErrors[0]?.errorCode ?? null;
+  const code =
+    pageErrors.every((entry) => entry.errorCode === first) && first ? first : "figma_error";
+  return new FigmaError(
+    code,
+    `Could not load any page: ${pageErrors.map((entry) => `${entry.name}: ${entry.error}`).join("; ")}`,
+  );
 }
