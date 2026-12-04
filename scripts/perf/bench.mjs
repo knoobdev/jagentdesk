@@ -568,6 +568,36 @@ async function main() {
       .first()
       .waitFor({ state: "visible", timeout: 180_000 });
     result.timings.startupMs = Date.now() - launched.startedAt;
+    // Where B7 went, in ms from spawn: the renderer's navigation, its bundle, DOM ready, first paint.
+    result.timings.startupBreakdown = await page
+      .evaluate(() => {
+        const nav = performance.getEntriesByType("navigation")[0];
+        const scripts = performance
+          .getEntriesByType("resource")
+          .filter((entry) => entry.initiatorType === "script")
+          .sort((a, b) => b.responseEnd - a.responseEnd);
+        const paint = performance.getEntriesByName("first-contentful-paint")[0];
+        return {
+          timeOrigin: performance.timeOrigin,
+          domContentLoaded: nav?.domContentLoadedEventEnd ?? null,
+          loadEventEnd: nav?.loadEventEnd ?? null,
+          lastScriptResponseEnd: scripts[0]?.responseEnd ?? null,
+          firstContentfulPaint: paint?.startTime ?? null,
+        };
+      })
+      .then((t) => {
+        const origin = t.timeOrigin - launched.startedAt;
+        const at = (value) => (value === null ? null : Math.round(origin + value));
+        return {
+          navigationStart: Math.round(origin),
+          lastScriptResponseEnd: at(t.lastScriptResponseEnd),
+          domContentLoaded: at(t.domContentLoaded),
+          loadEventEnd: at(t.loadEventEnd),
+          firstContentfulPaint: at(t.firstContentfulPaint),
+        };
+      })
+      .catch((error) => ({ error: String(error) }));
+    log(`startup breakdown ${JSON.stringify(result.timings.startupBreakdown)}`);
     await markPage(page);
     result.windowsAtStart = await launched.control("/windows");
     result.daemonChain = daemonChain(port);
