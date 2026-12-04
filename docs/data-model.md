@@ -403,9 +403,14 @@ Right-sidebar client state splits on whether it is determined by the directory o
 ### Offline replica
 
 Host directories (agents, workspaces, projects) and per-agent chats use row storage: SQLite on
-native and IndexedDB on web (`packages/app/src/runtime/replica-cache/`). Directory demand and
-viewed timelines restore through their owning runtime, so opening one chat never waits for all
-saved hosts or unrelated streaming agents. Each chat keeps its latest 50 canonical items. The
+native and IndexedDB on web (`packages/app/src/runtime/replica-cache/`). Registering a host reads
+its directory rows at once, without a connection, so a host that is offline at launch still lists
+its projects, workspaces and agents. Each visible chat reads only its own timeline row, so opening
+one chat never waits for all saved hosts or unrelated streaming agents. Screens wait on the cache
+read, never on the host: `hasRestoredCachedDirectory` and `agentCachedTimelineRestored` in the
+session store say the cache has answered, and after that a chat whose host is offline shows the
+offline strip or placeholder (`packages/app/src/panels/agent-offline-state.tsx`) instead of a
+spinner. Each chat keeps its latest 50 canonical items. The
 whole cache has a 32 MiB budget and evicts whole hosts in least-recently-written order. The
 cache keeps only each row's key and UTF-8 payload size in memory, never the payload: a timeline
 row can be megabytes, and the renderer would otherwise hold a second copy of every cached

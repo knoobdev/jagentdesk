@@ -2701,6 +2701,9 @@ export class HostRuntimeStore {
           prepareAgent: (agentId) => directory.prepareAgentRoute(agentId),
         }),
       );
+      // The last known projects, workspaces and agents come from the local cache, before and
+      // without a connection, so an offline host still lists them (Paseo host-runtime.ts, #11348).
+      void directory.restoreCachedDirectory().catch(() => undefined);
       controller.subscribe(() => {
         const snapshot = controller.getSnapshot();
         this.syncSessionReplica(snapshot.serverId, snapshot);

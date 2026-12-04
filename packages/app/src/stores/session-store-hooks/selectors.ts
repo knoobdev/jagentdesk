@@ -17,6 +17,7 @@ export interface SessionsSnapshot {
     string,
     {
       hasHydratedWorkspaces?: boolean;
+      hasWorkspaceDirectorySnapshot?: boolean;
       workspaces: Map<string, WorkspaceDescriptor>;
       projects?: Map<string, ProjectDescriptor>;
     }
@@ -137,6 +138,22 @@ export function selectHydratedWorkspaceServerIds(
   serverIds: readonly string[],
 ): string[] {
   return serverIds.filter((serverId) => state.sessions[serverId]?.hasHydratedWorkspaces === true);
+}
+
+/**
+ * Hosts whose workspace directory can be listed: synced from the host, or restored from the local
+ * cache while the host is offline or still connecting (Paseo selectors.ts).
+ */
+export function selectWorkspaceDirectoryServerIds(
+  state: SessionsSnapshot,
+  serverIds: readonly string[],
+): string[] {
+  return serverIds.filter((serverId) => {
+    const session = state.sessions[serverId];
+    return (
+      session?.hasHydratedWorkspaces === true || session?.hasWorkspaceDirectorySnapshot === true
+    );
+  });
 }
 
 export function selectWorkspaceStructureProjects(

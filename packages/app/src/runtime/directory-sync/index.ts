@@ -390,34 +390,35 @@ export class DirectorySync {
 
   private loadCachedDirectory(): Promise<void> {
     const checkpoints = this.checkpoints;
-    if (!checkpoints) return Promise.resolve();
+    if (!checkpoints) {
+      useSessionStore.getState().markCachedDirectoryRestored(this.serverId);
+      return Promise.resolve();
+    }
     this.cacheLoad ??= (async () => {
+      // Every live directory change bumps the revision; the cache never replaces live data.
       const revision = this.revision;
-      const initial = useSessionStore.getState().sessions[this.serverId];
-      if (!initial) return;
-      const initialAgents = initial.agents;
-      const initialWorkspaces = initial.workspaces;
-      const initialProjects = initial.projects;
-      const pristine =
-        initialAgents.size === 0 && initialWorkspaces.size === 0 && initialProjects.size === 0;
+      if (!useSessionStore.getState().sessions[this.serverId]) return;
       const cached = await checkpoints.readDirectory(this.serverId);
-      if (this.cacheAccepted || !pristine || this.revision !== revision) return;
+      if (this.cacheAccepted || revision !== 0 || this.revision !== revision) return;
       const session = useSessionStore.getState().sessions[this.serverId];
-      if (
-        !session ||
-        session.agents !== initialAgents ||
-        session.workspaces !== initialWorkspaces ||
-        session.projects !== initialProjects
-      ) {
-        return;
-      }
+      if (!session) return;
+      // Rows already in the store came from this same cache: a route read its own agent or
+      // workspace (prepareAgentRoute / prepareWorkspaceRoute) before the whole directory landed.
       this.flushPendingWorkspaceDeltas();
-      this.agents.commitCached(cached.agents);
-      this.workspaces.commitCached(cached);
+      this.agents.commitCached(new Map([...cached.agents, ...session.agents]));
+      this.workspaces.commitCached({
+        workspaces: new Map([...cached.workspaces, ...session.workspaces]),
+        projects: new Map([...cached.projects, ...session.projects]),
+      });
       this.cursors = cached.checkpoint ?? {};
       this.cacheAccepted = true;
-    })();
+    })().finally(() => useSessionStore.getState().markCachedDirectoryRestored(this.serverId));
     return this.cacheLoad;
+  }
+
+  /** Reads the host's cached directory into the store; the host does not have to be connected. */
+  restoreCachedDirectory(): Promise<void> {
+    return this.loadCachedDirectory();
   }
 
   async fetchTimeline(
