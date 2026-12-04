@@ -607,6 +607,43 @@ it("checkpoints the WAL off the daemon thread with a 10,000-page writer backstop
   });
 });
 
+it("stops the checkpointer worker while the database is idle and starts it on the next write", async () => {
+  const messages: string[] = [];
+  const logger = pino(
+    { level: "debug" },
+    { write: (line: string) => messages.push(JSON.parse(line).msg) },
+  );
+  const database = openDaemonDatabase({
+    path: databasePath,
+    modules: [notes],
+    logger,
+    // Longer than the worker's one-second checkpoint interval, as the default 30 s is.
+    checkpointerIdleMs: 1_500,
+  });
+  opened.push(database);
+  const started = () => messages.filter((msg) => msg === "Database WAL checkpointer started");
+  const stopped = () =>
+    messages.filter((msg) => msg === "Database WAL checkpointer stopped while idle");
+
+  database.write((sql) => insert(sql, "first"));
+  expect(started()).toHaveLength(1);
+  await vi.waitFor(() => expect(stopped()).toHaveLength(1), { timeout: 5_000, interval: 20 });
+
+  // The next write brings it back, and it checkpoints again.
+  const fileSize = () => statSync(databasePath).size;
+  const before = fileSize();
+  const writeBatch = (sql: WriteSql) => {
+    for (let row = 0; row < 50; row++) insert(sql, "x".repeat(1000));
+  };
+  for (let batch = 0; batch < 20; batch++) database.write(writeBatch);
+  expect(started()).toHaveLength(2);
+  await vi.waitFor(() => expect(fileSize()).toBeGreaterThan(before + 500_000), {
+    timeout: 10_000,
+    interval: 50,
+  });
+  expect(count(database, "notes_items")).toBe(1_001);
+});
+
 it("keeps checkpointing on-thread when the database does not enter WAL mode", () => {
   const database = openDaemonDatabase({
     path: ":memory:",

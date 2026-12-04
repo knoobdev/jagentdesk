@@ -89,6 +89,12 @@ const BUSY_TIMEOUT_MS = 5000;
 const JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 const SQLITE_DEFAULT_AUTOCHECKPOINT_PAGES = 1000;
 const OFF_THREAD_AUTOCHECKPOINT_BACKSTOP_PAGES = 10_000;
+/**
+ * JAgentDesk: the checkpointer worker is a whole V8 isolate (about 11 MB of footprint). Agent
+ * histories write on every streamed row (Paseo #11410), which keeps it alive for good, so it stops
+ * once the database has been idle this long (spec 47 B8). The writer backstop stays in place.
+ */
+const CHECKPOINTER_IDLE_MS = 30_000;
 const STATEMENT_CACHE_MAX_ENTRIES = 256;
 const STATEMENT_CACHE_MAX_PARAM_BYTES = 64 * 1024;
 
@@ -100,6 +106,11 @@ export function openDaemonDatabase(input: {
   path: string;
   modules: readonly SchemaModule[];
   logger: Logger;
+  /**
+   * JAgentDesk: stop the WAL checkpointer worker after this long without a write; the next write
+   * starts it again. Defaults to `CHECKPOINTER_IDLE_MS`.
+   */
+  checkpointerIdleMs?: number;
 }): DaemonDatabase {
   let connection: DatabaseSync | undefined;
   try {
@@ -130,7 +141,7 @@ export function openDaemonDatabase(input: {
     if (isFile) ensurePrivateDatabaseFiles(input.path);
     if (isFile) {
       if (journalMode === "wal") {
-        database.checkpointOffThread(input.path);
+        database.checkpointOffThread(input.path, input.checkpointerIdleMs ?? CHECKPOINTER_IDLE_MS);
       } else {
         input.logger.warn(
           { journalMode },
@@ -309,6 +320,9 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
   private readonly statements = new Map<string, StatementSync>();
   private readonly iterating = new Set<StatementSync>();
   private checkpointer: CheckpointerState = { kind: "on_thread" };
+  private checkpointerIdleMs = Number.POSITIVE_INFINITY;
+  private checkpointerIdleTimer: NodeJS.Timeout | null = null;
+  private lastWriteAt = 0;
 
   constructor(
     private readonly connection: DatabaseSync,
@@ -333,15 +347,17 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
    * read-only open starts no thread. Keeps a writer auto-checkpoint backstop so a stalled or
    * outpaced worker cannot grow the WAL unboundedly.
    */
-  checkpointOffThread(file: string): void {
+  checkpointOffThread(file: string, idleMs = Number.POSITIVE_INFINITY): void {
     this.connection.exec(`PRAGMA wal_autocheckpoint = ${OFF_THREAD_AUTOCHECKPOINT_BACKSTOP_PAGES}`);
     this.checkpointer = { kind: "pending", path: file };
+    this.checkpointerIdleMs = idleMs;
   }
 
   close(): void {
     if (this.closed) return;
     if (this.state !== "none") throw new Error("Cannot close the database inside a transaction");
     this.closed = true;
+    this.clearCheckpointerIdleTimer();
     if (this.checkpointer.kind === "worker" && !this.checkpointer.worker.stop()) {
       this.logger.warn("Database WAL checkpointer did not stop before close");
     }
@@ -363,7 +379,10 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
     try {
       const result = this.scoped(fn);
       this.connection.exec("COMMIT");
-      if (state === "write") this.startPendingCheckpointer();
+      if (state === "write") {
+        this.lastWriteAt = performance.now();
+        this.startPendingCheckpointer();
+      }
       return result;
     } catch (error) {
       if (this.connection.isTransaction) this.connection.exec("ROLLBACK");
@@ -505,17 +524,50 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
   private startPendingCheckpointer(): void {
     if (this.checkpointer.kind !== "pending") return;
     try {
+      const path = this.checkpointer.path;
       const worker = new WalCheckpointer({
-        path: this.checkpointer.path,
+        path,
         logger: this.logger,
         onExit: () => this.checkpointOnThread(),
         busyTimeoutMs: BUSY_TIMEOUT_MS,
       });
       this.checkpointer = { kind: "worker", worker };
+      this.logger.debug("Database WAL checkpointer started");
+      this.watchCheckpointerIdle(path);
     } catch (error) {
       this.logger.warn({ err: error }, "Database WAL checkpointer did not start");
       this.checkpointOnThread();
     }
+  }
+
+  /** Stops the worker once no write has committed for `checkpointerIdleMs`; a write restarts it. */
+  private watchCheckpointerIdle(path: string): void {
+    if (!Number.isFinite(this.checkpointerIdleMs)) return;
+    this.clearCheckpointerIdleTimer();
+    const idleMs = this.checkpointerIdleMs;
+    const timer = setInterval(
+      () => {
+        if (this.checkpointer.kind !== "worker") {
+          this.clearCheckpointerIdleTimer();
+          return;
+        }
+        if (this.closed || performance.now() - this.lastWriteAt < idleMs) return;
+        this.clearCheckpointerIdleTimer();
+        if (!this.checkpointer.worker.stop()) {
+          this.logger.warn("Database WAL checkpointer did not stop while idle");
+        }
+        this.checkpointer = { kind: "pending", path };
+        this.logger.debug("Database WAL checkpointer stopped while idle");
+      },
+      Math.max(10, Math.floor(idleMs / 2)),
+    );
+    timer.unref();
+    this.checkpointerIdleTimer = timer;
+  }
+
+  private clearCheckpointerIdleTimer(): void {
+    if (this.checkpointerIdleTimer) clearInterval(this.checkpointerIdleTimer);
+    this.checkpointerIdleTimer = null;
   }
 
   /**
