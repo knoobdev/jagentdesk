@@ -10338,6 +10338,7 @@ export class Session {
       const target = await this.resolveBackgroundWorkAgent(msg.agentId);
       if ("error" in target) throw new Error(target.error);
       const result = await this.agentMessages.withdraw(msg.agentId, msg.messageId);
+      if (result.status === "withdrawn") await this.agentQueue.flush({ agentId: msg.agentId });
       this.emit({
         type: "agent.queue.withdraw.response",
         payload:
@@ -10388,6 +10389,7 @@ export class Session {
         msg.messageId,
         msg.activeTurnBehavior,
       );
+      if (outcome === "promoted") await this.agentQueue.flush({ agentId: msg.agentId });
       this.emit({
         type: "agent.queue.promote.response",
         payload:
@@ -10935,6 +10937,8 @@ export class Session {
         admit: enqueue,
       });
     else await enqueue();
+    // The queue track sees the message before the send is acknowledged (Paseo #11566).
+    await this.agentQueue.flush({ agentId });
     this.emit({
       type: "send_agent_message_response",
       payload: {

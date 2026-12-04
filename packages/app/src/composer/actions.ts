@@ -1,6 +1,8 @@
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import type { SelectedFile } from "@/attachments/selected-file";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
+import { optimisticEnqueueAgentMessage } from "@/agent-queue";
+import type { SyncClient } from "@/sync";
 import type {
   ActiveTurnBehavior,
   AgentActiveTurnBehavior,
@@ -67,6 +69,7 @@ export interface ComposerSendClient {
     error: string | null;
   }>;
   getLastServerInfoMessage: () => { features?: { uploadedImageAttachments?: boolean } } | null;
+  sync?: SyncClient["sync"];
 }
 
 export interface ComposerCancelClient {
@@ -268,9 +271,39 @@ function separateUploadedImages(attachments: AgentAttachment[]) {
   return { images: images ?? [], attachments: rest };
 }
 
+function buildOptimisticQueueItem(input: {
+  messageId: string;
+  text: string;
+  wirePayload: ReturnType<typeof splitComposerAttachmentsForSubmit>;
+}) {
+  const attachments: AgentAttachment[] = [
+    ...input.wirePayload.attachments,
+    ...input.wirePayload.images.map(
+      (image): UploadedFileAttachment => ({
+        type: "uploaded_file",
+        id: image.id,
+        fileName: image.fileName ?? "image",
+        mimeType: image.mimeType,
+        size: 0,
+        path: "",
+        role: "image",
+      }),
+    ),
+  ];
+  return {
+    id: input.messageId,
+    enqueuedAt: new Date().toISOString(),
+    text: input.text,
+    ...(attachments.length > 0 ? { attachments } : {}),
+    sender: { kind: "user" as const },
+    held: false,
+    state: "queued" as const,
+  };
+}
+
 /**
  * Hands a message to the host's queue. The timeline gets no row until the host dispatches it;
- * until then the queue track shows it.
+ * until then the queue track shows it optimistically while the send is in flight.
  */
 export async function enqueueComposerAgentMessage(
   input: Omit<DispatchComposerAgentMessageInput, "submission" | "activeTurnBehavior">,
@@ -280,19 +313,33 @@ export async function enqueueComposerAgentMessage(
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
-  const imagePayload = await prepareImagePayload(input, wirePayload.images);
-  const queued = {
-    messageId: generateMessageId(),
-    activeTurnBehavior: "queue" as const,
-    ...(imagePayload.images ? { images: imagePayload.images } : {}),
-    attachments: [
-      ...wirePayload.attachments,
-      ...(imagePayload.attachments ?? []),
-      ...(input.hiddenAttachments ?? []),
-    ],
-    ...(input.skillIds?.length ? { skillIds: input.skillIds } : {}),
-  };
-  await input.client.sendAgentMessage(input.agentId, text, queued);
+  const messageId = generateMessageId();
+  const optimistic = input.client.sync
+    ? optimisticEnqueueAgentMessage(
+        { sync: input.client.sync },
+        input.agentId,
+        buildOptimisticQueueItem({ messageId, text, wirePayload }),
+      )
+    : null;
+  try {
+    const imagePayload = await prepareImagePayload(input, wirePayload.images);
+    const queued = {
+      messageId,
+      activeTurnBehavior: "queue" as const,
+      ...(imagePayload.images ? { images: imagePayload.images } : {}),
+      attachments: [
+        ...wirePayload.attachments,
+        ...(imagePayload.attachments ?? []),
+        ...(input.hiddenAttachments ?? []),
+      ],
+      ...(input.skillIds?.length ? { skillIds: input.skillIds } : {}),
+    };
+    await input.client.sendAgentMessage(input.agentId, text, queued);
+    optimistic?.commit();
+  } catch (error) {
+    optimistic?.rollback();
+    throw error;
+  }
 }
 
 export interface OpenComposerAttachmentInput {
