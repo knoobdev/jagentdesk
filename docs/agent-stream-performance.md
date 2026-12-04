@@ -11,7 +11,7 @@ provider deltas (every provider streams incrementally)
   → AgentStreamCoalescer (daemon, leading + trailing, ≤1 message per 60ms per agent)
   → recordTimeline: one canonical row per flushed item
   → agent_stream ws message
-  → reducer queue (app, one commit per frame) → session store
+  → reducer queue (app, one commit per 48 ms) → session store
   → paced reveal (app, per assistant/reasoning item) → shared Markdown renderer → paint
 ```
 
@@ -30,7 +30,8 @@ So arrival sets a _target_ and the reveal rate is derived from the backlog inste
 - **The store holds the full text; only the rendered slice is paced.** Copy, selection, the chat outline, and scroll geometry all read the same string the user can see. Pacing the store instead would leave the bottom anchor chasing a content height that is ahead of the reveal.
 - **First sight of a text is revealed whole.** Only growth is paced. This is what makes history hydration, timeline replay, a virtualized row remounting on scroll, and an already-finished message all render complete on first paint without a special case for each.
 - **Leaving `phase: "streaming"` snaps the reveal.** A completed turn must never be left holding characters. `layoutStream` sets the phase, so anything outside the live head with an active turn is already complete.
-- **The reducer queue commits on a frame, with a timer as the ceiling.** A frame callback never fires in a hidden tab, so a timer races it and wins when nothing is painting — the store has to keep advancing either way.
+- **A reveal step commits inside the frame that computed it.** On web `useRevealedText` commits each step with `flushSync` in its animation-frame callback, asks for the next frame by timer about 6 ms before it is due, and treats a frame within 1 ms of the 60 Hz grid as due. The chat's content `MutationObserver` scrolls to the bottom without a next-frame follow-up. Left to the scheduler, a commit lands after its frame and the browser draws another frame to paint it; together with polling every display frame, that held a 120 Hz display at 120 main frames a second for a 60 Hz reveal ([v0.12.11-perf7.md](perf/v0.12.11-perf7.md)). Anything that adds a `requestAnimationFrame` per reveal step undoes this.
+- **The reducer queue commits on a 48 ms timer** (`scheduleAgentStreamReducerFlush`), so the store keeps advancing in a hidden tab. Paseo races a frame callback against that timer (Paseo #3612); the Paseo 0.7.2 merge (`250967392`) dropped the frame callback. Its commits are therefore not aligned with reveal frames, and each one paints in a frame of its own. Restoring the race commits on every incoming message (about 16 a second instead of 12), so measure B6 before changing it.
 - **A history row re-renders only when its item or layout item identity changes.** Native keeps the
   LegendList viewport. Web retains a row's DOM and local state when recent history becomes
   virtualized. `layoutStream` shares unchanged layout items; `useRevisedHistoryRows` replaces items

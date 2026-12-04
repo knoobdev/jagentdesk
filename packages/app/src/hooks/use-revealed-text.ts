@@ -8,10 +8,18 @@ import {
   isTextRevealSettled,
   nextTextRevealFrame,
   retargetTextReveal,
+  TEXT_REVEAL_FRAME_INTERVAL_MS,
   type TextRevealState,
   visibleRevealedText,
   withholdPartialClosingFence,
 } from "@/agent-stream/text-reveal";
+import { commitRevealFrame } from "@/hooks/commit-reveal-frame";
+
+// How long before the next reveal frame is due to ask for an animation frame. Asking later than
+// the display frame in between (8.3 ms at 120 Hz) and earlier than the due one gets exactly the
+// due frame, so a 60 Hz reveal does not wake every frame of a faster display.
+const FRAME_REQUEST_LEAD_MS = 6;
+
 export type MarkdownPhase = "streaming" | "complete";
 
 /**
@@ -27,6 +35,7 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
   const stateRef = useRef<TextRevealState>(beginTextReveal(text));
   const [, forceRender] = useState(0);
   const frameRef = useRef<number | null>(null);
+  const frameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFrameAtRef = useRef<number | null>(null);
 
   stateRef.current = retargetTextReveal(stateRef.current, text);
@@ -54,6 +63,20 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       return;
     }
 
+    const requestFrame = () => {
+      frameTimerRef.current = null;
+      frameRef.current = requestAnimationFrame(tick);
+    };
+    // Waits on a timer until shortly before the next reveal frame is due, then asks for it.
+    const scheduleFrame = () => {
+      const lastFrameAt = lastFrameAtRef.current;
+      const wait =
+        lastFrameAt === null
+          ? 0
+          : lastFrameAt + TEXT_REVEAL_FRAME_INTERVAL_MS - FRAME_REQUEST_LEAD_MS - performance.now();
+      if (wait > 0) frameTimerRef.current = setTimeout(requestFrame, wait);
+      else requestFrame();
+    };
     const tick = (timestamp: number) => {
       frameRef.current = null;
       const frame = nextTextRevealFrame(lastFrameAtRef.current, timestamp);
@@ -66,18 +89,20 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       const next = advanceTextReveal(stateRef.current, frame.elapsedMs);
       if (next !== stateRef.current) {
         stateRef.current = next;
-        forceRender((count) => count + 1);
+        commitRevealFrame(() => forceRender((count) => count + 1));
       }
-      if (!isTextRevealSettled(stateRef.current)) {
-        frameRef.current = requestAnimationFrame(tick);
-      }
+      if (!isTextRevealSettled(stateRef.current)) scheduleFrame();
     };
 
-    frameRef.current = requestAnimationFrame(tick);
+    scheduleFrame();
     return () => {
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current);
         frameRef.current = null;
+      }
+      if (frameTimerRef.current !== null) {
+        clearTimeout(frameTimerRef.current);
+        frameTimerRef.current = null;
       }
     };
   }, [text, pacingSupported, phase]);

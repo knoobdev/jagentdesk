@@ -30,7 +30,7 @@ node scripts/perf/bench.mjs --product jagentdesk --app … --label v0.12.10 --ou
 node scripts/perf/report.mjs --compare /abs/results/jagentdesk-v0.12.10.json /abs/results/paseo-v0.18.2.json
 ```
 
-`SKIP_SERVER=1` skips the server rebuild when only app code changed. `--profile` adds the profiling pass (see below). `--keep` keeps the run directory (daemon home, userData, daemon log) for debugging; it is removed otherwise. `--loop-minutes N` overrides the loop length. `--extra-launches N` quits and reopens the app N more times after the measured launch (5 s apart, same daemon) and records each launch and their median (`timings.startupRepeats`, `timings.startupMedianMs`); the scenario then runs on the last launch.
+`SKIP_SERVER=1` skips the server rebuild when only app code changed. `--profile` adds the profiling pass (see below). `--stream-profile` records a renderer CPU profile over the stream phase and a 10 s trace inside it (see Profiling). For B6 iteration, `--stop-after stream` ends the scenario after the stream phase and `--idle-seconds N` shortens the idle phase; their B6 is comparable to a full run's, the rest of the table is not. `--keep` keeps the run directory (daemon home, userData, daemon log) for debugging; it is removed otherwise. `--loop-minutes N` overrides the loop length. `--extra-launches N` quits and reopens the app N more times after the measured launch (5 s apart, same daemon) and records each launch and their median (`timings.startupRepeats`, `timings.startupMedianMs`); the scenario then runs on the last launch.
 
 For Paseo, build a throwaway clone at the release tag (`git clone --shared --no-checkout <paseo clone> <dir> && git -C <dir> checkout v0.18.2`, then `npm ci`) and run the same two commands with `--product paseo`.
 
@@ -75,5 +75,7 @@ The guard:
 
 - `profile.idle` / `profile.end`: largest objects by retained size with their dominator path, self size per constructor, detached DOM size; a 10 s trace summarised as events per second per process/thread and JS callbacks by trigger (`FireAnimationFrame`, `timer N ms`, events); `document.getAnimations()` at that moment.
 - `profile.allocations`: live sampled allocations from the end of the hidden phase to the end of the scenario, by source location and by module; `profile.allocationsBeforeHidden` covers the end of idle to the hidden phase (the CDP session ends when the bench detaches, see Gotchas).
+
+`--stream-profile` writes `<product>-<label>-stream.cpuprofile` and adds `streamProfile` to the JSON: self time per function and per module and inclusive time per function (`cpu`), and the trace summary with every renderer main-thread event (`trace.rendererMain`). It perturbs B6, so take B6 from plain runs. Forced layout shows up as self time of the JavaScript that read the geometry (a `scrollHeight` read, for example), not as a separate entry.
 
 Bundle positions map to source files when the renderer was exported with `--source-maps` (`build-desktop.sh` does this for JAgentDesk). `node scripts/perf/profile.mjs <file.heapsnapshot>` re-runs the snapshot analysis.

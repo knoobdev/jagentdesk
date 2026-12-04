@@ -35,10 +35,15 @@ function createFilePattern(path: string): RegExp {
 const FILE_PATTERN = createFilePattern(PROSE_PATH);
 const INLINE_CODE_FILE_PATTERN = createFilePattern(INLINE_CODE_PATH);
 
-function linkMetadata() {
+// Every branch of FILE_PATTERN needs a slash, a backslash, or a dot before an extension.
+const MAY_HOLD_TEXT_LINK = /[\\/]|\.\S/;
+
+/** `source` set: the rendered text is exactly this source, so prose links need its characters. */
+function linkMetadata(source?: string) {
   return {
     linkRecognition: {
-      text: FILE_PATTERN,
+      // Matching the pattern over every text node is a large share of a reveal frame.
+      text: source === undefined || MAY_HOLD_TEXT_LINK.test(source) ? FILE_PATTERN : undefined,
       inlineCode: new RegExp(
         String.raw`^(?:${INLINE_CODE_FILE_PATTERN.source})(?:\(\d+(?:,\d+)?(?:-\d+(?:,\d+)?)?\)| lines? \d+(?:-\d+)?)?$`,
       ),
@@ -117,7 +122,7 @@ export function prepareMarkdownSource(
     ) &&
     !mayLinkIntoWorkspace(source, workspaceRoot)
   ) {
-    return { images, ...linkMetadata(), render: () => source };
+    return { images, ...linkMetadata(source), render: () => source };
   }
 
   const definitions = new Map<string, { url: string; title?: string | null }>();

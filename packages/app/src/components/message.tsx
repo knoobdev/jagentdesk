@@ -32,6 +32,7 @@ import {
   useState,
   useEffect,
   useRef,
+  useLayoutEffect,
   memo,
   useMemo,
   useCallback,
@@ -1153,7 +1154,9 @@ export const AssistantMessage = memo(function AssistantMessage({
     () => (renderedMessage.capped && phase === "complete" ? getUtf8ByteLength(message) : null),
     [message, phase, renderedMessage.capped],
   );
-  const revealedMessage = useRevealedText(renderedMessage.text, phase);
+  // The paced reveal re-renders only the Markdown below this View; layout reads the latest
+  // revealed text from this ref.
+  const revealedMessageRef = useRef(renderedMessage.text);
 
   const assistantContainerStyle = useMemo(
     () => [
@@ -1167,7 +1170,10 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
 
   const measureMessage = useStableEvent((event: import("react-native").LayoutChangeEvent) => {
-    setAssistantMessageHeight({ markdown: revealedMessage, ...event.nativeEvent.layout });
+    setAssistantMessageHeight({
+      markdown: revealedMessageRef.current,
+      ...event.nativeEvent.layout,
+    });
   });
   return (
     <View
@@ -1176,9 +1182,10 @@ export const AssistantMessage = memo(function AssistantMessage({
       style={assistantContainerStyle}
       onLayout={measureMessage}
     >
-      <MarkdownRenderer
-        text={revealedMessage}
-        streaming={phase !== "complete" || revealedMessage.length < renderedMessage.text.length}
+      <RevealedAssistantMarkdown
+        text={renderedMessage.text}
+        phase={phase}
+        revealedRef={revealedMessageRef}
         client={client}
         workspaceRoot={workspaceRoot}
         serverId={serverId}
@@ -1192,6 +1199,39 @@ export const AssistantMessage = memo(function AssistantMessage({
         </Text>
       ) : null}
     </View>
+  );
+});
+
+interface RevealedAssistantMarkdownProps {
+  text: string;
+  phase: MarkdownPhase;
+  revealedRef: React.RefObject<string>;
+  workspaceRoot?: string;
+  serverId?: string;
+  client?: DaemonClient | null;
+}
+
+/** Owns the paced reveal, so each reveal frame re-renders the Markdown and not the message. */
+const RevealedAssistantMarkdown = memo(function RevealedAssistantMarkdown({
+  text,
+  phase,
+  revealedRef,
+  workspaceRoot,
+  serverId,
+  client,
+}: RevealedAssistantMarkdownProps) {
+  const revealedMessage = useRevealedText(text, phase);
+  useLayoutEffect(() => {
+    revealedRef.current = revealedMessage;
+  }, [revealedRef, revealedMessage]);
+  return (
+    <MarkdownRenderer
+      text={revealedMessage}
+      streaming={phase !== "complete" || revealedMessage.length < text.length}
+      client={client}
+      workspaceRoot={workspaceRoot}
+      serverId={serverId}
+    />
   );
 });
 

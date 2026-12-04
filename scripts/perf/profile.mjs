@@ -3,7 +3,7 @@
 // performance trace that says which rAF callbacks, timers and animations keep the
 // renderer and GPU busy. Positions in the production bundle are mapped back to source files
 // when the bundle has a source map next to it (build with `expo export --source-maps`).
-import { createWriteStream, existsSync, readFileSync } from "node:fs";
+import { createWriteStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -470,11 +470,13 @@ export function summarizeTrace(events, mapper, seconds) {
   const { threads, processes } = traceNames(events);
   const installs = timerInstalls(events, mapper);
   const counts = new Map();
+  const rendererMain = new Map();
   for (const ev of events) {
     if (!COUNTED_PHASES.has(ev.ph)) continue;
     const proc = processes.get(ev.pid) ?? String(ev.pid);
     const thread = threads.get(`${ev.pid}:${ev.tid}`) ?? ev.tid;
     tally(counts, `${proc} / ${thread} / ${ev.name}`, ev.dur);
+    if (proc === "Renderer" && thread === "CrRendererMain") tally(rendererMain, ev.name, ev.dur);
   }
   const callbacks = new Map();
   for (const [key, name] of threads) {
@@ -493,6 +495,8 @@ export function summarizeTrace(events, mapper, seconds) {
     seconds,
     eventCount: events.length,
     busiest: list(counts, 40),
+    // Every event name on the renderer main thread (nested events overlap).
+    rendererMain: list(rendererMain, 80),
     callbacks: list(callbacks, 30),
   };
 }
@@ -557,6 +561,82 @@ export async function runningAnimations(page) {
       target: describe(a.effect?.target),
     }));
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// CPU profile (sampling profiler over one phase)
+
+export async function startCpuProfile(cdp, { intervalUs = 500 } = {}) {
+  await cdp.send("Profiler.enable");
+  await cdp.send("Profiler.setSamplingInterval", { interval: intervalUs });
+  await cdp.send("Profiler.start");
+}
+
+/** Stops the profiler, writes the `.cpuprofile` (open it in DevTools) and summarises it. */
+export async function stopCpuProfile(cdp, mapper, file, { top = 40 } = {}) {
+  const { profile } = await cdp.send("Profiler.stop");
+  await cdp.send("Profiler.disable");
+  if (file) writeFileSync(file, JSON.stringify(profile));
+  return { ...summarizeCpuProfile(profile, mapper, { top }), cpuProfile: file ?? null };
+}
+
+/**
+ * Self time per function and per module, and inclusive time per function (each function
+ * counted once per sample, so recursion does not double it), in ms.
+ */
+export function summarizeCpuProfile(profile, mapper, { top = 40 } = {}) {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const parent = new Map();
+  for (const node of profile.nodes) {
+    for (const child of node.children ?? []) parent.set(child, node.id);
+  }
+  const labels = new Map();
+  const labelOf = (node) => {
+    let label = labels.get(node.id);
+    if (label === undefined) {
+      const frame = node.callFrame;
+      const name = frame.functionName || "(anonymous)";
+      label = frame.url ? `${name} @ ${where(mapper, frame)}` : name;
+      labels.set(node.id, label);
+    }
+    return label;
+  };
+  const self = new Map();
+  const modules = new Map();
+  const inclusive = new Map();
+  let totalUs = 0;
+  let idleUs = 0;
+  for (let i = 0; i < profile.samples.length; i += 1) {
+    const dt = profile.timeDeltas[i + 1] ?? 0;
+    const node = byId.get(profile.samples[i]);
+    if (!node) continue;
+    totalUs += dt;
+    const label = labelOf(node);
+    if (label === "(idle)") idleUs += dt;
+    self.set(label, (self.get(label) ?? 0) + dt);
+    const loc = node.callFrame.url ? where(mapper, node.callFrame) : label;
+    const mod = node.callFrame.url ? moduleOf(loc) : label;
+    modules.set(mod, (modules.get(mod) ?? 0) + dt);
+    const seen = new Set();
+    for (let id = node.id; id !== undefined; id = parent.get(id)) {
+      const l = labelOf(byId.get(id));
+      if (seen.has(l)) continue;
+      seen.add(l);
+      inclusive.set(l, (inclusive.get(l) ?? 0) + dt);
+    }
+  }
+  const list = (map) =>
+    [...map.entries()]
+      .map(([name, us]) => ({ name, ms: Math.round(us / 100) / 10 }))
+      .sort((a, b) => b.ms - a.ms)
+      .slice(0, top);
+  return {
+    totalMs: Math.round(totalUs / 1000),
+    busyMs: Math.round((totalUs - idleUs) / 1000),
+    self: list(self),
+    modules: list(modules),
+    inclusive: list(inclusive),
+  };
 }
 
 /** Full profile pass; writes the heap snapshot next to the results. */
