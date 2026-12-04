@@ -575,6 +575,8 @@ export interface AgentManagerOptions {
   ) => ProviderJAgentDeskToolsPolicy | undefined;
   jagentdeskToolsEnabled?: boolean;
   jagentdeskToolCatalogFactory?: JAgentDeskToolCatalogFactory;
+  /** True while voice mode is active for the agent: its `speak` tool is delivered regardless of the tool policy. */
+  hasActiveVoiceTools?: (agentId: string) => boolean;
   /** Built-in tool groups the host has on; compared at the start of every turn (spec 04 §27b.1). */
   hostToolSet?: HostToolSetSource;
   /** Display name of a provider, for timeline rows. */
@@ -1354,6 +1356,7 @@ export class AgentManager {
   >();
 
   private jagentdeskToolCatalogFactory: JAgentDeskToolCatalogFactory | null = null;
+  private hasActiveVoiceTools: (agentId: string) => boolean = () => false;
 
   private appendSystemPrompt: string;
 
@@ -1473,6 +1476,7 @@ export class AgentManager {
   private configureJAgentDeskTools(options: AgentManagerOptions): void {
     this.jagentdeskToolsEnabled = options.jagentdeskToolsEnabled ?? true;
     this.jagentdeskToolCatalogFactory = options.jagentdeskToolCatalogFactory ?? null;
+    this.hasActiveVoiceTools = options.hasActiveVoiceTools ?? (() => false);
     this.hostToolSet = options.hostToolSet ?? null;
     if (options.providerLabel) this.providerLabel = options.providerLabel;
   }
@@ -1539,6 +1543,10 @@ export class AgentManager {
 
   setJAgentDeskToolsEnabled(enabled: boolean): void {
     this.jagentdeskToolsEnabled = enabled;
+  }
+
+  isJAgentDeskToolsEnabled(): boolean {
+    return this.jagentdeskToolsEnabled;
   }
 
   /**
@@ -2845,7 +2853,7 @@ export class AgentManager {
   reloadAgentSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: { rehydrateFromDisk?: boolean },
+    options?: { rehydrateFromDisk?: boolean; requireVoiceSpeak?: boolean },
   ): Promise<ManagedAgent> {
     return this.trackAgentRegistrationOperation(
       this.runLifecycleMutation(agentId, () =>
@@ -2857,7 +2865,7 @@ export class AgentManager {
   private reloadAgentSessionInternal(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: { rehydrateFromDisk?: boolean },
+    options?: { rehydrateFromDisk?: boolean; requireVoiceSpeak?: boolean },
   ): Promise<ManagedAgent> {
     return this.launchAgent(agentId, () => this.reopenAgentSession(agentId, overrides, options));
   }
@@ -2879,7 +2887,7 @@ export class AgentManager {
   private async reopenAgentSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: { rehydrateFromDisk?: boolean },
+    options?: { rehydrateFromDisk?: boolean; requireVoiceSpeak?: boolean },
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
     let existing = this.requireSessionAgent(agentId);
@@ -2927,6 +2935,7 @@ export class AgentManager {
       existing,
       launchConfig,
       launchContext,
+      options,
     );
 
     const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
@@ -2949,6 +2958,7 @@ export class AgentManager {
         ? await client.resumeSession(handle, providerLaunchConfig, launchContext)
         : await client.createSession(providerLaunchConfig, launchContext);
       await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
+      this.assertVoiceSpeakSupportIfRequired(session, providerLaunchConfig, launchContext, options);
       this.assertAcceptingAgentRegistrations();
 
       if (rehydrateFromDisk) {
@@ -3004,6 +3014,7 @@ export class AgentManager {
     existing: ActiveManagedAgent,
     launchConfig: AgentSessionConfig,
     launchContext: AgentLaunchContext,
+    options?: { requireVoiceSpeak?: boolean },
   ): AgentSessionConfig {
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
     const mcpServers = stripInternalJAgentDeskMcpServer(providerLaunchConfig).mcpServers ?? {};
@@ -3013,6 +3024,12 @@ export class AgentManager {
     ) {
       throw this.unsupportedMcpError(providerLaunchConfig, launchContext);
     }
+    this.assertVoiceSpeakSupportIfRequired(
+      existing.session,
+      providerLaunchConfig,
+      launchContext,
+      options,
+    );
     return providerLaunchConfig;
   }
 
@@ -6469,6 +6486,29 @@ export class AgentManager {
     return new Error(`Provider '${config.provider}' does not support MCP servers${source}`);
   }
 
+  private assertVoiceSpeakSupportIfRequired(
+    session: AgentSession,
+    launchConfig: AgentSessionConfig,
+    launchContext: AgentLaunchContext,
+    options?: { requireVoiceSpeak?: boolean },
+  ): void {
+    if (!options?.requireVoiceSpeak) {
+      return;
+    }
+    const hasNativeSpeak = launchContext.jagentdeskTools?.tools.has("speak") === true;
+    const supportsHttpMcp =
+      session.capabilities.supportsMcpServers === true &&
+      session.capabilities.supportsHttpMcpServers !== false;
+    const hasMcpSpeak =
+      Boolean(launchConfig.mcpServers?.[JAGENTDESK_MCP_SERVER_NAME]) && supportsHttpMcp;
+    if (hasNativeSpeak || hasMcpSpeak) {
+      return;
+    }
+    throw new Error(
+      `Voice mode is unavailable for provider '${launchConfig.provider}': the session does not expose JAgentDesk's 'speak' tool (requires native JAgentDesk tool support or HTTP MCP server support).`,
+    );
+  }
+
   private async initializeAgentTimelineForRegister(params: {
     agentId: string;
     now: Date;
@@ -8408,11 +8448,14 @@ export class AgentManager {
       purpose: options.purpose,
       resolveDefaultModel: options.resolveDefaultModel,
     });
-    const mcpBaseUrl =
+    const generalEnabled =
       this.jagentdeskToolsEnabled &&
-      isJAgentDeskToolPolicyEnabled(this.resolveJAgentDeskToolPolicy(storedConfig.provider))
-        ? this.mcpBaseUrl
-        : null;
+      isJAgentDeskToolPolicyEnabled(this.resolveJAgentDeskToolPolicy(storedConfig.provider));
+    // Paseo #11161: voice mode delivers its `speak` tool even when agent tools are off; the
+    // MCP endpoint then serves a voice-only catalog, so the tool prompts stay off.
+    const voiceActive = this.hasActiveVoiceTools(agentId);
+    const mcpBaseUrl = generalEnabled || voiceActive ? this.mcpBaseUrl : null;
+    const agentTools = generalEnabled && Boolean(mcpBaseUrl);
     const launchConfig = this.applyDaemonAppendSystemPrompt(
       withRuntimeJAgentDeskMcpServer({
         config: storedConfig,
@@ -8421,12 +8464,12 @@ export class AgentManager {
         mcpAuthToken: this.mcpAuthToken,
       }),
       {
-        sessionLedgerTool: Boolean(mcpBaseUrl),
+        sessionLedgerTool: agentTools,
         identity: agentIdentityInstruction({
           agentId,
           title: storedConfig.title,
           cwd: storedConfig.cwd,
-          agentTools: Boolean(mcpBaseUrl),
+          agentTools,
         }),
       },
     );
@@ -8555,7 +8598,25 @@ export class AgentManager {
         ...agentIdentityEnv({ agentId, cwd, opening }),
       }),
     };
-    const useNativeTools = this.canUseNativeJAgentDeskTools(client, jagentdeskToolPolicy);
+    await this.attachLaunchJAgentDeskTools(context, agentId, client, jagentdeskToolPolicy, opening);
+    await this.attachProjectResourceApproval(context, cwd, opening);
+    return context;
+  }
+
+  private async attachLaunchJAgentDeskTools(
+    context: AgentLaunchContext,
+    agentId: string,
+    client: AgentClient,
+    jagentdeskToolPolicy: ProviderJAgentDeskToolsPolicy | undefined,
+    opening?: { labels?: Record<string, string> },
+  ): Promise<void> {
+    const voiceActive = this.hasActiveVoiceTools(agentId);
+    if (voiceActive) {
+      context.voiceToolsEnabled = true;
+    }
+    const generalEnabled = this.canUseNativeJAgentDeskTools(client, jagentdeskToolPolicy);
+    const useNativeTools =
+      generalEnabled || (voiceActive && client.capabilities.supportsNativeJAgentDeskTools === true);
     if (
       this.jagentdeskToolCatalogFactory &&
       (useNativeTools || this.getPluginTools(agentId).length > 0)
@@ -8565,11 +8626,10 @@ export class AgentManager {
         callerAgentId: agentId,
         callerAgentLabels: opening?.labels,
         jagentdeskToolPolicy,
+        ...(useNativeTools && voiceActive && !generalEnabled ? { voiceOnly: true } : {}),
       });
       if (useNativeTools) context.jagentdeskTools = catalog;
     }
-    await this.attachProjectResourceApproval(context, cwd, opening);
-    return context;
   }
 
   // Paseo #11527: only an interactive, non-internal user session in a trusted workspace whose

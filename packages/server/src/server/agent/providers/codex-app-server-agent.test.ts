@@ -1932,6 +1932,43 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  test("auto-approves jagentdesk speak tool during active voice sessions without restricting enabled_tools", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = await createProviderWithFakeAppServer(appServer).createSession(
+      createConfig({
+        modeId: "auto",
+        mcpServers: {
+          jagentdesk: {
+            type: "http",
+            url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          },
+        },
+      }),
+      { voiceToolsEnabled: true },
+    );
+    try {
+      await session.startTurn("say hello");
+      const threadStart = appServer.requests().find((req) => req.method === "thread/start");
+      const startConfig = (threadStart?.params as { config?: Record<string, unknown> } | undefined)
+        ?.config;
+      // JAgentDesk already approves every tool on its internal server (the daemon's own
+      // permission cards gate writes); the speak approval is added without narrowing tools.
+      expect(startConfig).toEqual({
+        "mcp_servers.jagentdesk": {
+          url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          default_tools_approval_mode: "approve",
+          tools: { speak: { approval_mode: "approve" } },
+        },
+      });
+      expect(startConfig).not.toHaveProperty("mcp_servers");
+      expect(startConfig?.["mcp_servers.jagentdesk"]).not.toHaveProperty("enabled_tools");
+      appServer.completeTurn();
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
   test("preapproves only granted tools on the injected Codex MCP server", async () => {
     const session = createSession({
       modeId: undefined,
