@@ -205,6 +205,8 @@ export interface AgentCapabilityFlags {
   supportsSessionListing?: boolean;
   supportsDynamicModes: boolean;
   supportsMcpServers: boolean;
+  /** When false, HTTP MCP servers (such as JAgentDesk's loopback endpoint) are not supported even if stdio MCP works. */
+  supportsHttpMcpServers?: boolean;
   supportsNativeJAgentDeskTools?: boolean;
   supportsReasoningStream: boolean;
   supportsToolInvocations: boolean;
@@ -780,10 +782,17 @@ export interface AgentLaunchContext {
    */
   hideProviderConnectors?: string[];
   /**
+   * Runtime-only permission for project-controlled Pi resources. This must be
+   * derived from the owning workspace, never persisted in AgentSessionConfig.
+   */
+  approveProjectResources?: boolean;
+  /**
    * Runtime-only internal JAgentDesk tools. This must never be persisted into
    * AgentSessionConfig; providers may adapt it to their native tool surface.
    */
   jagentdeskTools?: JAgentDeskToolCatalog;
+  /** True while JAgentDesk voice mode is active for this session launch (never persisted). */
+  voiceToolsEnabled?: boolean;
 }
 
 export interface AgentCreateSessionOptions {

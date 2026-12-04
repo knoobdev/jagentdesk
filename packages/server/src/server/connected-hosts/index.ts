@@ -25,7 +25,11 @@ import {
   type HostAdd,
   type HostUpdate,
 } from "@jagentdesk/protocol/hosts";
-import type { DaemonPermission, WSHelloMessage } from "@jagentdesk/protocol/messages";
+import {
+  WSTunnelHelloMessageSchema,
+  type DaemonPermission,
+  type WSHelloMessage,
+} from "@jagentdesk/protocol/messages";
 
 export class HostError extends Error {
   constructor(
@@ -636,6 +640,18 @@ export class ConnectedHosts {
       send: (data) => {
         const binary = typeof data !== "string";
         if (closed) throw new HostError("host_offline", "Host is offline");
+        if (
+          !helloSent &&
+          !binary &&
+          WSTunnelHelloMessageSchema.safeParse(JSON.parse(data as string)).success
+        ) {
+          // Paseo #11561: a browser tunnel. The destination redeems the ticket under this link's
+          // ceiling; its identity was pinned when the link was accepted, so the tunnel's frames
+          // pass through without waiting for server_info.
+          helloSent = true;
+          verified = true;
+          clearTimeout(timer);
+        }
         if (!helloSent) {
           if (binary) throw new HostError("invalid_message", "Expected hello");
           const hello = JSON.parse(data as string) as WSHelloMessage;

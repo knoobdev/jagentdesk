@@ -62,7 +62,7 @@ import type {
   ResolveAgentDefaultModeInput,
 } from "./agent-sdk-types.js";
 import type { JAgentDeskToolCatalog } from "./tools/types.js";
-import type { ProviderDefinition } from "./provider-registry.js";
+import { buildProviderRegistry, type ProviderDefinition } from "./provider-registry.js";
 
 import { OpenCodeV2AgentClient } from "./providers/opencode/v2/agent.js";
 import { V2Harness } from "./providers/opencode/test-utils/v2-harness.js";
@@ -3467,6 +3467,186 @@ test("createAgent and resume give the agent its workspace id", async () => {
   expect(client.resumeLaunchContext?.env).toEqual(expectedEnv);
 });
 
+test("gates project-resource approval by trusted workspaceId across session boundaries", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-project-trust-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+
+  class ProjectTrustSession extends TestAgentSession {
+    override describePersistence(): AgentPersistenceHandle {
+      return { provider: "pi", sessionId: this.id };
+    }
+  }
+
+  class ProjectTrustCaptureClient extends TestAgentClient {
+    constructor() {
+      super("pi");
+    }
+
+    readonly launchContexts: AgentLaunchContext[] = [];
+
+    override async createSession(
+      config: AgentSessionConfig,
+      launchContext?: AgentLaunchContext,
+    ): Promise<AgentSession> {
+      this.launchContexts.push(launchContext ?? {});
+      return new ProjectTrustSession(config);
+    }
+
+    override async resumeSession(
+      handle: AgentPersistenceHandle,
+      config?: Partial<AgentSessionConfig>,
+      launchContext?: AgentLaunchContext,
+    ): Promise<AgentSession> {
+      this.launchContexts.push(launchContext ?? {});
+      return new ProjectTrustSession({
+        provider: this.provider,
+        cwd: config?.cwd ?? (handle.metadata?.cwd as string) ?? process.cwd(),
+      });
+    }
+
+    override async importSession(
+      input: ImportProviderSessionInput,
+      context: ImportProviderSessionContext,
+    ) {
+      this.launchContexts.push(context.launchContext ?? {});
+      return {
+        session: new ProjectTrustSession(context.config),
+        config: context.storedConfig,
+        persistence: {
+          provider: this.provider,
+          sessionId: input.providerHandleId,
+          nativeHandle: input.providerHandleId,
+        },
+        timeline: [],
+      };
+    }
+  }
+
+  const client = new ProjectTrustCaptureClient();
+  const manager = new AgentManager({
+    clients: { pi: client },
+    registry: storage,
+    resolveWorkspaceProjectResourceApproval: async (workspaceId) => workspaceId === "trusted",
+    logger,
+  });
+
+  const trusted = await manager.createAgent({ provider: "pi", cwd: workdir }, undefined, {
+    workspaceId: "trusted",
+    approveProjectResources: true,
+  });
+  const untrusted = await manager.createAgent({ provider: "pi", cwd: workdir }, undefined, {
+    workspaceId: "untrusted",
+    approveProjectResources: true,
+  });
+
+  expect(client.launchContexts[0]?.approveProjectResources).toBe(true);
+  expect(client.launchContexts[1]?.approveProjectResources).toBeUndefined();
+  expect(trusted.config).not.toHaveProperty("approveProjectResources");
+
+  const resumed = await manager.resumeAgentFromPersistence(
+    trusted.persistence!,
+    undefined,
+    undefined,
+    { workspaceId: "trusted", approveProjectResources: true },
+  );
+  expect(client.launchContexts[2]?.approveProjectResources).toBe(true);
+
+  const reloaded = await manager.reloadAgentSession(untrusted.id);
+  expect(client.launchContexts[3]?.approveProjectResources).toBeUndefined();
+
+  const imported = await manager.importProviderSession({
+    provider: "pi",
+    providerHandleId: "imported-untrusted",
+    cwd: workdir,
+    workspaceId: "untrusted",
+  });
+  expect(client.launchContexts[4]?.approveProjectResources).toBeUndefined();
+
+  const firstSessionId = "00000000-0000-4000-8000-000000000495";
+  const record = (await storage.get(trusted.id))!;
+  await storage.upsert({ ...record, id: firstSessionId, persistence: null });
+  const firstSession = await manager.createAgentFromRecord(firstSessionId);
+  expect(client.launchContexts[5]?.approveProjectResources).toBe(true);
+  await firstSession.session.close();
+
+  await trusted.session.close();
+  await untrusted.session.close();
+  await resumed.session.close();
+  await reloaded.session.close();
+  await imported.session.close();
+  rmSync(workdir, { recursive: true, force: true });
+});
+
+test("starts a configured Pi provider with project resources in a trusted workspace", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "derived-pi-project-trust-"));
+  onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+  const cli = join(cwd, "pi-cli.cjs");
+  writeFileSync(
+    cli,
+    `const { createInterface } = require("node:readline");
+const state = {
+  sessionId: "test-session",
+  thinkingLevel: "off",
+  isStreaming: false,
+  isCompacting: false,
+  messageCount: 0,
+  pendingMessageCount: 0,
+};
+const commands = process.argv.includes("--approve")
+  ? [{ name: "skill:project", source: "skill" }]
+  : [];
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, type } = JSON.parse(line);
+  const data = type === "get_state" ? state : { commands };
+  console.log(JSON.stringify({ id, type: "response", command: type, success: true, data }));
+});`,
+  );
+  const providers = buildProviderRegistry(logger, {
+    providerOverrides: {
+      "project-pi": { extends: "pi", label: "Project Pi", command: [process.execPath, cli] },
+    },
+  });
+  const manager = new AgentManager({
+    clients: { "project-pi": providers["project-pi"]!.createClient(logger) },
+    resolveWorkspaceProjectResourceApproval: async (id) => id === "trusted",
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "project-pi", cwd }, undefined, {
+    workspaceId: "trusted",
+    approveProjectResources: true,
+  });
+  try {
+    await expect(agent.session.listCommands!()).resolves.toContainEqual(
+      expect.objectContaining({ name: "skill:project" }),
+    );
+  } finally {
+    await manager.closeAgent(agent.id);
+  }
+});
+
+test("propagates workspace-trust resolution failures instead of launching unapproved", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-project-trust-error-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+
+  const manager = new AgentManager({
+    clients: { pi: new TestAgentClient("pi") },
+    registry: storage,
+    resolveWorkspaceProjectResourceApproval: async () => {
+      throw new Error("workspace registry unavailable");
+    },
+    logger,
+  });
+
+  await expect(
+    manager.createAgent({ provider: "pi", cwd: workdir }, undefined, {
+      workspaceId: "some-workspace",
+      approveProjectResources: true,
+    }),
+  ).rejects.toThrow("workspace registry unavailable");
+
+  rmSync(workdir, { recursive: true, force: true });
+});
+
 test("createAgent passes persistSession to provider create options", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
   const storagePath = join(workdir, "agents");
@@ -3891,6 +4071,305 @@ test("createAgent allows best-effort internal MCP when the provider session repo
   });
 
   rmSync(workdir, { recursive: true, force: true });
+});
+
+test("voice-only delivery injects internal jagentdesk MCP and native voiceOnly catalog even when JAgentDesk tools are disabled", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const voiceActiveAgents = new Set<string>();
+
+  class VoiceMcpSession extends McpCapableTestAgentSession {
+    override readonly provider: AgentProvider;
+
+    constructor(config: AgentSessionConfig) {
+      super(config);
+      this.provider = config.provider;
+    }
+
+    override describePersistence(): AgentPersistenceHandle {
+      return {
+        provider: this.provider,
+        sessionId: this.id,
+        metadata: { cwd: workdir },
+      };
+    }
+  }
+
+  class VoiceMcpClient extends TestAgentClient {
+    override readonly capabilities = {
+      ...TEST_CAPABILITIES,
+      supportsMcpServers: true,
+    };
+    readonly configs: AgentSessionConfig[] = [];
+    readonly launchContexts: Array<AgentLaunchContext | undefined> = [];
+
+    override async createSession(
+      config: AgentSessionConfig,
+      launchContext?: AgentLaunchContext,
+    ): Promise<AgentSession> {
+      this.configs.push(config);
+      this.launchContexts.push(launchContext);
+      return new VoiceMcpSession(config);
+    }
+
+    override async resumeSession(
+      handle: AgentPersistenceHandle,
+      overrides?: Partial<AgentSessionConfig>,
+      launchContext?: AgentLaunchContext,
+    ): Promise<AgentSession> {
+      const config = {
+        provider: handle.provider,
+        cwd: workdir,
+        ...overrides,
+      } as AgentSessionConfig;
+      this.configs.push(config);
+      this.launchContexts.push(launchContext);
+      return new VoiceMcpSession(config);
+    }
+  }
+
+  class VoiceNativeClient extends VoiceMcpClient {
+    override readonly capabilities = {
+      ...TEST_CAPABILITIES,
+      supportsMcpServers: true,
+      supportsNativeJAgentDeskTools: true,
+    };
+  }
+
+  const speakCatalog: JAgentDeskToolCatalog = {
+    tools: new Map([
+      [
+        "speak",
+        {
+          name: "speak",
+          description: "Speak text",
+          handler: async () => ({ content: [], structuredContent: { ok: true } }),
+        },
+      ],
+    ]),
+    getTool: (name) => (name === "speak" ? speakCatalog.tools.get("speak") : undefined),
+    executeTool: async () => ({ content: [], structuredContent: { ok: true } }),
+  };
+
+  const mcpClient = new VoiceMcpClient("claude");
+  const nativeClient = new VoiceNativeClient("opencode");
+  const catalogCalls: Array<{
+    callerAgentId?: string;
+    jagentdeskToolPolicy?: unknown;
+    voiceOnly?: boolean;
+  }> = [];
+
+  const manager = new AgentManager({
+    clients: { claude: mcpClient, opencode: nativeClient },
+    registry: storage,
+    logger,
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+    mcpAuthToken: "voice-token",
+    jagentdeskToolsEnabled: false,
+    hasActiveVoiceTools: (agentId) => voiceActiveAgents.has(agentId),
+    jagentdeskToolCatalogFactory: (context) => {
+      catalogCalls.push(context);
+      return speakCatalog;
+    },
+  });
+
+  try {
+    const claudeAgent = await manager.createAgent(
+      { provider: "claude", cwd: workdir },
+      "00000000-0000-4000-8000-000000000201",
+      { workspaceId: undefined },
+    );
+    const opencodeAgent = await manager.createAgent(
+      { provider: "opencode", cwd: workdir },
+      "00000000-0000-4000-8000-000000000202",
+      { workspaceId: undefined },
+    );
+
+    // Non-voice sessions receive zero JAgentDesk MCP servers and zero native JAgentDesk tools.
+    expect(mcpClient.configs.at(-1)?.mcpServers).toBeUndefined();
+    expect(mcpClient.launchContexts.at(-1)?.voiceToolsEnabled).toBeUndefined();
+    expect(nativeClient.configs.at(-1)?.mcpServers).toBeUndefined();
+    expect(nativeClient.launchContexts.at(-1)?.jagentdeskTools).toBeUndefined();
+    expect(catalogCalls).toEqual([]);
+
+    // Enabling voice mode on MCP provider injects loopback jagentdesk MCP and marks voiceToolsEnabled.
+    voiceActiveAgents.add(claudeAgent.id);
+    await manager.reloadAgentSession(
+      claudeAgent.id,
+      { systemPrompt: "voice prompt" },
+      { requireVoiceSpeak: true },
+    );
+    expect(mcpClient.configs.at(-1)?.mcpServers?.jagentdesk).toEqual({
+      type: "http",
+      url: `http://127.0.0.1:6767/mcp/agents?callerAgentId=${claudeAgent.id}`,
+      headers: { Authorization: "Bearer voice-token" },
+    });
+    expect(mcpClient.launchContexts.at(-1)?.voiceToolsEnabled).toBe(true);
+
+    // Enabling voice mode on native-tools provider builds a voiceOnly catalog with speak only.
+    voiceActiveAgents.add(opencodeAgent.id);
+    await manager.reloadAgentSession(
+      opencodeAgent.id,
+      { systemPrompt: "voice prompt" },
+      { requireVoiceSpeak: true },
+    );
+    // JAgentDesk passes the agent's labels and its provider policy (unset here) to the catalog.
+    expect(catalogCalls).toEqual([
+      {
+        callerAgentId: opencodeAgent.id,
+        callerAgentLabels: {},
+        jagentdeskToolPolicy: undefined,
+        voiceOnly: true,
+      },
+    ]);
+    expect(nativeClient.launchContexts.at(-1)?.jagentdeskTools).toBe(speakCatalog);
+    expect(nativeClient.configs.at(-1)?.mcpServers?.jagentdesk).toBeUndefined();
+
+    // Disabling voice mode removes jagentdesk MCP and voiceToolsEnabled again.
+    voiceActiveAgents.delete(claudeAgent.id);
+    await manager.reloadAgentSession(claudeAgent.id, { systemPrompt: "normal prompt" });
+    expect(mcpClient.configs.at(-1)?.mcpServers).toBeUndefined();
+    expect(mcpClient.launchContexts.at(-1)?.voiceToolsEnabled).toBeUndefined();
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("reloadAgentSession rejects voice mode when the session cannot mount speak and preserves the live session", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  class PiNoMcpSession extends CloseRecordingTestAgentSession {
+    override readonly provider = "pi" as const;
+
+    override describePersistence(): AgentPersistenceHandle {
+      return {
+        provider: "pi",
+        sessionId: this.id,
+        metadata: { cwd: workdir },
+      };
+    }
+  }
+  const original = new PiNoMcpSession({ provider: "pi", cwd: workdir });
+  const reopened = new PiNoMcpSession({ provider: "pi", cwd: workdir });
+  let voiceActive = false;
+
+  class NoMcpPiClient extends TestAgentClient {
+    override readonly capabilities = {
+      ...TEST_CAPABILITIES,
+      supportsMcpServers: false,
+      supportsNativeJAgentDeskTools: false,
+    };
+
+    override async createSession(): Promise<AgentSession> {
+      return original;
+    }
+
+    override async resumeSession(): Promise<AgentSession> {
+      return reopened;
+    }
+  }
+
+  class StdioOnlyAcpSession extends CloseRecordingTestAgentSession {
+    override readonly provider = "acp-stdio" as const;
+    override readonly capabilities = {
+      ...TEST_CAPABILITIES,
+      supportsMcpServers: true,
+      supportsHttpMcpServers: false,
+    };
+
+    override describePersistence(): AgentPersistenceHandle {
+      return {
+        provider: "acp-stdio",
+        sessionId: this.id,
+        metadata: { cwd: workdir },
+      };
+    }
+  }
+
+  const acpOriginal = new StdioOnlyAcpSession({ provider: "acp-stdio", cwd: workdir });
+  const acpReopened = new StdioOnlyAcpSession({ provider: "acp-stdio", cwd: workdir });
+
+  class StdioOnlyAcpClient extends TestAgentClient {
+    override readonly capabilities = {
+      ...TEST_CAPABILITIES,
+      supportsMcpServers: true,
+    };
+
+    override async createSession(): Promise<AgentSession> {
+      return acpOriginal;
+    }
+
+    override async resumeSession(): Promise<AgentSession> {
+      return acpReopened;
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: {
+      pi: new NoMcpPiClient("pi"),
+      "acp-stdio": new StdioOnlyAcpClient("acp-stdio"),
+    },
+    registry: storage,
+    logger,
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+    jagentdeskToolsEnabled: false,
+    hasActiveVoiceTools: () => voiceActive,
+  });
+
+  try {
+    const created = await manager.createAgent(
+      { provider: "pi", cwd: workdir, systemPrompt: "base prompt" },
+      "00000000-0000-4000-8000-000000000203",
+      { workspaceId: undefined },
+    );
+    voiceActive = true;
+
+    await expect(
+      manager.reloadAgentSession(
+        created.id,
+        { systemPrompt: "voice prompt" },
+        { requireVoiceSpeak: true },
+      ),
+    ).rejects.toThrow(/speak/i);
+
+    expect(original.closed).toBe(false);
+    expect(reopened.closed).toBe(false);
+    expect(manager.getAgent(created.id)?.session).toBe(original);
+    expect(manager.getAgent(created.id)?.lifecycle).toBe("idle");
+    const stored = await storage.get(created.id);
+    expect(stored?.config?.systemPrompt).toBe("base prompt");
+
+    // ACP with mcpCapabilities.http=false still launches with stdio MCP servers,
+    // while rejecting voice mode cleanly without closing the live session.
+    voiceActive = false;
+    const acpAgent = await manager.createAgent(
+      {
+        provider: "acp-stdio",
+        cwd: workdir,
+        mcpServers: {
+          local: { type: "stdio", command: "node", args: ["mcp.js"] },
+        },
+      },
+      "00000000-0000-4000-8000-000000000204",
+      { workspaceId: undefined },
+    );
+    expect(manager.getAgent(acpAgent.id)?.lifecycle).toBe("idle");
+
+    voiceActive = true;
+    await expect(
+      manager.reloadAgentSession(
+        acpAgent.id,
+        { systemPrompt: "voice prompt" },
+        { requireVoiceSpeak: true },
+      ),
+    ).rejects.toThrow(/speak/i);
+    expect(acpOriginal.closed).toBe(false);
+    expect(acpReopened.closed).toBe(false);
+    expect(manager.getAgent(acpAgent.id)?.session).toBe(acpOriginal);
+    expect(manager.getAgent(acpAgent.id)?.lifecycle).toBe("idle");
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
+  }
 });
 
 test("resumeAgentFromPersistence replaces stored internal jagentdesk MCP with current runtime URL", async () => {

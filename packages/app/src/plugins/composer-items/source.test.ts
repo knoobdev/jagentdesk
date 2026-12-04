@@ -4,7 +4,12 @@ import { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import { PluginTranslationRuntime } from "@jagentdesk/plugin/client/host";
 import { QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The workspace layout handle reaches expo-router, whose CommonJS build requires React Native's
+// Flow source, which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn(), replace: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import { providersSnapshotQueryRoot } from "@/data/providers-snapshot";
 import { queryClient } from "@/data/query-client";
 import { type ProviderSnapshotEntry } from "@jagentdesk/protocol/agent-types";

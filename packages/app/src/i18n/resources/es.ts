@@ -2024,9 +2024,12 @@ export const es: TranslationResources = {
         description: "Únete a tu tailnet para una conexión directa.",
       },
     },
+    hostPassword: {
+      title: "Contraseña de {{host}}",
+      label: "Contraseña del host",
+    },
     direct: {
       title: "Conexión directa",
-      helper: "Ingrese la dirección de un servidorJAgentDesk.",
       fields: {
         host: "Host",
         port: "Puerto",
@@ -2035,10 +2038,10 @@ export const es: TranslationResources = {
         useSsl: "Usar SSL",
         connectionUri: "URI de conexión",
       },
-      advanced: {
-        label: "Avanzado",
-        show: "Mostrar avanzado",
-        hide: "Ocultar avanzado",
+      modes: {
+        form: "Formulario",
+        uri: "URI",
+        uriOnlyLink: "Los enlaces de emparejamiento solo funcionan como URI",
       },
       passwordVisibility: {
         show: "Mostrar contraseña",
@@ -3564,6 +3567,28 @@ export const es: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Evaluación",
+      health: "Estado",
+      review: "Análisis de seguridad",
+      checksPassed: "{{passed}} de {{total}} comprobaciones",
+      signals: { hygiene: "Higiene", maintenance: "Mantenimiento" },
+      reviewStatuses: { passed: "Superado", failed: "Fallido" },
+      repositoryScan: "Análisis del repositorio {{commit}}",
+      npmScan: "Análisis del paquete npm {{version}}",
+      findings: "{{blocking}} bloqueantes, {{advisory}} de aviso",
+      scannedOn: "analizado el {{date}}",
+      noReview: "Esta entrada del catálogo aún no tiene análisis de seguridad.",
+      reviewCaption:
+        "Comprobaciones automáticas del catálogo de la comunidad, no una revisión manual.",
+    },
+    updates: {
+      title: "Actualizaciones",
+      release: "Versión {{version}}",
+      push: "Último push al repositorio",
+      open: "Abrir",
+    },
+    related: { title: "Plugins relacionados" },
     detail: {
       author: "Author",
       version: "Version",

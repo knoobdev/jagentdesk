@@ -2016,9 +2016,12 @@ export const ja: TranslationResources = {
         description: "tailnet に参加して直接接続します。",
       },
     },
+    hostPassword: {
+      title: "{{host}} のパスワード",
+      label: "ホストのパスワード",
+    },
     direct: {
       title: "直接接続",
-      helper: "JAgentDeskサーバーのアドレスを入力してください。",
       fields: {
         host: "ホスト",
         port: "ポート",
@@ -2027,10 +2030,10 @@ export const ja: TranslationResources = {
         useSsl: "SSLを使用",
         connectionUri: "接続URI",
       },
-      advanced: {
-        label: "詳細設定",
-        show: "詳細設定を表示",
-        hide: "詳細設定を非表示",
+      modes: {
+        form: "フォーム",
+        uri: "URI",
+        uriOnlyLink: "ペアリングリンクはURIでのみ使用できます",
       },
       passwordVisibility: {
         show: "パスワードを表示",
@@ -3551,6 +3554,27 @@ export const ja: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "スコアカード",
+      health: "健全性",
+      review: "セキュリティスキャン",
+      checksPassed: "{{total}}件中{{passed}}件",
+      signals: { hygiene: "品質", maintenance: "メンテナンス" },
+      reviewStatuses: { passed: "合格", failed: "不合格" },
+      repositoryScan: "リポジトリのスキャン {{commit}}",
+      npmScan: "npmパッケージのスキャン {{version}}",
+      findings: "ブロッキング{{blocking}}件、注意{{advisory}}件",
+      scannedOn: "{{date}}にスキャン",
+      noReview: "このエントリにはまだセキュリティスキャンがありません。",
+      reviewCaption: "コミュニティカタログによる自動チェックで、手動レビューではありません。",
+    },
+    updates: {
+      title: "更新",
+      release: "{{version}}をリリース",
+      push: "リポジトリへの最終プッシュ",
+      open: "開く",
+    },
+    related: { title: "関連プラグイン" },
     detail: {
       author: "Author",
       version: "Version",

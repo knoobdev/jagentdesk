@@ -16,6 +16,7 @@ export { SidebarRow, SidebarSeparator } from "../sidebar-kit";
 export { DocumentFrame } from "@/file-panels/document-frame";
 
 export { Icon } from "../icons";
+export { ProviderIcon } from "../provider-icon";
 
 export { Action, Combobox, Select, Toggle } from "./composer-controls";
 

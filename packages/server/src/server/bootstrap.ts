@@ -1,3 +1,4 @@
+import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import {
   CROSS_PROVIDER_CHILDREN_DISABLED,
   FAILOVER_DISABLED,
@@ -36,7 +37,10 @@ import { createBotAgentTools } from "./bots/agent-tools.js";
 import { isBotBackgroundRun } from "./bots/runtime.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { PROVIDER_BACKGROUND_REFRESH_INTERVAL_MS } from "./agent/provider-refresh-schedule.js";
-import { resolveJAgentDeskToolPolicy } from "./agent/jagentdesk-tool-policy.js";
+import {
+  isJAgentDeskToolPolicyEnabled,
+  resolveJAgentDeskToolPolicy,
+} from "./agent/jagentdesk-tool-policy.js";
 import { BuiltinPluginLoader } from "./plugins/builtin/index.js";
 import { withTimeout } from "../utils/promise-timeout.js";
 import { describeHookWorkspace } from "./plugins/lifecycle/index.js";
@@ -201,7 +205,7 @@ import { formatAttachmentContentDisposition } from "./file-download/content-disp
 import type { OpenAiSpeechProviderConfig } from "./speech/providers/openai/config.js";
 import type { LocalSpeechProviderConfig } from "./speech/providers/local/config.js";
 import type { RequestedSpeechProviders } from "./speech/speech-types.js";
-import { createSpeechService } from "./speech/speech-runtime.js";
+import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
 import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
 import { AgentManager } from "./agent/agent-manager.js";
 import { AgentTimelineSnapshots } from "./agent/agent-timeline-snapshots.js";
@@ -595,6 +599,8 @@ export interface JAgentDeskDaemon {
 
 export interface JAgentDeskDaemonDependencies {
   hostCapabilities?: HostCapabilityService;
+  /** Test seam: a speech service instead of the configured one. */
+  speechService?: SpeechService;
   botsTriggerSource?: BotTriggerSource;
   slackApiBaseUrl?: string;
   /** Test seams for the bot connectors (spec 37.10–37.12); production runs `gh`, `glab` and api.telegram.org. */
@@ -747,11 +753,13 @@ export async function createJAgentDeskDaemon(
   const bootstrapStart = performance.now();
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
-  const speechService = createSpeechService({
-    logger,
-    openaiConfig: config.openai,
-    speechConfig: config.speech,
-  });
+  const speechService =
+    dependencies.speechService ??
+    createSpeechService({
+      logger,
+      openaiConfig: config.openai,
+      speechConfig: config.speech,
+    });
   const daemonConfigStore = new DaemonConfigStore(
     config.jagentdeskHome,
     createInitialMutableDaemonConfig(config),
@@ -1220,7 +1228,10 @@ export async function createJAgentDeskDaemon(
   });
   // Remaining quota per provider for failover and list_child_providers (spec 40 §4–§5).
   const providerQuota = new ProviderQuotaTracker(new ProviderUsageService({ logger }));
+  const hasActiveVoiceTools = (agentId: string): boolean =>
+    wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
   const agentManager: AgentManager = new AgentManager({
+    hasActiveVoiceTools,
     pluginLifecycle: pluginRuntime,
     timelineSnapshots,
     resolveContinuityConfig: () => {
@@ -1252,6 +1263,15 @@ export async function createJAgentDeskDaemon(
     // Insights records billed turns; agents cannot run before the built-ins start.
     onUsageBilled: (billed) => builtinDaemon.port("usageHistory")?.record(billed),
     mcpAuthToken: agentMcpAuthToken,
+    resolveWorkspaceProjectResourceApproval: async (workspaceId, cwd) => {
+      const workspace = await workspaceRegistry.get(workspaceId);
+      return (
+        workspace !== null &&
+        workspace.archivedAt === null &&
+        workspace.untrustedSource === undefined &&
+        createRealpathAwarePathMatcher(workspace.cwd)(cwd)
+      );
+    },
     logger,
   });
   // Spec 04 §27b item 3b: shims first on every agent's PATH, BROWSER on the `.js` one.
@@ -2234,13 +2254,16 @@ export async function createJAgentDeskDaemon(
     );
   };
   agentManager.setJAgentDeskToolCatalogFactory(createAgentToolCatalog);
-  agentManager.setJAgentDeskToolsEnabled(config.mcpInjectIntoAgents !== false);
+  agentManager.setJAgentDeskToolsEnabled(
+    config.mcpEnabled !== false && config.mcpInjectIntoAgents !== false,
+  );
   setAgentProviderToolsEnabled(config.mcpEnabled !== false && config.mcpInjectIntoAgents !== false);
 
   const mcpEnabled = config.mcpEnabled ?? true;
-  let agentMcpBaseUrl: string | null = null;
-  let agentMcpRequestHandler: express.RequestHandler | null = null;
-  if (mcpEnabled) {
+  let agentMcpRequestHandler: express.RequestHandler;
+  // Mounted even with MCP turned off: an agent in voice mode still reaches its `speak` tool over
+  // loopback (Paseo #11161); every other request then gets 404.
+  {
     const agentMcpRoute = "/mcp/agents";
     const normalizeAgentMcpProtocol = createAgentMcpProtocolNormalizer(logger);
 
@@ -2275,17 +2298,24 @@ export async function createJAgentDeskDaemon(
         ),
       ];
     };
-    const createAgentMcpSession = async (callerAgentId?: string) => {
-      if (callerAgentId) {
+    const createAgentMcpSession = async (
+      callerAgentId?: string,
+      options?: { voiceOnly?: boolean },
+    ) => {
+      const voiceOnly = options?.voiceOnly === true;
+      if (callerAgentId && !voiceOnly) {
         const { stale } = await agentManager.refreshPluginTools(callerAgentId);
         if (stale) agentToolCatalogs.invalidate(callerAgentId);
       }
       const catalog = agentToolCatalogs.get(
         callerAgentId ?? null,
-        agentToolCatalogParts(callerAgentId),
+        [voiceOnly ? "voice-only" : "general", ...agentToolCatalogParts(callerAgentId)],
         () => {
           const started = performance.now();
-          const built = createAgentToolCatalog({ callerAgentId });
+          const built = createAgentToolCatalog({
+            callerAgentId,
+            ...(voiceOnly ? { voiceOnly: true } : {}),
+          });
           logger.debug(
             { callerAgentId, tools: built.tools.size, ms: Math.round(performance.now() - started) },
             "agent_tool_catalog_built",
@@ -2308,6 +2338,20 @@ export async function createJAgentDeskDaemon(
       req: express.Request,
       res: express.Response,
     ): Promise<void> => {
+      const callerAgentIdRaw = req.query.callerAgentId;
+      let callerAgentId: string | undefined;
+      if (typeof callerAgentIdRaw === "string") {
+        callerAgentId = callerAgentIdRaw;
+      } else if (Array.isArray(callerAgentIdRaw) && typeof callerAgentIdRaw[0] === "string") {
+        callerAgentId = callerAgentIdRaw[0];
+      }
+      const voiceActive = Boolean(callerAgentId && hasActiveVoiceTools(callerAgentId));
+      const isActiveLoopbackVoiceRequest =
+        voiceActive && isLoopbackRemoteAddress(req.socket.remoteAddress);
+      if (!mcpEnabled && !isActiveLoopbackVoiceRequest) {
+        res.status(404).json({ error: "Agent MCP endpoint disabled" });
+        return;
+      }
       // This route is exempt from the global daemon-password middleware, so it
       // authenticates here using the injected capability token (or a valid
       // daemon password). Without this, a password-protected daemon would be
@@ -2349,15 +2393,19 @@ export async function createJAgentDeskDaemon(
           });
           return;
         }
-        const callerAgentIdRaw = req.query.callerAgentId;
-        let callerAgentId: string | undefined;
-        if (typeof callerAgentIdRaw === "string") {
-          callerAgentId = callerAgentIdRaw;
-        } else if (Array.isArray(callerAgentIdRaw) && typeof callerAgentIdRaw[0] === "string") {
-          callerAgentId = callerAgentIdRaw[0];
-        }
         normalizeAgentMcpProtocol({ request: req, callerAgentId });
-        const { handler } = await createAgentMcpSession(callerAgentId);
+        // Paseo #11161: with agent tools off, an agent in voice mode still gets its `speak` tool
+        // from a voice-only catalog.
+        const policy = callerAgentId
+          ? agentManager.getJAgentDeskToolPolicy(callerAgentId)
+          : undefined;
+        const generalToolsEnabled =
+          mcpEnabled &&
+          agentManager.isJAgentDeskToolsEnabled() &&
+          isJAgentDeskToolPolicyEnabled(policy);
+        const { handler } = await createAgentMcpSession(callerAgentId, {
+          voiceOnly: voiceActive && !generalToolsEnabled,
+        });
         try {
           // express.json() already consumed the stream, so hand the parsed body over.
           await toNodeHandler(handler)(
@@ -2390,20 +2438,14 @@ export async function createJAgentDeskDaemon(
     app.post(agentMcpRoute, handleAgentMcpRequest);
     app.get(agentMcpRoute, handleAgentMcpRequest);
     app.delete(agentMcpRoute, handleAgentMcpRequest);
-    logger.info({ route: agentMcpRoute }, "Agent MCP server mounted on main app");
+    logger.info({ route: agentMcpRoute, mcpEnabled }, "Agent MCP server mounted on main app");
     agentMcpRequestHandler = handleAgentMcpRequest;
-  } else {
-    logger.info("Agent MCP HTTP endpoint disabled");
   }
 
   // Local agents reach /mcp/agents and /api/terminal-activity over HTTP loopback. Unix-socket,
   // named-pipe, and non-loopback daemons get a dedicated 127.0.0.1:0 endpoint for just those routes.
   loopbackAgentEndpoint = createLoopbackAgentEndpoint({
-    handleAgentMcpRequest:
-      agentMcpRequestHandler ??
-      ((_req, res) => {
-        res.status(404).json({ error: "Agent MCP endpoint disabled" });
-      }),
+    handleAgentMcpRequest: agentMcpRequestHandler,
     handleTerminalActivityRequest,
   });
 
@@ -2499,13 +2541,15 @@ export async function createJAgentDeskDaemon(
                 `Internal loopback agent endpoint listening on http://${startedAgentEndpoint.target.host}:${startedAgentEndpoint.target.port}`,
               );
             }
+            // The agent manager decides per launch whether an agent gets the endpoint: with
+            // "Enable tools" on, or while the agent is in voice mode (Paseo #11161).
             const mcpBaseUrl = mcpEnabled ? loopbackAgentEndpoint.getMcpBaseUrl() : null;
-            agentMcpBaseUrl = config.mcpInjectIntoAgents === false ? null : mcpBaseUrl;
-            agentManager.setMcpBaseUrl(agentMcpBaseUrl);
-            agentManager.setJAgentDeskToolsEnabled(config.mcpInjectIntoAgents !== false);
+            agentManager.setMcpBaseUrl(loopbackAgentEndpoint.getMcpBaseUrl());
+            agentManager.setJAgentDeskToolsEnabled(
+              mcpEnabled && config.mcpInjectIntoAgents !== false,
+            );
             daemonConfigStore.onFieldChange("mcp.injectIntoAgents", (value) => {
-              agentManager.setMcpBaseUrl(value ? mcpBaseUrl : null);
-              agentManager.setJAgentDeskToolsEnabled(value !== false);
+              agentManager.setJAgentDeskToolsEnabled(mcpEnabled && value !== false);
               setAgentProviderToolsEnabled(mcpEnabled && value !== false);
             });
             daemonConfigStore.onFieldChange("appendSystemPrompt", (value) => {

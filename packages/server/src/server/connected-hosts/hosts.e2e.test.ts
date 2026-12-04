@@ -7,6 +7,14 @@ import {
   type TestJAgentDeskDaemon,
 } from "../test-utils/jagentdesk-daemon.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
+import { once } from "node:events";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import { createHostChannelTransport } from "@jagentdesk/client/node";
+import {
+  decodeNetworkTunnelFrame,
+  encodeNetworkTunnelFrame,
+  type DecodedNetworkTunnelFrame,
+} from "@jagentdesk/protocol/network-tunnel";
 
 let a: TestJAgentDeskDaemon, b: TestJAgentDeskDaemon, ca: DaemonClient, cb: DaemonClient;
 beforeAll(async () => {
@@ -82,4 +90,108 @@ test("two-sided SAS admits a daemon key, keeps it private, routes under grants a
   await ca.removeHost(host.registrationId);
   expect(JSON.parse(await readFile(join(a.jagentdeskHome, "hosts.json"), "utf8"))).toEqual([]);
   await api.dispose();
+}, 45000);
+
+async function pairBIntoA(): Promise<string> {
+  const offer = await cb.beginSasPairing();
+  let bCode: string | undefined;
+  const stop = cb.subscribeRawMessages((message) => {
+    if (message.type === "pairing.sas.changed") bCode = message.payload.code;
+  });
+  const pairing = await ca.beginHostPairing({ connection: offer.link, label: "B" });
+  await expect.poll(() => bCode).toBe(pairing.code);
+  await cb.confirmSasPairing(offer.pk, true);
+  const host = await ca.confirmHostPairing(pairing.transactionId, true);
+  stop();
+  await expect.poll(async () => (await ca.listHosts()).hosts[0]?.status).toBe("connected");
+  return host.serverId!;
+}
+
+// Paseo #11561: the desktop browser proxy reaches a routed host by running tunnel_hello over a
+// host channel of the origin daemon.
+test("a routed tunnel_hello through A reaches B's network tunnel and returns a full HTTP response", async () => {
+  const body = "hello from B through A";
+  const http = createTcpServer((socket) => {
+    socket.once("data", () =>
+      socket.end(
+        `HTTP/1.1 200 OK\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`,
+      ),
+    );
+  });
+  http.listen(0, "127.0.0.1");
+  await once(http, "listening");
+  const httpPort = (http.address() as AddressInfo).port;
+  expect(ca.getLastServerInfoMessage()?.features?.routedNetworkTunnel).toBe(true);
+  const serverId = await pairBIntoA();
+
+  const routed = new DaemonClient({
+    url: "ws://host-route/ws",
+    clientId: crypto.randomUUID(),
+    reconnect: { enabled: false },
+    transportFactory: createHostChannelTransport(ca, serverId, crypto.randomUUID(), null),
+  });
+  let transport: ReturnType<ReturnType<typeof createHostChannelTransport>> | null = null;
+  try {
+    await routed.connect();
+    expect(routed.getLastServerInfoMessage()?.features?.routedNetworkTunnel).toBe(true);
+    const { ticket } = await routed.createNetworkTunnelTicket();
+
+    // The channel opens as soon as it is created; listen before it can.
+    transport = createHostChannelTransport(
+      ca,
+      serverId,
+      crypto.randomUUID(),
+      null,
+    )({ url: "ws://host-route/ws" });
+    const opened = new Promise<void>((resolve, reject) => {
+      transport!.onOpen(resolve);
+      transport!.onError(reject);
+    });
+    const texts: unknown[] = [];
+    const frames: DecodedNetworkTunnelFrame[] = [];
+    transport.onMessage((data, binary) => {
+      if (binary) frames.push(decodeNetworkTunnelFrame(data as Uint8Array));
+      else texts.push(JSON.parse(String(data)));
+    });
+    await opened;
+    await transport.send(JSON.stringify({ type: "tunnel_hello", ticket }));
+    await expect.poll(() => texts.length, { timeout: 10000 }).toBeGreaterThan(0);
+    expect(texts[0]).toMatchObject({ type: "tunnel_ready" });
+
+    await transport.send(
+      encodeNetworkTunnelFrame({ type: "open", streamId: 1, host: "127.0.0.1", port: httpPort }),
+    );
+    await expect
+      .poll(() => frames.some((frame) => frame.type === "opened" && frame.streamId === 1))
+      .toBe(true);
+    await transport.send(
+      encodeNetworkTunnelFrame({
+        type: "data",
+        streamId: 1,
+        data: new TextEncoder().encode("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+      }),
+    );
+    await expect
+      .poll(
+        () =>
+          frames.some(
+            (frame) =>
+              (frame.type === "half_close" || frame.type === "close") && frame.streamId === 1,
+          ),
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    const response = Buffer.concat(
+      frames.flatMap((frame) =>
+        frame.type === "data" && frame.streamId === 1 ? [Buffer.from(frame.data)] : [],
+      ),
+    ).toString("utf8");
+    expect(response).toContain("HTTP/1.1 200 OK");
+    expect(response.endsWith(body)).toBe(true);
+    expect(texts).toHaveLength(1);
+  } finally {
+    transport?.close();
+    await routed.close();
+    await new Promise<void>((resolve) => http.close(() => resolve()));
+  }
 }, 45000);

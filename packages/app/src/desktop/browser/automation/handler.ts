@@ -740,9 +740,5 @@ function browserAutomationFailure(params: {
 }
 
 function isLoadsLocallyReason(reason: string): boolean {
-  return (
-    reason === "daemon_update_required" ||
-    reason === "routed_unsupported" ||
-    reason === "transport_unsupported"
-  );
+  return reason === "daemon_update_required" || reason === "transport_unsupported";
 }

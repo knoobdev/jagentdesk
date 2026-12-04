@@ -2,7 +2,12 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
-import { Alert, SegmentedControl } from "../../../packages/app/src/plugins/builtin/host-api";
+import {
+  Alert,
+  HostCapabilityNotes,
+  SegmentedControl,
+  type HostCapabilityNote,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { ValueButton } from "./buttons";
 import { AccountsSection } from "./accounts-section";
 import { InstallSection } from "./install-section";
@@ -17,6 +22,13 @@ const SECTIONS = [
   { value: "accounts" as const, label: "Accounts", testID: "sideload-tab-accounts" },
   { value: "install" as const, label: "Install", testID: "sideload-tab-install" },
   { value: "installed" as const, label: "Installed apps", testID: "sideload-tab-installed" },
+];
+
+// What each section needs from the host. Signing, Export signed IPA and Apple ID management
+// need neither, so a missing tool is a note here, never a turned-off plugin (ADR-0085).
+const HOST_TOOL_NOTES: readonly HostCapabilityNote[] = [
+  { id: "iosSideload", label: "Install on iPhones and iPads" },
+  { id: "androidPhysical", label: "Install on Android phones" },
 ];
 
 export function SideloadPane({
@@ -40,6 +52,14 @@ export function SideloadPane({
   }
   return (
     <View style={styles.pane} testID="sideload-pane">
+      <View style={styles.notice}>
+        <HostCapabilityNotes
+          serverId={serverId}
+          notes={HOST_TOOL_NOTES}
+          intro="Signing apps and managing Apple IDs work without these tools."
+          testID="sideload-host-tools"
+        />
+      </View>
       <View style={styles.bar}>
         <SegmentedControl options={SECTIONS} value={section} onValueChange={setSection} size="sm" />
       </View>

@@ -12,7 +12,7 @@
  * 5. Cleanup: Kill daemon and remove temp dirs after each test
  */
 
-import { mkdtemp, rm, mkdir } from "fs/promises";
+import { copyFile, mkdtemp, rm, mkdir } from "fs/promises";
 import { existsSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -160,6 +160,13 @@ export async function createTempDirs(): Promise<{ jagentdeskHome: string; workDi
   // Create the agents directory that the daemon expects
   const agentsDir = join(jagentdeskHome, "agents");
   await mkdir(agentsDir, { recursive: true });
+
+  // Opt-in: seed the home with a config (for example one that turns real providers and usage
+  // sources off) so a test daemon never reaches the developer's accounts.
+  const seedConfig = process.env.JAGENTDESK_TEST_DAEMON_CONFIG;
+  if (seedConfig) {
+    await copyFile(seedConfig, join(jagentdeskHome, "config.json"));
+  }
 
   return { jagentdeskHome, workDir };
 }

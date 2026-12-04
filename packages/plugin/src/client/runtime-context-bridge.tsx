@@ -10,6 +10,10 @@ import {
   usePluginComposersSource,
 } from "./composer.js";
 import { PluginNewWorkspaceProvider, usePluginNewWorkspaceValue } from "./new-workspace.js";
+import {
+  PluginWorkspaceLayoutProvider,
+  usePluginWorkspaceLayoutSource,
+} from "./workspace-layout.js";
 
 export type PluginRuntimeContextBridge = (children: ReactNode) => ReactNode;
 
@@ -22,6 +26,7 @@ export function usePluginRuntimeContextBridge(): PluginRuntimeContextBridge {
   const composer = usePluginComposerValue();
   const composers = usePluginComposersSource();
   const newWorkspace = usePluginNewWorkspaceValue();
+  const workspaceLayouts = usePluginWorkspaceLayoutSource();
 
   if (!jagentdesk || !rpc) {
     throw new Error("Plugin UI must run inside a contributed plugin surface");
@@ -46,10 +51,17 @@ export function usePluginRuntimeContextBridge(): PluginRuntimeContextBridge {
       ) : (
         withComposers
       );
-      const content = composer ? (
-        <PluginComposerProvider composer={composer}>{withNewWorkspace}</PluginComposerProvider>
+      const withWorkspaceLayouts = workspaceLayouts ? (
+        <PluginWorkspaceLayoutProvider source={workspaceLayouts}>
+          {withNewWorkspace}
+        </PluginWorkspaceLayoutProvider>
       ) : (
         withNewWorkspace
+      );
+      const content = composer ? (
+        <PluginComposerProvider composer={composer}>{withWorkspaceLayouts}</PluginComposerProvider>
+      ) : (
+        withWorkspaceLayouts
       );
       return (
         <JAgentDeskApiProvider jagentdesk={jagentdesk}>
@@ -59,6 +71,6 @@ export function usePluginRuntimeContextBridge(): PluginRuntimeContextBridge {
         </JAgentDeskApiProvider>
       );
     },
-    [composer, composers, newWorkspace, jagentdesk, rpc, state, translations],
+    [composer, composers, newWorkspace, jagentdesk, rpc, state, translations, workspaceLayouts],
   );
 }

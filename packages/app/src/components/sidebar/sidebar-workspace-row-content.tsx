@@ -25,6 +25,7 @@ import {
 } from "lucide-react-native";
 import { bySizing } from "@/components/ui/control-geometry";
 import { HostBadge } from "@/components/sidebar/host-badge";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
 import { WorkspaceHoverCard } from "@/components/workspace-hover-card";
 import type { HostBadgeModel } from "@/hosts/appearance";
@@ -72,6 +73,7 @@ const ThemedFolder = withUnistyles(Folder);
 const ThemedFolderGit2 = withUnistyles(FolderGit2);
 const ThemedGlobe = withUnistyles(Globe);
 const ThemedSquareTerminal = withUnistyles(SquareTerminal);
+const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 
 /**
  * react-native-svg's extractGradient reads stopColor off the child elements structurally,
@@ -117,6 +119,7 @@ export function SidebarWorkspaceRowFrame({
   isDragging = false,
   isEditingTitle = false,
   isSelectionMode = false,
+  showArchiveIndicator = false,
   children,
 }: {
   workspace: SidebarWorkspaceEntry;
@@ -124,6 +127,8 @@ export function SidebarWorkspaceRowFrame({
   isEditingTitle?: boolean;
   /** Hover cards would cover neighbouring rows while the user clicks through a selection. */
   isSelectionMode?: boolean;
+  /** An archiving row shows no hover card. */
+  showArchiveIndicator?: boolean;
   children: (input: {
     isHovered: boolean;
     contextMenuOpen: boolean;
@@ -151,7 +156,7 @@ export function SidebarWorkspaceRowFrame({
       workspace={workspace}
       prHint={workspace.prHint}
       isDragging={isDragging}
-      disabled={contextMenuOpen || isSelectionMode}
+      disabled={contextMenuOpen || isSelectionMode || showArchiveIndicator}
     >
       {children({
         isHovered: isHovered && !contextMenuOpen,
@@ -173,6 +178,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   isHovered,
   isLoading,
   isCreating = false,
+  showArchiveIndicator,
   isSelectionMode = false,
   isBulkSelected = false,
   shortcutNumber = null,
@@ -191,6 +197,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   isHovered: boolean;
   isLoading: boolean;
   isCreating?: boolean;
+  /** Dims the row's status, title, and metadata while keeping the trailing spinner crisp. */
+  showArchiveIndicator?: boolean;
   isSelectionMode?: boolean;
   isBulkSelected?: boolean;
   shortcutNumber?: number | null;
@@ -215,23 +223,32 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   const hasTitleAccessory = Boolean(scriptIconKind || workspace.prHint || hostBadge);
   const workspaceBranchTextStyle = useMemo(
     // A checked row reads as hovered so the selection stands out.
-    () => workspaceBranchTextStyles(hasTitleAccessory, isHovered || isBulkSelected, isCreating),
-    [hasTitleAccessory, isHovered, isBulkSelected, isCreating],
+    () =>
+      workspaceBranchTextStyles(
+        hasTitleAccessory,
+        isHovered || isBulkSelected,
+        isCreating,
+        showArchiveIndicator === true,
+      ),
+    [hasTitleAccessory, isHovered, isBulkSelected, isCreating, showArchiveIndicator],
   );
+  const dimmedWhileArchiving = archivingDimStyle(showArchiveIndicator === true);
 
   return (
     <View style={styles.workspaceRowContent}>
       <View style={styles.workspaceRowMain}>
-        <WorkspaceLeadingVisual
-          workspace={workspace}
-          backdrop={backdrop}
-          leadingProjectName={leadingProjectName}
-          leadingProjectIconDataUri={leadingProjectIconDataUri}
-          isLoading={isLoading}
-          isSelectionMode={isSelectionMode}
-          isBulkSelected={isBulkSelected}
-          reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
-        />
+        <View style={dimmedWhileArchiving}>
+          <WorkspaceLeadingVisual
+            workspace={workspace}
+            backdrop={backdrop}
+            leadingProjectName={leadingProjectName}
+            leadingProjectIconDataUri={leadingProjectIconDataUri}
+            isLoading={isLoading}
+            isSelectionMode={isSelectionMode}
+            isBulkSelected={isBulkSelected}
+            reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
+          />
+        </View>
         <View style={styles.workspaceContentColumn}>
           <View style={styles.workspaceTitleRow}>
             <View style={styles.workspaceTitleLeft}>
@@ -260,12 +277,14 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
             </View>
             <View style={sidebarWorkspaceRowStyles.rowRight}>{children}</View>
           </View>
-          <WorkspaceBackgroundLine workspace={workspace} />
-          <View style={styles.pluginBadges}>
-            <PluginWorkspaceRowBadgeItems
-              serverId={workspace.serverId}
-              workspaceId={workspace.workspaceId}
-            />
+          <View style={dimmedWhileArchiving}>
+            <WorkspaceBackgroundLine workspace={workspace} />
+            <View style={styles.pluginBadges}>
+              <PluginWorkspaceRowBadgeItems
+                serverId={workspace.serverId}
+                workspaceId={workspace.workspaceId}
+              />
+            </View>
           </View>
         </View>
       </View>
@@ -335,6 +354,7 @@ function workspaceBranchTextStyles(
   hasTitleAccessory: boolean,
   emphasized: boolean,
   isCreating: boolean,
+  isArchiving: boolean,
 ) {
   return [
     styles.workspaceBranchText,
@@ -343,7 +363,12 @@ function workspaceBranchTextStyles(
       : styles.workspaceBranchTextFlexible,
     emphasized && styles.workspaceBranchTextHovered,
     isCreating && styles.workspaceBranchTextCreating,
+    isArchiving && styles.workspaceBranchTextArchiving,
   ];
+}
+
+function archivingDimStyle(isArchiving: boolean) {
+  return isArchiving ? styles.archivingDimmed : undefined;
 }
 
 /** The row's leading slot: a checkbox in select mode, else the project icon or the status dot. */
@@ -666,6 +691,7 @@ export function resolveTrailingActionVisibility({
   isTouchPlatform,
   showShortcut,
   isSelectionMode = false,
+  showArchiveIndicator = false,
 }: {
   hasDiffStat: boolean;
   hasArchiveAction: boolean;
@@ -673,7 +699,25 @@ export function resolveTrailingActionVisibility({
   isTouchPlatform: boolean;
   showShortcut: boolean;
   isSelectionMode?: boolean;
-}): { showDiffStat: boolean; showKebab: boolean; showArchiveButton: boolean; showScrim: boolean } {
+  showArchiveIndicator?: boolean;
+}): {
+  showDiffStat: boolean;
+  showKebab: boolean;
+  showArchiveButton: boolean;
+  showArchivingSpinner: boolean;
+  showScrim: boolean;
+} {
+  // Paseo #11574: while archiving, a neutral spinner takes the trailing slot. The diff stat stays
+  // rendered but hidden so the slot keeps its width and the title never reflows.
+  if (showArchiveIndicator) {
+    return {
+      showDiffStat: false,
+      showKebab: false,
+      showArchiveButton: false,
+      showArchivingSpinner: true,
+      showScrim: false,
+    };
+  }
   const allowRowActions = hasArchiveAction && !isSelectionMode;
   const showKebab = Boolean(allowRowActions && (isHovered || isTouchPlatform)) && !showShortcut;
   const showDiffStat = hasDiffStat && !showShortcut && (isHovered || !showKebab);
@@ -681,6 +725,7 @@ export function resolveTrailingActionVisibility({
     showDiffStat,
     showKebab,
     showArchiveButton: showKebab && isHovered && !isTouchPlatform,
+    showArchivingSpinner: false,
     showScrim: showDiffStat && showKebab,
   };
 }
@@ -707,6 +752,7 @@ export function SidebarWorkspaceTrailingActionOverlay({
   scrim = false,
   workspaceKey,
   onArchiveButtonPress,
+  showArchiveIndicator = false,
   children,
 }: {
   visible: boolean;
@@ -714,8 +760,25 @@ export function SidebarWorkspaceTrailingActionOverlay({
   scrim?: boolean;
   workspaceKey: string;
   onArchiveButtonPress?: () => void;
+  /** Replaces hover actions with a neutral spinner in the same trailing slot. */
+  showArchiveIndicator?: boolean;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
+  if (showArchiveIndicator) {
+    return (
+      <View
+        style={sidebarWorkspaceRowStyles.trailingActionOverlay}
+        testID="workspace-archive-pending-indicator"
+        accessibilityRole="progressbar"
+        accessibilityLabel={t("sidebar.workspace.actions.archiving")}
+      >
+        <View style={styles.archivingSpinnerSlot}>
+          <ThemedLoadingSpinner size={14} uniProps={foregroundMutedColorMapping} />
+        </View>
+      </View>
+    );
+  }
   if (!visible || !children) return null;
   return (
     <>
@@ -866,6 +929,18 @@ const styles = StyleSheet.create((theme) => ({
   },
   workspaceBranchTextCreating: {
     opacity: 0.92,
+  },
+  workspaceBranchTextArchiving: {
+    opacity: 0.45,
+  },
+  archivingDimmed: {
+    opacity: 0.55,
+  },
+  archivingSpinnerSlot: {
+    width: 18,
+    height: 20,
+    alignItems: "center",
+    justifyContent: "center",
   },
   workspaceBranchTextHovered: {
     opacity: 1,

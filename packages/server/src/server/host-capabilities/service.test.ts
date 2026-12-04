@@ -102,6 +102,24 @@ describe("HostCapabilityService", () => {
     expect(caps.androidDevices).toMatchObject({ state: "available", version: "1.0.41" });
   });
 
+  it("finds the go-ios the installer downloaded or the desktop bundles for Sideload", async () => {
+    const installed = "/home/user/.jagentdesk/tools/bin/ios";
+    const banner = { ok: true, stdout: '{"version":"1.3.2"}', stderr: "" };
+    const downloaded = await service(
+      host({ files: [installed] }),
+      runner({}, { [`${installed} version`]: banner }),
+    ).refresh();
+    expect(downloaded.iosSideload?.state).toBe("available");
+    const bundled = "/opt/jagentdesk/resources/go-ios/ios";
+    const desktop = await service(
+      host({ env: { JAGENTDESK_GO_IOS_BIN: bundled }, files: [bundled] }),
+      runner({}, { [`${bundled} version`]: banner }),
+    ).refresh();
+    expect(desktop.iosSideload?.state).toBe("available");
+    const none = await service(host({}), runner({}, {})).refresh();
+    expect(none.iosSideload).toMatchObject({ state: "missing_tool", installable: ["go-ios"] });
+  });
+
   it("tells a stopped Docker engine apart from a missing one", async () => {
     const caps = await service(host({}), runner({ docker: "/usr/local/bin/docker" }, {})).refresh();
     expect(caps.docker?.state).toBe("not_running");

@@ -237,7 +237,8 @@ Read the interface for each signature.
   (`buildSettingsHostSectionItemRoute`) passes `itemId`, so a detail page never asks which item.
 - Use one destination for desktop and mobile. `group: "Tools"` puts it in the sidebar's Tools
   group. Order comes from `APP_NAV_ORDER` in `packages/app/src/components/sidebar/nav-order.ts`;
-  add a new destination there. `hostCapabilities` hides it on hosts that report none of them.
+  add a new destination there. `hostCapabilities` hides it only on hosts whose OS runs none of
+  them; a missing tool is a note on the page ([Host tools](host-tools.md#app)).
 - A destination drills the sidebar into the feature's left panel only when the feature registers
   one for its segment. `routeSegments` adds list/detail segments, `shortTitle` sets the drill-in
   title, and `section: true` makes a desktop-only section that also replaces the header (Argo CD).

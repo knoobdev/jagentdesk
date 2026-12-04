@@ -1,6 +1,8 @@
+import { CancelledError } from "@tanstack/react-query";
 import type { AudioEngine } from "@/audio";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { PluginExecutionApprovals } from "./execution-approval/store";
+import { fetchProvidersSnapshot } from "@/data/providers-snapshot";
 import type { PluginRegistry } from "./registry";
 import { pluginSettingsKey, pluginSettingsPrefix } from "./settings/query";
 interface CatalogSyncInput {
@@ -10,6 +12,7 @@ interface CatalogSyncInput {
   connected: boolean;
   /** `null` while `server_info` has not yet arrived for this host. */
   supported: boolean | null;
+  supportsProviderSnapshots?: boolean;
   registry: Pick<
     PluginRegistry,
     "installCatalog" | "getSnapshot" | "removeHost" | "setCatalogStatus"
@@ -32,6 +35,7 @@ export function syncPluginCatalog({
   audio,
   connected,
   supported,
+  supportsProviderSnapshots = false,
   registry,
   approvals,
   isBundledPlugin,
@@ -83,10 +87,25 @@ export function syncPluginCatalog({
       applying = false;
     }
   };
+  // Paseo #4664: load the host's provider snapshot (and with it plugin provider icons) before the
+  // catalog installs, so a plugin's ProviderIcon renders the right icon on first paint.
+  const abortController = new AbortController();
+  const prepareProviderIcons = async () => {
+    if (!supportsProviderSnapshots) return;
+    try {
+      await fetchProvidersSnapshot({ client, serverId, cwd: null, signal: abortController.signal });
+    } catch (error) {
+      if (!cancelled && !(error instanceof CancelledError)) {
+        console.warn(`[Plugins] Failed to load provider icons for ${serverId}`, error);
+      }
+    }
+  };
   const refresh = (replacePluginId?: string) => {
-    refreshQueue = refreshQueue.then(() => {
+    refreshQueue = refreshQueue.then(async () => {
       if (cancelled) return undefined;
       registry.setCatalogStatus(serverId, "loading");
+      await prepareProviderIcons();
+      if (cancelled) return undefined;
       return Promise.all([client.getPluginCatalog(), approvals?.load()])
         .then(([catalog]) => {
           if (!cancelled) {
@@ -148,5 +167,6 @@ export function syncPluginCatalog({
     unsubscribe();
     unsubscribeApprovals?.();
     approvals?.clearHostPending(serverId);
+    abortController.abort();
   };
 }

@@ -1,3 +1,8 @@
+import type {
+  HostDaemonTransportSpec,
+  HostOriginTransportSpec,
+  HostTransportSpec,
+} from "@jagentdesk/protocol/host-target";
 import { Platform } from "react-native";
 import { getElectronHost } from "@/desktop/electron/host";
 import type { BrowserKeyboardPolicy } from "@/desktop/browser/shortcuts";
@@ -149,20 +154,10 @@ export interface DesktopAttachedBrowserRegistration {
   webContentsId: number;
 }
 
-export type DesktopBrowserProxyTarget =
-  | {
-      type: "directTcp";
-      endpoint: string;
-      useTls?: boolean;
-    }
-  | {
-      type: "relay";
-      serverId: string;
-      relayEndpoint: string;
-      useTls?: boolean;
-      daemonPublicKeyB64: string;
-      minimumSecurityMode?: "protected";
-    };
+// The browser proxy target is the shared transport contract (Paseo #11577).
+export type DesktopBrowserProxyDaemonTarget = HostDaemonTransportSpec;
+export type DesktopBrowserProxyOriginTarget = HostOriginTransportSpec;
+export type DesktopBrowserProxyTarget = HostTransportSpec;
 
 export type DesktopBrowserProxyStatus = "idle" | "connecting" | "ready" | "reconnecting" | "error";
 

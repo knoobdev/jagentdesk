@@ -7,10 +7,12 @@ import {
   type PluginClientStateSource,
   JAgentDeskApiProvider,
   PluginRpcProvider,
+  PluginWorkspaceLayoutProvider,
 } from "@jagentdesk/plugin/client/host";
 import { useMemo, type ReactNode } from "react";
 import { createPluginClientStateSource } from "./client-state/source";
 import type { InstalledPlugin } from "./types";
+import { pluginWorkspaceLayoutSource } from "./workspace-layout";
 import { usePluginSurfaceRuntime } from "./surface-runtime";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 
@@ -41,7 +43,10 @@ export function PluginRuntimeBoundary({
       <JAgentDeskApiProvider jagentdesk={runtime.jagentdesk}>
         <PluginRpcProvider invoke={runtime.invoke} subscribe={runtime.subscribe}>
           <PluginComposersProvider source={pluginComposersSource(plugin)}>
-            <PluginClientStateProvider source={source}>{content}</PluginClientStateProvider>
+            {/* Where `useWorkspaceLayout` gets its handles (Paseo #11328). */}
+            <PluginWorkspaceLayoutProvider source={pluginWorkspaceLayoutSource(plugin)}>
+              <PluginClientStateProvider source={source}>{content}</PluginClientStateProvider>
+            </PluginWorkspaceLayoutProvider>
           </PluginComposersProvider>
         </PluginRpcProvider>
       </JAgentDeskApiProvider>

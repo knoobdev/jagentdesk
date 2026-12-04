@@ -455,8 +455,7 @@ export class PluginService {
       const manifest = await readPluginManifest(directory);
       assertPluginCompatibility({ ...manifest, version: this.daemonVersion, runtime: "daemon" });
       const pluginId = PluginIdSchema.parse(input.id ?? manifest.id);
-      if (this.builtinPluginIds.has(pluginId))
-        throw new Error(`Plugin ID "${pluginId}" is reserved for a built-in plugin`);
+      this.assertPluginIdNotReserved(pluginId);
       if (this.configStore.get().plugins?.[pluginId]) {
         throw new Error(
           `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
@@ -486,9 +485,7 @@ export class PluginService {
     id?: string;
     ref?: string;
   }): Promise<PluginListItem> {
-    if (input.id && this.builtinPluginIds.has(input.id)) {
-      throw new Error(`Plugin ID "${input.id}" is reserved for a built-in plugin`);
-    }
+    if (input.id) this.assertPluginIdNotReserved(input.id);
     const directDirectory = path.resolve(input.source);
     const explicit = /^(npm:|github:|git:(?!\/\/))/.test(input.source);
     const directInfo = await stat(directDirectory).catch(() => null);
@@ -514,8 +511,7 @@ export class PluginService {
       try {
         await this.checkRequirements(candidate.directory);
         pluginId = PluginIdSchema.parse(input.id ?? candidate.defaultId);
-        if (this.builtinPluginIds.has(pluginId))
-          throw new Error(`Plugin ID "${pluginId}" is reserved for a built-in plugin`);
+        this.assertPluginIdNotReserved(pluginId);
         if (this.configStore.get().plugins?.[pluginId]) {
           throw new Error(
             `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
@@ -1144,6 +1140,15 @@ export class PluginService {
     return this.managedSources;
   }
 
+  private assertPluginIdNotReserved(pluginId: string): void {
+    // "jagentdesk/<panel>" names JAgentDesk's own panels to plugins (Paseo #11328).
+    if (pluginId === "jagentdesk") {
+      throw new Error(`Plugin ID "${pluginId}" is reserved for JAgentDesk`);
+    }
+    if (this.builtinPluginIds.has(pluginId)) {
+      throw new Error(`Plugin ID "${pluginId}" is reserved for a built-in plugin`);
+    }
+  }
   private requireSource(pluginId: string): PluginSource {
     PluginIdSchema.parse(pluginId);
     const source = this.configStore.get().plugins?.[pluginId];

@@ -2047,9 +2047,12 @@ export const fr: TranslationResources = {
         description: "Rejoignez votre tailnet pour une connexion directe.",
       },
     },
+    hostPassword: {
+      title: "Mot de passe pour {{host}}",
+      label: "Mot de passe de l’hôte",
+    },
     direct: {
       title: "Connexion directe",
-      helper: "Saisissez l\u2019adresse d\u2019un serveur JAgentDesk.",
       fields: {
         host: "H\u00F4te",
         port: "Port",
@@ -2058,10 +2061,10 @@ export const fr: TranslationResources = {
         useSsl: "Utiliser SSL",
         connectionUri: "URI de connexion",
       },
-      advanced: {
-        label: "Options avanc\u00E9es",
-        show: "Afficher les options avanc\u00E9es",
-        hide: "Masquer les options avanc\u00E9es",
+      modes: {
+        form: "Formulaire",
+        uri: "URI",
+        uriOnlyLink: "Les liens d’association ne fonctionnent qu’en URI",
       },
       passwordVisibility: {
         show: "Afficher le mot de passe",
@@ -3611,6 +3614,28 @@ export const fr: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Bilan",
+      health: "Santé",
+      review: "Analyse de sécurité",
+      checksPassed: "{{passed}} vérifications sur {{total}}",
+      signals: { hygiene: "Hygiène", maintenance: "Maintenance" },
+      reviewStatuses: { passed: "Réussie", failed: "Échouée" },
+      repositoryScan: "Analyse du dépôt {{commit}}",
+      npmScan: "Analyse du paquet npm {{version}}",
+      findings: "{{blocking}} bloquants, {{advisory}} avertissements",
+      scannedOn: "analysé le {{date}}",
+      noReview: "Cette entrée du catalogue n’a pas encore d’analyse de sécurité.",
+      reviewCaption:
+        "Vérifications automatiques du catalogue communautaire, pas une revue manuelle.",
+    },
+    updates: {
+      title: "Mises à jour",
+      release: "Version {{version}} publiée",
+      push: "Dernier push sur le dépôt",
+      open: "Ouvrir",
+    },
+    related: { title: "Plugins associés" },
     detail: {
       author: "Author",
       version: "Version",

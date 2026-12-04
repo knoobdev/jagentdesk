@@ -6,6 +6,7 @@ import type { ComponentType } from "react";
 import type { JAgentDeskApi } from "@jagentdesk/client";
 import type { AgentTimelineItem, JsonValue } from "@jagentdesk/protocol/agent-types";
 import type { ZodType, input as ZodInput, output as ZodOutput } from "zod";
+import type { PluginWorkspaceLayout } from "./workspace-layout.js";
 import type {
   PluginRpcContract,
   PluginSubscribeOptions,
@@ -147,6 +148,14 @@ export type PluginIcon<Props extends PluginIconProps = PluginIconProps> =
   | PluginSerializableIcon
   | ComponentType<Props>;
 
+export interface PluginProviderIconProps {
+  provider: string;
+  /** Target host ID. Defaults to the current plugin installation's host. */
+  hostId?: string;
+  size?: number;
+  color?: string;
+}
+
 export type { PluginIconProps } from "../icons.js";
 
 export type PluginPanelLocation = "workspace" | "explorer";
@@ -163,6 +172,8 @@ interface PluginWorkspacePanelBase<Text extends PluginText = string> {
 }
 
 export interface PluginTab {
+  /** This tab in its workspace's layout, as `useWorkspaceLayout` reads and arranges it. */
+  readonly id: string;
   setModified(modified: boolean): void;
   readonly state: unknown;
   setState(state: JsonValue): void;
@@ -277,7 +288,16 @@ export interface PluginClientContext extends PluginCommandCapabilities {
     contribution: PluginTimelineRendererContribution<Schema>,
   ): PluginCleanup;
   onNotificationOpen(handler: PluginNotificationOpenHandler): PluginCleanup;
-
+  /**
+   * A handle on a workspace's panes and tabs on this client, for any workspace of the plugin's
+   * host. Components use `useWorkspaceLayout`, which returns the same handle.
+   */
+  workspaceLayout(workspaceId: string): PluginWorkspaceLayout;
+  // COMPAT(pluginOpenPanel): added in v0.12.11, remove after 2027-06-01
+  /**
+   * @deprecated Use `workspaceLayout(workspaceId).open({ panelId }, { placement })`, then
+   * `navigation.openWorkspace` when the user is somewhere else.
+   */
   openPanel(id: string, options: PluginClientOpenPanelOptions): void;
 
   /**
@@ -399,6 +419,10 @@ export interface PluginGlobalCommandContext extends PluginCommandCapabilities {
 export interface PluginWorkspaceCommandContext extends PluginCommandCapabilities {
   context: "workspace";
   workspace: PluginWorkspaceSnapshot;
+  /** The panes and tabs of `workspace`. */
+  workspaceLayout: PluginWorkspaceLayout;
+  // COMPAT(pluginOpenPanel): added in v0.12.11, remove after 2027-06-01
+  /** @deprecated Use `workspaceLayout.open({ panelId }, { placement })`. */
   openPanel(id: string, options?: PluginOpenPanelOptions): void;
 }
 
@@ -406,6 +430,13 @@ export interface PluginAgentCommandContext extends PluginCommandCapabilities {
   context: "agent";
   workspace: PluginWorkspaceSnapshot;
   agent: PluginAgentSnapshot;
+  /** The panes and tabs of `workspace`. */
+  workspaceLayout: PluginWorkspaceLayout;
+  // COMPAT(pluginOpenPanel): added in v0.12.11, remove after 2027-06-01
+  /**
+   * @deprecated Use `workspaceLayout.open({ panelId }, { placement })`. An agent panel takes
+   * `params: { agentId: agent.id }`.
+   */
   openPanel(id: string, options?: PluginOpenPanelOptions): void;
 }
 

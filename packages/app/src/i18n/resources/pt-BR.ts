@@ -2008,9 +2008,12 @@ export const ptBR: TranslationResources = {
         description: "Entre na sua tailnet para uma conexão direta.",
       },
     },
+    hostPassword: {
+      title: "Senha de {{host}}",
+      label: "Senha do host",
+    },
     direct: {
       title: "Conexão direta",
-      helper: "Informe o endereço de um servidor JAgentDesk.",
       fields: {
         host: "Host",
         port: "Porta",
@@ -2019,10 +2022,10 @@ export const ptBR: TranslationResources = {
         useSsl: "Usar SSL",
         connectionUri: "URI da conexão",
       },
-      advanced: {
-        label: "Avançado",
-        show: "Mostrar avançado",
-        hide: "Ocultar avançado",
+      modes: {
+        form: "Formulário",
+        uri: "URI",
+        uriOnlyLink: "Links de pareamento só funcionam como URI",
       },
       passwordVisibility: {
         show: "Mostrar senha",
@@ -3547,6 +3550,27 @@ export const ptBR: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Avaliação",
+      health: "Saúde",
+      review: "Verificação de segurança",
+      checksPassed: "{{passed}} de {{total}} verificações",
+      signals: { hygiene: "Higiene", maintenance: "Manutenção" },
+      reviewStatuses: { passed: "Aprovado", failed: "Reprovado" },
+      repositoryScan: "Verificação do repositório {{commit}}",
+      npmScan: "Verificação do pacote npm {{version}}",
+      findings: "{{blocking}} bloqueantes, {{advisory}} de aviso",
+      scannedOn: "verificado em {{date}}",
+      noReview: "Esta entrada do catálogo ainda não tem verificação de segurança.",
+      reviewCaption: "Verificações automáticas do catálogo da comunidade, não uma revisão manual.",
+    },
+    updates: {
+      title: "Atualizações",
+      release: "Versão {{version}} lançada",
+      push: "Último push no repositório",
+      open: "Abrir",
+    },
+    related: { title: "Plugins relacionados" },
     detail: {
       author: "Author",
       version: "Version",

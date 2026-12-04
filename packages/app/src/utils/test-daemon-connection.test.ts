@@ -1,5 +1,10 @@
 import { createHostLogger } from "@/runtime/host-logger";
-import { connectToDaemon, describeConnectTimeout } from "./test-daemon-connection";
+import {
+  connectToDaemon,
+  DaemonConnectionTestError,
+  describeConnectTimeout,
+  getConnectionAuthFailureReason,
+} from "./test-daemon-connection";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClientConfig } from "@jagentdesk/client/internal/daemon-client";
 import type { DaemonConnectionDependencies, DaemonProbeClient } from "./test-daemon-connection";
@@ -276,5 +281,32 @@ describe("describeConnectTimeout", () => {
 
   it("keeps the plain sentence for a client that reports no stage", () => {
     expect(describeConnectTimeout({ lastError: null })).toBe("Connection timed out");
+  });
+});
+
+describe("getConnectionAuthFailureReason", () => {
+  it("reads the daemon's password close reasons", () => {
+    expect(
+      getConnectionAuthFailureReason(
+        new DaemonConnectionTestError("Transport closed", {
+          reason: "Password required",
+          lastError: null,
+        }),
+      ),
+    ).toBe("password_required");
+    expect(
+      getConnectionAuthFailureReason(
+        new DaemonConnectionTestError("Incorrect password", { reason: null, lastError: null }),
+      ),
+    ).toBe("incorrect_password");
+  });
+
+  it("ignores failures that are not about the password", () => {
+    expect(
+      getConnectionAuthFailureReason(
+        new DaemonConnectionTestError("connect ECONNREFUSED", { reason: null, lastError: null }),
+      ),
+    ).toBeNull();
+    expect(getConnectionAuthFailureReason("Password required")).toBeNull();
   });
 });

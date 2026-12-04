@@ -1843,8 +1843,8 @@ export class Session {
             agentStorage: this.agentStorage,
             logger: this.sessionLogger,
           }),
-        reloadAgentSession: (agentId, overrides) =>
-          this.agentManager.reloadAgentSession(agentId, overrides),
+        reloadAgentSession: (agentId, overrides, reloadOptions) =>
+          this.agentManager.reloadAgentSession(agentId, overrides, reloadOptions),
         sendSpokenInput: async (agentId, text) => {
           await this.handleSendAgentMessage(
             agentId,
@@ -6058,7 +6058,12 @@ export class Session {
           handle,
           effectiveOverrides,
           undefined,
-          { workspaceId: matched?.record.workspaceId },
+          {
+            workspaceId: matched?.record.workspaceId,
+            internal: matched?.record.internal,
+            approveProjectResources: true,
+          },
+          { purpose: "interactive" },
         );
       } catch (error) {
         if (matched?.didUnarchive && matched.originalArchivedAt) {

@@ -2065,9 +2065,12 @@ export const ru: TranslationResources = {
         description: "Подключитесь к своему tailnet для прямого соединения.",
       },
     },
+    hostPassword: {
+      title: "Пароль для {{host}}",
+      label: "Пароль хоста",
+    },
     direct: {
       title: "Прямое подключение",
-      helper: "Введите адрес сервера JAgentDesk.",
       fields: {
         host: "Host",
         port: "Порт",
@@ -2076,10 +2079,10 @@ export const ru: TranslationResources = {
         useSsl: "Использовать SSL",
         connectionUri: "URI подключения",
       },
-      advanced: {
-        label: "Передовой",
-        show: "Показать расширенные",
-        hide: "Скрыть расширенные",
+      modes: {
+        form: "Форма",
+        uri: "URI",
+        uriOnlyLink: "Ссылки для сопряжения работают только как URI",
       },
       passwordVisibility: {
         show: "Показать пароль",
@@ -3613,6 +3616,27 @@ export const ru: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Оценка",
+      health: "Состояние",
+      review: "Проверка безопасности",
+      checksPassed: "{{passed}} из {{total}} проверок",
+      signals: { hygiene: "Качество", maintenance: "Поддержка" },
+      reviewStatuses: { passed: "Пройдена", failed: "Не пройдена" },
+      repositoryScan: "Проверка репозитория {{commit}}",
+      npmScan: "Проверка npm-пакета {{version}}",
+      findings: "блокирующих: {{blocking}}, предупреждений: {{advisory}}",
+      scannedOn: "проверено {{date}}",
+      noReview: "Для этой записи каталога ещё нет проверки безопасности.",
+      reviewCaption: "Автоматические проверки каталога сообщества, а не ручной обзор.",
+    },
+    updates: {
+      title: "Обновления",
+      release: "Выпущена версия {{version}}",
+      push: "Последний push в репозиторий",
+      open: "Открыть",
+    },
+    related: { title: "Похожие плагины" },
     detail: {
       author: "Author",
       version: "Version",

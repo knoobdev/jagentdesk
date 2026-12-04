@@ -60,3 +60,21 @@ export function providersSnapshotQuery(input: {
     },
   };
 }
+
+/**
+ * Fetches the providers snapshot outside React and records its provider icons, so a consumer that
+ * renders before any query runs (a plugin's ProviderIcon on install) already sees them. An aborted
+ * fetch records nothing.
+ */
+export async function fetchProvidersSnapshot(input: {
+  client: Pick<DaemonClient, "getProvidersSnapshot">;
+  serverId: string;
+  cwd: string | null;
+  signal?: AbortSignal;
+}) {
+  const snapshot = await input.client.getProvidersSnapshot(
+    providersSnapshotRequestOptions({ cwd: input.cwd }),
+  );
+  if (!input.signal?.aborted) replaceProviderSnapshotIcons(input.serverId, snapshot.entries);
+  return snapshot;
+}

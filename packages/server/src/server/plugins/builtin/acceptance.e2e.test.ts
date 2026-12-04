@@ -284,7 +284,9 @@ test("36.6 #6: turning sharing off disconnects real scoped guests and stops the 
   }
 }, 30_000);
 
-test("probing Devices stays pending and settling probes pushes built-in availability to clients", async () => {
+// Spec 26 / ADR-0085: a host with none of the device tools keeps Devices, Workbench and Sideload on
+// and listed; their pages say what to install.
+test("settling probes pushes built-in availability, and missing tools keep device features on", async () => {
   let settle!: () => void;
   const gate = new Promise<void>((resolve) => {
     settle = resolve;
@@ -314,8 +316,6 @@ test("probing Devices stays pending and settling probes pushes built-in availabi
     appVersion: "0.9.59",
   });
   const pushed: BuiltinPluginListItem[][] = [];
-  const devicesUnavailable = () =>
-    pushed.at(-1)?.find(({ id }) => id === "devices")?.available === false;
   try {
     await connection.connect();
     const pending = (await connection.listBuiltinPlugins()).find(({ id }) => id === "devices")!;
@@ -326,13 +326,20 @@ test("probing Devices stays pending and settling probes pushes built-in availabi
     );
     // Flush the client's event-demand update before allowing the probes to finish.
     await connection.listBuiltinPlugins();
+    const before = pushed.length;
     settle();
     await capabilities.refresh();
-    await expect.poll(devicesUnavailable).toBe(true);
-    expect(pushed.at(-1)?.find(({ id }) => id === "devices")?.unavailableReason).toContain("adb");
-    expect(
-      (await connection.listBuiltinPlugins()).find(({ id }) => id === "workbench")?.available,
-    ).toBe(false);
+    await expect.poll(() => pushed.length).toBeGreaterThan(before);
+    expect(capabilities.snapshot().androidPhysical?.state).toBe("missing_tool");
+    expect(capabilities.snapshot().iosSideload?.state).toBe("missing_tool");
+    const listed = await connection.listBuiltinPlugins();
+    for (const id of ["devices", "workbench", "sideload"] as const) {
+      for (const plugins of [pushed.at(-1)!, listed]) {
+        const entry = plugins.find((plugin) => plugin.id === id)!;
+        expect(entry).toMatchObject({ enabled: true, available: true });
+        expect(entry.unavailableReason).toBeUndefined();
+      }
+    }
     unsubscribe();
   } finally {
     settle();

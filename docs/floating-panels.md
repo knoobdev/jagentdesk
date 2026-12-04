@@ -264,6 +264,16 @@ Do not treat `onChange(-1)` as a close by itself. In a stacked
 another pushed sheet. Close React state from `onDismiss`; use `onChange` only to
 track phase.
 
+A sheet whose owner may veto the close (unsaved work, the workspace file sheet in
+`screens/workspace/sheet-tabs.tsx`) passes `enableDismissOnClose={false}`: every close path parks
+it at index -1 with its content mounted, and the owner runs its guard, then snaps back to 0 or
+drops its state. Run that guard from the wrapper's `onClosed`, not only from `onChange(-1)`.
+Gorhom calls `onChange` only when a close ends at an index other than the one it recorded, and an
+interrupted mount animation leaves that record at -1, so the next close is invisible: the sheet
+parks with its backdrop over the app and every tap under it is lost. `onClosed` watches the close
+animation settle at the closed detent and reports it either way. Keep the guard idempotent if you
+listen to both.
+
 ## Gotcha 7 — Read safe-area insets where the overlay draws
 
 `WindowLayoutSurface` on a wide web layout pads the top inset (the status bar of an iOS Home

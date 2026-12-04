@@ -1961,9 +1961,12 @@ export const zhCN: TranslationResources = {
         description: "加入你的 tailnet 以直接连接。",
       },
     },
+    hostPassword: {
+      title: "{{host}} 的密码",
+      label: "主机密码",
+    },
     direct: {
       title: "直接连接",
-      helper: "输入 JAgentDesk server 的地址。",
       fields: {
         host: "Host",
         port: "端口",
@@ -1972,10 +1975,10 @@ export const zhCN: TranslationResources = {
         useSsl: "使用 SSL",
         connectionUri: "连接 URI",
       },
-      advanced: {
-        label: "高级",
-        show: "显示高级选项",
-        hide: "隐藏高级选项",
+      modes: {
+        form: "表单",
+        uri: "URI",
+        uriOnlyLink: "配对链接只能以 URI 形式使用",
       },
       passwordVisibility: {
         show: "显示密码",
@@ -3471,6 +3474,27 @@ export const zhCN: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "评分卡",
+      health: "健康度",
+      review: "安全扫描",
+      checksPassed: "{{total}} 项中通过 {{passed}} 项",
+      signals: { hygiene: "规范性", maintenance: "维护" },
+      reviewStatuses: { passed: "通过", failed: "未通过" },
+      repositoryScan: "仓库扫描 {{commit}}",
+      npmScan: "npm 包扫描 {{version}}",
+      findings: "{{blocking}} 个阻断问题，{{advisory}} 个提示",
+      scannedOn: "扫描于 {{date}}",
+      noReview: "此目录条目暂无安全扫描。",
+      reviewCaption: "由社区目录自动检查，并非人工审核。",
+    },
+    updates: {
+      title: "更新",
+      release: "发布 {{version}}",
+      push: "最近一次推送到仓库",
+      open: "打开",
+    },
+    related: { title: "相关插件" },
     detail: {
       author: "Author",
       version: "Version",

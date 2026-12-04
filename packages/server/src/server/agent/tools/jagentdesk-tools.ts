@@ -1870,6 +1870,56 @@ function createToolCatalog(
   type TopLevelCreateAgentArgs = z.infer<typeof canonicalTopLevelCreateAgentArgsSchema>;
   type LegacyTopLevelCreateAgentArgs = z.infer<typeof legacyTopLevelCreateAgentArgsSchema>;
 
+  const registerSpeakTool = () => {
+    registerTool(
+      "speak",
+      {
+        title: "Speak",
+        description:
+          "Speak text to the user via daemon-managed voice output. Blocks until playback completes.",
+        inputSchema: {
+          text: z
+            .string()
+            .trim()
+            .min(1, "text is required")
+            .max(4000, "text must be 4000 characters or fewer"),
+        },
+        outputSchema: {
+          ok: z.boolean(),
+        },
+      },
+      async (args, context) => {
+        if (!callerAgentId) {
+          throw new JAgentDeskToolInputError(
+            "speak is only available to agent-scoped tool sessions",
+          );
+        }
+        const handler = resolveSpeakHandler?.(callerAgentId) ?? null;
+        if (!handler) {
+          throw new JAgentDeskToolInputError(
+            `No speak handler registered for your session '${callerAgentId}'`,
+          );
+        }
+        await handler({
+          text: args.text,
+          callerAgentId,
+          signal: context?.signal,
+        });
+        return {
+          content: [],
+          structuredContent: ensureValidJson({ ok: true }),
+        };
+      },
+    );
+  };
+
+  // Voice-only (Paseo #11161): an agent in voice mode with agent tools off gets `speak` and
+  // nothing else.
+  if (options.voiceOnly) {
+    registerSpeakTool();
+    return toCatalog();
+  }
+
   if (orchestrationRuntime && callerAgentId && callerOrchestrationContext) {
     registerOrchestrationTools({
       registerTool,
@@ -1923,7 +1973,7 @@ function createToolCatalog(
     "remote-tasks",
     "custom-providers",
   ];
-  // After the voice-only early return: the agentic browser's tools, then skill authoring.
+  // Last: the agentic browser's tools, then skill authoring.
   const trailingBuiltinTools: BuiltinPluginId[] = ["browser-tools", "skills"];
   builtinServerRegistry.registerAgentTools(
     builtinToolPlugins,
@@ -1954,8 +2004,7 @@ function createToolCatalog(
     builtinToolContext,
     "integrations",
   );
-  // Device, workbench and forge tools: available to every agent and registered before the
-  // voice-only early return so a voice session keeps them.
+  // Device, workbench and forge tools: available to every agent.
   builtinServerRegistry.registerAgentTools(
     builtinToolPlugins,
     registerTool,
@@ -1972,55 +2021,12 @@ function createToolCatalog(
     { except: [...earlyBuiltinTools, ...trailingBuiltinTools] },
   );
 
-  if (options.voiceOnly || options.enableVoiceTools || callerContext?.enableVoiceTools) {
-    registerTool(
-      "speak",
-      {
-        title: "Speak",
-        description:
-          "Speak text to the user via daemon-managed voice output. Blocks until playback completes.",
-        inputSchema: {
-          text: z
-            .string()
-            .trim()
-            .min(1, "text is required")
-            .max(4000, "text must be 4000 characters or fewer"),
-        },
-        outputSchema: {
-          ok: z.boolean(),
-        },
-      },
-      async (args, context) => {
-        if (!callerAgentId) {
-          throw new JAgentDeskToolInputError(
-            "speak is only available to agent-scoped tool sessions",
-          );
-        }
-        const handler = resolveSpeakHandler?.(callerAgentId) ?? null;
-        if (!handler) {
-          throw new JAgentDeskToolInputError(
-            `No speak handler registered for your session '${callerAgentId}'`,
-          );
-        }
-        await handler({
-          text: args.text,
-          callerAgentId,
-          signal: context?.signal,
-        });
-        return {
-          content: [],
-          structuredContent: ensureValidJson({ ok: true }),
-        };
-      },
-    );
-  }
-
-  if (options.voiceOnly) {
-    return toCatalog();
+  if (options.enableVoiceTools || callerContext?.enableVoiceTools) {
+    registerSpeakTool();
   }
 
   // Skill authoring is a normal chat-agent capability (not gated behind a
-  // workspace/DB/cluster), so it lives here after the voice-only early return.
+  // workspace/DB/cluster).
   builtinServerRegistry.registerAgentTools(
     builtinToolPlugins,
     registerTool,

@@ -10,6 +10,7 @@ import {
 } from "./socks5.js";
 import { TunnelMuxClient } from "./tunnel-mux.js";
 import type { BrowserProxyTarget, TunnelWireConnection } from "./tunnel-transport.js";
+import { browserProxyTargetsEqual } from "./target.js";
 import {
   connectThroughUpstream,
   UpstreamConnectError,
@@ -116,20 +117,7 @@ function isLoopbackRemoteAddress(address: string | undefined): boolean {
 }
 
 function targetsEqual(left: BrowserProxyTarget, right: BrowserProxyTarget): boolean {
-  if (left.type !== right.type) return false;
-  if (left.type === "directTcp" && right.type === "directTcp") {
-    return left.endpoint === right.endpoint && (left.useTls ?? false) === (right.useTls ?? false);
-  }
-  if (left.type === "relay" && right.type === "relay") {
-    return (
-      left.serverId === right.serverId &&
-      left.relayEndpoint === right.relayEndpoint &&
-      (left.useTls ?? false) === (right.useTls ?? false) &&
-      left.daemonPublicKeyB64 === right.daemonPublicKeyB64 &&
-      left.minimumSecurityMode === right.minimumSecurityMode
-    );
-  }
-  return false;
+  return browserProxyTargetsEqual(left, right);
 }
 
 function formatError(error: unknown): string {

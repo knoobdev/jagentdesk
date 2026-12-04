@@ -186,11 +186,7 @@ describe("resolveBrowserProxyPaneState", () => {
   });
 
   it("loads locally, without a blocking panel, when the host cannot carry the tunnel (ADR-0065 §4)", () => {
-    for (const support of [
-      "daemon_update_required",
-      "routed_unsupported",
-      "transport_unsupported",
-    ] as const) {
+    for (const support of ["daemon_update_required", "transport_unsupported"] as const) {
       expect(
         resolveBrowserProxyPaneState({
           routing: { kind: "remote", support },

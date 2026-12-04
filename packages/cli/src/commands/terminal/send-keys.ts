@@ -1,9 +1,11 @@
 import type { Command } from "commander";
 import { renderError, toCommandError } from "../../output/render.js";
+import { extractOutputOptions } from "../../output/with-output.js";
 import {
   connectTerminalClient,
   resolveTerminalId,
   toTerminalCommandError,
+  writeStructuredTerminalOutput,
   type TerminalCommandOptions,
 } from "./shared.js";
 
@@ -18,17 +20,15 @@ export async function runSendKeysCommand(
   command: Command,
 ): Promise<void> {
   const options = command.optsWithGlobals() as TerminalSendKeysOptions;
+  const outputOptions = extractOutputOptions(options);
 
   try {
     const payload = await executeSendKeysCommand(terminalId, keys, options);
-    if (options.json) {
-      process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+    if (outputOptions.format !== "table") {
+      await writeStructuredTerminalOutput(outputOptions.format, payload);
     }
   } catch (err) {
-    const output = renderError(toCommandError(err), {
-      format: options.json ? "json" : "table",
-      noColor: options.color === false,
-    });
+    const output = renderError(toCommandError(err), outputOptions);
     process.stderr.write(output + "\n");
     process.exit(1);
   }

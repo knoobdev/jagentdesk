@@ -6,6 +6,11 @@ import { QueryClient } from "@tanstack/react-query";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+
+// The workspace layout handle reaches expo-router, whose CommonJS build requires React Native's
+// Flow source, which Node cannot parse. Nothing here navigates.
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), navigate: vi.fn(), replace: vi.fn() } }));
+vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 import { PluginRuntimeBoundary } from "./runtime-boundary";
 import type { InstalledPlugin } from "./types";
 
@@ -20,7 +25,11 @@ vi.mock("./client-state/source", () => ({
   }),
 }));
 
-const plugin = { serverId: "installation-host", queryClient: new QueryClient() } as InstalledPlugin;
+const plugin = {
+  serverId: "installation-host",
+  queryClient: new QueryClient(),
+  lifetime: new AbortController(),
+} as InstalledPlugin;
 const client = {} as DaemonClient;
 
 function Surface() {

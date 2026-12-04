@@ -2042,9 +2042,12 @@ export const en = {
         description: "Join your tailnet for a direct connection.",
       },
     },
+    hostPassword: {
+      title: "Password for {{host}}",
+      label: "Host password",
+    },
     direct: {
       title: "Direct connection",
-      helper: "Enter the address of a JAgentDesk server.",
       fields: {
         host: "Host",
         port: "Port",
@@ -2053,10 +2056,10 @@ export const en = {
         useSsl: "Use SSL",
         connectionUri: "Connection URI",
       },
-      advanced: {
-        label: "Advanced",
-        show: "Show advanced",
-        hide: "Hide advanced",
+      modes: {
+        form: "Form",
+        uri: "URI",
+        uriOnlyLink: "Pairing links only work as a URI",
       },
       passwordVisibility: {
         show: "Show password",
@@ -3561,6 +3564,27 @@ export const en = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "Scorecard",
+      health: "Health",
+      review: "Security scan",
+      checksPassed: "{{passed}} of {{total}} checks",
+      signals: { hygiene: "Hygiene", maintenance: "Maintenance" },
+      reviewStatuses: { passed: "Passed", failed: "Failed" },
+      repositoryScan: "Repository scan {{commit}}",
+      npmScan: "npm package scan {{version}}",
+      findings: "{{blocking}} blocking, {{advisory}} advisory findings",
+      scannedOn: "scanned {{date}}",
+      noReview: "This catalog entry has no security scan yet.",
+      reviewCaption: "Automated checks by the community catalog, not a manual review.",
+    },
+    updates: {
+      title: "Updates",
+      release: "Released {{version}}",
+      push: "Last push to the repository",
+      open: "Open",
+    },
+    related: { title: "Related plugins" },
     detail: {
       author: "Author",
       version: "Version",

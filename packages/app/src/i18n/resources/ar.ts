@@ -2025,9 +2025,12 @@ export const ar: TranslationResources = {
         description: "انضم إلى tailnet الخاص بك لاتصال مباشر.",
       },
     },
+    hostPassword: {
+      title: "كلمة المرور لـ {{host}}",
+      label: "كلمة مرور المضيف",
+    },
     direct: {
       title: "اتصال مباشر",
-      helper: "أدخل عنوان خادم JAgentDesk.",
       fields: {
         host: "Host",
         port: "ميناء",
@@ -2036,10 +2039,10 @@ export const ar: TranslationResources = {
         useSsl: "استخدم طبقة المقابس الآمنة",
         connectionUri: "معرف URI للاتصال",
       },
-      advanced: {
-        label: "متقدم",
-        show: "عرض متقدم",
-        hide: "إخفاء المتقدمة",
+      modes: {
+        form: "نموذج",
+        uri: "URI",
+        uriOnlyLink: "روابط الاقتران تعمل كـ URI فقط",
       },
       passwordVisibility: {
         show: "إظهار كلمة المرور",
@@ -3550,6 +3553,27 @@ export const ar: TranslationResources = {
       hasTypecheck: "Typecheck",
       updatedRecently: "Updated recently",
     },
+    scorecard: {
+      title: "بطاقة التقييم",
+      health: "الحالة",
+      review: "الفحص الأمني",
+      checksPassed: "{{passed}} من {{total}} فحوصات",
+      signals: { hygiene: "النظافة", maintenance: "الصيانة" },
+      reviewStatuses: { passed: "ناجح", failed: "فاشل" },
+      repositoryScan: "فحص المستودع {{commit}}",
+      npmScan: "فحص حزمة npm {{version}}",
+      findings: "{{blocking}} حاجبة، {{advisory}} استشارية",
+      scannedOn: "فُحص في {{date}}",
+      noReview: "لا يوجد فحص أمني لهذا الإدخال بعد.",
+      reviewCaption: "فحوصات آلية من الفهرس المجتمعي، وليست مراجعة يدوية.",
+    },
+    updates: {
+      title: "التحديثات",
+      release: "إصدار {{version}}",
+      push: "آخر دفع إلى المستودع",
+      open: "فتح",
+    },
+    related: { title: "إضافات ذات صلة" },
     detail: {
       author: "Author",
       version: "Version",

@@ -6,7 +6,7 @@ import {
   type BuiltinPluginListItem,
   type BuiltinPluginManifest,
 } from "@jagentdesk/protocol/builtin-plugins";
-import type { HostCapabilities } from "@jagentdesk/protocol/host-capabilities";
+import type { HostCapabilities, HostCapabilityId } from "@jagentdesk/protocol/host-capabilities";
 import type { DaemonConfigStore } from "../../daemon-config-store.js";
 
 export class BuiltinPluginError extends Error {
@@ -16,6 +16,34 @@ export class BuiltinPluginError extends Error {
   ) {
     super(message);
   }
+}
+
+/** One sentence per reason, so joined reasons read as separate sentences. */
+function asSentence(reason: string): string {
+  const trimmed = reason.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/**
+ * Why a built-in with host capabilities cannot run on this host, or null when it can. Only an OS
+ * that runs none of them makes it unavailable: a missing tool leaves the plugin on and listed,
+ * and its page says what to install (spec 24.2: a capability counts unless its OS cannot run it;
+ * spec 26 / ADR-0085: Sideload signs IPAs and manages Apple IDs without go-ios or adb). Host
+ * probes publish an empty snapshot while checking, so an unsettled result never counts.
+ */
+export function hostCapabilitiesUnavailableReason(
+  ids: readonly HostCapabilityId[] | undefined,
+  capabilities: HostCapabilities | null,
+): string | null {
+  if (!ids?.length) return null;
+  const settled = ids.flatMap((id) => {
+    const capability = capabilities?.[id];
+    return capability ? [capability] : [];
+  });
+  if (settled.length < ids.length) return null;
+  if (settled.some(({ state }) => state !== "unsupported_os")) return null;
+  const reasons = settled.map(({ reason }) => reason.trim()).filter(Boolean);
+  return reasons.length ? reasons.map(asSentence).join(" ") : "This host's OS cannot run it.";
 }
 
 export interface BuiltinPluginLifecycle {
@@ -44,21 +72,12 @@ export class BuiltinPluginState {
 
   list(): BuiltinPluginListItem[] {
     const entries = this.manifests.map((manifest): BuiltinPluginListItem => {
-      const caps = manifest.hostCapabilities;
-      // Host probes publish an empty snapshot while checking. Only a settled
-      // result can make a plugin unavailable (and stop its dependents).
-      const checks = caps?.flatMap((id) => this.capabilities?.[id] ?? []);
-      const available =
-        !this.unavailable.has(manifest.id) &&
-        (!checks?.length || checks.some(({ state }) => state === "available"));
-      const unavailableReason =
-        this.unavailable.get(manifest.id) ??
-        (available
-          ? undefined
-          : caps
-              ?.map((id) => this.capabilities?.[id]?.reason)
-              .filter(Boolean)
-              .join(" ") || "Required host tools are unavailable.");
+      const hostReason = hostCapabilitiesUnavailableReason(
+        manifest.hostCapabilities,
+        this.capabilities,
+      );
+      const unavailableReason = this.unavailable.get(manifest.id) ?? hostReason ?? undefined;
+      const available = unavailableReason === undefined;
       return {
         ...manifest,
         requires: [...manifest.requires],
