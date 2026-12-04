@@ -57,6 +57,9 @@ function createParentManager() {
     hasPendingWakeup: vi.fn(() => pendingWakeup.value),
     onStop: vi.fn(() => () => {}),
     canSteer: vi.fn(() => false),
+    // Finish notices default to steer (Paseo #11915); an idle parent has no turn to steer, so
+    // the real manager answers "inactive" and the notice starts a turn.
+    steerOrReplaceActiveTurn: vi.fn(async () => ({ status: "inactive" as const })),
     getLastAssistantMessage: vi.fn(async () => "Child answer"),
     takeProgressNudge: vi.fn(() => null),
   } as unknown as AgentManager;
@@ -164,7 +167,9 @@ describe("durable finish subscriptions", () => {
     expect(await store.list()).toEqual([]);
   });
 
-  test("restored delivery retries a rejected parent start without dropping durable intent", async () => {
+  // Paseo #11915: a refused start holds the notice until the parent's next prompt instead of
+  // retrying it in a loop or dropping it. The durable intent stays until it is delivered.
+  test("restored delivery keeps durable intent and holds the notice when the parent start is rejected", async () => {
     const store = FinishSubscriptionStore.forHome(home, logger);
     await store.add({
       childAgentId: "child",
@@ -194,10 +199,11 @@ describe("durable finish subscriptions", () => {
       },
     });
     await vi.waitFor(() => expect(after.streamAgent).toHaveBeenCalledTimes(1));
+    // Held, not retried and not dropped: the record survives and nothing else is started.
+    await new Promise((resolve) => setTimeout(resolve, 300));
     expect(await store.list()).toHaveLength(1);
-    await vi.waitFor(async () => expect(await store.list()).toEqual([]), { timeout: 5000 });
-    expect(after.streamAgent).toHaveBeenCalledTimes(2);
-    expect(after.prompts).toHaveLength(1);
+    expect(after.streamAgent).toHaveBeenCalledTimes(1);
+    expect(after.prompts).toHaveLength(0);
   });
 
   test("restored registrations for the same pair share one acknowledged notification", async () => {
