@@ -45,7 +45,7 @@ import {
 import { FigcraftEditorFrame } from "./editor-frame";
 import { FigmaBrowserModal } from "./figma-browser";
 import { FigcraftPanel } from "./panel";
-import { pngSize, TILE_LOADING, tileSize } from "./view-model";
+import { pngSize, TILE_LOADING, tileLayout } from "./view-model";
 
 const ThemedArrowLeft = withUnistyles(ArrowLeft);
 const foregroundTint = (theme: Theme) => ({ color: theme.colors.foreground });
@@ -163,10 +163,14 @@ function PagePreview({
 }) {
   const { t } = useTranslation();
   const preview = usePagePreview(serverId, file, page);
-  const box = useMemo(
-    () => (preview?.kind === "image" ? tileSize(preview.width, preview.height) : TILE_LOADING),
+  const layout = useMemo(
+    () =>
+      preview?.kind === "image"
+        ? tileLayout(preview.width, preview.height)
+        : { frame: TILE_LOADING, image: TILE_LOADING },
     [preview],
   );
+  const box = layout.frame;
   const source = useMemo(
     () => (preview?.kind === "image" ? { uri: preview.uri } : null),
     [preview],
@@ -193,7 +197,7 @@ function PagePreview({
     >
       <View style={[styles.thumb, box]}>
         {source ? (
-          <Image source={source} style={styles.thumbImage} resizeMode="contain" />
+          <Image source={source} style={layout.image} resizeMode="contain" />
         ) : (
           <Text style={styles.muted}>{placeholder}</Text>
         )}
@@ -931,7 +935,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     justifyContent: "center",
     overflow: "hidden",
   },
-  thumbImage: { width: "100%", height: "100%" },
   tileLabel: { fontSize: 14, color: theme.colors.foreground },
   editor: { flex: 1, minHeight: 0 },
   editorBar: {

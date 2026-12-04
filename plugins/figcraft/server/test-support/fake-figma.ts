@@ -178,6 +178,8 @@ export interface FakeFigmaOptions {
   maxNodesPerRequest?: number;
   /** Adds the large file's `Archive` page, which cannot be loaded at all. */
   unloadablePage?: boolean;
+  /** Holds each `/nodes` answer this long, so the harness can see page-by-page progress. */
+  nodesDelayMs?: number;
 }
 
 export function sampleFile(version: string) {
@@ -338,12 +340,16 @@ export async function startFakeFigma(port = 0, options: FakeFigmaOptions = {}): 
         const depth = depthParam === null ? null : Number(depthParam);
         if (fileMatch?.[2] === "/images") return json(res, 200, { meta: { images: {} } });
         if (fileMatch?.[2] === "/nodes") {
+          const reply = (status: number, payload: unknown) =>
+            options.nodesDelayMs
+              ? void setTimeout(() => json(res, status, payload), options.nodesDelayMs)
+              : json(res, status, payload);
           const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
           const found = ids.map((id) => [id, findNode(file.document, id)] as const);
           const nodes = found.map(([id, node]) => [id, node ? cut(node, depth) : null] as const);
           const size = nodes.reduce((sum, [, node]) => sum + (node ? countNodes(node) : 0), 0);
-          if (size > maxNodes) return json(res, 400, TOO_LARGE);
-          return json(res, 200, {
+          if (size > maxNodes) return reply(400, TOO_LARGE);
+          return reply(200, {
             name: file.name,
             lastModified: file.lastModified,
             version: file.version,

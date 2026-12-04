@@ -29,6 +29,7 @@ and `figma.teams.add` (Figma's REST API cannot list a user's teams; the user pas
 File bytes travel base64. The web build is served in 2 MB slices (`offset`, `length`); the
 25 MB wasm would not fit one message. Pushes: `figcraft.status.changed`, `figcraft.file.changed`
 (a design this session read changed on disk), `figcraft.figma.save.progress`,
+`figcraft.figma.open.progress` (page by page, keyed by the request's `fileKey` string),
 `figcraft.figma.accounts.changed`.
 
 ## The embedded editor
@@ -73,6 +74,15 @@ Accounts belong to this plugin (the old Figma built-in stays removed, ADR-0055).
 built-in secret store under `figcraft/figma/<accountId>/`. A personal access token goes in
 `X-Figma-Token`; OAuth tokens in `Authorization: Bearer`.
 
+Never call `GET /v1/files/{key}` without `depth`: Figma answers `400 Request too large. If
+applicable, filter by query params.` for big files (spec 48.2c). Opening (`figma/page-loader.ts`)
+reads `?depth=1` for the name, version and pages, then each page with `/nodes?ids=<pageId>`. A page
+that is still too large is read shallow (`depth=1`) and its top-level frames are fetched in groups
+that halve until Figma accepts them. The pieces become the full REST file JSON `figcraft-cli
+convert` reads. A page that cannot load opens empty and comes back in `pageErrors`; the other pages
+open. The fake Figma (`server/test-support/fake-figma.ts`) refuses unbounded file requests and any
+response over 40 nodes the same way, so a test that reads a file whole fails.
+
 Opening a Figma file writes `figma/files/<account>/<fileKey>/`: `source.json` (REST file JSON,
 image fills in `images/<ref>.png` where `figcraft-cli` looks for them), `<name>.figcraft` (the
 working copy), `baseline.json` and `meta.json`. FigCraft renumbers nodes on import, so `meta.json`
@@ -92,7 +102,7 @@ never as a provider (ADR-0086 §2b). On "Allow saving to Figma" it downloads the
 in `plugins/figcraft/server/codex/installer.ts` (openai/codex, Apache-2.0; hashes checked as for
 FigCraft) into `builtin-plugins/figcraft/codex/<version>/` and always runs that binary: never a
 `codex` on PATH, never `~/.codex`. `codex app-server` gets the plugin's own CODEX*HOME
-(`codex/home`, which also keeps Figma's OAuth tokens), no `OPENAI*_`/`CODEX\__` variables
+(`codex/home`, which also keeps Figma's OAuth tokens), no `OPENAI*\_`/`CODEX\_\_` variables
 (`nativeMcpEnv`), and only native MCP methods on one ephemeral thread (`mcpServerStatus/list`,
 `mcpServer/oauth/login`, `mcpServer/tool/call`), never `turn/start`, so no OpenAI account and no
 model are involved. Claude Code cannot be the transport: it has no MCP tool call outside a model
@@ -113,6 +123,11 @@ which the app sends only after the risk dialog. Code: `plugins/figcraft/server/f
 (protocol notes ported from allan-simon/figma-kiwi-protocol, MIT; the Kiwi codec from craft-libs
 `crates/kiwi`, MIT OR Apache-2.0).
 
+- A personal access token or OAuth token cannot drive the sync channel; it needs a figma.com web
+  session. Turning the switch on stores `not_signed_in` and the desktop app opens the sign-in
+  window right after the risk dialog. `sign_in_again` means Figma refused a stored session.
+  Records written before `not_signed_in` existed hold `sign_in_again` with no error; the account
+  summary reads those as `not_signed_in`.
 - Sign-in: the desktop "Sign in to Figma" window (`packages/desktop/src/features/figma-live-sign-in.ts`)
   runs figma.com on a throwaway partition. The user signs in and opens any file; the page's
   `wss://www.figma.com/api/multiplayer/<key>?…` request gives the sync address and the partition's

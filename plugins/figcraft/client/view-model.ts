@@ -1,9 +1,13 @@
 // Pure helpers of the FigCraft screen and settings (spec 48.2, 48.2b), kept apart for tests.
 
-/** Tiles keep the page's proportions inside this box (spec 48.2: at most 240 px wide). */
+/**
+ * Page tiles (spec 48.2): one row height so names line up; the frame's width follows the page
+ * (at most 240 px), and the rendered page sits inside it at its own proportions.
+ */
 export const TILE_MAX_WIDTH = 240;
-export const TILE_MAX_HEIGHT = 240;
-export const TILE_LOADING = { width: TILE_MAX_WIDTH, height: 150 } as const;
+export const TILE_MIN_WIDTH = 120;
+export const TILE_HEIGHT = 180;
+export const TILE_LOADING = { width: TILE_MAX_WIDTH, height: TILE_HEIGHT } as const;
 
 /** Width and height from a PNG's IHDR chunk (bytes 16–23 of the file). */
 export function pngSize(base64: string): { width: number; height: number } | null {
@@ -23,13 +27,20 @@ export function pngSize(base64: string): { width: number; height: number } | nul
   return { width: word(16), height: word(20) };
 }
 
-/** The tile box for a page `width` × `height`: proportional, inside 240 × 240. */
-export function tileSize(width: number, height: number): { width: number; height: number } {
-  if (width <= 0 || height <= 0) return TILE_LOADING;
-  const scale = Math.min(TILE_MAX_WIDTH / width, TILE_MAX_HEIGHT / height);
+export interface TileLayout {
+  frame: { width: number; height: number };
+  image: { width: number; height: number };
+}
+
+/** The tile frame and the page image inside it for a page `width` × `height`. */
+export function tileLayout(width: number, height: number): TileLayout {
+  if (width <= 0 || height <= 0) return { frame: TILE_LOADING, image: TILE_LOADING };
+  const ratio = width / height;
+  const frameWidth = Math.min(TILE_MAX_WIDTH, Math.max(TILE_MIN_WIDTH, TILE_HEIGHT * ratio));
+  const scale = Math.min(frameWidth / width, TILE_HEIGHT / height);
   return {
-    width: Math.max(48, Math.round(width * scale)),
-    height: Math.max(48, Math.round(height * scale)),
+    frame: { width: Math.round(frameWidth), height: TILE_HEIGHT },
+    image: { width: Math.round(width * scale), height: Math.round(height * scale) },
   };
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { liveSyncNeedsSignIn, liveSyncStatusKey, pngSize, tileSize } from "./view-model";
+import { liveSyncNeedsSignIn, liveSyncStatusKey, pngSize, tileLayout } from "./view-model";
 
 // The first 33 bytes of a PNG: signature and the IHDR chunk with the given size.
 function pngBase64(width: number, height: number): string {
@@ -16,12 +16,22 @@ describe("page tiles (spec 48.2)", () => {
     expect(pngSize(Buffer.from("not a png at all, really not").toString("base64"))).toBeNull();
   });
 
-  it("keeps the page's proportions, at most 240 px wide and 240 px tall", () => {
-    // A very wide page keeps a 48 px minimum height so the tile stays clickable.
-    expect(tileSize(2250, 406)).toEqual({ width: 240, height: 48 });
-    expect(tileSize(1200, 800)).toEqual({ width: 240, height: 160 });
-    expect(tileSize(375, 812)).toEqual({ width: 111, height: 240 });
-    expect(tileSize(0, 0)).toEqual({ width: 240, height: 150 });
+  it("keeps the page's proportions in a 180 px high frame at most 240 px wide", () => {
+    // A row of ten screens: a full-width frame, the page letterboxed inside.
+    expect(tileLayout(2250, 406)).toEqual({
+      frame: { width: 240, height: 180 },
+      image: { width: 240, height: 43 },
+    });
+    expect(tileLayout(1200, 800)).toEqual({
+      frame: { width: 240, height: 180 },
+      image: { width: 240, height: 160 },
+    });
+    // One phone screen: a narrower frame, never under 120 px.
+    expect(tileLayout(375, 812)).toEqual({
+      frame: { width: 120, height: 180 },
+      image: { width: 83, height: 180 },
+    });
+    expect(tileLayout(0, 0).frame).toEqual({ width: 240, height: 180 });
   });
 });
 
