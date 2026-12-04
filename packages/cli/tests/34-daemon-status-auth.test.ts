@@ -5,6 +5,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { writeTerminalCleanupRecord } from "../../server/src/terminal/terminal-worker-record.js";
 import { runLocalJAgentDesk } from "./helpers/local-cli.ts";
+import { getAvailablePort } from "./helpers/network.ts";
 import { startTestDaemon } from "./helpers/test-daemon.ts";
 
 console.log("=== Daemon Status Auth ===\n");
@@ -68,6 +69,56 @@ try {
     assert(!("runningAgents" in status), "status should not fetch agent counts");
     assert(!("idleAgents" in status), "status should not fetch agent counts");
     console.log("✓ password-authenticated status remains reachable\n");
+  }
+
+  {
+    console.log("Regression: workspace ls preserves connection errors");
+    const env = {
+      JAGENTDESK_HOME: daemon.jagentdeskHome,
+      JAGENTDESK_HOST: "",
+      JAGENTDESK_PASSWORD: "wrong-secret",
+    };
+    const unusedPort = await getAvailablePort();
+    const cases = [
+      {
+        // Over TCP: the local socket is trusted and never asks for the password.
+        args: ["--host", `127.0.0.1:${daemon.port}`],
+        code: "AUTH_FAILED",
+        message: /: Incorrect password$/,
+        remedy: "The daemon rejected the password. Check JAGENTDESK_PASSWORD and retry.",
+      },
+      {
+        args: ["--host", `127.0.0.1:${unusedPort}`],
+        code: "DAEMON_NOT_RUNNING",
+        message: new RegExp(`^Cannot connect to daemon at 127\\.0\\.0\\.1:${unusedPort}: `),
+        remedy: "Start the daemon with: jagentdesk daemon start",
+      },
+    ];
+    for (const { args, code, message, remedy } of cases) {
+      const json = await runLocalJAgentDesk(["workspace", "ls", ...args, "--json"], env);
+      const human = await runLocalJAgentDesk(["workspace", "ls", ...args, "--no-color"], env);
+      assert.strictEqual(json.exitCode, 1, json.stderr);
+      assert.strictEqual(human.exitCode, 1, human.stderr);
+      assert.strictEqual(json.stdout, "");
+      assert.strictEqual(human.stdout, "");
+      assert.doesNotMatch(json.stderr + human.stderr, /shared-secret|wrong-secret/);
+      const { error } = JSON.parse(json.stderr);
+      assert.strictEqual(error.code, code, json.stderr);
+      assert.match(error.message, message, json.stderr);
+      assert.strictEqual(error.details, remedy, json.stderr);
+      assert.strictEqual(human.stderr.trim(), `Error: ${error.message}\n${error.details}`);
+    }
+
+    const success = await runLocalJAgentDesk(
+      ["workspace", "ls", "--host", `127.0.0.1:${daemon.port}`, "--json"],
+      {
+        ...env,
+        JAGENTDESK_PASSWORD: "shared-secret",
+      },
+    );
+    assert.strictEqual(success.exitCode, 0, success.stderr);
+    assert.deepStrictEqual(JSON.parse(success.stdout), []);
+    console.log("✓ workspace ls keeps the auth code and remedy\n");
   }
 
   {
