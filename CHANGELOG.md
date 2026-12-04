@@ -5,11 +5,13 @@ own release line (now `0.12.12`); the many `v0.1.x`–`v1.0.x` tags in history a
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
 
-## v0.12.12 — 2026-12-04
+## v0.12.12 — 2026-12-05
 
-Fix release: the phone app no longer crashes ("useMobilePanelsRuntime must be used within MobilePanelsProvider") when a
-sideways-scrolling list renders in a sheet, a modal or a screen above the side panels.
-Full notes: [docs/releases/v0.12.12.md](docs/releases/v0.12.12.md).
+The phone app no longer crashes (sideways lists outside the side panels) and shows last-known projects, agents and
+saved messages while the host is offline. FigCraft reworked: click to open, real page tiles, page-by-page Figma import,
+a new Import dialog with progress and Cancel, a settings card and clearer Live sync sign-in. The Sideload tool notes
+moved into the Device card. Paseo 0.19.1: queued messages kept on direct sends, held batches, agent messages default
+to steer. Full notes: [docs/releases/v0.12.12.md](docs/releases/v0.12.12.md).
 
 ## v0.12.11 — 2026-12-04
 
