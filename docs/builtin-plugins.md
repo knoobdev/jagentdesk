@@ -84,6 +84,16 @@ While a built-in is off:
 `server_info.features` flags derive from the same state (`BUILTIN_PLUGIN_FEATURES` in
 `packages/protocol/src/builtin-plugins.ts`), so older apps also hide disabled features.
 
+To keep a built-in on but take its tools away from agents, use its tool group under Settings →
+host → Tools & prompts → Enable tools (ADR-0087). Every enabled built-in that gives agents tools has
+one, and so does each MCP server a built-in ships (FigCraft's `figcraft` and `figma`); browser tools
+keep their own card. The switches live in `daemon.tools.groups.plugins.<id>` and
+`daemon.tools.groups.mcpServers.<id>` (absent means on). A change rebuilds the tool catalog at once,
+but it does not resume runtimes the way a built-in switch does: a provider that read its tool list
+at launch sees the change from its next launch. `BUILTIN_PLUGIN_TOOL_GROUPS` in
+`packages/protocol/src/tool-groups.ts` is the list; `plugin-tool-groups.test.ts` fails when a
+built-in registers tools without a group.
+
 ## Worktrees
 
 The Worktrees built-in reads core data through `BuiltinDaemonDeps.worktrees`
