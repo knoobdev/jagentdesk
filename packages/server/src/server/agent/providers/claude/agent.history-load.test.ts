@@ -15,6 +15,10 @@ import { withClaudeReplayHistory } from "./transcript-history.js";
 import type { AgentSession, AgentStreamEvent } from "../../agent-sdk-types.js";
 import type { ClaudeQueryFactory } from "./query.js";
 import { collectSessionTurnEvents } from "../test-utils/session-stream-adapter.js";
+import type { DaemonDatabase } from "../../../daemon-database/index.js";
+import { AgentManager } from "../../agent-manager.js";
+import { createStoredAgentTimeline } from "../../timeline/index.js";
+import { openTestTimelineDatabase } from "../../timeline/testing.js";
 
 /**
  * A resumed Claude agent whose transcript is missing (`ENOENT`) opens with an empty timeline.
@@ -80,6 +84,28 @@ describe("ClaudeAgentSession persisted history load", () => {
         },
       };
     }) as ClaudeQueryFactory;
+  }
+
+  function historyOnlyClient(): ClaudeAgentClient {
+    return new ClaudeAgentClient({
+      logger: pino({ level: "silent" }),
+      queryFactory: () => {
+        throw new Error("history load must not start a query");
+      },
+      resolveBinary: async () => process.execPath,
+      resolveVersion: async () => "2.1.220",
+    });
+  }
+
+  function storedRowCount(database: DaemonDatabase, agentId: string): number {
+    return database.read(
+      (sql) =>
+        sql.get<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM timeline_rows r JOIN timeline_scopes s " +
+            "ON s.id = r.scope_id WHERE s.agent_id = ?",
+          agentId,
+        )!.count,
+    );
   }
 
   function transcriptPath(): string {
@@ -730,6 +756,86 @@ describe("ClaudeAgentSession persisted history load", () => {
       }),
     );
   });
+
+  // Paseo #11711 tests that need the SQLite timeline (#11410). Paseo imports at resume, so its
+  // resume rejects; JAgentDesk imports on the first history read (spec 47 B5), so that read
+  // rejects instead. Either way nothing is latched into jagentdesk.db and a retry imports it all.
+  test("latches no history on an unreadable transcript, then imports the full history on retry", async () => {
+    const database = openTestTimelineDatabase();
+    const manager = new AgentManager({
+      clients: { claude: historyOnlyClient() },
+      logger: pino({ level: "silent" }),
+      timeline: createStoredAgentTimeline(database),
+    });
+    // Make the transcript path unreadable (directory -> EISDIR on all platforms).
+    mkdirSync(transcriptPath(), { recursive: true });
+    const agentId = "00000000-0000-4000-8000-000000000001";
+    const handle = { provider: "claude" as const, sessionId: SESSION_ID };
+    try {
+      await manager.resumeAgentFromPersistence(handle, { cwd }, agentId);
+      await expect(manager.hydrateTimelineFromProvider(agentId)).rejects.toThrow(/EISDIR/);
+      expect(manager.hasStoredHistory(agentId)).toBe(false);
+      expect(storedRowCount(database, agentId)).toBe(0);
+
+      rmSync(transcriptPath(), { recursive: true, force: true });
+      writeFileSync(
+        transcriptPath(),
+        [
+          JSON.stringify({ type: "user", uuid: "u1", message: { content: "hello" } }),
+          JSON.stringify({ type: "assistant", uuid: "a1", message: { content: "world" } }),
+        ].join("\n"),
+      );
+      await manager.hydrateTimelineFromProvider(agentId);
+      expect(manager.hasStoredHistory(agentId)).toBe(true);
+      expect(manager.getTimeline(agentId)).toEqual([
+        { type: "user_message", text: "hello", messageId: "u1" },
+        { type: "assistant_message", text: "world", messageId: "a1" },
+      ]);
+    } finally {
+      await manager.closeAgent(agentId).catch(() => undefined);
+    }
+  });
+
+  // chmod does not remove read access on Windows, or for root.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "propagates EACCES without latching empty history, then succeeds on retry",
+    async () => {
+      const database = openTestTimelineDatabase();
+      const manager = new AgentManager({
+        clients: { claude: historyOnlyClient() },
+        logger: pino({ level: "silent" }),
+        timeline: createStoredAgentTimeline(database),
+      });
+      mkdirSync(path.dirname(transcriptPath()), { recursive: true });
+      writeFileSync(
+        transcriptPath(),
+        [
+          JSON.stringify({ type: "user", uuid: "u1", message: { content: "secret prompt" } }),
+          JSON.stringify({ type: "assistant", uuid: "a1", message: { content: "secret reply" } }),
+        ].join("\n"),
+      );
+      chmodSync(transcriptPath(), 0o000);
+      const agentId = "00000000-0000-4000-8000-000000000002";
+      const handle = { provider: "claude" as const, sessionId: SESSION_ID };
+      try {
+        await manager.resumeAgentFromPersistence(handle, { cwd }, agentId);
+        await expect(manager.hydrateTimelineFromProvider(agentId)).rejects.toThrow(/EACCES/);
+        expect(manager.hasStoredHistory(agentId)).toBe(false);
+        expect(storedRowCount(database, agentId)).toBe(0);
+
+        chmodSync(transcriptPath(), 0o600);
+        await manager.hydrateTimelineFromProvider(agentId);
+        expect(manager.hasStoredHistory(agentId)).toBe(true);
+        expect(manager.getTimeline(agentId)).toEqual([
+          { type: "user_message", text: "secret prompt", messageId: "u1" },
+          { type: "assistant_message", text: "secret reply", messageId: "a1" },
+        ]);
+      } finally {
+        chmodSync(transcriptPath(), 0o600);
+        await manager.closeAgent(agentId).catch(() => undefined);
+      }
+    },
+  );
 
   // JAgentDesk's revertConversation reports a rebind whose transcript read fails as a failed
   // rewind; Paseo's later rewind contract (RewindNotAppliedError) counts it as applied and only
