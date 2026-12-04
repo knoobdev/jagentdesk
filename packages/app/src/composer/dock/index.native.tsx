@@ -91,6 +91,23 @@ function ComposerViewportContent({
   );
 }
 
+/**
+ * The input box inside the composer slot. On native the slot itself is bounded by
+ * `resolveComposerSlotCapacity`, and the queue track caps and scrolls its own rows, so the
+ * input needs no second cap here.
+ */
+export function ComposerInputCap({
+  fullscreen = false,
+  children,
+}: {
+  fullscreen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <View style={fullscreen ? dockStyles.fullscreenFill : dockStyles.composer}>{children}</View>
+  );
+}
+
 /** The keyboard only needs to move a centered form once it reaches the form's resting bottom. */
 function useCenteredClearance(safeAreaBottom: number) {
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -227,6 +244,7 @@ const dockStyles = StyleSheet.create({
   surface: { flex: 1 },
   content: { flex: 1, justifyContent: "flex-end" },
   composer: { width: "100%", flexShrink: 1 },
+  fullscreenFill: { flex: 1, minHeight: 0, width: "100%" },
   fullscreenSlot: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   centeredViewport: { flex: 1, alignItems: "center", justifyContent: "center" },
   centered: { flexShrink: 1, width: "100%" },

@@ -235,8 +235,6 @@ export const vi = {
       addIssueOrPr_mr: "Thêm issue hoặc MR",
       dropImagesHere: "Thả ảnh vào đây",
       dropFilesHere: "Thả tệp vào đây",
-      editQueuedMessage: "Sửa tin nhắn đã xếp hàng",
-      sendQueuedMessageNow: "Gửi tin nhắn đã xếp hàng ngay",
       openImage: "Mở ảnh đính kèm",
       removeImage: "Xoá ảnh đính kèm",
       removeFile: "Xoá tệp đính kèm",

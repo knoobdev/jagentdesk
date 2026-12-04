@@ -172,6 +172,11 @@ import {
 } from "./websocket/physical-socket.js";
 import { stat } from "node:fs/promises";
 import { MessageReceipts } from "./message-receipts/index.js";
+import { createJsonAgentMessageQueueStore } from "./agent/agent-messages/index.js";
+import { startsWithCommand, withMemoryBlock } from "./agent/memory-port.js";
+import type { AgentPromptInput } from "./agent/agent-sdk-types.js";
+import { createAgentQueueBackend, type AgentQueueBackend } from "./session/agent-queue-source.js";
+import { configureDurableAgentMessages, getAgentMessageDelivery } from "./agent/agent-prompt.js";
 
 type PluginRuntimePort = NonNullable<SessionOptions["pluginRuntime"]>;
 
@@ -740,6 +745,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly agentStorage: AgentStorage;
 
   private readonly messageReceipts: MessageReceipts;
+  /** Synced agent queues. Callers evict an agent's partition when it is archived or deleted. */
+  readonly agentQueue: AgentQueueBackend;
 
   private readonly projectRegistry: ProjectRegistry;
 
@@ -1013,6 +1020,42 @@ export class VoiceAssistantWebSocketServer {
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.messageReceipts = new MessageReceipts(join(jagentdeskHome, "agent-requests"));
+    // The host owns every agent's message queue and saves it before acknowledging a message
+    // (Paseo #11424), so a restart keeps what the app, bots, ORC and agents queued.
+    configureDurableAgentMessages(agentManager, {
+      store: createJsonAgentMessageQueueStore(jagentdeskHome, {
+        onCorruptFile: ({ recipientId, movedTo, error }) =>
+          this.logger.warn(
+            { err: error, agentId: recipientId, movedTo },
+            "Set aside a corrupt agent message queue file",
+          ),
+      }),
+      jagentdeskHome,
+      recipientStatus: async (agentId) => {
+        const record = await agentStorage.get(agentId);
+        if (!record) return "deleted";
+        return record.archivedAt ? "archived" : "active";
+      },
+      // Saved history is read without opening the provider, so it also reads when the provider
+      // cannot be opened.
+      readHistory: async (agentId) =>
+        ((await agentManager.readAgentTimelineRows(agentId)) ?? []).map((row) => row.item),
+      onDelivered: async ({ recipientId, id, fingerprint }) => {
+        if (fingerprint)
+          await this.messageReceipts.complete({
+            agentId: recipientId,
+            messageId: id,
+            fingerprint,
+          });
+      },
+      prepareUserPrompt: (message, prompt) => this.withQueuedMessageMemory(message, prompt),
+      skillInvocation: () => this.pluginRuntime?.builtinDaemon?.port("skillInvocation") ?? null,
+    });
+    this.agentQueue = createAgentQueueBackend({
+      agentMessages: this.agentMessages,
+      onError: (err, { agentId }) =>
+        this.logger.error({ err, agentId }, "Failed to emit agent queue update"),
+    });
     this.creationService = new CreationService(
       join(jagentdeskHome, "creations"),
       this.logger.child({ module: "creation" }),
@@ -1785,11 +1828,47 @@ export class VoiceAssistantWebSocketServer {
     this.acceptingConnections = false;
   }
 
+  /** A queued message from a person gets its memories when it is delivered (spec 41 §3.1). */
+  private async withQueuedMessageMemory(
+    message: { recipientId: string; id: string; text: string; skillIds?: readonly string[] },
+    prompt: AgentPromptInput,
+  ): Promise<AgentPromptInput> {
+    const memory = this.pluginRuntime?.builtinDaemon?.enabledPort("memory");
+    if (!memory || !message.text.trim()) return prompt;
+    try {
+      const injection = await memory.prepareUserTurn({
+        agentId: message.recipientId,
+        text: message.text,
+      });
+      if (!injection) return prompt;
+      await injection.commit({ messageId: message.id });
+      return withMemoryBlock(prompt, injection, {
+        commandFirst: Boolean(message.skillIds?.length) || startsWithCommand(message.text),
+      });
+    } catch (error) {
+      this.logger.warn(
+        { err: error, agentId: message.recipientId },
+        "Memory lookup failed; sending the queued message without it",
+      );
+      return prompt;
+    }
+  }
+
+  /** The daemon's one message queue: the app, bots, ORC, agents and finish notices share it. */
+  get agentMessages() {
+    return getAgentMessageDelivery({
+      agentManager: this.agentManager,
+      agentStorage: this.agentStorage,
+      logger: this.logger,
+    });
+  }
+
   public async close(): Promise<void> {
     this.prepareForShutdown();
     this.connectedClientsNotifier.close();
     this.networkTunnel.close();
     this.sasPairing?.cancel("daemon_stopped");
+    this.agentQueue.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -2443,6 +2522,8 @@ export class VoiceAssistantWebSocketServer {
       agentManager: this.agentManager,
       agentStorage: this.agentStorage,
       messageReceipts: this.messageReceipts,
+      agentMessages: this.agentMessages,
+      agentQueue: this.agentQueue,
       projectRegistry: this.projectRegistry,
       workspaceRegistry: this.workspaceRegistry,
       chatService: this.chatService,
@@ -3121,6 +3202,8 @@ export class VoiceAssistantWebSocketServer {
         agentActiveTurnBehaviors: true,
         // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
         nonAgentMessageQueue: true,
+        // COMPAT(agentMessageQueue): added in v0.12.11, remove gate after 2027-06-01.
+        agentMessageQueue: true,
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
         stableProjectIdentity: true,
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.

@@ -19,7 +19,7 @@ import { OrchestrationRuntime } from "./runtime.js";
 vi.mock("../agent/create-agent/create.js", () => ({ createAgentCommand: vi.fn() }));
 // Delivery never completes here: ORC must not await it inside its state lock.
 vi.mock("../agent/agent-prompt.js", () => ({
-  enqueueAgentMessage: vi.fn(() => ({
+  enqueueAgentMessage: vi.fn(async () => ({
     status: "queued",
     messageId: "msg-1",
     dispatched: new Promise(() => {}),
@@ -213,7 +213,7 @@ describe("OrchestrationRuntime", () => {
         source: { kind: "agent-message", agentId: peerResults[0].agentId },
         activeTurnBehavior: "queue",
         unarchive: false,
-        prompt: expect.stringContaining("Targeted test passed."),
+        text: expect.stringContaining("Targeted test passed."),
       }),
     );
   });
@@ -320,7 +320,7 @@ describe("OrchestrationRuntime", () => {
       expect.anything(),
       expect.objectContaining({
         recipientId: lead.agentId,
-        prompt: expect.stringContaining("second objective"),
+        text: expect.stringContaining("second objective"),
       }),
     );
   });

@@ -53,8 +53,8 @@ class Delivery implements AgentMessageDelivery {
   prompts: string[] = [];
   messages: Array<Parameters<AgentMessageDelivery["enqueue"]>[0]> = [];
   acknowledgments: Array<ReturnType<typeof deferred<"steered">>> = [];
-  enqueue(message: Parameters<AgentMessageDelivery["enqueue"]>[0]) {
-    this.prompts.push(String(message.prompt));
+  async enqueue(message: Parameters<AgentMessageDelivery["enqueue"]>[0]) {
+    this.prompts.push(message.text);
     this.messages.push(message);
     const acknowledgment = deferred<"steered">();
     this.acknowledgments.push(acknowledgment);
@@ -152,7 +152,7 @@ test("a connected host's turn end reaches the parent as a compact finished row n
     title: "Child",
     event: "finished",
   });
-  const marked = String(prepareAgentMessage(message!.prompt, message!.source, "notice").prompt);
+  const marked = String(prepareAgentMessage(message!.text, message!.source, "notice").prompt);
   expect(marked).toMatch(/^Agent child \(Child\) finished\.\n\nServer: origin/);
   expect(marked).toContain(' source-server-id="origin" ');
   expect(projectAgentMessages({ type: "user_message", text: marked })).toEqual([
@@ -165,9 +165,9 @@ test("a connected host's turn end reaches the parent as a compact finished row n
       agentMessage: {
         event: "finished",
         sender: { id: "child", title: "Child" },
-        text: message!.prompt,
+        text: message!.text,
       },
-      detail: { type: "plain_text", label: "Child", text: message!.prompt, icon: "bot" },
+      detail: { type: "plain_text", label: "Child", text: message!.text, icon: "bot" },
     },
   ]);
 });

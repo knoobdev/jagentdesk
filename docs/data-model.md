@@ -68,6 +68,9 @@ $JAGENTDESK_HOME/
 │   └── bots.sqlite                      # Bots, items, rooms, trigger dedupe
 ├── orchestration/
 │   └── runtime.json                     # Orchestration assignments and handbacks
+├── agent-queues/
+│   ├── {agentId}.json                   # Undelivered messages for one agent; removed when empty
+│   └── {agentId}.json.corrupt.{ms}      # Unreadable queue file, set aside at startup
 ├── projects/
 │   ├── projects.json                    # Project registry
 │   ├── workspaces.json                  # Workspace registry

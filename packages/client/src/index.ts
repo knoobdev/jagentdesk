@@ -42,6 +42,10 @@ import {
   type AgentBackgroundWorkActivityMilestone,
   type AgentBackgroundWorkActivityProcess,
   type AgentBackgroundWorkItem,
+  type AgentQueueItem,
+  type AgentQueueListResult,
+  type AgentQueuePromoteResult,
+  type AgentQueueWithdrawResult,
   type FetchAgentsEntry,
   type FetchAgentsOptions,
   type FetchAgentsPageInfo,
@@ -53,8 +57,60 @@ import {
   type WaitForFinishResult,
 } from "./daemon-client.js";
 import { type JsonValue } from "@jagentdesk/protocol/agent-types";
+import type { ActiveTurnBehavior } from "@jagentdesk/protocol/messages";
 
 export { DaemonClient };
+export { AgentQueueCollection } from "@jagentdesk/protocol/sync/resources";
+export type {
+  SyncCollectionDescriptor,
+  SyncCursor,
+  SyncPageRequest,
+  SyncResponseMeta,
+  SyncStreamDescriptor,
+  SyncUpdatePayload,
+} from "@jagentdesk/protocol/sync/descriptor";
+export {
+  type CollectionState,
+  type PersistedSyncState,
+  type SyncBackoff,
+  type SyncPersistence,
+  type SyncReducer,
+  type SyncRequestOptions,
+  SyncRpcError,
+  type SyncSnapshot,
+  type SyncStatus,
+  type SyncStore,
+  type SyncStoreOptions,
+  type SyncStreamStoreOptions,
+} from "./sync/index.js";
+
+export type JAgentDeskAgentQueueItem = AgentQueueItem;
+export type JAgentDeskAgentQueueState = AgentQueueListResult;
+export type JAgentDeskAgentQueueWithdrawResult = AgentQueueWithdrawResult;
+export type JAgentDeskAgentQueuePromoteResult = AgentQueuePromoteResult;
+
+export interface JAgentDeskAgentQueueSubscribeOptions {
+  /** Receives the error when reading the agent's current queue fails. */
+  onError?: (error: unknown) => void;
+}
+
+/** The host's message queue for one agent (Paseo #11424). Needs `features.agentMessageQueue`. */
+export interface JAgentDeskAgentQueueHandle {
+  list(options?: { requestId?: string; timeout?: number }): Promise<JAgentDeskAgentQueueState>;
+  withdraw(
+    messageId: string,
+    options?: { requestId?: string; timeout?: number },
+  ): Promise<JAgentDeskAgentQueueWithdrawResult>;
+  promote(
+    messageId: string,
+    activeTurnBehavior: ActiveTurnBehavior,
+    options?: { requestId?: string; timeout?: number },
+  ): Promise<JAgentDeskAgentQueuePromoteResult>;
+  subscribe(
+    listener: (state: JAgentDeskAgentQueueState) => void,
+    options?: JAgentDeskAgentQueueSubscribeOptions,
+  ): () => void;
+}
 
 /**
  * Coding turns routinely run for minutes, so the handle waits far longer than
@@ -422,6 +478,7 @@ export interface JAgentDeskAgentHandle {
   readonly archivedAt: NonNullable<JAgentDeskAgent["archivedAt"]> | null;
   readonly timeline: JAgentDeskAgentTimelineHandle;
   readonly backgroundWork: JAgentDeskAgentBackgroundWorkHandle;
+  readonly queue: JAgentDeskAgentQueueHandle;
   current(): JAgentDeskAgent | null;
   refresh(requestId?: string): Promise<JAgentDeskAgentRefetchResult | null>;
   /**
@@ -978,6 +1035,38 @@ function createAgentHandleFactory(daemonClient: DaemonClient): AgentHandleFactor
                 console.error("Background work subscription cleanup failed", error),
               );
           };
+        },
+      },
+      queue: {
+        list: (options) => daemonClient.listAgentQueue(id, options),
+        withdraw: (messageId, options) =>
+          daemonClient.withdrawAgentQueueItem(id, messageId, options),
+        promote: (messageId, activeTurnBehavior, options) =>
+          daemonClient.promoteAgentQueueItem(id, messageId, activeTurnBehavior, options),
+        subscribe: (listener, options) => {
+          const store = daemonClient.agentQueue(id);
+          let lastDelivered: unknown = null;
+          let lastReportedError: Error | null = null;
+          const deliver = () => {
+            const snapshot = store.getSnapshot();
+            if (snapshot.status === "error") {
+              if (snapshot.error && snapshot.error !== lastReportedError) {
+                lastReportedError = snapshot.error;
+                if (options?.onError) options.onError(snapshot.error);
+                else console.error("Agent queue subscription failed", snapshot.error);
+              }
+              return;
+            }
+            lastReportedError = null;
+            if (snapshot.status !== "ready" || !snapshot.data || snapshot.data === lastDelivered) {
+              return;
+            }
+            lastDelivered = snapshot.data;
+            listener({ held: snapshot.data.meta.held, items: [...snapshot.data.items] });
+          };
+          const unsubscribe = store.subscribe(deliver);
+          deliver();
+          return unsubscribe;
         },
       },
       get workspaceId() {

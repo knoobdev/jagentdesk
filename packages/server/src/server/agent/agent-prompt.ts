@@ -6,7 +6,9 @@ import type { Logger } from "pino";
 
 import {
   createAgentMessageDelivery,
+  createMemoryAgentMessageQueueStore,
   prepareAgentMessage,
+  type AgentMessageQueueStore,
   type AgentMessage,
   type AgentMessageDelivery,
   type AgentMessageDeliveryDependencies,
@@ -34,6 +36,7 @@ import {
 } from "./finish-subscriptions/index.js";
 import { getParentAgentIdFromLabels } from "@jagentdesk/protocol/agent-labels";
 import type { ActiveTurnBehavior } from "@jagentdesk/protocol/messages";
+import { runQueuedProviderSwitch } from "./provider-switch-turn.js";
 
 export type AgentUnarchiveController = Pick<AgentManager, "notifyAgentState" | "unarchiveSnapshot">;
 
@@ -51,6 +54,14 @@ export type AgentRunController = Pick<
   ensureJAgentDeskTools?(agentId: string): Promise<void>;
 };
 
+export class AgentTurnBusyError extends Error {}
+
+/** The turn a steer targeted ended or changed before the provider took the steer. */
+export class AgentTurnChangedError extends Error {}
+
+/** The provider took a queued prompt and then refused to start a turn with it. */
+export class AgentTurnStartRejectedError extends Error {}
+
 export interface StartAgentRunOptions {
   idleOnly?: boolean;
   admit?: () => boolean;
@@ -60,9 +71,6 @@ export interface StartAgentRunOptions {
   /** Ask the provider to deny permissions blocking this steer. */
   clearPendingPermissions?: boolean;
 }
-
-export class AgentTurnBusyError extends Error {}
-export class AgentTurnChangedError extends Error {}
 
 export type PromptDispatchDisposition = "out_of_band" | "steered" | "turn_started";
 export type PromptDispatchResult =
@@ -349,6 +357,8 @@ export interface SendPromptToAgentParams {
   unarchive?: boolean;
   /** See {@link StartAgentRunOptions.clearPendingPermissions}. */
   clearPendingPermissions?: boolean;
+  /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
+  resumesTurn?: boolean;
   logger: Logger;
 }
 
@@ -388,6 +398,23 @@ export async function waitForAgentRunStartWithTimeout(
   }
 }
 
+/**
+ * The start wait for a queued prompt. A refused start means the prompt was not delivered; a
+ * timed out one stays an abort, since the provider may still run it.
+ */
+export async function waitForQueuedRunStart(
+  agentManager: AgentManager,
+  agentId: string,
+  started: Promise<void>,
+): Promise<void> {
+  try {
+    await waitForAgentRunStartWithTimeout(agentManager, agentId, started);
+  } catch (error) {
+    if (!(error instanceof Error) || error.name === "AbortError") throw error;
+    throw new AgentTurnStartRejectedError(error.message, { cause: error });
+  }
+}
+
 async function resolvePromptSource(
   source: AgentPromptSource | undefined,
   manager: Pick<AgentManager, "getAgent">,
@@ -411,14 +438,27 @@ interface AgentMessageDeliveryContext {
 
 type AgentMessageDeliveryTiming = Pick<
   AgentMessageDeliveryDependencies,
-  "schedule" | "now" | "quietMs" | "maxWaitMs"
+  "schedule" | "quietMs" | "maxWaitMs"
 >;
 
+/** What the daemon gives the queue so it survives restarts (Paseo #11424). Tests run without it. */
+export interface DurableAgentMessageOptions {
+  store: AgentMessageQueueStore;
+  jagentdeskHome?: string;
+  recipientStatus?: AgentMessageDeliveryDependencies["recipientStatus"];
+  readHistory?: AgentMessageDeliveryDependencies["readHistory"];
+  onDelivered?: AgentMessageDeliveryDependencies["onDelivered"];
+  prepareUserPrompt?: AgentMessageDeliveryDependencies["prepareUserPrompt"];
+  /** Read when a message with skills is dispatched; plugins start after the queue. */
+  skillInvocation?: () => SkillInvocationResolver | null;
+}
+
 // One recipient-owned delivery queue per daemon (keyed by its AgentManager), so
-// every agent/system sender — MCP, CLI, ORC, chat mentions, finish
-// notifications — shares the same 2 s window per recipient (ADR-0029 decision 3).
+// every sender — the app, MCP, CLI, ORC, bots, chat mentions, finish
+// notifications — shares the same queue per recipient (ADR-0029 decision 3).
 const agentMessageDeliveries = new WeakMap<AgentManager, AgentMessageDelivery>();
 const agentMessageDeliveryTimings = new WeakMap<AgentManager, AgentMessageDeliveryTiming>();
+const durableAgentMessageOptions = new WeakMap<AgentManager, DurableAgentMessageOptions>();
 
 let defaultAgentMessageDeliveryTiming: AgentMessageDeliveryTiming = {};
 
@@ -440,14 +480,31 @@ export function configureAgentMessageDelivery(
   agentMessageDeliveryTimings.set(agentManager, timing);
 }
 
+/** The daemon saves queues before anything prompts an agent. Call before the first delivery. */
+export function configureDurableAgentMessages(
+  agentManager: AgentManager,
+  options: DurableAgentMessageOptions,
+): void {
+  if (agentMessageDeliveries.has(agentManager))
+    throw new Error("Agent message delivery already started without its store");
+  durableAgentMessageOptions.set(agentManager, options);
+}
+
 export function getAgentMessageDelivery(
   context: AgentMessageDeliveryContext,
 ): AgentMessageDelivery {
   const existing = agentMessageDeliveries.get(context.agentManager);
   if (existing) return existing;
+  const durable = durableAgentMessageOptions.get(context.agentManager);
   const delivery = createAgentMessageDelivery({
     ...defaultAgentMessageDeliveryTiming,
     ...agentMessageDeliveryTimings.get(context.agentManager),
+    store: durable?.store ?? createMemoryAgentMessageQueueStore(),
+    jagentdeskHome: durable?.jagentdeskHome,
+    recipientStatus: durable?.recipientStatus,
+    readHistory: durable?.readHistory,
+    onDelivered: durable?.onDelivered,
+    prepareUserPrompt: durable?.prepareUserPrompt,
     isRunning: (agentId) => context.agentManager.hasInFlightRun(agentId),
     canSteer: (agentId) => context.agentManager.canSteer(agentId),
     hasPendingPermission: (agentId) => context.agentManager.hasPendingPermissions(agentId),
@@ -467,46 +524,57 @@ export function getAgentMessageDelivery(
       }),
     resolveSource: async (source) =>
       (await resolvePromptSource(source, context.agentManager, context.agentStorage)) ?? source,
+    withSkills: (agentId, skillIds, prompt) =>
+      withSkillInvocation({
+        agentManager: context.agentManager,
+        agentStorage: context.agentStorage,
+        agentId,
+        prompt,
+        skillIds,
+        skillInvocation: durable?.skillInvocation?.() ?? null,
+        logger: context.logger,
+      }),
     dispatch: async (request) => {
-      const result = await sendPreparedPromptToAgent({
+      const send = {
         agentManager: context.agentManager,
         agentStorage: context.agentStorage,
         agentId: request.recipientId,
         prompt: request.prompt,
         messageId: request.messageIds[0],
-        sessionMode: request.sessionMode,
         unarchive: request.unarchive,
         activeTurnBehavior: request.activeTurnBehavior,
         clearPendingPermissions: request.clearPendingPermissions,
         idleOnly: request.idleOnly,
         admit: request.admit,
-
         logger: context.logger,
-      });
+      };
+      const result = request.providerSwitch
+        ? await runQueuedProviderSwitch({
+            ...send,
+            sessionMode: request.sessionMode,
+            providerSwitch: request.providerSwitch,
+          })
+        : await sendPreparedPromptToAgent({ ...send, sessionMode: request.sessionMode });
       if (result.disposition === "turn_started") {
-        await waitForAgentRunStartWithTimeout(
-          context.agentManager,
-          request.recipientId,
-          result.started,
-        );
+        await waitForQueuedRunStart(context.agentManager, request.recipientId, result.started);
       }
       return result.disposition;
     },
     onError: (error, request) =>
       context.logger.error(
         { err: error, agentId: request.recipientId, messageIds: request.messageIds },
-        "Agent message batch dispatch failed",
+        "Agent message delivery failed",
       ),
   });
   agentMessageDeliveries.set(context.agentManager, delivery);
   return delivery;
 }
 
-/** Admit an agent/system message for a recipient; returns at once with a queued receipt. */
+/** Admit a message for a recipient; resolves with a queued receipt once the message is saved. */
 export function enqueueAgentMessage(
   context: AgentMessageDeliveryContext,
   message: AgentMessage,
-): AgentMessageReceipt {
+): Promise<AgentMessageReceipt> {
   return getAgentMessageDelivery(context).enqueue(message);
 }
 
@@ -519,7 +587,7 @@ export async function waitForAgentMessageDispatch(
   await agentMessageDeliveries.get(agentManager)?.waitForDispatch(recipientId, signal);
 }
 
-/** Graceful shutdown: flush every pending window and await the dispatches. */
+/** Shutdown: wait for the dispatches in flight. Queued messages stay saved for the next start. */
 export async function closeAgentMessageDelivery(agentManager: AgentManager): Promise<void> {
   const delivery = agentMessageDeliveries.get(agentManager);
   if (!delivery) return;
@@ -549,6 +617,7 @@ export async function sendPromptToAgent(
       messageId: params.messageId,
       sessionMode: params.sessionMode,
       unarchive: params.unarchive,
+      resumesTurn: params.resumesTurn,
     },
     (joined) =>
       sendPreparedPromptToAgent({
@@ -939,11 +1008,11 @@ export function setupFinishNotification(
     const body = nudge ? `${report}\n\n${nudge}` : report;
 
     // The report and its completion share the recipient's ordered queue.
-    const receipt = enqueueAgentMessage(
+    const receipt = await enqueueAgentMessage(
       { agentManager, agentStorage, logger },
       {
         recipientId: callerAgentId,
-        prompt: body,
+        text: body,
         source: {
           kind: "agent-notification",
           agentId: childAgentId,

@@ -141,7 +141,6 @@ export function removeAgentDirectoryReplica(serverId: string, agentId: string): 
     next.delete(agentId);
     return next;
   });
-  store.setQueuedMessages(serverId, removeKey);
   store.setInitializingAgents(serverId, removeKey);
   store.setPendingPermissions(serverId, (current) => {
     const next = new Map(current);

@@ -4,7 +4,11 @@ import pino from "pino";
 import { afterEach, expect, test, vi } from "vitest";
 import { createChangeRequestWatches } from "./index.js";
 import { AgentBackgroundWorkStore } from "../background-work/index.js";
-import { createAgentMessageDelivery, parseAgentMessages } from "../agent-messages/index.js";
+import {
+  createAgentMessageDelivery,
+  createMemoryAgentMessageQueueStore,
+  parseAgentMessages,
+} from "../agent-messages/index.js";
 import type { ChangeRequestRouter } from "../../../services/change-request-router.js";
 import type {
   ChangeRequestSnapshot,
@@ -47,6 +51,7 @@ function createHarness(
   const listeners = new Set<(id: string) => void>();
   const resolveCalls: string[] = [];
   const messages = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
     isRunning: (id) => busy.has(id),
     subscribe(listener) {
       listeners.add(listener);
@@ -195,10 +200,10 @@ test.each([false, true])(
         activity: [{ id: "review", kind: "review", url: reviewUrl }],
       });
       await vi.advanceTimersByTimeAsync(30_000);
-      const report = h.messages.enqueue({
+      const report = await h.messages.enqueue({
         recipientId: "parent",
         source: { kind: "agent-message", agentId: "child" },
-        prompt: "Child report",
+        text: "Child report",
       });
       expect(h.turns).toEqual([]);
       const dispatches = h.messages.waitForDispatch("parent", new AbortController().signal);
