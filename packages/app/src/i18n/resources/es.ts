@@ -2534,6 +2534,15 @@ export const es: TranslationResources = {
     },
     general: {
       title: "General",
+      pluginExecutionBypass: {
+        label: "Ejecutar plugins sin preguntar",
+        description:
+          "Cualquier host conectado puede ejecutar código de plugins en JAgentDesk y acceder a tus otros hosts",
+        confirmTitle: "¿Ejecutar plugins sin preguntar?",
+        confirmMessage:
+          "Cualquier host conectado puede ejecutar código de plugins en JAgentDesk y acceder a tus otros hosts conectados. Actívalo solo si confías en cada host al que te conectas.",
+        confirmAction: "Activar",
+      },
       browserData: {
         title: "Datos del navegador",
         siteData: "Cookies y datos de sitios",

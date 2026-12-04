@@ -132,6 +132,7 @@ import {
 import { HostOrchestrationPage } from "@/screens/settings/orchestration-page";
 import { HostPluginsPage } from "@/screens/settings/plugins-page";
 import { PluginSettingsContent } from "@/plugins/settings";
+import { PluginExecutionBypassRow } from "@/plugins/execution-approval/bypass-row";
 import { useInstalledPlugins } from "@/plugins/registry";
 import { resolvePluginIcon } from "@/plugins/icons";
 import { useHostFeature } from "@/runtime/host-features";
@@ -482,6 +483,7 @@ function GeneralSection({
             </DropdownMenu>
           </View>
         ) : null}
+        <PluginExecutionBypassRow />
       </View>
     </SettingsSection>
   );

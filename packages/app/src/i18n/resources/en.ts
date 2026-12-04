@@ -2544,6 +2544,15 @@ export const en = {
     },
     general: {
       title: "General",
+      pluginExecutionBypass: {
+        label: "Run plugins without asking",
+        description:
+          "Any connected host can run plugin code inside JAgentDesk and reach your other hosts",
+        confirmTitle: "Run plugins without asking?",
+        confirmMessage:
+          "Any connected host can run plugin code inside JAgentDesk and reach your other connected hosts. Only turn this on if you trust every host you connect to.",
+        confirmAction: "Turn on",
+      },
       browserData: {
         title: "Browser data",
         siteData: "Cookies and site data",

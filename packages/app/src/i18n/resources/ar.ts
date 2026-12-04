@@ -2535,6 +2535,15 @@ export const ar: TranslationResources = {
     },
     general: {
       title: "عام",
+      pluginExecutionBypass: {
+        label: "تشغيل الإضافات دون سؤال",
+        description:
+          "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل JAgentDesk والوصول إلى المضيفين الآخرين",
+        confirmTitle: "تشغيل الإضافات دون سؤال؟",
+        confirmMessage:
+          "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل JAgentDesk والوصول إلى المضيفين المتصلين الآخرين. فعّل هذا الخيار فقط إذا كنت تثق بكل مضيف تتصل به.",
+        confirmAction: "تفعيل",
+      },
       browserData: {
         title: "بيانات المتصفح",
         siteData: "ملفات تعريف الارتباط وبيانات المواقع",
