@@ -644,7 +644,7 @@ export class ProviderSnapshotManager {
   }
 
   private async retryFailedWorkspaceProviders(
-    cwd: string | undefined,
+    cwd: string | null | undefined,
     providers: AgentProvider[],
   ): Promise<void> {
     const target = resolveProviderSnapshotTarget(cwd);
