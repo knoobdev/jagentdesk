@@ -173,7 +173,11 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
 
   const select = useCallback(
     (file: FigcraftFile) =>
-      update(serverId, { selectedPath: file.path, mode: canEdit ? "editor" : "grid" }),
+      update(serverId, {
+        selectedPath: file.path,
+        mode: canEdit ? "editor" : "grid",
+        openPage: null,
+      }),
     [canEdit, serverId, update],
   );
   const setQuery = useCallback((query: string) => update(serverId, { query }), [serverId, update]);
@@ -188,7 +192,7 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
       if (payload.error || !payload.file) throw new Error(payload.error ?? "");
       bump(serverId);
       // A new design opens straight in the editor (spec A48.2).
-      update(serverId, { selectedPath: payload.file.path, mode: "editor" });
+      update(serverId, { selectedPath: payload.file.path, mode: "editor", openPage: null });
     } catch (error) {
       toast.error(errorText(error));
     } finally {

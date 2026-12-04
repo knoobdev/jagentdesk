@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { liveSyncNeedsSignIn, liveSyncStatusKey, pngSize, tileLayout } from "./view-model";
+import {
+  figmaFileKeyFromLink,
+  figmaTeamIdFromLink,
+  importErrorKey,
+  importFraction,
+  liveSyncNeedsSignIn,
+  liveSyncStatusKey,
+  pageErrorReasonKey,
+  pngSize,
+  tileLayout,
+} from "./view-model";
 
 // The first 33 bytes of a PNG: signature and the IHDR chunk with the given size.
 function pngBase64(width: number, height: number): string {
@@ -43,5 +53,40 @@ describe("Live sync status line (spec 48.2b, A48.3f)", () => {
     expect(liveSyncStatusKey("off")).toBeNull();
     expect(liveSyncNeedsSignIn("not_signed_in")).toBe(true);
     expect(liveSyncNeedsSignIn("on")).toBe(false);
+  });
+});
+
+describe("Import from Figma dialog (spec 48.2c, A48.3g)", () => {
+  it("knows a Figma file link as it is pasted, and refuses anything else", () => {
+    expect(figmaFileKeyFromLink("https://www.figma.com/design/LargeFileKey02/Large-sample")).toBe(
+      "LargeFileKey02",
+    );
+    expect(figmaFileKeyFromLink("https://www.figma.com/file/FileKeySample01/x?node-id=1-2")).toBe(
+      "FileKeySample01",
+    );
+    expect(
+      figmaFileKeyFromLink("https://www.figma.com/design/Main0000001/x/branch/Branch00001/y"),
+    ).toBe("Branch00001");
+    expect(figmaFileKeyFromLink("https://example.org/design/LargeFileKey02/x")).toBeNull();
+    expect(figmaFileKeyFromLink("https://www.figma.com/files/team/1234567/Sample")).toBeNull();
+    expect(figmaFileKeyFromLink("hello")).toBeNull();
+    expect(figmaTeamIdFromLink("https://www.figma.com/files/team/1234567/Sample")).toBe("1234567");
+    expect(figmaTeamIdFromLink("not a team")).toBeNull();
+  });
+
+  it("shows a readable sentence, never Figma's raw text, and nothing for a cancel", () => {
+    expect(importErrorKey("forbidden")).toBe("figcraft.importDialog.errors.noAccess");
+    expect(importErrorKey("too_large")).toBe("figcraft.importDialog.errors.tooLarge");
+    expect(importErrorKey("cancelled")).toBeNull();
+    expect(importErrorKey("something_new")).toBe("figcraft.importDialog.errors.generic");
+    expect(pageErrorReasonKey("too_large")).toBe("figcraft.importDialog.pageReasons.tooLarge");
+  });
+
+  it("fills the progress bar through pages, converting and previews", () => {
+    expect(importFraction({ phase: "loading", page: "Cover", done: 1, total: 4 })).toBeCloseTo(0.2);
+    expect(importFraction({ phase: "converting", page: "", done: 0, total: 1 })).toBe(0.85);
+    expect(importFraction({ phase: "rendering", page: "Flows", done: 2, total: 4 })).toBeCloseTo(
+      0.925,
+    );
   });
 });

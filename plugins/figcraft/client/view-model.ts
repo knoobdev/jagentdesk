@@ -64,3 +64,80 @@ export function liveSyncStatusKey(state: string): string | null {
 export function liveSyncNeedsSignIn(state: string): boolean {
   return state === "not_signed_in" || state === "sign_in_again" || state === "unavailable";
 }
+
+/** A file key from a key or a figma.com file link (`/file/`, `/design/`, branch links). */
+export function figmaFileKeyFromLink(input: string): string | null {
+  const text = input.trim();
+  if (/^[A-Za-z0-9]{10,64}$/.test(text)) return text;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (!/(^|\.)figma\.com$/.test(url.hostname)) return null;
+  const parts = url.pathname.split("/").filter(Boolean);
+  const branch = parts.indexOf("branch");
+  if (branch !== -1 && parts[branch + 1]) return parts[branch + 1];
+  const index = parts.findIndex((part) => part === "file" || part === "design");
+  const key = index === -1 ? undefined : parts[index + 1];
+  return key && /^[A-Za-z0-9]{10,64}$/.test(key) ? key : null;
+}
+
+/** A team id from an id or a `figma.com/files/team/<id>/…` link. */
+export function figmaTeamIdFromLink(input: string): string | null {
+  const text = input.trim();
+  if (/^\d{5,30}$/.test(text)) return text;
+  const match = /figma\.com\/files\/(?:[^/]+\/)?team\/(\d+)/.exec(text);
+  return match ? match[1] : null;
+}
+
+/**
+ * The readable sentence for a failed import (spec 48.2c): never Figma's own text such as
+ * "filter by query params". Null for a cancel, which needs no message.
+ */
+export function importErrorKey(code: string | null | undefined): string | null {
+  switch (code) {
+    case "cancelled":
+      return null;
+    case "forbidden":
+    case "not_found":
+      return "figcraft.importDialog.errors.noAccess";
+    case "too_large":
+      return "figcraft.importDialog.errors.tooLarge";
+    case "network":
+      return "figcraft.importDialog.errors.network";
+    case "rate_limited":
+      return "figcraft.importDialog.errors.rateLimited";
+    case "auth_failed":
+      return "figcraft.importDialog.errors.signedOut";
+    case "invalid_input":
+      return "figcraft.importDialog.errors.notAFileLink";
+    default:
+      return "figcraft.importDialog.errors.generic";
+  }
+}
+
+/** Why one page did not load, in words (the page still opens, empty). */
+export function pageErrorReasonKey(code: string | null | undefined): string {
+  if (code === "too_large") return "figcraft.importDialog.pageReasons.tooLarge";
+  if (code === "forbidden" || code === "not_found")
+    return "figcraft.importDialog.pageReasons.noAccess";
+  return "figcraft.importDialog.pageReasons.generic";
+}
+
+export interface ImportProgress {
+  phase: string;
+  page: string;
+  done: number;
+  total: number;
+}
+
+/** The bar's fill (0–1): pages up to 80 %, converting to 85 %, previews to 100 %. */
+export function importFraction(progress: ImportProgress | null): number {
+  if (!progress) return 0.02;
+  const part = progress.total > 0 ? progress.done / progress.total : 0;
+  if (progress.phase === "converting") return 0.85;
+  if (progress.phase === "rendering") return 0.85 + 0.15 * part;
+  return Math.max(0.02, 0.8 * part);
+}

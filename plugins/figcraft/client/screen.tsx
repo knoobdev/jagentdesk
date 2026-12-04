@@ -159,7 +159,7 @@ function PagePreview({
   serverId: string;
   file: FigcraftFile;
   page: FigcraftPage;
-  onOpen: (() => void) | null;
+  onOpen: ((page: string) => void) | null;
 }) {
   const { t } = useTranslation();
   const preview = usePagePreview(serverId, file, page);
@@ -183,12 +183,13 @@ function PagePreview({
     ],
     [box.width, onOpen],
   );
+  const pressTile = useCallback(() => onOpen?.(page.name), [onOpen, page.name]);
   let placeholder = t("figcraft.grid.rendering");
   if (preview?.kind === "empty") placeholder = t("figcraft.grid.emptyPage");
   else if (preview?.kind === "failed") placeholder = t("figcraft.grid.renderFailed");
   return (
     <Pressable
-      onPress={onOpen ?? undefined}
+      onPress={pressTile}
       disabled={!onOpen}
       accessibilityRole="button"
       accessibilityLabel={page.name}
@@ -218,10 +219,11 @@ function PreviewGrid({
   serverId: string;
   file: FigcraftFile;
   canEdit: boolean;
-  onOpen: () => void;
+  onOpen: (page: string | null) => void;
 }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
+  const openFile = useCallback(() => onOpen(null), [onOpen]);
   const pageErrors = useFigcraftView(serverId).pageErrors;
   const [pages, setPages] = useState<FigcraftPage[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -264,7 +266,7 @@ function PreviewGrid({
             size="sm"
             variant="outline"
             leftIcon={PenTool}
-            onPress={onOpen}
+            onPress={openFile}
             testID="figcraft-open"
           >
             {t("figcraft.grid.open")}
@@ -626,6 +628,7 @@ function EditorView({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const openPage = useFigcraftView(serverId).openPage;
   const client = useHostRuntimeClient(serverId);
   const [dirty, setDirty] = useState(false);
   const [changedOnDisk, setChangedOnDisk] = useState(false);
@@ -714,6 +717,7 @@ function EditorView({
             webFiles={status.webFiles}
             version={status.version}
             dark={dark}
+            page={openPage}
             reloadToken={reloadToken}
             onDirty={setDirty}
             onSaved={saved}
@@ -750,7 +754,10 @@ function ScreenBody({
   const { t } = useTranslation();
   const update = useFigcraftViewStore((state) => state.update);
   const toGrid = useCallback(() => update(serverId, { mode: "grid" }), [serverId, update]);
-  const toEditor = useCallback(() => update(serverId, { mode: "editor" }), [serverId, update]);
+  const toEditor = useCallback(
+    (page: string | null) => update(serverId, { mode: "editor", openPage: page }),
+    [serverId, update],
+  );
   if (!supported) return <Text style={styles.muted}>{t("figcraft.updateHost")}</Text>;
   if (!status || status.state !== "ready") return <InstallCard status={status} retry={retry} />;
   if (selected && mode === "editor" && canEdit)

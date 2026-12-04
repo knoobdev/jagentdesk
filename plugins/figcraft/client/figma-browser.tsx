@@ -1,20 +1,48 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Image,
+  Pressable,
+  Text,
+  TextInput,
+  View,
+  type PressableStateCallbackType,
+  type TextStyle,
+} from "react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
-import type { FigcraftFigmaBrowseEntry } from "@jagentdesk/protocol/figcraft/rpc-schemas";
+import { ChevronDown, ChevronRight, Figma, Folder, Plus, Users } from "lucide-react-native";
+import type {
+  FigcraftFigmaAccount,
+  FigcraftFigmaBrowseEntry,
+} from "@jagentdesk/protocol/figcraft/rpc-schemas";
 import {
   AdaptiveModalSheet,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Skeleton,
   useHostRuntimeClient,
-  useToast,
+  useSkeletonPulse,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import { errorText, useFigcraftViewStore, useFigmaAccounts } from "./data";
+import { useFigcraftViewStore, useFigmaAccounts } from "./data";
+import {
+  figmaFileKeyFromLink,
+  figmaTeamIdFromLink,
+  importErrorKey,
+  importFraction,
+  pageErrorReasonKey,
+  type ImportProgress,
+} from "./view-model";
 
-// "Import from Figma" (spec 48.2, 48.2b): an account's teams → projects → files over REST, or a
-// pasted file URL. Opening a file makes its working copy on the host and selects it.
+// "Import from Figma" (spec 48.2c): one Figma file link, or a file picked from the account's
+// teams → projects → files. Importing locks the dialog and shows a spinner, a progress bar and
+// "Loading page N of M · <page>" / "Converting…" / "Rendering previews…"; Cancel stops the
+// daemon (`figcraft.figma.open.cancel`), which leaves nothing half-made. Errors are sentences,
+// never Figma's own text, each with "Try again".
 
 interface BrowserState {
   visible: boolean;
@@ -34,239 +62,124 @@ interface Level {
   label: string;
 }
 
-export function FigmaBrowserModal({ serverId }: { serverId: string }) {
-  const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
-  const toast = useToast();
-  const visible = useFigmaBrowserStore((state) => state.visible);
-  const close = useFigmaBrowserStore((state) => state.close);
-  const { accounts } = useFigmaAccounts(serverId);
-  const update = useFigcraftViewStore((state) => state.update);
-  const bump = useFigcraftViewStore((state) => state.bump);
-  const [accountId, setAccountId] = useState<string | null>(null);
-  const [path, setPath] = useState<Level[]>([]);
-  const [entries, setEntries] = useState<FigcraftFigmaBrowseEntry[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [team, setTeam] = useState("");
-  const [fileUrl, setFileUrl] = useState("");
-  const [opening, setOpening] = useState<string | null>(null);
-  const [progress, setProgress] = useState<{ page: string; done: number; total: number } | null>(
-    null,
-  );
-  const account = accounts.find((entry) => entry.id === accountId) ?? accounts[0] ?? null;
-  const level = path.at(-1) ?? null;
+interface Importing {
+  openId: string;
+  fileKey: string;
+  progress: ImportProgress | null;
+}
 
-  useEffect(() => {
-    if (!visible || !client || !account) return undefined;
-    let cancelled = false;
-    setError(null);
-    client
-      .figcraft("figcraft.figma.browse.request", {
-        accountId: account.id,
-        teamId: level?.teamId ?? null,
-        projectId: level?.projectId ?? null,
-      })
-      .then((payload) => {
-        if (!cancelled) {
-          setEntries(payload.entries);
-          setError(payload.error);
-        }
-        return payload;
-      })
-      .catch((caught: unknown) => {
-        if (!cancelled) setError(errorText(caught));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [account, client, level, visible]);
+const ThemedFigma = withUnistyles(Figma);
+// Web: the 40 px box draws the focus state, so the input itself has no outline.
+const NO_OUTLINE = { outlineStyle: "none" } as unknown as TextStyle;
+const ThemedUsers = withUnistyles(Users);
+const ThemedFolder = withUnistyles(Folder);
+const ThemedChevronRight = withUnistyles(ChevronRight);
+const ThemedChevronDown = withUnistyles(ChevronDown);
+const ThemedPlus = withUnistyles(Plus);
+const mutedTint = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
-  // "Loading {{page}} ({{done}}/{{total}})…" while the daemon fetches the file page by page.
-  useEffect(() => {
-    if (!client || !opening) return undefined;
-    return client.on("figcraft.figma.open.progress", (message) => {
-      if (message.payload.fileKey === opening && message.payload.done < message.payload.total)
-        setProgress(message.payload);
-    });
-  }, [client, opening]);
-
-  const openFile = useCallback(
-    async (fileKey: string) => {
-      if (!client || !account) return;
-      setBusy(true);
-      setError(null);
-      setProgress(null);
-      setOpening(fileKey);
-      try {
-        const payload = await client.figcraft(
-          "figcraft.figma.open.request",
-          { accountId: account.id, fileKey },
-          { timeout: 30 * 60_000 },
-        );
-        if (payload.error || !payload.file) throw new Error(payload.error ?? "");
-        if (payload.notice) toast.show(payload.notice);
-        const failed = (payload.pageErrors ?? []).map((entry) =>
-          t("figcraft.figma.pageFailed", { page: entry.name, reason: entry.error }),
-        );
-        bump(serverId);
-        update(serverId, {
-          selectedPath: payload.file.path,
-          mode: "grid",
-          pageErrors: failed.length > 0 ? { path: payload.file.path, lines: failed } : null,
-        });
-        close();
-      } catch (caught) {
-        setError(errorText(caught));
-      } finally {
-        setBusy(false);
-        setOpening(null);
-        setProgress(null);
-      }
-    },
-    [account, bump, client, close, serverId, t, toast, update],
-  );
-
-  const addTeam = useCallback(async () => {
-    if (!client || !account || !team.trim()) return;
-    const payload = await client.figcraft("figcraft.figma.teams.add.request", {
-      accountId: account.id,
-      team: team.trim(),
-    });
-    if (payload.error) setError(payload.error);
-    else {
-      setTeam("");
-      setPath([]);
-    }
-  }, [account, client, team]);
-
-  const enter = useCallback(
-    (entry: FigcraftFigmaBrowseEntry) => {
-      if (entry.kind === "file") {
-        void openFile(entry.id);
-        return;
-      }
-      setPath((current) => [
-        ...current,
-        entry.kind === "team"
-          ? { teamId: entry.id, projectId: null, label: entry.name }
-          : { teamId: level?.teamId ?? null, projectId: entry.id, label: entry.name },
-      ]);
-    },
-    [level, openFile],
-  );
-
-  const goBack = useCallback(() => setPath((current) => current.slice(0, -1)), []);
-  const header = useMemo(
-    () => ({
-      title: t("figcraft.figma.browseTitle"),
-      subtitle: account ? `${account.handle}${level ? ` · ${level.label}` : ""}` : undefined,
-      back: level ? { onPress: goBack, label: t("figcraft.figma.back") } : undefined,
-    }),
-    [account, goBack, level, t],
-  );
-  const pickAccount = useCallback((id: string) => {
-    setAccountId(id);
-    setPath([]);
-  }, []);
-  const pressOpenUrl = useCallback(() => void openFile(fileUrl.trim()), [fileUrl, openFile]);
-  const pressAddTeam = useCallback(() => void addTeam(), [addTeam]);
+function initials(handle: string): string {
   return (
-    <AdaptiveModalSheet
-      visible={visible}
-      onClose={close}
-      testID="figcraft-figma-browser"
-      header={header}
-    >
-      <View style={styles.body}>
-        {accounts.length > 1 ? (
-          <View style={styles.row}>
-            {accounts.map((entry) => (
-              <AccountChip
-                key={entry.id}
-                id={entry.id}
-                label={entry.handle}
-                selected={entry.id === account?.id}
-                onPick={pickAccount}
-              />
-            ))}
-          </View>
-        ) : null}
-        <View style={styles.row}>
-          <TextInput
-            value={fileUrl}
-            onChangeText={setFileUrl}
-            placeholder={t("figcraft.figma.filePlaceholder")}
-            style={styles.input}
-            testID="figcraft-figma-file-url"
-          />
-          <Button
-            size="sm"
-            variant="default"
-            disabled={busy || !fileUrl.trim()}
-            onPress={pressOpenUrl}
-          >
-            {t("figcraft.figma.openFile")}
-          </Button>
-        </View>
-        {!level ? (
-          <View style={styles.row}>
-            <TextInput
-              value={team}
-              onChangeText={setTeam}
-              placeholder={t("figcraft.figma.teamPlaceholder")}
-              style={styles.input}
-              testID="figcraft-figma-team"
-            />
-            <Button size="sm" variant="outline" disabled={!team.trim()} onPress={pressAddTeam}>
-              {t("figcraft.figma.addTeam")}
-            </Button>
-          </View>
-        ) : null}
-        {opening ? (
-          <Text style={styles.muted} testID="figcraft-figma-opening">
-            {progress
-              ? t("figcraft.figma.loadingPage", {
-                  page: progress.page,
-                  done: progress.done + 1,
-                  total: progress.total,
-                })
-              : t("figcraft.figma.opening")}
-          </Text>
-        ) : null}
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {!level && entries.length === 0 ? (
-          <Text style={styles.muted}>{t("figcraft.figma.noTeams")}</Text>
-        ) : null}
-        {entries.map((entry) => (
-          <EntryRow
-            key={`${entry.kind}:${entry.id}`}
-            entry={entry}
-            disabled={busy}
-            onEnter={enter}
-          />
-        ))}
-      </View>
-    </AdaptiveModalSheet>
+    handle
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((word) => word[0]?.toUpperCase() ?? "")
+      .join("") || "?"
   );
 }
 
-function AccountChip({
-  id,
-  label,
+function relativeTime(ms: number | null): string {
+  if (ms === null) return "";
+  const days = Math.round((Date.now() - ms) / 86_400_000);
+  if (days < 1) return "today";
+  if (days < 30) return `${days}d ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+function newOpenId(): string {
+  return `open-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** The account the dialog imports with; a second account makes it a menu to switch. */
+function AccountLine({
+  accounts,
+  account,
+  disabled,
+  onPick,
+}: {
+  accounts: FigcraftFigmaAccount[];
+  account: FigcraftFigmaAccount;
+  disabled: boolean;
+  onPick: (id: string) => void;
+}) {
+  const body = (
+    <View style={styles.accountLine}>
+      <View style={styles.avatar}>
+        <Text style={styles.avatarText}>{initials(account.handle)}</Text>
+      </View>
+      <Text style={styles.accountName} numberOfLines={1}>
+        {account.handle}
+      </Text>
+      {account.email ? (
+        <Text style={styles.muted} numberOfLines={1}>
+          {account.email}
+        </Text>
+      ) : null}
+      {accounts.length > 1 ? <ThemedChevronDown size={14} uniProps={mutedTint} /> : null}
+    </View>
+  );
+  if (accounts.length < 2) return <View testID="figcraft-import-account">{body}</View>;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger disabled={disabled} testID="figcraft-import-account">
+        {body}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" width={280}>
+        {accounts.map((entry) => (
+          <AccountItem
+            key={entry.id}
+            account={entry}
+            selected={entry.id === account.id}
+            onPick={onPick}
+          />
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function AccountItem({
+  account,
   selected,
   onPick,
 }: {
-  id: string;
-  label: string;
+  account: FigcraftFigmaAccount;
   selected: boolean;
   onPick: (id: string) => void;
 }) {
-  const pick = useCallback(() => onPick(id), [id, onPick]);
+  const pick = useCallback(() => onPick(account.id), [account.id, onPick]);
   return (
-    <Button size="sm" variant={selected ? "default" : "outline"} onPress={pick}>
-      {label}
-    </Button>
+    <DropdownMenuItem selected={selected} description={account.email ?? undefined} onSelect={pick}>
+      {account.handle}
+    </DropdownMenuItem>
+  );
+}
+
+function SkeletonRows() {
+  const pulse = useSkeletonPulse();
+  return (
+    <View testID="figcraft-import-skeleton">
+      {[0, 1, 2].map((key) => (
+        <View key={key} style={styles.row}>
+          <Skeleton pulse={pulse} width={48} height={32} radius={6} />
+          <View style={styles.rowText}>
+            <Skeleton pulse={pulse} width={key === 1 ? "45%" : "60%"} height={12} />
+            <Skeleton pulse={pulse} width="25%" height={10} />
+          </View>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -279,44 +192,644 @@ function EntryRow({
   disabled: boolean;
   onEnter: (entry: FigcraftFigmaBrowseEntry) => void;
 }) {
+  const { t } = useTranslation();
   const press = useCallback(() => onEnter(entry), [entry, onEnter]);
+  const rowStyle = useCallback(
+    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.row,
+      (hovered || pressed) && !disabled ? styles.rowHovered : null,
+      disabled ? styles.locked : null,
+    ],
+    [disabled],
+  );
+  const thumbnail = useMemo(
+    () => (entry.thumbnailUrl ? { uri: entry.thumbnailUrl } : null),
+    [entry.thumbnailUrl],
+  );
+  let secondLine = t("figcraft.importDialog.kind.team");
+  if (entry.kind === "project") secondLine = t("figcraft.importDialog.kind.project");
+  if (entry.kind === "file")
+    secondLine = entry.lastModified_ms
+      ? t("figcraft.importDialog.edited", { when: relativeTime(entry.lastModified_ms) })
+      : t("figcraft.importDialog.kind.file");
   return (
     <Pressable
-      style={styles.entry}
+      style={rowStyle}
       onPress={press}
       disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={entry.name}
       testID={`figcraft-figma-${entry.kind}-${entry.id}`}
     >
-      <Text style={styles.entryName}>{entry.name}</Text>
-      <Text style={styles.muted}>{entry.kind}</Text>
+      <View style={styles.thumb}>
+        {thumbnail ? (
+          <Image source={thumbnail} style={styles.thumbImage} resizeMode="cover" />
+        ) : null}
+        {!thumbnail && entry.kind === "team" ? (
+          <ThemedUsers size={16} uniProps={mutedTint} />
+        ) : null}
+        {!thumbnail && entry.kind === "project" ? (
+          <ThemedFolder size={16} uniProps={mutedTint} />
+        ) : null}
+        {!thumbnail && entry.kind === "file" ? (
+          <ThemedFigma size={16} uniProps={mutedTint} />
+        ) : null}
+      </View>
+      <View style={styles.rowText}>
+        <Text style={styles.rowName} numberOfLines={1}>
+          {entry.name}
+        </Text>
+        <Text style={styles.muted} numberOfLines={1}>
+          {secondLine}
+        </Text>
+      </View>
+      {entry.kind === "file" ? null : <ThemedChevronRight size={16} uniProps={mutedTint} />}
     </Pressable>
   );
 }
 
+function Crumb({ label, onPress, last }: { label: string; onPress: () => void; last: boolean }) {
+  return (
+    <>
+      <Pressable onPress={onPress} disabled={last} accessibilityRole="button">
+        <Text style={last ? styles.crumbCurrent : styles.crumb}>{label}</Text>
+      </Pressable>
+      {last ? null : <ThemedChevronRight size={12} uniProps={mutedTint} />}
+    </>
+  );
+}
+
+/** Teams → projects → files of the account, with "+ Add team" and loading skeletons. */
+function BrowseSection({
+  serverId,
+  account,
+  locked,
+  onImport,
+}: {
+  serverId: string;
+  account: FigcraftFigmaAccount;
+  locked: boolean;
+  onImport: (fileKey: string) => void;
+}) {
+  const { t } = useTranslation();
+  const client = useHostRuntimeClient(serverId);
+  const [path, setPath] = useState<Level[]>([]);
+  const [entries, setEntries] = useState<FigcraftFigmaBrowseEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const [team, setTeam] = useState("");
+  const [teamError, setTeamError] = useState<string | null>(null);
+  const [savingTeam, setSavingTeam] = useState(false);
+  const level = path.at(-1) ?? null;
+
+  useEffect(() => {
+    if (!client) return undefined;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    client
+      .figcraft(
+        "figcraft.figma.browse.request",
+        {
+          accountId: account.id,
+          teamId: level?.teamId ?? null,
+          projectId: level?.projectId ?? null,
+        },
+        { timeout: 60_000 },
+      )
+      .then((payload) => {
+        if (cancelled) return payload;
+        setEntries(payload.entries);
+        const key = payload.error ? importErrorKey(payload.errorCode) : null;
+        setError(key ? t(key) : null);
+        return payload;
+      })
+      .catch(() => {
+        if (!cancelled) setError(t("figcraft.importDialog.errors.network"));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [account.id, attempt, client, level, t]);
+
+  const enter = useCallback(
+    (entry: FigcraftFigmaBrowseEntry) => {
+      if (entry.kind === "file") {
+        onImport(entry.id);
+        return;
+      }
+      setPath((current) => [
+        ...current,
+        entry.kind === "team"
+          ? { teamId: entry.id, projectId: null, label: entry.name }
+          : { teamId: level?.teamId ?? null, projectId: entry.id, label: entry.name },
+      ]);
+    },
+    [level, onImport],
+  );
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const toRoot = useCallback(() => setPath([]), []);
+  const toTeam = useCallback(() => setPath((current) => current.slice(0, 1)), []);
+  const startAdding = useCallback(() => {
+    setAdding(true);
+    setTeamError(null);
+  }, []);
+  const stopAdding = useCallback(() => {
+    setAdding(false);
+    setTeam("");
+    setTeamError(null);
+  }, []);
+  const addTeam = useCallback(async () => {
+    if (!client) return;
+    if (!figmaTeamIdFromLink(team)) {
+      setTeamError(t("figcraft.importDialog.errors.notATeamLink"));
+      return;
+    }
+    setSavingTeam(true);
+    try {
+      const payload = await client.figcraft("figcraft.figma.teams.add.request", {
+        accountId: account.id,
+        team: team.trim(),
+      });
+      if (payload.error) {
+        setTeamError(
+          payload.errorCode === "forbidden" || payload.errorCode === "not_found"
+            ? t("figcraft.importDialog.errors.noTeamAccess")
+            : t(importErrorKey(payload.errorCode) ?? "figcraft.importDialog.errors.generic"),
+        );
+        return;
+      }
+      stopAdding();
+      setPath([]);
+      setAttempt((value) => value + 1);
+    } finally {
+      setSavingTeam(false);
+    }
+  }, [account.id, client, stopAdding, t, team]);
+  const pressAdd = useCallback(() => void addTeam(), [addTeam]);
+
+  return (
+    <View style={styles.section} testID="figcraft-import-browse">
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionTitle}>{t("figcraft.importDialog.browseTitle")}</Text>
+        {adding ? null : (
+          <Pressable
+            onPress={startAdding}
+            disabled={locked}
+            accessibilityRole="button"
+            style={styles.textButton}
+            testID="figcraft-import-add-team"
+          >
+            <ThemedPlus size={14} uniProps={mutedTint} />
+            <Text style={styles.textButtonLabel}>{t("figcraft.importDialog.addTeam")}</Text>
+          </Pressable>
+        )}
+      </View>
+      {adding ? (
+        <View style={styles.teamForm}>
+          <View style={styles.inlineRow}>
+            <TextInput
+              value={team}
+              onChangeText={setTeam}
+              onSubmitEditing={pressAdd}
+              editable={!locked && !savingTeam}
+              placeholder={t("figcraft.importDialog.teamPlaceholder")}
+              style={styles.teamInput}
+              autoFocus
+              testID="figcraft-figma-team"
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={pressAdd}
+              loading={savingTeam}
+              disabled={!team.trim()}
+            >
+              {t("figcraft.importDialog.add")}
+            </Button>
+            <Button size="sm" variant="ghost" onPress={stopAdding}>
+              {t("figcraft.importDialog.cancel")}
+            </Button>
+          </View>
+          {teamError ? <Text style={styles.error}>{teamError}</Text> : null}
+        </View>
+      ) : null}
+      {path.length > 0 ? (
+        <View style={styles.crumbs}>
+          <Crumb label={t("figcraft.importDialog.teams")} onPress={toRoot} last={false} />
+          {path.map((step, index) => (
+            <Crumb
+              key={`${step.teamId}:${step.projectId}`}
+              label={step.label}
+              onPress={index === 0 ? toTeam : toRoot}
+              last={index === path.length - 1}
+            />
+          ))}
+        </View>
+      ) : null}
+      {loading ? <SkeletonRows /> : null}
+      {!loading && error ? (
+        <View style={styles.errorRow}>
+          <Text style={[styles.error, styles.flex]}>{error}</Text>
+          <Button size="sm" variant="ghost" onPress={retry}>
+            {t("figcraft.importDialog.tryAgain")}
+          </Button>
+        </View>
+      ) : null}
+      {!loading && !error && entries.length === 0 ? (
+        <Text style={styles.muted}>
+          {level ? t("figcraft.importDialog.nothingHere") : t("figcraft.importDialog.noTeams")}
+        </Text>
+      ) : null}
+      {loading
+        ? null
+        : entries.map((entry) => (
+            <EntryRow
+              key={`${entry.kind}:${entry.id}`}
+              entry={entry}
+              disabled={locked}
+              onEnter={enter}
+            />
+          ))}
+    </View>
+  );
+}
+
+function ImportFooter({
+  importing,
+  canImport,
+  onCancel,
+  onImport,
+}: {
+  importing: Importing | null;
+  canImport: boolean;
+  onCancel: () => void;
+  onImport: () => void;
+}) {
+  const { t } = useTranslation();
+  const progress = importing?.progress ?? null;
+  let line = t("figcraft.importDialog.starting");
+  if (progress?.phase === "loading" && progress.total > 0 && progress.done < progress.total)
+    line = t("figcraft.importDialog.loadingPage", {
+      done: progress.done + 1,
+      total: progress.total,
+      page: progress.page,
+    });
+  else if (progress?.phase === "loading") line = t("figcraft.importDialog.converting");
+  else if (progress?.phase === "converting") line = t("figcraft.importDialog.converting");
+  else if (progress?.phase === "rendering") line = t("figcraft.importDialog.rendering");
+  const fill = useMemo(
+    () => ({ width: `${Math.round(importFraction(progress) * 100)}%` as const }),
+    [progress],
+  );
+  return (
+    <View style={styles.footer}>
+      {importing ? (
+        <View style={styles.progress} testID="figcraft-import-progress">
+          <View style={styles.track}>
+            <View style={[styles.fill, fill]} />
+          </View>
+          <Text style={styles.muted} numberOfLines={1} testID="figcraft-figma-opening">
+            {line}
+          </Text>
+        </View>
+      ) : null}
+      <View style={styles.footerButtons}>
+        <Button variant="ghost" onPress={onCancel} testID="figcraft-import-cancel">
+          {t("figcraft.importDialog.cancel")}
+        </Button>
+        <Button
+          variant="default"
+          onPress={onImport}
+          disabled={!canImport || importing !== null}
+          loading={importing !== null}
+          testID="figcraft-import-submit"
+        >
+          {importing ? t("figcraft.importDialog.importing") : t("figcraft.importDialog.import")}
+        </Button>
+      </View>
+    </View>
+  );
+}
+
+export function FigmaBrowserModal({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const client = useHostRuntimeClient(serverId);
+  const visible = useFigmaBrowserStore((state) => state.visible);
+  const close = useFigmaBrowserStore((state) => state.close);
+  const { accounts } = useFigmaAccounts(serverId);
+  const update = useFigcraftViewStore((state) => state.update);
+  const bump = useFigcraftViewStore((state) => state.bump);
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [link, setLink] = useState("");
+  const [focused, setFocused] = useState(false);
+  const [importing, setImporting] = useState<Importing | null>(null);
+  const [importError, setImportError] = useState<{ message: string; fileKey: string } | null>(null);
+  const importingRef = useRef<Importing | null>(null);
+  importingRef.current = importing;
+  const account = accounts.find((entry) => entry.id === accountId) ?? accounts[0] ?? null;
+  const fileKey = figmaFileKeyFromLink(link);
+  const invalid = link.trim().length > 0 && fileKey === null;
+
+  // A fresh dialog each time it opens.
+  useEffect(() => {
+    if (!visible) return;
+    setLink("");
+    setImportError(null);
+  }, [visible]);
+
+  const runningId = importing?.openId ?? null;
+  useEffect(() => {
+    if (!client || !runningId) return undefined;
+    const openId = runningId;
+    return client.on("figcraft.figma.open.progress", (message) => {
+      if (message.payload.openId !== openId) return;
+      const { phase, page, done, total } = message.payload;
+      setImporting((current) =>
+        current?.openId === openId
+          ? { ...current, progress: { phase: phase ?? "loading", page, done, total } }
+          : current,
+      );
+    });
+  }, [client, runningId]);
+
+  const runImport = useCallback(
+    async (key: string) => {
+      if (!client || !account || importingRef.current) return;
+      const openId = newOpenId();
+      setImportError(null);
+      setImporting({ openId, fileKey: key, progress: null });
+      try {
+        const payload = await client.figcraft(
+          "figcraft.figma.open.request",
+          { accountId: account.id, fileKey: key, openId },
+          { timeout: 30 * 60_000 },
+        );
+        if (payload.error || !payload.file) {
+          const messageKey = importErrorKey(payload.errorCode);
+          if (messageKey) setImportError({ message: t(messageKey), fileKey: key });
+          return;
+        }
+        const failed = (payload.pageErrors ?? []).map((entry) =>
+          t("figcraft.figma.pageFailed", {
+            page: entry.name,
+            reason: t(pageErrorReasonKey(entry.errorCode)),
+          }),
+        );
+        bump(serverId);
+        update(serverId, {
+          selectedPath: payload.file.path,
+          mode: "grid",
+          openPage: null,
+          pageErrors: failed.length > 0 ? { path: payload.file.path, lines: failed } : null,
+        });
+        close();
+      } catch {
+        setImportError({ message: t("figcraft.importDialog.errors.network"), fileKey: key });
+      } finally {
+        setImporting(null);
+      }
+    },
+    [account, bump, client, close, serverId, t, update],
+  );
+
+  const cancelImport = useCallback(async () => {
+    const current = importingRef.current;
+    if (!client || !current) return;
+    await client
+      .figcraft("figcraft.figma.open.cancel.request", { openId: current.openId })
+      .catch(() => undefined);
+  }, [client]);
+
+  // Cancel (and the close button) stop a running import first; otherwise they close the dialog.
+  const pressCancel = useCallback(() => {
+    if (importingRef.current) void cancelImport();
+    else close();
+  }, [cancelImport, close]);
+  const pressImport = useCallback(() => {
+    if (fileKey) void runImport(fileKey);
+  }, [fileKey, runImport]);
+  const tryAgain = useCallback(() => {
+    if (importError) void runImport(importError.fileKey);
+  }, [importError, runImport]);
+  const pickAccount = useCallback((id: string) => setAccountId(id), []);
+  const onFocus = useCallback(() => setFocused(true), []);
+  const onBlur = useCallback(() => setFocused(false), []);
+
+  const header = useMemo(
+    () => ({
+      title: t("figcraft.importDialog.title"),
+      subtitle: account ? (
+        <AccountLine
+          accounts={accounts}
+          account={account}
+          disabled={importing !== null}
+          onPick={pickAccount}
+        />
+      ) : undefined,
+    }),
+    [account, accounts, importing, pickAccount, t],
+  );
+  const footer = useMemo(
+    () => (
+      <ImportFooter
+        importing={importing}
+        canImport={fileKey !== null}
+        onCancel={pressCancel}
+        onImport={pressImport}
+      />
+    ),
+    [fileKey, importing, pressCancel, pressImport],
+  );
+  const locked = importing !== null;
+  return (
+    <AdaptiveModalSheet
+      visible={visible}
+      onClose={pressCancel}
+      testID="figcraft-figma-browser"
+      header={header}
+      footer={footer}
+      desktopMaxWidth={560}
+    >
+      <View style={styles.body}>
+        <View style={styles.field}>
+          <Text style={styles.label}>{t("figcraft.importDialog.linkLabel")}</Text>
+          <View
+            style={[
+              styles.linkBox,
+              focused ? styles.linkBoxFocused : null,
+              invalid ? styles.linkBoxInvalid : null,
+              locked ? styles.locked : null,
+            ]}
+          >
+            <ThemedFigma size={16} uniProps={mutedTint} />
+            <TextInput
+              value={link}
+              onChangeText={setLink}
+              onSubmitEditing={pressImport}
+              onFocus={onFocus}
+              onBlur={onBlur}
+              editable={!locked}
+              placeholder={t("figcraft.importDialog.linkPlaceholder")}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={LINK_INPUT_STYLE}
+              testID="figcraft-figma-file-url"
+            />
+          </View>
+          {invalid ? (
+            <Text style={styles.error} testID="figcraft-import-link-error">
+              {t("figcraft.importDialog.errors.notAFileLink")}
+            </Text>
+          ) : (
+            <Text style={styles.hint}>{t("figcraft.importDialog.linkHint")}</Text>
+          )}
+          {importError ? (
+            <View style={styles.errorRow} testID="figcraft-import-error">
+              <Text style={[styles.error, styles.flex]}>{importError.message}</Text>
+              <Button size="sm" variant="ghost" onPress={tryAgain} testID="figcraft-import-retry">
+                {t("figcraft.importDialog.tryAgain")}
+              </Button>
+            </View>
+          ) : null}
+        </View>
+        <View style={styles.divider} />
+        {account ? (
+          <BrowseSection
+            serverId={serverId}
+            account={account}
+            locked={locked}
+            onImport={runImport}
+          />
+        ) : null}
+      </View>
+    </AdaptiveModalSheet>
+  );
+}
+
 const styles = StyleSheet.create((theme: Theme) => ({
-  body: { gap: theme.spacing[3], paddingBottom: theme.spacing[4] },
-  row: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2], flexWrap: "wrap" },
-  input: {
-    flex: 1,
-    minWidth: 180,
-    height: 32,
-    paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.md,
+  body: { gap: 20, paddingBottom: theme.spacing[2] },
+  flex: { flex: 1, minWidth: 0 },
+  field: { gap: theme.spacing[2] },
+  label: { fontSize: 13, fontWeight: theme.fontWeight.semibold, color: theme.colors.foreground },
+  linkBox: {
+    height: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+  },
+  linkBoxFocused: { borderColor: theme.colors.foregroundMuted },
+  linkBoxInvalid: { borderColor: theme.colors.statusDanger },
+  linkInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 38,
+    fontSize: 14,
+    color: theme.colors.foreground,
+  },
+  hint: { fontSize: 13, color: theme.colors.foregroundMuted },
+  error: { fontSize: 13, color: theme.colors.statusDanger },
+  errorRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  divider: { height: 1, backgroundColor: theme.colors.border },
+  section: { gap: theme.spacing[1] },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 28,
+  },
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foregroundMuted,
+  },
+  textButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  textButtonLabel: { fontSize: 13, color: theme.colors.foregroundMuted },
+  teamForm: { gap: theme.spacing[1], paddingBottom: theme.spacing[2] },
+  inlineRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  teamInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 32,
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
     color: theme.colors.foreground,
     fontSize: 13,
   },
-  entry: {
+  crumbs: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    paddingVertical: theme.spacing[2],
-    paddingHorizontal: theme.spacing[3],
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surface1,
+    gap: 4,
+    flexWrap: "wrap",
+    paddingBottom: 4,
   },
-  entryName: { fontSize: 14, color: theme.colors.foreground },
-  muted: { fontSize: 12, color: theme.colors.foregroundMuted },
-  error: { fontSize: 13, color: theme.colors.destructive },
+  crumb: { fontSize: 13, color: theme.colors.foregroundMuted },
+  crumbCurrent: { fontSize: 13, color: theme.colors.foreground },
+  row: {
+    height: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[3],
+    paddingHorizontal: theme.spacing[2],
+    borderRadius: 8,
+  },
+  rowHovered: { backgroundColor: theme.colors.surfaceSidebarHover },
+  locked: { opacity: 0.55 },
+  thumb: {
+    width: 48,
+    height: 32,
+    borderRadius: 6,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.surface2,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  thumbImage: { width: 48, height: 32 },
+  rowText: { flex: 1, minWidth: 0, gap: 4 },
+  rowName: { fontSize: 14, color: theme.colors.foreground },
+  muted: { fontSize: 13, color: theme.colors.foregroundMuted },
+  accountLine: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2], paddingTop: 4 },
+  avatar: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: theme.colors.surface2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: {
+    fontSize: 10,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+  },
+  accountName: { fontSize: 13, color: theme.colors.foreground, flexShrink: 1 },
+  footer: { gap: theme.spacing[3] },
+  progress: { gap: theme.spacing[2] },
+  track: { height: 4, borderRadius: 2, backgroundColor: theme.colors.surface2, overflow: "hidden" },
+  fill: { height: 4, borderRadius: 2, backgroundColor: theme.colors.accent },
+  footerButtons: { flexDirection: "row", justifyContent: "flex-end", gap: theme.spacing[2] },
 }));
+
+const LINK_INPUT_STYLE = [styles.linkInput, NO_OUTLINE];

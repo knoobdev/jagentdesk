@@ -170,11 +170,18 @@ export function InstallSection({
         {devices.isPending ? <Text style={styles.muted}>Looking for devices…</Text> : null}
         {devices.error ? <Text style={styles.errorText}>{errorText(devices.error)}</Text> : null}
         {!devices.isPending && list.length === 0 ? (
-          <Text style={styles.muted}>
-            No device found. Plug the phone in with its cable and unlock it. iPhone or iPad: tap
-            Trust on the Trust This Computer prompt. Android: allow USB debugging when the phone
-            asks (turn it on in Developer options first).
-          </Text>
+          <View style={styles.choice} testID="sideload-no-device">
+            <DeviceIcon size={16} />
+            <View style={styles.grow}>
+              <Text style={styles.text}>
+                No iPhone, iPad or Android phone found. Plug it in with a cable and unlock it.
+              </Text>
+              <Text style={styles.muted}>
+                iPhone or iPad: tap Trust on the Trust This Computer prompt. Android: allow USB
+                debugging when the phone asks (turn it on in Developer options first).
+              </Text>
+            </View>
+          </View>
         ) : null}
         {list.map((candidate) => (
           <DeviceRow
