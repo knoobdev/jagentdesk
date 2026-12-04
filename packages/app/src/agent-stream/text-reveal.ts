@@ -103,6 +103,10 @@ export interface TextRevealFrame {
   frameAtMs: number;
 }
 
+// Frame timestamps of a 120 Hz display land a few microseconds either side of 1000/60 ms
+// apart. Without slack, a frame just short of the interval waits one more display frame.
+const TEXT_REVEAL_FRAME_TOLERANCE_MS = 1;
+
 /**
  * Keep reveal commits at 60Hz while carrying timing remainder forward so a
  * high-refresh display does not make the reveal render at hardware frame rate.
@@ -113,12 +117,18 @@ export function nextTextRevealFrame(
 ): TextRevealFrame | null {
   const elapsedMs =
     previousFrameAtMs === null ? TEXT_REVEAL_FRAME_INTERVAL_MS : timestampMs - previousFrameAtMs;
-  if (elapsedMs < TEXT_REVEAL_FRAME_INTERVAL_MS) {
+  if (elapsedMs < TEXT_REVEAL_FRAME_INTERVAL_MS - TEXT_REVEAL_FRAME_TOLERANCE_MS) {
     return null;
   }
+  const remainderMs = elapsedMs % TEXT_REVEAL_FRAME_INTERVAL_MS;
+  // A frame just short of a grid line counts as that line.
+  const offsetMs =
+    remainderMs > TEXT_REVEAL_FRAME_INTERVAL_MS - TEXT_REVEAL_FRAME_TOLERANCE_MS
+      ? remainderMs - TEXT_REVEAL_FRAME_INTERVAL_MS
+      : remainderMs;
   return {
     elapsedMs,
-    frameAtMs: timestampMs - (elapsedMs % TEXT_REVEAL_FRAME_INTERVAL_MS),
+    frameAtMs: timestampMs - offsetMs,
   };
 }
 
