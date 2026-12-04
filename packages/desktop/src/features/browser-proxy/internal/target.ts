@@ -1,37 +1,16 @@
-/** A daemon Electron main dials directly and sends `tunnel_hello` to. */
-export type BrowserProxyDaemonTarget =
-  | {
-      type: "directTcp";
-      endpoint: string;
-      useTls?: boolean;
-    }
-  | {
-      type: "relay";
-      serverId: string;
-      relayEndpoint: string;
-      useTls?: boolean;
-      daemonPublicKeyB64: string;
-      minimumSecurityMode?: "protected";
-    };
+import {
+  hostTransportSpecsEqual,
+  type HostDaemonTransportSpec,
+  type HostOriginTransportSpec,
+  type HostTransportSpec,
+} from "@jagentdesk/protocol/host-target";
 
-/**
- * The daemon a routed host is reached through (Paseo #11561). Main opens a client session to it
- * with the origin's own credentials. Relay and tailnet origins need a paired-device signature main
- * does not hold, so the renderer never sends them.
- */
-export type BrowserProxyOriginTarget =
-  | { type: "directTcp"; endpoint: string; useTls?: boolean; password?: string }
-  | { type: "directSocket"; path: string }
-  | { type: "directPipe"; path: string };
-
-export type BrowserProxyTarget =
-  | BrowserProxyDaemonTarget
-  | {
-      type: "routed";
-      serverId: string;
-      originServerId: string;
-      origin: BrowserProxyOriginTarget;
-    };
+// The browser proxy target is the shared transport contract (Paseo #11577); the renderer builds it
+// from a host's connection and main dials it.
+export type BrowserProxyDaemonTarget = HostDaemonTransportSpec;
+export type BrowserProxyOriginTarget = HostOriginTransportSpec;
+export type BrowserProxyTarget = HostTransportSpec;
+export const browserProxyTargetsEqual = hostTransportSpecsEqual;
 
 export interface TunnelReadyLimits {
   maxFramePayloadBytes: number;
@@ -55,21 +34,4 @@ export class TunnelHandshakeError extends Error {
     this.name = "TunnelHandshakeError";
     this.code = code;
   }
-}
-
-export function originTargetsEqual(
-  left: BrowserProxyOriginTarget,
-  right: BrowserProxyOriginTarget,
-): boolean {
-  if (left.type === "directTcp" && right.type === "directTcp") {
-    return (
-      left.endpoint === right.endpoint &&
-      (left.useTls ?? false) === (right.useTls ?? false) &&
-      left.password === right.password
-    );
-  }
-  if (left.type === "directSocket" && right.type === "directSocket")
-    return left.path === right.path;
-  if (left.type === "directPipe" && right.type === "directPipe") return left.path === right.path;
-  return false;
 }
