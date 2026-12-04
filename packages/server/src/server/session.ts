@@ -211,6 +211,7 @@ import {
 import { exportHostData } from "./migration/export-host-data.js";
 import { importHostData } from "./migration/import-host-data.js";
 import { listProjectSuggestions, ProjectSuggestionsRequestError } from "./project-suggestions.js";
+import { DaemonStateGuard } from "./daemon-state-guard.js";
 import {
   checkoutLiteFromGitSnapshot,
   checkoutFromPersistedWorkspacePlacement,
@@ -1143,6 +1144,7 @@ export class Session {
   private readonly jagentdeskHome: string;
 
   private readonly worktreesRoot: string | undefined;
+  private readonly daemonState: DaemonStateGuard;
 
   private readonly serverId: string;
 
@@ -1430,6 +1432,15 @@ export class Session {
     this.messageReceipts = options.messageReceipts;
     this.creationService = resolveWorkspaceCreationService(options);
     this.worktreesRoot = worktreesRoot;
+    // Paseo #11452: client file access never reaches daemon secrets; scoped clients also stay out
+    // of the rest of the home except worktrees and user content.
+    this.daemonState = new DaemonStateGuard({
+      jagentdeskHome,
+      worktreesRoot,
+      canAccessDaemonState: () =>
+        this.authorization.allowsPermission("daemon.manage") &&
+        this.authorization.allowsPermission("access.manage"),
+    });
     this.serverId = serverId ?? "";
     this.speechModelsSession = new SpeechModelsSession({
       emit: (msg) => this.emit(msg),
@@ -1448,6 +1459,7 @@ export class Session {
       },
       downloadTokenStore,
       jagentdeskHome,
+      daemonState: this.daemonState,
       logger: this.sessionLogger,
     });
     this.agentManager = agentManager;
@@ -6660,8 +6672,9 @@ export class Session {
       // show a consent prompt, and each blocked call holds a libuv threadpool thread.
       const excludedDiscoveryPaths =
         !searchesWorkspace && process.platform === "darwin" ? [join(homeRoot, "Library")] : [];
-      const entries = await searchDirectoryEntries({
-        root: workspaceCwd ? expandTilde(workspaceCwd) : homeRoot,
+      const searchRoot = workspaceCwd ? expandTilde(workspaceCwd) : homeRoot;
+      const foundEntries = await searchDirectoryEntries({
+        root: searchRoot,
         query,
         pathFormat: searchesWorkspace ? "relative" : "absolute",
         pathQueryPolicy: searchesWorkspace ? "slashes" : "rooted",
@@ -6677,6 +6690,10 @@ export class Session {
         matchMode,
         limit,
       });
+      const entries = foundEntries.filter(
+        (entry) =>
+          !this.daemonState.reachesDaemonState({ cwd: searchRoot, relativePath: entry.path }),
+      );
       const directories = entries
         .filter((entry) => entry.kind === "directory")
         .map((entry) => entry.path);

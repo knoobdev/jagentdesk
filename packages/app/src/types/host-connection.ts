@@ -336,7 +336,10 @@ export function upsertHostConnectionInProfiles(input: {
   const matchedProfiles = matchingIndexes.map((index) => existing[index]);
   const prev = matchedProfiles.find((daemon) => daemon.serverId === serverId) ?? matchedProfiles[0];
   const mergedConnections = matchedProfiles.flatMap((daemon) => daemon.connections);
-  const nextConnections = upsertProfileConnections(mergedConnections, input.connection);
+  const nextConnections = upsertProfileConnections(
+    withoutReplacedDaemonRoutes(mergedConnections, input.connection),
+    input.connection,
+  );
   const nextLifecycle = prev.lifecycle;
   const nextLabel = prev.label === prev.serverId ? derivedLabel : prev.label;
   const nextPreferredConnectionId =
@@ -381,6 +384,42 @@ export function upsertHostConnectionInProfiles(input: {
   const next = existing.filter((_daemon, index) => !matchingIndexSet.has(index));
   next.splice(firstIndex, 0, nextProfile);
   return next;
+}
+
+/**
+ * Paseo #11452: a host has one daemon identity. A relay or Tailscale route with another key
+ * replaces it, so every keyed route to the old key goes (the user approved the new key in the
+ * host confirmation sheet first). Direct routes and their passwords stay.
+ */
+function withoutReplacedDaemonRoutes(
+  connections: HostConnection[],
+  incoming: HostConnection,
+): HostConnection[] {
+  const incomingKey = daemonKeyOf(incoming);
+  if (incomingKey === null || findReplacedDaemonKey(connections, incomingKey) === null)
+    return connections;
+  return connections.filter((connection) => daemonKeyOf(connection) === null);
+}
+
+function daemonKeyOf(connection: HostConnection): string | null {
+  return connection.type === "relay" || connection.type === "tailnet"
+    ? connection.daemonPublicKeyB64
+    : null;
+}
+
+/**
+ * The saved daemon key (relay or Tailscale route) that `daemonPublicKeyB64` would replace, or
+ * null when every keyed route already uses that key (or there is none).
+ */
+export function findReplacedDaemonKey(
+  connections: readonly HostConnection[],
+  daemonPublicKeyB64: string,
+): string | null {
+  for (const connection of connections) {
+    const key = daemonKeyOf(connection);
+    if (key !== null && key !== daemonPublicKeyB64) return key;
+  }
+  return null;
 }
 
 export function connectionFromListen(listen: string): HostConnection | null {
