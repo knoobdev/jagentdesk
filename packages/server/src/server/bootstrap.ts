@@ -55,7 +55,12 @@ import type { HttpFetch } from "./host-tools/release.js";
 import { setSharedHostToolInstaller } from "./host-tools/shared-installer.js";
 import { unarchiveAgentState } from "./agent/agent-prompt.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
-import type { AgentMessageDelivery } from "./agent/agent-messages/index.js";
+import {
+  agentMessageQueueSchema,
+  createSqliteAgentMessageQueueStore,
+  type AgentMessageDelivery,
+} from "./agent/agent-messages/index.js";
+import { openDaemonDatabase } from "./daemon-database/index.js";
 import type { AgentQueueBackend } from "./session/agent-queue-source.js";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import express from "express";
@@ -73,7 +78,7 @@ import {
   localFileUrl,
 } from "./agent-browser-shim/routes.js";
 import { createServer as createHTTPServer, type IncomingMessage, type ServerResponse } from "http";
-import { constants, existsSync, unlinkSync } from "fs";
+import { constants, existsSync, mkdirSync, unlinkSync } from "fs";
 import { open } from "fs/promises";
 import { randomUUID } from "node:crypto";
 import { getCachedHostMachineKind, primeHostMachineKind } from "./host-machine-kind.js";
@@ -746,6 +751,14 @@ export async function createJAgentDeskDaemon(
   // GUI-launched daemon otherwise inherits a minimal PATH and reports every
   // provider as "unavailable" even when the CLIs are installed.
   await enrichProcessPath(logger);
+  // The daemon's own SQLite file (Paseo #11740): durable agent message queues.
+  mkdirSync(config.jagentdeskHome, { recursive: true });
+  const database = openDaemonDatabase({
+    path: path.join(config.jagentdeskHome, "jagentdesk.db"),
+    modules: [agentMessageQueueSchema],
+    logger: rootLogger.child({ module: "database" }),
+  });
+  const agentMessageQueueStore = createSqliteAgentMessageQueueStore(database);
   const bootstrapStart = performance.now();
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
@@ -2649,6 +2662,7 @@ export async function createJAgentDeskDaemon(
               workspaceArchiveOperations,
               config.pushNotifications,
               tunnelManager,
+              agentMessageQueueStore,
             );
             wsServer.setHostDial(async (target) => {
               const proxy = tsnetListener?.getTailnetSocks();
@@ -2930,6 +2944,8 @@ export async function createJAgentDeskDaemon(
     if (listenTarget.type === "socket" && existsSync(listenTarget.path)) {
       unlinkSync(listenTarget.path);
     }
+    // Nothing writes a queue after the agents and the WebSocket server are closed.
+    database.close();
     if (terminalShutdownError) {
       throw terminalShutdownError;
     }

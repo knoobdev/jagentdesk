@@ -90,7 +90,8 @@ then collects messages for two quiet seconds, capped at ten seconds from the fir
 Finish notifications and change-request updates always queue. Bots and ORC use the same queue.
 
 The host owns the queue for every sender (Paseo #11424): the app, bots, ORC, MCP and CLI senders,
-finish notifications and change-request updates. A message is saved in `agent-queues/` before the
+finish notifications and change-request updates. A message is saved in the
+[daemon database](data-model.md#daemon-database) before the
 send is acknowledged and leaves it once the provider admitted it, so a restart keeps it. After a
 crash, a message that was being handed over when the daemon died is sent again unless the agent's
 history already holds it. A shutdown no longer flushes the queue into busy agents; it waits only

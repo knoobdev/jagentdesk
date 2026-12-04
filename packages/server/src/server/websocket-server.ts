@@ -172,7 +172,10 @@ import {
 } from "./websocket/physical-socket.js";
 import { stat } from "node:fs/promises";
 import { MessageReceipts } from "./message-receipts/index.js";
-import { createJsonAgentMessageQueueStore } from "./agent/agent-messages/index.js";
+import {
+  createMemoryAgentMessageQueueStore,
+  type AgentMessageQueueStore,
+} from "./agent/agent-messages/index.js";
 import { startsWithCommand, withMemoryBlock } from "./agent/memory-port.js";
 import type { AgentPromptInput } from "./agent/agent-sdk-types.js";
 import { createAgentQueueBackend, type AgentQueueBackend } from "./session/agent-queue-source.js";
@@ -983,6 +986,7 @@ export class VoiceAssistantWebSocketServer {
     private readonly workspaceArchiveOperations: WorkspaceArchiveOperations = new WorkspaceArchiveOperations(),
     pushNotifications?: PushNotifications,
     tunnelManager?: TunnelManager | null,
+    agentMessageQueueStore?: AgentMessageQueueStore,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.tunnelManager = tunnelManager ?? null;
@@ -1023,18 +1027,7 @@ export class VoiceAssistantWebSocketServer {
     // The host owns every agent's message queue and saves it before acknowledging a message
     // (Paseo #11424), so a restart keeps what the app, bots, ORC and agents queued.
     configureDurableAgentMessages(agentManager, {
-      store: createJsonAgentMessageQueueStore(jagentdeskHome, {
-        onCorruptFile: ({ recipientId, movedTo, error }) =>
-          this.logger.warn(
-            { err: error, agentId: recipientId, movedTo },
-            "Set aside a corrupt agent message queue file",
-          ),
-        onIgnoredFile: ({ filePath, fileName }) =>
-          this.logger.warn(
-            { filePath, fileName },
-            "Ignored stray file in agent message queues directory",
-          ),
-      }),
+      store: agentMessageQueueStore ?? createMemoryAgentMessageQueueStore(),
       jagentdeskHome,
       recipientStatus: async (agentId) => {
         const record = await agentStorage.get(agentId);
