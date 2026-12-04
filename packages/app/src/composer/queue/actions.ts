@@ -52,6 +52,6 @@ export async function sendQueuedMessageNow(input: {
 }): Promise<void> {
   await input.model.promote(
     input.messageId,
-    input.sendBehavior === "steer" ? "steer" : "interrupt",
+    input.sendBehavior === "interrupt" ? "interrupt" : "steer",
   );
 }
