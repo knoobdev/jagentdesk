@@ -8,10 +8,12 @@ import {
 } from "@/contexts/session-workspace-upserts";
 import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
 import {
+  ARCHIVE_PENDING_INDICATOR_DELAY_MS,
   archiveWorkspaceOptimistically,
   archiveWorkspacesOptimistically,
   beginOptimisticWorkspaceArchive,
   isWorkspaceArchiveAttemptPending,
+  isWorkspaceArchiveIndicatorVisible,
   runWorkspaceArchiveAttempt,
   subscribeWorkspaceArchiveAttempts,
   undoWorkspaceArchiveOptimistically,
@@ -180,6 +182,69 @@ describe("runWorkspaceArchiveAttempt", () => {
 
     hostAnswer.resolve(null);
     await attempt;
+  });
+
+  it("delays the visual indicator so fast checks finish without flashing", async () => {
+    vi.useFakeTimers();
+    try {
+      const hostAnswer = deferred<{ force: boolean } | null>();
+
+      const attempt = runWorkspaceArchiveAttempt({
+        workspace: target(),
+        confirm: () => hostAnswer.promise,
+        archive: async () => {},
+      });
+
+      expect(isWorkspaceArchiveAttemptPending(target())).toBe(true);
+      expect(isWorkspaceArchiveIndicatorVisible(target())).toBe(false);
+
+      vi.advanceTimersByTime(ARCHIVE_PENDING_INDICATOR_DELAY_MS - 1);
+      expect(isWorkspaceArchiveIndicatorVisible(target())).toBe(false);
+
+      hostAnswer.resolve({ force: false });
+      await attempt;
+
+      vi.advanceTimersByTime(ARCHIVE_PENDING_INDICATOR_DELAY_MS);
+      expect(isWorkspaceArchiveIndicatorVisible(target())).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the visual indicator after the delay and clears it when the warning dialog opens", async () => {
+    vi.useFakeTimers();
+    try {
+      const hostAnswer = deferred<void>();
+      const dialogAnswer = deferred<{ force: boolean } | null>();
+
+      const attempt = runWorkspaceArchiveAttempt({
+        workspace: target(),
+        confirm: async ({ onAwaitingConfirmation }) => {
+          await hostAnswer.promise;
+          onAwaitingConfirmation();
+          return dialogAnswer.promise;
+        },
+        archive: async () => {},
+      });
+
+      expect(isWorkspaceArchiveIndicatorVisible(target())).toBe(false);
+
+      vi.advanceTimersByTime(ARCHIVE_PENDING_INDICATOR_DELAY_MS);
+      expect(isWorkspaceArchiveIndicatorVisible(target())).toBe(true);
+      expect(isWorkspaceArchiveAttemptPending(target())).toBe(true);
+
+      hostAnswer.resolve();
+      await Promise.resolve();
+      expect(isWorkspaceArchiveIndicatorVisible(target())).toBe(false);
+      expect(isWorkspaceArchiveAttemptPending(target())).toBe(true);
+
+      dialogAnswer.resolve(null);
+      await attempt;
+      expect(isWorkspaceArchiveIndicatorVisible(target())).toBe(false);
+      expect(isWorkspaceArchiveAttemptPending(target())).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
