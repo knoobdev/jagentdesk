@@ -104,7 +104,11 @@ export { BackHeader } from "@/components/headers/back-header";
 export { Button } from "@/components/ui/button";
 export type { SheetHeader } from "@/components/adaptive-modal-sheet";
 export { Alert } from "@/components/ui/alert";
-export { HostCapabilityNotes, type HostCapabilityNote } from "@/components/host-capability-notes";
+export {
+  HostCapabilityLines,
+  useMissingHostCapabilities,
+  type HostCapabilityNote,
+} from "@/components/host-capability-notes";
 export { Switch } from "@/components/ui/switch";
 export { CompactBackButton } from "@/components/headers/compact-back-button";
 export {

@@ -48,8 +48,17 @@ interface AccountRecord {
   liveSync?: LiveSyncRecord;
 }
 
-/** `off` · `sign_in_again` (on, no usable sign-in) · `on` · `unavailable` (failed; waits). */
-export type LiveSyncState = "off" | "sign_in_again" | "on" | "unavailable";
+/**
+ * `off` · `not_signed_in` (on, never signed in) · `sign_in_again` (Figma refused the stored
+ * sign-in) · `on` · `unavailable` (failed; waits).
+ */
+export type LiveSyncState = "off" | "not_signed_in" | "sign_in_again" | "on" | "unavailable";
+
+/** Records from before `not_signed_in` stored a fresh switch as `sign_in_again` with no error. */
+function liveSyncState(record: LiveSyncRecord | undefined): LiveSyncState {
+  if (!record) return "off";
+  return record.state === "sign_in_again" && !record.error ? "not_signed_in" : record.state;
+}
 
 interface LiveSyncRecord {
   state: LiveSyncState;
@@ -133,7 +142,7 @@ export class FigmaAccounts implements FigmaTokenSource {
       teams: record.teams,
       lastError: record.lastError,
       createdAt_ms: record.createdAt_ms,
-      liveSync: record.liveSync?.state ?? "off",
+      liveSync: liveSyncState(record.liveSync),
       liveSyncError: record.liveSync?.error ?? null,
     }));
   }

@@ -14,8 +14,9 @@ import { figCanvas } from "./wire.js";
 // page opened. Both go to the built-in secret store (`figcraft/figma/<id>/live`) and never leave
 // the daemon: no response, push or log carries them.
 //
-// A failure (protocol change, refused connection) parks the account: `sign_in_again` when the
-// server refused the cookie, else `unavailable` for RETRY_AFTER_MS, during which every open and
+// Turning the switch on without a stored sign-in gives `not_signed_in`. A failure (protocol
+// change, refused connection) parks the account: `sign_in_again` when the server refused the
+// cookie, else `unavailable` for RETRY_AFTER_MS, during which every open and
 // save takes the official path without trying Live sync again (no retry storm). Turning the
 // switch off and on, or a new sign-in, clears the wait.
 
@@ -106,7 +107,7 @@ export class LiveSync {
       throw new FigmaError("invalid_input", "Live sync needs the risk to be accepted first.");
     const stored = await this.stored(accountId);
     await this.accounts.setLiveSync(accountId, {
-      state: stored ? "on" : "sign_in_again",
+      state: stored ? "on" : "not_signed_in",
       error: null,
       acceptedRisk_ms: this.now(),
       retryAfter_ms: null,
@@ -139,7 +140,7 @@ export class LiveSync {
   /** On, signed in, and not waiting after a failure. */
   usable(accountId: string): boolean {
     const live = this.accounts.liveSync(accountId);
-    if (!live || live.state === "off" || live.state === "sign_in_again") return false;
+    if (!live || ["off", "not_signed_in", "sign_in_again"].includes(live.state)) return false;
     if (live.state === "unavailable" && (live.retryAfter_ms ?? 0) > this.now()) return false;
     return true;
   }

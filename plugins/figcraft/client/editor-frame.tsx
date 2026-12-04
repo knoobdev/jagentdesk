@@ -14,6 +14,8 @@ export interface EditorFrameProps {
   webFiles: FigcraftWebFile[];
   version: string;
   dark: boolean;
+  /** The page to open on (a page tile was clicked); used for the first open only. */
+  page?: string | null;
   /** Changes when the user presses Reload after "This file changed on disk.". */
   reloadToken: number;
   onDirty: (dirty: boolean) => void;

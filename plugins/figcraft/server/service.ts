@@ -74,6 +74,8 @@ export class FigcraftService {
   readonly rest: FigmaRestClient;
   readonly remote: FigmaRemote;
   readonly figma: FigmaWorkspace;
+  /** Figma imports in progress by the app's `openId`, for `figcraft.figma.open.cancel`. */
+  readonly figmaOpens = new Map<string, AbortController>();
   readonly figmaMcp: FigmaMcpProxy;
   readonly codex: CodexInstaller;
   private readonly remoteListeners = new Set<() => void>();
@@ -269,13 +271,25 @@ export class FigcraftService {
     return this.accounts.list().find((account) => account.id === accountId)?.handle ?? "Figma";
   }
 
-  async readFile(file: string): Promise<{ name: string; bytes: Buffer; mtime_ms: number }> {
+  /**
+   * The design's bytes; with `page` (a page name, spec 48.2: a page tile was clicked) a copy whose
+   * current page is that page, so the editor opens on it. The file on disk is not changed.
+   */
+  async readFile(
+    file: string,
+    page?: string | null,
+  ): Promise<{ name: string; bytes: Buffer; mtime_ms: number }> {
     const resolved = await this.resolveDesignPath(file);
     const info = await stat(resolved).catch(() => null);
     if (!info?.isFile()) throw new FigcraftError("not_found", "This design no longer exists.");
+    let bytes: Buffer | null = null;
+    if (page && path.extname(resolved).toLowerCase() === ".figcraft") {
+      const index = (await this.inspect(resolved)).pages.findIndex((entry) => entry.name === page);
+      if (index > 0) bytes = await this.cli.withCurrentPage(resolved, index);
+    }
     return {
       name: path.basename(resolved),
-      bytes: await readFile(resolved),
+      bytes: bytes ?? (await readFile(resolved)),
       mtime_ms: info.mtimeMs,
     };
   }
