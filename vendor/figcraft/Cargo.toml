@@ -227,3 +227,8 @@ winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457
 # craft-libs' vendored krilla 0.8.2: decoded PNGs are capped at 1 GiB and reserved fallibly, and a
 # panic while drawing unwinds without aborting.
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "d00725a7ad5f9aeecf32686d600ea4ba376b83ed" }
+
+# JAgentDesk (ADR-0088): craft-libs crates carried as source with JAgentDesk patches
+# (vendor/craft-libs/README.md). Same rev as every other craft-libs crate above.
+[patch."https://github.com/storytold/craft-libs"]
+craft-figcraft-format = { path = "../craft-libs/crates/figcraft-format" }
