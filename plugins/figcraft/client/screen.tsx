@@ -230,7 +230,8 @@ function PreviewGrid({
     if (!client) return undefined;
     let cancelled = false;
     client
-      .figcraft("figcraft.files.inspect.request", { path: file.path })
+      // A large design takes the daemon seconds to read the first time.
+      .figcraft("figcraft.files.inspect.request", { path: file.path }, { timeout: 120_000 })
       .then((payload) => {
         if (!cancelled) {
           setPages(payload.pages);

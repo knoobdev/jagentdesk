@@ -8,6 +8,7 @@ import {
   rewriteImports,
   saveAsPath,
   waitForDocument,
+  withControl,
 } from "./editor-page";
 import { designContextLine, findFigcraftAgent, FIGCRAFT_AGENT_LABEL } from "./chat-model";
 
@@ -52,11 +53,21 @@ describe("editor page", () => {
     expect(html).not.toContain("modulepreload");
   });
 
-  it("gives the page `?control` before FigCraft starts, so the app can tell when a design is open", () => {
-    const html = editorDocument({ indexHtml, glueUrl: "blob:g", wasmUrl: "blob:w", dark: false });
-    const control = html.indexOf('history.replaceState(null, "", "?control")');
-    expect(control).toBeGreaterThan(-1);
-    expect(control).toBeLessThan(html.indexOf('<script type="module">'));
+  it("answers ?control from the glue's location.search getter (a srcdoc page has no query)", () => {
+    const glue = [
+      "__wbg_search_31c06ba77ebf51f4: function() { return handleError(function (arg0, arg1) {",
+      "    const ret = getObject(arg1).search;",
+      "    const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc);",
+    ].join("\n");
+    const patched = withControl(glue);
+    expect(patched).not.toContain("const ret = getObject(arg1).search;");
+    const getter = /const ret = (\(\(target\)[^;]*\));/.exec(patched)?.[1] ?? "";
+    const getObject = (value: unknown) => value;
+    const run = (target: unknown) =>
+      new Function("getObject", "arg1", `return ${getter};`)(getObject, target);
+    expect(run(globalThis.location ?? { search: "" })).toBe(globalThis.location ? "?control" : "");
+    expect(run({ search: "?q=1" })).toBe("?q=1");
+    expect(withControl("const unrelated = 1;")).toBe("const unrelated = 1;");
   });
 
   it("waits until FigCraft reports a document (the home screen answers with an error)", async () => {

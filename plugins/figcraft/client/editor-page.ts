@@ -39,6 +39,21 @@ export function rewriteImports(source: string, urls: Record<string, string>): st
   );
 }
 
+/**
+ * `?control` turns on `window.figcraft` (FigCraft's page command API, docs/control-protocol.md),
+ * which the app uses to know when a sent design is open (until then FigCraft shows its home
+ * screen, which the app covers) and to go to a clicked page without rewriting the file. A srcdoc
+ * page has no query string and Chrome refuses `history.replaceState` on `about:srcdoc`, so the
+ * glue's one `location.search` getter answers `?control` for the page's own empty query.
+ */
+export function withControl(glue: string): string {
+  return glue.replace(
+    /(__wbg_search_\w+:[\s\S]{0,160}?const ret = )getObject\((\w+)\)\.search;/,
+    (_match, lead: string, arg: string) =>
+      `${lead}((target) => target === globalThis.location && !target.search ? "?control" : target.search)(getObject(${arg}));`,
+  );
+}
+
 /** The srcdoc HTML: FigCraft's own page, in page-host mode, loading from blob URLs. */
 export function editorDocument(input: {
   indexHtml: string;
@@ -47,13 +62,7 @@ export function editorDocument(input: {
   /** `?author=` equivalent is not available in page mode; the theme class follows the app. */
   dark: boolean;
 }): string {
-  // `?control` turns on `window.figcraft` (FigCraft's page command API, docs/control-protocol.md):
-  // a srcdoc page has no query string, so the page gives itself one before the wasm reads it. The
-  // app uses it to know when a sent design is open (until then FigCraft shows its home screen,
-  // which the app covers) and to go to the clicked page without rewriting the file.
-  const control = `<script>try { history.replaceState(null, "", "?control"); } catch (_) {}</script>`;
   const loader = [
-    control,
     `<script type="module">`,
     `import init, * as bindings from ${JSON.stringify(input.glueUrl)};`,
     `try {`,

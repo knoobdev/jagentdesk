@@ -241,7 +241,10 @@ export class FigmaWorkspace {
       if (signal?.aborted) throw cancelledError();
       input.onProgress?.({ phase: "converting", page: "", done: 0, total: 1 });
       const working = path.join(staging, `${name}.figcraft`);
-      notes = await this.cli.convert(scene.figPath, working, [], CONVERT_TIMEOUT_MS);
+      // FigCraft names the document after the canvas file.
+      const canvas = path.join(path.dirname(scene.figPath), `${name}.fig`);
+      await rename(scene.figPath, canvas);
+      notes = await this.cli.convert(canvas, working, [], CONVERT_TIMEOUT_MS);
       if (signal?.aborted) throw cancelledError();
       await rename(scene.treePath, path.join(staging, TREE_FILE));
       await rm(path.join(staging, "scene"), { recursive: true, force: true });

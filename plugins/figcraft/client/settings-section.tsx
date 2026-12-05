@@ -114,15 +114,7 @@ export function useFigmaSignIn(serverId: string): {
   return { available: bridge !== null, busy, error, signIn };
 }
 
-function AccountRow({
-  serverId,
-  account,
-  hostLabel,
-}: {
-  serverId: string;
-  account: FigcraftFigmaAccount;
-  hostLabel: string;
-}) {
+function AccountRow({ serverId, account }: { serverId: string; account: FigcraftFigmaAccount }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const { available, busy, error, signIn } = useFigmaSignIn(serverId);
@@ -191,11 +183,6 @@ function AccountRow({
           </Button>
         </View>
       </View>
-      {signedOut && !available ? (
-        <Text style={[styles.hint, styles.indent]}>
-          {t("figcraft.signIn.onDesktop", { host: hostLabel })}
-        </Text>
-      ) : null}
       {error ? <Text style={[styles.danger, styles.indent]}>{error}</Text> : null}
     </View>
   );
@@ -298,12 +285,7 @@ export function FigcraftSettingsSection({ serverId }: { serverId: string }) {
               </View>
             ) : null}
             {accounts.map((account) => (
-              <AccountRow
-                key={account.id}
-                serverId={serverId}
-                account={account}
-                hostLabel={hostLabel}
-              />
+              <AccountRow key={account.id} serverId={serverId} account={account} />
             ))}
             <AddAccountRow
               serverId={serverId}

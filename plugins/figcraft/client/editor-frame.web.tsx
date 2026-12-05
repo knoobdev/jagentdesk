@@ -18,6 +18,7 @@ import {
   rewriteImports,
   saveAsPath,
   waitForDocument,
+  withControl,
 } from "./editor-page";
 import type { EditorFrameProps } from "./editor-frame";
 
@@ -168,7 +169,7 @@ async function buildSrcdoc(
   const glueFile = files.find((file) => file.name === entry.glue);
   const wasmFile = files.find((file) => file.name === entry.wasm);
   if (!glueFile || !wasmFile) throw new Error("The FigCraft web build is incomplete.");
-  const glue = rewriteImports(decoder.decode(await loadOne(glueFile)), blobUrls);
+  const glue = withControl(rewriteImports(decoder.decode(await loadOne(glueFile)), blobUrls));
   const glueUrl = blobFor(glue, glueFile.name);
   const wasmUrl = blobFor(await loadOne(wasmFile), wasmFile.name);
   return editorDocument({ indexHtml, glueUrl, wasmUrl, dark });

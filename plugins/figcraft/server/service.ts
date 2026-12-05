@@ -8,7 +8,7 @@ import {
   type BuiltinProjectAccess,
   type SecretStore,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import { FigcraftCli, FigcraftCliError } from "./cli.js";
+import { FigcraftCli, FigcraftCliError, type FigcraftInfo } from "./cli.js";
 import { FigmaAccounts } from "./figma/accounts.js";
 import { FigmaSync } from "./figma/live/live-sync.js";
 import { FigmaWebApi } from "./figma/web-api.js";
@@ -44,6 +44,7 @@ const SKIP_DIRS = new Set([
   ".venv",
 ]);
 const RENDER_CACHE_ENTRIES = 96;
+const INFO_CACHE_ENTRIES = 16;
 const LIST_CACHE_MS = 10_000;
 const WEB_SLICE_BYTES = 2 * 1024 * 1024;
 const DESIGN_EXTENSIONS = new Set([".figcraft"]);
@@ -73,6 +74,7 @@ export class FigcraftService {
   readonly mcp: FigcraftMcpPool;
   private readonly statusListeners = new Set<(status: FigcraftStatus) => void>();
   private readonly renderCache = new Map<string, Buffer>();
+  private readonly infoCache = new Map<string, Promise<FigcraftInfo>>();
   /** Running all-pages renders by file, mtime and scale (`pageBatch`). */
   private readonly pageBatches = new Map<string, Promise<Map<string, Promise<Buffer>>>>();
   private listCache: { at: number; files: FigcraftFile[] } | null = null;
@@ -354,8 +356,29 @@ export class FigcraftService {
   async inspect(file: string) {
     this.requireReady();
     const resolved = await this.resolveDesignPath(file);
-    const info = await this.cli.info(resolved);
-    return { name: info.name, pages: info.pages, mtime_ms: (await stat(resolved)).mtimeMs };
+    const mtime = (await stat(resolved)).mtimeMs;
+    const info = await this.info(resolved, mtime);
+    return { name: info.name, pages: info.pages, mtime_ms: mtime };
+  }
+
+  /**
+   * `figcraft-cli info`, cached by file and mtime: a 12 MB design takes seconds and over a GB to
+   * read, and the import's previews already read it, so the grid's page list is instant after.
+   */
+  private info(file: string, mtime: number): Promise<FigcraftInfo> {
+    const key = `${file}\u0000${mtime}`;
+    let cached = this.infoCache.get(key);
+    if (!cached) {
+      cached = this.cli.info(file);
+      cached.catch(() => this.infoCache.delete(key));
+      this.infoCache.set(key, cached);
+      while (this.infoCache.size > INFO_CACHE_ENTRIES) {
+        const oldest = this.infoCache.keys().next().value;
+        if (oldest === undefined) break;
+        this.infoCache.delete(oldest);
+      }
+    }
+    return cached;
   }
 
   /**
@@ -392,6 +415,7 @@ export class FigcraftService {
     const resolved = await this.resolveDesignPath(file);
     const mtime = (await stat(resolved)).mtimeMs;
     const pages = await this.pageBatch(resolved, mtime, scale);
+    onPage?.("", 0, pages.size);
     let done = 0;
     await Promise.all(
       [...pages.entries()].map(async ([name, png]) => {
@@ -411,7 +435,7 @@ export class FigcraftService {
     const running = this.pageBatches.get(key);
     if (running) return running;
     const started = (async () => {
-      const info = await this.cli.info(file);
+      const info = await this.info(file, mtime);
       const waiting = new Map<
         string,
         { resolve: (png: Buffer) => void; reject: (error: unknown) => void }
