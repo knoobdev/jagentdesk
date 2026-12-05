@@ -196,6 +196,7 @@ export class FigcraftService {
   /** Plugin turned off: close every open document, agent session and watcher; files stay. */
   async stop(): Promise<void> {
     await this.mcp.stopAll();
+    this.figma.presence.stopAll();
     this.engine.stop();
     for (const file of this.watchers.keys()) unwatchFile(file);
     this.watchers.clear();

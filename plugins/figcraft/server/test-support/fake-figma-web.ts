@@ -20,7 +20,47 @@ export interface FakeFigmaWeb {
   /** Files listed in the sample project: key → name. */
   files: Map<string, string>;
   setVersion(fileKey: string, version: string): void;
+  /** The file's comments as the comments endpoint returns them (tests may change them). */
+  comments: Record<string, unknown>[];
+  /** Comment writes received: method, path and JSON body (spec A48.e1). */
+  writes: { method: string; path: string; body: Record<string, unknown> }[];
   close(): Promise<void>;
+}
+
+/** Two threads on two pages, a reply and a resolved one (neutral text, made-up people). */
+export function fakeComments(): Record<string, unknown>[] {
+  return [
+    {
+      id: "c1",
+      message: "Looks good",
+      user: { handle: FAKE_WEB_USER.handle },
+      client_meta: { node_id: "1:2", node_offset: { x: 20, y: 20 } },
+      created_at: "2026-11-02T00:00:00Z",
+      resolved_at: null,
+      parent_id: null,
+      order_id: 1,
+    },
+    {
+      id: "c2",
+      message: "Can the badge be bigger?",
+      user: { handle: "Ada Lovelace" },
+      client_meta: { node_id: "1:2", node_offset: { x: 10, y: 10 } },
+      created_at: "2026-11-02T01:00:00Z",
+      resolved_at: null,
+      parent_id: "c1",
+      order_id: null,
+    },
+    {
+      id: "c3",
+      message: "Spacing fixed",
+      user: { handle: "Ben Okafor" },
+      client_meta: { x: 40, y: 60, page_id: "0:2" },
+      created_at: "2026-11-03T00:00:00Z",
+      resolved_at: "2026-11-04T00:00:00Z",
+      parent_id: null,
+      order_id: 2,
+    },
+  ];
 }
 
 export async function startFakeFigmaWeb(input: {
@@ -31,6 +71,7 @@ export async function startFakeFigmaWeb(input: {
   const files = new Map(Object.entries(input.files));
   const versions = new Map<string, string>();
   const requests: string[] = [];
+  const state = { comments: fakeComments(), writes: [] as FakeFigmaWeb["writes"] };
   const json = (res: http.ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
@@ -63,19 +104,43 @@ export async function startFakeFigmaWeb(input: {
       return json(res, 200, { meta: { file: { name, version: versions.get(meta[1]) ?? "100" } } });
     }
     const comments = /^\/api\/file\/([A-Za-z0-9]+)\/comments$/.exec(url.pathname);
-    if (comments)
-      return json(res, 200, {
-        meta: [
-          {
-            id: "c1",
-            message: "Looks good",
-            user: { handle: FAKE_WEB_USER.handle },
-            client_meta: { node_id: "1:2" },
-            created_at: "2026-11-02T00:00:00Z",
-            resolved_at: null,
-          },
-        ],
+    if (comments && req.method === "GET") return json(res, 200, { meta: state.comments });
+    const one = /^\/api\/file\/([A-Za-z0-9]+)\/comments(?:\/([A-Za-z0-9-]+))?$/.exec(url.pathname);
+    if (one && (req.method === "POST" || req.method === "PUT")) {
+      let raw = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk: string) => {
+        raw += chunk;
       });
+      req.on("end", () => {
+        let body: Record<string, unknown> = {};
+        try {
+          body = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          return json(res, 400, { status: 400, error: true });
+        }
+        state.writes.push({ method: req.method ?? "", path: url.pathname, body });
+        if (req.method === "POST" && !one[2]) {
+          const made = {
+            id: `c${state.comments.length + 1}`,
+            message: body.message,
+            user: { handle: FAKE_WEB_USER.handle },
+            client_meta: body.client_meta ?? null,
+            created_at: new Date().toISOString(),
+            resolved_at: null,
+            parent_id: body.parent_id ?? null,
+            order_id: body.parent_id ? null : state.comments.length + 1,
+          };
+          state.comments.push(made);
+          return json(res, 200, { meta: made });
+        }
+        const found = state.comments.find((comment) => comment.id === one[2]);
+        if (req.method !== "PUT" || !found) return json(res, 404, { status: 404, error: true });
+        found.resolved_at = body.resolved_at ?? null;
+        return json(res, 200, { meta: found });
+      });
+      return undefined;
+    }
     return json(res, 404, { status: 404, error: true });
   });
   await new Promise<void>((resolve) => server.listen(input.port ?? 0, "127.0.0.1", resolve));
@@ -84,6 +149,13 @@ export async function startFakeFigmaWeb(input: {
     requests,
     files,
     setVersion: (fileKey, version) => versions.set(fileKey, version),
+    get comments() {
+      return state.comments;
+    },
+    set comments(value) {
+      state.comments = value;
+    },
+    writes: state.writes,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

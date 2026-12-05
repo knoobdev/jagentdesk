@@ -5922,6 +5922,9 @@ export const ServerInfoStatusPayloadSchema = z
         // (ADR-0089). The app shows token/OAuth hosts an "Update the host" note instead.
         // COMPAT(figmaSignIn): added in v0.12.13, remove gate after 2027-06-01.
         figmaSignIn: z.boolean().optional(),
+        // Who is viewing a Figma file, follow, and Figma comment threads written back (spec 48.2e).
+        // COMPAT(figmaPresence): added in v0.12.13, remove gate after 2027-06-01.
+        figmaPresence: z.boolean().optional(),
         // MCP Manager built-in (spec 46 / ADR-0078); follows the plugin switch. The app gates the
         // MCP pill, the install/Connect cards and Settings → MCP servers on it.
         // COMPAT(mcpManager): added in v0.12.8, remove gate after 2027-06-01.
