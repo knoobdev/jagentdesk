@@ -578,3 +578,136 @@ mod tests {
         });
     }
 }
+
+// JAgentDesk (ADR-0088): the host page's colours over the built-in tokens.
+
+/// What a host page (JAgentDesk) set: light or dark, and colours over each built-in set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HostTheme {
+    /// `Some`: the host decides light or dark (the preference is not consulted).
+    pub dark: Option<bool>,
+    pub light: Tokens,
+    pub dark_tokens: Tokens,
+}
+
+static HOST_THEME: std::sync::Mutex<Option<HostTheme>> = std::sync::Mutex::new(None);
+
+/// Set (or with `None` drop) the host's theme; the next frame applies it.
+pub fn set_host_theme(theme: Option<HostTheme>) {
+    if let Ok(mut t) = HOST_THEME.lock() {
+        *t = theme;
+    }
+}
+
+fn host_theme() -> Option<HostTheme> {
+    HOST_THEME.lock().ok().and_then(|t| *t)
+}
+
+/// Light or dark as the host set it, if it did.
+pub fn host_dark() -> Option<bool> {
+    host_theme().and_then(|h| h.dark)
+}
+
+/// The tokens to draw with: the host's when it set some, else the built-in ones.
+pub fn tokens_for(dark: bool) -> Tokens {
+    match host_theme() {
+        Some(h) if dark => h.dark_tokens,
+        Some(h) => h.light,
+        None if dark => Tokens::dark(),
+        None => Tokens::light(),
+    }
+}
+
+/// `#rrggbb` or `#rrggbbaa`.
+pub fn parse_hex(s: &str) -> Option<Color32> {
+    let h = s.strip_prefix('#')?;
+    let byte = |i: usize| h.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok());
+    match h.len() {
+        6 => Some(Color32::from_rgb(byte(0)?, byte(2)?, byte(4)?)),
+        8 => Some(Color32::from_rgba_unmultiplied(byte(0)?, byte(2)?, byte(4)?, byte(6)?)),
+        _ => None,
+    }
+}
+
+fn rel_luminance(c: Color32) -> f32 {
+    let ch = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+}
+
+/// WCAG contrast ratio of two opaque colours.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (la, lb) = (rel_luminance(a), rel_luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// `base` with the host's colours by token name (`bg`, `panel`, `text`, `accent`, …). Unknown
+/// names and malformed values are skipped, and a text colour that would fall under 4.5:1 on its
+/// surface (3:1 for the dim one) keeps FigCraft's own. Returns the tokens and the names skipped.
+pub fn tokens_with(base: Tokens, colours: &[(String, String)]) -> (Tokens, Vec<String>) {
+    let mut t = base;
+    let mut skipped = Vec::new();
+    for (name, value) in colours {
+        let Some(c) = parse_hex(value) else {
+            skipped.push(name.clone());
+            continue;
+        };
+        let slot = match name.as_str() {
+            "bg" => &mut t.bg,
+            "panel" => &mut t.panel,
+            "canvas" => &mut t.canvas,
+            "border" => &mut t.border,
+            "border_strong" => &mut t.border_strong,
+            "text" => &mut t.text,
+            "text_secondary" => &mut t.text_secondary,
+            "text_tertiary" => &mut t.text_tertiary,
+            "icon" => &mut t.icon,
+            "icon_secondary" => &mut t.icon_secondary,
+            "hover" => &mut t.hover,
+            "pressed" => &mut t.pressed,
+            "field" => &mut t.field,
+            "field_hover_border" => &mut t.field_hover_border,
+            "accent" => &mut t.accent,
+            "accent_hover" => &mut t.accent_hover,
+            "accent_on" => &mut t.accent_on,
+            "accent_text" => &mut t.accent_text,
+            "selected_row" => &mut t.selected_row,
+            "selected_row_child" => &mut t.selected_row_child,
+            "danger" => &mut t.danger,
+            "success" => &mut t.success,
+            "warning" => &mut t.warning,
+            "tab_bar" => &mut t.tab_bar,
+            "tab_active" => &mut t.tab_active,
+            "menu" => &mut t.menu,
+            "menu_text" => &mut t.menu_text,
+            "menu_hover" => &mut t.menu_hover,
+            "menu_dim" => &mut t.menu_dim,
+            "focus" => &mut t.focus,
+            _ => {
+                skipped.push(name.clone());
+                continue;
+            }
+        };
+        *slot = c;
+    }
+    // Accessibility floor (craft-contrib standards/accessibility.md): text 4.5:1, dim text 3:1.
+    for (text, surface, min, name, fallback) in [
+        (t.text, t.panel, 4.5, "text", base.text),
+        (t.text_secondary, t.panel, 4.5, "text_secondary", base.text_secondary),
+        (t.text_tertiary, t.panel, 3.0, "text_tertiary", base.text_tertiary),
+        (t.menu_text, t.menu, 4.5, "menu_text", base.menu_text),
+    ] {
+        if contrast(text, surface) < min {
+            skipped.push(name.to_owned());
+            match name {
+                "text" => t.text = fallback,
+                "text_secondary" => t.text_secondary = fallback,
+                "text_tertiary" => t.text_tertiary = fallback,
+                _ => t.menu_text = fallback,
+            }
+        }
+    }
+    (t, skipped)
+}

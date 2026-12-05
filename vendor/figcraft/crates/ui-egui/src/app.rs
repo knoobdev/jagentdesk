@@ -141,10 +141,12 @@ impl FigApp {
             "system" => ctx.system_theme().map(|t| t == egui::Theme::Dark).or_else(|| self.services.system_dark()).unwrap_or(false),
             _ => false,
         };
+        // JAgentDesk (ADR-0088): a host page that set light or dark decides.
+        let dark = theme::host_dark().unwrap_or(dark);
         self.ui.dark = dark;
         // New files take the theme's page colour (existing pages keep theirs).
         self.session.set_ui_dark(dark);
-        theme::apply_with(ctx, if dark { theme::Tokens::dark() } else { theme::Tokens::light() }, self.reduce_motion());
+        theme::apply_with(ctx, theme::tokens_for(dark), self.reduce_motion());
         if self.worker.is_none() {
             self.worker = Some(render_worker::Worker::new(ctx.clone()));
         }
