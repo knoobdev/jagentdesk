@@ -150,7 +150,15 @@ export function controlOf(win: Window): FigcraftControl | null {
 
 interface InspectedDocument {
   name?: string;
+  /** The current page's node id. */
+  currentPage?: unknown;
   pages?: { id?: unknown; name?: string }[];
+}
+
+/** The name of the page FigCraft shows (`document.inspect`'s `currentPage`), or null. */
+export function currentPageName(doc: InspectedDocument | null): string | null {
+  if (!doc || !Array.isArray(doc.pages)) return null;
+  return doc.pages.find((page) => page.id === doc.currentPage)?.name ?? null;
 }
 
 /**

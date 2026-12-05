@@ -13,6 +13,7 @@ import {
   FIGCRAFT_EVENTS,
   bundleEntry,
   controlOf,
+  currentPageName,
   editorDocument,
   readSave,
   rewriteImports,
@@ -38,6 +39,10 @@ const OPEN_TIMEOUT_MS = 10 * 60_000;
 // until `document.inspect` answers with the document.
 const ASSETS_SHARE = 30;
 const BYTES_SHARE = 55;
+/** How often the editor looks at FigCraft's current page (a Figma file kept page by page). */
+const PAGE_WATCH_MS = 700;
+/** A page switch first saves the page left; this long at most. */
+const SWITCH_SAVE_TIMEOUT_MS = 60_000;
 
 /**
  * The design's bytes from the daemon's HTTP download route, into an array of the frame's realm
@@ -131,14 +136,30 @@ const TYPES: Record<string, string> = {
   html: "text/html",
 };
 
+/**
+ * The bundled web build lists `threaded/…` and `single/…` files (`@jagentdesk/figcraft-web`'s
+ * manifest). This page runs the single-thread build: the threaded one needs a cross-origin
+ * isolated document. Each file keeps its daemon name for loading and gets its name inside the
+ * build for the page.
+ */
+function singleBuild(files: FigcraftWebFile[]): (FigcraftWebFile & { local: string })[] {
+  const single = files.filter((file) => file.name.startsWith("single/"));
+  const chosen = single.length > 0 ? single : files;
+  const prefix = single.length > 0 ? "single/".length : 0;
+  return chosen.map((file) =>
+    Object.assign(Object.create(null) as object, file, { local: file.name.slice(prefix) }),
+  );
+}
+
 async function buildSrcdoc(
   client: FigcraftClient,
   version: string,
-  files: FigcraftWebFile[],
+  webFiles: FigcraftWebFile[],
   dark: boolean,
   urls: string[],
   onProgress: (fraction: number) => void,
 ): Promise<string> {
+  const files = singleBuild(webFiles);
   const total = files.reduce((sum, file) => sum + file.size, 0) || 1;
   let loaded = 0;
   const loadOne = async (file: FigcraftWebFile) => {
@@ -148,7 +169,7 @@ async function buildSrcdoc(
     return bytes;
   };
   const db = await openDb();
-  const index = files.find((file) => file.name === "index.html");
+  const index = files.find((file) => file.local === "index.html");
   if (!index) throw new Error("The FigCraft web build has no index.html.");
   const decoder = new TextDecoder();
   const indexHtml = decoder.decode(await loadOne(index));
@@ -161,17 +182,17 @@ async function buildSrcdoc(
     return url;
   };
   // Leaf scripts first (snippets), then the glue with its imports pointed at their blob URLs.
-  const scripts = files.filter((file) => file.name.endsWith(".js"));
-  for (const file of scripts.filter((script) => script.name !== entry.glue)) {
+  const scripts = files.filter((file) => file.local.endsWith(".js"));
+  for (const file of scripts.filter((script) => script.local !== entry.glue)) {
     const text = decoder.decode(await loadOne(file));
-    blobUrls[file.name] = blobFor(text, file.name);
+    blobUrls[file.local] = blobFor(text, file.local);
   }
-  const glueFile = files.find((file) => file.name === entry.glue);
-  const wasmFile = files.find((file) => file.name === entry.wasm);
+  const glueFile = files.find((file) => file.local === entry.glue);
+  const wasmFile = files.find((file) => file.local === entry.wasm);
   if (!glueFile || !wasmFile) throw new Error("The FigCraft web build is incomplete.");
   const glue = withControl(rewriteImports(decoder.decode(await loadOne(glueFile)), blobUrls));
-  const glueUrl = blobFor(glue, glueFile.name);
-  const wasmUrl = blobFor(await loadOne(wasmFile), wasmFile.name);
+  const glueUrl = blobFor(glue, glueFile.local);
+  const wasmUrl = blobFor(await loadOne(wasmFile), wasmFile.local);
   return editorDocument({ indexHtml, glueUrl, wasmUrl, dark });
 }
 
@@ -199,6 +220,13 @@ export function FigcraftEditorFrame({
   const mtimeRef = useRef<number | null>(file.mtime_ms);
   // The clicked page applies to the first open; Reload opens the file as it is on disk.
   const pageRef = useRef<string | null>(page);
+  /**
+   * A Figma file kept page by page (spec 48.2c): the page whose document is open and every
+   * page's name. FigCraft opens one page's document at a time; picking another page in its page
+   * list opens that page's document.
+   */
+  const pagedRef = useRef<{ page: string; pages: string[] } | null>(null);
+  const dirtyRef = useRef(false);
   const readyRef = useRef(false);
   const callbacks = useRef({ onDirty, onSaved, onSaveFailed, onReady });
   callbacks.current = { onDirty, onSaved, onSaveFailed, onReady };
@@ -234,15 +262,23 @@ export function FigcraftEditorFrame({
     if (!frame) return undefined;
     let cancelled = false;
     let detach: (() => void) | null = null;
-    const sendFile = async (canvas: HTMLCanvasElement, win: Window & typeof globalThis) => {
+    let watchTimer: ReturnType<typeof setTimeout> | null = null;
+    let switching = false;
+    const savedWaiters = new Set<(ok: boolean) => void>();
+    const sendFile = async (
+      canvas: HTMLCanvasElement,
+      win: Window & typeof globalThis,
+      pageOverride: string | null = null,
+    ) => {
       setOpening((current) => Math.max(current ?? 0, ASSETS_SHARE));
-      const clickedPage = pageRef.current;
+      const clickedPage = pageOverride ?? pageRef.current;
       pageRef.current = null;
       const control = controlOf(win);
       const read = await readDesign({ win, page: clickedPage, control: control !== null });
       if (cancelled) return;
       if (!read) return;
       mtimeRef.current = read.mtime_ms;
+      pagedRef.current = read.paged;
       setOpening(ASSETS_SHARE + BYTES_SHARE);
       canvas.dispatchEvent(
         new win.CustomEvent(FIGCRAFT_EVENTS.open, {
@@ -262,6 +298,61 @@ export function FigcraftEditorFrame({
         if (index > 0) await control.execute("page.select", { index }).catch(() => undefined);
       }
       if (!cancelled) setOpening(null);
+      if (control && read.paged) watchPages(canvas, win);
+    };
+    /** Follows FigCraft's page list: another page picked there opens that page's document. */
+    const watchPages = (canvas: HTMLCanvasElement, win: Window & typeof globalThis) => {
+      if (watchTimer) clearTimeout(watchTimer);
+      const tick = async () => {
+        watchTimer = null;
+        const control = controlOf(win);
+        const paged = pagedRef.current;
+        if (cancelled || switching || !control || !paged) return;
+        const inspected = await control
+          .request("document.inspect", { depth: 0, fields: ["name"] })
+          .catch(() => null);
+        const wanted = currentPageName(inspected as Parameters<typeof currentPageName>[0]);
+        if (!cancelled && wanted && wanted !== paged.page && paged.pages.includes(wanted)) {
+          await switchPage(canvas, win, wanted);
+          return;
+        }
+        if (!cancelled) watchTimer = setTimeout(() => void tick(), PAGE_WATCH_MS);
+      };
+      watchTimer = setTimeout(() => void tick(), PAGE_WATCH_MS);
+    };
+    /** Saves the page left (when changed), closes its tab and opens `next`'s document. */
+    const switchPage = async (
+      canvas: HTMLCanvasElement,
+      win: Window & typeof globalThis,
+      next: string,
+    ) => {
+      const control = controlOf(win);
+      if (!control) return;
+      switching = true;
+      try {
+        if (dirtyRef.current) {
+          const saved = new Promise<boolean>((resolve) => {
+            savedWaiters.add(resolve);
+            setTimeout(() => resolve(false), SWITCH_SAVE_TIMEOUT_MS);
+          });
+          await control.execute("file.save").catch(() => undefined);
+          if (!(await saved) || cancelled) {
+            // Not saved: stay on the page, FigCraft keeps the changes.
+            const left = pagedRef.current?.page;
+            const doc = (await control
+              .request("document.inspect", { depth: 0, fields: ["name"] })
+              .catch(() => null)) as { pages?: { id?: unknown; name?: string }[] } | null;
+            const index = (doc?.pages ?? []).findIndex((entry) => entry.name === left);
+            if (index >= 0) await control.execute("page.select", { index }).catch(() => undefined);
+            return;
+          }
+        }
+        setOpening(ASSETS_SHARE);
+        await control.execute("file.close", { force: true }).catch(() => undefined);
+        if (!cancelled) await sendFile(canvas, win, next);
+      } finally {
+        switching = false;
+      }
     };
     /**
      * The design's bytes: streamed over HTTP on a direct connection (spec 48.2c; the page is then
@@ -277,13 +368,18 @@ export function FigcraftEditorFrame({
       bytes: Uint8Array;
       mtime_ms: number | null;
       pageInEditor: string | null;
+      paged: { page: string; pages: string[] } | null;
     } | null> => {
       const target = httpTarget();
+      const pagedOf = (payload: { page?: string | null; pages?: string[] | null }) =>
+        payload.page && payload.pages ? { page: payload.page, pages: payload.pages } : null;
       if (target?.baseUrl && (input.control || !input.page)) {
+        // A paged Figma copy streams the page's own document (made on its first open, which can
+        // take a while for a big page); any other design streams whole.
         const payload = await client.figcraft(
           "figcraft.files.read.request",
-          { path: file.path, stream: true },
-          { timeout: 120_000 },
+          { path: file.path, stream: true, page: input.page },
+          { timeout: 600_000 },
         );
         if (!payload.error && payload.downloadToken) {
           const url = new URL("/api/files/download", target.baseUrl);
@@ -298,11 +394,13 @@ export function FigcraftEditorFrame({
                 if (!cancelled) setOpening(ASSETS_SHARE + Math.round(fraction * BYTES_SHARE));
               },
             });
+            const paged = pagedOf(payload);
             return {
               name: payload.name,
               bytes,
               mtime_ms: payload.mtime_ms,
-              pageInEditor: input.page,
+              pageInEditor: paged ? paged.page : input.page,
+              paged,
             };
           } catch {
             // The session path below.
@@ -310,18 +408,20 @@ export function FigcraftEditorFrame({
         } else if (!payload.error && payload.bytesBase64) {
           // A daemon from before streaming answers with the bytes.
           const bytes = new input.win.Uint8Array(base64ToBytes(payload.bytesBase64));
+          const paged = pagedOf(payload);
           return {
             name: payload.name,
             bytes,
             mtime_ms: payload.mtime_ms,
-            pageInEditor: input.page,
+            pageInEditor: paged ? paged.page : input.page,
+            paged,
           };
         }
       }
       const payload = await client.figcraft(
         "figcraft.files.read.request",
         { path: file.path, page: input.page },
-        { timeout: 120_000 },
+        { timeout: 600_000 },
       );
       if (payload.error || !payload.bytesBase64) {
         setFailure(payload.error ?? t("figcraft.editor.readFailed"));
@@ -329,7 +429,14 @@ export function FigcraftEditorFrame({
       }
       // Built in the frame's realm, so FigCraft's `instanceof Uint8Array` check passes.
       const bytes = new input.win.Uint8Array(base64ToBytes(payload.bytesBase64));
-      return { name: payload.name, bytes, mtime_ms: payload.mtime_ms, pageInEditor: null };
+      const paged = pagedOf(payload);
+      return {
+        name: payload.name,
+        bytes,
+        mtime_ms: payload.mtime_ms,
+        pageInEditor: paged?.page ?? null,
+        paged,
+      };
     };
     const attach = () => {
       const win = frame.contentWindow as (Window & typeof globalThis) | null;
@@ -344,6 +451,7 @@ export function FigcraftEditorFrame({
       };
       const onDirtyEvent = (event: Event) => {
         const detail = (event as CustomEvent<{ dirty?: boolean }>).detail;
+        dirtyRef.current = detail?.dirty === true;
         callbacks.current.onDirty(detail?.dirty === true);
       };
       const onFailedEvent = (event: Event) => {
@@ -369,26 +477,38 @@ export function FigcraftEditorFrame({
           callbacks.current.onSaveFailed(save.name, t("figcraft.editor.saveAsExtension"));
           return;
         }
+        const settle = (ok: boolean) => {
+          for (const waiter of savedWaiters) waiter(ok);
+          savedWaiters.clear();
+        };
+        const paged = save.saveAs ? null : pagedRef.current;
         void client
           .figcraft("figcraft.files.write.request", {
             path: target,
             bytesBase64: bytesToBase64(save.bytes),
             expectedMtime_ms: save.saveAs ? null : mtimeRef.current,
+            ...(paged ? { page: paged.page } : {}),
           })
           .then((payload) => {
             if (payload.error) {
               // No `figcraft:saved`: FigCraft keeps the changes unsaved and says so after 30 s.
               callbacks.current.onSaveFailed(save.name, payload.error);
+              settle(false);
               return payload;
             }
             mtimeRef.current = payload.mtime_ms;
+            dirtyRef.current = false;
+            settle(true);
             canvas.dispatchEvent(
               new win.CustomEvent(FIGCRAFT_EVENTS.saved, { detail: { id: save.id } }),
             );
             callbacks.current.onSaved(payload.mtime_ms, target);
             return payload;
           })
-          .catch((error: unknown) => callbacks.current.onSaveFailed(save.name, errorText(error)));
+          .catch((error: unknown) => {
+            callbacks.current.onSaveFailed(save.name, errorText(error));
+            settle(false);
+          });
       };
       canvas.addEventListener(FIGCRAFT_EVENTS.ready, onReadyEvent);
       canvas.addEventListener(FIGCRAFT_EVENTS.dirty, onDirtyEvent);
@@ -411,6 +531,7 @@ export function FigcraftEditorFrame({
     frame.addEventListener("load", onLoad);
     return () => {
       cancelled = true;
+      if (watchTimer) clearTimeout(watchTimer);
       frame.removeEventListener("load", onLoad);
       detach?.();
     };
