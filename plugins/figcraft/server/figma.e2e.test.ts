@@ -1,303 +1,241 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
+import pino from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MemorySecretStore } from "../../../packages/server/src/server/database/secret-store.js";
+import { FIGMA_WEB_URL_ENV } from "./figma/web-api.js";
+import { LIVE_ORIGIN_ENV } from "./figma/live/sync-url.js";
 import { FigcraftService } from "./service.js";
-import { fakeCodex, type FakeCodex } from "./test-support/fake-codex.js";
-import { startFakeCodexRelease, type FakeCodexRelease } from "./test-support/fake-codex-release.js";
+import { FigcraftSession } from "./session.js";
 import {
-  FAKE_FILE_KEY,
-  FAKE_LARGE_FILE_KEY,
-  FAKE_NO_ACCESS_FILE_KEY,
-  FAKE_PROJECT_ID,
-  FAKE_TEAM_ID,
-  FAKE_TOKEN,
-  startFakeFigma,
-  type FakeFigma,
-} from "./test-support/fake-figma.js";
-import { linkInstalledRelease, silentLogger } from "./test-support/release.js";
+  FAKE_WEB_PROJECT,
+  FAKE_WEB_TEAM,
+  FAKE_WEB_USER,
+  startFakeFigmaWeb,
+  type FakeFigmaWeb,
+} from "./test-support/fake-figma-web.js";
+import {
+  FAKE_LIVE_COOKIE,
+  FAKE_LIVE_SESSION_ID,
+  startFakeMultiplayer,
+  type FakeMultiplayer,
+} from "./test-support/fake-multiplayer.js";
+import { linkInstalledRelease } from "./test-support/release.js";
 
-// A48.3 / A48.3b with the real FigCraft CLI, a local Figma (REST + Remote MCP double) and a
-// stand-in for Codex's native MCP client: Connect with a token → browse team/project/file → open
-// → the working copy has Figma's pages → change a text, a fill and add a frame → Save to Figma
-// sends those Plugin API operations in order, in batches, retries without re-applying, and
-// asks before overwriting a newer Figma version. No real Figma, account or model is involved.
+// ADR-0089 / A48.3: a Figma account is a "Sign in to Figma" (web session + sync channel), against
+// a LOCAL fake sync server and a local fake of figma.com's web endpoints, with the real FigCraft
+// CLI. The first sign-in needs the risk answer; the cookie never shows in responses, files or
+// logs; browse and comments go through the web session; open streams the pages over the sync
+// channel; Save to Figma sends Kiwi NodeChanges; a refused sign-in asks to sign in again; token,
+// OAuth and Codex requests of older apps get a clear answer; token/OAuth accounts saved by
+// v0.12.11–12 come back as rows that need a new sign-in. Never figma.com.
 
-let figma: FakeFigma;
-let codex: FakeCodex;
-let codexRelease: FakeCodexRelease;
+const FILE_KEY = "FileKeySample01";
+
+let multiplayer: FakeMultiplayer;
+let web: FakeFigmaWeb;
 let root: string;
 let service: FigcraftService;
-let unavailable: FigcraftService;
-let unavailableRoot: string;
-const host = "test-host";
+let accountId = "";
+let working = "";
+const logLines: string[] = [];
+const secrets = new MemorySecretStore();
+const pushes: unknown[] = [];
 
-async function newService(
-  dir: string,
-  options: Partial<ConstructorParameters<typeof FigcraftService>[0]>,
-) {
-  await linkInstalledRelease(dir);
-  const created = new FigcraftService({
-    rootDir: dir,
-    secrets: new MemorySecretStore(),
-    logger: silentLogger,
-    projects: () => ({ list: async () => [], forAgent: async () => null }),
-    hostName: () => host,
-    ...options,
-  });
-  await created.start();
-  return created;
+async function edit(file: string, steps: unknown[]): Promise<void> {
+  const script = path.join(root, `edit-${Date.now()}-${Math.random()}.json`);
+  await writeFile(script, JSON.stringify(steps));
+  execFileSync(service.installer.binaryPath() as string, [
+    "run",
+    script,
+    "--in",
+    file,
+    "--out",
+    file,
+    "--in-place",
+  ]);
 }
 
-/** Edits the working copy the way the editor or an agent would: a FigCraft script, in place. */
-async function edit(file: string, steps: unknown[]): Promise<void> {
-  const binary = service.installer.binaryPath() as string;
-  const script = path.join(root, `edit-${Date.now()}.json`);
-  await writeFile(script, JSON.stringify(steps));
-  execFileSync(binary, ["run", script, "--in", file, "--out", file, "--in-place"]);
+const session = () =>
+  new FigcraftSession(service, (message) => pushes.push(message), pino({ level: "silent" }));
+
+async function rpc(rpcSession: FigcraftSession, message: Record<string, unknown>) {
+  const before = pushes.length;
+  await rpcSession.handle({ requestId: `r${before}`, ...message } as never);
+  return pushes.at(-1) as { type: string; payload: Record<string, unknown> };
 }
 
 beforeAll(async () => {
-  // The Archive page of the large file cannot be loaded at all (A48.3f: per-page errors).
-  figma = await startFakeFigma(0, { unloadablePage: true });
-  process.env.JAGENTDESK_FIGCRAFT_FIGMA_API_URL = figma.url;
-  codex = fakeCodex(figma.mcpUrl);
+  multiplayer = await startFakeMultiplayer();
+  web = await startFakeFigmaWeb({
+    cookie: FAKE_LIVE_COOKIE,
+    files: { [FILE_KEY]: "Sample board" },
+  });
+  process.env[LIVE_ORIGIN_ENV] = multiplayer.origin;
+  process.env[FIGMA_WEB_URL_ENV] = web.url;
   root = await mkdtemp(path.join(os.tmpdir(), "figcraft-figma-"));
-  codexRelease = await startFakeCodexRelease();
-  // The plugin's pinned Codex comes from a local server; the fake client stands in for running it.
-  service = await newService(root, {
-    remote: codex.factory,
-    codex: { baseUrl: codexRelease.baseUrl, assets: codexRelease.assets },
+  await linkInstalledRelease(root);
+  // An account v0.12.12 saved with a personal access token, to be migrated.
+  await mkdir(path.join(root, "figma"), { recursive: true });
+  await writeFile(
+    path.join(root, "figma", "accounts.json"),
+    JSON.stringify({
+      version: 1,
+      accounts: [
+        {
+          id: "fga_legacy",
+          method: "token",
+          figmaUserId: "42",
+          handle: "Old token user",
+          email: null,
+          authState: "connected",
+          teams: [],
+          lastError: null,
+          createdAt_ms: 1,
+        },
+      ],
+    }),
+  );
+  await secrets.set("figcraft/figma/fga_legacy/token", "old-personal-token");
+  const logger = pino(
+    { level: "trace" },
+    new Writable({
+      write(chunk, _encoding, callback) {
+        logLines.push(String(chunk));
+        callback();
+      },
+    }),
+  );
+  service = new FigcraftService({
+    rootDir: root,
+    secrets,
+    logger,
+    projects: () => ({ list: async () => [], forAgent: async () => null }),
+    hostName: () => "test-host",
   });
-  unavailableRoot = await mkdtemp(path.join(os.tmpdir(), "figcraft-nocodex-"));
-  // A Codex download whose hash does not match: the transport cannot be prepared.
-  const [key, asset] = Object.entries(codexRelease.assets)[0];
-  unavailable = await newService(unavailableRoot, {
-    remote: codex.factory,
-    codex: {
-      baseUrl: codexRelease.baseUrl,
-      assets: { [key]: { ...asset, sha256: "0".repeat(64) } },
-    },
-  });
+  await service.start();
 }, 600_000);
 
 afterAll(async () => {
   await service.stop();
-  await unavailable.stop();
-  await figma.close();
-  await codexRelease.close();
-  delete process.env.JAGENTDESK_FIGCRAFT_FIGMA_API_URL;
+  await multiplayer.close();
+  await web.close();
+  delete process.env[LIVE_ORIGIN_ENV];
+  delete process.env[FIGMA_WEB_URL_ENV];
   await rm(root, { recursive: true, force: true });
-  await rm(unavailableRoot, { recursive: true, force: true });
 });
 
-describe("FigCraft with a Figma account", () => {
-  let working = "";
-
-  it("connects with a personal access token, confirmed with GET /v1/me, and keeps the token out of the account", async () => {
-    await expect(service.accounts.connectToken("wrong-token")).rejects.toThrow(/rejected/);
-    const account = await service.accounts.connectToken(FAKE_TOKEN);
-    expect(account).toMatchObject({
-      method: "token",
-      handle: "Sample User",
-      authState: "connected",
+describe("Figma by sign-in only (ADR-0089)", () => {
+  it("keeps a v0.12.12 token account as a row that needs a new sign-in, without its token", async () => {
+    expect(service.accounts.get("fga_legacy")).toMatchObject({
+      method: "figma_web",
+      authState: "sign_in_again",
+      handle: "Old token user",
     });
-    expect(JSON.stringify(service.accounts.list())).not.toContain(FAKE_TOKEN);
-    const stored = await readFile(path.join(root, "figma", "accounts.json"), "utf8");
-    expect(stored).not.toContain(FAKE_TOKEN);
+    expect(await secrets.get("figcraft/figma/fga_legacy/token")).toBeNull();
+    await service.accounts.remove("fga_legacy");
   });
 
-  it("browses team → project → file and opens the file with Figma's pages", async () => {
-    const [account] = service.accounts.list();
-    await service.figma.addTeam(
-      account.id,
-      `https://www.figma.com/files/team/${FAKE_TEAM_ID}/Sample`,
+  it("answers token, OAuth, Codex and Live-switch requests with a sign-in sentence", async () => {
+    const rpcSession = session();
+    for (const type of [
+      "figcraft.figma.accounts.connect.request",
+      "figcraft.figma.write_access.begin.request",
+      "figcraft.figma.live.set_enabled.request",
+    ]) {
+      const reply = await rpc(rpcSession, {
+        type,
+        method: "token",
+        token: "x",
+        accountId: "a",
+        enabled: true,
+      });
+      expect(reply.payload).toMatchObject({ errorCode: "unsupported" });
+      expect(String(reply.payload.error)).toMatch(/^Sign in to Figma/);
+    }
+  });
+
+  it("needs the risk answer on the first sign-in, then stores the session only on the daemon", async () => {
+    const rpcSession = session();
+    const signIn = {
+      type: "figcraft.figma.live.sign_in.request",
+      cookies: [FAKE_LIVE_COOKIE, { name: "other", value: "x" }],
+      multiplayerUrl: multiplayer.capturedUrl,
+      userAgent: "TestAgent/1",
+    };
+    const refused = await rpc(rpcSession, signIn);
+    expect(refused.payload.errorCode).toBe("risk_not_accepted");
+    const signedIn = await rpc(rpcSession, { ...signIn, acceptRisk: true });
+    const account = signedIn.payload.account as { id: string; handle: string; email: string };
+    expect(account).toMatchObject({
+      method: "figma_web",
+      authState: "connected",
+      handle: FAKE_WEB_USER.handle,
+      email: FAKE_WEB_USER.email,
+    });
+    accountId = account.id;
+    // A second sign-in of the same Figma user signs the same account in again, no risk dialog.
+    const again = await rpc(rpcSession, signIn);
+    expect((again.payload.account as { id: string }).id).toBe(accountId);
+    expect(service.accounts.list()).toHaveLength(1);
+    const listed = await rpc(rpcSession, { type: "figcraft.figma.accounts.list.request" });
+    const everything = JSON.stringify([signedIn, listed, pushes]);
+    expect(everything).not.toContain(FAKE_LIVE_COOKIE.value);
+    expect(everything).not.toContain("/api/multiplayer/");
+    expect(await readFile(path.join(root, "figma", "accounts.json"), "utf8")).not.toContain(
+      FAKE_LIVE_COOKIE.value,
     );
-    expect(await service.figma.browse({ accountId: account.id })).toEqual([
-      expect.objectContaining({ id: FAKE_TEAM_ID, kind: "team", name: "Sample team" }),
+    expect(await secrets.get(`figcraft/figma/${accountId}/live`)).toContain(FAKE_LIVE_COOKIE.value);
+  });
+
+  it("browses team → project → file with the web session", async () => {
+    await service.figma.addTeam(
+      accountId,
+      `https://www.figma.com/files/team/${FAKE_WEB_TEAM.id}/x`,
+    );
+    expect(await service.figma.browse({ accountId })).toEqual([
+      expect.objectContaining({ id: FAKE_WEB_TEAM.id, kind: "team", name: FAKE_WEB_TEAM.name }),
     ]);
-    expect(await service.figma.browse({ accountId: account.id, teamId: FAKE_TEAM_ID })).toEqual([
-      expect.objectContaining({ id: FAKE_PROJECT_ID, kind: "project" }),
+    expect(await service.figma.browse({ accountId, teamId: FAKE_WEB_TEAM.id })).toEqual([
+      expect.objectContaining({ id: FAKE_WEB_PROJECT.id, kind: "project" }),
     ]);
-    const files = await service.figma.browse({ accountId: account.id, projectId: FAKE_PROJECT_ID });
-    expect(files).toEqual([
-      expect.objectContaining({ id: FAKE_FILE_KEY, kind: "file", name: "Sample board" }),
-      expect.objectContaining({ id: FAKE_LARGE_FILE_KEY, kind: "file" }),
-      expect.objectContaining({ id: FAKE_NO_ACCESS_FILE_KEY, kind: "file", thumbnailUrl: null }),
+    expect(await service.figma.browse({ accountId, projectId: FAKE_WEB_PROJECT.id })).toEqual([
+      expect.objectContaining({ id: FILE_KEY, kind: "file", name: "Sample board" }),
     ]);
-    expect(files[0].thumbnailUrl).toMatch(/\/thumbs\/FileKeySample01\.svg$/);
+  });
+
+  it("opens every page over the sync channel, with progress", async () => {
+    const progress: string[] = [];
     const opened = await service.figma.open({
-      accountId: account.id,
-      fileKey: `https://www.figma.com/design/${FAKE_FILE_KEY}/Sample-board`,
+      accountId,
+      fileKey: `https://www.figma.com/design/${FILE_KEY}/Sample-board`,
+      onProgress: (step) => progress.push(step.phase),
     });
     working = opened.path;
     expect(path.basename(working)).toBe("Sample board.figcraft");
+    expect(opened.pageErrors).toEqual([]);
+    expect(multiplayer.lastCookie).toContain(`${FAKE_LIVE_COOKIE.name}=${FAKE_LIVE_COOKIE.value}`);
+    expect(progress).toContain("loading");
+    expect(progress.at(-1)).toBe("converting");
     const info = await service.inspect(working);
     expect(info.pages.map((page) => page.name)).toEqual(["Page one", "Page two"]);
-    const listed = await service.listFiles({});
-    expect(listed).toEqual([
-      expect.objectContaining({
-        path: working,
-        source: "figma",
-        groupLabel: "Sample team",
-        figmaFileKey: FAKE_FILE_KEY,
-      }),
+    expect(info.pages.every((page) => page.nodes > 0)).toBe(true);
+    const meta = JSON.parse(await readFile(path.join(path.dirname(working), "meta.json"), "utf8"));
+    expect(meta).toMatchObject({ via: "live", baseline: "pending", idMap: {} });
+  });
+
+  it("lists comments through the web session; adding one is not offered", async () => {
+    expect(await service.figma.comments(working)).toEqual([
+      expect.objectContaining({ id: "c1", author: FAKE_WEB_USER.handle, nodeId: "1:2" }),
     ]);
-    const preview = await service.render({ path: working, scale: 1 });
-    expect(preview.png.subarray(1, 4).toString()).toBe("PNG");
+    await expect(service.figma.addComment()).rejects.toMatchObject({ code: "unsupported" });
   });
 
-  it("opens a file Figma refuses whole: depth=1, then page by page, a too-large page frame by frame (A48.3f)", async () => {
-    const [account] = service.accounts.list();
-    const before = figma.restCalls.length;
-    const progress: string[] = [];
-    const opened = await service.figma.open({
-      accountId: account.id,
-      fileKey: FAKE_LARGE_FILE_KEY,
-      onProgress: (step) => progress.push(`${step.phase} ${step.page} ${step.done}/${step.total}`),
-    });
-    service.touched(); // the session does this after an open: the file list reloads
-    const calls = figma.restCalls.slice(before);
-    // Never the whole file: every file request is bounded (depth) or node-scoped.
-    const fileCalls = calls.filter((call) =>
-      call.startsWith(`GET /v1/files/${FAKE_LARGE_FILE_KEY}`),
-    );
-    expect(fileCalls[0]).toBe(`GET /v1/files/${FAKE_LARGE_FILE_KEY}?depth=1`);
-    for (const call of fileCalls)
-      expect(call.includes("depth=") || call.includes("/nodes?")).toBe(true);
-    // "Screens" was refused whole, then fetched shallow and as groups of frames.
-    expect(calls).toContain(`GET /v1/files/${FAKE_LARGE_FILE_KEY}/nodes?ids=20%3A0&depth=1`);
-    expect(progress).toEqual([
-      "loading Cover 0/4",
-      "loading Screens 1/4",
-      "loading Flows 2/4",
-      "loading Archive 3/4",
-      "loading  4/4",
-      "converting  0/1",
-    ]);
-    // The page that cannot load is named; the other pages are there with every screen.
-    expect(opened.pageErrors).toEqual([
-      expect.objectContaining({
-        pageId: "40:0",
-        name: "Archive",
-        error: expect.stringMatching(/Request too large/),
-      }),
-    ]);
-    const info = await service.inspect(opened.path);
-    expect(info.pages.map((entry) => entry.name)).toEqual(["Cover", "Screens", "Flows", "Archive"]);
-    const source = JSON.parse(
-      await readFile(path.join(path.dirname(opened.path), "source.json"), "utf8"),
-    ) as {
-      version: string;
-      document: { children: { name: string; children: { name: string }[] }[] };
-    };
-    expect(source.version).toBe(figma.version);
-    expect(source.document.children.map((entry) => entry.children.length)).toEqual([1, 10, 3, 0]);
-    expect(source.document.children[1].children.map((entry) => entry.name)).toEqual([
-      "Sign in",
-      "Home",
-      "Search",
-      "Results",
-      "Details",
-      "Cart",
-      "Checkout",
-      "Receipt",
-      "Profile",
-      "Settings",
-    ]);
-    const preview = await service.render({ path: opened.path, page: "Screens", scale: 0.25 });
-    expect(preview.png.subarray(1, 4).toString()).toBe("PNG");
-  });
-
-  it("opens the editor on a clicked page: a copy with that page current, the file unchanged", async () => {
-    const copy = (await service.listFiles({})).find(
-      (file) => file.figmaFileKey === FAKE_LARGE_FILE_KEY,
-    ) as { path: string };
-    const before = await readFile(copy.path);
-    const read = await service.readFile(copy.path, "Flows");
-    expect(Buffer.compare(read.bytes, before)).not.toBe(0);
-    expect(Buffer.compare(await readFile(copy.path), before)).toBe(0);
-    const out = path.join(root, "flows-copy.figcraft");
-    await writeFile(out, read.bytes);
-    const json = await service.cli.toJson(out);
-    const flows = json.pages[2];
-    expect(json.nodes[String(flows)]?.name).toBe("Flows");
-    expect((json as unknown as { current_page: number }).current_page).toBe(flows);
-    // The first page or an unknown name: the file as it is.
-    expect(Buffer.compare((await service.readFile(copy.path, "Cover")).bytes, before)).toBe(0);
-  });
-
-  it("Cancel stops the import: no half-made file, and the earlier copy comes back (A48.3g)", async () => {
-    const [account] = service.accounts.list();
-    const listed = async () => (await service.listFiles({})).map((file) => file.path).sort();
-    const before = await listed();
-    const copy = before.find((file) => file.includes(FAKE_LARGE_FILE_KEY)) as string;
-    const bytes = await readFile(copy);
-    // Cancelled while loading pages.
-    const loading = new AbortController();
-    await expect(
-      service.figma.open({
-        accountId: account.id,
-        fileKey: FAKE_LARGE_FILE_KEY,
-        signal: loading.signal,
-        onProgress: (step) => {
-          if (step.page === "Screens") loading.abort();
-        },
-      }),
-    ).rejects.toMatchObject({ code: "cancelled" });
-    // Cancelled while rendering previews: the new copy is rolled back.
-    await expect(
-      service.figma.open({
-        accountId: account.id,
-        fileKey: FAKE_LARGE_FILE_KEY,
-        afterImport: async () => {
-          throw new Error("cancelled during previews");
-        },
-      }),
-    ).rejects.toThrow(/previews/);
-    expect(await listed()).toEqual(before);
-    expect(Buffer.compare(await readFile(copy), bytes)).toBe(0);
-    const staging = path.join(root, "figma", "files", ".staging");
-    expect(existsSync(staging) ? await readdir(staging) : []).toEqual([]);
-  });
-
-  it("a file the account cannot open fails with forbidden (the app's readable message)", async () => {
-    const [account] = service.accounts.list();
-    await expect(
-      service.figma.open({ accountId: account.id, fileKey: FAKE_NO_ACCESS_FILE_KEY }),
-    ).rejects.toMatchObject({ code: "forbidden" });
-  });
-
-  it("Allow saving to Figma: Not set up → Needs sign-in (Figma's URL) → Ready (codex)", async () => {
-    expect((await service.remote.status()).state).toBe("not_set_up");
-    const notReady = await service.figma.save(working, {
-      force: false,
-      onProgress: () => undefined,
-    });
-    expect(notReady.outcome).toBe("needs_sign_in");
-    codex.signedIn = false;
-    const begun = await service.remote.begin();
-    expect(begun.status.state).toBe("needs_sign_in");
-    expect(begun.authorizationUrl).toMatch(/^https:\/\/www\.figma\.com\//);
-    codex.signedIn = true;
-    expect(await service.remote.status()).toMatchObject({ state: "ready", client: "codex" });
-    // The transport is the plugin's own pinned Codex, installed under its data dir.
-    const install = service.codex.current();
-    expect(install.state).toBe("ready");
-    expect(
-      (install as { binary: string }).binary.startsWith(path.join(root, "codex") + path.sep),
-    ).toBe(true);
-    // A connected account + a Ready connection put `figma` in MCP Manager's list for agents.
-    expect(service.figmaMcpWanted()).toBe(true);
-    expect(service.figmaMcp.tools().map((tool) => tool.name)).toEqual(["use_figma"]);
-    expect(codex.methods).not.toContain("turn/start");
-  });
-
-  it("Save to Figma sends the text, fill and new frame as Plugin API operations, in order", async () => {
-    // FigCraft ids of the import (ids follow the tree): Title = 4, Badge = 5, Page one = 2.
+  it("Save to Figma builds the baseline once and sends the changes as Kiwi NodeChanges", async () => {
+    // FigCraft ids of the import follow the tree: Card 3, Title 4, Badge 5; Page one is 2.
     await edit(working, [
       { command: "node.set", params: { ids: [4], props: { characters: "Hi there" } } },
       { command: "node.set", params: { ids: [5], props: { fill: "#ff0000" } } },
@@ -315,138 +253,63 @@ describe("FigCraft with a Figma account", () => {
       },
     ]);
     const progress: string[] = [];
-    const result = await service.figma.save(working, {
+    const saved = await service.figma.save(working, {
       force: false,
       onProgress: (done, total) => progress.push(`${done}/${total}`),
     });
-    expect(result).toMatchObject({
-      outcome: "saved",
-      batchesDone: 1,
-      batchesTotal: 1,
-      error: null,
-    });
-    expect(result.fileUrl).toBe(`https://www.figma.com/design/${FAKE_FILE_KEY}`);
+    expect(saved).toMatchObject({ outcome: "saved", batchesDone: 1, batchesTotal: 1, error: null });
     expect(progress).toEqual(["0/1", "1/1"]);
-    expect(figma.mcpCalls).toHaveLength(1);
-    const { code, fileKey } = figma.mcpCalls[0];
-    expect(fileKey).toBe(FAKE_FILE_KEY);
-    const title = code.indexOf('await node("1:3")');
-    const badge = code.indexOf('await node("1:4")');
-    const frame = code.indexOf("figma.createFrame()");
-    expect(title).toBeGreaterThan(-1);
-    expect(code).toContain('n.characters = "Hi there"');
-    expect(badge).toBeGreaterThan(title);
-    expect(code).toMatch(/n\.fills = \[\{"type":"SOLID","color":\{"r":1,"g":0,"b":0\}/);
-    expect(frame).toBeGreaterThan(badge);
-    expect(code).toContain('const p = await node("0:1");');
-    expect(code).toContain('n.name = "New panel"');
-    // No model turn: only native MCP methods reached the client.
-    expect(codex.methods).not.toContain("turn/start");
-    expect(codex.methods).toContain("mcpServer/tool/call");
+    const [changes] = multiplayer.received;
+    const at = (sessionID: number, localID: number) =>
+      changes.findIndex(
+        (change: { guid: { sessionID: number; localID: number } }) =>
+          change.guid.sessionID === sessionID && change.guid.localID === localID,
+      );
+    const title = at(1, 3);
+    const badge = at(1, 4);
+    const frame = changes.findIndex((change: { phase?: string }) => change.phase === "CREATED");
+    expect(changes[title].textData).toEqual({ characters: "Hi there" });
+    expect(changes[badge].fillPaints[0]).toMatchObject({ color: { r: 1, g: 0, b: 0, a: 1 } });
+    expect(changes[frame]).toMatchObject({
+      type: "FRAME",
+      name: "New panel",
+      guid: { sessionID: FAKE_LIVE_SESSION_ID },
+      parentIndex: { guid: { sessionID: 0, localID: 1 } },
+    });
+    const meta = JSON.parse(await readFile(path.join(path.dirname(working), "meta.json"), "utf8"));
+    expect(meta.baseline).toBe("ready");
+    expect(Object.values(meta.idMap)).toEqual(expect.arrayContaining(["1:2", "1:3", "1:4"]));
+    const baseline = JSON.parse(
+      await readFile(path.join(path.dirname(working), "baseline.json"), "utf8"),
+    );
+    expect(baseline.format).toBe("figcraft-baseline-compact-1");
   });
 
-  it("asks before overwriting a newer Figma version, then saves anyway on request", async () => {
-    figma.setVersion("500");
+  it("asks before overwriting a file that changed in Figma", async () => {
+    web.setVersion(FILE_KEY, "777");
     await edit(working, [
-      { command: "node.set", params: { ids: [4], props: { characters: "Changed again" } } },
+      { command: "node.set", params: { ids: [4], props: { characters: "Again" } } },
     ]);
     const blocked = await service.figma.save(working, {
       force: false,
       onProgress: () => undefined,
     });
     expect(blocked.outcome).toBe("version_changed");
-    expect(blocked.error).toBe("This file changed in Figma since you opened it.");
-    expect(figma.mcpCalls).toHaveLength(1);
     const forced = await service.figma.save(working, { force: true, onProgress: () => undefined });
     expect(forced.outcome).toBe("saved");
-    expect(figma.mcpCalls).toHaveLength(2);
-    expect(figma.mcpCalls[1].code).toContain('n.characters = "Changed again"');
+    expect(multiplayer.received.at(-1)?.[0].textData).toEqual({ characters: "Again" });
   });
 
-  it("splits a large save into batches and retries only the batches not applied", async () => {
-    const steps = Array.from({ length: 25 }, (_, index) => ({
-      command: "node.create",
-      params: {
-        type: "rectangle",
-        name: `Tile ${index + 1}`,
-        parent: 2,
-        x: index * 10,
-        y: 300,
-        width: 8,
-        height: 8,
-      },
-    }));
-    await edit(working, steps);
-    const before = figma.mcpCalls.length;
-    const failed = await service.figma.save(working, {
-      force: false,
-      onProgress: (done) => {
-        if (done === 1) figma.failNextUse("Figma could not apply the change.");
-      },
+  it("a refused sign-in asks to sign in again and forgets the session", async () => {
+    multiplayer.mode = "reject";
+    await expect(service.figma.open({ accountId, fileKey: FILE_KEY })).rejects.toMatchObject({
+      code: "sign_in_again",
     });
-    expect(failed).toMatchObject({ outcome: "failed", batchesDone: 1, batchesTotal: 2 });
-    expect(failed.error).toContain("Figma could not apply the change.");
-    expect(figma.mcpCalls.length).toBe(before + 1);
-    const retried = await service.figma.save(working, {
-      force: false,
-      onProgress: () => undefined,
-    });
-    expect(retried).toMatchObject({ outcome: "saved", batchesDone: 2, batchesTotal: 2 });
-    const sent = figma.mcpCalls.slice(before).map((call) => call.code);
-    expect(sent).toHaveLength(2);
-    const tiles = sent.join("\n").match(/n\.name = "Tile \d+"/g) ?? [];
-    expect(tiles).toHaveLength(25);
-    expect(new Set(tiles).size).toBe(25);
-  });
-
-  it("lists features Figma cannot take instead of dropping them", async () => {
-    await edit(working, [
-      {
-        command: "node.set",
-        params: {
-          ids: [5],
-          props: { fills: [{ type: "linearGradient", stops: ["#ff0000", "#0000ff"] }] },
-        },
-      },
-    ]);
-    const result = await service.figma.save(working, { force: false, onProgress: () => undefined });
-    expect(result.notSaved).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          nodeId: "1:4",
-          reason: expect.stringMatching(/paints are not saved/),
-        }),
-      ]),
-    );
-  });
-
-  it("reads and adds Figma comments over REST", async () => {
-    const added = await service.figma.addComment(working, "Looks good");
-    expect(added.message).toBe("Looks good");
-    const comments = await service.figma.comments(working);
-    expect(comments.map((comment) => comment.message)).toEqual(["Looks good"]);
-  });
-});
-
-describe("FigCraft when the Codex transport cannot be prepared", () => {
-  it("says Unavailable with the reason and still saves the working copy (A48.3b)", async () => {
-    const account = await unavailable.accounts.connectToken(FAKE_TOKEN);
-    const opened = await unavailable.figma.open({ accountId: account.id, fileKey: FAKE_FILE_KEY });
-    const begun = await unavailable.remote.begin();
-    expect(begun.status.state).toBe("unavailable");
-    const result = await unavailable.figma.save(opened.path, {
-      force: false,
-      onProgress: () => undefined,
-    });
-    expect(result.outcome).toBe("unavailable");
-    expect(result.error).toMatch(/^Unavailable: .*does not match the pinned SHA-256/);
-    expect(result.error).not.toContain("install Codex");
-    const before = await unavailable.readFile(opened.path);
-    const written = await unavailable.writeFile({
-      path: opened.path,
-      bytes: before.bytes,
-      expectedMtime_ms: before.mtime_ms,
-    });
-    expect(written.mtime_ms).toBeGreaterThan(0);
+    expect(service.accounts.get(accountId).authState).toBe("sign_in_again");
+    expect(await secrets.get(`figcraft/figma/${accountId}/live`)).toBeNull();
+    // The copy opened before stays.
+    expect((await service.inspect(working)).pages).toHaveLength(2);
+    expect(logLines.join("\n")).not.toContain(FAKE_LIVE_COOKIE.value);
+    multiplayer.mode = "normal";
   });
 });

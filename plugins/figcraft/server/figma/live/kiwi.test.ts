@@ -17,7 +17,7 @@ import {
   isFigWireFrame,
   schemaFromFigWire,
 } from "./wire.js";
-import { multiplayerTemplate, urlForFile } from "./live-sync.js";
+import { multiplayerTemplate, urlForFile, withInitialNode } from "./sync-url.js";
 
 // The Kiwi codec and the multiplayer frames (spec 48.2b Live sync): what goes over the wire must
 // decode with the server's own schema, byte rules as in the Kiwi spec / craft-kiwi.
@@ -108,6 +108,13 @@ describe("multiplayer frames", () => {
     const url = urlForFile(template, "XyZ789", "NEWNEWNEWNEWNEW2");
     expect(url).toBe(
       "wss://www.figma.com/api/multiplayer/XyZ789?role=editor&tracking_session_id=NEWNEWNEWNEWNEW2&version=151&file-load-streaming-compression&scenegraph-queries-initial-nodes=0:1",
+    );
+    // One connection per page: only the initial-nodes value changes, its colon not encoded.
+    expect(withInitialNode(url, "12:34")).toBe(
+      url.replace("initial-nodes=0:1", "initial-nodes=12:34"),
+    );
+    expect(withInitialNode("wss://h/api/multiplayer/K?role=editor", "5:6")).toBe(
+      "wss://h/api/multiplayer/K?role=editor&scenegraph-queries-initial-nodes=5:6",
     );
     expect(() =>
       multiplayerTemplate("wss://evil.test/api/multiplayer/AbC123?x", undefined),

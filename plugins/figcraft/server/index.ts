@@ -19,8 +19,8 @@ import { FigcraftSession } from "./session.js";
 // install stay on disk. Nothing runs or downloads while it is off (spec 47, A48.5).
 //
 // Test seams (env, read when the service starts): JAGENTDESK_FIGCRAFT_RELEASE_URL (release
-// downloads), JAGENTDESK_FIGCRAFT_FIGMA_API_URL / _FIGMA_AUTH_URL (Figma REST and OAuth),
-// JAGENTDESK_FIGCRAFT_FIGMA_MCP_URL (Figma's Remote MCP endpoint given to the Codex client).
+// downloads), JAGENTDESK_FIGCRAFT_FIGMA_WEB_URL (figma.com's web API) and
+// JAGENTDESK_FIGCRAFT_FIGMA_MULTIPLAYER_ORIGIN (a local sync server Figma sign-ins may name).
 
 function unavailable(): BuiltinSessionContribution {
   return {
@@ -43,8 +43,6 @@ export function register(host: BuiltinServerHost) {
   const daemon = host.backgroundService((core, scope) => {
     let unregister: (() => void) | null = null;
     let unsubscribe: (() => void) | null = null;
-    let unregisterFigma: (() => void) | null = null;
-    const unsubscribeFigma: (() => void)[] = [];
     const service = new FigcraftService({
       rootDir: path.join(core.home, "builtin-plugins", "figcraft"),
       secrets: core.secrets,
@@ -59,21 +57,6 @@ export function register(host: BuiltinServerHost) {
         unregister = registry.register(service.mcp);
         // Tool list arrives after install: MCP Manager rebuilds the agents' catalogs.
         unsubscribe = service.onStatus(() => registry.changed());
-        // `figma` (ADR-0086 §2b) follows the account and the connection: registered while a
-        // Figma account is connected and the connection is Ready; tool list changes re-announce.
-        const syncFigma = () => {
-          const wanted = service.figmaMcpWanted();
-          if (wanted && !unregisterFigma) unregisterFigma = registry.register(service.figmaMcp);
-          else if (!wanted && unregisterFigma) {
-            unregisterFigma();
-            unregisterFigma = null;
-          } else if (wanted) registry.changed();
-        };
-        unsubscribeFigma.push(
-          service.onRemoteChange(syncFigma),
-          service.accounts.onChange(syncFigma),
-        );
-        syncFigma();
         await service.start();
         registry.changed();
       },
@@ -82,9 +65,6 @@ export function register(host: BuiltinServerHost) {
         unregister = null;
         unsubscribe?.();
         unsubscribe = null;
-        for (const off of unsubscribeFigma.splice(0)) off();
-        unregisterFigma?.();
-        unregisterFigma = null;
         await service.stop();
       },
     };

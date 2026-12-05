@@ -1,0 +1,351 @@
+import { createWriteStream } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
+import path from "node:path";
+import { WebSocket } from "ws";
+import { FigmaError } from "../errors.js";
+import { CompiledSchema, KiwiWalker } from "./kiwi-walk.js";
+import { discoverPages, frameBytes, messageHead } from "./scene-frames.js";
+import { mergeFrames } from "./scene-merge.js";
+import { LiveSyncError, type LiveCredentials } from "./session.js";
+import { isFigWireFrame, schemaFromFigWire } from "./wire.js";
+
+// The whole file over Figma's sync channel (ADR-0089), streamed to disk. Pages load lazily: a
+// connection sends the DOCUMENT, every CANVAS and the subtree of the page named by
+// `scenegraph-queries-initial-nodes` (figma-kiwi-protocol `bin/capture-all-pages.mjs` loads the
+// file once per page the same way). So one connection lists the pages, then one connection per
+// page (at most `concurrency` at a time) writes each frame to its page's file as it arrives,
+// and the merge (scene-merge.ts) turns the files into one `.fig` message FigCraft imports and
+// `figma-tree.jsonl`. Memory holds a frame at a time, never the file: the largest files are
+// millions of nodes, gigabytes as JSON.
+//
+// A page that fails is tried once more, then reported by name while the others carry on. A
+// refused cookie (401/403) stops everything with `sign_in_again`; the signal cancels everything.
+// The cookie goes only into the upgrade headers; errors never carry it.
+
+export interface SceneDownloadProgress {
+  phase: "loading";
+  page: string;
+  done: number;
+  total: number;
+}
+
+export interface SceneDownloadResult {
+  figPath: string;
+  treePath: string;
+  pages: { id: string; name: string; nodes: number; bytes: number }[];
+  pageErrors: { pageId: string; name: string; error: string; errorCode: string | null }[];
+  nodes: number;
+  messageBytes: number;
+  sessionID: number;
+}
+
+/** The node the first connection asks for: Figma's own default (the first page). */
+const FIRST_NODE = "0:1";
+const DEFAULT_CONCURRENCY = 4;
+const DEFAULT_TIMEOUT_MS = 30_000;
+/**
+ * Without JOIN_END, a page counts as loaded this long after its last NODE_CHANGES. Longer than
+ * session.ts's 1.5 s: a heavy page can pause mid-stream, and stopping early loses its layers.
+ */
+const SYNC_QUIET_MS = 10_000;
+/** Largest single frame accepted (ws defaults to 100 MiB). */
+const MAX_PAYLOAD = 1024 * 1024 * 1024;
+
+interface Connection {
+  schemaChunk: Uint8Array;
+  schemaBytes: Uint8Array;
+  walker: KiwiWalker;
+  sessionID: number | null;
+  frames: number;
+  bytes: number;
+}
+
+function cancelled(): FigmaError {
+  return new FigmaError("cancelled", "Import cancelled.");
+}
+
+function isFatal(error: unknown): boolean {
+  return (
+    (error instanceof LiveSyncError && error.kind === "sign_in_again") ||
+    (error instanceof FigmaError && error.code === "cancelled")
+  );
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && Buffer.from(a).equals(Buffer.from(b));
+}
+
+function toBytes(data: WebSocket.RawData): Uint8Array {
+  if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data));
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+}
+
+/** One sync connection; every NODE_CHANGES frame goes to `file` as `u32 length + bytes`. */
+function loadConnection(input: {
+  url: string;
+  credentials: LiveCredentials;
+  origin?: string;
+  file: string;
+  timeoutMs: number;
+  signal: AbortSignal;
+  /** The schema of the first connection: every page must speak the same one. */
+  schemaBytes?: Uint8Array;
+}): Promise<Connection> {
+  return new Promise((resolve, reject) => {
+    if (input.signal.aborted) {
+      reject(cancelled());
+      return;
+    }
+    const ws = new WebSocket(input.url, {
+      headers: {
+        Origin: input.origin ?? "https://www.figma.com",
+        Cookie: input.credentials.cookie,
+        "User-Agent": input.credentials.userAgent || "Mozilla/5.0",
+      },
+      perMessageDeflate: false,
+      handshakeTimeout: input.timeoutMs,
+      maxPayload: MAX_PAYLOAD,
+    });
+    const out = createWriteStream(input.file);
+    out.on("error", (error) => fail(error));
+    let settled = false;
+    let schema: Omit<Connection, "sessionID" | "frames" | "bytes"> | null = null;
+    let sessionID: number | null = null;
+    let frames = 0;
+    let bytes = 0;
+    let quiet: NodeJS.Timeout | null = null;
+    let idle: NodeJS.Timeout | null = null;
+    const onAbort = () => fail(cancelled());
+    input.signal.addEventListener("abort", onAbort, { once: true });
+    const clear = () => {
+      if (quiet) clearTimeout(quiet);
+      if (idle) clearTimeout(idle);
+      input.signal.removeEventListener("abort", onAbort);
+    };
+    const resetIdle = () => {
+      if (idle) clearTimeout(idle);
+      idle = setTimeout(
+        () => fail(new LiveSyncError("unavailable", "Figma did not send the file in time.")),
+        input.timeoutMs,
+      );
+    };
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      clear();
+      ws.terminate();
+      out.destroy();
+      reject(error);
+    };
+    const done = () => {
+      if (settled || !schema) return;
+      settled = true;
+      clear();
+      ws.close(1000);
+      setTimeout(() => ws.terminate(), 2000).unref();
+      const loaded = schema;
+      out.end(() => resolve({ ...loaded, sessionID, frames, bytes }));
+    };
+    resetIdle();
+    ws.on("unexpected-response", (_request, response) => {
+      const status = response.statusCode ?? 0;
+      fail(
+        status === 401 || status === 403
+          ? new LiveSyncError("sign_in_again", "Figma refused the saved sign-in.")
+          : new LiveSyncError("unavailable", `Figma answered ${status} to the sync connection.`),
+      );
+    });
+    ws.on("error", (error) =>
+      fail(
+        new LiveSyncError("unavailable", `Could not reach Figma's sync server: ${error.message}`),
+      ),
+    );
+    ws.on("close", (code) =>
+      fail(new LiveSyncError("unavailable", `Figma closed the sync connection (${code}).`)),
+    );
+    ws.on("message", (data, isBinary) => {
+      if (!isBinary || settled) return;
+      resetIdle();
+      const frame = toBytes(data);
+      try {
+        if (!schema) {
+          if (!isFigWireFrame(frame)) throw new Error("The first frame carried no schema.");
+          const parsed = schemaFromFigWire(frame);
+          if (input.schemaBytes && !sameBytes(parsed.bytes, input.schemaBytes))
+            throw new Error("A page came with another schema.");
+          schema = {
+            schemaChunk: Uint8Array.from(frame.subarray(12)),
+            schemaBytes: parsed.bytes,
+            walker: new KiwiWalker(new CompiledSchema(parsed.schema)),
+          };
+          return;
+        }
+        const s = schema.walker.s;
+        const head = messageHead(schema.walker, frameBytes(frame));
+        if (head.sessionID !== null && (head.type === s.JOIN_START || sessionID === null))
+          sessionID = head.sessionID;
+        if (head.type === s.NODE_CHANGES) {
+          const length = Buffer.alloc(4);
+          length.writeUInt32LE(frame.length, 0);
+          out.write(length);
+          if (!out.write(frame)) {
+            ws.pause();
+            out.once("drain", () => ws.resume());
+          }
+          frames += 1;
+          bytes += frame.length;
+          if (quiet) clearTimeout(quiet);
+          quiet = setTimeout(done, SYNC_QUIET_MS);
+        }
+        if (head.type === s.JOIN_END) done();
+      } catch (error) {
+        fail(
+          new LiveSyncError(
+            "unavailable",
+            `Figma's sync protocol changed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      }
+    });
+  });
+}
+
+function errorCode(error: unknown): string | null {
+  if (error instanceof LiveSyncError) return error.kind;
+  if (error instanceof FigmaError) return error.code;
+  return null;
+}
+
+/** Runs `load` and, unless it failed for good (sign-in, cancel), once more. */
+async function withRetry<T>(load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    if (isFatal(error)) throw error;
+    return load();
+  }
+}
+
+export async function downloadScene(input: {
+  urlFor: (initialNode: string) => string;
+  credentials: LiveCredentials;
+  origin?: string;
+  dir: string;
+  concurrency?: number;
+  onProgress?: (p: SceneDownloadProgress) => void;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<SceneDownloadResult> {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  if (input.signal?.aborted) throw cancelled();
+  input.signal?.addEventListener("abort", stop, { once: true });
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const concurrency = Math.max(1, input.concurrency ?? DEFAULT_CONCURRENCY);
+  await mkdir(input.dir, { recursive: true });
+  const frameFiles: string[] = [];
+  const connect = (initialNode: string, file: string, schemaBytes?: Uint8Array) =>
+    loadConnection({
+      url: input.urlFor(initialNode),
+      credentials: input.credentials,
+      origin: input.origin,
+      file,
+      timeoutMs,
+      signal: controller.signal,
+      schemaBytes,
+    });
+  try {
+    const firstFile = path.join(input.dir, "page-first.frames");
+    frameFiles.push(firstFile);
+    const first = await withRetry(() => connect(FIRST_NODE, firstFile));
+    const { canvases } = await discoverPages(firstFile, first.walker);
+    if (canvases.length === 0)
+      throw new LiveSyncError("unavailable", "Figma sent no pages for this file.");
+    const total = canvases.length;
+    const fileOf = new Map<string, string>();
+    const bytesOf = new Map<string, number>();
+    const pageErrors: SceneDownloadResult["pageErrors"] = [];
+    let done = 0;
+    const firstPage = canvases.find((canvas) => canvas.id === FIRST_NODE);
+    if (firstPage) {
+      fileOf.set(firstPage.id, firstFile);
+      bytesOf.set(firstPage.id, first.bytes);
+      done += 1;
+    }
+    input.onProgress?.({ phase: "loading", page: (firstPage ?? canvases[0]).name, done, total });
+    const queue = canvases
+      .map((canvas, index) => ({ canvas, index }))
+      .filter(({ canvas }) => canvas !== firstPage);
+    let fatal: unknown = null;
+    const worker = async () => {
+      for (;;) {
+        const next = queue.shift();
+        if (!next || fatal) return;
+        const { canvas, index } = next;
+        const file = path.join(input.dir, `page-${index}.frames`);
+        frameFiles.push(file);
+        input.onProgress?.({ phase: "loading", page: canvas.name, done, total });
+        try {
+          const loaded = await withRetry(() => connect(canvas.id, file, first.schemaBytes));
+          fileOf.set(canvas.id, file);
+          bytesOf.set(canvas.id, loaded.bytes);
+        } catch (error) {
+          if (isFatal(error)) {
+            fatal ??= error;
+            controller.abort();
+            return;
+          }
+          pageErrors.push({
+            pageId: canvas.id,
+            name: canvas.name,
+            error: error instanceof Error ? error.message : String(error),
+            errorCode: errorCode(error),
+          });
+        }
+        done += 1;
+        input.onProgress?.({ phase: "loading", page: canvas.name, done, total });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+    if (fatal) throw input.signal?.aborted ? cancelled() : fatal;
+    if (controller.signal.aborted) throw cancelled();
+
+    // The first connection's file goes first (its DOCUMENT and CANVAS copies win), then the
+    // pages in order.
+    const order = [firstFile];
+    for (const canvas of canvases) {
+      const file = fileOf.get(canvas.id);
+      if (file && file !== firstFile) order.push(file);
+    }
+    const figPath = path.join(input.dir, "scene.fig");
+    const treePath = path.join(input.dir, "figma-tree.jsonl");
+    const merged = await mergeFrames({
+      schemaChunk: first.schemaChunk,
+      schemaBytes: first.schemaBytes,
+      frameFiles: order,
+      figPath,
+      treePath,
+      sessionID: first.sessionID ?? 0,
+      signal: controller.signal,
+    });
+    return {
+      figPath,
+      treePath,
+      pages: canvases.map((canvas) => ({
+        id: canvas.id,
+        name: canvas.name,
+        nodes: merged.pageNodes.get(canvas.id) ?? 0,
+        bytes: bytesOf.get(canvas.id) ?? 0,
+      })),
+      pageErrors,
+      nodes: merged.nodes,
+      messageBytes: merged.messageBytes,
+      sessionID: first.sessionID ?? 0,
+    };
+  } finally {
+    input.signal?.removeEventListener("abort", stop);
+    controller.abort();
+    await Promise.all(frameFiles.map((file) => rm(file, { force: true })));
+  }
+}

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   FigcraftFigmaBrowseEntry,
@@ -10,43 +10,52 @@ import type {
 import { writeJsonFileAtomic } from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type { FigcraftCli, FigcraftDocumentJson } from "../cli.js";
 import type { FigmaAccounts } from "./accounts.js";
-import { planLiveSave, type LiveOp } from "./live/plan.js";
-import { splitLiveBatches, type LiveSync } from "./live/live-sync.js";
-import { loadFigmaFileByPages, type FigmaPageError, type PageProgress } from "./page-loader.js";
-import { FigmaRemoteOutcomeUnknownError, type FigmaRemote } from "./remote.js";
 import {
   cancelledError,
   FigmaError,
+  fileNameFromLink,
   parseFigmaFileKey,
   parseFigmaTeamId,
-  type FigmaRestClient,
-} from "./rest.js";
-import {
-  createdFromResult,
-  mapFigmaIds,
-  planSave,
-  scriptFor,
-  type FigmaRestFile,
-  type FigmaRestNode,
-  type SaveOp,
-} from "./save-plan.js";
+} from "./errors.js";
+import { planLiveSave, type LiveOp } from "./live/plan.js";
+import { splitLiveBatches, type FigmaSync } from "./live/live-sync.js";
+import { compactDocument, mapFigmaIds } from "./save-plan.js";
+import { readTree } from "./tree.js";
+import type { FigmaWebApi, FigmaWebComment } from "./web-api.js";
 
-// Figma files opened in FigCraft (spec 48.2b–48.3b). Opening writes a working copy under
-// `<root>/figma/<accountId>/<fileKey>/`: `source.json` (the REST file JSON put together page by
-// page, images in `images/<imageRef>.png` beside it, the layout `figcraft-cli` reads),
-// `<name>.figcraft` (what the editor and agents change), `baseline.json` (FigCraft JSON of the
-// version Figma has) and `meta.json` (version, FigCraft id → Figma id, a Save to Figma still in
-// progress). Save (⌘S) writes only the working copy; Save to Figma sends the diff as `use_figma`
-// batches.
+// Figma files opened in FigCraft (spec 48.2b–48.3b, ADR-0089). Opening streams every page over the
+// sync channel into `<root>/<accountId>/<fileKey>/`: `<name>.figcraft` (what the editor and agents
+// change), `baseline.figcraft` (the import, untouched), `figma-tree.jsonl` (ids and names, see
+// tree.ts), `baseline.json` (compact FigCraft JSON of the version Figma has, made on the first
+// Save to Figma) and `meta.json` (version, FigCraft id → Figma id, a Save to Figma in progress).
+// Save (⌘S) writes only the working copy; Save to Figma sends the diff as NodeChanges batches.
 
-const MAX_OPS_PER_BATCH = 20;
-const MAX_BATCH_BYTES = 40 * 1024;
+/** The import as it came from Figma, never edited: the source of the lazy baseline. */
+const BASELINE_COPY = "baseline.figcraft";
+const TREE_FILE = "figma-tree.jsonl";
+/** Converting a file of 1.75 M nodes takes minutes. */
+const CONVERT_TIMEOUT_MS = 30 * 60_000;
+
+/** One import step (spec 48.2c: `Fetching page n/N`, `Converting`, `Rendering previews n/N`). */
+export interface PageProgress {
+  phase: "loading" | "converting" | "rendering";
+  page: string;
+  done: number;
+  total: number;
+}
+
+export interface FigmaPageError {
+  pageId: string;
+  name: string;
+  error: string;
+  errorCode: string | null;
+}
 
 interface PendingSave {
   /** mtime of the working copy the plan was made from. */
   sourceMtime_ms: number;
-  batches: SaveOp[][];
-  /** Set for a save going over Live sync (NodeChanges batches instead of scripts). */
+  /** Unused since ADR-0089 (the Remote MCP path); kept so older meta files still parse. */
+  batches: unknown[];
   live?: LiveOp[][];
   done: number;
   notSaved: FigcraftFigmaNotSaved[];
@@ -57,13 +66,15 @@ export interface FigmaFileMeta {
   fileKey: string;
   name: string;
   teamName: string | null;
+  /** Figma's change marker when its web app says one; empty when unknown. */
   version: string;
   lastModified: string | null;
   openedAt_ms: number;
   /** FigCraft id → Figma id (grows as Save to Figma creates layers). */
   idMap: Record<string, string>;
   pending: PendingSave | null;
-  /** How the file was opened: Figma's multiplayer scenegraph or the REST API. */
+  /** `pending`: `baseline.json` and `idMap` are made on the first Save to Figma (spec 48.2c). */
+  baseline?: "pending" | "ready";
   via?: "live" | "official";
 }
 
@@ -74,7 +85,6 @@ export interface FigmaSaveResult {
   notSaved: FigcraftFigmaNotSaved[];
   fileUrl: string | null;
   error: string | null;
-  /** "Live sync is unavailable: …" when Live sync failed and the official path ran. */
   notice?: string | null;
 }
 
@@ -82,10 +92,9 @@ export class FigmaWorkspace {
   constructor(
     private readonly root: string,
     private readonly accounts: FigmaAccounts,
-    private readonly rest: FigmaRestClient,
+    private readonly web: FigmaWebApi,
     private readonly cli: FigcraftCli,
-    private readonly remote: FigmaRemote,
-    private readonly live: LiveSync | null = null,
+    private readonly sync: FigmaSync,
   ) {}
 
   private fileDir(accountId: string, fileKey: string): string {
@@ -117,16 +126,36 @@ export class FigmaWorkspace {
     return readMeta(path.dirname(file));
   }
 
+  /** A web API call with the account's sign-in; a refused sign-in is recorded. */
+  private async withWeb<T>(
+    accountId: string,
+    call: (credentials: { cookie: string; userAgent: string }) => Promise<T>,
+  ): Promise<T> {
+    const credentials = await this.accounts.credentials(accountId);
+    try {
+      return await call(credentials);
+    } catch (error) {
+      throw await this.sync.failure(accountId, error);
+    }
+  }
+
+  private async fileMeta(
+    accountId: string,
+    fileKey: string,
+  ): Promise<{ name: string | null; version: string | null }> {
+    const credentials = await this.accounts.credentials(accountId);
+    return this.web.fileMeta(credentials, fileKey).catch(() => ({ name: null, version: null }));
+  }
+
   // ── browse ──
 
   async addTeam(accountId: string, team: string): Promise<void> {
     const teamId = parseFigmaTeamId(team);
-    if (!teamId) throw new FigmaError("invalid_input", "Paste a Figma team URL or team id.");
-    const projects = await this.rest.getJson<{ name?: string }>(
-      accountId,
-      `/v1/teams/${teamId}/projects`,
+    if (!teamId) throw new FigmaError("invalid_input", "Paste a Figma team link.");
+    const { teamName } = await this.withWeb(accountId, (credentials) =>
+      this.web.teamProjects(credentials, teamId),
     );
-    await this.accounts.addTeam(accountId, { id: teamId, name: projects.name ?? `Team ${teamId}` });
+    await this.accounts.addTeam(accountId, { id: teamId, name: teamName ?? `Team ${teamId}` });
   }
 
   async browse(input: {
@@ -134,31 +163,32 @@ export class FigmaWorkspace {
     teamId?: string | null;
     projectId?: string | null;
   }): Promise<FigcraftFigmaBrowseEntry[]> {
-    if (input.projectId) {
-      const result = await this.rest.getJson<{
-        files?: { key: string; name: string; last_modified?: string; thumbnail_url?: string }[];
-      }>(input.accountId, `/v1/projects/${encodeURIComponent(input.projectId)}/files`);
-      return (result.files ?? []).map((file) => ({
+    const { accountId, projectId, teamId } = input;
+    if (projectId) {
+      const files = await this.withWeb(accountId, (credentials) =>
+        this.web.projectFiles(credentials, projectId),
+      );
+      return files.map((file) => ({
         id: file.key,
         name: file.name,
         kind: "file",
-        lastModified_ms: file.last_modified ? Date.parse(file.last_modified) : null,
-        thumbnailUrl: file.thumbnail_url ?? null,
+        lastModified_ms: file.lastModified_ms,
+        thumbnailUrl: file.thumbnailUrl,
       }));
     }
-    if (input.teamId) {
-      const result = await this.rest.getJson<{
-        projects?: { id: string | number; name: string }[];
-      }>(input.accountId, `/v1/teams/${encodeURIComponent(input.teamId)}/projects`);
-      return (result.projects ?? []).map((project) => ({
-        id: String(project.id),
+    if (teamId) {
+      const { projects } = await this.withWeb(accountId, (credentials) =>
+        this.web.teamProjects(credentials, teamId),
+      );
+      return projects.map((project) => ({
+        id: project.id,
         name: project.name,
         kind: "project",
         lastModified_ms: null,
         thumbnailUrl: null,
       }));
     }
-    return this.accounts.get(input.accountId).teams.map((team) => ({
+    return this.accounts.get(accountId).teams.map((team) => ({
       id: team.id,
       name: team.name,
       kind: "team",
@@ -170,7 +200,7 @@ export class FigmaWorkspace {
   // ── open ──
 
   /**
-   * Fetches the file page by page (spec 48.2c), its image fills, and imports it. The import is
+   * Streams the file page by page over the sync channel and imports it (spec 48.2c). The import is
    * built in `.staging/` and swapped in at the end, so a failure or a cancel (`signal`) never
    * leaves a half-made file. `afterImport` runs on the swapped-in copy (the preview renders); if
    * it throws, the copy this import replaced comes back.
@@ -178,7 +208,6 @@ export class FigmaWorkspace {
   async open(input: {
     accountId: string;
     fileKey: string;
-    pageIds?: string[];
     teamName?: string | null;
     onProgress?: (progress: PageProgress) => void;
     signal?: AbortSignal;
@@ -190,78 +219,52 @@ export class FigmaWorkspace {
     pageErrors: FigmaPageError[];
   }> {
     const fileKey = parseFigmaFileKey(input.fileKey);
-    if (!fileKey) throw new FigmaError("invalid_input", "Paste a Figma file URL or file key.");
-    let notice: string | null = null;
-    if (this.live?.usable(input.accountId)) {
-      try {
-        return { ...(await this.openLive({ ...input, fileKey })), notice: null, pageErrors: [] };
-      } catch (error) {
-        notice = await this.live.failed(input.accountId, error);
-      }
-    }
-    const signal = input.signal;
-    const { file: rest, pageErrors } = await loadFigmaFileByPages({
-      rest: this.rest,
-      accountId: input.accountId,
-      fileKey,
-      pageIds: input.pageIds,
-      onProgress: input.onProgress,
-      signal,
-    });
-    if (!rest.document) throw new FigmaError("figma_error", "Figma returned no document.");
-    const name = safeName(rest.name ?? fileKey);
-    const { staging, notes } = await this.stage({ ...input, fileKey, rest, name });
-    const working = await this.swapIn(staging, input.accountId, fileKey, name, input.afterImport);
-    return { path: working, notes, notice, pageErrors };
-  }
-
-  /** Builds the working copy in `.staging/`; removes it on any failure or cancel. */
-  private async stage(input: {
-    accountId: string;
-    fileKey: string;
-    teamName?: string | null;
-    rest: FigmaRestFile & { document?: FigmaRestNode };
-    name: string;
-    onProgress?: (progress: PageProgress) => void;
-    signal?: AbortSignal;
-  }): Promise<{ staging: string; notes: string[] }> {
-    const { rest, name, fileKey, signal } = input;
+    if (!fileKey) throw new FigmaError("invalid_input", "Paste a Figma file link.");
+    const { signal } = input;
+    // The name and change marker from the web app; the link's own name when it says nothing.
+    // Best effort: the sync channel is what tells whether the sign-in still works.
+    const head = await this.fileMeta(input.accountId, fileKey);
+    const name = safeName(head.name ?? fileNameFromLink(input.fileKey) ?? fileKey);
     const staging = path.join(this.root, ".staging", `${fileKey}-${randomUUID().slice(0, 8)}`);
+    let notes: string[];
+    let pageErrors: FigmaPageError[];
     try {
-      await mkdir(path.join(staging, "images"), { recursive: true });
-      await this.downloadImages(
-        input.accountId,
+      await mkdir(staging, { recursive: true });
+      const scene = await this.sync.download({
+        accountId: input.accountId,
         fileKey,
-        rest.document as FigmaRestNode,
-        path.join(staging, "images"),
+        dir: path.join(staging, "scene"),
+        onProgress: input.onProgress,
         signal,
-      );
-      const source = path.join(staging, "source.json");
-      await writeFile(source, JSON.stringify(rest));
+      });
+      pageErrors = scene.pageErrors;
       if (signal?.aborted) throw cancelledError();
       input.onProgress?.({ phase: "converting", page: "", done: 0, total: 1 });
-      const stagedWorking = path.join(staging, `${name}.figcraft`);
-      const notes = await this.cli.convert(source, stagedWorking);
-      const baseline = await this.cli.toJson(stagedWorking);
-      await writeFile(path.join(staging, "baseline.json"), JSON.stringify(baseline));
+      const working = path.join(staging, `${name}.figcraft`);
+      notes = await this.cli.convert(scene.figPath, working, [], CONVERT_TIMEOUT_MS);
       if (signal?.aborted) throw cancelledError();
+      await rename(scene.treePath, path.join(staging, TREE_FILE));
+      await rm(path.join(staging, "scene"), { recursive: true, force: true });
+      await copyFile(working, path.join(staging, BASELINE_COPY));
       await writeMeta(staging, {
         accountId: input.accountId,
         fileKey,
         name,
         teamName: input.teamName ?? this.accounts.get(input.accountId).teams[0]?.name ?? null,
-        version: rest.version ?? "",
-        lastModified: rest.lastModified ?? null,
+        version: head.version ?? "",
+        lastModified: null,
         openedAt_ms: Date.now(),
-        idMap: mapFigmaIds(rest, baseline),
+        idMap: {},
+        baseline: "pending",
         pending: null,
-        via: "official",
+        via: "live",
       });
-      return { staging, notes };
     } catch (error) {
       await rm(staging, { recursive: true, force: true });
       throw error;
     }
+    const working = await this.swapIn(staging, input.accountId, fileKey, name, input.afterImport);
+    return { path: working, notes, notice: null, pageErrors };
   }
 
   /**
@@ -292,103 +295,43 @@ export class FigmaWorkspace {
     return working;
   }
 
-  /** Live sync: the multiplayer scenegraph as a `.fig`, imported by FigCraft (no REST limits). */
-  private async openLive(input: {
-    accountId: string;
-    fileKey: string;
-    teamName?: string | null;
-  }): Promise<{ path: string; notes: string[] }> {
-    const live = this.live as LiveSync;
-    const scene = await live.openScene(input.accountId, input.fileKey);
-    // Name and version come from the REST API (one light call): the scenegraph has neither.
-    const head = await this.rest.getJson<FigmaRestFile>(
-      input.accountId,
-      `/v1/files/${input.fileKey}`,
-      {
-        depth: 1,
-      },
-    );
-    const dir = this.fileDir(input.accountId, input.fileKey);
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
-    const source = path.join(dir, "source.fig");
-    await writeFile(source, scene.canvas);
-    const name = safeName(head.name ?? input.fileKey);
-    const working = path.join(dir, `${name}.figcraft`);
-    const notes = await this.cli.convert(source, working);
-    const baseline = await this.cli.toJson(working);
-    await writeFile(path.join(dir, "baseline.json"), JSON.stringify(baseline));
-    await writeMeta(dir, {
-      accountId: input.accountId,
-      fileKey: input.fileKey,
-      name,
-      teamName: input.teamName ?? this.accounts.get(input.accountId).teams[0]?.name ?? null,
-      version: head.version ?? "",
-      lastModified: head.lastModified ?? null,
-      openedAt_ms: Date.now(),
-      idMap: mapFigmaIds(scene.tree, baseline),
-      pending: null,
-      via: "live",
-    });
-    return { path: working, notes };
-  }
-
-  /** Image fills the opened nodes use, saved where `figcraft-cli` looks for them. */
-  private async downloadImages(
-    accountId: string,
-    fileKey: string,
-    document: FigmaRestNode,
-    into: string,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const refs = new Set<string>();
-    const visit = (node: FigmaRestNode) => {
-      for (const paint of (node.fills as { type?: string; imageRef?: string }[] | undefined) ?? [])
-        if (paint.type === "IMAGE" && paint.imageRef) refs.add(paint.imageRef);
-      for (const child of node.children ?? []) visit(child);
-    };
-    visit(document);
-    if (refs.size === 0) return;
-    const images = await this.rest.getJson<{ meta?: { images?: Record<string, string> } }>(
-      accountId,
-      `/v1/files/${fileKey}/images`,
-      undefined,
-      signal,
-    );
-    for (const ref of refs) {
-      const url = images.meta?.images?.[ref];
-      if (!url || !/^[A-Za-z0-9]+$/.test(ref)) continue;
-      await writeFile(path.join(into, `${ref}.png`), await this.rest.getBytes(url, signal));
-    }
+  /**
+   * Save to Figma's comparison point, made the first time it is needed: the untouched import as
+   * compact FigCraft JSON, and the FigCraft id → Figma id map from `figma-tree.jsonl`. Copies
+   * opened before v0.12.13 already have both.
+   */
+  private async ensureBaseline(dir: string, meta: FigmaFileMeta): Promise<FigcraftDocumentJson> {
+    const file = path.join(dir, "baseline.json");
+    if (meta.baseline !== "pending" && existsSync(file))
+      return compactDocument(JSON.parse(await readFile(file, "utf8")) as FigcraftDocumentJson);
+    const imported = await this.cli.toJson(path.join(dir, BASELINE_COPY));
+    const tree = readTree(await readFile(path.join(dir, TREE_FILE), "utf8"));
+    if (!tree)
+      throw new FigmaError("figma_error", "This copy's Figma ids are damaged; open it again.");
+    meta.idMap = { ...mapFigmaIds({ document: tree }, imported), ...meta.idMap };
+    const baseline = compactDocument(imported);
+    await writeFile(file, JSON.stringify(baseline));
+    meta.baseline = "ready";
+    await writeMeta(dir, meta);
+    return baseline;
   }
 
   // ── comments ──
 
   async comments(file: string): Promise<FigcraftFigmaComment[]> {
     const meta = await this.requireMeta(file);
-    const result = await this.rest.getJson<{ comments?: RestComment[] }>(
-      meta.accountId,
-      `/v1/files/${meta.fileKey}/comments`,
+    const comments = await this.withWeb(meta.accountId, (credentials) =>
+      this.web.comments(credentials, meta.fileKey),
     );
-    return (result.comments ?? []).map(toComment);
+    return comments.map(toComment);
   }
 
-  async addComment(
-    file: string,
-    message: string,
-    nodeId?: string | null,
-  ): Promise<FigcraftFigmaComment> {
-    const meta = await this.requireMeta(file);
-    if (!message.trim()) throw new FigmaError("invalid_input", "Write a comment first.");
-    const comment = await this.rest.postJson<RestComment>(
-      meta.accountId,
-      `/v1/files/${meta.fileKey}/comments`,
-      {
-        message,
-        ...(nodeId ? { client_meta: { node_id: nodeId, node_offset: { x: 0, y: 0 } } } : {}),
-      },
+  /** ADR-0089 §5: no known web endpoint to post a comment; the app hides the field. */
+  async addComment(): Promise<FigcraftFigmaComment> {
+    throw new FigmaError(
+      "unsupported",
+      "Adding comments to Figma is not available with a Figma sign-in.",
     );
-    return toComment(comment);
   }
 
   private async requireMeta(file: string): Promise<FigmaFileMeta> {
@@ -399,7 +342,10 @@ export class FigmaWorkspace {
 
   // ── Save to Figma ──
 
-  // oxlint-disable-next-line complexity -- Live sync first, then the official path with its checks
+  /**
+   * NodeChanges batches on one sync connection (spec 48.3b): same version check and "Not saved
+   * to Figma" list as before ADR-0089. A save that stopped resumes with its next batch (Retry).
+   */
   async save(
     file: string,
     options: { force: boolean; onProgress: (done: number, total: number) => void },
@@ -407,151 +353,20 @@ export class FigmaWorkspace {
     const meta = await this.requireMeta(file);
     const dir = path.dirname(file);
     const fileUrl = `https://www.figma.com/design/${meta.fileKey}`;
-    const result = (outcome: string, patch: Partial<FigmaSaveResult> = {}): FigmaSaveResult => ({
-      outcome,
-      batchesDone: meta.pending?.done ?? 0,
-      batchesTotal: meta.pending?.batches.length ?? 0,
-      notSaved: meta.pending?.notSaved ?? [],
-      fileUrl: null,
-      error: null,
-      ...patch,
-    });
-    // Live sync first when the account has it; a save it began always finishes over it (Retry),
-    // so the official path never replays batches Live sync already applied.
-    let notice: string | null = null;
-    const resumingLive = Boolean(meta.pending?.live);
-    const resumingOfficial = Boolean(meta.pending && !meta.pending.live && meta.pending.done > 0);
-    if (this.live && !resumingOfficial && (resumingLive || this.live.usable(meta.accountId))) {
-      const live = await this.saveLive(file, meta, options);
-      if (live.outcome !== "live_failed_before_start") return live;
-      notice = live.notice ?? null;
-    }
-    const access = await this.remote.status();
-    if (access.state === "unavailable")
-      return result("unavailable", {
-        error: `Unavailable: ${access.message ?? "the Figma connection could not start."}`,
-        notice,
-      });
-    if (access.state !== "ready")
-      return result("needs_sign_in", {
-        error: "Allow saving to Figma first (Settings → FigCraft).",
-        notice,
-      });
-
-    const latest = await this.rest.getJson<FigmaRestFile>(
-      meta.accountId,
-      `/v1/files/${meta.fileKey}`,
-      {
-        depth: 1,
-      },
-    );
-    // A save in progress already took the version check before its first batch.
-    if (!meta.pending && !options.force && latest.version && latest.version !== meta.version)
-      return result("version_changed", {
-        error: "This file changed in Figma since you opened it.",
-      });
-
-    const mtime = (await stat(file)).mtimeMs;
-    if (!meta.pending || meta.pending.sourceMtime_ms !== mtime) {
-      const baseline = JSON.parse(
-        await readFile(path.join(dir, "baseline.json"), "utf8"),
-      ) as FigcraftDocumentJson;
-      const current = await this.cli.toJson(file);
-      const plan = planSave({ baseline, current, idMap: meta.idMap });
-      if (plan.ops.length === 0)
-        return result("nothing_to_save", {
-          notSaved: plan.notSaved,
-          fileUrl,
-          batchesDone: 0,
-          batchesTotal: 0,
-        });
-      meta.pending = {
-        sourceMtime_ms: mtime,
-        batches: splitBatches(plan.ops),
-        done: 0,
-        notSaved: plan.notSaved,
-      };
-      await writeMeta(dir, meta);
-    }
-    const pending = meta.pending;
-    options.onProgress(pending.done, pending.batches.length);
-    while (pending.done < pending.batches.length) {
-      const batch = pending.batches[pending.done];
-      // Layers earlier batches made are in idMap, so their children find them.
-      const created = { ...meta.idMap };
-      try {
-        const response = await this.remote.useFigma({
-          fileKey: meta.fileKey,
-          code: scriptFor(batch, created),
-          description: `JAgentDesk FigCraft: save ${batch.length} change${batch.length === 1 ? "" : "s"} to ${meta.name} (batch ${pending.done + 1} of ${pending.batches.length})`,
-        });
-        if (response.isError) {
-          const text = response.content
-            .map((block) => block.text ?? "")
-            .join(" ")
-            .trim();
-          throw new Error(text || "Figma refused the change.");
-        }
-        Object.assign(meta.idMap, createdFromResult(response.content));
-        pending.done += 1;
-        await writeMeta(dir, meta);
-        options.onProgress(pending.done, pending.batches.length);
-      } catch (error) {
-        await writeMeta(dir, meta);
-        const unknown = error instanceof FigmaRemoteOutcomeUnknownError;
-        return result("failed", {
-          error: `${error instanceof Error ? error.message : String(error)}${unknown ? " Check the file in Figma before you retry." : ""}`,
-        });
-      }
-    }
-    // Done: what was saved becomes the baseline; Figma's new version the comparison point.
-    const current = await this.cli.toJson(file);
-    await writeFile(path.join(dir, "baseline.json"), JSON.stringify(current));
-    const after = await this.rest
-      .getJson<FigmaRestFile>(meta.accountId, `/v1/files/${meta.fileKey}`, { depth: 1 })
-      .catch(() => latest);
-    const done = {
-      batchesDone: pending.done,
-      batchesTotal: pending.batches.length,
-      notSaved: pending.notSaved,
-    };
-    meta.version = after.version ?? meta.version;
-    meta.lastModified = after.lastModified ?? meta.lastModified;
-    meta.pending = null;
-    await writeMeta(dir, meta);
-    return { outcome: "saved", ...done, fileUrl, error: null, notice };
-  }
-
-  /**
-   * Save to Figma over Live sync: same version check and "Not saved to Figma" list, NodeChanges
-   * batches on one multiplayer connection, no Codex. A failure before the first batch reports
-   * `live_failed_before_start` so the caller falls back to the official path.
-   */
-  private async saveLive(
-    file: string,
-    meta: FigmaFileMeta,
-    options: { force: boolean; onProgress: (done: number, total: number) => void },
-  ): Promise<FigmaSaveResult> {
-    const live = this.live as LiveSync;
-    const dir = path.dirname(file);
-    const fileUrl = `https://www.figma.com/design/${meta.fileKey}`;
-    const latest = await this.rest.getJson<FigmaRestFile>(
-      meta.accountId,
-      `/v1/files/${meta.fileKey}`,
-      {
-        depth: 1,
-      },
-    );
-    const base = {
-      batchesDone: 0,
-      batchesTotal: 0,
-      notSaved: [] as FigcraftFigmaNotSaved[],
-      fileUrl: null,
-    };
-    if (!meta.pending && !options.force && latest.version && latest.version !== meta.version)
+    const base = { batchesDone: 0, batchesTotal: 0, notSaved: [] as FigcraftFigmaNotSaved[] };
+    // Figma's change marker, when its web app gives one; no marker means no check.
+    const latest = await this.fileMeta(meta.accountId, meta.fileKey);
+    if (
+      !meta.pending &&
+      !options.force &&
+      latest.version &&
+      meta.version &&
+      latest.version !== meta.version
+    )
       return {
         outcome: "version_changed",
         ...base,
+        fileUrl: null,
         error: "This file changed in Figma since you opened it.",
       };
     const mtime = (await stat(file)).mtimeMs;
@@ -562,14 +377,13 @@ export class FigmaWorkspace {
           ...base,
           batchesDone: meta.pending.done,
           batchesTotal: meta.pending.live.length,
-          error: "Retry the Live sync save that stopped before changing the design again.",
+          fileUrl: null,
+          error: "Retry the save that stopped before changing the design again.",
         };
-      const baseline = JSON.parse(
-        await readFile(path.join(dir, "baseline.json"), "utf8"),
-      ) as FigcraftDocumentJson;
+      const baseline = await this.ensureBaseline(dir, meta);
       const plan = planLiveSave({
         baseline,
-        current: await this.cli.toJson(file),
+        current: compactDocument(await this.cli.toJson(file)),
         idMap: meta.idMap,
       });
       if (plan.ops.length === 0)
@@ -591,10 +405,9 @@ export class FigmaWorkspace {
     }
     const pending = meta.pending as PendingSave & { live: LiveOp[][] };
     const total = pending.live.length;
-    const startedAt = pending.done;
     options.onProgress(pending.done, total);
     try {
-      await live.send({
+      await this.sync.send({
         accountId: meta.accountId,
         fileKey: meta.fileKey,
         batches: pending.live,
@@ -609,31 +422,23 @@ export class FigmaWorkspace {
         },
       });
     } catch (error) {
-      const notice = await live.failed(meta.accountId, error);
-      if (pending.done === 0 && startedAt === 0) {
-        // Nothing reached Figma: drop the Live plan so the official path plans its own.
-        meta.pending = null;
-        await writeMeta(dir, meta);
-        return { outcome: "live_failed_before_start", ...base, error: notice, notice };
-      }
+      const failure = await this.sync.failure(meta.accountId, error);
       await writeMeta(dir, meta);
       return {
-        outcome: "failed",
-        ...base,
+        outcome: failure.code === "sign_in_again" ? "sign_in_again" : "failed",
         batchesDone: pending.done,
         batchesTotal: total,
         notSaved: dedupe(pending.notSaved),
-        error: notice,
-        notice,
+        fileUrl: null,
+        error: failure.message,
       };
     }
-    const current = await this.cli.toJson(file);
+    // Done: what was saved becomes the baseline; Figma's new marker the comparison point.
+    const current = compactDocument(await this.cli.toJson(file));
     await writeFile(path.join(dir, "baseline.json"), JSON.stringify(current));
-    const after = await this.rest
-      .getJson<FigmaRestFile>(meta.accountId, `/v1/files/${meta.fileKey}`, { depth: 1 })
-      .catch(() => latest);
+    meta.baseline = "ready";
+    const after = await this.fileMeta(meta.accountId, meta.fileKey);
     meta.version = after.version ?? meta.version;
-    meta.lastModified = after.lastModified ?? meta.lastModified;
     const notSaved = dedupe(pending.notSaved);
     meta.pending = null;
     await writeMeta(dir, meta);
@@ -659,16 +464,7 @@ function dedupe(items: FigcraftFigmaNotSaved[]): FigcraftFigmaNotSaved[] {
   });
 }
 
-interface RestComment {
-  id: string;
-  message?: string;
-  user?: { handle?: string };
-  client_meta?: { node_id?: string } | null;
-  created_at?: string;
-  resolved_at?: string | null;
-}
-
-function toComment(comment: RestComment): FigcraftFigmaComment {
+function toComment(comment: FigmaWebComment): FigcraftFigmaComment {
   return {
     id: comment.id,
     author: comment.user?.handle ?? "",
@@ -677,24 +473,6 @@ function toComment(comment: RestComment): FigcraftFigmaComment {
     createdAt_ms: comment.created_at ? Date.parse(comment.created_at) : 0,
     resolved: Boolean(comment.resolved_at),
   };
-}
-
-function splitBatches(ops: SaveOp[]): SaveOp[][] {
-  const batches: SaveOp[][] = [];
-  let batch: SaveOp[] = [];
-  let bytes = 0;
-  for (const op of ops) {
-    const size = Buffer.byteLength(op.code, "utf8");
-    if (batch.length >= MAX_OPS_PER_BATCH || (batch.length > 0 && bytes + size > MAX_BATCH_BYTES)) {
-      batches.push(batch);
-      batch = [];
-      bytes = 0;
-    }
-    batch.push(op);
-    bytes += size;
-  }
-  if (batch.length) batches.push(batch);
-  return batches;
 }
 
 function safeName(name: string): string {

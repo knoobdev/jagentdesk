@@ -5,8 +5,8 @@ import type {
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { FigcraftCliError } from "./cli.js";
-import type { PageProgress } from "./figma/page-loader.js";
-import { cancelledError, FigmaError } from "./figma/rest.js";
+import { cancelledError, FigmaError } from "./figma/errors.js";
+import type { PageProgress } from "./figma/workspace.js";
 import { FigcraftError, type FigcraftService } from "./service.js";
 
 /** The page-tile render scale; the app's grid asks for the same, so the cache answers it. */
@@ -160,17 +160,12 @@ export class FigcraftSession {
     );
   }
 
-  private async writeAccess() {
-    const status = await this.service.remote.status();
-    return {
-      state: status.state,
-      client: status.client,
-      host: this.service.hostName(),
-      message:
-        status.state === "unavailable"
-          ? `Unavailable: ${status.message ?? ""}`.trim()
-          : status.message,
-    };
+  /** ADR-0089: requests of v0.12.11–12 clients for ways in that no longer exist. */
+  private static signInOnly(): never {
+    throw new FigmaError(
+      "unsupported",
+      "Sign in to Figma in Settings → FigCraft on the desktop app; tokens, OAuth apps and Codex are no longer used.",
+    );
   }
 
   /**
@@ -201,7 +196,6 @@ export class FigcraftSession {
       const opened = await service.figma.open({
         accountId: message.accountId,
         fileKey: message.fileKey,
-        pageIds: message.pageIds,
         teamName: account.teams[0]?.name ?? null,
         onProgress: progress,
         signal: controller.signal,
@@ -328,7 +322,7 @@ export class FigcraftSession {
       case "figcraft.figma.accounts.list.request":
         return { accounts: service.accounts.list() };
       case "figcraft.figma.accounts.connect.request":
-        return this.connect(message);
+        return FigcraftSession.signInOnly();
       case "figcraft.figma.accounts.remove.request":
         await service.accounts.remove(message.accountId);
         return {};
@@ -383,62 +377,22 @@ export class FigcraftSession {
         };
       case "figcraft.figma.comments.add.request":
         return {
-          comment: await service.figma.addComment(
-            await service.resolveDesignPath(message.path),
-            message.message,
-            message.nodeId,
-          ),
+          comment: await service.figma.addComment(),
         };
       case "figcraft.figma.write_access.get_status.request":
-        return { access: await this.writeAccess() };
+      case "figcraft.figma.write_access.begin.request":
       case "figcraft.figma.live.set_enabled.request":
-        await service.live.setEnabled(
-          message.accountId,
-          message.enabled,
-          message.acceptRisk === true,
-        );
-        return { account: service.accounts.get(message.accountId) };
+        return FigcraftSession.signInOnly();
       case "figcraft.figma.live.sign_in.request":
-        await service.live.signIn(message.accountId, {
-          cookies: message.cookies,
-          multiplayerUrl: message.multiplayerUrl,
-          userAgent: message.userAgent,
-        });
-        return { account: service.accounts.get(message.accountId) };
-      case "figcraft.figma.write_access.begin.request": {
-        const begun = await service.remote.begin();
-        return { access: await this.writeAccess(), authorizationUrl: begun.authorizationUrl };
-      }
-    }
-  }
-
-  private async connect(
-    message: Extract<FigcraftRequest, { type: "figcraft.figma.accounts.connect.request" }>,
-  ) {
-    const accounts = this.service.accounts;
-    const none = { account: null, attemptId: null, authorizeUrl: null, redirectUri: null };
-    switch (message.method) {
-      case "token":
-        return { ...none, account: await accounts.connectToken(message.token ?? "") };
-      case "oauth_begin": {
-        const begun = accounts.beginOAuth({
-          clientId: message.clientId ?? "",
-          clientSecret: message.clientSecret ?? "",
-        });
-        return { ...none, ...begun };
-      }
-      case "oauth_complete":
         return {
-          ...none,
-          account: await accounts.completeOAuth({
-            attemptId: message.attemptId ?? "",
-            code: message.code,
-            state: message.state,
-            pastedUrl: message.pastedUrl,
+          account: await service.accounts.signIn({
+            accountId: message.accountId,
+            acceptRisk: message.acceptRisk,
+            cookies: message.cookies,
+            multiplayerUrl: message.multiplayerUrl,
+            userAgent: message.userAgent,
           }),
         };
-      default:
-        throw new FigcraftError("invalid_input", `Unknown connect method ${message.method}.`);
     }
   }
 }

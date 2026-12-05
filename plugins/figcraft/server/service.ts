@@ -9,12 +9,9 @@ import {
   type SecretStore,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { FigcraftCli, FigcraftCliError } from "./cli.js";
-import { CodexInstaller, type CodexInstallerOptions } from "./codex/installer.js";
 import { FigmaAccounts } from "./figma/accounts.js";
-import { FigmaMcpProxy } from "./figma/mcp-proxy.js";
-import { LiveSync } from "./figma/live/live-sync.js";
-import { FigmaRemote } from "./figma/remote.js";
-import { FigmaRestClient } from "./figma/rest.js";
+import { FigmaSync } from "./figma/live/live-sync.js";
+import { FigmaWebApi } from "./figma/web-api.js";
 import { FigmaWorkspace } from "./figma/workspace.js";
 import { FigcraftInstaller, type FigcraftInstallerOptions } from "./installer.js";
 import { FigcraftMcpPool } from "./mcp-agents.js";
@@ -60,9 +57,6 @@ export interface FigcraftServiceOptions {
   projects: () => BuiltinProjectAccess | undefined;
   hostName: () => string;
   installer?: Partial<FigcraftInstallerOptions>;
-  remote?: ConstructorParameters<typeof FigmaRemote>[0]["createClient"];
-  /** Test seams for the pinned Codex download (base URL, assets). */
-  codex?: Partial<Omit<CodexInstallerOptions, "rootDir" | "onChange">>;
   fetchImpl?: typeof fetch;
   mcpIdleMs?: number;
 }
@@ -71,15 +65,11 @@ export class FigcraftService {
   readonly installer: FigcraftInstaller;
   readonly cli: FigcraftCli;
   readonly accounts: FigmaAccounts;
-  readonly rest: FigmaRestClient;
-  readonly remote: FigmaRemote;
+  readonly web: FigmaWebApi;
+  readonly sync: FigmaSync;
   readonly figma: FigmaWorkspace;
   /** Figma imports in progress by the app's `openId`, for `figcraft.figma.open.cancel`. */
   readonly figmaOpens = new Map<string, AbortController>();
-  readonly figmaMcp: FigmaMcpProxy;
-  readonly codex: CodexInstaller;
-  private readonly remoteListeners = new Set<() => void>();
-  readonly live: LiveSync;
   readonly mcp: FigcraftMcpPool;
   private readonly statusListeners = new Set<(status: FigcraftStatus) => void>();
   private readonly renderCache = new Map<string, Buffer>();
@@ -103,32 +93,21 @@ export class FigcraftService {
       () => this.installer.binaryPath(),
       path.join(options.rootDir, "tmp"),
     );
-    this.accounts = new FigmaAccounts(path.join(options.rootDir, "figma"), options.secrets, {
-      fetchImpl: options.fetchImpl,
-    });
-    this.rest = new FigmaRestClient(this.accounts, { fetchImpl: options.fetchImpl });
-    this.codex = new CodexInstaller({
-      rootDir: path.join(options.rootDir, "codex"),
-      fetchImpl: options.fetchImpl,
-      ...options.codex,
-      onChange: () => this.remoteListeners.forEach((listener) => listener()),
-    });
-    this.remote = new FigmaRemote({
-      logger: options.logger,
-      installer: this.codex,
-      allowedFile: path.join(options.rootDir, "codex", "figma-allowed.json"),
-      ...(options.remote ? { createClient: options.remote } : {}),
-    });
-    this.remote.onChange(() => this.remoteListeners.forEach((listener) => listener()));
-    this.figmaMcp = new FigmaMcpProxy(this.remote);
-    this.live = new LiveSync(this.accounts, options.secrets);
+    // ADR-0089: a Figma sign-in (web session + sync channel) is the only way to Figma. The
+    // Codex download v0.12.11–12 kept in `<root>/codex/` is no longer used and is left on disk.
+    this.web = new FigmaWebApi({ fetchImpl: options.fetchImpl });
+    this.accounts = new FigmaAccounts(
+      path.join(options.rootDir, "figma"),
+      options.secrets,
+      this.web,
+    );
+    this.sync = new FigmaSync(this.accounts);
     this.figma = new FigmaWorkspace(
       path.join(options.rootDir, "figma", "files"),
       this.accounts,
-      this.rest,
+      this.web,
       this.cli,
-      this.remote,
-      this.live,
+      this.sync,
     );
     this.mcp = new FigcraftMcpPool({
       binary: () => this.installer.binaryPath(),
@@ -138,17 +117,6 @@ export class FigcraftService {
       logger: options.logger,
       idleMs: options.mcpIdleMs,
     });
-  }
-
-  /** `figma` belongs in MCP Manager: a Figma account is connected and the connection is Ready. */
-  figmaMcpWanted(): boolean {
-    return this.remote.ready && this.accounts.list().length > 0;
-  }
-
-  /** The Figma connection (Codex install or remote state) changed. */
-  onRemoteChange(listener: () => void): () => void {
-    this.remoteListeners.add(listener);
-    return () => this.remoteListeners.delete(listener);
   }
 
   hostName(): string {
@@ -167,8 +135,7 @@ export class FigcraftService {
   /** Plugin turned on: install if needed (in the background), then learn the MCP tools. */
   async start(): Promise<void> {
     await mkdir(this.options.rootDir, { recursive: true });
-    await this.codex.load();
-    void this.remote.resume().catch(() => undefined);
+    await this.accounts.migrate();
     const ready = await this.installer.loadInstalled();
     const after = async () => {
       if (this.installer.current().state !== "ready") return;
@@ -192,7 +159,6 @@ export class FigcraftService {
   /** Plugin turned off: stop every FigCraft process and watcher; files and accounts stay. */
   async stop(): Promise<void> {
     await this.mcp.stopAll();
-    await this.remote.dispose();
     for (const file of this.watchers.keys()) unwatchFile(file);
     this.watchers.clear();
     this.renderCache.clear();
