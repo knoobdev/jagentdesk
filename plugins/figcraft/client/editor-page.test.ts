@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { bundleEntry, editorDocument, readSave, rewriteImports, saveAsPath } from "./editor-page";
+import {
+  bundleEntry,
+  editorDocument,
+  readSave,
+  rewriteImports,
+  saveAsPath,
+  waitForDocument,
+} from "./editor-page";
 import { designContextLine, findFigcraftAgent, FIGCRAFT_AGENT_LABEL } from "./chat-model";
 
 // The embedded editor page (spec 48.2) against FigCraft v0.19.0's real index.html: the page runs
@@ -43,6 +50,46 @@ describe("editor page", () => {
     expect(html).toContain('<meta name="color-scheme" content="dark">');
     expect(html).not.toMatch(/'\.\/figcraft-web/);
     expect(html).not.toContain("modulepreload");
+  });
+
+  it("gives the page `?control` before FigCraft starts, so the app can tell when a design is open", () => {
+    const html = editorDocument({ indexHtml, glueUrl: "blob:g", wasmUrl: "blob:w", dark: false });
+    const control = html.indexOf('history.replaceState(null, "", "?control")');
+    expect(control).toBeGreaterThan(-1);
+    expect(control).toBeLessThan(html.indexOf('<script type="module">'));
+  });
+
+  it("waits until FigCraft reports a document (the home screen answers with an error)", async () => {
+    let calls = 0;
+    const win = {
+      figcraft: {
+        request: async () => {
+          calls += 1;
+          if (calls < 3) throw new Error("no document");
+          return {
+            name: "Big file",
+            pages: [
+              { id: 1, name: "Cover" },
+              { id: 9, name: "Flows" },
+            ],
+          };
+        },
+        execute: async () => null,
+      },
+    } as unknown as Window;
+    const opened = await waitForDocument(win, {
+      timeoutMs: 5_000,
+      isCancelled: () => false,
+      intervalMs: 1,
+    });
+    expect(opened?.pages?.map((page) => page.name)).toEqual(["Cover", "Flows"]);
+    expect(calls).toBe(3);
+    const none = await waitForDocument({} as Window, {
+      timeoutMs: 20,
+      isCancelled: () => false,
+      intervalMs: 1,
+    });
+    expect(none).toBeNull();
   });
 
   it("reads a document save (with id) and an export (without)", () => {

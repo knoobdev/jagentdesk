@@ -28,7 +28,6 @@ import {
   useFigcraftStatus,
   useFigcraftView,
   useFigcraftViewStore,
-  useFigmaAccounts,
 } from "./data";
 import { useFigmaBrowserStore } from "./figma-browser";
 
@@ -86,8 +85,8 @@ function FileRow({
 }
 
 /**
- * `Import ▾` (spec 48.2): "Import file…" (`.figcraft`, `.fig`, `.json`, `.svg`) and, with a
- * connected Figma account, "Import from Figma". Looks like an outline `Button size="sm"`.
+ * `Import ▾` (spec 48.2): "Import file…" (`.figcraft`, `.fig`, `.json`, `.svg`) and "Import
+ * from Figma" (its dialog asks to sign in to Figma when no account is). Looks like an outline `Button size="sm"`.
  */
 function ImportMenu({
   disabled,
@@ -163,7 +162,6 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
   const update = useFigcraftViewStore((state) => state.update);
   const bump = useFigcraftViewStore((state) => state.bump);
   const { files } = useFigcraftFiles(serverId, ready);
-  const { accounts } = useFigmaAccounts(serverId);
   const openBrowser = useFigmaBrowserStore((state) => state.open);
   const { pickFiles } = useFilePicker();
   const compact = useIsCompactFormFactor();
@@ -251,7 +249,7 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
         </Button>
         <ImportMenu
           disabled={!ready || busy}
-          canImportFromFigma={accounts.length > 0}
+          canImportFromFigma
           onImportFile={pressImport}
           onImportFromFigma={openBrowser}
         />

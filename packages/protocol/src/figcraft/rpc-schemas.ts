@@ -205,11 +205,14 @@ export const FigcraftWebGetAssetResponseSchema = response("figcraft.web.get_asse
 
 export const FigcraftFigmaAccountSchema = z.object({
   id: z.string(),
-  /** `token` | `oauth`. */
+  /**
+   * `figma_web`: signed in with the desktop "Sign in to Figma" window (ADR-0089, the only way
+   * from v0.12.13). `token` | `oauth` come only from older daemons.
+   */
   method: z.string(),
   handle: z.string(),
   email: z.string().nullable(),
-  /** `connected` | `needs_reauth`. */
+  /** `connected` | `sign_in_again` (Figma refused the stored sign-in) | `needs_reauth` (older). */
   authState: z.string(),
   teams: z.array(z.object({ id: z.string(), name: z.string() })),
   lastError: z.string().nullable(),
@@ -441,9 +444,13 @@ export const FigcraftFigmaLiveSetEnabledResponseSchema = response(
 /**
  * The desktop "Sign in to Figma" window's result. Inbound only: the cookies and the multiplayer
  * URL go to the daemon's secret store and never come back on any response or push.
+ * ADR-0089: without `accountId` (or null) the sign-in adds an account (the same Figma user signs
+ * in again into its existing account). The first sign-in on a host needs `acceptRisk: true`,
+ * sent after the risk dialog; without it the daemon answers `errorCode: "risk_not_accepted"`.
  */
 export const FigcraftFigmaLiveSignInRequestSchema = request("figcraft.figma.live.sign_in.request", {
-  accountId: z.string(),
+  accountId: z.string().nullable().optional(),
+  acceptRisk: z.boolean().optional(),
   cookies: z.array(z.object({ name: z.string(), value: z.string() })),
   multiplayerUrl: z.string(),
   userAgent: z.string(),

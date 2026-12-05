@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, ipcMain, session } from "electron";
 
-// "Sign in to Figma" for FigCraft's Live sync (spec 48.2b, ADR-0086 §2; unofficial, opt-in). The
-// figma.com login runs in its own window on a fresh in-memory partition, never the agent
-// browser's. Once signed in, the user opens any file there; the page's multiplayer WebSocket
+// "Sign in to Figma" (spec 48.2b, ADR-0089): the only way to add a Figma account to FigCraft;
+// it needs no account on the host beforehand. The figma.com login runs in its own window on a
+// fresh in-memory partition, never the agent browser's. Once signed in, the user opens any file
+// there (the title says so once the login page is left); the page's multiplayer WebSocket
 // request gives the sync address, and the partition's figma.com cookies are the session. Both go
 // back to the renderer only to be handed straight to the daemon
 // (`figcraft.figma.live.sign_in.request`, inbound only, kept in its secret store). The window
@@ -14,6 +15,21 @@ export const FIGMA_LIVE_SIGN_IN_CHANNEL = "jagentdesk:figcraft:figma-live-sign-i
 export const FIGMA_LIVE_SIGN_IN_TIMEOUT_MS = 15 * 60_000;
 const FIGMA_LOGIN_URL = "https://www.figma.com/login";
 const MULTIPLAYER_PATTERN = "wss://www.figma.com/api/multiplayer/*";
+export const FIGMA_SIGN_IN_TITLE = "Sign in to Figma";
+export const FIGMA_SIGN_IN_OPEN_FILE_TITLE = "Sign in to Figma — open any file to finish";
+
+/** Past the login pages: the user is signed in and has to open a file to finish. */
+export function isPastFigmaLogin(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      /(^|\.)figma\.com$/.test(parsed.hostname) &&
+      !/^\/(login|signup|sign_in|reset_password|auth|sso)\b/.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
 
 export type FigmaLiveSignInResult =
   | {
@@ -65,7 +81,7 @@ export function runFigmaLiveSignIn(input: {
   const window = new BrowserWindow({
     width: 1200,
     height: 820,
-    title: "Sign in to Figma — then open any file",
+    title: FIGMA_SIGN_IN_TITLE,
     parent: input.parent ?? undefined,
     autoHideMenuBar: true,
     show: process.env.JAGENTDESK_FIGMA_SIGN_IN_HIDDEN !== "1",
@@ -104,6 +120,18 @@ export function runFigmaLiveSignIn(input: {
         .then(() => signInSession.clearCache())
         .catch(() => undefined);
     }
+    // The window title is ours, not figma.com's page title.
+    window.on("page-title-updated", (event) => event.preventDefault());
+    const retitle = (url: string) => {
+      if (!window.isDestroyed())
+        window.setTitle(
+          isPastFigmaLogin(url) ? FIGMA_SIGN_IN_OPEN_FILE_TITLE : FIGMA_SIGN_IN_TITLE,
+        );
+    };
+    window.webContents.on("did-navigate", (_event, url) => retitle(url));
+    window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+      if (isMainFrame) retitle(url);
+    });
     window.on("closed", () =>
       finish({ ok: false, errorCode: "cancelled", message: "The sign-in window was closed" }),
     );

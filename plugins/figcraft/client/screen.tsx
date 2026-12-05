@@ -4,7 +4,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
   type PressableStateCallbackType,
 } from "react-native";
@@ -398,6 +397,7 @@ function NotSavedList({ items }: { items: FigcraftFigmaNotSaved[] }) {
   );
 }
 
+// Read-only (ADR-0089 §5): the Figma web sign-in has no known endpoint for posting a comment.
 function CommentsPanel({
   serverId,
   file,
@@ -410,7 +410,6 @@ function CommentsPanel({
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const [comments, setComments] = useState<FigcraftFigmaComment[]>([]);
-  const [draft, setDraft] = useState("");
   const load = useCallback(() => {
     if (!client) return;
     void client
@@ -421,16 +420,6 @@ function CommentsPanel({
       });
   }, [client, file.path]);
   useEffect(load, [load]);
-  const send = useCallback(async () => {
-    if (!client || !draft.trim()) return;
-    await client.figcraft("figcraft.figma.comments.add.request", {
-      path: file.path,
-      message: draft.trim(),
-    });
-    setDraft("");
-    load();
-  }, [client, draft, file.path, load]);
-  const pressSend = useCallback(() => void send(), [send]);
   return (
     <View style={styles.comments} testID="figcraft-comments">
       <View style={styles.commentsHeader}>
@@ -450,17 +439,6 @@ function CommentsPanel({
           </View>
         ))}
       </ScrollView>
-      <View style={styles.row}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder={t("figcraft.figma.commentPlaceholder")}
-          style={styles.input}
-        />
-        <Button size="sm" variant="default" onPress={pressSend} disabled={!draft.trim()}>
-          {t("figcraft.figma.send")}
-        </Button>
-      </View>
     </View>
   );
 }
@@ -974,14 +952,4 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
   },
   commentText: { fontSize: 13, color: theme.colors.foreground },
-  input: {
-    flex: 1,
-    height: 32,
-    paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    color: theme.colors.foreground,
-    fontSize: 13,
-  },
 }));

@@ -18,6 +18,7 @@ export {
 export { useContainerWidthBelow } from "@/hooks/use-container-width";
 export { ComposerDock } from "@/composer/dock";
 export { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
+export { useDaemonHttpTarget } from "@/hooks/use-daemon-http-target";
 export { Skeleton, useSkeletonPulse } from "@/components/ui/skeleton";
 export { TerminalPane } from "@/components/terminal-pane";
 export { withSshDocker, type SshDockerTarget } from "@/ssh/ui/ssh-docker-client";

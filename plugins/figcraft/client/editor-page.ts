@@ -47,7 +47,13 @@ export function editorDocument(input: {
   /** `?author=` equivalent is not available in page mode; the theme class follows the app. */
   dark: boolean;
 }): string {
+  // `?control` turns on `window.figcraft` (FigCraft's page command API, docs/control-protocol.md):
+  // a srcdoc page has no query string, so the page gives itself one before the wasm reads it. The
+  // app uses it to know when a sent design is open (until then FigCraft shows its home screen,
+  // which the app covers) and to go to the clicked page without rewriting the file.
+  const control = `<script>try { history.replaceState(null, "", "?control"); } catch (_) {}</script>`;
   const loader = [
+    control,
     `<script type="module">`,
     `import init, * as bindings from ${JSON.stringify(input.glueUrl)};`,
     `try {`,
@@ -116,4 +122,51 @@ export function saveAsPath(openPath: string, name: string): string | null {
   if (!/\.(figcraft|json)$/i.test(clean)) return null;
   const slash = Math.max(openPath.lastIndexOf("/"), openPath.lastIndexOf("\\"));
   return `${openPath.slice(0, slash + 1)}${clean}`;
+}
+
+/** FigCraft's page command API (`window.figcraft`, `?control`), the calls the app makes. */
+export interface FigcraftControl {
+  request(method: string, params?: unknown): Promise<unknown>;
+  execute(command: string, params?: unknown): Promise<unknown>;
+}
+
+export function controlOf(win: Window): FigcraftControl | null {
+  const candidate = (win as unknown as { figcraft?: Partial<FigcraftControl> }).figcraft;
+  return candidate &&
+    typeof candidate.request === "function" &&
+    typeof candidate.execute === "function"
+    ? (candidate as FigcraftControl)
+    : null;
+}
+
+interface InspectedDocument {
+  name?: string;
+  pages?: { id?: unknown; name?: string }[];
+}
+
+/**
+ * Resolves with the open document's pages once FigCraft has a document (spec 48.2c: the app's
+ * "Opening…" cover stays until then). `document.inspect` fails while the home screen shows.
+ */
+export async function waitForDocument(
+  win: Window,
+  options: { timeoutMs: number; isCancelled: () => boolean; intervalMs?: number },
+): Promise<InspectedDocument | null> {
+  const deadline = Date.now() + options.timeoutMs;
+  while (!options.isCancelled() && Date.now() < deadline) {
+    const control = controlOf(win);
+    if (control) {
+      try {
+        const result = (await control.request("document.inspect", {
+          depth: 0,
+          fields: ["name"],
+        })) as InspectedDocument | null;
+        if (result && Array.isArray(result.pages) && result.pages.length > 0) return result;
+      } catch {
+        // No document yet.
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 200));
+  }
+  return null;
 }

@@ -5918,6 +5918,10 @@ export const ServerInfoStatusPayloadSchema = z
         // FigCraft screen and settings on it.
         // COMPAT(figcraft): added in v0.12.11, remove gate after 2027-06-01.
         figcraft: z.boolean().optional(),
+        // Figma accounts by "Sign in to Figma" only, open and save over the sync channel
+        // (ADR-0089). The app shows token/OAuth hosts an "Update the host" note instead.
+        // COMPAT(figmaSignIn): added in v0.12.13, remove gate after 2027-06-01.
+        figmaSignIn: z.boolean().optional(),
         // MCP Manager built-in (spec 46 / ADR-0078); follows the plugin switch. The app gates the
         // MCP pill, the install/Connect cards and Settings → MCP servers on it.
         // COMPAT(mcpManager): added in v0.12.8, remove gate after 2027-06-01.

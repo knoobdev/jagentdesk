@@ -3246,6 +3246,8 @@ export class VoiceAssistantWebSocketServer {
         sentry: true,
         // FigCraft (spec 48 / ADR-0086): the built-in plugin state masks this (default off).
         figcraft: true,
+        // Figma sign-in only (ADR-0089): token/OAuth accounts and the REST/Codex path are gone.
+        figmaSignIn: true,
         // MCP Manager (spec 46 / ADR-0078): the built-in plugin state masks this (default on).
         mcpManager: true,
         // Remote devices (spec 45 / ADR-0072): the built-in plugin state masks this (default on).
