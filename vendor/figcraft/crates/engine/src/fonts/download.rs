@@ -26,6 +26,19 @@ use crate::{EngineError, Result, Session, bad, spec};
 static JOBS: Mutex<BTreeMap<String, (String, Download)>> = Mutex::new(BTreeMap::new());
 /// Set by [`use_store_dir`].
 static STORE_DIR: OnceLock<PathBuf> = OnceLock::new();
+/// JAgentDesk (ADR-0088): set by [`forbid_downloads`]. A host that embeds the engine (the
+/// daemon's native module) makes no network request: `font.download` is refused whatever the
+/// store's setting says.
+static FORBIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// JAgentDesk (ADR-0088): refuse every font download in this process, for good.
+pub fn forbid_downloads() {
+    FORBIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn forbidden() -> bool {
+    FORBIDDEN.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 fn jobs() -> std::sync::MutexGuard<'static, BTreeMap<String, (String, Download)>> {
     JOBS.lock().unwrap_or_else(PoisonError::into_inner)
@@ -74,7 +87,7 @@ pub fn source(family: &str) -> Option<String> {
 /// Whether the user turned downloading fonts on (the setting is the store's, shared by every
 /// Craft app).
 pub fn downloads_allowed() -> bool {
-    store(Caller::Agent).is_some_and(|s| s.network() == Network::On)
+    !forbidden() && store(Caller::Agent).is_some_and(|s| s.network() == Network::On)
 }
 
 /// Turn downloading fonts on. Only from the user's own action in the app's interface (a click in
@@ -115,6 +128,9 @@ fn download(s: &mut Session, p: &Value) -> Result<Value> {
     let index = index();
     let found = index.family(&family).ok_or_else(|| bad(CMD, format!("{family} is not in the font store's index")))?;
     let store = store(Caller::Agent).ok_or_else(|| EngineError::Other("this system has no font store folder".into()))?;
+    if forbidden() {
+        return Err(EngineError::Disabled(CMD.into(), "this host does not download fonts; install the font on the computer instead".into()));
+    }
     if store.network() != Network::On {
         return Err(EngineError::Disabled(CMD.into(), "downloading fonts is turned off; the user turns it on in Text ▸ Missing fonts".into()));
     }

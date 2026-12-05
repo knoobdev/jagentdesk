@@ -70,6 +70,12 @@ pub fn load_bytes(bytes: &[u8], name_hint: &str) -> Result<(Document, Vec<String
     load_with(bytes, name_hint, None, &figcraft_format::rest::no_images, false).map(|(l, _, _)| (l.doc, l.issues))
 }
 
+/// JAgentDesk (ADR-0088): [`load_bytes`] with the raised `.fig` budget (`higherFigLimits`), for a
+/// host that opens large Figma files from memory.
+pub fn load_bytes_higher(bytes: &[u8], name_hint: &str) -> Result<(Document, Vec<String>)> {
+    load_with(bytes, name_hint, None, &figcraft_format::rest::no_images, true).map(|(l, _, _)| (l.doc, l.issues))
+}
+
 /// [`load`] with the version history, also telling whether the file was REST API file JSON. A REST
 /// import reads its variables from `variables`, else from a variables JSON next to the file.
 pub fn load_path(path: &str, variables: Option<&Value>) -> Result<(figcraft_format::Loaded, bool)> {

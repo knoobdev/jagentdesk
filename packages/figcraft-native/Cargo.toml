@@ -1,6 +1,6 @@
-# Spike (ADR-0088): FigCraft's engine as a Node-API addon the daemon loads in-process.
-# Its own workspace so the vendored FigCraft tree stays untouched; Cargo.lock starts from
-# vendor/figcraft/Cargo.lock so every shared crate builds at FigCraft's pinned version.
+# @jagentdesk/figcraft-native (ADR-0088): FigCraft's engine as a Node-API addon the daemon loads
+# in-process. Its own workspace so the vendored FigCraft tree stays untouched; Cargo.lock starts
+# from vendor/figcraft/Cargo.lock so every shared crate builds at FigCraft's pinned version.
 [package]
 name = "figcraft-native"
 version = "0.19.0"
@@ -17,6 +17,7 @@ figcraft-engine = { path = "../../vendor/figcraft/crates/engine" }
 figcraft-doc = { path = "../../vendor/figcraft/crates/doc" }
 figcraft-format = { path = "../../vendor/figcraft/crates/format" }
 figcraft-render = { path = "../../vendor/figcraft/crates/render" }
+figcraft-mcp = { path = "../../vendor/figcraft/crates/mcp" }
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -30,6 +30,7 @@
     "packages/relay",
     "packages/client",
     "packages/plugin",
+    "packages/figcraft-native",
     "packages/server",
     "packages/app",
     "packages/website",

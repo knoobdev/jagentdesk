@@ -1,142 +1,46 @@
-//! Spike (ADR-0088): FigCraft's engine in the daemon process through Node-API.
+//! `@jagentdesk/figcraft-native` (ADR-0088 §2, §4): FigCraft's engine inside the daemon process.
 //!
-//! One `FigcraftDoc` is one engine `Session` holding one open document. Every call here is
-//! synchronous and runs on the caller's thread; the product version runs them as `AsyncTask`s on
-//! the libuv pool so a large render never blocks the daemon's event loop (renders already fan out
-//! across FigCraft's own rayon band pool).
+//! - [`doc::FigcraftDoc`]: one open document on a thread of its own (open `.figcraft`, `.fig`,
+//!   REST file JSON, SVG; render pages, apply commands, save `.figcraft`, export `.fig`/JSON/PNG/
+//!   SVG/PDF). Every heavy call returns a promise.
+//! - [`mcp::McpSession`]: FigCraft's MCP server (the `figcraft-mcp` crate, the same tools as
+//!   `figcraft-cli mcp --headless`) for one agent, confined to its automation roots.
+//!
+//! Nothing here reaches the network ([`offline`]).
 
-use figcraft_doc::{Document, ExportFormat, NodeId};
-use figcraft_engine::{BatchScope, BatchStep, Session};
-use napi::bindgen_prelude::*;
+mod actor;
+mod doc;
+mod mcp;
+mod offline;
+
 use napi_derive::napi;
-use serde_json::{Value, json};
 
-fn fail(e: impl std::fmt::Display) -> Error {
-    Error::from_reason(e.to_string())
+/// FigCraft's version this module is built from (`vendor/figcraft`).
+#[napi]
+pub fn engine_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 #[napi(object)]
-pub struct PageInfo {
-    pub index: u32,
-    pub id: String,
-    pub name: String,
+pub struct ConfigureOptions {
+    /// A private folder for the engine's font store. Without it a folder under the OS temp
+    /// directory is used. Never the user's own FigCraft font store.
+    pub font_store_dir: Option<String>,
 }
 
+/// Process-wide settings; only the first call before any document opens counts. Returns whether
+/// it took effect.
 #[napi]
-pub struct FigcraftDoc {
-    session: Session,
+pub fn configure(options: ConfigureOptions) -> bool {
+    match options.font_store_dir {
+        Some(dir) => offline::set_store_dir(dir.into()),
+        None => false,
+    }
 }
 
-/// Open a document the way `figcraft-cli run --in` does (`file.open`): REST file JSON, .fig,
-/// .figcraft, .penpot, .sketch, SVG, images.
+/// Whether `font.download` is refused in this process (always true once a document opened).
 #[napi]
-pub fn open_rest_json(path: String) -> Result<FigcraftDoc> {
-    let mut session = Session::empty();
-    session.execute("file.open", &json!({ "path": path })).map_err(fail)?;
-    Ok(FigcraftDoc { session })
-}
-
-fn page_at(doc: &Document, index: u32) -> Result<NodeId> {
-    doc.pages.get(index as usize).copied().ok_or_else(|| fail(format!("no page {index} (the document has {})", doc.pages.len())))
-}
-
-/// `figcraft-cli render`'s framing: the page's content bounds at `scale`, capped at 16,384 px a side.
-fn render_page(doc: &Document, page: NodeId, scale: f64) -> Result<figcraft_render::Pixmap> {
-    let b = doc.page_content_bounds(page).ok_or_else(|| fail("the page is empty: nothing to render"))?;
-    let side = b.width().max(b.height()).max(1e-6);
-    let scale = scale.min(16_384.0 / side);
-    let view = figcraft_render::View {
-        origin: (b.x0, b.y0),
-        scale,
-        width: (b.width() * scale).ceil().max(1.0) as u32,
-        height: (b.height() * scale).ceil().max(1.0) as u32,
-    };
-    figcraft_render::render_view(doc, page, &view, &Default::default()).ok_or_else(|| fail("render failed"))
-}
-
-#[napi]
-impl FigcraftDoc {
-    #[napi]
-    pub fn pages(&self) -> Result<Vec<PageInfo>> {
-        let doc = self.session.doc().map_err(fail)?;
-        Ok(doc
-            .pages
-            .iter()
-            .enumerate()
-            .map(|(i, id)| PageInfo { index: i as u32, id: format!("{id:?}"), name: doc.node(*id).map(|n| n.name.clone()).unwrap_or_default() })
-            .collect())
-    }
-
-    /// Write the document as `.figcraft` (with the thumbnail the app writes), like
-    /// `figcraft-cli convert in.json out.figcraft`.
-    #[napi]
-    pub fn save_figcraft(&self, out: String) -> Result<u32> {
-        let doc = self.session.doc().map_err(fail)?;
-        let thumb = figcraft_engine::cmd::file::thumbnail(doc);
-        let bytes = figcraft_format::save_bytes(doc, thumb.as_deref()).map_err(fail)?;
-        std::fs::write(&out, &bytes).map_err(fail)?;
-        Ok(bytes.len() as u32)
-    }
-
-    /// Where `save_figcraft`'s time goes (spike measurement): `[thumbnail ms, encode ms]`.
-    #[napi]
-    pub fn save_timing(&self) -> Result<Vec<f64>> {
-        let doc = self.session.doc().map_err(fail)?;
-        let t = std::time::Instant::now();
-        let thumb = figcraft_engine::cmd::file::thumbnail(doc);
-        let thumb_ms = t.elapsed().as_secs_f64() * 1e3;
-        let t = std::time::Instant::now();
-        figcraft_format::save_bytes(doc, thumb.as_deref()).map_err(fail)?;
-        Ok(vec![thumb_ms, t.elapsed().as_secs_f64() * 1e3])
-    }
-
-    /// A page as PNG bytes.
-    #[napi]
-    pub fn render_page(&self, index: u32, scale: f64) -> Result<Buffer> {
-        let doc = self.session.doc().map_err(fail)?;
-        let pix = render_page(doc, page_at(doc, index)?, scale)?;
-        let png = figcraft_render::encode_export(&pix, ExportFormat::Png, doc.color_profile).map_err(fail)?;
-        Ok(png.into())
-    }
-
-    /// A page rendered without encoding (pixels only): width × height.
-    #[napi]
-    pub fn render_page_raw(&self, index: u32, scale: f64) -> Result<Vec<u32>> {
-        let doc = self.session.doc().map_err(fail)?;
-        let pix = render_page(doc, page_at(doc, index)?, scale)?;
-        Ok(vec![pix.width(), pix.height()])
-    }
-
-    /// Apply a script of engine commands (`[{"command", "params"}]`, as `figcraft-cli run` takes)
-    /// as one undo step, all-or-nothing. Returns the results as JSON.
-    #[napi]
-    pub fn apply_commands(&mut self, script: String) -> Result<String> {
-        let steps: Vec<Value> = match serde_json::from_str::<Value>(&script).map_err(fail)? {
-            Value::Array(a) => a,
-            v @ Value::Object(_) => vec![v],
-            _ => return Err(fail("a script is an array of {\"command\", \"params\"} objects")),
-        };
-        let steps = steps
-            .into_iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let cmd = s.get("command").and_then(Value::as_str).ok_or_else(|| fail(format!("step {i}: `command` is required")))?;
-                figcraft_engine::batch::refuse_unknown_step_keys(i, &s).map_err(fail)?;
-                let params = s.get("params").cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
-                let name = figcraft_engine::batch::step_name(i, &s).map_err(fail)?;
-                Ok(BatchStep { name, ..BatchStep::new(cmd, params) })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut scope = BatchScope::new(&steps).map_err(fail)?;
-        self.session
-            .grouped("agent commands", |s| {
-                for step in &steps {
-                    s.batch_step(&mut scope, &step.command, &step.params)?;
-                    s.ui_requests.clear();
-                }
-                Ok(())
-            })
-            .map_err(fail)?;
-        serde_json::to_string(&scope.results()).map_err(fail)
-    }
+pub fn font_downloads_allowed() -> bool {
+    offline::ensure();
+    figcraft_engine::fonts::downloads_allowed()
 }

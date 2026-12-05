@@ -1,2 +1,4 @@
-# Built addons (93 MB each); CI builds them per platform.
+# Built addons (~90 MB each); CI builds them per platform into prebuilds/<platform>-<arch>/.
 *.node
+/prebuilds/
+/target/
