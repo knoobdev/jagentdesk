@@ -359,6 +359,15 @@ export function FigcraftEditorFrame({
             await switchPage(canvas, win, name);
             return pagedRef.current?.page === name;
           },
+          onInput: (listener) => {
+            // Wheel too: panning and zooming are how following stops (spec 48.2e).
+            const events = ["pointerup", "keyup", "wheel"] as const;
+            for (const name of events)
+              win.addEventListener(name, listener, { capture: true, passive: true });
+            return () => {
+              for (const name of events) win.removeEventListener(name, listener, { capture: true });
+            };
+          },
         });
     };
     /**

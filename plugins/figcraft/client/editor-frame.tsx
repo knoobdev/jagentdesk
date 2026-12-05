@@ -18,6 +18,8 @@ export interface EditorHandle {
   page: string | null;
   /** Opens another page of a paged copy (the page left is saved first when changed). */
   openPage(name: string): Promise<boolean>;
+  /** Calls `listener` on each click, key press or wheel in the editor; returns the unsubscribe. */
+  onInput(listener: () => void): () => void;
 }
 
 export interface EditorFrameProps {

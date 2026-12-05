@@ -33,13 +33,13 @@ import {
 // them, their cursors and selections drawn by FigCraft (`collab.bridge`), and the Comments tab with
 // pins. Presence comes from the daemon's listening sync connection; comments from the web sign-in.
 // Nothing here runs while nothing changes: the bridge is called only when what it shows changed,
-// and polled only while following someone or while the Comments tab shows pins (spec 48.2a F4).
+// and asked about a stop or a pin click only after a click, key or wheel in the editor (48.2a F4).
 
 /** The daemon drops a presence watch 90 s after the last renewal. */
 const WATCH_RENEW_MS = 30_000;
 const COMMENTS_REFRESH_MS = 60_000;
-/** While following or showing pins: how often the editor is asked about a stop or a pin click. */
-const BRIDGE_POLL_MS = 700;
+/** After input in the editor, while following or showing pins: ask about a stop or a pin click. */
+const BRIDGE_AFTER_INPUT_MS = 150;
 const PIN_COLOR = "#7b61ff";
 
 export function useFigmaPresence(serverId: string, path: string, enabled: boolean) {
@@ -254,13 +254,21 @@ export function usePresenceBridge(input: {
     void bridgeCall(editor, { focus: request.id }).then(handle);
   }, [editor, handle, input.focusRequest, params.pins]);
 
-  // Asked about a stop or a click only while that can happen.
-  const polling = Boolean(editor && (following || (input.showPins && params.pins.length > 0)));
+  // Asked about a stop or a pin click only after input in the editor, never on a timer: an idle
+  // editor is never woken by presence (spec 48.2a F4).
+  const listening = Boolean(editor && (following || (input.showPins && params.pins.length > 0)));
   useEffect(() => {
-    if (!polling || !editor) return undefined;
-    const timer = setInterval(() => void bridgeCall(editor, {}).then(handle), BRIDGE_POLL_MS);
-    return () => clearInterval(timer);
-  }, [editor, handle, polling]);
+    if (!listening || !editor) return undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = editor.onInput(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void bridgeCall(editor, {}).then(handle), BRIDGE_AFTER_INPUT_MS);
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [editor, handle, listening]);
 }
 
 // ── avatars and the follow banner ───────────────────────────────────────

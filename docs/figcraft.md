@@ -160,15 +160,15 @@ MIT; the Kiwi codec from craft-libs `crates/kiwi`, MIT OR Apache-2.0).
 `figma/web-api.ts` calls the endpoints Figma's web app uses, with the cookies, `Origin` and
 `X-Csrf-Bypass: yes`. Observed on a real account (2026-12-06, keys only):
 
-| Need                           | Endpoint                                                  | Note                                                           |
-| ------------------------------ | --------------------------------------------------------- | -------------------------------------------------------------- |
-| Who signed in                  | `/api/session/state`                                      | Lists only some of the user's teams                            |
-| Every team (the team switcher) | `/api/user/state` → `meta.teams`                          | Also in `/api/user/plans`                                      |
-| A team's folders               | `/api/teams/<id>/folders` → `meta.folder_rows`            | All folders at once; `parent_folder_id` nests them             |
-| A folder's files               | `/api/folders/<id>/paginated_files`                       | `meta.folder.team_id` finds the sub-folders                    |
-| Breadcrumb, folder             | `/api/folders/<id>/ancestor_folders`, `/api/folders/<id>` | Not called yet                                                 |
-| File name, change marker       | `/api/file_metadata/<key>`                                | No marker, no "changed in Figma" check                         |
-| Comments                       | `/api/file/<key>/comments`                                | Posting has no known endpoint (`comments.add` = `unsupported`) |
+| Need                           | Endpoint                                                  | Note                                                                          |
+| ------------------------------ | --------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Who signed in                  | `/api/session/state`                                      | Lists only some of the user's teams                                           |
+| Every team (the team switcher) | `/api/user/state` → `meta.teams`                          | Also in `/api/user/plans`                                                     |
+| A team's folders               | `/api/teams/<id>/folders` → `meta.folder_rows`            | All folders at once; `parent_folder_id` nests them                            |
+| A folder's files               | `/api/folders/<id>/paginated_files`                       | `meta.folder.team_id` finds the sub-folders                                   |
+| Breadcrumb, folder             | `/api/folders/<id>/ancestor_folders`, `/api/folders/<id>` | Not called yet                                                                |
+| File name, change marker       | `/api/file_metadata/<key>`                                | No marker, no "changed in Figma" check                                        |
+| Comments                       | `/api/file/<key>/comments`                                | Writes are inferred, see [Who is viewing, comments](#who-is-viewing-comments) |
 
 Recents is not an HTTP call: figma.com's file browser reads it, like most of its lists, over
 the LiveGraph socket (`wss://www.figma.com/api/livegraph`, JSON `messageType`/`viewName`/`args`
@@ -237,8 +237,45 @@ map comes from a parallel walk of the page's `figma-tree.jsonl` and that JSON (p
 name). Both sides of a diff are compacted the same way. What a save sent becomes the page's new
 baseline.
 
-Phase 2 of ADR-0086 (other people's changes appearing live in an open FigCraft) is not built:
-connections close after each open or save.
+Phase 2 of ADR-0086 (other people's changes appearing live in an open FigCraft) is not built: open
+and save connections close when done. Only presence listens for longer (below).
+
+### Who is viewing, comments
+
+Spec 48.2e. While a Figma copy is open in the editor, the app holds a presence watch
+(`figma.presence.watch`, renewed every 30 s; the daemon drops it 90 s after the last renewal and on
+`unwatch`). The daemon keeps one listening sync connection per file for every watcher
+(`figma/presence-hub.ts`), asks for `0:1` like the page listing, sends nothing, and reconnects at
+most 8 times in a row. It decodes only `USER_CHANGES` / `CLIENT_BROADCAST` / `JOIN_START`: a frame
+over 256 KiB is skipped unread, a smaller one by its first field (`Message.type`), so the
+scenegraph streaming past costs a zstd inflate of small frames and nothing else. Pushes
+(`figma.presence`) are coalesced to 20 a second and sent only when something changed.
+
+figma-kiwi-protocol names the message types but not the fields of a presence entry. `live/presence.ts`
+reads each by a few spellings (`mouse`/`cursor`, `viewport.canvasSpaceBounds`/`left…bottom`,
+`canvasGuid`/`currentPage`, `selection`); check them against a real capture before trusting a
+missing cursor or page. Our own session (`JOIN_START`) is never listed.
+
+FigCraft keeps no Figma ids, so a selected layer or a comment pinned to a layer travels as its path
+from the page, `[name, nth]` per step (the nth child of that name), made from the page's
+`figma-tree.jsonl` (`figma/node-paths.ts`, streamed, answers cached per tree file). Page
+coordinates are used as they are: the import keeps Figma's canvas coordinates.
+
+The editor draws people with FigCraft's own live-session code through `collab.bridge`, a
+JAgentDesk vendor command (`vendor/figcraft/crates/engine/src/sharing/live/bridge.rs`): cursors,
+selection outlines, the follow frame and `collab.follow`, which stops when you pan or zoom. A
+bridged session has no link or client, so nothing reaches FigCraft's network code. People on
+other pages are in the avatar row only; following one first opens their page's document. The app
+calls the bridge only when what it shows changed, and asks it about a stop or a clicked pin only
+after a click, key or wheel in the frame, never on a timer.
+
+Comments: the list keeps threads (`parent_id`), the page and the pin (`client_meta`: a point, or
+`node_id` + `node_offset`). Writing uses the web sign-in: `POST /api/file/<key>/comments` (`message`,
+`message_meta`, `parent_id` for a reply, `client_meta` for a pin) and `PUT …/comments/<id>`
+(`resolved_at`). These were inferred from the listing and Figma's REST comment fields, not
+observed: a real account was off limits. Anything but a comment in the answer is an error; nothing
+is retried, so a refused write never doubles. A new comment is pinned to the selected layer (its
+path, turned back into a Figma id from the tree) or to the middle of the view.
 
 ## Test seams
 
@@ -248,4 +285,5 @@ of the engine module), `JAGENTDESK_FIGCRAFT_FIGMA_WEB_URL` (figma.com's web endp
 figma.com). Tests use the real engine module built for the host (`requireEngine()` in
 `server/test-support/release.ts` says how to build it), `server/test-support/fake-multiplayer.ts`
 (small file), `fake-multiplayer-large.ts` (≥ 1 M nodes over 20 pages with vectors, cross-page
-instances and prototype links) and `fake-figma-web.ts`; never figma.com or a real cookie.
+instances and prototype links), `fake-presence.ts` (other people on both fakes, two pages, scripted
+moves) and `fake-figma-web.ts` (comment writes recorded); never figma.com or a real cookie.

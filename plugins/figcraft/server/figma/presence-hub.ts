@@ -146,9 +146,9 @@ export class FigmaPresenceHub {
       entry.latest = presence;
       for (const listener of entry.listeners) listener(presence);
     }
-    // Changes that came while the paths were looked up.
-    if (entry.pending && !entry.timer) {
-      const next = entry.pending;
+    // Changes that came while the paths were looked up (set by `changed` meanwhile).
+    const next = entry.pending as Entry["pending"];
+    if (next && !entry.timer) {
       entry.pending = null;
       this.changed(key, entry, next.state, next.viewers, next.reason);
     }
