@@ -1,7 +1,7 @@
 //! Explicit .fig GUID provenance projected through instance expansion contexts.
 //! All strings borrow the bounded JSON; no names, node-kind similarity or child order match links.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use figcraft_doc::{Document, NodeId, NodeKind};
 use serde_json::Value;
@@ -27,7 +27,8 @@ pub(super) struct Sources<'a> {
     /// Most layers recorded.
     max_nodes: usize,
     nodes: BTreeMap<NodeId, Origin<'a>>,
-    duplicate_ids: BTreeSet<&'a str>,
+    /// JAgentDesk (ADR-0088): hashed (only inserted into and looked up; see `Ctx::ids`).
+    duplicate_ids: HashSet<&'a str>,
     rejected: usize,
 }
 
@@ -47,7 +48,7 @@ fn expanded_id(instance: &str, origin: &str) -> Option<String> {
 
 impl<'a> Sources<'a> {
     pub(super) fn new(max_nodes: usize) -> Self {
-        Self { max_nodes, nodes: BTreeMap::new(), duplicate_ids: BTreeSet::new(), rejected: 0 }
+        Self { max_nodes, nodes: BTreeMap::new(), duplicate_ids: HashSet::new(), rejected: 0 }
     }
 
     pub(super) fn record(&mut self, id: NodeId, node: &'a Value, primary: bool) {
@@ -85,7 +86,7 @@ impl<'a> Sources<'a> {
         (!self.duplicate_ids.contains(meta.rest)).then_some(meta)
     }
 
-    fn raw_in_main(&self, origin: &str, main: NodeId, doc: &Document, ids: &BTreeMap<String, NodeId>) -> Option<NodeId> {
+    fn raw_in_main(&self, origin: &str, main: NodeId, doc: &Document, ids: &HashMap<String, NodeId>) -> Option<NodeId> {
         let target = *ids.get(origin)?;
         let meta = self.origin(target)?;
         (!meta.expanded && meta.rest == origin && target != main && doc.is_ancestor(main, target)).then_some(target)
@@ -102,7 +103,7 @@ impl<'a> Sources<'a> {
         .then_some(*component)
     }
 
-    fn missing_frame(&self, id: NodeId, doc: &Document, ids: &BTreeMap<String, NodeId>) -> bool {
+    fn missing_frame(&self, id: NodeId, doc: &Document, ids: &HashMap<String, NodeId>) -> bool {
         self.origin(id).is_some_and(|meta| {
             meta.wire_instance
                 && matches!(doc.node(id).map(|n| &n.kind), Some(NodeKind::Frame))
@@ -111,7 +112,7 @@ impl<'a> Sources<'a> {
         })
     }
 
-    fn owner(&self, id: NodeId, doc: &Document, ids: &BTreeMap<String, NodeId>) -> Option<NodeId> {
+    fn owner(&self, id: NodeId, doc: &Document, ids: &HashMap<String, NodeId>) -> Option<NodeId> {
         let mut current = doc.node(id)?.parent;
         let mut seen = BTreeSet::from([id]);
         for _ in 0..512 {
@@ -151,7 +152,7 @@ impl<'a> Sources<'a> {
 
     // A missing-main instance is materialized as a frame. Outside real instances its children
     // are owned layers; known instances there become ordinary roots with their own actual main.
-    fn owned_layer(&self, id: NodeId, doc: &Document, ids: &BTreeMap<String, NodeId>) -> bool {
+    fn owned_layer(&self, id: NodeId, doc: &Document, ids: &HashMap<String, NodeId>) -> bool {
         if doc.ancestors(id).into_iter().any(|p| doc.node(p).is_some_and(|n| matches!(n.kind, NodeKind::Instance { .. }))) {
             return false;
         }
@@ -170,7 +171,7 @@ impl<'a> Sources<'a> {
         false
     }
 
-    fn frame_target(&self, id: NodeId, owner: NodeId, source_owner: NodeId, doc: &Document, ids: &BTreeMap<String, NodeId>) -> Option<NodeId> {
+    fn frame_target(&self, id: NodeId, owner: NodeId, source_owner: NodeId, doc: &Document, ids: &HashMap<String, NodeId>) -> Option<NodeId> {
         let meta = self.origin(id)?;
         let owner_meta = self.origin(owner)?;
         let source_meta = self.origin(source_owner)?;
@@ -199,7 +200,7 @@ impl<'a> Sources<'a> {
         &self,
         id: NodeId,
         doc: &Document,
-        ids: &BTreeMap<String, NodeId>,
+        ids: &HashMap<String, NodeId>,
         memo: &mut BTreeMap<NodeId, Option<NodeId>>,
         active: &mut BTreeSet<NodeId>,
         depth: usize,
@@ -266,7 +267,7 @@ impl<'a> Sources<'a> {
         found
     }
 
-    pub(super) fn apply(self, doc: &mut Document, ids: &BTreeMap<String, NodeId>) -> usize {
+    pub(super) fn apply(self, doc: &mut Document, ids: &HashMap<String, NodeId>) -> usize {
         let mut links = BTreeMap::new();
         let mut active = BTreeSet::new();
         for &id in self.nodes.keys() {

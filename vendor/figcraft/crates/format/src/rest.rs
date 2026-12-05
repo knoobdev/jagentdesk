@@ -45,7 +45,7 @@ mod tests;
 mod text;
 mod variables;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use figcraft_doc::color::{Paint, PaintKind};
@@ -389,8 +389,10 @@ pub(crate) struct Ctx<'a> {
     missing_images: usize,
     warnings: Warnings,
     count: usize,
-    /// REST node id → imported node.
-    ids: BTreeMap<String, NodeId>,
+    /// REST node id → imported node. JAgentDesk (ADR-0088): hashed, not ordered: it is only looked
+    /// up, and a large file's ids (`I12:34;56:78…`, long shared prefixes) made every ordered lookup a
+    /// row of long string compares.
+    ids: HashMap<String, NodeId>,
     fig_sources: Option<fig_sources::Sources<'a>>,
     component_meta: BTreeMap<&'a str, &'a Value>,
     set_meta: BTreeMap<&'a str, &'a Value>,
@@ -439,7 +441,7 @@ impl<'a> Ctx<'a> {
             missing_images: 0,
             warnings: Warnings::default(),
             count: 0,
-            ids: BTreeMap::new(),
+            ids: HashMap::new(),
             fig_sources: None,
             component_meta: BTreeMap::new(),
             set_meta: BTreeMap::new(),
