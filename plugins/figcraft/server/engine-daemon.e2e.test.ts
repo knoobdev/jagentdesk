@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import pino from "pino";
@@ -128,7 +128,16 @@ beforeAll(async () => {
 afterAll(async () => {
   await client?.close();
   await daemon?.close();
-  if (root) await rm(root, { recursive: true, force: true });
+  delete process.env.XDG_STATE_HOME;
+  delete process.env.OPENCODE_CONFIG_DIR;
+  if (!root) return;
+  // The host-capabilities Maestro probe can outlive the daemon and write its analytics into
+  // XDG_STATE_HOME after close: remove the root until it stays gone.
+  for (let pass = 0; pass < 10; pass++) {
+    await rm(root, { recursive: true, force: true });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (!existsSync(root)) break;
+  }
 });
 
 describe("FigCraft through the in-process engine (ADR-0088)", () => {
