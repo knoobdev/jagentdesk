@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
@@ -44,8 +45,13 @@ const logLines: string[] = [];
 const secrets = new MemorySecretStore();
 const pushes: unknown[] = [];
 
-async function edit(file: string, steps: unknown[]): Promise<void> {
-  await service.engine.apply(file, steps);
+/** Edits a page the way the editor does: the page's document, changed and saved with its page. */
+async function edit(file: string, steps: unknown[], page = "Page one"): Promise<void> {
+  const paged = await service.figma.pagedCopy(file);
+  if (!paged) throw new Error("not a paged copy");
+  const doc = await service.figma.pageDocument(paged, page);
+  await service.engine.apply(doc.path, steps);
+  await service.writeFile({ path: file, page, bytes: await readFile(doc.path) });
 }
 
 const session = () =>
@@ -196,7 +202,7 @@ describe("Figma by sign-in only (ADR-0089)", () => {
     ]);
   });
 
-  it("opens every page over the sync channel, with progress", async () => {
+  it("opens every page over the sync channel and keeps it page by page, with progress", async () => {
     const progress: string[] = [];
     const opened = await service.figma.open({
       accountId,
@@ -212,8 +218,35 @@ describe("Figma by sign-in only (ADR-0089)", () => {
     const info = await service.inspect(working);
     expect(info.pages.map((page) => page.name)).toEqual(["Page one", "Page two"]);
     expect(info.pages.every((page) => page.nodes > 0)).toBe(true);
-    const meta = JSON.parse(await readFile(path.join(path.dirname(working), "meta.json"), "utf8"));
-    expect(meta).toMatchObject({ via: "live", baseline: "pending", idMap: {} });
+    const dir = path.dirname(working);
+    const meta = JSON.parse(await readFile(path.join(dir, "meta.json"), "utf8"));
+    expect(meta).toMatchObject({ via: "live", layout: "pages", pageIdMaps: {} });
+    expect(meta.pages.map((page: { dir: string }) => page.dir)).toEqual(["pages/0", "pages/1"]);
+    // Each page is its own `.fig`; nothing whole-file, and no page document until it is opened.
+    expect(existsSync(working)).toBe(false);
+    expect((await readdir(path.join(dir, "pages", "1"))).sort()).toEqual([
+      "Sample board.fig",
+      "figma-tree.jsonl",
+    ]);
+    // A page's preview comes from its own `.fig`, and the same open makes the page's document.
+    const preview = await service.render({ path: working, page: "Page two", scale: 0.5 });
+    expect(preview.empty).toBe(false);
+    expect(existsSync(path.join(dir, "pages", "1", "Sample board.figcraft"))).toBe(true);
+    expect(existsSync(path.join(dir, "pages", "0", "Sample board.figcraft"))).toBe(false);
+    // Opening a page reads that page's document only, on that page.
+    const read = await service.readFile(working, "Page two");
+    expect(read).toMatchObject({ name: "Sample board.figcraft", page: "Page two" });
+    const doc = new (service.engine.module().FigcraftDoc)();
+    const pageDoc = await doc.openFile(path.join(dir, "pages", "1", "Sample board.figcraft"));
+    expect(pageDoc.pages.map((page) => page.name)).toEqual(["Page one", "Page two"]);
+    doc.close();
+    // Page one has no document until it is opened.
+    await service.readFile(working, "Page one");
+    expect(existsSync(path.join(dir, "pages", "0", "Sample board.figcraft"))).toBe(true);
+    // A paged copy is saved page by page only.
+    await expect(service.writeFile({ path: working, bytes: read.bytes })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
   });
 
   it("lists comments through the web session; adding one is not offered", async () => {
@@ -266,12 +299,18 @@ describe("Figma by sign-in only (ADR-0089)", () => {
       parentIndex: { guid: { sessionID: 0, localID: 1 } },
     });
     const meta = JSON.parse(await readFile(path.join(path.dirname(working), "meta.json"), "utf8"));
-    expect(meta.baseline).toBe("ready");
-    expect(Object.values(meta.idMap)).toEqual(expect.arrayContaining(["1:2", "1:3", "1:4"]));
+    expect(Object.values(meta.pageIdMaps["0"])).toEqual(
+      expect.arrayContaining(["1:2", "1:3", "1:4"]),
+    );
+    // Saved pages are no longer edited; Page two was opened but never changed.
+    expect(
+      meta.pages.map((page: { editedAt_ms?: number | null }) => page.editedAt_ms ?? null),
+    ).toEqual([null, null]);
     const baseline = JSON.parse(
-      await readFile(path.join(path.dirname(working), "baseline.json"), "utf8"),
+      await readFile(path.join(path.dirname(working), "pages", "0", "baseline.json"), "utf8"),
     );
     expect(baseline.format).toBe("figcraft-baseline-compact-1");
+    expect(existsSync(path.join(path.dirname(working), "pages", "1", "baseline.json"))).toBe(false);
   });
 
   it("asks before overwriting a file that changed in Figma", async () => {

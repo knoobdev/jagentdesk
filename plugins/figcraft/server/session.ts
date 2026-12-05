@@ -5,7 +5,7 @@ import type {
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { FigcraftEngineError } from "./engine.js";
-import { cancelledError, FigmaError } from "./figma/errors.js";
+import { FigmaError } from "./figma/errors.js";
 import type { PageProgress } from "./figma/workspace.js";
 import { FigcraftError, type FigcraftService } from "./service.js";
 
@@ -169,9 +169,10 @@ export class FigcraftSession {
   }
 
   /**
-   * Import from Figma (spec 48.2c): page by page, then figcraft-cli, then the preview renders the
-   * grid will ask for (same scale as the app's tiles), each step pushed as progress. Cancel aborts
-   * the Figma requests and rolls the import back.
+   * Import from Figma (spec 48.2c): every page over the sync channel, then each page merged into
+   * its own `.fig`, each step pushed as progress; then the answer, while the previews the grid
+   * will ask for (same scale as the app's tiles) are drawn page by page, smallest first, each
+   * cached as it lands. Cancel aborts the Figma requests and rolls the import back.
    */
   private async openFigma(
     message: Extract<FigcraftRequest, { type: "figcraft.figma.open.request" }>,
@@ -199,23 +200,19 @@ export class FigcraftSession {
         teamName: account.teams[0]?.name ?? null,
         onProgress: progress,
         signal: controller.signal,
-        // Every page's preview from one figcraft-cli run, each tile cached as it is drawn.
-        afterImport: async (working) => {
-          progress({ phase: "rendering", page: "", done: 0, total: 0 });
-          await Promise.race([
-            service.renderAllPages(working, PREVIEW_SCALE, (page, done, total) =>
-              progress({ phase: "rendering", page, done, total }),
-            ),
-            new Promise<never>((_, reject) =>
-              controller.signal.addEventListener("abort", () => reject(cancelledError()), {
-                once: true,
-              }),
-            ),
-          ]);
-          if (controller.signal.aborted) throw cancelledError();
-        },
       });
       service.touched();
+      // The grid shows each tile as it lands; nothing here waits for the previews.
+      void service
+        .renderAllPages(opened.path, PREVIEW_SCALE, (page, done, total) =>
+          progress({ phase: "rendering", page, done, total }),
+        )
+        .catch((error: unknown) =>
+          this.logger.warn(
+            { err: error instanceof Error ? error.message : String(error) },
+            "figcraft previews failed",
+          ),
+        );
       const file =
         (await service.listFiles({})).find((entry) => entry.path === opened.path) ?? null;
       return {
@@ -246,10 +243,12 @@ export class FigcraftSession {
         };
       case "figcraft.files.read.request": {
         // `stream` (spec 48.2c): the bytes come from the daemon's HTTP download route, read
-        // straight from disk, with a one-time token; the app picks the page itself.
-        if (message.stream && this.downloads && !message.page) {
-          const file = await service.describeForStream(message.path);
-          this.watch(file.absolutePath);
+        // straight from disk, with a one-time token. A paged Figma copy streams the page's own
+        // document; any other design streams whole and the app picks the page itself.
+        const paged = await service.figma.pagedCopy(await service.resolveDesignPath(message.path));
+        if (message.stream && this.downloads) {
+          const file = await service.describeForStream(message.path, message.page);
+          if (!paged) this.watch(file.absolutePath);
           const { token } = this.downloads.issue({
             path: file.absolutePath,
             absolutePath: file.absolutePath,
@@ -263,14 +262,18 @@ export class FigcraftSession {
             mtime_ms: file.mtime_ms,
             downloadToken: token,
             size: file.size,
+            page: file.page,
+            pages: paged ? paged.meta.pages.map((page) => page.name) : null,
           };
         }
         const read = await service.readFile(message.path, message.page);
-        this.watch(await service.resolveDesignPath(message.path));
+        if (!paged) this.watch(await service.resolveDesignPath(message.path));
         return {
           name: read.name,
           bytesBase64: read.bytes.toString("base64"),
           mtime_ms: read.mtime_ms,
+          page: read.page,
+          pages: paged ? paged.meta.pages.map((page) => page.name) : null,
         };
       }
       case "figcraft.files.write.request":
@@ -278,6 +281,7 @@ export class FigcraftSession {
           path: message.path,
           bytes: Buffer.from(message.bytesBase64, "base64"),
           expectedMtime_ms: message.expectedMtime_ms,
+          page: message.page,
         });
       case "figcraft.files.create.request":
         return {
@@ -306,7 +310,7 @@ export class FigcraftSession {
         };
       }
       case "figcraft.export.request": {
-        const exported = await service.export(message.path, message.format);
+        const exported = await service.export(message.path, message.format, message.page);
         return { name: exported.name, bytesBase64: exported.bytes.toString("base64") };
       }
       case "figcraft.web.get_asset.request": {

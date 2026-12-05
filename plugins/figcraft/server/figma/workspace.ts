@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   FigcraftFigmaBrowseEntry,
@@ -19,25 +19,39 @@ import {
 } from "./errors.js";
 import { planLiveSave, type LiveOp } from "./live/plan.js";
 import { splitLiveBatches, type FigmaSync } from "./live/live-sync.js";
+import {
+  dropFrames,
+  findPage,
+  mergePages,
+  pageDocPath,
+  pageFigPath,
+  type FigmaPageEntry,
+} from "./paged-copy.js";
 import { compactDocument, mapFigmaIds } from "./save-plan.js";
 import { readTree } from "./tree.js";
 import type { FigmaWebApi, FigmaWebComment } from "./web-api.js";
 
 // Figma files opened in FigCraft (spec 48.2b–48.3b, ADR-0089). Opening streams every page over the
-// sync channel into `<root>/<accountId>/<fileKey>/`: `<name>.figcraft` (what the editor and agents
-// change), `baseline.figcraft` (the import, untouched), `figma-tree.jsonl` (ids and names, see
-// tree.ts), `baseline.json` (compact FigCraft JSON of the version Figma has, made on the first
-// Save to Figma) and `meta.json` (version, FigCraft id → Figma id, a Save to Figma in progress).
-// Save (⌘S) writes only the working copy; Save to Figma sends the diff as NodeChanges batches.
+// sync channel into `<root>/<accountId>/<fileKey>/` and keeps it page by page (paged-copy.ts):
+// `pages/<n>/` holds the page's `.fig` (as Figma sent it), its `figma-tree.jsonl` (ids and names,
+// see tree.ts), its `.figcraft` once the page was opened and its `baseline.json` (compact FigCraft
+// JSON of the version Figma has, made on the first Save to Figma); `meta.json` holds the pages,
+// the version, FigCraft id → Figma id per page and a Save to Figma in progress. Save (⌘S) writes
+// one page's document; Save to Figma sends the diff of every edited page as NodeChanges batches.
+//
+// Copies opened by v0.12.13 before paging are one `<name>.figcraft` with `baseline.figcraft` and
+// one `figma-tree.jsonl`; they keep working as one unit.
 
-/** The import as it came from Figma, never edited: the source of the lazy baseline. */
+/** Whole-file copies: the import as it came from Figma, the source of the lazy baseline. */
 const BASELINE_COPY = "baseline.figcraft";
 const TREE_FILE = "figma-tree.jsonl";
-/** Converting a file of 1.75 M nodes takes minutes. */
-const CONVERT_TIMEOUT_MS = 30 * 60_000;
+/** Page work order: the page the user is opening goes before the previews. */
+export const PAGE_JOB_OPEN = 2;
+export const PAGE_JOB_PREVIEW = 1;
 
 /** One import step (spec 48.2c: `Fetching page n/N`, `Converting`, `Rendering previews n/N`). */
 export interface PageProgress {
+  /** `converting`: each page's sync frames merged into its own `.fig`. */
   phase: "loading" | "converting" | "rendering";
   page: string;
   done: number;
@@ -52,6 +66,8 @@ export interface FigmaPageError {
 }
 
 interface PendingSave {
+  /** The page being saved (paged copies). */
+  page?: number;
   /** mtime of the working copy the plan was made from. */
   sourceMtime_ms: number;
   /** Unused since ADR-0089 (the Remote MCP path); kept so older meta files still parse. */
@@ -76,6 +92,29 @@ export interface FigmaFileMeta {
   /** `pending`: `baseline.json` and `idMap` are made on the first Save to Figma (spec 48.2c). */
   baseline?: "pending" | "ready";
   via?: "live" | "official";
+  /** `pages`: kept page by page (paged-copy.ts). Absent: one whole-file working copy. */
+  layout?: "pages";
+  pages?: FigmaPageEntry[];
+  /** Per page index: FigCraft id → Figma id, made on the page's first Save to Figma. */
+  pageIdMaps?: Record<string, Record<string, string>>;
+}
+
+export interface PagedCopy {
+  dir: string;
+  meta: FigmaFileMeta & { pages: FigmaPageEntry[] };
+}
+
+/** What one Save to Figma diff works on: a whole-file copy, or one page of a paged copy. */
+interface SaveUnit {
+  page: FigmaPageEntry | null;
+  /** The version Figma has, as FigCraft reads it (never edited). */
+  baselineSource: string;
+  /** What the editor changed. */
+  current: string;
+  treeFile: string;
+  baselineJson: string;
+  baselineReady: boolean;
+  idMap: Record<string, string>;
 }
 
 export interface FigmaSaveResult {
@@ -89,6 +128,12 @@ export interface FigmaSaveResult {
 }
 
 export class FigmaWorkspace {
+  /** Page documents being made, by path: one engine open per page however many ask. */
+  private readonly preparing = new Map<string, Promise<void>>();
+  /** Engine work on pages, one at a time (memory: one page document), highest priority first. */
+  private readonly pageJobs: { priority: number; weight: number; run: () => Promise<void> }[] = [];
+  private pageJobRunning = false;
+
   constructor(
     private readonly root: string,
     private readonly accounts: FigmaAccounts,
@@ -200,10 +245,11 @@ export class FigmaWorkspace {
   // ── open ──
 
   /**
-   * Streams the file page by page over the sync channel and imports it (spec 48.2c). The import is
-   * built in `.staging/` and swapped in at the end, so a failure or a cancel (`signal`) never
-   * leaves a half-made file. `afterImport` runs on the swapped-in copy (the preview renders); if
-   * it throws, the copy this import replaced comes back.
+   * Streams the file page by page over the sync channel and keeps it page by page (spec 48.2c):
+   * each page's frames are merged into that page's `.fig`; nothing converts the whole file. The
+   * import is built in `.staging/` and swapped in at the end, so a failure or a cancel (`signal`)
+   * never leaves a half-made file. `afterImport` runs on the swapped-in copy; if it throws, the
+   * copy this import replaced comes back.
    */
   async open(input: {
     accountId: string;
@@ -226,29 +272,33 @@ export class FigmaWorkspace {
     const head = await this.fileMeta(input.accountId, fileKey);
     const name = safeName(head.name ?? fileNameFromLink(input.fileKey) ?? fileKey);
     const staging = path.join(this.root, ".staging", `${fileKey}-${randomUUID().slice(0, 8)}`);
-    let notes: string[];
     let pageErrors: FigmaPageError[];
     try {
       await mkdir(staging, { recursive: true });
-      const scene = await this.sync.download({
+      const downloaded = await this.sync.download({
         accountId: input.accountId,
         fileKey,
         dir: path.join(staging, "scene"),
         onProgress: input.onProgress,
         signal,
       });
-      pageErrors = scene.pageErrors;
+      pageErrors = downloaded.pageErrors;
+      let pages: FigmaPageEntry[];
+      try {
+        input.onProgress?.({ phase: "converting", page: "", done: 0, total: 1 });
+        pages = await mergePages({
+          downloaded,
+          copyDir: staging,
+          name,
+          signal,
+          onPage: (page, done, total) =>
+            input.onProgress?.({ phase: "converting", page: page.name, done, total }),
+        });
+      } finally {
+        await dropFrames(downloaded);
+      }
       if (signal?.aborted) throw cancelledError();
-      input.onProgress?.({ phase: "converting", page: "", done: 0, total: 1 });
-      const working = path.join(staging, `${name}.figcraft`);
-      // FigCraft names the document after the canvas file.
-      const canvas = path.join(path.dirname(scene.figPath), `${name}.fig`);
-      await rename(scene.figPath, canvas);
-      notes = await this.engine.convert(canvas, working, [], CONVERT_TIMEOUT_MS);
-      if (signal?.aborted) throw cancelledError();
-      await rename(scene.treePath, path.join(staging, TREE_FILE));
       await rm(path.join(staging, "scene"), { recursive: true, force: true });
-      await copyFile(working, path.join(staging, BASELINE_COPY));
       await writeMeta(staging, {
         accountId: input.accountId,
         fileKey,
@@ -258,16 +308,126 @@ export class FigmaWorkspace {
         lastModified: null,
         openedAt_ms: Date.now(),
         idMap: {},
-        baseline: "pending",
         pending: null,
         via: "live",
+        layout: "pages",
+        pages,
+        pageIdMaps: {},
       });
     } catch (error) {
       await rm(staging, { recursive: true, force: true });
       throw error;
     }
     const working = await this.swapIn(staging, input.accountId, fileKey, name, input.afterImport);
-    return { path: working, notes, notice: null, pageErrors };
+    return { path: working, notes: [], notice: null, pageErrors };
+  }
+
+  // ── paged copies ──
+
+  /** The paged copy `file` names (its listed path), or null for any other design. */
+  async pagedCopy(file: string): Promise<PagedCopy | null> {
+    const meta = await this.metaFor(file);
+    if (!meta || meta.layout !== "pages" || !meta.pages) return null;
+    return { dir: path.dirname(file), meta: meta as PagedCopy["meta"] };
+  }
+
+  /**
+   * Runs `run` when no other page work is running: the highest `priority` first, then the
+   * lightest `weight` (a page's size: small pages' previews come first, the biggest last).
+   */
+  pageJob<T>(priority: number, run: () => Promise<T>, weight = 0): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const job = {
+        priority,
+        weight,
+        run: () => run().then(resolve, reject),
+      };
+      const at = this.pageJobs.findIndex(
+        (queued) =>
+          queued.priority < priority || (queued.priority === priority && queued.weight > weight),
+      );
+      if (at < 0) this.pageJobs.push(job);
+      else this.pageJobs.splice(at, 0, job);
+      void this.nextPageJob();
+    });
+  }
+
+  private async nextPageJob(): Promise<void> {
+    if (this.pageJobRunning) return;
+    const job = this.pageJobs.shift();
+    if (!job) return;
+    this.pageJobRunning = true;
+    try {
+      await job.run();
+    } finally {
+      this.pageJobRunning = false;
+      void this.nextPageJob();
+    }
+  }
+
+  /** The page (by name; the first page without one) and the paths of its files. */
+  page(
+    copy: PagedCopy,
+    name: string | null | undefined,
+  ): { page: FigmaPageEntry; fig: string; doc: string } {
+    const page = findPage(copy.meta.pages, name);
+    if (!page) throw new FigmaError("not_found", "This Figma file has no pages.");
+    const fig = pageFigPath(copy.dir, copy.meta.name, page);
+    const doc = pageDocPath(copy.dir, copy.meta.name, page);
+    if (!fig || !doc)
+      throw new FigmaError(
+        "unavailable",
+        `Figma did not send the page ${page.name}. Import the file again to load it.`,
+      );
+    return { page, fig, doc };
+  }
+
+  /**
+   * The page's document for the editor and agents: made from the page's `.fig` the first time
+   * (one engine open of that page, ahead of any preview), then reused.
+   */
+  async pageDocument(
+    copy: PagedCopy,
+    name: string | null | undefined,
+  ): Promise<{ page: FigmaPageEntry; path: string }> {
+    const { page, fig, doc } = this.page(copy, name);
+    if (existsSync(doc)) return { page, path: doc };
+    let making = this.preparing.get(doc);
+    if (!making) {
+      making = this.pageJob(PAGE_JOB_OPEN, async () => {
+        if (existsSync(doc)) return;
+        await this.engine.preparePage(fig, doc, page);
+      }).finally(() => this.preparing.delete(doc));
+      this.preparing.set(doc, making);
+    }
+    await making;
+    return { page, path: doc };
+  }
+
+  /** What a page's preview is drawn from: its document once made (it may be edited), else its `.fig`. */
+  pagePreviewSource(copy: PagedCopy, name: string): string {
+    const { fig, doc } = this.page(copy, name);
+    return existsSync(doc) ? doc : fig;
+  }
+
+  /**
+   * A page's preview (run as page work). A page without its document yet gets it from the same
+   * open of its `.fig`, so by the time every preview is drawn every page opens without waiting.
+   */
+  async pagePreview(copy: PagedCopy, name: string, scale: number): Promise<Buffer> {
+    const { page, fig, doc } = this.page(copy, name);
+    if (existsSync(doc)) return this.engine.renderOnce(doc, page, scale);
+    const prepared = await this.engine.preparePage(fig, doc, page, scale);
+    return prepared.png ?? Buffer.alloc(0);
+  }
+
+  /** Records that the editor saved a page, so Save to Figma diffs it. */
+  async pageEdited(copy: PagedCopy, page: FigmaPageEntry): Promise<void> {
+    const meta = (await readMeta(copy.dir)) ?? copy.meta;
+    const entry = meta.pages?.find((other) => other.index === page.index);
+    if (!entry) return;
+    entry.editedAt_ms = Date.now();
+    await writeMeta(copy.dir, meta);
   }
 
   /**
@@ -300,23 +460,60 @@ export class FigmaWorkspace {
 
   /**
    * Save to Figma's comparison point, made the first time it is needed: the untouched import as
-   * compact FigCraft JSON, and the FigCraft id → Figma id map from `figma-tree.jsonl`. Copies
-   * opened before v0.12.13 already have both.
+   * compact FigCraft JSON, and the FigCraft id → Figma id map from the tree file. Copies opened
+   * before v0.12.13 already have both.
    */
-  private async ensureBaseline(dir: string, meta: FigmaFileMeta): Promise<FigcraftDocumentJson> {
-    const file = path.join(dir, "baseline.json");
-    if (meta.baseline !== "pending" && existsSync(file))
-      return compactDocument(JSON.parse(await readFile(file, "utf8")) as FigcraftDocumentJson);
-    const imported = await this.engine.toJson(path.join(dir, BASELINE_COPY));
-    const tree = readTree(await readFile(path.join(dir, TREE_FILE), "utf8"));
+  private async ensureBaseline(unit: SaveUnit): Promise<FigcraftDocumentJson> {
+    if (unit.baselineReady && existsSync(unit.baselineJson))
+      return compactDocument(
+        JSON.parse(await readFile(unit.baselineJson, "utf8")) as FigcraftDocumentJson,
+      );
+    const imported = await this.engine.toJson(unit.baselineSource);
+    const tree = readTree(await readFile(unit.treeFile, "utf8"));
     if (!tree)
       throw new FigmaError("figma_error", "This copy's Figma ids are damaged; open it again.");
-    meta.idMap = { ...mapFigmaIds({ document: tree }, imported), ...meta.idMap };
+    Object.assign(unit.idMap, { ...mapFigmaIds({ document: tree }, imported), ...unit.idMap });
     const baseline = compactDocument(imported);
-    await writeFile(file, JSON.stringify(baseline));
-    meta.baseline = "ready";
-    await writeMeta(dir, meta);
+    await writeFile(unit.baselineJson, JSON.stringify(baseline));
+    unit.baselineReady = true;
     return baseline;
+  }
+
+  /** The units a Save to Figma diffs: the whole copy, or each page saved in the editor. */
+  private saveUnits(file: string, meta: FigmaFileMeta): SaveUnit[] {
+    const dir = path.dirname(file);
+    if (meta.layout !== "pages" || !meta.pages)
+      return [
+        {
+          page: null,
+          baselineSource: path.join(dir, BASELINE_COPY),
+          current: file,
+          treeFile: path.join(dir, TREE_FILE),
+          baselineJson: path.join(dir, "baseline.json"),
+          baselineReady: meta.baseline !== "pending",
+          idMap: meta.idMap,
+        },
+      ];
+    meta.pageIdMaps ??= {};
+    const maps = meta.pageIdMaps;
+    return meta.pages.flatMap((page) => {
+      const fig = pageFigPath(dir, meta.name, page);
+      const doc = pageDocPath(dir, meta.name, page);
+      if (!page.dir || !fig || !doc || !page.editedAt_ms || !existsSync(doc)) return [];
+      const baselineJson = path.join(dir, page.dir, "baseline.json");
+      maps[String(page.index)] ??= {};
+      return [
+        {
+          page,
+          baselineSource: fig,
+          current: doc,
+          treeFile: path.join(dir, page.dir, TREE_FILE),
+          baselineJson,
+          baselineReady: existsSync(baselineJson),
+          idMap: maps[String(page.index)],
+        },
+      ];
+    });
   }
 
   // ── comments ──
@@ -347,7 +544,8 @@ export class FigmaWorkspace {
 
   /**
    * NodeChanges batches on one sync connection (spec 48.3b): same version check and "Not saved
-   * to Figma" list as before ADR-0089. A save that stopped resumes with its next batch (Retry).
+   * to Figma" list as before ADR-0089. A paged copy saves each edited page in turn, each with its
+   * own id map. A save that stopped resumes with its next batch (Retry).
    */
   async save(
     file: string,
@@ -372,9 +570,72 @@ export class FigmaWorkspace {
         fileUrl: null,
         error: "This file changed in Figma since you opened it.",
       };
-    const mtime = (await stat(file)).mtimeMs;
-    if (!meta.pending?.live || meta.pending.sourceMtime_ms !== mtime) {
-      if (meta.pending?.live && meta.pending.done > 0)
+    const units = this.saveUnits(file, meta);
+    // A stopped save of a page goes first.
+    if (meta.pending?.page !== undefined)
+      units.sort(
+        (a, b) =>
+          Number(b.page?.index === meta.pending?.page) -
+          Number(a.page?.index === meta.pending?.page),
+      );
+    const notSaved: FigcraftFigmaNotSaved[] = [];
+    let done = 0;
+    let total = 0;
+    let sent = false;
+    for (const unit of units) {
+      const result = await this.saveUnit(dir, meta, unit, {
+        onProgress: (unitDone, unitTotal) => options.onProgress(done + unitDone, total + unitTotal),
+      });
+      notSaved.push(...result.notSaved);
+      if (result.outcome === "nothing_to_save") continue;
+      if (result.outcome !== "saved")
+        return {
+          ...result,
+          batchesDone: done + result.batchesDone,
+          batchesTotal: total + result.batchesTotal,
+          notSaved: dedupe(notSaved),
+        };
+      sent = true;
+      done += result.batchesTotal;
+      total += result.batchesTotal;
+    }
+    if (!sent)
+      return {
+        outcome: "nothing_to_save",
+        ...base,
+        notSaved: dedupe(notSaved),
+        fileUrl,
+        error: null,
+      };
+    // Done: Figma's new marker is the comparison point.
+    const after = await this.fileMeta(meta.accountId, meta.fileKey);
+    meta.version = after.version ?? meta.version;
+    meta.pending = null;
+    await writeMeta(dir, meta);
+    return {
+      outcome: "saved",
+      batchesDone: total,
+      batchesTotal: total,
+      notSaved: dedupe(notSaved),
+      fileUrl,
+      error: null,
+      notice: null,
+    };
+  }
+
+  /** Save to Figma of one unit; `saved` leaves what was sent as the unit's new baseline. */
+  private async saveUnit(
+    dir: string,
+    meta: FigmaFileMeta,
+    unit: SaveUnit,
+    options: { onProgress: (done: number, total: number) => void },
+  ): Promise<FigmaSaveResult> {
+    const base = { batchesDone: 0, batchesTotal: 0, notSaved: [] as FigcraftFigmaNotSaved[] };
+    const mine = (pending: PendingSave | null): pending is PendingSave =>
+      pending !== null && (pending.page ?? null) === (unit.page?.index ?? null);
+    const mtime = (await stat(unit.current)).mtimeMs;
+    if (!mine(meta.pending) || !meta.pending.live || meta.pending.sourceMtime_ms !== mtime) {
+      if (mine(meta.pending) && meta.pending.live && meta.pending.done > 0)
         return {
           outcome: "failed",
           ...base,
@@ -383,21 +644,25 @@ export class FigmaWorkspace {
           fileUrl: null,
           error: "Retry the save that stopped before changing the design again.",
         };
-      const baseline = await this.ensureBaseline(dir, meta);
+      const baseline = await this.ensureBaseline(unit);
+      if (!unit.page) meta.baseline = "ready";
       const plan = planLiveSave({
         baseline,
-        current: compactDocument(await this.engine.toJson(file)),
-        idMap: meta.idMap,
+        current: compactDocument(await this.engine.toJson(unit.current)),
+        idMap: unit.idMap,
       });
-      if (plan.ops.length === 0)
+      if (plan.ops.length === 0) {
+        await writeMeta(dir, meta);
         return {
           outcome: "nothing_to_save",
           ...base,
           notSaved: plan.notSaved,
-          fileUrl,
+          fileUrl: null,
           error: null,
         };
+      }
       meta.pending = {
+        ...(unit.page ? { page: unit.page.index } : {}),
         sourceMtime_ms: mtime,
         batches: [],
         live: splitLiveBatches(plan.ops),
@@ -415,10 +680,10 @@ export class FigmaWorkspace {
         fileKey: meta.fileKey,
         batches: pending.live,
         start: pending.done,
-        created: meta.idMap,
+        created: unit.idMap,
         notSaved: pending.notSaved,
         onBatch: async (index, made) => {
-          Object.assign(meta.idMap, made);
+          Object.assign(unit.idMap, made);
           pending.done = index + 1;
           await writeMeta(dir, meta);
           options.onProgress(pending.done, total);
@@ -436,13 +701,15 @@ export class FigmaWorkspace {
         error: failure.message,
       };
     }
-    // Done: what was saved becomes the baseline; Figma's new marker the comparison point.
-    const current = compactDocument(await this.engine.toJson(file));
-    await writeFile(path.join(dir, "baseline.json"), JSON.stringify(current));
-    meta.baseline = "ready";
-    const after = await this.fileMeta(meta.accountId, meta.fileKey);
-    meta.version = after.version ?? meta.version;
-    const notSaved = dedupe(pending.notSaved);
+    // What was saved becomes the unit's baseline.
+    const current = compactDocument(await this.engine.toJson(unit.current));
+    await writeFile(unit.baselineJson, JSON.stringify(current));
+    if (!unit.page) meta.baseline = "ready";
+    else {
+      const entry = meta.pages?.find((page) => page.index === unit.page?.index);
+      if (entry && (await stat(unit.current)).mtimeMs === mtime) entry.editedAt_ms = null;
+    }
+    const notSaved = pending.notSaved;
     meta.pending = null;
     await writeMeta(dir, meta);
     return {
@@ -450,9 +717,8 @@ export class FigmaWorkspace {
       batchesDone: total,
       batchesTotal: total,
       notSaved,
-      fileUrl,
+      fileUrl: null,
       error: null,
-      notice: null,
     };
   }
 }

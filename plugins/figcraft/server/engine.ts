@@ -321,6 +321,52 @@ export class FigcraftEngine {
     }
   }
 
+  /**
+   * Runs `work` on a document of `file` opened for this call only and closed after it, outside
+   * the cache: a Figma page's `.fig` is read once for its preview or its first open, and keeping
+   * it would hold a second large document next to the one the editor or an agent uses.
+   */
+  async withOnce<T>(file: string, work: (doc: FigcraftDoc, info: Native.DocInfo) => Promise<T>) {
+    if (this.stopped) throw new FigcraftEngineError("FigCraft is turned off.", "unavailable");
+    const doc = new (this.module().FigcraftDoc)();
+    try {
+      return await work(doc, await doc.openFile(path.resolve(file)));
+    } catch (error) {
+      throw asEngineError(error);
+    } finally {
+      doc.close();
+    }
+  }
+
+  /**
+   * `input` (a page's `.fig`) written as the `.figcraft` file `output` with page `page` current,
+   * so the editor opens on it (`writeCopy`: no thumbnail render, buffered encode). With `scale`,
+   * the page's preview is drawn from the same open first and stored as the file's thumbnail.
+   * The document is closed once the file is written.
+   */
+  async preparePage(
+    input: string,
+    output: string,
+    page: PageRef,
+    scale?: number,
+  ): Promise<{ notes: string[]; png: Buffer | null }> {
+    return this.withOnce(input, async (doc, info) => {
+      const index = pageIndex(info.pages, page);
+      const png = scale === undefined ? null : await renderIndex(doc, index, scale);
+      if (index > 0)
+        await doc.apply(JSON.stringify([{ command: "page.select", params: { index } }]));
+      await doc.writeCopy(path.resolve(output), png && png.length > 0 ? png : null);
+      return { notes: info.notes, png };
+    });
+  }
+
+  /** One page's PNG from a document opened for this call only (empty buffer: nothing to draw). */
+  async renderOnce(file: string, page: PageRef, scale: number): Promise<Buffer> {
+    return this.withOnce(file, async (doc, info) =>
+      renderIndex(doc, pageIndex(info.pages, page), scale),
+    );
+  }
+
   /** `bytes` (named by `name`'s extension) saved as the `.figcraft` file `output`; kept open. */
   async importBytes(bytes: Buffer, name: string, output: string): Promise<string[]> {
     const doc = new (this.module().FigcraftDoc)();
@@ -407,6 +453,27 @@ export class FigcraftEngine {
       return results;
     });
   }
+}
+
+/** A page of a Figma page document: its name, and its position among the visible pages. */
+export interface PageRef {
+  name: string;
+  index: number;
+}
+
+async function renderIndex(doc: FigcraftDoc, index: number, scale: number): Promise<Buffer> {
+  const summary = await doc.renderPages({ pages: [index], scale });
+  const rendered = summary.pages[0];
+  if (rendered?.error) throw new FigcraftEngineError(rendered.error, "render_failed");
+  return rendered?.empty || !rendered?.png ? Buffer.alloc(0) : rendered.png;
+}
+
+/** The page's index in an opened document: by name when it is there, else by position. */
+function pageIndex(pages: Native.PageInfo[], page: PageRef): number {
+  const byName = pages.filter((entry) => entry.name === page.name);
+  if (byName.length === 1) return byName[0].index;
+  const at = pages.find((entry) => entry.index === page.index);
+  return at?.index ?? byName[0]?.index ?? 0;
 }
 
 function asEngineError(error: unknown): Error {

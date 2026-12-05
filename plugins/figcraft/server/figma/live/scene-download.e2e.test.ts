@@ -18,7 +18,8 @@ import { fakeLargeSchema } from "../../test-support/fake-multiplayer-large-schem
 import { requireEngine } from "../../test-support/release.js";
 import { FigmaError } from "../errors.js";
 import { decodeMessage, decodeSchema, encodeSchema, type KiwiValue } from "./kiwi.js";
-import { downloadScene, type SceneDownloadProgress } from "./scene-download.js";
+import { dropFrames, mergePages } from "../paged-copy.js";
+import { downloadPages, downloadScene, type SceneDownloadProgress } from "./scene-download.js";
 import { mergeFrames } from "./scene-merge.js";
 import { guidKey, LiveSyncError } from "./session.js";
 import { figWireFrame, inflate } from "./wire.js";
@@ -232,6 +233,57 @@ describe("scene download over the sync channel", () => {
         expect(node.interactions[0].actions[0].type).toBe("navigate");
         expect(screens.has(node.interactions[0].actions[0].dest)).toBe(true);
       }
+    }
+  }, 120_000);
+
+  it("keeps each page as its own .fig: a page document holds that page, never the whole file", async () => {
+    const meta = fake.meta;
+    const dir = await mkdtemp(path.join(root, "paged-"));
+    const downloaded = await downloadPages({
+      urlFor: (node) => fakeUrlFor(fake.capturedUrl, node),
+      credentials,
+      origin: "https://www.figma.com",
+      dir: path.join(dir, "scene"),
+      timeoutMs: 10_000,
+    });
+    expect(downloaded.pages.filter((page) => page.internal).map((page) => page.name)).toEqual([
+      "Internal Only Canvas",
+    ]);
+    const done: number[] = [];
+    const pages = await mergePages({
+      downloaded,
+      copyDir: dir,
+      name: "Board",
+      onPage: (_page, count) => done.push(count),
+    });
+    await dropFrames(downloaded);
+    expect(await readdir(path.join(dir, "scene"))).toEqual([]);
+    const visible = meta.pages.filter((page) => !page.internal);
+    expect(done).toEqual(visible.map((_page, index) => index + 1));
+    expect(pages.map((page) => [page.index, page.figmaId, page.name, page.nodes])).toEqual(
+      visible.map((page, index) => [index, page.id, page.name, page.nodes]),
+    );
+    const instancesPerPage = SMALL_SCENE.screensPerPage * SMALL_SCENE.rowsPerScreen;
+    for (const index of [0, 6, 19]) {
+      const doc = new native.FigcraftDoc();
+      const info = await doc.openFile(path.join(dir, "pages", String(index), "Board.fig"));
+      // Every page is listed; only this page has its layers (page 1 also holds the components
+      // this page's instances use), and the style and variable come along.
+      expect(info.pages.map((page) => page.name)).toEqual(visible.map((page) => page.name));
+      expect(info.pages[index].nodes).toBe(visible[index].nodes + instancesPerPage * 3);
+      for (const [other, page] of info.pages.entries()) {
+        if (other === index) continue;
+        if (other > 0) expect(page.nodes).toBe(0);
+        else {
+          expect(page.nodes).toBeGreaterThan(0);
+          expect(page.nodes).toBeLessThan(visible[0].nodes);
+        }
+      }
+      const [styles] = JSON.parse(
+        await doc.apply(JSON.stringify([{ command: "style.list", params: {} }])),
+      ) as KiwiValue[];
+      expect(JSON.stringify(styles)).toContain("Brand");
+      doc.close();
     }
   }, 120_000);
 

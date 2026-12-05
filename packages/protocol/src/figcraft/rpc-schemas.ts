@@ -115,6 +115,12 @@ export const FigcraftFilesReadResponseSchema = response("figcraft.files.read.res
   /** One-time token for `GET /api/files/download?token=` (a `stream` request). */
   downloadToken: z.string().nullable().optional(),
   size: z.number().nullable().optional(),
+  /**
+   * A Figma file kept page by page (spec 48.2c): the page these bytes are (a document of that
+   * page only), and every page's name. Null for any other design.
+   */
+  page: z.string().nullable().optional(),
+  pages: z.array(z.string()).nullable().optional(),
 });
 
 export const FigcraftFilesWriteRequestSchema = request("figcraft.files.write.request", {
@@ -122,6 +128,8 @@ export const FigcraftFilesWriteRequestSchema = request("figcraft.files.write.req
   bytesBase64: z.string(),
   /** The mtime the editor opened; a newer file on disk answers `conflict` unless omitted. */
   expectedMtime_ms: z.number().nullable().optional(),
+  /** A Figma file kept page by page: the page these bytes are (`files.read`'s `page`). */
+  page: z.string().nullable().optional(),
 });
 export const FigcraftFilesWriteResponseSchema = response("figcraft.files.write.response", {
   mtime_ms: z.number().nullable(),
@@ -179,6 +187,8 @@ export const FigcraftExportRequestSchema = request("figcraft.export.request", {
   path: z.string(),
   /** `fig` | `png` | `svg` | `pdf`. */
   format: z.string(),
+  /** A Figma file kept page by page: the page to export (the first page when omitted). */
+  page: z.string().nullable().optional(),
 });
 export const FigcraftExportResponseSchema = response("figcraft.export.response", {
   name: z.string(),

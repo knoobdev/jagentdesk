@@ -52,7 +52,8 @@ on FigCraft's `window.figcraft` command API. Until `document.inspect` answers wi
 document, FigCraft shows its home screen (Recents, Getting started); the app covers the frame with
 "Opening {{file}}… {{percent}}" for that whole time (spec 48.2c). A clicked page tile is opened
 with `page.select` through the same API, so the file is not rewritten per open. Without the API
-the daemon still prepares a page-selected copy, sent base64.
+the daemon still prepares a page-selected copy, sent base64. A Figma copy opens one page's
+document instead (below).
 
 Save is confirmed: the app answers `figcraft:saved` only after `figcraft.files.write` succeeded
 (atomic write, `conflict` when the file changed since it was read). Without an answer FigCraft keeps
@@ -116,39 +117,60 @@ Keep the captured query string byte for byte: Figma rejects a re-serialized one.
 key, `tracking_session_id` and `scenegraph-queries-initial-nodes` are swapped (`live/sync-url.ts`).
 
 Figma loads pages lazily: a connection sends the DOCUMENT, the CANVAS list and the page its
-`scenegraph-queries-initial-nodes` names. `live/scene-download.ts` connects once to find the pages,
-then once per page, four at a time, and writes every zstd frame to disk as it arrives. The frames
-are merged into one Kiwi `Message` (unique nodes by guid, each message's `blobs` appended and the
-`…Blob` indexes rewritten, so vector geometry survives) written straight into the message chunk of
-a `.fig` canvas (`fig-kiwi`, version 101) that `figcraft-cli convert` imports. Nothing holds the
-file in one JS string or object graph: the user's file is 1.75 M nodes (2.3 GB as REST JSON) and
-V8 strings stop at about 512 MB. FigCraft 0.19 reads one message chunk of at most 512 MiB
-decompressed; a larger file fails with a sentence naming the size.
+`scenegraph-queries-initial-nodes` names, with what that page uses (components from other pages).
+`live/scene-download.ts` connects once to find the pages, then once per page, four at a time, and
+writes every zstd frame to that page's file as it arrives.
 
-An import is built in `figma/files/.staging/` and renamed into place only when it is complete. The
-copy it replaces waits there until the preview renders finish; if the user cancels during them,
-it comes back. A working copy folder holds `<name>.figcraft`, `baseline.figcraft` (the import,
-never edited), `figma-tree.jsonl` (`[id, name, childCount]` per node, post-order) and `meta.json`.
-Previews of every page come from one `figcraft-cli run` (`page.select` + `file.export` per page,
-empty pages skipped) and are cached as each lands, so the grid never starts one process per tile.
-Progress pushes carry `phase` (`loading` per page, `converting`, `rendering` per page) and
-`elapsed_ms`. The dialog (`client/figma-browser.tsx`) never shows Figma's own error text: it maps
-`errorCode` to a sentence (`client/view-model.ts`).
+JAgentDesk keeps the file the same way: a page at a time (`figma/paged-copy.ts`). Each page's
+frames, plus the hidden `internalOnly` canvas of local styles and variables, are merged on their
+own into one Kiwi `Message` (unique nodes by guid, each message's `blobs` appended and the
+`…Blob` indexes rewritten, so vector geometry survives) written straight into a `.fig` canvas
+(`fig-kiwi`, version 101, zstd: the engine opens `.fig` with the raised layer budget). No step
+merges, converts or holds the whole file, so memory follows the biggest page: the user's file is
+1.75 M nodes with pages of ~380 k, and FigCraft 0.19 refuses a message over 512 MiB or 2 M layers.
+Nothing holds a page in one JS string or object graph either (V8 strings stop at about 512 MB).
+
+A working copy folder holds `meta.json` (the page list, `layout: "pages"`) and per page
+`pages/<n>/`: `<name>.fig` (as Figma sent it, never edited), `figma-tree.jsonl` (`[id, name,
+childCount]` per node, post-order), and `<name>.figcraft` once the page is made. Its listed path
+`<dir>/<name>.figcraft` names the file and does not exist on disk. An import is built in
+`figma/files/.staging/` and renamed into place only when complete; the copy it replaces comes back
+if the import fails or is cancelled. Copies opened before paging (one `<name>.figcraft` with
+`baseline.figcraft`) keep working as one unit.
+
+The import answers as soon as every page is merged; the previews follow page by page, smallest
+first, each cached as it lands, so the grid fills while the biggest pages are still drawing. Page
+work (previews, making a page) runs one page at a time in the daemon, a page the user is opening
+ahead of previews. Drawing a page's preview opens its `.fig` once and also writes the page's
+`.figcraft` from that open, with the preview as thumbnail, so after the previews every page opens
+without waiting. The addon's `writeCopy` writes it: FigCraft's own `.figcraft` encoder takes 30×
+longer on a Figma page (see [FigCraft engine module](figcraft-native.md)).
+
+The editor opens one page's document. `files.read {page}` streams that page's `.figcraft` and
+answers `page` and `pages`; picking another page in FigCraft's page list (the app watches
+`document.inspect`'s `currentPage`) saves the page left when it changed, closes its tab and opens
+the picked page's document. `files.write {page}` saves a page; Save (⌘S) never writes the whole
+file. `export {page}` exports one page. Progress pushes carry `phase` (`loading` per page,
+`converting` per page merged, `rendering` per preview) and `elapsed_ms`. The dialog
+(`client/figma-browser.tsx`) never shows Figma's own error text: it maps `errorCode` to a sentence
+(`client/view-model.ts`).
 
 ### Save to Figma
 
-Diffs the baseline against the working copy and sends NodeChanges in batches on one connection;
-each resolves when the server echoes its `ackID` (`live/plan.ts`). Created layers get the sending
-connection's `sessionID` at send time, so a Retry on a new connection still creates them in its own
-namespace. Fields missing from the server's `NodeChange` go to "Not saved to Figma"; done batches
-are recorded in `meta.json`, so Retry continues with the next one.
+Diffs each page saved in the editor (`editedAt_ms` in `meta.json`) against that page's baseline
+and sends NodeChanges in batches on one connection, a page after the other, each page with its own
+FigCraft id → Figma id map (`pageIdMaps`: FigCraft ids are per document). Each batch resolves when
+the server echoes its `ackID` (`live/plan.ts`). Created layers get the sending connection's
+`sessionID` at send time, so a Retry on a new connection still creates them in its own namespace.
+Fields missing from the server's `NodeChange` go to "Not saved to Figma"; done batches and the page
+in progress are recorded in `meta.json`, so Retry continues with the next batch.
 
-The baseline is made on the first Save to Figma, not during the import (it was 106 MB and minutes
-for the user's file): `baseline.figcraft` as FigCraft JSON, reduced by `compactDocument` to the
-properties the diff turns into changes plus a short hash of every other property, so a change
-there still shows in "Not saved to Figma". The FigCraft id → Figma id map comes from a parallel
-walk of `figma-tree.jsonl` and that JSON (pairs by order and name). Both sides of a diff are
-compacted the same way.
+A page's baseline is made on its first Save to Figma, not during the import: the page's `.fig` as
+FigCraft JSON, reduced by `compactDocument` to the properties the diff turns into changes plus a
+short hash of every other property, so a change there still shows in "Not saved to Figma". The id
+map comes from a parallel walk of the page's `figma-tree.jsonl` and that JSON (pairs by order and
+name). Both sides of a diff are compacted the same way. What a save sent becomes the page's new
+baseline.
 
 Phase 2 of ADR-0086 (other people's changes appearing live in an open FigCraft) is not built:
 connections close after each open or save.

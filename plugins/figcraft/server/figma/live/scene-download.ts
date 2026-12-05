@@ -13,10 +13,11 @@ import { isFigWireFrame, schemaFromFigWire } from "./wire.js";
 // connection sends the DOCUMENT, every CANVAS and the subtree of the page named by
 // `scenegraph-queries-initial-nodes` (figma-kiwi-protocol `bin/capture-all-pages.mjs` loads the
 // file once per page the same way). So one connection lists the pages, then one connection per
-// page (at most `concurrency` at a time) writes each frame to its page's file as it arrives,
-// and the merge (scene-merge.ts) turns the files into one `.fig` message FigCraft imports and
-// `figma-tree.jsonl`. Memory holds a frame at a time, never the file: the largest files are
-// millions of nodes, gigabytes as JSON.
+// page (at most `concurrency` at a time) writes each frame to its page's file as it arrives.
+// The import merges each page's frames on their own into that page's `.fig` (scene-merge.ts,
+// workspace.ts), so no step ever holds or converts the whole file; `downloadScene` merges every
+// page into one `.fig` for tests. Memory holds a frame at a time: the largest files are millions
+// of nodes, gigabytes as JSON.
 //
 // A page that fails is tried once more, then reported by name while the others carry on. A
 // refused cookie (401/403) stops everything with `sign_in_again`; the signal cancels everything.
@@ -227,7 +228,7 @@ async function withRetry<T>(load: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function downloadScene(input: {
+export interface DownloadInput {
   urlFor: (initialNode: string) => string;
   credentials: LiveCredentials;
   origin?: string;
@@ -236,7 +237,38 @@ export async function downloadScene(input: {
   onProgress?: (p: SceneDownloadProgress) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
-}): Promise<SceneDownloadResult> {
+}
+
+/** One page's frames on disk (`file` null when Figma would not send the page). */
+export interface PageFrames {
+  /** The CANVAS guid. */
+  id: string;
+  name: string;
+  /** Figma's hidden canvas of local styles and variables. */
+  internal: boolean;
+  file: string | null;
+  /** zstd frame bytes Figma sent for the page. */
+  bytes: number;
+}
+
+export interface DownloadedPages {
+  /** The schema chunk as the fig-wire frame carried it, and decompressed. */
+  schemaChunk: Uint8Array;
+  schemaBytes: Uint8Array;
+  sessionID: number;
+  /** The first connection's frames (the DOCUMENT, every CANVAS; page 1 when it is `0:1`). */
+  firstFile: string;
+  /** Every CANVAS in position order. */
+  pages: PageFrames[];
+  pageErrors: SceneDownloadResult["pageErrors"];
+}
+
+/**
+ * Every page's NODE_CHANGES frames, one file per page in `dir` (`page-<n>.frames`), kept for the
+ * caller: a page's frames alone are a complete document of that page (Figma sends the DOCUMENT,
+ * every CANVAS and what the page uses with each page), so pages can be merged one at a time.
+ */
+export async function downloadPages(input: DownloadInput): Promise<DownloadedPages> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   if (input.signal?.aborted) throw cancelled();
@@ -245,6 +277,7 @@ export async function downloadScene(input: {
   const concurrency = Math.max(1, input.concurrency ?? DEFAULT_CONCURRENCY);
   await mkdir(input.dir, { recursive: true });
   const frameFiles: string[] = [];
+  let kept = false;
   const connect = (initialNode: string, file: string, schemaBytes?: Uint8Array) =>
     loadConnection({
       url: input.urlFor(initialNode),
@@ -310,42 +343,64 @@ export async function downloadScene(input: {
     await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
     if (fatal) throw input.signal?.aborted ? cancelled() : fatal;
     if (controller.signal.aborted) throw cancelled();
-
-    // The first connection's file goes first (its DOCUMENT and CANVAS copies win), then the
-    // pages in order.
-    const order = [firstFile];
-    for (const canvas of canvases) {
-      const file = fileOf.get(canvas.id);
-      if (file && file !== firstFile) order.push(file);
-    }
-    const figPath = path.join(input.dir, "scene.fig");
-    const treePath = path.join(input.dir, "figma-tree.jsonl");
-    const merged = await mergeFrames({
+    kept = true;
+    return {
       schemaChunk: first.schemaChunk,
       schemaBytes: first.schemaBytes,
-      frameFiles: order,
-      figPath,
-      treePath,
       sessionID: first.sessionID ?? 0,
-      signal: controller.signal,
-    });
-    return {
-      figPath,
-      treePath,
+      firstFile,
       pages: canvases.map((canvas) => ({
         id: canvas.id,
         name: canvas.name,
-        nodes: merged.pageNodes.get(canvas.id) ?? 0,
+        internal: canvas.internal,
+        file: fileOf.get(canvas.id) ?? null,
         bytes: bytesOf.get(canvas.id) ?? 0,
       })),
       pageErrors,
-      nodes: merged.nodes,
-      messageBytes: merged.messageBytes,
-      sessionID: first.sessionID ?? 0,
     };
   } finally {
     input.signal?.removeEventListener("abort", stop);
     controller.abort();
-    await Promise.all(frameFiles.map((file) => rm(file, { force: true })));
+    if (!kept) await Promise.all(frameFiles.map((file) => rm(file, { force: true })));
+  }
+}
+
+/** The whole file as one `.fig` (every page merged) and `figma-tree.jsonl`. */
+export async function downloadScene(input: DownloadInput): Promise<SceneDownloadResult> {
+  const downloaded = await downloadPages(input);
+  const frameFiles = [downloaded.firstFile, ...downloaded.pages.map((page) => page.file)];
+  try {
+    // The first connection's file goes first (its DOCUMENT and CANVAS copies win), then the
+    // pages in order.
+    const order = [downloaded.firstFile];
+    for (const page of downloaded.pages)
+      if (page.file && page.file !== downloaded.firstFile) order.push(page.file);
+    const figPath = path.join(input.dir, "scene.fig");
+    const treePath = path.join(input.dir, "figma-tree.jsonl");
+    const merged = await mergeFrames({
+      schemaChunk: downloaded.schemaChunk,
+      schemaBytes: downloaded.schemaBytes,
+      frameFiles: order,
+      figPath,
+      treePath,
+      sessionID: downloaded.sessionID,
+      signal: input.signal,
+    });
+    return {
+      figPath,
+      treePath,
+      pages: downloaded.pages.map((page) => ({
+        id: page.id,
+        name: page.name,
+        nodes: merged.pageNodes.get(page.id) ?? 0,
+        bytes: page.bytes,
+      })),
+      pageErrors: downloaded.pageErrors,
+      nodes: merged.nodes,
+      messageBytes: merged.messageBytes,
+      sessionID: downloaded.sessionID,
+    };
+  } finally {
+    await Promise.all(frameFiles.flatMap((file) => (file ? [rm(file, { force: true })] : [])));
   }
 }

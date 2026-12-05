@@ -84,6 +84,8 @@ export interface CanvasInfo {
   id: string;
   name: string;
   position: string;
+  /** Figma's hidden canvas of local styles and variables (`internalOnly`). */
+  internal: boolean;
 }
 
 export interface Discovered {
@@ -135,6 +137,7 @@ export async function discoverPages(file: string, walker: KiwiWalker): Promise<D
             walker.posStart >= 0
               ? decoder.decode(raw.subarray(walker.posStart, walker.posEnd))
               : "",
+          internal: walker.internalOnly,
           parent: walker.hasParent ? `${walker.parentS}:${walker.parentL}` : "",
           order: order++,
         });
@@ -147,6 +150,6 @@ export async function discoverPages(file: string, walker: KiwiWalker): Promise<D
       if (a.position !== b.position) return a.position < b.position ? -1 : 1;
       return a.order - b.order;
     })
-    .map(({ id, name, position }) => ({ id, name, position }));
+    .map(({ id, name, position, internal }) => ({ id, name, position, internal }));
   return { documentId, canvases: pages };
 }

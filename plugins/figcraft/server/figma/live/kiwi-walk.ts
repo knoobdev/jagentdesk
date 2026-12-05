@@ -75,6 +75,8 @@ export class CompiledSchema {
   readonly nName: WalkField | undefined;
   readonly nParent: WalkField | undefined;
   readonly nPhase: WalkField | undefined;
+  /** `internalOnly`: Figma's hidden canvas of local styles and variables. */
+  readonly nInternal: WalkField | undefined;
   /** Enum values, -1 when the schema lacks them. */
   readonly NODE_CHANGES: number;
   readonly JOIN_START: number;
@@ -107,6 +109,7 @@ export class CompiledSchema {
     this.nName = fieldOf(node, "name", (f) => !f.array && f.t === T_STRING);
     this.nParent = fieldOf(node, "parentIndex", isDef);
     this.nPhase = fieldOf(node, "phase", isEnum);
+    this.nInternal = fieldOf(node, "internalOnly", (f) => !f.array && f.t === T_BOOL);
     const value = (f: WalkField | undefined, name: string) =>
       f ? (this.defs[f.def].values.get(name) ?? -1) : -1;
     this.NODE_CHANGES = value(this.msgType, "NODE_CHANGES");
@@ -169,6 +172,7 @@ export class KiwiWalker {
   guidL = 0;
   type = -1;
   phase = -1;
+  internalOnly = false;
   nameStart = -1;
   nameEnd = -1;
   hasParent = false;
@@ -384,6 +388,7 @@ export class KiwiWalker {
     this.hasGuid = false;
     this.type = -1;
     this.phase = -1;
+    this.internalOnly = false;
     this.nameStart = -1;
     this.nameEnd = -1;
     this.hasParent = false;
@@ -405,6 +410,9 @@ export class KiwiWalker {
       } else if (field === s.nPhase) {
         this.values += 1;
         this.phase = this.varUint();
+      } else if (field === s.nInternal) {
+        this.values += 1;
+        this.internalOnly = this.buf[this.pos++] === 1;
       } else if (field === s.nName) {
         this.values += 1;
         this.nameStart = this.pos;

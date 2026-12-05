@@ -5,9 +5,9 @@ import type { FigmaRestNode } from "../save-plan.js";
 import type { KiwiValue } from "./kiwi.js";
 import { materialize, nodeChangeFields, type LiveOp } from "./plan.js";
 import {
-  downloadScene,
+  downloadPages,
+  type DownloadedPages,
   type SceneDownloadProgress,
-  type SceneDownloadResult,
 } from "./scene-download.js";
 import { guidKey, LiveSession, LiveSyncError, type LiveCredentials } from "./session.js";
 import { urlForFile, withInitialNode } from "./sync-url.js";
@@ -15,7 +15,7 @@ import { urlForFile, withInitialNode } from "./sync-url.js";
 // Figma over its sync channel, the way the Figma app talks to it (spec 48.2b/48.3b, ADR-0089):
 // the only way JAgentDesk opens and saves Figma files. The sign-in (cookies + sync address) comes
 // from the account store; Figma refusing it marks the account `sign_in_again` and forgets it.
-// Opening streams every page to disk (`scene-download.ts`); saving sends NodeChanges batches on
+// Opening streams every page to its own file (`scene-download.ts`); saving sends NodeChanges batches on
 // one connection, each confirmed by its `ackID`.
 
 const BATCH_SIZE = 50;
@@ -43,17 +43,17 @@ export class FigmaSync {
     return new FigmaError("unavailable", reason);
   }
 
-  /** Every page of the file as a `.fig` in `dir`, streamed (spec 48.2c). */
+  /** Every page of the file, streamed into one frames file per page in `dir` (spec 48.2c). */
   async download(input: {
     accountId: string;
     fileKey: string;
     dir: string;
     onProgress?: (progress: SceneDownloadProgress) => void;
     signal?: AbortSignal;
-  }): Promise<SceneDownloadResult> {
+  }): Promise<DownloadedPages> {
     const { secret, credentials } = await this.credentials(input.accountId);
     try {
-      return await downloadScene({
+      return await downloadPages({
         urlFor: (node) => withInitialNode(urlForFile(secret.urlTemplate, input.fileKey), node),
         credentials,
         dir: input.dir,

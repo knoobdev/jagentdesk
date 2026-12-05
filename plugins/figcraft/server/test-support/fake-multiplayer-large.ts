@@ -29,6 +29,8 @@ export interface LargeSceneShape {
   /** Visible pages (an internal page holding styles and variables comes on top). */
   pages: number;
   screensPerPage: number;
+  /** Screens on each visible page (pages of very different sizes); `screensPerPage` when absent. */
+  screensByPage?: number[];
   rowsPerScreen: number;
   /** Components on page 1. */
   symbols: number;
@@ -48,6 +50,22 @@ export const SMALL_SCENE: LargeSceneShape = {
 export const LARGE_SCENE: LargeSceneShape = {
   pages: 20,
   screensPerPage: 410,
+  rowsPerScreen: 20,
+  symbols: 40,
+  nodesPerFrame: 5000,
+};
+
+/**
+ * ≈1.75 M nodes over 20 pages of uneven size, the biggest two ≈380 k each (the shape of the
+ * largest real files seen: a few huge pages, many small ones).
+ */
+export const XL_SCENE: LargeSceneShape = {
+  pages: 20,
+  screensPerPage: 302,
+  screensByPage: [
+    302, 302, 302, 3115, 302, 302, 1640, 302, 302, 302, 302, 3115, 302, 302, 302, 1640, 302, 302,
+    302, 302,
+  ],
   rowsPerScreen: 20,
   symbols: 40,
   nodesPerFrame: 5000,
@@ -305,6 +323,11 @@ function internalSpecs(shape: LargeSceneShape): Spec[] {
   ];
 }
 
+/** Screens on visible page `page` (1-based). */
+function screensOn(shape: LargeSceneShape, page: number): number {
+  return shape.screensByPage?.[page - 1] ?? shape.screensPerPage;
+}
+
 /** One page's screens, last screen first and children before their parents. */
 function* screenSpecs(shape: LargeSceneShape, page: number, symbolIds: string[]): Generator<Spec> {
   const session = 100 + page + (page === 1 ? 1000 : 0);
@@ -317,7 +340,8 @@ function* screenSpecs(shape: LargeSceneShape, page: number, symbolIds: string[])
     const [s, l] = symbolIds[n % symbolIds.length].split(":").map(Number);
     return g(s, l);
   };
-  for (let i = shape.screensPerPage - 1; i >= 0; i--) {
+  const screens = screensOn(shape, page);
+  for (let i = screens - 1; i >= 0; i--) {
     const screen = screenGuid(i);
     const base = screen.localID;
     for (let j = rows - 1; j >= 0; j--) {
@@ -407,7 +431,7 @@ function* screenSpecs(shape: LargeSceneShape, page: number, symbolIds: string[])
           event: { interactionType: "ON_CLICK" },
           actions: [
             {
-              transitionNodeID: screenGuid((i + 1) % shape.screensPerPage),
+              transitionNodeID: screenGuid((i + 1) % screens),
               transitionType: "DISSOLVE",
               transitionDuration: 0.3,
               connectionType: "INTERNAL_NODE",
@@ -478,7 +502,7 @@ async function writeFrames(
 function cacheDir(shape: LargeSceneShape): string {
   const id = [
     shape.pages,
-    shape.screensPerPage,
+    shape.screensByPage ? `w${shape.screensByPage.join("_")}` : shape.screensPerPage,
     shape.rowsPerScreen,
     shape.symbols,
     shape.nodesPerFrame,
@@ -516,7 +540,7 @@ export async function ensureLargeScene(
     pages.push({
       id: `0:${p}`,
       name: p === 1 ? "Components" : `Page ${p}`,
-      nodes: shape.screensPerPage * unit + own.length,
+      nodes: screensOn(shape, p) * unit + own.length,
       internal: false,
     });
   }
@@ -527,7 +551,8 @@ export async function ensureLargeScene(
     shape,
   );
   pages.push({ id: `0:${internal}`, name: "Internal Only Canvas", nodes: 3, internal: true });
-  const screens = shape.pages * shape.screensPerPage;
+  let screens = 0;
+  for (let p = 1; p <= shape.pages; p++) screens += screensOn(shape, p);
   const meta: LargeSceneMeta = {
     shape,
     pages,
