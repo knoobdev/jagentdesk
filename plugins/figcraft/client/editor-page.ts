@@ -11,6 +11,9 @@
 // `data-save="managed"` makes every Save wait for the app's `figcraft:saved`, so a design counts as
 // saved only once the daemon wrote it.
 
+import type { FigcraftHostTheme } from "./editor-theme";
+import type { ThreadCounts } from "./editor-wasm";
+
 export interface EditorBundle {
   /** `index.html` of the web build. */
   indexHtml: string;
@@ -46,13 +49,29 @@ export function editorDocument(input: {
   wasmUrl: string;
   /** `?author=` equivalent is not available in page mode; the theme class follows the app. */
   dark: boolean;
+  /** The threaded build's pool (editor-wasm.ts); null or absent for the single-thread build. */
+  threads?: ThreadCounts | null;
+  /** The app's theme for `figcraftSetTheme` (editor-theme.ts), applied before the first frame. */
+  theme?: FigcraftHostTheme | null;
 }): string {
+  const literal = (value: unknown) => JSON.stringify(value ?? null).replace(/</g, "\\u003c");
   const loader = [
     `<script type="module">`,
     `import init, * as bindings from ${JSON.stringify(input.glueUrl)};`,
     `try {`,
     `  const wasm = await init({ module_or_path: ${JSON.stringify(input.wasmUrl)} });`,
     `  window.wasmBindings = bindings;`,
+    `  const theme = ${literal(input.theme)};`,
+    `  if (theme && bindings.figcraftSetTheme) bindings.figcraftSetTheme(JSON.stringify(theme));`,
+    // The canvas renders inline until the pool is up, then moves to it (render_worker/threads.rs);
+    // a pool that can't start leaves it inline.
+    `  const threads = ${literal(input.threads)};`,
+    `  if (threads && bindings.initThreadPool) {`,
+    `    bindings.initThreadPool(threads.pool).then(() => {`,
+    `      bindings.figcraftThreadsReady(threads.bands);`,
+    `      window.__figcraftThreads = threads.bands;`,
+    `    }, (error) => console.warn("FigCraft renders on the page thread:", error));`,
+    `  }`,
     `  dispatchEvent(new CustomEvent("TrunkApplicationStarted", { detail: { wasm } }));`,
     `} catch (error) {`,
     `  document.getElementById("figcraft_canvas")?.dispatchEvent(new CustomEvent("figcraft:failed", { detail: { error: String(error && error.message || error) } }));`,
