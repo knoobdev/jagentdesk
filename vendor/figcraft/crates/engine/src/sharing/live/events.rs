@@ -75,7 +75,8 @@ impl Session {
     /// The active document is its session's synced document: page and layer ids in others'
     /// presence refer to it.
     pub fn live_shared(&self) -> bool {
-        self.tab().is_some_and(|uid| self.live_doc(uid))
+        // JAgentDesk (ADR-0088): a bridged session's presence names layers of the open document.
+        self.tab().is_some_and(|uid| self.live_doc(uid) || self.live.doc(uid).is_some_and(|l| l.bridged.is_some()))
     }
 
     /// Install a document that came from the session (others' edits): the selection, page and view

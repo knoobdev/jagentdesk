@@ -282,7 +282,8 @@ impl Session {
             if l.doc_uid.is_none() && l.status.active() {
                 l.tab = tab;
             } else {
-                gone.push((l.id, l.status == Status::Live));
+                // JAgentDesk (ADR-0088): a bridged session ends with its file without a word.
+                gone.push((l.id, l.status == Status::Live && l.bridged.is_none()));
             }
         }
         for (id, was_live) in gone {
@@ -313,6 +314,11 @@ impl Session {
         self.live_closed();
         let ids: Vec<SessionId> = self.live.sessions.values().filter(|l| l.status == Status::Live && mine(l.doc_uid)).map(|l| l.id).collect();
         for id in ids {
+            // JAgentDesk (ADR-0088): a bridged session only stops following when you move.
+            if self.live.get(id).is_some_and(|l| l.bridged.is_some()) {
+                self.live_present(id);
+                continue;
+            }
             self.live_deferred(id);
             if let Some(uid) = self.live.get(id).and_then(|l| l.doc_uid) {
                 self.live_edit(uid, None);
@@ -338,7 +344,8 @@ impl Session {
         if moved {
             live.unfollow();
         }
-        if changed {
+        // JAgentDesk (ADR-0088): nothing of a bridged session goes to the link.
+        if changed && live.bridged.is_none() {
             if let Some(link) = self.live.link.as_mut() {
                 link.presence(id, &p);
             }

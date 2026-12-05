@@ -60,6 +60,8 @@ use crate::tools::ToolId;
 use crate::{DocState, EngineError, Result, Session, TextEdit, ViewState, bad, spec};
 
 mod branches;
+// JAgentDesk (ADR-0088): presence another app reports (`collab.bridge`).
+mod bridge;
 mod events;
 mod host;
 mod join;
@@ -70,7 +72,16 @@ use host::unavailable;
 pub use host::{MAX_REPORT, hosting_json};
 pub(crate) use host::{clean_shared, share_answer};
 pub(crate) use join::start_join;
-pub use join::{can_remove_people, specs};
+pub use bridge::{Bridged, Pin, resolve as bridge_resolve};
+pub use join::can_remove_people;
+
+/// The `collab.*` commands of live sessions.
+pub fn specs() -> Vec<CommandSpec> {
+    let mut list = join::specs();
+    // JAgentDesk (ADR-0088).
+    list.extend(bridge::specs());
+    list
+}
 pub use types::{
     Bind, DEFAULT_SERVER, Event, HostOptions, LiveLink, MAX_NAME, MAX_PEERS, MAX_SELECTION, NO_HOSTING, NO_SESSION, NetReply, NetRequest, ONLINE_OFF,
     PEOPLE, PageInfo, PublishOptions, Published, Role, SessionId, SessionInfo, Share, Shared, SharedLink, Status, TOO_LARGE_TO_JOIN, Via, WayIn,
@@ -152,6 +163,9 @@ pub struct Live {
     last_batch: Option<u64>,
     /// You were in this session and aren't now: what joining it again takes (`collab.reconnect`).
     stranded: Option<Stranded>,
+    /// JAgentDesk (ADR-0088): people another app reports (`collab.bridge`); such a session has no
+    /// link and no client, and nothing of it is sent.
+    pub bridged: Option<Bridged>,
 }
 
 /// What's kept of a session you joined once it can't go on by itself. The tab stays yours to work
@@ -379,7 +393,10 @@ impl Lives {
 
     /// End session `id` (stop hosting or leave) and forget it.
     pub(crate) fn end(&mut self, id: SessionId) -> Option<Live> {
-        self.leave(id);
+        // JAgentDesk (ADR-0088): a bridged session was never on the link.
+        if self.sessions.get(&id).is_none_or(|l| l.bridged.is_none()) {
+            self.leave(id);
+        }
         self.sessions.remove(&id)
     }
 
@@ -402,7 +419,10 @@ impl Lives {
 
 impl Drop for Lives {
     fn drop(&mut self) {
-        for id in std::mem::take(&mut self.sessions).into_keys() {
+        for (id, l) in std::mem::take(&mut self.sessions) {
+            if l.bridged.is_some() {
+                continue;
+            }
             self.leave(id);
         }
     }

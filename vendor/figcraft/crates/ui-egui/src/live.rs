@@ -29,6 +29,8 @@ use crate::theme::{ACCENT, Tokens, regular, semibold};
 use crate::widgets;
 
 pub mod agent;
+// JAgentDesk (ADR-0088): another app's comment pins (`collab.bridge`).
+pub mod bridge;
 
 /// In the browser: what joining needs (a page can't host, and https pages can't reach `ws://`).
 const BROWSER_NOTE: &str = tr_noop(
@@ -545,7 +547,10 @@ pub fn people_bar(app: &mut FigApp, ui: &mut Ui, area: Rect) {
         _ => app.session.prefs.user_name.clone(),
     };
     let me_fill = live.info.as_ref().map_or(t.success, |i| color(&i.color));
-    let peers: Vec<(u32, String, Color32)> = live.peers.values().map(|p| (p.client_id, p.name.clone(), color(&p.color))).collect();
+    // JAgentDesk (ADR-0088): people another app reports are listed by that app (it opens the page
+    // each is on), so they aren't repeated here.
+    let peers: Vec<(u32, String, Color32)> =
+        if live.bridged.is_some() { Vec::new() } else { live.peers.values().map(|p| (p.client_id, p.name.clone(), color(&p.color))).collect() };
     let follow = live.follow;
     let (in_session, spotlighting) = (live.status == Status::Live, live.spotlighting);
     let can_remove = figcraft_engine::live::can_remove_people(&app.session);
