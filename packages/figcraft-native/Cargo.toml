@@ -24,6 +24,11 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # The module's allocator (src/lib.rs). Importing a large .fig is millions of small allocations and
 # frees; with the system allocator they were a third of the import's CPU time (ADR-0088).
 mimalloc = { version = "0.1", default-features = false }
+# Engine CPU and memory budget (spec 48 §48.2a, src/budget.rs): mimalloc's collection call, thread
+# priority, and the size of FigCraft's rayon pools. All three are already in the engine's graph.
+libmimalloc-sys = { version = "0.1", features = ["extended"] }
+libc = "0.2"
+rayon = "1"
 
 [build-dependencies]
 napi-build = "2"

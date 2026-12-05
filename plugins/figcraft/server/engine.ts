@@ -9,13 +9,15 @@ import type * as Native from "@jagentdesk/figcraft-native";
 // at daemon start. No `figcraft-cli` process and no download: the module ships prebuilt in the
 // app and the daemon package.
 //
-// Open documents stay open: a large Figma file is parsed once, then its previews, the agent's
-// edits and the save all come from memory. `DocCache` keeps the last few by path and mtime and
-// closes one that went unused (each holds its whole document, gigabytes for a large file).
+// An open document stays open while it is used: a large Figma file is parsed once, then its
+// previews, the agent's edits and the save all come from memory. Spec 48 §48.2a caps what the
+// engine may hold (import ≤ 2 GB, back to idle + ≤ 200 MB within 60 s): one document at a time,
+// closed after 30 s unused (each holds its whole document, gigabytes for a large file). The module
+// hands a closed document's memory back to the system itself.
 
 export const FIGCRAFT_ENGINE_VERSION = "0.19.0";
-const MAX_OPEN_DOCS = 3;
-const IDLE_CLOSE_MS = 5 * 60_000;
+const MAX_OPEN_DOCS = 1;
+const IDLE_CLOSE_MS = 30_000;
 
 export class FigcraftEngineError extends Error {
   constructor(

@@ -254,8 +254,43 @@ pub const RENDER_STACK: usize = 8 << 20;
 /// it can't be made (bands then render on the calling thread, in one piece).
 #[cfg(not(target_arch = "wasm32"))]
 fn band_pool() -> Option<&'static rayon::ThreadPool> {
-    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().thread_name(|i| format!("figcraft-band-{i}")).stack_size(RENDER_STACK).build().ok()).as_ref()
+    BAND_POOL
+        .get_or_init(|| {
+            let mut builder = rayon::ThreadPoolBuilder::new().thread_name(|i| format!("figcraft-band-{i}")).stack_size(RENDER_STACK);
+            // JAgentDesk (ADR-0088): a host that shares the machine sets the pool's size and how its
+            // threads start (`configure_band_pool`); otherwise one thread per core, as before.
+            if let Some(&(threads, on_start)) = BAND_POOL_CONFIG.get() {
+                builder = builder.num_threads(threads.max(1)).start_handler(move |_| on_start());
+            }
+            builder.build().ok()
+        })
+        .as_ref()
+}
+
+/// JAgentDesk (ADR-0088): run `f` once on every thread of the band pool, when it exists (a host
+/// hands memory its threads hold back to the system there).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn on_band_threads(f: fn()) {
+    if let Some(Some(pool)) = BAND_POOL.get() {
+        pool.broadcast(|_| f());
+    }
+}
+
+/// The band pool, made at the first render ([`band_pool`]).
+#[cfg(not(target_arch = "wasm32"))]
+static BAND_POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+
+/// JAgentDesk (ADR-0088): the band pool's thread count and a function each of its threads runs
+/// first, set by [`configure_band_pool`].
+#[cfg(not(target_arch = "wasm32"))]
+static BAND_POOL_CONFIG: std::sync::OnceLock<(usize, fn())> = std::sync::OnceLock::new();
+
+/// JAgentDesk (ADR-0088): render bands on `threads` threads, each running `on_start` first (a host
+/// lowers their priority there). The pool is made at the first render, so call this before it.
+/// False when it was already set.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn configure_band_pool(threads: usize, on_start: fn()) -> bool {
+    BAND_POOL_CONFIG.set((threads, on_start)).is_ok()
 }
 
 /// [`render_bands_with`] for backdrop radii up to the file's largest.

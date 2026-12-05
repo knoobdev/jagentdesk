@@ -9,6 +9,7 @@
 //! Nothing here reaches the network ([`offline`]).
 
 mod actor;
+mod budget;
 mod doc;
 mod mcp;
 mod offline;
@@ -20,6 +21,19 @@ use napi_derive::napi;
 /// built byte-for-byte the same.
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Hand memory the engine freed back to the system (spec 48 §48.2a F2). A closing document does
+/// this itself once its thread has dropped it; the daemon may call it after closing documents.
+#[napi]
+pub fn release_memory() {
+    budget::release_memory();
+}
+
+/// Threads the engine's parallel work uses: half the cores, at least 2 (spec 48 §48.2a F1).
+#[napi]
+pub fn engine_threads() -> u32 {
+    budget::engine_threads() as u32
+}
 
 /// FigCraft's version this module is built from (`vendor/figcraft`).
 #[napi]

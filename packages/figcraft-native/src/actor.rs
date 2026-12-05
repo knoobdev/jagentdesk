@@ -25,17 +25,22 @@ pub struct Actor<S: 'static> {
 impl<S: 'static> Actor<S> {
     pub fn spawn(name: &str, make: impl FnOnce() -> S + Send + 'static) -> Result<Self> {
         let (tx, rx) = channel::<Job<S>>();
+        crate::budget::init();
         std::thread::Builder::new()
             .name(name.into())
             .stack_size(STACK_BYTES)
             .spawn(move || {
+                // Engine work is background work (spec 48 §48.2a F1); threads it starts inherit this.
+                crate::budget::lower_this_thread();
                 crate::offline::ensure();
                 let mut state = make();
                 for job in rx {
                     job(&mut state);
                 }
                 // The channel closed (`close`, or the JS object was collected): the document is
-                // dropped here, on its own thread.
+                // dropped here, on its own thread, and its memory goes back to the system (F2).
+                drop(state);
+                crate::budget::release_memory();
             })
             .map_err(|e| Error::from_reason(format!("couldn't start the FigCraft engine thread: {e}")))?;
         Ok(Self { tx: Mutex::new(Some(tx)) })

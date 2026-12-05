@@ -166,6 +166,8 @@ fn page_named(doc: &Document, name: Option<&str>) -> R<NodeId> {
 
 /// `figcraft-cli render`'s framing: the page's content bounds at `scale`; `None` for an empty page.
 fn render_page(doc: &Document, page: NodeId, scale: f64, max_side: Option<u32>) -> R<Option<(Vec<u8>, u32, u32)>> {
+    // At most two pages render at once across every open document (spec 48 §48.2a F5).
+    let _slot = crate::budget::RenderSlot::take();
     let Some(b) = doc.page_content_bounds(page) else { return Ok(None) };
     let side = b.width().max(b.height()).max(1e-6);
     let cap = max_side.map_or(MAX_RENDER_SIDE, |m| f64::from(m.max(1)).min(MAX_RENDER_SIDE));
@@ -334,6 +336,7 @@ impl FigcraftDoc {
                 Err(e) => return deferred.reject(Error::from_reason(e.to_string())),
             };
             let spawned = std::thread::Builder::new().name("figcraft-save".into()).stack_size(256 << 20).spawn(move || {
+                crate::budget::lower_this_thread();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> R<usize> {
                     let bytes = snapshot.encode().map_err(text)?;
                     write_atomic(&path, &bytes)?;
@@ -410,6 +413,8 @@ impl FigcraftDoc {
             env,
             move |s| {
                 let started = Instant::now();
+                // A page export renders like a preview: one of the two render turns (§48.2a F5).
+                let _slot = crate::budget::RenderSlot::take();
                 let doc = doc_of(s)?;
                 let page = page_named(doc, page.as_deref())?;
                 let kids = doc.node(page).map(|p| p.children.clone()).unwrap_or_default();
