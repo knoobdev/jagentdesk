@@ -23,12 +23,25 @@ struct Origin<'a> {
     component: Option<&'a str>,
 }
 
-pub(super) struct Sources<'a> {
+/// JAgentDesk (ADR-0088): an [`Origin`] as recorded. Its strings are copied out of the layer's
+/// JSON, which the `.fig` import frees once the layer is built.
+struct Recorded {
+    rest: Box<str>,
+    guid: Box<str>,
+    expanded: bool,
+    slot_content: bool,
+    wire_frame: bool,
+    wire_instance: bool,
+    component: Option<Box<str>>,
+}
+
+pub(super) struct Sources {
     /// Most layers recorded.
     max_nodes: usize,
-    nodes: BTreeMap<NodeId, Origin<'a>>,
-    /// JAgentDesk (ADR-0088): hashed (only inserted into and looked up; see `Ctx::ids`).
-    duplicate_ids: HashSet<&'a str>,
+    nodes: BTreeMap<NodeId, Recorded>,
+    /// JAgentDesk (ADR-0088): hashed (only inserted into and looked up; see `Ctx::ids`), and owned
+    /// (see [`Recorded`]).
+    duplicate_ids: HashSet<Box<str>>,
     rejected: usize,
 }
 
@@ -46,15 +59,15 @@ fn expanded_id(instance: &str, origin: &str) -> Option<String> {
     Some(if instance.starts_with('I') { format!("{instance};{origin}") } else { format!("I{instance};{origin}") })
 }
 
-impl<'a> Sources<'a> {
+impl Sources {
     pub(super) fn new(max_nodes: usize) -> Self {
         Self { max_nodes, nodes: BTreeMap::new(), duplicate_ids: HashSet::new(), rejected: 0 }
     }
 
-    pub(super) fn record(&mut self, id: NodeId, node: &'a Value, primary: bool) {
+    pub(super) fn record(&mut self, id: NodeId, node: &Value, primary: bool) {
         let Some(rest) = node.get("id").and_then(Value::as_str) else { return };
         if !primary {
-            self.duplicate_ids.insert(rest);
+            self.duplicate_ids.insert(rest.into());
             return;
         }
         let Some(meta) = node.get(FIG_SOURCE_FIELD) else { return };
@@ -78,11 +91,31 @@ impl<'a> Sources<'a> {
             && node.get("type").and_then(Value::as_str) == Some("INSTANCE");
         let component = wire_instance.then(|| node.get("componentId").and_then(Value::as_str).filter(|id| guid(id))).flatten();
         let slot_content = meta.get("slotContent").and_then(Value::as_bool).unwrap_or(false);
-        self.nodes.insert(id, Origin { rest, guid: origin, expanded, slot_content, wire_frame, wire_instance, component });
+        self.nodes.insert(
+            id,
+            Recorded {
+                rest: rest.into(),
+                guid: origin.into(),
+                expanded,
+                slot_content,
+                wire_frame,
+                wire_instance,
+                component: component.map(Into::into),
+            },
+        );
     }
 
-    fn origin(&self, id: NodeId) -> Option<Origin<'a>> {
-        let meta = *self.nodes.get(&id)?;
+    fn origin(&self, id: NodeId) -> Option<Origin<'_>> {
+        let r = self.nodes.get(&id)?;
+        let meta = Origin {
+            rest: &r.rest,
+            guid: &r.guid,
+            expanded: r.expanded,
+            slot_content: r.slot_content,
+            wire_frame: r.wire_frame,
+            wire_instance: r.wire_instance,
+            component: r.component.as_deref(),
+        };
         (!self.duplicate_ids.contains(meta.rest)).then_some(meta)
     }
 

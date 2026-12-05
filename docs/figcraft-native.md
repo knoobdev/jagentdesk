@@ -38,24 +38,47 @@ covers the module.
   A document with versions, branches or a published library falls back to FigCraft's encoder.
   The same cost is in every `.figcraft` save FigCraft makes, the editor's included; the upstream
   fix is a buffered writer in craft-libs `add_document_json`.
-- **The engine stays in the background (spec 48.2a).** Document threads lower themselves when they
-  start (`src/priority.rs`: macOS QoS `utility`, Linux nice 10; Windows keeps the default), and the
-  render band pool and encoder threads they create inherit it. `engine.ts` sets
-  `RAYON_NUM_THREADS` to half the cores (at least 2) before loading the module, which sizes
-  FigCraft's band pool without a vendor patch.
-- **The system allocator, and `releaseMemory()`.** mimalloc made a 380 k-layer `.fig` import 35 %
-  cheaper but kept 5–6 GB resident for over a minute after the document closed, whatever its purge
-  options. With the system allocator, `releaseMemory()` (`malloc_zone_pressure_relief` /
-  `malloc_trim`) brings the same run from 5.7 GB to 1.6–1.8 GB within 2 s. `engine.ts` calls it 2 s
-  after a document closes.
-- **Documents stay open.** `plugins/figcraft/server/engine.ts` keeps up to three documents open,
-  keyed by path and mtime, and closes one after 30 idle seconds. A render after an import or a
+- **One document stays open, briefly.** `plugins/figcraft/server/engine.ts` keeps one document
+  open, keyed by path and mtime, and closes it after 30 idle seconds. A render after an import or a
   convert reuses the parsed document and never re-encodes. A file that changed on disk opens
   again.
 - **Large data never crosses into JS as one value.** Files are opened by path. JSON goes to a
   file (`exportJson`). PNGs arrive one page at a time through the `renderPages` callback.
 - **`.fig` opens with FigCraft's raised layer budget** (`higherFigLimits`, up to 2,000,000 layers).
   The default budget follows the compressed size and refuses large Figma files.
+
+## CPU and memory budget
+
+Spec 48 §48.2a sets what the engine may take while FigCraft is used. `src/budget.rs` enforces the
+engine's side:
+
+- **Threads.** FigCraft's render band pool and rayon's global pool get half the cores, at least 2.
+  The band pool is sized through the `configure_band_pool` patch in `crates/render`.
+- **Priority.** Engine threads run at utility QoS on macOS and nice 10 on Linux; Windows is
+  unchanged. Background QoS would keep a large import on the efficiency cores. Threads a document
+  thread starts inherit its priority.
+- **Renders.** At most two pages render at once in the process (`RenderSlot`), whichever
+  documents ask.
+- **Memory back.** The module's allocator is mimalloc: a `.fig` import is millions of small
+  allocations, and with the system allocator they took a third of its CPU time. A closing document's
+  thread runs `mi_collect` on itself and on every pool thread, because mimalloc keeps freed pages
+  in the heap of the thread that allocated them.
+
+On macOS, check memory with `footprint -p <pid>`, not `ps` RSS. Pages mimalloc gave back still
+count as resident until the system reclaims them.
+
+What a large `.fig` costs, on the fake from fcperf's generator (8 cores, shared machine):
+
+| File                           | Convert + previews           | Peak RSS                   | Footprint after close |
+| ------------------------------ | ---------------------------- | -------------------------- | --------------------- |
+| 380 k-node page (567 k layers) | 17.9 + 3.7 + 2.1 s, one core | 3.8 GB                     | 65 MB                 |
+| 1.75 M nodes, 21 pages         | —                            | passed 9 GB during convert | —                     |
+
+Over 2 GB the cost is FigCraft's import design. The Kiwi message is decoded into a tree,
+mapped to REST file JSON (about 3.7 KB a layer as `serde_json::Value`), and built into a document
+of about 2.4 KB a layer (`Node` alone is 1,400 bytes). The `.fig` import frees each layer's JSON
+once its node is built (`import_with_networks_owned`). A page larger than about 150 k layers still
+passes 2 GB.
 
 ## Build and layout
 
@@ -72,7 +95,9 @@ system faces, so its output no longer matches FigCraft's own builds. CI and rele
 The crate has its own Cargo workspace, and its `Cargo.lock` started from FigCraft's. Keep shared
 crates at FigCraft's versions: after `cargo update`, compare the two locks and pin back with
 `cargo update -p <crate> --precise <version>`. Only FigCraft's `krilla` patch is listed. The egui
-and winit forks are UI-only, and listing them breaks the offline build.
+and winit forks are UI-only, and listing them breaks the offline build. The craft-libs crates
+JAgentDesk patches come from `vendor/craft-libs` through `[patch]` in both workspaces
+(`vendor/craft-libs/README.md`).
 
 ## CI and packaging
 
@@ -94,7 +119,8 @@ A headless daemon installed from npm reports FigCraft as missing from the build.
 ## Upgrading FigCraft
 
 1. Replace `vendor/figcraft` with the new tag. Re-apply the patches marked `JAgentDesk
-(ADR-0088)`, found with `rg "JAgentDesk \(ADR-0088\)" vendor/figcraft`.
+(ADR-0088)`, found with `rg "JAgentDesk \(ADR-0088\)" vendor/figcraft`. If FigCraft moved its
+   craft-libs rev, follow `vendor/craft-libs/README.md`.
 2. Update `packages/figcraft-native/Cargo.lock` from the new FigCraft lock, and the
    `CRAFT_FONTS_REF` in the workflow if FigCraft's CI moved it.
 3. Bump the package version. The MCP tool cache is keyed on `FIGCRAFT_ENGINE_VERSION` in

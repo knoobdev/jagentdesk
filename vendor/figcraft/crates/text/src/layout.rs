@@ -514,13 +514,29 @@ fn shape_text(text: &TextData) -> ShapedText {
         span_style.push(idx);
     }
     let mut dbw = crate::nowait::write(&db());
-    let mut fallbacks = dbw.fallbacks();
     let mut faces: Vec<Option<Arc<Face>>> = Vec::with_capacity(styles.len());
-    let mut style_fallbacks: Vec<Vec<Arc<Face>>> = Vec::with_capacity(styles.len());
     for s in &styles {
         faces.push(dbw.find_or_stand_in(&s.font_family, &s.font_style));
-        style_fallbacks.push(dbw.fallbacks_for(&s.font_style));
     }
+    // JAgentDesk (ADR-0088): fallback faces are read only for a text that can use one: a character
+    // its span's own face lacks, or a list (a marker may come from a fallback). The first text
+    // shaped read one face of every fallback family, whole files of up to 78 MB each (about 200 MB
+    // held for the rest of the process) even for Latin text in an embedded font. A text whose own
+    // faces cover every character never draws from a fallback, so it lays out the same.
+    let own_faces_cover = (0..text.paragraph_count()).all(|p| text.para_list(p).list == ListStyle::None)
+        && spans.iter().enumerate().all(|(si, (start, end, _))| {
+            let face = span_style.get(si).and_then(|&i| faces.get(i)).and_then(Option::as_ref);
+            chars.get(*start..*end).unwrap_or(&[]).iter().all(|&c| {
+                is_line_break(c)
+                    || matches!(c, '\u{034F}' | '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+                    || face.is_some_and(|f| f.has_char(c))
+            })
+        });
+    let (mut fallbacks, style_fallbacks): (Vec<Arc<Face>>, Vec<Vec<Arc<Face>>>) = if own_faces_cover {
+        (Vec::new(), vec![Vec::new(); styles.len()])
+    } else {
+        (dbw.fallbacks(), styles.iter().map(|s| dbw.fallbacks_for(&s.font_style)).collect())
+    };
     // Colour emoji are their own, large faces (Apple Color Emoji is ~180 MB): they are read only
     // for a text with emoji, or with characters nothing above covers.
     let covered = |c: char| is_line_break(c) || faces.iter().flatten().any(|f| f.has_char(c)) || fallbacks.iter().any(|f| f.has_char(c));

@@ -103,10 +103,12 @@ export interface ConfigureOptions {
 /** Only the first call before any document opens counts. */
 export declare function configure(options: ConfigureOptions): boolean;
 export declare function engineVersion(): string;
-/** Returns memory the allocator keeps cached after documents closed (call when idle). */
-export declare function releaseMemory(): void;
 /** Always false: this module never downloads fonts. */
 export declare function fontDownloadsAllowed(): boolean;
 /** `tools/list`'s tools as JSON. */
 export declare function mcpToolDefinitions(): string;
 export declare function mcpProtocolVersion(): string;
+/** Hand memory the engine freed back to the system (a closing document does this itself). */
+export declare function releaseMemory(): void;
+/** Threads the engine's parallel work uses: half the cores, at least 2 (spec 48 §48.2a). */
+export declare function engineThreads(): number;

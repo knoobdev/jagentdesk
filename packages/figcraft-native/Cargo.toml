@@ -23,8 +23,20 @@ craft-figcraft-format = { git = "https://github.com/storytold/craft-libs", rev =
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# Thread priority (src/priority.rs).
+# The module's allocator (feature `mimalloc`, src/lib.rs). Importing a large .fig is millions of
+# small allocations and frees; with the system allocator they were a third of the import's CPU time
+# (ADR-0088). `extended` gives mimalloc's collection call (src/budget.rs).
+mimalloc = { version = "0.1", default-features = false, optional = true }
+libmimalloc-sys = { version = "0.1", features = ["extended"], optional = true }
+# Engine CPU and memory budget (spec 48 §48.2a, src/budget.rs): thread priority, the system
+# allocator's release call, the size of FigCraft's rayon pools. Already in the engine's graph.
 libc = "0.2"
+rayon = "1"
+
+[features]
+# The allocator is picked by measurement (docs/figcraft-native.md › Budget).
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 
 [build-dependencies]
 napi-build = "2"
