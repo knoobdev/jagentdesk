@@ -530,7 +530,8 @@ impl Session {
         let live = self.live.doc(uid)?;
         match &live.client {
             Some(c) => limited_by(c.access()),
-            None if live.status.active() && live.role() != Some(Role::Host) && !live.disconnected() => Some(PUBLISHING),
+            // JAgentDesk (ADR-0088): a bridged session never publishes; the file stays editable.
+            None if live.bridged.is_none() && live.status.active() && live.role() != Some(Role::Host) && !live.disconnected() => Some(PUBLISHING),
             None => None,
         }
     }

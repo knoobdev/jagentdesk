@@ -12,7 +12,10 @@ impl Session {
         let Some(live) = self.live.doc(uid) else { return Ok(None) };
         match &live.client {
             Some(c) => Ok(Some(c.id())),
-            None if live.status.active() => Err(EngineError::Disabled(cmd.into(), "wait until the file's live session has started".into())),
+            // JAgentDesk (ADR-0088): a bridged session has no client id and never will.
+            None if live.bridged.is_none() && live.status.active() => {
+                Err(EngineError::Disabled(cmd.into(), "wait until the file's live session has started".into()))
+            }
             None => Ok(None),
         }
     }

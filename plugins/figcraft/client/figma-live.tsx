@@ -199,8 +199,11 @@ export function usePresenceBridge(input: {
     }
     const json = JSON.stringify(params);
     if (json === lastJson.current) return;
-    lastJson.current = json;
-    void bridgeCall(editor, params).then(handle);
+    const empty = params.peers.length === 0 && params.pins.length === 0;
+    // Nobody and no pin: no bridged session at all (one is ended when it empties).
+    if (empty && !lastJson.current) return;
+    lastJson.current = empty ? "" : json;
+    void bridgeCall(editor, empty ? { off: true } : params).then(handle);
   }, [editor, handle, params]);
 
   // Follow: open their page, then follow them there; again when they change page.

@@ -105,3 +105,17 @@ fn a_bridged_session_ends_with_off_or_its_file_without_a_message() {
     assert!(s.live.iter().next().is_none(), "the session went with its file");
     assert_eq!(s.message, None);
 }
+
+#[test]
+fn a_bridged_session_leaves_the_file_editable_and_unshared() {
+    let (mut s, f, _) = file();
+    s.execute("collab.bridge", &json!({"peers": [{"client": 2, "name": "B", "color": "#000000", "cursor": [1, 1]}]})).unwrap();
+    let uid = s.ds().unwrap().uid;
+    assert_eq!(s.live_read_only(uid), None, "not \"Publishing…\"");
+    assert_eq!(s.live().shared(), None, "no live mark on the tab");
+    let before = s.doc().unwrap().node(f).unwrap().transform;
+    s.execute("node.set", &json!({"ids": [f], "props": {"x": 40}})).unwrap();
+    s.live_sync();
+    assert_ne!(s.doc().unwrap().node(f).unwrap().transform, before, "the edit stays");
+    assert!(s.undo().unwrap(), "undo is the file's own");
+}

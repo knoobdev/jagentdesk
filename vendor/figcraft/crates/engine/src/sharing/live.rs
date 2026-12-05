@@ -68,12 +68,12 @@ mod join;
 mod sync;
 mod types;
 
+pub use bridge::{Bridged, Pin, resolve as bridge_resolve};
 use host::unavailable;
 pub use host::{MAX_REPORT, hosting_json};
 pub(crate) use host::{clean_shared, share_answer};
-pub(crate) use join::start_join;
-pub use bridge::{Bridged, Pin, resolve as bridge_resolve};
 pub use join::can_remove_people;
+pub(crate) use join::start_join;
 
 /// The `collab.*` commands of live sessions.
 pub fn specs() -> Vec<CommandSpec> {
@@ -260,6 +260,10 @@ impl Live {
     /// hosts, one you joined, a file of yours shared with a code or links), `Some(false)` a file of
     /// yours on a server that only you get into now, `None` no session (or one still on its way).
     pub fn shared(&self) -> Option<bool> {
+        // JAgentDesk (ADR-0088): people another app reports don't make the file shared.
+        if self.bridged.is_some() {
+            return None;
+        }
         let there = matches!(self.status, Status::Live | Status::Reconnecting { .. });
         there.then(|| self.share.as_ref().is_none_or(|s| s.links.is_some()))
     }
