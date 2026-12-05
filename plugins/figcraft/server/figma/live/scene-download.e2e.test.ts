@@ -287,6 +287,60 @@ describe("scene download over the sync channel", () => {
     }
   }, 120_000);
 
+  it("splits a page over the part threshold by top-level frame; each part opens on its own (spec 48.2a)", async () => {
+    const meta = fake.meta;
+    const dir = await mkdtemp(path.join(root, "parts-"));
+    const downloaded = await downloadPages({
+      urlFor: (node) => fakeUrlFor(fake.capturedUrl, node),
+      credentials,
+      origin: "https://www.figma.com",
+      dir: path.join(dir, "scene"),
+      timeoutMs: 10_000,
+    });
+    const visible = meta.pages.filter((page) => !page.internal);
+    // Smaller than one page, bigger than one screen: every page is split, one screen a part.
+    const screenNodes = visible[6].nodes / SMALL_SCENE.screensPerPage;
+    const pages = await mergePages({
+      downloaded,
+      copyDir: dir,
+      name: "Board",
+      partNodes: Math.ceil(screenNodes * 1.5),
+    });
+    await dropFrames(downloaded);
+    const page = pages[6];
+    expect(page.nodes).toBe(visible[6].nodes);
+    expect(page.parts?.map((part) => part.part?.n)).toEqual([1, 2]);
+    expect(page.parts?.map((part) => part.part?.frames.length)).toEqual([1, 1]);
+    expect(page.parts?.reduce((sum, part) => sum + part.nodes, 0)).toBe(page.nodes);
+    // The page's whole `.fig` is never written: each part has its own, and its own tree.
+    expect(existsSync(path.join(dir, "pages", "6", "Board.fig"))).toBe(false);
+    const instancesPerScreen = SMALL_SCENE.rowsPerScreen;
+    for (const part of page.parts ?? []) {
+      expect(part.dir).toBe(path.join("pages", "6", "parts", String(part.part?.n)));
+      const doc = new native.FigcraftDoc();
+      const info = await doc.openFile(path.join(dir, part.dir as string, "Board.fig"));
+      // The part's screen, with its instances expanded from the components on page 1.
+      expect(info.pages[6].nodes).toBe(part.nodes + instancesPerScreen * 3);
+      expect(info.pages[0].nodes).toBeGreaterThan(0);
+      doc.close();
+      const tree = (await readFile(path.join(dir, part.dir as string, "figma-tree.jsonl"), "utf8"))
+        .trim()
+        .split("\n");
+      expect(tree.some((line) => line.includes(JSON.stringify(part.part?.frameIds[0])))).toBe(true);
+    }
+    // The components page: a part holding a screen also holds the components its instances use.
+    const components = pages[0];
+    expect(components.parts?.length).toBeGreaterThan(1);
+    const isScreen = (name: string) => name.startsWith("Screen");
+    const withScreen = components.parts?.find((part) => part.part?.frames.some(isScreen));
+    expect(withScreen).toBeDefined();
+    const doc = new native.FigcraftDoc();
+    const info = await doc.openFile(path.join(dir, withScreen?.dir as string, "Board.fig"));
+    expect(withScreen?.nodes).toBeGreaterThan(screenNodes);
+    expect(info.pages[0].nodes).toBeGreaterThan(withScreen?.nodes ?? 0);
+    doc.close();
+  }, 120_000);
+
   it("tries a broken page once more and reports one that keeps failing by name", async () => {
     const before = fake.initialNodes.length;
     fake.failures.set("0:5", 1);

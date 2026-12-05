@@ -247,7 +247,7 @@ export class FigcraftSession {
         // document; any other design streams whole and the app picks the page itself.
         const paged = await service.figma.pagedCopy(await service.resolveDesignPath(message.path));
         if (message.stream && this.downloads) {
-          const file = await service.describeForStream(message.path, message.page);
+          const file = await service.describeForStream(message.path, message.page, message.part);
           if (!paged) this.watch(file.absolutePath);
           const { token } = this.downloads.issue({
             path: file.absolutePath,
@@ -263,16 +263,18 @@ export class FigcraftSession {
             downloadToken: token,
             size: file.size,
             page: file.page,
+            part: file.part,
             pages: paged ? paged.meta.pages.map((page) => page.name) : null,
           };
         }
-        const read = await service.readFile(message.path, message.page);
+        const read = await service.readFile(message.path, message.page, message.part);
         if (!paged) this.watch(await service.resolveDesignPath(message.path));
         return {
           name: read.name,
           bytesBase64: read.bytes.toString("base64"),
           mtime_ms: read.mtime_ms,
           page: read.page,
+          part: read.part,
           pages: paged ? paged.meta.pages.map((page) => page.name) : null,
         };
       }
@@ -282,6 +284,7 @@ export class FigcraftSession {
           bytes: Buffer.from(message.bytesBase64, "base64"),
           expectedMtime_ms: message.expectedMtime_ms,
           page: message.page,
+          part: message.part,
         });
       case "figcraft.files.create.request":
         return {
@@ -301,6 +304,7 @@ export class FigcraftSession {
         const rendered = await service.render({
           path: message.path,
           page: message.page,
+          part: message.part,
           scale: message.scale,
         });
         return {
@@ -310,7 +314,12 @@ export class FigcraftSession {
         };
       }
       case "figcraft.export.request": {
-        const exported = await service.export(message.path, message.format, message.page);
+        const exported = await service.export(
+          message.path,
+          message.format,
+          message.page,
+          message.part,
+        );
         return { name: exported.name, bytesBase64: exported.bytes.toString("base64") };
       }
       case "figcraft.web.get_asset.request": {

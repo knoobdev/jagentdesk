@@ -5,7 +5,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { cancelledError, FigmaError } from "./errors.js";
 import type { DownloadedPages } from "./live/scene-download.js";
-import { mergeFrames, type MergeInput } from "./live/scene-merge.js";
+import { mergeFrames, type MergedPart, type MergeInput } from "./live/scene-merge.js";
 import { LiveSyncError } from "./live/session.js";
 
 // A Figma file kept page by page (spec 48.2c), the way Figma's own app loads it: a page at a
@@ -31,6 +31,39 @@ export interface FigmaPageEntry {
   dir: string | null;
   /** Last save of this page's document from the editor; Save to Figma diffs these pages. */
   editedAt_ms?: number | null;
+  /**
+   * Spec 48.2a "Trang quá nặng": a page over the part threshold is kept as parts by top-level
+   * frame (`pages/<n>/parts/<k>/`); each part is an entry of its own (with `part` set) that opens,
+   * previews, saves and goes to Figma like a page. The page's own `dir` then has no `.fig`.
+   */
+  parts?: FigmaPageEntry[];
+  /** Set on a part's entry. */
+  part?: { n: number; m: number; frames: string[]; frameIds: string[] } | null;
+}
+
+/**
+ * Sync layers above which a page is split into parts (spec 48.2a): FigCraft's in-memory document
+ * for a page is what F1 (daemon ≤ 2 GB while importing) and F3 (editor heap ≤ 1.5 GB) bound.
+ * Measured on an 8-core M1 Pro (docs/figcraft-native.md › CPU and memory budget): opening a page's
+ * `.fig` and drawing its preview peaks at about 9 KB a sync layer (a 127 k part 1.57 GB, a 200 k
+ * page 2.3 GB), so F1 binds first. `JAGENTDESK_FIGCRAFT_PART_NODES` overrides it (tests; raise it
+ * as FigCraft's document gets lighter).
+ */
+export const DEFAULT_PART_NODES = 130_000;
+
+export function partNodes(): number {
+  const raw = Number(process.env.JAGENTDESK_FIGCRAFT_PART_NODES);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_PART_NODES;
+}
+
+/** What opens, previews and saves on its own: every page, or its parts when it was split. */
+export function pageUnits(pages: FigmaPageEntry[]): FigmaPageEntry[] {
+  return pages.flatMap((page) => (page.parts?.length ? page.parts : [page]));
+}
+
+/** A unit's key in `pageIdMaps` and the page work queue: `<index>` or `<index>.<part>`. */
+export function unitKey(page: FigmaPageEntry): string {
+  return page.part ? `${page.index}.${page.part.n}` : String(page.index);
 }
 
 /** Merges running at once: the merge is CPU-bound JS and pages are independent. */
@@ -49,7 +82,7 @@ import(workerData.module).then(
     parentPort.on("message", async (input) => {
       try {
         const merged = await mergeFrames(input);
-        parentPort.postMessage({ ok: true, pageNodes: [...merged.pageNodes] });
+        parentPort.postMessage({ ok: true, pageNodes: [...merged.pageNodes], parts: merged.parts });
       } catch (error) {
         parentPort.postMessage({
           ok: false,
@@ -69,6 +102,7 @@ interface WorkerReply {
   ready?: boolean;
   ok?: boolean;
   pageNodes?: [string, number][];
+  parts?: MergedPart[];
   name?: string;
   message?: string;
   code?: string;
@@ -83,9 +117,14 @@ function replyError(reply: WorkerReply): Error {
   return new Error(message);
 }
 
+interface MergeOutcome {
+  pageNodes: Map<string, number>;
+  parts?: MergedPart[];
+}
+
 /** A merge worker, or null when the merge module doesn't load in one. */
 async function startMergeWorker(): Promise<{
-  merge: (input: Omit<MergeInput, "signal">) => Promise<Map<string, number>>;
+  merge: (input: Omit<MergeInput, "signal">) => Promise<MergeOutcome>;
   stop: () => void;
 } | null> {
   const worker = new Worker(MERGE_WORKER, {
@@ -112,7 +151,7 @@ async function startMergeWorker(): Promise<{
         worker.once("message", (reply: WorkerReply) => {
           worker.off("error", onError);
           worker.off("exit", onExit);
-          if (reply.ok) resolve(new Map(reply.pageNodes ?? []));
+          if (reply.ok) resolve({ pageNodes: new Map(reply.pageNodes ?? []), parts: reply.parts });
           else reject(replyError(reply));
         });
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker thread
@@ -132,8 +171,11 @@ export async function mergePages(input: {
   name: string;
   signal?: AbortSignal;
   onPage?: (page: FigmaPageEntry, done: number, total: number) => void;
+  /** Default partNodes(). */
+  partNodes?: number;
 }): Promise<FigmaPageEntry[]> {
   const { downloaded, copyDir, name, signal } = input;
+  const maxNodes = input.partNodes ?? partNodes();
   // Local styles and variables live on Figma's hidden canvas; every page document gets them.
   const internal = downloaded.pages.filter((page) => page.internal && page.file);
   const visible = downloaded.pages.filter((page) => !page.internal);
@@ -159,12 +201,37 @@ export async function mergePages(input: {
     sessionID: downloaded.sessionID,
     // The engine opens `.fig` with FigCraft's raised budget, so the size needn't buy it.
     compression: "zstd",
+    split: {
+      pageId: job.page.id,
+      maxNodes,
+      dir: path.join(copyDir, PAGES_DIR, String(job.entry.index), "parts"),
+      name,
+    },
   });
-  const finish = (job: (typeof jobs)[number], pageNodes: Map<string, number>) => {
-    job.entry.nodes = pageNodes.get(job.page.id) ?? 0;
-    job.entry.dir = path.join(PAGES_DIR, String(job.entry.index));
+  const finish = (job: (typeof jobs)[number], merged: MergeOutcome) => {
+    const { entry } = job;
+    entry.nodes = merged.pageNodes.get(job.page.id) ?? 0;
+    entry.dir = path.join(PAGES_DIR, String(entry.index));
+    if (merged.parts?.length) {
+      const m = merged.parts.length;
+      entry.parts = merged.parts.map((part) => ({
+        index: entry.index,
+        figmaId: entry.figmaId,
+        name: entry.name,
+        nodes: part.nodes,
+        // Previews go lightest first: a part weighs its share of the page's bytes.
+        bytes: Math.round((entry.bytes * part.nodes) / Math.max(1, entry.nodes)),
+        dir: path.relative(copyDir, path.dirname(part.figPath)),
+        part: {
+          n: part.n,
+          m,
+          frames: part.frames.map((frame) => frame.name),
+          frameIds: part.frames.map((frame) => frame.id),
+        },
+      }));
+    }
     done += 1;
-    input.onPage?.(job.entry, done, visible.length);
+    input.onPage?.(entry, done, visible.length);
   };
   for (const job of jobs)
     await mkdir(path.join(copyDir, PAGES_DIR, String(job.entry.index)), { recursive: true });
@@ -187,7 +254,7 @@ export async function mergePages(input: {
     if (workers.length === 0) {
       for (const job of queue) {
         if (signal?.aborted) throw cancelledError();
-        finish(job, (await mergeFrames({ ...mergeInput(job), signal })).pageNodes);
+        finish(job, await mergeFrames({ ...mergeInput(job), signal }));
       }
     } else {
       await Promise.all(
@@ -226,15 +293,20 @@ export function pageDocPath(copyDir: string, name: string, page: FigmaPageEntry)
   return page.dir ? path.join(copyDir, page.dir, `${name}.figcraft`) : null;
 }
 
-/** A page by name; without one (or no match) the first page Figma sent. */
+/**
+ * A page by name (and part, for a split page: its first part without one); without a name (or no
+ * match) the first page Figma sent. The result is what opens: a page, or one part of it.
+ */
 export function findPage(
   pages: FigmaPageEntry[],
   name: string | null | undefined,
+  part?: number | null,
 ): FigmaPageEntry | null {
-  return (
-    (name ? pages.find((page) => page.name === name) : undefined) ??
-    pages.find((page) => page.dir !== null) ??
+  const page =
+    (name ? pages.find((entry) => entry.name === name) : undefined) ??
+    pages.find((entry) => entry.dir !== null) ??
     pages[0] ??
-    null
-  );
+    null;
+  if (!page?.parts?.length) return page;
+  return page.parts.find((entry) => entry.part?.n === part) ?? page.parts[0];
 }

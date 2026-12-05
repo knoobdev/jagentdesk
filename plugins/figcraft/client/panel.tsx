@@ -175,6 +175,7 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
         selectedPath: file.path,
         mode: canEdit ? "editor" : "grid",
         openPage: null,
+        openPart: null,
       }),
     [canEdit, serverId, update],
   );
@@ -190,7 +191,12 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
       if (payload.error || !payload.file) throw new Error(payload.error ?? "");
       bump(serverId);
       // A new design opens straight in the editor (spec A48.2).
-      update(serverId, { selectedPath: payload.file.path, mode: "editor", openPage: null });
+      update(serverId, {
+        selectedPath: payload.file.path,
+        mode: "editor",
+        openPage: null,
+        openPart: null,
+      });
     } catch (error) {
       toast.error(errorText(error));
     } finally {

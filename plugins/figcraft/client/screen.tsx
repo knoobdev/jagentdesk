@@ -110,7 +110,8 @@ const previewCache = new Map<string, Preview>();
 
 function usePagePreview(serverId: string, file: FigcraftFile, page: FigcraftPage) {
   const client = useHostRuntimeClient(serverId);
-  const key = `${file.path}\u0000${file.mtime_ms}\u0000${page.name}`;
+  const part = page.part?.n ?? null;
+  const key = `${file.path}\u0000${file.mtime_ms}\u0000${page.name}\u0000${part ?? ""}`;
   const [preview, setPreview] = useState<Preview | undefined>(previewCache.get(key));
   useEffect(() => {
     if (!client || previewCache.has(key)) {
@@ -122,7 +123,7 @@ function usePagePreview(serverId: string, file: FigcraftFile, page: FigcraftPage
     client
       .figcraft(
         "figcraft.render.request",
-        { path: file.path, page: page.name, scale: 0.5 },
+        { path: file.path, page: page.name, part, scale: 0.5 },
         { timeout: 120_000 },
       )
       .then((payload) => {
@@ -144,7 +145,7 @@ function usePagePreview(serverId: string, file: FigcraftFile, page: FigcraftPage
     return () => {
       cancelled = true;
     };
-  }, [client, file.path, key, page.name]);
+  }, [client, file.path, key, page.name, part]);
   return preview;
 }
 
@@ -158,10 +159,11 @@ function PagePreview({
   serverId: string;
   file: FigcraftFile;
   page: FigcraftPage;
-  onOpen: ((page: string) => void) | null;
+  onOpen: ((page: string, part: number | null) => void) | null;
 }) {
   const { t } = useTranslation();
   const preview = usePagePreview(serverId, file, page);
+  const part = page.part ?? null;
   const layout = useMemo(
     () =>
       preview?.kind === "image"
@@ -182,7 +184,14 @@ function PagePreview({
     ],
     [box.width, onOpen],
   );
-  const pressTile = useCallback(() => onOpen?.(page.name), [onOpen, page.name]);
+  const pressTile = useCallback(
+    () => onOpen?.(page.name, part?.n ?? null),
+    [onOpen, page.name, part?.n],
+  );
+  // Spec 48.2a: a page too heavy to open whole shows one tile per part.
+  const partLabel = part
+    ? t("figcraft.grid.part", { n: part.n, m: part.m, frames: part.frames.join(", ") })
+    : null;
   let placeholder = t("figcraft.grid.rendering");
   if (preview?.kind === "empty") placeholder = t("figcraft.grid.emptyPage");
   else if (preview?.kind === "failed") placeholder = t("figcraft.grid.renderFailed");
@@ -191,9 +200,9 @@ function PagePreview({
       onPress={pressTile}
       disabled={!onOpen}
       accessibilityRole="button"
-      accessibilityLabel={page.name}
+      accessibilityLabel={partLabel ? `${page.name}, ${partLabel}` : page.name}
       style={tileStyle}
-      testID={`figcraft-page-${page.name}`}
+      testID={part ? `figcraft-page-${page.name}-part-${part.n}` : `figcraft-page-${page.name}`}
     >
       <View style={[styles.thumb, box]}>
         {source ? (
@@ -205,6 +214,11 @@ function PagePreview({
       <Text style={styles.tileLabel} numberOfLines={1}>
         {page.name}
       </Text>
+      {partLabel ? (
+        <Text style={styles.tilePart} numberOfLines={1}>
+          {partLabel}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -218,7 +232,7 @@ function PreviewGrid({
   serverId: string;
   file: FigcraftFile;
   canEdit: boolean;
-  onOpen: (page: string | null) => void;
+  onOpen: (page: string | null, part?: number | null) => void;
 }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
@@ -293,7 +307,7 @@ function PreviewGrid({
       <View style={styles.grid}>
         {pages.map((page) => (
           <PagePreview
-            key={page.id}
+            key={`${page.id}.${page.part?.n ?? 0}`}
             serverId={serverId}
             file={file}
             page={page}
@@ -607,7 +621,7 @@ function EditorView({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const openPage = useFigcraftView(serverId).openPage;
+  const { openPage, openPart } = useFigcraftView(serverId);
   const client = useHostRuntimeClient(serverId);
   const [dirty, setDirty] = useState(false);
   const [changedOnDisk, setChangedOnDisk] = useState(false);
@@ -697,6 +711,7 @@ function EditorView({
             version={status.version}
             dark={dark}
             page={openPage}
+            part={openPart}
             reloadToken={reloadToken}
             onDirty={setDirty}
             onSaved={saved}
@@ -734,7 +749,8 @@ function ScreenBody({
   const update = useFigcraftViewStore((state) => state.update);
   const toGrid = useCallback(() => update(serverId, { mode: "grid" }), [serverId, update]);
   const toEditor = useCallback(
-    (page: string | null) => update(serverId, { mode: "editor", openPage: page }),
+    (page: string | null, part?: number | null) =>
+      update(serverId, { mode: "editor", openPage: page, openPart: part ?? null }),
     [serverId, update],
   );
   if (!supported) return <Text style={styles.muted}>{t("figcraft.updateHost")}</Text>;
@@ -922,6 +938,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     overflow: "hidden",
   },
   tileLabel: { fontSize: 14, color: theme.colors.foreground },
+  tilePart: { fontSize: 12, color: theme.colors.foregroundMuted },
   editor: { flex: 1, minHeight: 0 },
   editorBar: {
     flexDirection: "row",

@@ -679,6 +679,7 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
           selectedPath: payload.file.path,
           mode: "grid",
           openPage: null,
+          openPart: null,
           pageErrors: failed.length > 0 ? { path: payload.file.path, lines: failed } : null,
         });
         close();

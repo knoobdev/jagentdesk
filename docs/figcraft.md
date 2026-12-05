@@ -202,6 +202,18 @@ childCount]` per node, post-order), and `<name>.figcraft` once the page is made.
 if the import fails or is cancelled. Copies opened before paging (one `<name>.figcraft` with
 `baseline.figcraft`) keep working as one unit.
 
+A page too heavy to open whole (spec 48.2a "Trang quá nặng") is kept in parts by top-level frame:
+over `DEFAULT_PART_NODES` layers (`figma/paged-copy.ts`, measured so the engine's open stays under
+F1 and the editor under F3; `JAGENTDESK_FIGCRAFT_PART_NODES` overrides it), the merge writes
+`pages/<n>/parts/<k>/` instead of the page's `.fig`, ⌈layers / threshold⌉ parts of even size. Each
+part holds its frames, the components its instances name (with the frames holding those, nothing
+else of them; `kiwi-walk.ts` reads `symbolID`, `overriddenSymbolID` and instance-swap values),
+and everything off the page, so instances resolve. A part is a page entry of its own in
+`meta.pages[].parts` (`part: {n, m, frames, frameIds}`): it previews, opens (`files.read {page,
+part}`), saves and goes to Figma with its own tree file and id map (`pageIdMaps["<n>.<k>"]`). The
+grid shows one tile per part, `Part n of m · frames`. Prototype links between frames of two parts
+point at a layer the other part's document does not hold.
+
 The import answers as soon as every page is merged; the previews follow page by page, smallest
 first, each cached as it lands, so the grid fills while the biggest pages are still drawing. Page
 work (previews, making a page) runs one page at a time in the daemon, a page the user is opening

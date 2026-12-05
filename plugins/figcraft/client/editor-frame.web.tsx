@@ -143,6 +143,13 @@ async function loadAsset(
   return bytes;
 }
 
+/** The open page of a Figma file kept page by page (see `pagedRef`). */
+interface Paged {
+  page: string;
+  pages: string[];
+  part: number | null;
+}
+
 const TYPES: Record<string, string> = {
   js: "text/javascript",
   wasm: "application/wasm",
@@ -241,6 +248,7 @@ export function FigcraftEditorFrame({
   version,
   dark,
   page = null,
+  part = null,
   reloadToken,
   onDirty,
   onSaved,
@@ -257,13 +265,13 @@ export function FigcraftEditorFrame({
   const [failure, setFailure] = useState<string | null>(null);
   const mtimeRef = useRef<number | null>(file.mtime_ms);
   // The clicked page applies to the first open; Reload opens the file as it is on disk.
-  const pageRef = useRef<string | null>(page);
+  const pageRef = useRef<{ page: string | null; part: number | null }>({ page, part });
   /**
-   * A Figma file kept page by page (spec 48.2c): the page whose document is open and every
-   * page's name. FigCraft opens one page's document at a time; picking another page in its page
-   * list opens that page's document.
+   * A Figma file kept page by page (spec 48.2c): the page whose document is open (and its part,
+   * for a page kept in parts, spec 48.2a) and every page's name. FigCraft opens one page's
+   * document at a time; picking another page in its page list opens that page's document.
    */
-  const pagedRef = useRef<{ page: string; pages: string[] } | null>(null);
+  const pagedRef = useRef<Paged | null>(null);
   const dirtyRef = useRef(false);
   const readyRef = useRef(false);
   const callbacks = useRef({ onDirty, onSaved, onSaveFailed, onReady });
@@ -319,10 +327,15 @@ export function FigcraftEditorFrame({
       pageOverride: string | null = null,
     ) => {
       setOpening((current) => Math.max(current ?? 0, ASSETS_SHARE));
-      const clickedPage = pageOverride ?? pageRef.current;
-      pageRef.current = null;
+      const clicked = pageOverride ? { page: pageOverride, part: null } : pageRef.current;
+      pageRef.current = { page: null, part: null };
       const control = controlOf(win);
-      const read = await readDesign({ win, page: clickedPage, control: control !== null });
+      const read = await readDesign({
+        win,
+        page: clicked.page,
+        part: clicked.part,
+        control: control !== null,
+      });
       if (cancelled) return;
       if (!read) return;
       mtimeRef.current = read.mtime_ms;
@@ -420,23 +433,30 @@ export function FigcraftEditorFrame({
     const readDesign = async (input: {
       win: Window & typeof globalThis;
       page: string | null;
+      part: number | null;
       control: boolean;
     }): Promise<{
       name: string;
       bytes: Uint8Array;
       mtime_ms: number | null;
       pageInEditor: string | null;
-      paged: { page: string; pages: string[] } | null;
+      paged: Paged | null;
     } | null> => {
       const target = httpTarget();
-      const pagedOf = (payload: { page?: string | null; pages?: string[] | null }) =>
-        payload.page && payload.pages ? { page: payload.page, pages: payload.pages } : null;
+      const pagedOf = (payload: {
+        page?: string | null;
+        pages?: string[] | null;
+        part?: number | null;
+      }): Paged | null =>
+        payload.page && payload.pages
+          ? { page: payload.page, pages: payload.pages, part: payload.part ?? null }
+          : null;
       if (target?.baseUrl && (input.control || !input.page)) {
         // A paged Figma copy streams the page's own document (made on its first open, which can
         // take a while for a big page); any other design streams whole.
         const payload = await client.figcraft(
           "figcraft.files.read.request",
-          { path: file.path, stream: true, page: input.page },
+          { path: file.path, stream: true, page: input.page, part: input.part },
           { timeout: 600_000 },
         );
         if (!payload.error && payload.downloadToken) {
@@ -478,7 +498,7 @@ export function FigcraftEditorFrame({
       }
       const payload = await client.figcraft(
         "figcraft.files.read.request",
-        { path: file.path, page: input.page },
+        { path: file.path, page: input.page, part: input.part },
         { timeout: 600_000 },
       );
       if (payload.error || !payload.bytesBase64) {
@@ -545,7 +565,7 @@ export function FigcraftEditorFrame({
             path: target,
             bytesBase64: bytesToBase64(save.bytes),
             expectedMtime_ms: save.saveAs ? null : mtimeRef.current,
-            ...(paged ? { page: paged.page } : {}),
+            ...(paged ? { page: paged.page, part: paged.part } : {}),
           })
           .then((payload) => {
             if (payload.error) {

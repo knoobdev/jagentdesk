@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createReadStream, createWriteStream, type WriteStream } from "node:fs";
-import { open, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
@@ -139,8 +140,29 @@ class NodeRecords {
   nameLen = new Uint32Array(0);
   posOff = new Uint32Array(0);
   posLen = new Uint32Array(0);
+  /** The components each node names: pairs symS/symL[symStart[r] .. + symLen[r]). */
+  symStart = new Uint32Array(0);
+  symLen = new Uint32Array(0);
+  symS = new Uint32Array(0);
+  symL = new Uint32Array(0);
+  symCount = 0;
   readonly names = new ByteArena();
   readonly positions = new ByteArena();
+
+  /** Records the components row `r` names (walker pairs: sessionID, localID). */
+  setSymbols(r: number, pairs: number[]): void {
+    const n = pairs.length / 2;
+    this.symStart[r] = this.symCount;
+    this.symLen[r] = n;
+    if (n === 0) return;
+    this.symS = grown(this.symS, this.symCount + n);
+    this.symL = grown(this.symL, this.symCount + n);
+    for (let i = 0; i < n; i++) {
+      this.symS[this.symCount + i] = pairs[i * 2];
+      this.symL[this.symCount + i] = pairs[i * 2 + 1];
+    }
+    this.symCount += n;
+  }
 
   add(): number {
     const r = this.count++;
@@ -158,6 +180,8 @@ class NodeRecords {
     this.nameLen = grown(this.nameLen, n);
     this.posOff = grown(this.posOff, n);
     this.posLen = grown(this.posLen, n);
+    this.symStart = grown(this.symStart, n);
+    this.symLen = grown(this.symLen, n);
     return r;
   }
 }
@@ -237,6 +261,27 @@ export interface MergeInput {
   maxValues?: number;
   /** Default `store`; see MessageCompression. */
   compression?: MessageCompression;
+  /**
+   * Spec 48.2a "Trang quá nặng": a page with more than `maxNodes` layers is written as parts by
+   * top-level frame instead of one `.fig` at `figPath`: part `n` (from 1) goes to
+   * `<dir>/<n>/<name>.fig` with its own `figma-tree.jsonl`. Each part holds its frames, the
+   * page's components its instances name (with the frames holding them, nothing else of those),
+   * and everything off the page (the DOCUMENT, every CANVAS, components of other pages, styles).
+   */
+  split?: { pageId: string; maxNodes: number; dir: string; name: string };
+}
+
+/** One part of a split page (MergeInput.split). */
+export interface MergedPart {
+  /** From 1. */
+  n: number;
+  /** Layers of the page in the part, the page itself not counted. */
+  nodes: number;
+  /** The part's top-level frames, in page order. */
+  frames: { id: string; name: string }[];
+  figPath: string;
+  treePath: string;
+  messageBytes: number;
 }
 
 /**
@@ -261,6 +306,8 @@ export interface MergeResult {
   blobs: number;
   /** Layers under each page (by page id), the page itself not counted. */
   pageNodes: Map<string, number>;
+  /** Set when the page was split (MergeInput.split): `figPath` and `treePath` are not written. */
+  parts?: MergedPart[];
 }
 
 /** Where each walked element of the current frame ends up. */
@@ -276,7 +323,10 @@ class SceneMerger {
   private readonly table = new GuidTable();
   private readonly rec = new NodeRecords();
   /** Per frame, old blob index → new index, or -1 when no kept node names it. */
-  private readonly maps: Int32Array[] = [];
+  private maps: Int32Array[] = [];
+  /** Rows written (MergeInput.split: one part's); null writes every row. */
+  private keep: Uint8Array | null = null;
+  private lists: ChildLists | null = null;
   private readonly blobDef: number;
   private ordinal = 0;
   private kept = 0;
@@ -391,11 +441,164 @@ class SceneMerger {
     rec.posOff[r] =
       walker.posStart >= 0 ? rec.positions.push(raw, walker.posStart, walker.posEnd) : 0;
     rec.posLen[r] = walker.posStart >= 0 ? walker.posEnd - walker.posStart : 0;
+    rec.setSymbols(r, walker.symbolRefs);
     this.kept += 1;
     this.nodeBytes += end - start;
     this.nodeValues += walker.values;
     const refs = walker.refs;
     for (let k = 2; k < refs.length; k += 3) this.scan.refs.push(refs[k]);
+  }
+
+  /**
+   * Narrows what is written to the rows `keep` marks (one part of a split page): counts and blob
+   * numbering are made again from the frames for those rows only, so a part carries only its blobs.
+   */
+  async restrict(keep: Uint8Array): Promise<void> {
+    this.keep = keep;
+    this.maps = [];
+    this.ordinal = 0;
+    this.kept = 0;
+    this.nodeBytes = 0;
+    this.nodeValues = 0;
+    this.usedBlobs = 0;
+    this.blobBytes = 0;
+    this.blobValues = 0;
+    this.refDelta = 0;
+    const { walker, rec, table, scan } = this;
+    for await (const raw of this.frames()) {
+      scan.sizes.length = 0;
+      scan.values.length = 0;
+      scan.refs.length = 0;
+      this.walkMessage(
+        raw,
+        (n) => {
+          for (let i = 0; i < n; i++) {
+            const start = walker.pos;
+            walker.node();
+            const ord = this.ordinal++;
+            if (!walker.hasGuid) continue;
+            const r = table.get(walker.guidS, walker.guidL);
+            if (r < 0 || rec.flags[r] & F_REMOVED || rec.ordinal[r] !== ord || !keep[r]) continue;
+            this.kept += 1;
+            this.nodeBytes += walker.pos - start;
+            this.nodeValues += walker.values;
+            const refs = walker.refs;
+            for (let k = 2; k < refs.length; k += 3) scan.refs.push(refs[k]);
+          }
+        },
+        (n) => this.measureBlobs(n),
+      );
+      this.mapBlobs();
+    }
+  }
+
+  /** The kept rows as a tree (computed once). */
+  childLists(): ChildLists {
+    this.lists ??= childLists(this.rec, this.table, this.schema);
+    return this.lists;
+  }
+
+  /**
+   * The parts of page `pageId` when it has more than `maxNodes` layers (null: write it whole):
+   * its top-level frames in page order, packed into ⌈layers / maxNodes⌉ parts of about even size
+   * (a frame goes to the part it fills most; one bigger than a part is a part of its own), each
+   * with its keep mask. Also every page's
+   * layer count, as `tree()` reports it.
+   */
+  splitPlan(
+    pageId: string,
+    maxNodes: number,
+  ): {
+    pageNodes: Map<string, number>;
+    parts: { frames: number[]; keep: Uint8Array; nodes: number }[] | null;
+  } {
+    const { rec, table, schema } = this;
+    const { root, childCount, first, children, parent } = this.childLists();
+    const n = rec.count;
+    const size = subtreeSizes(root, childCount, first, children, n);
+    const pageNodes = new Map<string, number>();
+    for (let i = first[root]; i < first[root + 1]; i++) {
+      const c = children[i];
+      if (rec.type[c] === schema.CANVAS)
+        pageNodes.set(`${rec.guidS[c]}:${rec.guidL[c]}`, size[c] - 1);
+    }
+    const [ps, pl] = pageId.split(":").map(Number);
+    const page = table.get(ps, pl);
+    if (page < 0 || parent[page] !== root || size[page] - 1 <= maxNodes)
+      return { pageNodes, parts: null };
+    const frames = Array.from(children.subarray(first[page], first[page + 1]));
+    // As few parts as the threshold allows, of even size: a frame goes to the part its middle falls
+    // in; more parts while one with several frames is still over the threshold.
+    const total = size[page] - 1;
+    let groups: number[][] = [];
+    for (let m = Math.ceil(total / maxNodes); ; m++) {
+      const parts: { frames: number[]; weight: number }[] = Array.from({ length: m }, () => ({
+        frames: [],
+        weight: 0,
+      }));
+      let before = 0;
+      for (const frame of frames) {
+        const k = Math.min(m - 1, Math.floor(((before + size[frame] / 2) * m) / total));
+        parts[k].frames.push(frame);
+        parts[k].weight += size[frame];
+        before += size[frame];
+      }
+      const kept = parts.filter((part) => part.frames.length > 0);
+      groups = kept.map((part) => part.frames);
+      if (m >= frames.length || kept.every((p) => p.frames.length === 1 || p.weight <= maxNodes))
+        break;
+    }
+    if (groups.length < 2) return { pageNodes, parts: null };
+    // Rows under the page; everything else goes into every part.
+    const onPage = new Uint8Array(n);
+    const stack: number[] = [];
+    const markSubtree = (top: number, mark: Uint8Array, added?: number[]) => {
+      stack.length = 0;
+      stack.push(top);
+      while (stack.length > 0) {
+        const r = stack.pop() as number;
+        if (mark[r]) continue;
+        mark[r] = 1;
+        added?.push(r);
+        for (let i = first[r]; i < first[r + 1]; i++) stack.push(children[i]);
+      }
+    };
+    for (let i = first[page]; i < first[page + 1]; i++) markSubtree(children[i], onPage);
+    const parts = groups.map((group) => {
+      const keep = new Uint8Array(n);
+      for (let r = 0; r < n; r++) if (!onPage[r]) keep[r] = 1;
+      const pending: number[] = [];
+      for (const frame of group) markSubtree(frame, keep, pending);
+      // Components named by what the part holds, then by those components, until none is new.
+      for (let r = 0; r < n; r++) if (keep[r] && !onPage[r]) pending.push(r);
+      while (pending.length > 0) {
+        const r = pending.pop() as number;
+        for (let k = rec.symStart[r], end = k + rec.symLen[r]; k < end; k++) {
+          const target = table.get(rec.symS[k], rec.symL[k]);
+          if (target < 0 || keep[target] || !onPage[target]) continue;
+          // The component and the frames holding it (not their other layers).
+          for (let up = parent[target]; up >= 0 && up !== page && !keep[up]; up = parent[up]) {
+            keep[up] = 1;
+            pending.push(up);
+          }
+          const added: number[] = [];
+          markSubtree(target, keep, added);
+          pending.push(...added);
+        }
+      }
+      let nodes = 0;
+      for (let r = 0; r < n; r++) if (keep[r] && onPage[r]) nodes += 1;
+      return { frames: group, keep, nodes };
+    });
+    return { pageNodes, parts };
+  }
+
+  frameName(r: number): { id: string; name: string } {
+    const { rec } = this;
+    return {
+      id: `${rec.guidS[r]}:${rec.guidL[r]}`,
+      name: rec.names.buf.toString("utf8", rec.nameOff[r], rec.nameOff[r] + rec.nameLen[r]),
+    };
   }
 
   private drop(r: number): void {
@@ -477,6 +680,7 @@ class SceneMerger {
     if (!walker.hasGuid) return false;
     const r = this.table.get(walker.guidS, walker.guidL);
     if (r < 0 || rec.flags[r] & F_REMOVED || rec.ordinal[r] !== ord) return false;
+    if (this.keep && !this.keep[r]) return false;
     const refs = walker.refs;
     let at = start;
     for (let k = 0; k < refs.length; k += 3) {
@@ -500,8 +704,8 @@ class SceneMerger {
     }
   }
 
-  tree(): Promise<{ lines: number; pageNodes: Map<string, number> }> {
-    return writeTree(this.rec, this.table, this.schema, this.input.treePath);
+  tree(treePath = this.input.treePath): Promise<{ lines: number; pageNodes: Map<string, number> }> {
+    return writeTree(this.rec, this.childLists(), this.schema, treePath, this.keep);
   }
 
   get nodes(): number {
@@ -515,13 +719,76 @@ class SceneMerger {
 
 export async function mergeFrames(input: MergeInput): Promise<MergeResult> {
   const merger = new SceneMerger(input);
-  let plan: ReturnType<SceneMerger["plan"]>;
+  let split: ReturnType<SceneMerger["splitPlan"]> | null = null;
   try {
     await merger.pickNodes();
+    if (input.split) split = merger.splitPlan(input.split.pageId, input.split.maxNodes);
+  } catch (error) {
+    throw protocolError(error);
+  }
+  if (input.split && split?.parts) {
+    const { dir, name } = input.split;
+    const parts: MergedPart[] = [];
+    let values = 0;
+    let blobs = 0;
+    let nodes = 0;
+    let treeNodes = 0;
+    let messageBytes = 0;
+    for (const [i, part] of split.parts.entries()) {
+      const n = i + 1;
+      const figPath = path.join(dir, String(n), `${name}.fig`);
+      const treePath = path.join(dir, String(n), "figma-tree.jsonl");
+      await mkdir(path.dirname(figPath), { recursive: true });
+      let plan: ReturnType<SceneMerger["plan"]>;
+      try {
+        await merger.restrict(part.keep);
+        plan = merger.plan();
+      } catch (error) {
+        throw protocolError(error);
+      }
+      const written = await writeFig(merger, plan, input, figPath);
+      const tree = await merger.tree(treePath);
+      parts.push({
+        n,
+        nodes: part.nodes,
+        frames: part.frames.map((frame) => merger.frameName(frame)),
+        figPath,
+        treePath,
+        messageBytes: written,
+      });
+      values = Math.max(values, plan.values);
+      blobs = Math.max(blobs, merger.blobs);
+      nodes += merger.nodes;
+      treeNodes += tree.lines;
+      messageBytes += written;
+    }
+    return { nodes, treeNodes, messageBytes, values, blobs, pageNodes: split.pageNodes, parts };
+  }
+  let plan: ReturnType<SceneMerger["plan"]>;
+  try {
     plan = merger.plan();
   } catch (error) {
     throw protocolError(error);
   }
+  const messageBytes = await writeFig(merger, plan, input, input.figPath);
+  const tree = await merger.tree();
+  return {
+    nodes: merger.nodes,
+    treeNodes: tree.lines,
+    messageBytes,
+    values: plan.values,
+    blobs: merger.blobs,
+    pageNodes: tree.pageNodes,
+  };
+}
+
+/** Writes the merger's rows as the `.fig` `figPath`; the decompressed message size. */
+async function writeFig(
+  merger: SceneMerger,
+  plan: ReturnType<SceneMerger["plan"]>,
+  input: MergeInput,
+  figPath: string,
+): Promise<number> {
   const maxBytes = input.maxMessageBytes ?? FIGCRAFT_MAX_MESSAGE_BYTES;
   const schemaLength = Buffer.alloc(4);
   schemaLength.writeUInt32LE(input.schemaChunk.length, 0);
@@ -534,10 +801,10 @@ export async function mergeFrames(input: MergeInput): Promise<MergeResult> {
     input.schemaChunk,
     Buffer.alloc(4),
   ]);
-  await writeFile(input.figPath, prefix);
-  const blobsPath = `${input.figPath}.blobs`;
+  await writeFile(figPath, prefix);
+  const blobsPath = `${figPath}.blobs`;
   const sink = new CompressedSink(
-    createWriteStream(input.figPath, { flags: "a" }),
+    createWriteStream(figPath, { flags: "a" }),
     maxBytes,
     input.compression ?? "store",
   );
@@ -554,9 +821,9 @@ export async function mergeFrames(input: MergeInput): Promise<MergeResult> {
     }
     await sink.write(Uint8Array.of(0));
     await sink.end();
-    const packed = (await stat(input.figPath)).size - prefix.length;
+    const packed = (await stat(figPath)).size - prefix.length;
     if (packed > 0xffffffff) throw tooLarge(sink.written, maxBytes);
-    const handle = await open(input.figPath, "r+");
+    const handle = await open(figPath, "r+");
     try {
       const length = Buffer.alloc(4);
       length.writeUInt32LE(packed, 0);
@@ -567,20 +834,12 @@ export async function mergeFrames(input: MergeInput): Promise<MergeResult> {
   } catch (error) {
     sink.destroy();
     blobOut.destroy();
-    await rm(input.figPath, { force: true });
+    await rm(figPath, { force: true });
     throw protocolError(error);
   } finally {
     await rm(blobsPath, { force: true });
   }
-  const tree = await merger.tree();
-  return {
-    nodes: merger.nodes,
-    treeNodes: tree.lines,
-    messageBytes: sink.written,
-    values: plan.values,
-    blobs: merger.blobs,
-    pageNodes: tree.pageNodes,
-  };
+  return sink.written;
 }
 
 function messageHeader(schema: CompiledSchema, sessionID: number, count: number): Buffer {
@@ -629,6 +888,8 @@ class Parts {
 
 interface ChildLists {
   root: number;
+  /** Each row's parent row, -1 for the root and rows whose parent never arrived. */
+  parent: Int32Array;
   childCount: Int32Array;
   /** Children of r are children[first[r] .. first[r + 1]), in position order. */
   first: Int32Array;
@@ -671,7 +932,39 @@ function childLists(rec: NodeRecords, table: GuidTable, schema: CompiledSchema):
   };
   for (let r = 0; r < n; r++)
     if (childCount[r] > 1) children.subarray(first[r], first[r + 1]).sort(compare);
-  return { root, childCount, first, children };
+  return { root, parent, childCount, first, children };
+}
+
+/** Rows in each row's subtree (itself counted), for the rows reachable from `root`. */
+function subtreeSizes(
+  root: number,
+  childCount: Int32Array,
+  first: Int32Array,
+  children: Int32Array,
+  n: number,
+): Int32Array {
+  const size = new Int32Array(n);
+  const stack = new Int32Array(n);
+  const cursor = new Int32Array(n);
+  stack[0] = root;
+  size[root] = 1;
+  let depth = 1;
+  while (depth > 0) {
+    const r = stack[depth - 1];
+    const i = cursor[depth - 1];
+    if (i < childCount[r]) {
+      cursor[depth - 1] = i + 1;
+      const c = children[first[r] + i];
+      stack[depth] = c;
+      cursor[depth] = 0;
+      size[c] = 1;
+      depth += 1;
+      continue;
+    }
+    depth -= 1;
+    if (depth > 0) size[stack[depth - 1]] += size[r];
+  }
+  return size;
 }
 
 /**
@@ -681,11 +974,14 @@ function childLists(rec: NodeRecords, table: GuidTable, schema: CompiledSchema):
  */
 async function writeTree(
   rec: NodeRecords,
-  table: GuidTable,
+  lists: ChildLists,
   schema: CompiledSchema,
   treePath: string,
+  keep: Uint8Array | null,
 ): Promise<{ lines: number; pageNodes: Map<string, number> }> {
-  const { root, childCount, first, children } = childLists(rec, table, schema);
+  const { root, first, children } = lists;
+  // A part's tree lists its rows only, as its `.fig` holds them (MergeInput.split).
+  const childCount = keep ? keptChildCounts(lists, keep) : lists.childCount;
   const n = rec.count;
   const out = createWriteStream(treePath);
   const done = once(out, "finish");
@@ -702,9 +998,10 @@ async function writeTree(
   while (depth > 0) {
     const r = stack[depth - 1];
     const i = cursor[depth - 1];
-    if (i < childCount[r]) {
+    if (cursor[depth - 1] < lists.childCount[r]) {
       cursor[depth - 1] = i + 1;
       const c = children[first[r] + i];
+      if (keep && !keep[c]) continue;
       stack[depth] = c;
       cursor[depth] = 0;
       size[c] = 1;
@@ -727,4 +1024,16 @@ async function writeTree(
   out.end();
   await done;
   return { lines, pageNodes };
+}
+
+/** Children of each row that `keep` marks. */
+function keptChildCounts(lists: ChildLists, keep: Uint8Array): Int32Array {
+  const counts = new Int32Array(lists.childCount.length);
+  for (let r = 0; r < counts.length; r++) {
+    if (!keep[r]) continue;
+    let count = 0;
+    for (let i = lists.first[r]; i < lists.first[r + 1]; i++) if (keep[lists.children[i]]) count++;
+    counts[r] = count;
+  }
+  return counts;
 }

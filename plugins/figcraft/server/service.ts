@@ -15,7 +15,7 @@ import {
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { FigmaAccounts } from "./figma/accounts.js";
 import { FigmaSync } from "./figma/live/live-sync.js";
-import { findPage } from "./figma/paged-copy.js";
+import { findPage, pageUnits } from "./figma/paged-copy.js";
 import { FigmaWebApi } from "./figma/web-api.js";
 import { FigmaWorkspace, PAGE_JOB_PREVIEW, type PagedCopy } from "./figma/workspace.js";
 import {
@@ -300,17 +300,25 @@ export class FigcraftService {
   async readFile(
     file: string,
     page?: string | null,
-  ): Promise<{ name: string; bytes: Buffer; mtime_ms: number; page: string | null }> {
+    part?: number | null,
+  ): Promise<{
+    name: string;
+    bytes: Buffer;
+    mtime_ms: number;
+    page: string | null;
+    part: number | null;
+  }> {
     const resolved = await this.resolveDesignPath(file);
     const paged = await this.figma.pagedCopy(resolved);
     if (paged) {
       // Only the page asked for (the first without one): a page at a time, like Figma.
-      const doc = await this.figma.pageDocument(paged, page);
+      const doc = await this.figma.pageDocument(paged, page, part);
       return {
         name: `${paged.meta.name}.figcraft`,
         bytes: await readFile(doc.path),
         mtime_ms: (await stat(doc.path)).mtimeMs,
         page: doc.page.name,
+        part: doc.page.part?.n ?? null,
       };
     }
     const info = await stat(resolved).catch(() => null);
@@ -325,6 +333,7 @@ export class FigcraftService {
       bytes: bytes ?? (await readFile(resolved)),
       mtime_ms: info.mtimeMs,
       page: null,
+      part: null,
     };
   }
 
@@ -332,16 +341,18 @@ export class FigcraftService {
   async describeForStream(
     file: string,
     page?: string | null,
+    part?: number | null,
   ): Promise<{
     absolutePath: string;
     name: string;
     size: number;
     mtime_ms: number;
     page: string | null;
+    part: number | null;
   }> {
     const resolved = await this.resolveDesignPath(file);
     const paged = await this.figma.pagedCopy(resolved);
-    const target = paged ? await this.figma.pageDocument(paged, page) : null;
+    const target = paged ? await this.figma.pageDocument(paged, page, part) : null;
     const absolutePath = target?.path ?? resolved;
     const info = await stat(absolutePath).catch(() => null);
     if (!info?.isFile()) throw new FigcraftError("not_found", "This design no longer exists.");
@@ -351,6 +362,7 @@ export class FigcraftService {
       size: info.size,
       mtime_ms: info.mtimeMs,
       page: target?.page.name ?? null,
+      part: target?.page.part?.n ?? null,
     };
   }
 
@@ -361,6 +373,8 @@ export class FigcraftService {
     expectedMtime_ms?: number | null;
     /** A paged Figma copy: the page whose document this is. */
     page?: string | null;
+    /** Its part, for a page kept in parts (spec 48.2a). */
+    part?: number | null;
   }) {
     const listed = await this.resolveDesignPath(input.path);
     const paged = await this.figma.pagedCopy(listed);
@@ -369,7 +383,7 @@ export class FigcraftService {
         "invalid_input",
         "This Figma file is kept page by page; update the app to save it.",
       );
-    const page = paged ? this.figma.page(paged, input.page) : null;
+    const page = paged ? this.figma.page(paged, input.page, input.part) : null;
     const resolved = page?.doc ?? listed;
     if (
       !DESIGN_EXTENSIONS.has(path.extname(resolved).toLowerCase()) &&
@@ -440,10 +454,12 @@ export class FigcraftService {
       // The page list is the import's: no engine, nothing opened.
       return {
         name: paged.meta.name,
-        pages: paged.meta.pages.map((page) => ({
+        // A page kept in parts lists each part (spec 48.2a: "Part n of m · frames").
+        pages: pageUnits(paged.meta.pages).map((page) => ({
           id: page.index,
           name: page.name,
           nodes: page.nodes,
+          part: page.part ? { n: page.part.n, m: page.part.m, frames: page.part.frames } : null,
         })),
         mtime_ms: (await stat(path.join(paged.dir, "meta.json"))).mtimeMs,
       };
@@ -477,11 +493,12 @@ export class FigcraftService {
    * not cached starts (or joins) one render of every page of that file (`renderAllPages`), so a
    * grid of 21 tiles reads the file once instead of 21 times.
    */
-  async render(input: { path: string; page?: string | null; scale: number }) {
+  async render(input: { path: string; page?: string | null; part?: number | null; scale: number }) {
     this.requireReady();
     const resolved = await this.resolveDesignPath(input.path);
     const paged = await this.figma.pagedCopy(resolved);
-    if (paged) return this.renderPagedPage(paged, input.page ?? null, input.scale);
+    if (paged)
+      return this.renderPagedPage(paged, input.page ?? null, input.scale, input.part ?? null);
     const mtime = (await stat(resolved)).mtimeMs;
     const key = renderKey(resolved, mtime, input.page ?? "", input.scale);
     const cached = this.renderCache.get(key);
@@ -593,25 +610,35 @@ export class FigcraftService {
     }
   }
 
-  async export(file: string, format: string, page?: string | null) {
+  async export(file: string, format: string, page?: string | null, part?: number | null) {
     this.requireReady();
     const resolved = await this.resolveDesignPath(file);
     const paged = await this.figma.pagedCopy(resolved);
     if (!paged) return this.engine.export(resolved, format);
     // A paged copy exports one page's document (the whole file would need every page at once).
-    const doc = await this.figma.pageDocument(paged, page);
+    const doc = await this.figma.pageDocument(paged, page, part);
     const exported = await this.engine.export(doc.path, format);
-    return { ...exported, name: `${paged.meta.name} - ${cleanName(doc.page.name)}.${format}` };
+    const suffix = doc.page.part ? ` (part ${doc.page.part.n})` : "";
+    return {
+      ...exported,
+      name: `${paged.meta.name} - ${cleanName(doc.page.name)}${suffix}.${format}`,
+    };
   }
 
   // ── paged Figma copies (spec 48.2c: a page at a time) ──
 
   /** A page's preview, from the page's own document or `.fig`; cached by that file's mtime. */
-  private async renderPagedPage(paged: PagedCopy, page: string | null, scale: number) {
-    const entry = findPage(paged.meta.pages, page);
+  private async renderPagedPage(
+    paged: PagedCopy,
+    page: string | null,
+    scale: number,
+    part: number | null,
+  ) {
+    const entry = findPage(paged.meta.pages, page, part);
     if (!entry?.dir || entry.nodes === 0)
       return { png: Buffer.alloc(0), empty: true, mtime_ms: null as number | null };
-    const source = this.figma.pagePreviewSource(paged, entry.name);
+    const n = entry.part?.n ?? null;
+    const source = this.figma.pagePreviewSource(paged, entry.name, n);
     // Synchronous, so pages queued together reach the page work queue in call order.
     const mtime = statSync(source).mtimeMs;
     const key = renderKey(source, mtime, entry.name, scale);
@@ -622,7 +649,8 @@ export class FigcraftService {
         running ??
         this.figma.pageJob(
           PAGE_JOB_PREVIEW,
-          async () => this.renderCache.get(key) ?? this.figma.pagePreview(paged, entry.name, scale),
+          async () =>
+            this.renderCache.get(key) ?? this.figma.pagePreview(paged, entry.name, scale, n),
           entry.bytes,
         );
       if (!running) {
@@ -632,7 +660,7 @@ export class FigcraftService {
       png = await rendering;
       this.cacheRender(key, png);
       // Drawn from the `.fig`, the page got its document in the same step: the same picture.
-      const after = this.figma.pagePreviewSource(paged, entry.name);
+      const after = this.figma.pagePreviewSource(paged, entry.name, n);
       if (after !== source)
         this.cacheRender(renderKey(after, statSync(after).mtimeMs, entry.name, scale), png);
     }
@@ -648,17 +676,20 @@ export class FigcraftService {
     scale: number,
     onPage?: (page: string, done: number, total: number) => void,
   ): Promise<void> {
-    const pages = [...paged.meta.pages].sort((a, b) => a.bytes - b.bytes || a.index - b.index);
+    const pages = pageUnits(paged.meta.pages).sort(
+      (a, b) => a.bytes - b.bytes || a.index - b.index,
+    );
     let done = 0;
     onPage?.("", 0, pages.length);
     // Queued together; the page work queue draws them lightest first.
     await Promise.all(
       pages.map(async (page) => {
-        await this.renderPagedPage(paged, page.name, scale).catch((error: unknown) =>
-          this.options.logger.warn(
-            { err: error instanceof Error ? error.message : String(error), page: page.index },
-            "figcraft page preview failed",
-          ),
+        await this.renderPagedPage(paged, page.name, scale, page.part?.n ?? null).catch(
+          (error: unknown) =>
+            this.options.logger.warn(
+              { err: error instanceof Error ? error.message : String(error), page: page.index },
+              "figcraft page preview failed",
+            ),
         );
         onPage?.(page.name, ++done, pages.length);
       }),

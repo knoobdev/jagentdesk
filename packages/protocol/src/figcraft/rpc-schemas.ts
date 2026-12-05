@@ -102,6 +102,8 @@ export const FigcraftFilesReadRequestSchema = request("figcraft.files.read.reque
   path: z.string(),
   /** A page name: the bytes open on that page in the editor (spec 48.2, a page tile). */
   page: z.string().nullable().optional(),
+  /** A page kept in parts (spec 48.2a): the part to open, from 1 (the first when omitted). */
+  part: z.number().nullable().optional(),
   /**
    * Spec 48.2c: answer with `downloadToken` for the daemon's HTTP download route instead of
    * `bytesBase64` (clients on a direct connection; the page is then chosen in the editor).
@@ -121,6 +123,8 @@ export const FigcraftFilesReadResponseSchema = response("figcraft.files.read.res
    */
   page: z.string().nullable().optional(),
   pages: z.array(z.string()).nullable().optional(),
+  /** The part of `page` these bytes are, for a page kept in parts (spec 48.2a). */
+  part: z.number().nullable().optional(),
 });
 
 export const FigcraftFilesWriteRequestSchema = request("figcraft.files.write.request", {
@@ -130,6 +134,8 @@ export const FigcraftFilesWriteRequestSchema = request("figcraft.files.write.req
   expectedMtime_ms: z.number().nullable().optional(),
   /** A Figma file kept page by page: the page these bytes are (`files.read`'s `page`). */
   page: z.string().nullable().optional(),
+  /** Its part (`files.read`'s `part`). */
+  part: z.number().nullable().optional(),
 });
 export const FigcraftFilesWriteResponseSchema = response("figcraft.files.write.response", {
   mtime_ms: z.number().nullable(),
@@ -158,6 +164,14 @@ export const FigcraftPageSchema = z.object({
   id: z.number(),
   name: z.string(),
   nodes: z.number(),
+  /**
+   * Spec 48.2a: a page too heavy to open whole is listed once per part, split by top-level
+   * frame (`Part n of m · frames`); `nodes` is the part's.
+   */
+  part: z
+    .object({ n: z.number(), m: z.number(), frames: z.array(z.string()) })
+    .nullable()
+    .optional(),
 });
 export type FigcraftPage = z.infer<typeof FigcraftPageSchema>;
 
@@ -174,6 +188,8 @@ export const FigcraftRenderRequestSchema = request("figcraft.render.request", {
   path: z.string(),
   /** Page name; omitted: the first page. */
   page: z.string().nullable().optional(),
+  /** A page kept in parts: the part (the first when omitted). */
+  part: z.number().nullable().optional(),
   scale: z.number(),
 });
 export const FigcraftRenderResponseSchema = response("figcraft.render.response", {
@@ -189,6 +205,8 @@ export const FigcraftExportRequestSchema = request("figcraft.export.request", {
   format: z.string(),
   /** A Figma file kept page by page: the page to export (the first page when omitted). */
   page: z.string().nullable().optional(),
+  /** A page kept in parts: the part (the first when omitted). */
+  part: z.number().nullable().optional(),
 });
 export const FigcraftExportResponseSchema = response("figcraft.export.response", {
   name: z.string(),

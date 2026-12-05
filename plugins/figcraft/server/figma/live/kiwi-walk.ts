@@ -44,6 +44,8 @@ export interface WalkField {
   array: boolean;
   /** Holds an index into the message's `blobs`. */
   blobRef: boolean;
+  /** A GUID naming a component (see SYMBOL_REF_FIELDS); set by CompiledSchema. */
+  symbolRef: boolean;
 }
 
 export interface WalkDef {
@@ -55,6 +57,14 @@ export interface WalkDef {
   /** Enum values by name. */
   values: Map<string, number>;
 }
+
+/**
+ * GUID fields that name the component an instance draws: `symbolData.symbolID`, an instance swap
+ * in `symbolOverrides` (`overriddenSymbolID`) and an instance-swap property's value
+ * (`componentPropAssignments[].value.guidValue`). A part of a split page keeps the components
+ * its instances name (scene-merge.ts).
+ */
+const SYMBOL_REF_FIELDS = new Set(["symbolID", "overriddenSymbolID", "guidValue"]);
 
 function isBlobRef(name: string, t: number, array: boolean): boolean {
   if (t !== T_UINT) return false;
@@ -87,6 +97,13 @@ export class CompiledSchema {
 
   constructor(schema: KiwiSchema) {
     this.defs = schema.defs.map(compileDef);
+    for (const def of this.defs)
+      for (const field of def.fields)
+        field.symbolRef =
+          !field.array &&
+          field.t === T_DEF &&
+          SYMBOL_REF_FIELDS.has(field.name) &&
+          this.defs[field.def]?.name === "GUID";
     const find = (name: string) => this.defs.findIndex((def) => def.name === name);
     this.message = find("Message");
     this.nodeChange = find("NodeChange");
@@ -137,6 +154,7 @@ function compileDef(def: KiwiDef): WalkDef {
       def: typeof field.type === "number" ? field.type : -1,
       array: field.array,
       blobRef: isBlobRef(field.name, t, field.array),
+      symbolRef: false,
     };
   });
   const byId: (WalkField | undefined)[] = [];
@@ -166,6 +184,8 @@ export class KiwiWalker {
   values = 0;
   /** Blob indices of the last node: start, end and value, three entries per index. */
   readonly refs: number[] = [];
+  /** Components the last node names (SYMBOL_REF_FIELDS): sessionID, localID pairs. */
+  readonly symbolRefs: number[] = [];
 
   hasGuid = false;
   guidS = 0;
@@ -289,6 +309,11 @@ export class KiwiWalker {
 
   field(field: WalkField, depth: number): void {
     if (!field.array) {
+      if (field.symbolRef) {
+        this.guid(field.def, depth + 1);
+        this.symbolRefs.push(this.gS, this.gL);
+        return;
+      }
       if (field.t === T_DEF) {
         this.def(field.def, depth + 1);
         return;
@@ -385,6 +410,7 @@ export class KiwiWalker {
     const depth = 1;
     this.values = 1;
     this.refs.length = 0;
+    this.symbolRefs.length = 0;
     this.hasGuid = false;
     this.type = -1;
     this.phase = -1;

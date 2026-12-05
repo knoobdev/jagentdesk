@@ -16,6 +16,8 @@ export interface EditorFrameProps {
   dark: boolean;
   /** The page to open on (a page tile was clicked); used for the first open only. */
   page?: string | null;
+  /** The part of `page` to open, for a Figma page kept in parts (spec 48.2a). */
+  part?: number | null;
   /** Changes when the user presses Reload after "This file changed on disk.". */
   reloadToken: number;
   onDirty: (dirty: boolean) => void;

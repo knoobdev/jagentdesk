@@ -7,7 +7,7 @@ import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { encodeSchema, type KiwiValue } from "../figma/live/kiwi.js";
 import { readFrameFile } from "../figma/live/scene-frames.js";
-import { encodeFrame, figWireFrame } from "../figma/live/wire.js";
+import { decodeFrame, encodeFrame, figWireFrame } from "../figma/live/wire.js";
 import { FAKE_LIVE_COOKIE } from "./fake-multiplayer.js";
 import { fakeLargeSchema } from "./fake-multiplayer-large-schema.js";
 
@@ -588,6 +588,8 @@ export interface FakeMultiplayerLarge {
   reject: boolean;
   /** Most connections being served at once (upgrade to JOIN_END or break). */
   peakOpen: number;
+  /** NodeChanges sent by clients (Save to Figma), one list per message; each is acknowledged. */
+  received: KiwiValue[][];
   close(): Promise<void>;
 }
 
@@ -610,6 +612,7 @@ export async function startFakeMultiplayerLarge(
     failures: new Map(),
     reject: false,
     peakOpen: 0,
+    received: [],
     close: async () => {
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -651,6 +654,21 @@ export async function startFakeMultiplayerLarge(
       }),
     );
   async function serve(ws: WebSocket, node: string, sessionID: number) {
+    ws.on("message", (data, isBinary) => {
+      if (!isBinary) return;
+      const message = decodeFrame(schema, new Uint8Array(data as Buffer));
+      if (message.type !== "NODE_CHANGES") return;
+      state.received.push(message.nodeChanges ?? []);
+      void send(
+        ws,
+        encodeFrame(schema, {
+          type: "NODE_CHANGES",
+          sessionID,
+          ackID: message.ackID,
+          nodeChanges: message.nodeChanges,
+        }),
+      ).catch(() => undefined);
+    });
     await send(ws, figWireFrame(schemaBytes));
     await send(ws, encodeFrame(schema, { type: "JOIN_START", sessionID }));
     const file = pageIds.has(node)

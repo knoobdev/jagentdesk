@@ -25,6 +25,8 @@ import {
   mergePages,
   pageDocPath,
   pageFigPath,
+  pageUnits,
+  unitKey,
   type FigmaPageEntry,
 } from "./paged-copy.js";
 import { compactDocument, mapFigmaIds } from "./save-plan.js";
@@ -68,6 +70,8 @@ export interface FigmaPageError {
 interface PendingSave {
   /** The page being saved (paged copies). */
   page?: number;
+  /** Its part, for a page kept in parts. */
+  part?: number;
   /** mtime of the working copy the plan was made from. */
   sourceMtime_ms: number;
   /** Unused since ADR-0089 (the Remote MCP path); kept so older meta files still parse. */
@@ -95,7 +99,7 @@ export interface FigmaFileMeta {
   /** `pages`: kept page by page (paged-copy.ts). Absent: one whole-file working copy. */
   layout?: "pages";
   pages?: FigmaPageEntry[];
-  /** Per page index: FigCraft id → Figma id, made on the page's first Save to Figma. */
+  /** Per page (`unitKey`): FigCraft id → Figma id, made on the page's first Save to Figma. */
   pageIdMaps?: Record<string, Record<string, string>>;
 }
 
@@ -390,12 +394,16 @@ export class FigmaWorkspace {
     }
   }
 
-  /** The page (by name; the first page without one) and the paths of its files. */
+  /**
+   * The page (by name; the first page without one) and the paths of its files. A page kept in
+   * parts answers with part `part` (its first without one).
+   */
   page(
     copy: PagedCopy,
     name: string | null | undefined,
+    part?: number | null,
   ): { page: FigmaPageEntry; fig: string; doc: string } {
-    const page = findPage(copy.meta.pages, name);
+    const page = findPage(copy.meta.pages, name, part);
     if (!page) throw new FigmaError("not_found", "This Figma file has no pages.");
     const fig = pageFigPath(copy.dir, copy.meta.name, page);
     const doc = pageDocPath(copy.dir, copy.meta.name, page);
@@ -414,8 +422,9 @@ export class FigmaWorkspace {
   async pageDocument(
     copy: PagedCopy,
     name: string | null | undefined,
+    part?: number | null,
   ): Promise<{ page: FigmaPageEntry; path: string }> {
-    const { page, fig, doc } = this.page(copy, name);
+    const { page, fig, doc } = this.page(copy, name, part);
     if (existsSync(doc)) return { page, path: doc };
     let making = this.preparing.get(doc);
     if (!making) {
@@ -430,8 +439,8 @@ export class FigmaWorkspace {
   }
 
   /** What a page's preview is drawn from: its document once made (it may be edited), else its `.fig`. */
-  pagePreviewSource(copy: PagedCopy, name: string): string {
-    const { fig, doc } = this.page(copy, name);
+  pagePreviewSource(copy: PagedCopy, name: string, part?: number | null): string {
+    const { fig, doc } = this.page(copy, name, part);
     return existsSync(doc) ? doc : fig;
   }
 
@@ -439,8 +448,13 @@ export class FigmaWorkspace {
    * A page's preview (run as page work). A page without its document yet gets it from the same
    * open of its `.fig`, so by the time every preview is drawn every page opens without waiting.
    */
-  async pagePreview(copy: PagedCopy, name: string, scale: number): Promise<Buffer> {
-    const { page, fig, doc } = this.page(copy, name);
+  async pagePreview(
+    copy: PagedCopy,
+    name: string,
+    scale: number,
+    part?: number | null,
+  ): Promise<Buffer> {
+    const { page, fig, doc } = this.page(copy, name, part);
     if (existsSync(doc)) return this.engine.renderOnce(doc, page, scale);
     const prepared = await this.engine.preparePage(fig, doc, page, scale);
     return prepared.png ?? Buffer.alloc(0);
@@ -449,7 +463,7 @@ export class FigmaWorkspace {
   /** Records that the editor saved a page, so Save to Figma diffs it. */
   async pageEdited(copy: PagedCopy, page: FigmaPageEntry): Promise<void> {
     const meta = (await readMeta(copy.dir)) ?? copy.meta;
-    const entry = meta.pages?.find((other) => other.index === page.index);
+    const entry = pageUnits(meta.pages ?? []).find((other) => unitKey(other) === unitKey(page));
     if (!entry) return;
     entry.editedAt_ms = Date.now();
     await writeMeta(copy.dir, meta);
@@ -521,12 +535,13 @@ export class FigmaWorkspace {
       ];
     meta.pageIdMaps ??= {};
     const maps = meta.pageIdMaps;
-    return meta.pages.flatMap((page) => {
+    return pageUnits(meta.pages).flatMap((page) => {
       const fig = pageFigPath(dir, meta.name, page);
       const doc = pageDocPath(dir, meta.name, page);
       if (!page.dir || !fig || !doc || !page.editedAt_ms || !existsSync(doc)) return [];
       const baselineJson = path.join(dir, page.dir, "baseline.json");
-      maps[String(page.index)] ??= {};
+      const key = unitKey(page);
+      maps[key] ??= {};
       return [
         {
           page,
@@ -535,7 +550,7 @@ export class FigmaWorkspace {
           treeFile: path.join(dir, page.dir, TREE_FILE),
           baselineJson,
           baselineReady: existsSync(baselineJson),
-          idMap: maps[String(page.index)],
+          idMap: maps[key],
         },
       ];
     });
@@ -597,12 +612,14 @@ export class FigmaWorkspace {
       };
     const units = this.saveUnits(file, meta);
     // A stopped save of a page goes first.
-    if (meta.pending?.page !== undefined)
-      units.sort(
-        (a, b) =>
-          Number(b.page?.index === meta.pending?.page) -
-          Number(a.page?.index === meta.pending?.page),
-      );
+    if (meta.pending?.page !== undefined) {
+      const stopped = (unit: SaveUnit) =>
+        Number(
+          unit.page?.index === meta.pending?.page &&
+            (unit.page?.part?.n ?? undefined) === meta.pending?.part,
+        );
+      units.sort((a, b) => stopped(b) - stopped(a));
+    }
     const notSaved: FigcraftFigmaNotSaved[] = [];
     let done = 0;
     let total = 0;
@@ -657,7 +674,9 @@ export class FigmaWorkspace {
   ): Promise<FigmaSaveResult> {
     const base = { batchesDone: 0, batchesTotal: 0, notSaved: [] as FigcraftFigmaNotSaved[] };
     const mine = (pending: PendingSave | null): pending is PendingSave =>
-      pending !== null && (pending.page ?? null) === (unit.page?.index ?? null);
+      pending !== null &&
+      (pending.page ?? null) === (unit.page?.index ?? null) &&
+      (pending.part ?? null) === (unit.page?.part?.n ?? null);
     const mtime = (await stat(unit.current)).mtimeMs;
     if (!mine(meta.pending) || !meta.pending.live || meta.pending.sourceMtime_ms !== mtime) {
       if (mine(meta.pending) && meta.pending.live && meta.pending.done > 0)
@@ -688,6 +707,7 @@ export class FigmaWorkspace {
       }
       meta.pending = {
         ...(unit.page ? { page: unit.page.index } : {}),
+        ...(unit.page?.part ? { part: unit.page.part.n } : {}),
         sourceMtime_ms: mtime,
         batches: [],
         live: splitLiveBatches(plan.ops),
@@ -731,7 +751,8 @@ export class FigmaWorkspace {
     await writeFile(unit.baselineJson, JSON.stringify(current));
     if (!unit.page) meta.baseline = "ready";
     else {
-      const entry = meta.pages?.find((page) => page.index === unit.page?.index);
+      const done = unit.page;
+      const entry = pageUnits(meta.pages ?? []).find((page) => unitKey(page) === unitKey(done));
       if (entry && (await stat(unit.current)).mtimeMs === mtime) entry.editedAt_ms = null;
     }
     const notSaved = pending.notSaved;

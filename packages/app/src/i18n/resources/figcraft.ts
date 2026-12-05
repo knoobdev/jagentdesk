@@ -34,6 +34,8 @@ export const figcraftStrings = {
     open: "Open",
     pages: "{{count}} pages",
     emptyPage: "Empty page",
+    // Spec 48.2a: a page too heavy to open whole, split by top-level frame.
+    part: "Part {{n}} of {{m}} · {{frames}}",
     rendering: "Rendering…",
     renderFailed: "Could not render this page.",
     selectFile: "Choose a design on the left.",
