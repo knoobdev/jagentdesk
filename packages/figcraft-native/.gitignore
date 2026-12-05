@@ -1,0 +1,2 @@
+# Built addons (93 MB each); CI builds them per platform.
+*.node
