@@ -40,6 +40,8 @@ const WATCH_RENEW_MS = 30_000;
 const COMMENTS_REFRESH_MS = 60_000;
 /** After input in the editor, while following or showing pins: ask about a stop or a pin click. */
 const BRIDGE_AFTER_INPUT_MS = 150;
+/** Right after following starts (a page may still be fitting its view), a stop is not yours. */
+const FOLLOW_SETTLE_MS = 2000;
 const PIN_COLOR = "#7b61ff";
 
 export function useFigmaPresence(serverId: string, path: string, enabled: boolean) {
@@ -179,14 +181,22 @@ export function usePresenceBridge(input: {
   );
   const followed = following ? input.viewers.find((viewer) => viewer.id === following) : undefined;
 
+  const followedAt = useRef(0);
   const handle = useCallback((answer: BridgeAnswer | null) => {
     if (!answer) return;
     if (answer.clicked) callbacks.current.clicked(answer.clicked);
-    // Following stopped in the editor (you panned or zoomed, or Escape).
-    if (followedOn.current && answer.follow === null && !opening.current) {
-      followedOn.current = null;
-      callbacks.current.stop();
+    if (!followedOn.current || answer.follow !== null || opening.current) return;
+    // A page just opened fits its view in its first frames, which FigCraft reads as "you moved":
+    // follow again once, right away. Later, a stop is yours (you panned or zoomed, or Escape).
+    const client = Number(followedOn.current.split("@")[0]);
+    const editorNow = lastEditor.current;
+    if (Date.now() - followedAt.current < FOLLOW_SETTLE_MS && editorNow) {
+      followedAt.current = 0;
+      void editorNow.execute("collab.follow", { client }).catch(() => null);
+      return;
     }
+    followedOn.current = null;
+    callbacks.current.stop();
   }, []);
 
   // What the editor shows, sent only when it changed (or a page's document was opened).
@@ -236,6 +246,7 @@ export function usePresenceBridge(input: {
     const key = `${client}@${editor.page ?? ""}`;
     if (followedOn.current === key) return;
     followedOn.current = key;
+    followedAt.current = Date.now();
     // The bridge has their viewport by now (the effect above ran first in this render).
     void editor
       .execute("collab.follow", { client })
