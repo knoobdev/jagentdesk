@@ -8,6 +8,18 @@ import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
 // browser engine, so iOS and Android show previews and the agent chat; the web and Electron
 // implementation is editor-frame.web.tsx.
 
+/**
+ * The open editor, for the presence and comments of a Figma file (spec 48.2e): FigCraft commands
+ * (`collab.bridge`, `collab.follow`) and the page open in it.
+ */
+export interface EditorHandle {
+  execute(command: string, params?: unknown): Promise<unknown>;
+  /** The page whose document is open (a Figma copy kept page by page); null otherwise. */
+  page: string | null;
+  /** Opens another page of a paged copy (the page left is saved first when changed). */
+  openPage(name: string): Promise<boolean>;
+}
+
 export interface EditorFrameProps {
   serverId: string;
   file: Pick<FigcraftFile, "path" | "name" | "mtime_ms">;
@@ -22,6 +34,8 @@ export interface EditorFrameProps {
   onSaved: (mtime_ms: number | null, path: string) => void;
   onSaveFailed: (name: string, reason: string) => void;
   onReady?: () => void;
+  /** The editor once a document is open in it (again after each page switch); null when gone. */
+  onEditor?: (editor: EditorHandle | null) => void;
 }
 
 export function FigcraftEditorFrame(_props: EditorFrameProps) {
