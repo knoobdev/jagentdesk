@@ -66,6 +66,11 @@ export declare class FigcraftDoc {
   apply(script: string): Promise<string>;
   /** Atomic `.figcraft` write; the encode runs from a snapshot off the document's thread. */
   saveFigcraft(path: string): Promise<WriteResult>;
+  /**
+   * A `.figcraft` copy with the current page as its opening page, without rendering a thumbnail
+   * (`thumbnail`: a PNG stored as given). The document itself stays unsaved.
+   */
+  writeCopy(path: string, thumbnail?: Buffer | null): Promise<WriteResult>;
   exportFig(path: string): Promise<WriteResult>;
   /** FigCraft JSON streamed to a file. */
   exportJson(path: string): Promise<WriteResult>;

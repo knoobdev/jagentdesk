@@ -18,6 +18,8 @@ figcraft-doc = { path = "../../vendor/figcraft/crates/doc" }
 figcraft-format = { path = "../../vendor/figcraft/crates/format" }
 figcraft-render = { path = "../../vendor/figcraft/crates/render" }
 figcraft-mcp = { path = "../../vendor/figcraft/crates/mcp" }
+# FigCraft's own pin (vendor/figcraft/Cargo.toml): `writeCopy` builds the archive itself.
+craft-figcraft-format = { git = "https://github.com/storytold/craft-libs", rev = "d00725a7ad5f9aeecf32686d600ea4ba376b83ed" }
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
 serde_json = { version = "1", features = ["float_roundtrip"] }

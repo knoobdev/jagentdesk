@@ -30,6 +30,14 @@ covers the module.
   `crypto` share those threads.
 - **Save encodes from a snapshot** (`FileSnapshot`) on a thread of its own, so renders and agent
   edits keep running while a large `.figcraft` encodes. Edits made during the encode stay unsaved.
+- **`writeCopy` encodes a copy 30× faster than `saveFigcraft`** (a 50 k-layer Figma page: 0.3 s
+  against 8.5 s). FigCraft's encoder (`figcraft_format::save_bytes_with_history`) serializes
+  `document.json` straight into the zip's deflater, one small write per JSON token, and flate2
+  zero-fills its output buffer on every write; it also renders a thumbnail of the first page.
+  `writeCopy` serializes into memory first, deflates once and stores the thumbnail it is given.
+  A document with versions, branches or a published library falls back to FigCraft's encoder.
+  The same cost is in every `.figcraft` save FigCraft makes, the editor's included; the upstream
+  fix is a buffered writer in craft-libs `add_document_json`.
 - **Documents stay open.** `plugins/figcraft/server/engine.ts` keeps up to three documents open,
   keyed by path and mtime, and closes one after five idle minutes. A render after an import or a
   convert reuses the parsed document and never re-encodes. A file that changed on disk opens

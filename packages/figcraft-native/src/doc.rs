@@ -182,6 +182,29 @@ fn render_page(doc: &Document, page: NodeId, scale: f64, max_side: Option<u32>) 
 }
 
 /// Write `bytes` through a temp file and a rename (the reader never sees half a file).
+/// A `.figcraft` archive of `doc`. FigCraft's encoder serializes `document.json` straight into the
+/// deflater, one small write per JSON token, and flate2 zero-fills its output buffer on every
+/// write: 7–13 s for a 50 k-layer page. Serialized into memory first and deflated in one go, the
+/// same archive takes a fraction of that. Documents with a version history, branches or a
+/// published library keep FigCraft's own encoder, which writes those too.
+fn copy_bytes(doc: &Document, thumbnail: Option<&[u8]>, versions: &[figcraft_format::Version], branches: &[figcraft_format::Branch]) -> R<Vec<u8>> {
+    if !versions.is_empty() || !branches.is_empty() || doc.published.is_some() {
+        return figcraft_format::save_bytes_with_history(doc, thumbnail, versions, branches).map_err(text);
+    }
+    let mut json = Vec::new();
+    figcraft_format::write_json(doc, &mut json).map_err(text)?;
+    let mut z = craft_figcraft_format::ArchiveWriter::new();
+    z.add("document.json", &json, craft_figcraft_format::Compression::Level(3)).map_err(text)?;
+    drop(json);
+    for (hash, image) in &doc.images {
+        z.add(&format!("images/{hash}"), image.bytes.as_slice(), craft_figcraft_format::Compression::Stored).map_err(text)?;
+    }
+    if let Some(png) = thumbnail {
+        z.add("thumbnail.png", png, craft_figcraft_format::Compression::Stored).map_err(text)?;
+    }
+    z.finish().map_err(text)
+}
+
 fn write_atomic(path: &str, bytes: &[u8]) -> R<()> {
     figcraft_format::write_file_atomic(Path::new(path), bytes).map_err(|e| format!("couldn't write {path}: {e}"))
 }
@@ -323,6 +346,40 @@ impl FigcraftDoc {
     /// Save as `.figcraft` (content, thumbnail, version history), atomically. The encode runs on a
     /// thread of its own from a snapshot, so this document keeps answering meanwhile; edits made
     /// during the encode stay unsaved.
+    /// A `.figcraft` copy of this document with its current page as the opening page, encoded
+    /// off the document's thread without rendering a thumbnail (`thumbnail` is stored as given:
+    /// the daemon passes the page preview it already drew). The document stays unsaved: the copy
+    /// is another file (a Figma page's document made from its `.fig`).
+    #[napi(ts_return_type = "Promise<WriteResult>")]
+    pub fn write_copy<'env>(&self, env: &'env Env, path: String, thumbnail: Option<Buffer>) -> Result<Object<'env>> {
+        let (deferred, promise) = env.create_deferred::<WriteResult, _>()?;
+        let thumbnail = thumbnail.map(|b| b.to_vec());
+        self.actor.send(Box::new(move |s: &mut Session| {
+            let started = Instant::now();
+            let (doc, page, versions, branches) = match s.ds() {
+                Ok(ds) => (ds.doc.clone(), ds.page, ds.versions.clone(), ds.branches.clone()),
+                Err(e) => return deferred.reject(Error::from_reason(e.to_string())),
+            };
+            let spawned = std::thread::Builder::new().name("figcraft-copy".into()).stack_size(256 << 20).spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> R<usize> {
+                    let mut doc = (*doc).clone();
+                    doc.current_page = Some(page);
+                    let bytes = copy_bytes(&doc, thumbnail.as_deref(), &versions, &branches)?;
+                    write_atomic(&path, &bytes)?;
+                    Ok(bytes.len())
+                }))
+                .unwrap_or_else(|p| Err(panic_message(p.as_ref())));
+                match result {
+                    Ok(len) => deferred.resolve(move |_| Ok(WriteResult { bytes: len as f64, warnings: Vec::new(), ms: elapsed(started) })),
+                    Err(e) => deferred.reject(Error::from_reason(e)),
+                }
+            });
+            // A thread that failed to start drops the deferred, which rejects the promise.
+            let _ = spawned;
+        }))?;
+        Ok(promise)
+    }
+
     #[napi(ts_return_type = "Promise<WriteResult>")]
     pub fn save_figcraft<'env>(&self, env: &'env Env, path: String) -> Result<Object<'env>> {
         let (deferred, promise) = env.create_deferred::<WriteResult, _>()?;
