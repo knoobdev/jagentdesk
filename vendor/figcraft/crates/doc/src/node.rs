@@ -6,6 +6,7 @@ use crate::props::{
     StrokeProps,
 };
 use crate::proto::{Interaction, Overflow, ScrollPosition};
+use crate::rare::Rare;
 use crate::shared::Shared;
 use crate::styles::{CollectionId, ModeId, StyleRefs, VariableId};
 use crate::text::TextData;
@@ -455,6 +456,11 @@ impl NodeKind {
     }
 }
 
+// JAgentDesk (ADR-0088): the fields below that are usually at their default are `Rare` (one
+// pointer each) instead of inline, and so is `layout` (boxed): a node went from 1,400 to under
+// 1,000 bytes.
+crate::rare_default!(StrokeProps, ChildLayout, StyleRefs);
+
 /// One node of the scene graph.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
@@ -484,7 +490,7 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "is_default")]
     pub strokes: Vec<Paint>,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub stroke: StrokeProps,
+    pub stroke: Rare<StrokeProps>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub effects: Vec<Effect>,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -493,9 +499,9 @@ pub struct Node {
     pub constraints: Constraints,
     /// Auto layout (frame-like nodes only).
     #[serde(default, skip_serializing_if = "is_default")]
-    pub layout: Option<AutoLayout>,
+    pub layout: Option<Box<AutoLayout>>,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub child_layout: ChildLayout,
+    pub child_layout: Rare<ChildLayout>,
     /// Clip content (frames).
     #[serde(default, skip_serializing_if = "is_default")]
     pub clip: bool,
@@ -519,7 +525,7 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "is_default")]
     pub scroll_position: ScrollPosition,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub styles: StyleRefs,
+    pub styles: Rare<StyleRefs>,
     /// Variable bindings: field name ("fills/0/color", "width", "cornerRadius", "characters", …) → id.
     #[serde(default, skip_serializing_if = "is_default")]
     pub bound: BTreeMap<String, VariableId>,
@@ -737,12 +743,12 @@ impl Node {
             height: height.max(0.0),
             fills,
             strokes,
-            stroke,
+            stroke: stroke.into(),
             effects: Vec::new(),
             corners,
             constraints: Constraints::default(),
             layout: None,
-            child_layout: ChildLayout::default(),
+            child_layout: Rare::unset(),
             clip,
             is_mask: false,
             mask_type: MaskType::Alpha,
@@ -752,7 +758,7 @@ impl Node {
             interactions: Vec::new(),
             overflow: Default::default(),
             scroll_position: Default::default(),
-            styles: StyleRefs::default(),
+            styles: Rare::unset(),
             bound: BTreeMap::new(),
             var_modes: BTreeMap::new(),
             scale_factor: 1.0,

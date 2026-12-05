@@ -590,7 +590,7 @@ fn outline_stroke_outlines_a_text_without_a_stroke() {
     assert_eq!(ids.len(), 1, "one outline: {out}");
     let v = node(&s, ids[0]);
     assert!(matches!(v.kind, NodeKind::Vector { .. }), "the glyphs become a vector");
-    assert_eq!((&v.fills, v.styles.fill), (&before.fills, before.styles.fill), "filled as the text was, colour style too");
+    assert_eq!((&v.fills, v.styles.fill.clone()), (&before.fills, before.styles.fill.clone()), "filled as the text was, colour style too");
     assert_eq!(s.doc().unwrap().node(page).unwrap().children, ids, "the outline stands in for the text");
     assert_eq!(s.selection(), ids, "the outline is selected");
     s.undo().unwrap();

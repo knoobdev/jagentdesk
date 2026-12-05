@@ -90,7 +90,8 @@ pub fn specs() -> Vec<CommandSpec> {
                         || n.kind.text().is_some_and(|t| t.links_text_style(&sid)))
                 {
                     let n = doc.get_mut(nid)?;
-                    for r in [&mut n.styles.fill, &mut n.styles.stroke, &mut n.styles.effect, &mut n.styles.grid, &mut n.styles.text] {
+                    for r in n.styles.get_mut().into_iter().flat_map(|st| [&mut st.fill, &mut st.stroke, &mut st.effect, &mut st.grid, &mut st.text])
+                    {
                         if r.as_deref() == Some(sid.as_str()) {
                             *r = None;
                         }
@@ -886,7 +887,8 @@ pub fn sync_list_styles(doc: &mut Document, before: &Document, ids: &[NodeId]) {
             continue;
         }
         let Ok(n) = doc.get_mut(id) else { continue };
-        for (gone, r) in [(fill, &mut n.styles.fill), (stroke, &mut n.styles.stroke), (effect, &mut n.styles.effect), (grid, &mut n.styles.grid)] {
+        let Some(st) = n.styles.get_mut() else { continue };
+        for (gone, r) in [(fill, &mut st.fill), (stroke, &mut st.stroke), (effect, &mut st.effect), (grid, &mut st.grid)] {
             if gone {
                 *r = None;
             }

@@ -11,8 +11,8 @@ use figcraft_doc::geom::Affine;
 use figcraft_doc::proto::{Interaction, Overflow, ScrollPosition};
 use figcraft_doc::{
     Annotation, AutoLayout, BoardItem, BoolOp, ChildLayout, CodeLink, CollectionId, Constraints, Corners, DevResource, DevStatus, Effect,
-    ExportSetting, Guide, LayoutGrid, MaskType, Measurement, ModeId, Node, NodeKind, Region, Segment, Shared, StrokeProps, StyleRefs, VariableId,
-    VectorNetwork, Vertex,
+    ExportSetting, Guide, LayoutGrid, MaskType, Measurement, ModeId, Node, NodeKind, Rare, Region, Segment, Shared, StrokeProps, StyleRefs,
+    VariableId, VectorNetwork, Vertex,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,12 +41,12 @@ macro_rules! delta_fields {
         fn diff_table_fields(src: &Node, node: &Node, out: &mut Vec<FieldDelta>) {
             $(
                 if !$beq(&node.$bfield, &src.$bfield) {
-                    out.push(FieldDelta::$bvar(Box::new(node.$bfield.clone())));
+                    out.push(FieldDelta::$bvar(Box::new(WireField::<$bty>::wire(&node.$bfield))));
                 }
             )*
             $(
                 if !$veq(&node.$vfield, &src.$vfield) {
-                    out.push(FieldDelta::$vvar(node.$vfield.clone()));
+                    out.push(FieldDelta::$vvar(WireField::<$vty>::wire(&node.$vfield)));
                 }
             )*
         }
@@ -61,12 +61,52 @@ macro_rules! delta_fields {
                         .ok_or_else(|| Error::Decode(format!("invalid vector ref {idx}")))?;
                     node.kind = NodeKind::Vector { network: net.clone() };
                 }
-                $( FieldDelta::$bvar(v) => node.$bfield = *v, )*
-                $( FieldDelta::$vvar(v) => node.$vfield = v, )*
+                $( FieldDelta::$bvar(v) => node.$bfield = WireField::<$bty>::unwire(*v), )*
+                $( FieldDelta::$vvar(v) => node.$vfield = WireField::<$vty>::unwire(v), )*
             }
             Ok(())
         }
     };
+}
+
+/// JAgentDesk (ADR-0088): a node field as its delta carries it. Most fields travel as they are;
+/// the ones `Node` keeps out of line (`Rare`, a boxed auto layout) travel as their values, so the
+/// wire format is unchanged.
+trait WireField<W> {
+    fn wire(&self) -> W;
+    fn unwire(w: W) -> Self;
+}
+
+impl<T: Clone> WireField<T> for T {
+    fn wire(&self) -> T {
+        self.clone()
+    }
+    fn unwire(w: T) -> Self {
+        w
+    }
+}
+
+macro_rules! rare_wire {
+    ($($t:ty),*) => {$(
+        impl WireField<$t> for Rare<$t> {
+            fn wire(&self) -> $t {
+                (**self).clone()
+            }
+            fn unwire(w: $t) -> Self {
+                Rare::new(w)
+            }
+        }
+    )*};
+}
+rare_wire!(StrokeProps, ChildLayout, StyleRefs);
+
+impl WireField<Option<AutoLayout>> for Option<Box<AutoLayout>> {
+    fn wire(&self) -> Option<AutoLayout> {
+        self.as_deref().cloned()
+    }
+    fn unwire(w: Option<AutoLayout>) -> Self {
+        w.map(Box::new)
+    }
 }
 
 delta_fields! {

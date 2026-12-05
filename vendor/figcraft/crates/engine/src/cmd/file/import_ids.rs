@@ -155,8 +155,8 @@ impl Renames {
         let ids: Vec<NodeId> = doc.ids().collect();
         for id in ids {
             let Some(n) = doc.node_mut(id) else { continue };
-            let links = [&mut n.styles.fill, &mut n.styles.stroke, &mut n.styles.effect, &mut n.styles.grid, &mut n.styles.text];
-            for s in links.into_iter().flatten() {
+            let links = n.styles.get_mut().into_iter().flat_map(|st| [&mut st.fill, &mut st.stroke, &mut st.effect, &mut st.grid, &mut st.text]);
+            for s in links.flatten() {
                 rename(styles, s);
             }
             if let NodeKind::Text(t) = &mut n.kind {

@@ -57,7 +57,7 @@ fn automatic_wrapped_line_alignment_follows_the_cross_axis() {
         let mut doc = Document::new("Wrapped alignment");
         let p = page(&doc);
         let frame = add(&mut doc, p, NodeKind::Frame, "Wrapped", 0.0, 0.0, 100.0, 100.0);
-        doc.node_mut(frame).unwrap().layout = Some(AutoLayout { wrap: true, cross_align, ..AutoLayout::default() });
+        doc.node_mut(frame).unwrap().layout = Some(Box::new(AutoLayout { wrap: true, cross_align, ..AutoLayout::default() }));
         let exported = entries(&export(&doc).unwrap().0);
         assert_eq!(shape(&exported, "Wrapped")["layoutAlignContent"], expected);
     }
@@ -318,7 +318,7 @@ fn flex_layout_round_trips_with_its_child_order() {
     }
     let second = named(&doc, "Second");
     doc.node_mut(second).unwrap().child_layout.sizing_h = Sizing::Fill;
-    doc.node_mut(frame).unwrap().layout = Some(AutoLayout {
+    doc.node_mut(frame).unwrap().layout = Some(Box::new(AutoLayout {
         mode: LayoutMode::Horizontal,
         gap: 12.0,
         cross_gap: 6.0,
@@ -328,7 +328,7 @@ fn flex_layout_round_trips_with_its_child_order() {
         wrap: true,
         strokes_included: false,
         ..AutoLayout::default()
-    });
+    }));
 
     let (back, e, _) = roundtrip(&doc);
     let s = shape(&e, "Row");
@@ -361,7 +361,7 @@ fn grid_layout_keeps_tracks_and_cells() {
         n.child_layout.grid_column = Some(0);
         n.child_layout.grid_column_span = 2;
     }
-    doc.node_mut(frame).unwrap().layout = Some(AutoLayout {
+    doc.node_mut(frame).unwrap().layout = Some(Box::new(AutoLayout {
         mode: LayoutMode::Grid,
         grid_columns: 3,
         grid_rows: 2,
@@ -370,7 +370,7 @@ fn grid_layout_keeps_tracks_and_cells() {
         gap: 5.0,
         cross_gap: 7.0,
         ..AutoLayout::default()
-    });
+    }));
     let (back, e, _) = roundtrip(&doc);
     let s = shape(&e, "Grid");
     assert_eq!(s["layoutGridColumns"], json!([{"type": "fixed", "value": 50}, {"type": "flex", "value": 2}, {"type": "fixed", "value": 75}]));
@@ -881,7 +881,8 @@ fn grid_children_beyond_the_declared_rows_get_implicit_rows() {
     for i in 0..5 {
         add(&mut doc, frame, NodeKind::Rectangle, &format!("Item {i}"), 0.0, 0.0, 10.0, 10.0);
     }
-    doc.node_mut(frame).unwrap().layout = Some(AutoLayout { mode: LayoutMode::Grid, grid_columns: 2, grid_rows: 1, ..AutoLayout::default() });
+    doc.node_mut(frame).unwrap().layout =
+        Some(Box::new(AutoLayout { mode: LayoutMode::Grid, grid_columns: 2, grid_rows: 1, ..AutoLayout::default() }));
     let (bytes, warnings) = export(&doc).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
     let e = entries(&bytes);

@@ -50,7 +50,7 @@ fn make_node(doc: &mut Document, parent: NodeId, at: (f64, f64), text: &str, roo
     let frame = add(doc, parent, NodeKind::Frame, "Mind map node", at, (MIND_MIN_W, line), |n| {
         n.fills.clear();
         n.clip = false;
-        n.layout = Some(AutoLayout { padding: [0.0; 4], ..AutoLayout::default() });
+        n.layout = Some(Box::new(AutoLayout { padding: [0.0; 4], ..AutoLayout::default() }));
         n.child_layout.sizing_h = Sizing::Hug;
         n.child_layout.sizing_v = Sizing::Hug;
         n.child_layout.min_w = Some(MIND_MIN_W);

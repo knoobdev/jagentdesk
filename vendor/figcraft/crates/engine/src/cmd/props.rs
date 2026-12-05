@@ -351,7 +351,7 @@ fn text_mut<'a>(cmd: &str, n: &'a mut Node) -> Result<&'a mut TextData> {
 }
 
 fn ensure_layout(n: &mut Node) -> &mut AutoLayout {
-    n.layout.get_or_insert_with(|| AutoLayout { padding: [0.0; 4], gap: 0.0, ..Default::default() })
+    n.layout.get_or_insert_with(|| Box::new(AutoLayout { padding: [0.0; 4], gap: 0.0, ..Default::default() }))
 }
 
 /// The keys that set a frame's auto layout (through [`layout_mut`]).
@@ -865,7 +865,7 @@ fn apply_sizing(cmd: &str, doc: &mut Document, id: NodeId, k: &str, v: &Value) -
         }
         "absolute" | "ignoreAutoLayout" => {
             let on = bool_of(v).ok_or_else(|| bad(cmd, "`absolute` must be a boolean"))?;
-            let cl = &mut doc.get_mut(id)?.child_layout;
+            let cl = &mut *doc.get_mut(id)?.child_layout;
             cl.absolute = on;
             // An absolute child can't fill: it keeps its current size.
             if on {
@@ -911,7 +911,7 @@ fn apply_sizing(cmd: &str, doc: &mut Document, id: NodeId, k: &str, v: &Value) -
                     Some(f64_of(other).ok_or_else(|| bad(cmd, format!("`{k}` must be a 0-based index, \"auto\" or null")))?.clamp(0.0, 999.0) as u32)
                 }
             };
-            let cl = &mut doc.get_mut(id)?.child_layout;
+            let cl = &mut *doc.get_mut(id)?.child_layout;
             if k.starts_with("gridColumn") {
                 cl.grid_column = val;
             } else {
@@ -924,7 +924,7 @@ fn apply_sizing(cmd: &str, doc: &mut Document, id: NodeId, k: &str, v: &Value) -
                 Value::String(s) if s.eq_ignore_ascii_case("auto") => None,
                 other => Some(enum_of(other).ok_or_else(|| bad(cmd, format!("`{k}`: min|center|max|auto")))?),
             };
-            let cl = &mut doc.get_mut(id)?.child_layout;
+            let cl = &mut *doc.get_mut(id)?.child_layout;
             if k.contains('H') {
                 cl.grid_align_h = val;
             } else {
@@ -933,7 +933,7 @@ fn apply_sizing(cmd: &str, doc: &mut Document, id: NodeId, k: &str, v: &Value) -
         }
         "gridColumnSpan" | "gridRowSpan" => {
             let span = f64_of(v).ok_or_else(|| bad(cmd, format!("`{k}` must be a number")))?.clamp(1.0, 1000.0) as u32;
-            let cl = &mut doc.get_mut(id)?.child_layout;
+            let cl = &mut *doc.get_mut(id)?.child_layout;
             if k == "gridColumnSpan" {
                 cl.grid_column_span = span;
             } else {
@@ -1523,7 +1523,7 @@ fn set_sizing(cmd: &str, doc: &mut Document, id: NodeId, s: Sizing, horizontal: 
             .filter(|c| *c != id)
             .all(|c| doc.node(c).is_some_and(|c| (if horizontal { c.child_layout.sizing_h } else { c.child_layout.sizing_v }) == Sizing::Fill));
         if along || others_fill {
-            let cl = &mut doc.get_mut(p)?.child_layout;
+            let cl = &mut *doc.get_mut(p)?.child_layout;
             let ps = if horizontal { &mut cl.sizing_h } else { &mut cl.sizing_v };
             if *ps == Sizing::Hug {
                 *ps = Sizing::Fixed;

@@ -1259,11 +1259,12 @@ fn apply_child_layout(v: &Value, cell: Option<&Value>, node: &mut figcraft_doc::
     {
         node.plugin_data.insert("penpot.unsupported.itemLayout".into(), "true".into());
     }
+    let child_layout = &mut *node.child_layout;
     for (key, target) in [
-        ("layoutItemMinW", &mut node.child_layout.min_w),
-        ("layoutItemMaxW", &mut node.child_layout.max_w),
-        ("layoutItemMinH", &mut node.child_layout.min_h),
-        ("layoutItemMaxH", &mut node.child_layout.max_h),
+        ("layoutItemMinW", &mut child_layout.min_w),
+        ("layoutItemMaxW", &mut child_layout.max_w),
+        ("layoutItemMinH", &mut child_layout.min_h),
+        ("layoutItemMaxH", &mut child_layout.max_h),
     ] {
         if v.get(key).is_some() {
             *target = Some(number(v, key, 0.0).max(0.0));
@@ -3442,7 +3443,7 @@ impl LayerImport<'_, '_> {
                 if !node.kind.is_frame_like() {
                     warn(self.warnings, "Layout on non-frame-like Penpot layer retained as metadata".into());
                 } else {
-                    node.layout = layout;
+                    node.layout = layout.map(Box::new);
                 }
             }
         }

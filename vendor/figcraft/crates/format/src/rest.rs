@@ -54,7 +54,7 @@ use figcraft_doc::color::{Paint, PaintKind};
 use figcraft_doc::geom::{Affine, BezPath, Rect, Shape};
 use figcraft_doc::proto::Flow;
 use figcraft_doc::{
-    BoolOp, Document, ImageData, LayoutMode, Node, NodeId, NodeKind, PropDef, Style, StyleKind, VariableType, VectorNetwork, WindingRule,
+    BoolOp, Document, ImageData, LayoutMode, Node, NodeId, NodeKind, PropDef, Shared, Style, StyleKind, VariableType, VectorNetwork, WindingRule,
 };
 use serde_json::Value;
 
@@ -295,7 +295,8 @@ fn import_roots<'a>(
         cx.warn("the variables JSON has no `variableCollections` (expected the local variables response) and was ignored");
     }
     cx.style_definitions(v);
-    cx.networks = networks;
+    // JAgentDesk (ADR-0088): one shared copy per network: every layer naming it points at it.
+    cx.networks = networks.into_iter().map(|n| n.map(Shared::new)).collect();
     cx.max_nodes = max_nodes;
     // The `.fig` mapper already kept the layers, library copies included, within the cap; each
     // library copy's wrapper frame is the one layer here it doesn't count (#981).
@@ -387,7 +388,7 @@ fn restore_stroke(n: &mut Node, original: &Value) -> bool {
     sp.dashes.truncate(64);
     o.fills.truncate(64);
     o.strokes.truncate(64);
-    (n.kind, n.fills, n.strokes, n.stroke) = (o.kind, o.fills, o.strokes, o.stroke);
+    (n.kind, n.fills, n.strokes, n.stroke) = (o.kind, o.fills, o.strokes, o.stroke.into());
     true
 }
 
@@ -491,7 +492,7 @@ pub(crate) struct Ctx<'a> {
     var_kinds: BTreeMap<String, VariableType>,
     var_modes: BTreeMap<String, Vec<String>>,
     /// Vector networks built by the `.fig` import, named by layers' `vectorNetworkRef`.
-    networks: Vec<Option<VectorNetwork>>,
+    networks: Vec<Option<Shared<VectorNetwork>>>,
     /// Most layers imported: [`MAX_NODES`], or the `.fig` import's own cap.
     max_nodes: usize,
     /// Mains the `.fig` file has but its layer cap kept out ([`FIG_CAPPED_MAINS_FIELD`]).
@@ -792,7 +793,10 @@ impl<'a> Ctx<'a> {
             _ => {}
         }
         n.strokes = props::paints(self, j, "strokes").unwrap_or_default();
-        props::stroke_props(j, &mut n.stroke);
+        // JAgentDesk (ADR-0088): read into a local; `n.stroke` stays unallocated at the default.
+        let mut stroke = (*n.stroke).clone();
+        props::stroke_props(j, &mut stroke);
+        n.stroke = stroke.into();
         n.effects = props::effects(self, j);
         if n.kind.has_corner_radius() {
             props::corners(j, &mut n.corners.radii, &mut n.corners.smoothing);
@@ -804,10 +808,10 @@ impl<'a> Ctx<'a> {
             if let Some(c) = flag(j, "clipsContent") {
                 n.clip = c;
             }
-            n.layout = props::auto_layout(j, self.fig_sources.is_some());
+            n.layout = props::auto_layout(j, self.fig_sources.is_some()).map(Box::new);
             n.grids = props::layout_grids(j);
         }
-        n.child_layout = props::child_layout(j, n.layout.as_ref().map(|l| l.mode), parent_mode);
+        n.child_layout = props::child_layout(j, n.layout.as_ref().map(|l| l.mode), parent_mode).into();
         n.exports = props::export_settings(j);
         for (field, prop) in j.get("componentPropertyReferences").and_then(Value::as_object).into_iter().flatten() {
             let supported = matches!(field.as_str(), "visible" | "characters" | "mainComponent") || (field == "slot" && self.fig_sources.is_some());
@@ -936,14 +940,14 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
-                network
+                Shared::new(network)
             })),
             None => j.get("vectorNetworkRef").map(|r| r.as_u64().and_then(|i| self.networks.get(usize::try_from(i).ok()?).cloned().flatten())),
         };
         if let Some(net) = net {
             match net {
                 Some(network) => {
-                    n.kind = NodeKind::Vector { network: network.into() };
+                    n.kind = NodeKind::Vector { network };
                     return false;
                 }
                 None => self.warn("invalid or oversized vector networks import as outlines"),
@@ -1123,7 +1127,7 @@ impl<'a> Ctx<'a> {
     fn styles_take_bindings(&mut self) {
         let ids: Vec<NodeId> = self.doc.nodes().filter(|n| !n.styles.is_empty() && !n.bound.is_empty()).map(|n| n.id).collect();
         for id in ids {
-            let Some((refs, bound)) = self.doc.node(id).map(|n| (n.styles.clone(), n.bound.clone())) else { continue };
+            let Some((refs, bound)) = self.doc.node(id).map(|n| ((*n.styles).clone(), n.bound.clone())) else { continue };
             let mut moved: Vec<String> = Vec::new();
             for (slot, sid) in [("fill", refs.fill), ("stroke", refs.stroke), ("effect", refs.effect), ("grid", refs.grid), ("text", refs.text)] {
                 let Some(sid) = sid else { continue };
