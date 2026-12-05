@@ -16,11 +16,11 @@ mod offline;
 
 use napi_derive::napi;
 
-/// With the `mimalloc` feature every Rust allocation in this module goes through mimalloc (Node's
-/// own heap is untouched): a 380 k-layer `.fig` import took 35 % less CPU time than with the system
-/// allocator, the document built byte-for-byte the same. src/budget.rs hands a closed document's
-/// memory back with either allocator.
-#[cfg(feature = "mimalloc")]
+/// Every Rust allocation in this module goes through mimalloc; Node's own heap is untouched. A
+/// 380 k-layer `.fig` import took 35 % less CPU time than with the system allocator, the document
+/// built byte-for-byte the same. Measured in a daemon on the 1.75 M-node fake (spec 48.2a), both
+/// allocators met F1 and F2 (mimalloc 1.94 GB peak, 87 MB at 60 s idle; system 1.99 GB, 100 MB),
+/// and mimalloc drew every preview in 100 s against 174 s.
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

@@ -62,23 +62,36 @@ engine's side:
 - **Memory back.** The module's allocator is mimalloc: a `.fig` import is millions of small
   allocations, and with the system allocator they took a third of its CPU time. A closing document's
   thread runs `mi_collect` on itself and on every pool thread, because mimalloc keeps freed pages
-  in the heap of the thread that allocated them.
+  in the heap of the thread that allocated them. `engine.ts` keeps one document open, closes it
+  after 30 idle seconds and calls `releaseMemory()` 2 s after a close.
 
 On macOS, check memory with `footprint -p <pid>`, not `ps` RSS. Pages mimalloc gave back still
 count as resident until the system reclaims them.
 
-What a large `.fig` costs, on the fake from fcperf's generator (8 cores, shared machine):
+Measured inside a daemon (dist build, isolated home) importing the 1.75 M-node XL fake
+(`test-support/fake-multiplayer-large.ts`) with pages split at 130 k layers (spec 48.2a, see
+[FigCraft](figcraft.md#opening-a-file)), same machine, back to back:
 
-| File                           | Convert + previews           | Peak RSS                   | Footprint after close |
-| ------------------------------ | ---------------------------- | -------------------------- | --------------------- |
-| 380 k-node page (567 k layers) | 17.9 + 3.7 + 2.1 s, one core | 3.8 GB                     | 65 MB                 |
-| 1.75 M nodes, 21 pages         | —                            | passed 9 GB during convert | —                     |
+| Allocator | Import answered | First / all previews (26) | Peak daemon RSS | RSS 30 s / 60 s after |
+| --------- | --------------- | ------------------------- | --------------- | --------------------- |
+| mimalloc  | 7.6 s           | 9.8 s / 100 s             | 1.94 GB         | 628 MB / 87 MB        |
+| system    | 10.5 s          | 15.8 s / 174 s            | 1.99 GB         | 84 MB / 100 MB        |
+
+One page's open and preview alone, by size (sync layers → FigCraft layers; peak RSS of the
+process):
+
+| Page or part | FigCraft layers | mimalloc | system  |
+| ------------ | --------------- | -------- | ------- |
+| 100 k        | 149 k           | 1.38 GB  | 1.42 GB |
+| 127 k        | 189 k           | 1.57 GB  | 1.81 GB |
+| 200 k        | 298 k           | 2.30 GB  | 2.61 GB |
+| 380 k        | 567 k           | 3.46 GB  | 4.30 GB |
 
 Over 2 GB the cost is FigCraft's import design. The Kiwi message is decoded into a tree,
 mapped to REST file JSON (about 3.7 KB a layer as `serde_json::Value`), and built into a document
 of about 2.4 KB a layer (`Node` alone is 1,400 bytes). The `.fig` import frees each layer's JSON
-once its node is built (`import_with_networks_owned`). A page larger than about 150 k layers still
-passes 2 GB.
+once its node is built (`import_with_networks_owned`). That is why the daemon splits a page over
+130 k sync layers into parts.
 
 ## Build and layout
 

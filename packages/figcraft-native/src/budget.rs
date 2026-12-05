@@ -48,43 +48,22 @@ pub fn lower_this_thread() {
 }
 
 /// Hand memory freed by the engine back to the system (a closed document's, §48.2a F2).
-///
 /// mimalloc keeps freed pages in the heap of the thread that allocated them, so every render-pool
 /// thread collects too: without that, the idle render threads kept about 250 MB after a large
-/// file's previews. The system allocator is asked to return every zone's free pages.
+/// file's previews.
 pub fn release_memory() {
-    #[cfg(feature = "mimalloc")]
-    {
-        // The pools must exist as `init` makes them (a broadcast would make a default global pool).
-        init();
-        collect_this_thread();
-        figcraft_render::on_band_threads(collect_this_thread);
-        if rayon::current_thread_index().is_none() {
-            rayon::broadcast(|_| collect_this_thread());
-        }
-    }
-    #[cfg(all(not(feature = "mimalloc"), target_vendor = "apple"))]
-    // SAFETY: a null zone means every zone; libmalloc takes its own locks.
-    unsafe {
-        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
-    }
-    #[cfg(all(not(feature = "mimalloc"), target_os = "linux", target_env = "gnu"))]
-    // SAFETY: glibc's malloc_trim takes its own arena locks.
-    unsafe {
-        libc::malloc_trim(0);
+    // The pools must exist as `init` makes them (a broadcast would make a default global pool).
+    init();
+    collect_this_thread();
+    figcraft_render::on_band_threads(collect_this_thread);
+    if rayon::current_thread_index().is_none() {
+        rayon::broadcast(|_| collect_this_thread());
     }
 }
 
-#[cfg(feature = "mimalloc")]
 fn collect_this_thread() {
     // SAFETY: mimalloc's own collection entry point; it takes no pointers.
     unsafe { libmimalloc_sys::mi_collect(true) };
-}
-
-#[cfg(all(not(feature = "mimalloc"), target_vendor = "apple"))]
-unsafe extern "C" {
-    /// libmalloc: hand free pages of every zone back to the OS (`goal` 0: as much as possible).
-    fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
 }
 
 static SLOTS: Mutex<usize> = Mutex::new(0);
