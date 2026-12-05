@@ -104,12 +104,22 @@ MIT; the Kiwi codec from craft-libs `crates/kiwi`, MIT OR Apache-2.0).
 ### The web session
 
 `figma/web-api.ts` calls the endpoints Figma's web app uses, with the cookies, `Origin` and
-`X-Csrf-Bypass: yes`: session state, a team's folders (projects), a folder's `paginated_files`,
-`file_metadata` (the file's name and change marker for the "This file changed in Figma" check; no
-marker, no check) and `/api/file/<key>/comments` (the only one the reference documents). They are
-not a public API: answers are read defensively and an unexpected one becomes a sentence. Pasting a
-file link always works without them. Posting a comment has no known endpoint, so the app hides the
-field (`comments.add` answers `unsupported`).
+`X-Csrf-Bypass: yes`. Observed on a real account (2026-12-06, keys only):
+
+| Need                           | Endpoint                                                  | Note                                                           |
+| ------------------------------ | --------------------------------------------------------- | -------------------------------------------------------------- |
+| Who signed in                  | `/api/session/state`                                      | Lists only some of the user's teams                            |
+| Every team (the team switcher) | `/api/user/state` → `meta.teams`                          | Also in `/api/user/plans`                                      |
+| A team's folders               | `/api/teams/<id>/folders` → `meta.folder_rows`            | All folders at once; `parent_folder_id` nests them             |
+| A folder's files               | `/api/folders/<id>/paginated_files`                       | `meta.folder.team_id` finds the sub-folders                    |
+| Breadcrumb, folder             | `/api/folders/<id>/ancestor_folders`, `/api/folders/<id>` | Not called yet                                                 |
+| File name, change marker       | `/api/file_metadata/<key>`                                | No marker, no "changed in Figma" check                         |
+| Comments                       | `/api/file/<key>/comments`                                | Posting has no known endpoint (`comments.add` = `unsupported`) |
+
+Recents is not an HTTP call: figma.com's file browser reads it, like most of its lists, over
+the LiveGraph socket (`wss://www.figma.com/api/livegraph`, JSON `messageType`/`viewName`/`args`
+subscriptions). They are not a public API: answers are read defensively and an unexpected one
+becomes a sentence. Pasting a file link always works without them.
 
 ### Opening a file
 

@@ -203,36 +203,61 @@ export class FigmaWorkspace {
     await this.accounts.addTeam(accountId, { id: teamId, name: teamName ?? `Team ${teamId}` });
   }
 
+  /**
+   * Teams → folders → sub-folders and files, as figma.com's file browser (spec 48.2d). Teams come
+   * from the account's web session (every team of the user) plus any added by link.
+   */
   async browse(input: {
     accountId: string;
     teamId?: string | null;
     projectId?: string | null;
   }): Promise<FigcraftFigmaBrowseEntry[]> {
     const { accountId, projectId, teamId } = input;
+    const folderEntry = (folder: { id: string; name: string }): FigcraftFigmaBrowseEntry => ({
+      id: folder.id,
+      name: folder.name,
+      kind: "project",
+      lastModified_ms: null,
+      thumbnailUrl: null,
+    });
     if (projectId) {
-      const files = await this.withWeb(accountId, (credentials) =>
+      const listed = await this.withWeb(accountId, (credentials) =>
         this.web.projectFiles(credentials, projectId),
       );
-      return files.map((file) => ({
-        id: file.key,
-        name: file.name,
-        kind: "file",
-        lastModified_ms: file.lastModified_ms,
-        thumbnailUrl: file.thumbnailUrl,
-      }));
+      // Sub-folders come with the team's folder list (each folder names its parent).
+      const subfolders = listed.teamId
+        ? (
+            await this.withWeb(accountId, (credentials) =>
+              this.web.teamProjects(credentials, listed.teamId as string),
+            )
+          ).projects.filter((folder) => folder.parentId === projectId)
+        : [];
+      return [
+        ...subfolders.map(folderEntry),
+        ...listed.files.map((file) => ({
+          id: file.key,
+          name: file.name,
+          kind: "file",
+          lastModified_ms: file.lastModified_ms,
+          thumbnailUrl: file.thumbnailUrl,
+        })),
+      ];
     }
     if (teamId) {
       const { projects } = await this.withWeb(accountId, (credentials) =>
         this.web.teamProjects(credentials, teamId),
       );
-      return projects.map((project) => ({
-        id: project.id,
-        name: project.name,
-        kind: "project",
-        lastModified_ms: null,
-        thumbnailUrl: null,
-      }));
+      const ids = new Set(projects.map((folder) => folder.id));
+      // The top level: folders whose parent is not one of the team's folders.
+      return projects
+        .filter((folder) => !folder.parentId || !ids.has(folder.parentId))
+        .map(folderEntry);
     }
+    const stored = this.accounts.get(accountId).teams;
+    const fromWeb = await this.withWeb(accountId, (credentials) => this.web.teams(credentials));
+    for (const team of fromWeb)
+      if (!stored.some((entry) => entry.id === team.id))
+        await this.accounts.addTeam(accountId, team);
     return this.accounts.get(accountId).teams.map((team) => ({
       id: team.id,
       name: team.name,

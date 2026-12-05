@@ -133,33 +133,65 @@ export class FigmaWebApi {
     };
   }
 
-  /** A team's projects (Figma's web app calls them folders) and the team's name if it says. */
+  /**
+   * Every team of the signed-in user. `/api/session/state` lists only some of them (one of two on
+   * a real account, 2026-12-06); `/api/user/state` has them all, as figma.com's team switcher.
+   */
+  async teams(credentials: FigmaWebCredentials): Promise<{ id: string; name: string }[]> {
+    const body = await this.get(credentials, "/api/user/state");
+    return list(body, ["teams"])
+      .map((team) => ({ id: text(team.id), name: text(team.name) }))
+      .filter((team): team is { id: string; name: string } => Boolean(team.id && team.name));
+  }
+
+  /**
+   * A team's folders (the API's "folders"; the old REST API called them projects) and the team's
+   * name if it says. Every folder of the team comes back at once; `parentId` is the folder it sits
+   * in (null at the top).
+   */
   async teamProjects(
     credentials: FigmaWebCredentials,
     teamId: string,
-  ): Promise<{ teamName: string | null; projects: { id: string; name: string }[] }> {
+  ): Promise<{
+    teamName: string | null;
+    projects: { id: string; name: string; parentId: string | null }[];
+  }> {
     const body = await this.get(credentials, `/api/teams/${encodeURIComponent(teamId)}/folders`);
     const rows = list(body, ["folder_rows", "folders", "projects"]);
     const projects = rows
-      .map((row) => ({ id: text(row.id), name: text(row.name) ?? text(row.path) }))
-      .filter((row): row is { id: string; name: string } => Boolean(row.id && row.name));
+      .map((row) => ({
+        id: text(row.id),
+        name: text(row.name) ?? text(row.path),
+        parentId: text(row.parent_folder_id),
+      }))
+      .filter((row): row is { id: string; name: string; parentId: string | null } =>
+        Boolean(row.id && row.name),
+      );
     if (rows.length > 0 && projects.length === 0)
       throw new FigmaError("figma_error", "Figma listed this team in a way JAgentDesk can't read.");
     const meta = record(record(body)?.meta);
     return { teamName: text(record(meta?.team)?.name) ?? text(meta?.team_name), projects };
   }
 
+  /** A folder's files, newest first, and the team the folder belongs to (for its sub-folders). */
   async projectFiles(
     credentials: FigmaWebCredentials,
     projectId: string,
-  ): Promise<
-    { key: string; name: string; lastModified_ms: number | null; thumbnailUrl: string | null }[]
-  > {
+  ): Promise<{
+    teamId: string | null;
+    files: {
+      key: string;
+      name: string;
+      lastModified_ms: number | null;
+      thumbnailUrl: string | null;
+    }[];
+  }> {
     const body = await this.get(
       credentials,
       `/api/folders/${encodeURIComponent(projectId)}/paginated_files?sort_column=touched_at&sort_order=desc&page_size=100`,
     );
-    return list(body, ["files"])
+    const folder = record(record(record(body)?.meta)?.folder);
+    const files = list(body, ["files"])
       .map((file) => {
         const touched = text(file.touched_at) ?? text(file.updated_at);
         return {
@@ -170,6 +202,7 @@ export class FigmaWebApi {
         };
       })
       .filter((file) => file.key && file.name);
+    return { teamId: text(folder?.team_id), files };
   }
 
   /** The file's name and a change marker (Figma's `touched_at`/`version`), when Figma says. */
