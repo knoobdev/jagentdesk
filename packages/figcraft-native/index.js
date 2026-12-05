@@ -6,4 +6,14 @@
 // (spec 47.1): nothing imports this file at daemon start.
 const { locate } = require("./locate.js");
 
-module.exports = require(locate());
+const file = locate();
+if (file.endsWith(".node")) {
+  // `require` keeps Electron's redirect of app.asar paths to app.asar.unpacked.
+  module.exports = require(file);
+} else {
+  // A cargo output named .dylib/.so/.dll (JAGENTDESK_FIGCRAFT_NATIVE): `require` would read it as
+  // JavaScript.
+  const loaded = { exports: {} };
+  process.dlopen(loaded, file);
+  module.exports = loaded.exports;
+}
