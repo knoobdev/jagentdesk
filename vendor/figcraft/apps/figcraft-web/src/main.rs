@@ -64,10 +64,59 @@ mod web;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
+    // JAgentDesk (ADR-0088): a threaded build instantiates this module on every Web Worker of
+    // rayon's pool too; only the page's own thread starts the app.
+    if web_sys::window().is_none() {
+        return;
+    }
     web::start();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     eprintln!("figcraft-web only runs in the browser: build it with `trunk build --release` in apps/figcraft-web");
+}
+
+/// JAgentDesk (ADR-0088): `initThreadPool(n)` for the page's loader (wasm-bindgen-rayon), and the
+/// call that lets canvas renders use the pool once it is up.
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+pub use wasm_bindgen_rayon::init_thread_pool;
+
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = figcraftThreadsReady)]
+pub fn figcraft_threads_ready(threads: usize) {
+    figcraft_render::wasm_par::set_threads(threads);
+    log::info!("figcraft-web: canvas renders use {threads} threads");
+}
+
+/// JAgentDesk (ADR-0088): the host's theme. `json`: `null` (FigCraft's own again) or
+/// `{"dark": bool | null, "light": {token: "#rrggbb[aa]"}, "darkTokens": {token: "#rrggbb[aa]"}}`
+/// with `figcraft_ui_egui::theme::tokens_with`'s token names. Returns the names it skipped (unknown,
+/// malformed, or text that would fall under the contrast floor) as a JSON array.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = figcraftSetTheme)]
+pub fn figcraft_set_theme(json: &str) -> String {
+    use figcraft_ui_egui::theme::{self, HostTheme, Tokens};
+    use serde_json::Value;
+    let v: Value = match serde_json::from_str(json) {
+        Ok(v) => v,
+        Err(e) => return serde_json::json!({ "error": e.to_string() }).to_string(),
+    };
+    if v.is_null() {
+        theme::set_host_theme(None);
+        web::request_repaint();
+        return "[]".into();
+    }
+    let pairs = |key: &str| -> Vec<(String, String)> {
+        v.get(key)
+            .and_then(Value::as_object)
+            .map(|o| o.iter().filter_map(|(n, c)| c.as_str().map(|c| (n.clone(), c.to_owned()))).collect())
+            .unwrap_or_default()
+    };
+    let (light, mut skipped) = theme::tokens_with(Tokens::light(), &pairs("light"));
+    let (dark_tokens, dark_skipped) = theme::tokens_with(Tokens::dark(), &pairs("darkTokens"));
+    skipped.extend(dark_skipped.into_iter().map(|n| format!("dark.{n}")));
+    theme::set_host_theme(Some(HostTheme { dark: v.get("dark").and_then(Value::as_bool), light, dark_tokens }));
+    web::request_repaint();
+    serde_json::to_string(&skipped).unwrap_or_default()
 }

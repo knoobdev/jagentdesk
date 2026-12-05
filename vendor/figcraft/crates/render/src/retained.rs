@@ -260,6 +260,26 @@ impl Steps {
             return true;
         }
         let y0 = self.next;
+        // JAgentDesk (ADR-0088): with threads, a step draws the same rows as one band, split into a
+        // sub-band per thread, so a step takes a fraction of the time and the caller's frame budget
+        // (`STEP_MS`) fits more of them.
+        #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+        {
+            let rows = self.band_h.min(self.view.height.saturating_sub(y0));
+            let threads = crate::wasm_par::threads() as u32;
+            let sub_h = rows.div_ceil(threads.max(1)).max(16);
+            let count = rows.div_ceil(sub_h);
+            if threads > 1 && count > 1 && self.overlap <= sub_h {
+                let parts = crate::wasm_par::step_bands(&self.doc, self.page, &self.view, &self.opts, y0, sub_h, self.overlap, count);
+                for (i, part) in parts.into_iter().enumerate() {
+                    if let Some(part) = part {
+                        crate::put_band(&mut self.pix, y0 + i as u32 * sub_h, &part);
+                    }
+                }
+                self.next = y0.saturating_add(self.band_h);
+                return self.done();
+            }
+        }
         if let Some(part) = crate::render_band(&self.doc, self.page, &self.view, &self.opts, y0, self.band_h, self.overlap) {
             crate::put_band(&mut self.pix, y0, &part);
         }

@@ -16,6 +16,20 @@ const NAME_KEY: &str = "figcraft.userName";
 const RECOVERY_KEY: &str = "figcraft.recovery";
 
 thread_local! {
+    /// The app's egui context, for a host theme change (`figcraftSetTheme`) to repaint.
+    static CTX: std::cell::RefCell<Option<egui::Context>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Draw a frame now (a host changed the theme).
+pub fn request_repaint() {
+    CTX.with(|c| {
+        if let Some(ctx) = c.borrow().as_ref() {
+            ctx.request_repaint();
+        }
+    });
+}
+
+thread_local! {
     /// The files with unsaved changes as of the last frame, for the panic hook ([`crate::recovery`]).
     static UNSAVED: std::cell::RefCell<crate::recovery::Unsaved> = std::cell::RefCell::default();
 }
@@ -55,6 +69,8 @@ pub fn start() {
                 canvas,
                 options,
                 Box::new(move |cc| {
+                    // JAgentDesk (ADR-0088): a host theme change repaints the page (`request_repaint`).
+                    CTX.with(|c| *c.borrow_mut() = Some(cc.egui_ctx.clone()));
                     // The UI runtime FigCraft's egui UI is hosted by; the page owns the canvas, so it has no window system.
                     figcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
                     if let Some(rs) = &cc.wgpu_render_state {

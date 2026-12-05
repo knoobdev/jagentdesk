@@ -24,6 +24,9 @@ png = { workspace = true }
 crc32fast = { workspace = true }
 log = { workspace = true }
 
+# JAgentDesk (ADR-0088): rayon on every target. A wasm build with `+atomics` renders bands on
+# rayon's global pool (Web Workers through wasm-bindgen-rayon); without atomics it stays unused.
+rayon = "1"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 craft-image-codecs = { workspace = true, features = ["default"] }
-rayon = "1"

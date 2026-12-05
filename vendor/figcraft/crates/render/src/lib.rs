@@ -23,6 +23,8 @@ pub mod pattern;
 mod resample;
 pub mod retained;
 pub mod shadow;
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+pub mod wasm_par;
 
 pub use dots::Dots;
 pub use draw::{at_layer_depth, layer_depth, node_outline, paint_bounds, stroke_fill, subtree_outline, ts_path};
@@ -143,7 +145,18 @@ pub(crate) fn render_view_with(doc: &Document, page: NodeId, view: &View, opts: 
             return Some(p);
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+    {
+        let threads = wasm_par::threads().clamp(0, 16) as u32;
+        let bands = threads.min(view.height / 96).max(1);
+        if bands > 1
+            && view.width.saturating_mul(view.height) > 300_000
+            && let Some(p) = wasm_par::rows(&std::sync::Arc::new(doc.clone()), page, view, opts, bands, backdrop)
+        {
+            return Some(p);
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
     let _ = backdrop;
     render_one(doc, page, view, opts)
 }
@@ -175,7 +188,22 @@ pub(crate) fn render_part_with(doc: &Document, page: NodeId, view: &View, opts: 
             return rendered;
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+    {
+        let threads = wasm_par::threads().clamp(0, 16) as u32;
+        let doc = std::sync::Arc::new(doc.clone());
+        let rendered = if view.height >= view.width {
+            let bands = threads.min(view.height / 96);
+            (bands > 1).then(|| wasm_par::rows(&doc, page, view, opts, bands, backdrop)).flatten()
+        } else {
+            let bands = threads.min(view.width / 96);
+            (bands > 1).then(|| wasm_par::columns(&doc, page, view, opts, bands, backdrop)).flatten()
+        };
+        if rendered.is_some() {
+            return rendered;
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
     let _ = backdrop;
     render_one(doc, page, view, opts)
 }
