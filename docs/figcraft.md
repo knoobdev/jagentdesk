@@ -171,9 +171,16 @@ MIT; the Kiwi codec from craft-libs `crates/kiwi`, MIT OR Apache-2.0).
 | Comments                       | `/api/file/<key>/comments`                                | Posting has no known endpoint (`comments.add` = `unsupported`) |
 
 Recents is not an HTTP call: figma.com's file browser reads it, like most of its lists, over
-the LiveGraph socket (`wss://www.figma.com/api/livegraph`, JSON `messageType`/`viewName`/`args`
-subscriptions). They are not a public API: answers are read defensively and an unexpected one
-becomes a sentence. Pasting a file link always works without them.
+the LiveGraph socket (`wss://www.figma.com/api/livegraph`). Seen on a real account (2026-12-06,
+keys only): the client sends `auth` (`clientType`, `tags`, `clientRequestedVersion`) and gets
+`authSuccess`; then one `subscribe` per view (`viewName`, `viewHash`, `loadType`, `args`), answered
+by `viewLoaded` and by `denormalizedPendingMutations`, an entity graph keyed by view and query.
+Recents is the view `FileBrowserRecentResourcesByPlanView` (`args`: `firstPageSize`,
+`resourceTypes` of three, `planId`); its rows are `User.recentResourcesWithoutBranchesByPlan` →
+`UserRecentResource` → `userRecentResourceFile.file`. `viewHash` changes with Figma's deploys.
+JAgentDesk does not show Recents yet: the subscribe frame's values and the row fields were not
+captured. None of this is a public API: answers are read defensively and an unexpected one
+becomes a sentence. Pasting a file link always works without it.
 
 ### Opening a file
 
