@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
@@ -40,17 +39,7 @@ const secrets = new MemorySecretStore();
 const pushes: unknown[] = [];
 
 async function edit(file: string, steps: unknown[]): Promise<void> {
-  const script = path.join(root, `edit-${Date.now()}-${Math.random()}.json`);
-  await writeFile(script, JSON.stringify(steps));
-  execFileSync(service.installer.binaryPath() as string, [
-    "run",
-    script,
-    "--in",
-    file,
-    "--out",
-    file,
-    "--in-place",
-  ]);
+  await service.engine.apply(file, steps);
 }
 
 async function rpc(session: FigcraftSession, message: Record<string, unknown>) {

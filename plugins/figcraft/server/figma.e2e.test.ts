@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -54,10 +53,7 @@ async function newService(
 
 /** Edits the working copy the way the editor or an agent would: a FigCraft script, in place. */
 async function edit(file: string, steps: unknown[]): Promise<void> {
-  const binary = service.installer.binaryPath() as string;
-  const script = path.join(root, `edit-${Date.now()}.json`);
-  await writeFile(script, JSON.stringify(steps));
-  execFileSync(binary, ["run", script, "--in", file, "--out", file, "--in-place"]);
+  await service.engine.apply(file, steps);
 }
 
 beforeAll(async () => {
