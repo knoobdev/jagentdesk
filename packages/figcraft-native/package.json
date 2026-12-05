@@ -27,6 +27,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "build:debug": "node scripts/build.mjs --debug"
+    "build:debug": "node scripts/build.mjs --debug",
+    "notices": "node scripts/notices.mjs"
   }
 }
