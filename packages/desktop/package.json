@@ -30,6 +30,7 @@
   "dependencies": {
     "@jagentdesk/cli": "*",
     "@jagentdesk/client": "*",
+    "@jagentdesk/figcraft-native": "*",
     "@jagentdesk/server": "*",
     "@photostructure/tz-lookup": "11.7.0",
     "electron-log": "^5.4.3",

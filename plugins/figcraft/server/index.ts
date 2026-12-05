@@ -12,14 +12,16 @@ import {
 import { FigcraftService } from "./service.js";
 import { FigcraftSession } from "./session.js";
 
-// FigCraft built-in (spec 48, ADR-0086), off by default. Turning it on installs the pinned
-// FigCraft release (SHA-256 checked) under `<home>/builtin-plugins/figcraft`, registers the
-// `figcraft` MCP server in MCP Manager's built-in list and answers `figcraft.*`. Turning it off
-// stops every `figcraft-cli` process and removes the MCP server; designs, Figma accounts and the
-// install stay on disk. Nothing runs or downloads while it is off (spec 47, A48.5).
+// FigCraft built-in (spec 48, ADR-0088), off by default. FigCraft ships with JAgentDesk: the
+// engine (`@jagentdesk/figcraft-native`) loads into the daemon the first time a design is used
+// while the plugin is on, and the editor's web build (`@jagentdesk/figcraft-web`) ships in the
+// app. Turning it on registers the `figcraft` MCP server in MCP Manager's built-in list and
+// answers `figcraft.*`; turning it off closes every open document and agent session and removes
+// the MCP server. Designs and Figma accounts stay on disk under `<home>/builtin-plugins/figcraft`.
+// Nothing runs or downloads while it is off (spec 47, A48.5).
 //
-// Test seams (env, read when the service starts): JAGENTDESK_FIGCRAFT_RELEASE_URL (release
-// downloads), JAGENTDESK_FIGCRAFT_FIGMA_WEB_URL (figma.com's web API) and
+// Test seams (env, read when the service starts): JAGENTDESK_FIGCRAFT_NATIVE (another build of
+// the engine module), JAGENTDESK_FIGCRAFT_FIGMA_WEB_URL (figma.com's web API) and
 // JAGENTDESK_FIGCRAFT_FIGMA_MULTIPLAYER_ORIGIN (a local sync server Figma sign-ins may name).
 
 function unavailable(): BuiltinSessionContribution {

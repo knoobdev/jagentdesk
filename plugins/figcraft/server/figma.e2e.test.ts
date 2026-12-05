@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,11 +22,11 @@ import {
   startFakeMultiplayer,
   type FakeMultiplayer,
 } from "./test-support/fake-multiplayer.js";
-import { linkInstalledRelease } from "./test-support/release.js";
+import { requireEngine } from "./test-support/release.js";
 
 // ADR-0089 / A48.3: a Figma account is a "Sign in to Figma" (web session + sync channel), against
-// a LOCAL fake sync server and a local fake of figma.com's web endpoints, with the real FigCraft
-// CLI. The first sign-in needs the risk answer; the cookie never shows in responses, files or
+// a LOCAL fake sync server and a local fake of figma.com's web endpoints, with FigCraft's real
+// engine. The first sign-in needs the risk answer; the cookie never shows in responses, files or
 // logs; browse and comments go through the web session; open streams the pages over the sync
 // channel; Save to Figma sends Kiwi NodeChanges; a refused sign-in asks to sign in again; token,
 // OAuth and Codex requests of older apps get a clear answer; token/OAuth accounts saved by
@@ -46,17 +45,7 @@ const secrets = new MemorySecretStore();
 const pushes: unknown[] = [];
 
 async function edit(file: string, steps: unknown[]): Promise<void> {
-  const script = path.join(root, `edit-${Date.now()}-${Math.random()}.json`);
-  await writeFile(script, JSON.stringify(steps));
-  execFileSync(service.installer.binaryPath() as string, [
-    "run",
-    script,
-    "--in",
-    file,
-    "--out",
-    file,
-    "--in-place",
-  ]);
+  await service.engine.apply(file, steps);
 }
 
 const session = () =>
@@ -77,7 +66,7 @@ beforeAll(async () => {
   process.env[LIVE_ORIGIN_ENV] = multiplayer.origin;
   process.env[FIGMA_WEB_URL_ENV] = web.url;
   root = await mkdtemp(path.join(os.tmpdir(), "figcraft-figma-"));
-  await linkInstalledRelease(root);
+  requireEngine();
   // An account v0.12.12 saved with a personal access token, to be migrated.
   await mkdir(path.join(root, "figma"), { recursive: true });
   await writeFile(

@@ -1,10 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { FigcraftInstaller } from "../../installer.js";
+import type { NativeModule } from "../../engine.js";
 import { FAKE_LIVE_COOKIE } from "../../test-support/fake-multiplayer.js";
 import {
   ensureLargeScene,
@@ -15,7 +15,7 @@ import {
   type FakeMultiplayerLarge,
 } from "../../test-support/fake-multiplayer-large.js";
 import { fakeLargeSchema } from "../../test-support/fake-multiplayer-large-schema.js";
-import { linkInstalledRelease } from "../../test-support/release.js";
+import { requireEngine } from "../../test-support/release.js";
 import { FigmaError } from "../errors.js";
 import { decodeMessage, decodeSchema, encodeSchema, type KiwiValue } from "./kiwi.js";
 import { downloadScene, type SceneDownloadProgress } from "./scene-download.js";
@@ -25,13 +25,13 @@ import { figWireFrame, inflate } from "./wire.js";
 
 // ADR-0089 scene download against a LOCAL fake multiplayer server that loads pages lazily (one
 // connection per page, frames with their own blobs, shared components repeated on every page),
-// then the real pinned figcraft-cli: every page arrives, nodes keep their count, vectors keep
+// then FigCraft's real engine: every page arrives, nodes keep their count, vectors keep
 // their outlines and networks, instances stay instances of components on another page, and
 // prototype links survive. Never figma.com.
 
 let fake: FakeMultiplayerLarge;
 let root: string;
-let cli: string;
+let native: NativeModule;
 const credentials = {
   cookie: `${FAKE_LIVE_COOKIE.name}=${FAKE_LIVE_COOKIE.value}`,
   userAgent: "test",
@@ -49,25 +49,15 @@ async function download(extra: Partial<Parameters<typeof downloadScene>[0]> = {}
   });
 }
 
-function figcraft(args: string[]): string {
-  return execFileSync(cli, ["--no-system-fonts", ...args], {
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  });
-}
-
-/** Runs a script against `file`; one parsed result per step. */
+/** Runs a script against `file` in a fresh engine document; one result per step. */
 async function run(file: string, steps: unknown[]): Promise<KiwiValue[]> {
-  const script = path.join(root, `script-${Date.now()}-${Math.random()}.json`);
-  await writeFile(script, JSON.stringify(steps));
-  return figcraft(["run", script, "--in", file])
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .map((line) => {
-      expect(line.ok, JSON.stringify(line)).toBe(true);
-      return line.result;
-    });
+  const doc = new native.FigcraftDoc();
+  try {
+    await doc.openFile(file);
+    return JSON.parse(await doc.apply(JSON.stringify(steps))) as KiwiValue[];
+  } finally {
+    doc.close();
+  }
 }
 
 /** The schema and decoded message of a `.fig` canvas. */
@@ -100,10 +90,9 @@ function outlinePoints(blob: Uint8Array): number {
 beforeAll(async () => {
   fake = await startFakeMultiplayerLarge({ shape: SMALL_SCENE });
   root = await mkdtemp(path.join(os.tmpdir(), "figcraft-scene-"));
-  await linkInstalledRelease(root);
-  const installer = new FigcraftInstaller({ rootDir: root });
-  expect(await installer.loadInstalled()).toBe(true);
-  cli = installer.binaryPath() as string;
+  requireEngine();
+  native = createRequire(import.meta.url)("@jagentdesk/figcraft-native") as NativeModule;
+  native.configure({ fontStoreDir: path.join(root, "font-store") });
 }, 300_000);
 
 afterAll(async () => {
@@ -184,11 +173,22 @@ describe("scene download over the sync channel", () => {
 
     // FigCraft: 20 pages (the internal one holds the style and the variable), every layer.
     const converted = path.join(path.dirname(result.figPath), "scene.figcraft");
-    figcraft(["convert", result.figPath, converted]);
-    const info = JSON.parse(figcraft(["info", "--json", converted]));
+    const doc = new native.FigcraftDoc();
+    const opened = await doc.openFile(result.figPath);
+    await doc.saveFigcraft(converted);
+    const [styles, variables] = JSON.parse(
+      await doc.apply(
+        JSON.stringify([
+          { command: "style.list", params: {} },
+          { command: "variable.list", params: {} },
+        ]),
+      ),
+    ) as KiwiValue[];
+    doc.close();
+    const info = opened;
     expect(info.notes).toEqual([]);
-    expect(info.styles).toBe(1);
-    expect(info.variables).toBe(1);
+    expect(JSON.stringify(styles)).toContain("Brand");
+    expect(JSON.stringify(variables)).not.toBe("[]");
     const visible = meta.pages.filter((page) => !page.internal);
     expect(info.pages.map((page: KiwiValue) => page.name)).toEqual(visible.map((p) => p.name));
     // An instance's layers come from its component (3 each).

@@ -8,7 +8,7 @@ import type {
   FigcraftFigmaNotSaved,
 } from "@jagentdesk/protocol/figcraft/rpc-schemas";
 import { writeJsonFileAtomic } from "../../../../packages/server/src/server/plugins/builtin/host-api.js";
-import type { FigcraftCli, FigcraftDocumentJson } from "../cli.js";
+import type { FigcraftDocumentJson, FigcraftEngine } from "../engine.js";
 import type { FigmaAccounts } from "./accounts.js";
 import {
   cancelledError,
@@ -93,7 +93,7 @@ export class FigmaWorkspace {
     private readonly root: string,
     private readonly accounts: FigmaAccounts,
     private readonly web: FigmaWebApi,
-    private readonly cli: FigcraftCli,
+    private readonly engine: FigcraftEngine,
     private readonly sync: FigmaSync,
   ) {}
 
@@ -244,7 +244,7 @@ export class FigmaWorkspace {
       // FigCraft names the document after the canvas file.
       const canvas = path.join(path.dirname(scene.figPath), `${name}.fig`);
       await rename(scene.figPath, canvas);
-      notes = await this.cli.convert(canvas, working, [], CONVERT_TIMEOUT_MS);
+      notes = await this.engine.convert(canvas, working, [], CONVERT_TIMEOUT_MS);
       if (signal?.aborted) throw cancelledError();
       await rename(scene.treePath, path.join(staging, TREE_FILE));
       await rm(path.join(staging, "scene"), { recursive: true, force: true });
@@ -307,7 +307,7 @@ export class FigmaWorkspace {
     const file = path.join(dir, "baseline.json");
     if (meta.baseline !== "pending" && existsSync(file))
       return compactDocument(JSON.parse(await readFile(file, "utf8")) as FigcraftDocumentJson);
-    const imported = await this.cli.toJson(path.join(dir, BASELINE_COPY));
+    const imported = await this.engine.toJson(path.join(dir, BASELINE_COPY));
     const tree = readTree(await readFile(path.join(dir, TREE_FILE), "utf8"));
     if (!tree)
       throw new FigmaError("figma_error", "This copy's Figma ids are damaged; open it again.");
@@ -386,7 +386,7 @@ export class FigmaWorkspace {
       const baseline = await this.ensureBaseline(dir, meta);
       const plan = planLiveSave({
         baseline,
-        current: compactDocument(await this.cli.toJson(file)),
+        current: compactDocument(await this.engine.toJson(file)),
         idMap: meta.idMap,
       });
       if (plan.ops.length === 0)
@@ -437,7 +437,7 @@ export class FigmaWorkspace {
       };
     }
     // Done: what was saved becomes the baseline; Figma's new marker the comparison point.
-    const current = compactDocument(await this.cli.toJson(file));
+    const current = compactDocument(await this.engine.toJson(file));
     await writeFile(path.join(dir, "baseline.json"), JSON.stringify(current));
     meta.baseline = "ready";
     const after = await this.fileMeta(meta.accountId, meta.fileKey);

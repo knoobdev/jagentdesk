@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { FigcraftDocumentJson, FigcraftDocumentNode } from "../cli.js";
+import type { FigcraftDocumentJson, FigcraftDocumentNode } from "../engine.js";
 
 // What Save to Figma (spec 48.3b, live/plan.ts) compares: the compact baseline and the
 // FigCraft id → Figma id map. FigCraft renumbers nodes on import, so the map comes from a

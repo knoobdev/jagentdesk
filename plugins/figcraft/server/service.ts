@@ -1,25 +1,38 @@
-import { existsSync, unwatchFile, watchFile, type Stats } from "node:fs";
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, unwatchFile, watchFile, type Stats } from "node:fs";
+import { createRequire } from "node:module";
+import { mkdir, open, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Logger } from "pino";
-import type { FigcraftFile, FigcraftStatus } from "@jagentdesk/protocol/figcraft/rpc-schemas";
+import type {
+  FigcraftFile,
+  FigcraftStatus,
+  FigcraftWebFile,
+} from "@jagentdesk/protocol/figcraft/rpc-schemas";
 import {
   writeFileAtomic,
   type BuiltinProjectAccess,
   type SecretStore,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import { FigcraftCli, FigcraftCliError, type FigcraftInfo } from "./cli.js";
 import { FigmaAccounts } from "./figma/accounts.js";
 import { FigmaSync } from "./figma/live/live-sync.js";
 import { FigmaWebApi } from "./figma/web-api.js";
 import { FigmaWorkspace } from "./figma/workspace.js";
-import { FigcraftInstaller, type FigcraftInstallerOptions } from "./installer.js";
+import {
+  engineAvailability,
+  FIGCRAFT_ENGINE_VERSION,
+  FigcraftEngine,
+  FigcraftEngineError,
+  type FigcraftInfo,
+  type NativeModule,
+} from "./engine.js";
 import { FigcraftMcpPool } from "./mcp-agents.js";
 
-// The FigCraft built-in's daemon service (spec 48): install state, design files on this host
+// The FigCraft built-in's daemon service (spec 48): engine state, design files on this host
 // (workspace projects, the `Designs` folder, Figma working copies), previews, exports, the web
 // build for the app's editor, Figma accounts and the agents' MCP pool. Data lives in
-// `<home>/builtin-plugins/figcraft/`.
+// `<home>/builtin-plugins/figcraft/`. FigCraft itself ships with JAgentDesk (ADR-0088): the
+// engine is `@jagentdesk/figcraft-native` and the editor `@jagentdesk/figcraft-web`; nothing is
+// downloaded.
 
 export class FigcraftError extends Error {
   constructor(
@@ -47,6 +60,7 @@ const RENDER_CACHE_ENTRIES = 96;
 const INFO_CACHE_ENTRIES = 16;
 const LIST_CACHE_MS = 10_000;
 const WEB_SLICE_BYTES = 2 * 1024 * 1024;
+const requireFromHere = createRequire(import.meta.url);
 const DESIGN_EXTENSIONS = new Set([".figcraft"]);
 const IMPORT_EXTENSIONS = new Set([".figcraft", ".fig", ".json", ".svg"]);
 
@@ -57,14 +71,17 @@ export interface FigcraftServiceOptions {
   logger: Logger;
   projects: () => BuiltinProjectAccess | undefined;
   hostName: () => string;
-  installer?: Partial<FigcraftInstallerOptions>;
+  /** Test seam: a loaded engine module instead of `@jagentdesk/figcraft-native`. */
+  native?: () => NativeModule;
+  /** Test seam: the editor's web build folder instead of `@jagentdesk/figcraft-web`'s `dist`. */
+  webDir?: string | null;
   fetchImpl?: typeof fetch;
   mcpIdleMs?: number;
 }
 
 export class FigcraftService {
-  readonly installer: FigcraftInstaller;
-  readonly cli: FigcraftCli;
+  readonly engine: FigcraftEngine;
+  readonly designsDir: string;
   readonly accounts: FigmaAccounts;
   readonly web: FigmaWebApi;
   readonly sync: FigmaSync;
@@ -83,18 +100,12 @@ export class FigcraftService {
   private readonly ownWrites = new Map<string, number>();
 
   constructor(private readonly options: FigcraftServiceOptions) {
-    this.installer = new FigcraftInstaller({
-      rootDir: options.rootDir,
-      fetchImpl: options.fetchImpl,
-      ...options.installer,
-      onProgress: (status) => {
-        for (const listener of this.statusListeners) listener(status);
-      },
+    this.designsDir = path.join(options.rootDir, "Designs");
+    this.engine = new FigcraftEngine({
+      tmpRoot: path.join(options.rootDir, "tmp"),
+      fontStoreDir: path.join(options.rootDir, "font-store"),
+      load: options.native,
     });
-    this.cli = new FigcraftCli(
-      () => this.installer.binaryPath(),
-      path.join(options.rootDir, "tmp"),
-    );
     // ADR-0089: a Figma sign-in (web session + sync channel) is the only way to Figma. The
     // Codex download v0.12.11–12 kept in `<root>/codex/` is no longer used and is left on disk.
     this.web = new FigmaWebApi({ fetchImpl: options.fetchImpl });
@@ -108,14 +119,14 @@ export class FigcraftService {
       path.join(options.rootDir, "figma", "files"),
       this.accounts,
       this.web,
-      this.cli,
+      this.engine,
       this.sync,
     );
     this.mcp = new FigcraftMcpPool({
-      binary: () => this.installer.binaryPath(),
-      version: this.installer.version,
+      native: () => this.engine.module(),
+      version: FIGCRAFT_ENGINE_VERSION,
       dataDir: options.rootDir,
-      fallbackRoot: this.installer.designsDir,
+      fallbackRoot: this.designsDir,
       logger: options.logger,
       idleMs: options.mcpIdleMs,
     });
@@ -130,45 +141,73 @@ export class FigcraftService {
     return () => this.statusListeners.delete(listener);
   }
 
+  /**
+   * The engine's state (`ready`, or `unsupported` / `failed` when this build has no module for
+   * the host) and the editor's web build. Checks files only; the module loads on first use.
+   */
   status(): FigcraftStatus {
-    return this.installer.current();
+    const engine = this.options.native
+      ? { state: "ready" as const, error: null }
+      : engineAvailability();
+    const web = this.webBuild();
+    return {
+      state: engine.state,
+      version: web?.version ?? FIGCRAFT_ENGINE_VERSION,
+      os: process.platform,
+      arch: process.arch,
+      receivedBytes: null,
+      totalBytes: null,
+      error: engine.error,
+      webFiles: engine.state === "ready" ? (web?.files ?? []) : [],
+      designsDir: this.designsDir,
+    };
   }
 
-  /** Plugin turned on: install if needed (in the background), then learn the MCP tools. */
+  private publishStatus(): FigcraftStatus {
+    const status = this.status();
+    for (const listener of this.statusListeners) listener(status);
+    return status;
+  }
+
+  /** Plugin turned on: learn the MCP tools (cached per engine version, so no module load). */
   async start(): Promise<void> {
     await mkdir(this.options.rootDir, { recursive: true });
+    this.engine.start();
     await this.accounts.migrate();
-    const ready = await this.installer.loadInstalled();
-    const after = async () => {
-      if (this.installer.current().state !== "ready") return;
-      await this.mcp.loadTools().catch((error) => {
-        this.options.logger.warn(
-          { err: error instanceof Error ? error.message : String(error) },
-          "figcraft MCP tool list failed",
-        );
-      });
-    };
-    if (ready) await after();
-    else void this.installer.ensureInstalled().then(after);
+    if (this.status().state !== "ready") return;
+    await this.mcp.loadTools().catch((error) => {
+      this.options.logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        "figcraft MCP tool list failed",
+      );
+    });
   }
 
+  /** `figcraft.install.retry`: there is nothing to install any more; report the state again. */
   async retryInstall(): Promise<FigcraftStatus> {
-    const status = await this.installer.ensureInstalled();
+    const status = this.publishStatus();
     if (status.state === "ready") await this.mcp.loadTools().catch(() => undefined);
     return status;
   }
 
-  /** Plugin turned off: stop every FigCraft process and watcher; files and accounts stay. */
+  /** Plugin turned off: close every open document, agent session and watcher; files stay. */
   async stop(): Promise<void> {
     await this.mcp.stopAll();
+    this.engine.stop();
     for (const file of this.watchers.keys()) unwatchFile(file);
     this.watchers.clear();
     this.renderCache.clear();
   }
 
   private requireReady(): void {
-    if (this.installer.current().state !== "ready")
-      throw new FigcraftError("not_installed", "FigCraft is not installed on this host yet.");
+    const status = this.status();
+    if (status.state !== "ready")
+      throw new FigcraftError(
+        "not_installed",
+        status.state === "unsupported"
+          ? `FigCraft is not available for ${status.os}/${status.arch}.`
+          : `FigCraft is missing from this build: ${status.error ?? "no engine"}`,
+      );
   }
 
   // ── roots and files ──
@@ -188,7 +227,7 @@ export class FigcraftService {
   async resolveDesignPath(file: string): Promise<string> {
     const resolved = path.resolve(file);
     const roots = [
-      this.installer.designsDir,
+      this.designsDir,
       this.figmaRoot(),
       ...(await this.projectRoots()).map((project) => project.root),
     ];
@@ -221,8 +260,8 @@ export class FigcraftService {
       for (const file of await findDesigns(project.root))
         files.push(await describe(file, "workspace", project.id, project.name));
     }
-    await mkdir(this.installer.designsDir, { recursive: true });
-    for (const file of await findDesigns(this.installer.designsDir))
+    await mkdir(this.designsDir, { recursive: true });
+    for (const file of await findDesigns(this.designsDir))
       files.push(await describe(file, "designs", null, "Designs"));
     for (const copy of await this.figma.workingCopies()) {
       if (!existsSync(copy.path)) continue;
@@ -255,7 +294,7 @@ export class FigcraftService {
     let bytes: Buffer | null = null;
     if (page && path.extname(resolved).toLowerCase() === ".figcraft") {
       const index = (await this.inspect(resolved)).pages.findIndex((entry) => entry.name === page);
-      if (index > 0) bytes = await this.cli.withCurrentPage(resolved, index);
+      if (index > 0) bytes = await this.engine.withCurrentPage(resolved, index);
     }
     return {
       name: path.basename(resolved),
@@ -301,8 +340,8 @@ export class FigcraftService {
 
   private async targetDir(workspaceId?: string | null): Promise<string> {
     if (!workspaceId) {
-      await mkdir(this.installer.designsDir, { recursive: true });
-      return this.installer.designsDir;
+      await mkdir(this.designsDir, { recursive: true });
+      return this.designsDir;
     }
     const project = (await this.projectRoots()).find((entry) => entry.id === workspaceId);
     if (!project) throw new FigcraftError("not_found", "No such workspace on this host.");
@@ -313,7 +352,7 @@ export class FigcraftService {
     this.requireReady();
     const dir = await this.targetDir(input.workspaceId);
     const target = uniquePath(dir, `${cleanName(input.name) || "Untitled"}.figcraft`);
-    await this.cli.createEmpty(target);
+    await this.engine.createEmpty(target);
     this.invalidateList();
     return this.describeTarget(target, input.workspaceId);
   }
@@ -330,19 +369,8 @@ export class FigcraftService {
     const dir = await this.targetDir(input.workspaceId);
     const base = cleanName(path.basename(input.name, ext)) || "Imported";
     const target = uniquePath(dir, `${base}.figcraft`);
-    if (ext === ".figcraft") {
-      await writeFileAtomic(target, input.bytes);
-    } else {
-      const tmp = path.join(this.options.rootDir, "tmp", `import-${Date.now()}`);
-      await mkdir(tmp, { recursive: true });
-      try {
-        const source = path.join(tmp, `source${ext}`);
-        await writeFile(source, input.bytes);
-        await this.cli.convert(source, target);
-      } finally {
-        await rm(tmp, { recursive: true, force: true });
-      }
-    }
+    if (ext === ".figcraft") await writeFileAtomic(target, input.bytes);
+    else await this.engine.importBytes(input.bytes, input.name, target);
     this.invalidateList();
     return this.describeTarget(target, input.workspaceId);
   }
@@ -362,14 +390,14 @@ export class FigcraftService {
   }
 
   /**
-   * `figcraft-cli info`, cached by file and mtime: a 12 MB design takes seconds and over a GB to
+   * The engine's `info`, cached by file and mtime: a 12 MB design takes seconds and over a GB to
    * read, and the import's previews already read it, so the grid's page list is instant after.
    */
   private info(file: string, mtime: number): Promise<FigcraftInfo> {
     const key = `${file}\u0000${mtime}`;
     let cached = this.infoCache.get(key);
     if (!cached) {
-      cached = this.cli.info(file);
+      cached = this.engine.info(file);
       cached.catch(() => this.infoCache.delete(key));
       this.infoCache.set(key, cached);
       while (this.infoCache.size > INFO_CACHE_ENTRIES) {
@@ -403,7 +431,7 @@ export class FigcraftService {
   }
 
   /**
-   * Every page's preview at `scale` from one `figcraft-cli` run (spec 48.2c), each cached the
+   * Every page's preview at `scale` from one engine call (spec 48.2c), each cached the
    * moment it is drawn; `onPage` follows along (the import's `Rendering previews n/N`).
    */
   async renderAllPages(
@@ -457,7 +485,7 @@ export class FigcraftService {
         waiting.get(name)?.resolve(png);
       };
       for (const page of info.pages) if (page.nodes === 0) settle(page.name, Buffer.alloc(0));
-      void this.cli
+      void this.engine
         .renderPages(file, drawn, scale, (page, png) => settle(page.name, png))
         // Pages the run did not draw (a step failed): one render each, as before.
         .then(async (left) => {
@@ -481,9 +509,10 @@ export class FigcraftService {
 
   private async renderOne(file: string, page: string | null, scale: number): Promise<Buffer> {
     try {
-      return await this.cli.render(file, { page, scale });
+      return await this.engine.render(file, { page, scale });
     } catch (error) {
-      if (error instanceof FigcraftCliError && error.code === "empty_page") return Buffer.alloc(0);
+      if (error instanceof FigcraftEngineError && error.code === "empty_page")
+        return Buffer.alloc(0);
       throw error;
     }
   }
@@ -499,28 +528,58 @@ export class FigcraftService {
 
   async export(file: string, format: string) {
     this.requireReady();
-    return this.cli.export(await this.resolveDesignPath(file), format);
+    return this.engine.export(await this.resolveDesignPath(file), format);
   }
 
   // ── web build ──
 
+  /**
+   * The editor's web builds that ship with JAgentDesk (`@jagentdesk/figcraft-web`'s `dist`, built
+   * in CI): `dist/manifest.json` lists every file of `threaded/` and `single/`. Null when this
+   * build has none; the editor is then unavailable and nothing is downloaded.
+   */
+  private webBuild(): { dir: string; version: string; files: FigcraftWebFile[] } | null {
+    const dir = this.options.webDir === undefined ? bundledWebDir() : this.options.webDir;
+    if (!dir) return null;
+    try {
+      const manifest = JSON.parse(
+        readFileSync(path.join(dir, "manifest.json"), "utf8"),
+      ) as WebManifest;
+      const files = Object.entries(manifest.builds ?? {}).flatMap(([build, entry]) =>
+        (entry.files ?? []).map((file) => ({
+          name: `${build}/${file.name}`,
+          size: file.size,
+          sha256: file.sha256,
+        })),
+      );
+      return { dir, version: manifest.version ?? FIGCRAFT_ENGINE_VERSION, files };
+    } catch {
+      return null;
+    }
+  }
+
   async webAsset(input: { name: string; offset?: number; length?: number }) {
     this.requireReady();
-    const entry = this.installer.current().webFiles.find((file) => file.name === input.name);
-    if (!entry)
+    const web = this.webBuild();
+    if (!web) throw new FigcraftError("not_found", "This build has no FigCraft editor.");
+    const entry = web.files.find((file) => file.name === input.name);
+    if (!entry || input.name.split("/").some((part) => part === ".." || part === ""))
       throw new FigcraftError("not_found", `The FigCraft web build has no ${input.name}.`);
     const offset = Math.max(0, Math.floor(input.offset ?? 0));
     const length = Math.min(
       Math.max(1, Math.floor(input.length ?? WEB_SLICE_BYTES)),
       WEB_SLICE_BYTES,
     );
-    const handle = await open(path.join(this.installer.webDir, ...entry.name.split("/")), "r");
+    const file = path.resolve(web.dir, ...entry.name.split("/"));
+    if (!file.startsWith(path.resolve(web.dir) + path.sep))
+      throw new FigcraftError("not_found", `The FigCraft web build has no ${input.name}.`);
+    const handle = await open(file, "r");
     try {
       const buffer = Buffer.alloc(Math.max(0, Math.min(length, entry.size - offset)));
       await handle.read(buffer, 0, buffer.length, offset);
       return {
         name: entry.name,
-        version: this.installer.version,
+        version: web.version,
         offset,
         size: entry.size,
         bytes: buffer,
@@ -562,6 +621,24 @@ export class FigcraftService {
   /** Files written outside the editor (an agent, an import) refresh the list. */
   touched(): void {
     this.invalidateList();
+  }
+}
+
+interface WebManifest {
+  version?: string;
+  builds?: Record<string, { files?: { name: string; size: number; sha256: string }[] }>;
+}
+
+/** `@jagentdesk/figcraft-web`'s `dist`, when this build has it. */
+function bundledWebDir(): string | null {
+  try {
+    const dir = path.join(
+      path.dirname(requireFromHere.resolve("@jagentdesk/figcraft-web/package.json")),
+      "dist",
+    );
+    return existsSync(path.join(dir, "manifest.json")) ? dir : null;
+  } catch {
+    return null;
   }
 }
 

@@ -7,25 +7,25 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MemorySecretStore } from "../../../packages/server/src/server/database/secret-store.js";
 import { PluginMcpServers } from "../../../packages/server/src/server/plugins/builtin/plugin-mcp-servers.js";
 import { FigcraftService } from "./service.js";
-import { linkInstalledRelease, silentLogger } from "./test-support/release.js";
+import { requireEngine, silentLogger } from "./test-support/release.js";
 
-// Spec 48.4 / A48.4 / A48.5 with the real `figcraft-cli mcp --headless`: the tools an agent gets,
-// one process per agent confined to its workspace, a design the agent saves reaching the editor
-// as "This file changed on disk.", the five-minute idle stop (shortened here), and no FigCraft
-// process left once the plugin is off.
+// Spec 48.4 / A48.4 / A48.5 with FigCraft's real MCP server running in-process through
+// `@jagentdesk/figcraft-native`: the tools an agent gets, one session per agent confined to its
+// workspace, a design the agent saves reaching the editor as "This file changed on disk.", the
+// five-minute idle close (shortened here), and no session or child process left once the plugin
+// is off.
 
 let root: string;
 let workspace: string;
 let service: FigcraftService;
 
-function running(pid: number | undefined): boolean {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+/** Child processes of this test process named figcraft-cli (there must be none). */
+function figcraftChildren(): string[] {
+  const out = execFileSync("ps", ["-A", "-o", "ppid=,comm="]).toString();
+  return out
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(`${process.pid} `) && line.includes("figcraft"));
 }
 
 function textOf(result: { content: unknown[] }): string {
@@ -36,7 +36,7 @@ beforeAll(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "figcraft-mcp-"));
   workspace = path.join(root, "workspace");
   await mkdir(workspace, { recursive: true });
-  await linkInstalledRelease(path.join(root, "data"));
+  requireEngine();
   service = new FigcraftService({
     rootDir: path.join(root, "data"),
     secrets: new MemorySecretStore(),
@@ -57,7 +57,7 @@ afterAll(async () => {
 });
 
 describe("FigCraft MCP server for agents", () => {
-  it("lists FigCraft's tools once installed", () => {
+  it("lists FigCraft's tools", () => {
     const names = service.mcp.tools().map((tool) => tool.name);
     expect(names).toEqual(
       expect.arrayContaining(["create_node", "save_file", "screenshot", "open_file"]),
@@ -85,12 +85,10 @@ describe("FigCraft MCP server for agents", () => {
     expect(saved.isError ?? false, textOf(saved)).toBe(false);
     await expect.poll(() => changes.length, { timeout: 10_000 }).toBeGreaterThan(0);
     unwatch();
-    const info = execFileSync(service.installer.binaryPath() as string, [
-      "info",
-      design,
-      "--json",
-    ]).toString();
-    expect(info).toContain("Agent frame");
+    // Read back from disk by a fresh engine document, not the agent's session.
+    service.engine.release(design);
+    const tree = await service.engine.toJson(design);
+    expect(Object.values(tree.nodes).map((node) => node.name)).toContain("Agent frame");
     expect(service.mcp.runningAgents()).toEqual(["agent-1"]);
   }, 120_000);
 
@@ -106,7 +104,7 @@ describe("FigCraft MCP server for agents", () => {
     expect(existsSync(outside)).toBe(false);
   }, 60_000);
 
-  it("stops an agent's process after it is idle", async () => {
+  it("closes an agent's session after it is idle", async () => {
     await service.mcp.callTool({
       agentId: "agent-2",
       cwd: workspace,
@@ -119,7 +117,7 @@ describe("FigCraft MCP server for agents", () => {
       .toBe(false);
   }, 60_000);
 
-  it("registers in MCP Manager's list while on and leaves no figcraft-cli once off (A48.5)", async () => {
+  it("registers in MCP Manager's list while on and leaves nothing running once off (A48.5)", async () => {
     const registry = new PluginMcpServers();
     const unregister = registry.register(service.mcp);
     expect(registry.get("figcraft")?.tools().length).toBeGreaterThan(0);
@@ -129,13 +127,13 @@ describe("FigCraft MCP server for agents", () => {
       tool: "inspect_document",
       args: {},
     });
-    const pids = service.mcp.processIds();
-    expect(pids.length).toBeGreaterThan(0);
+    expect(service.mcp.runningAgents()).toContain("agent-3");
+    expect(figcraftChildren()).toEqual([]);
     unregister();
     await service.stop();
     expect(registry.list()).toEqual([]);
     expect(service.mcp.runningAgents()).toEqual([]);
-    for (const pid of pids) expect(running(pid)).toBe(false);
+    expect(service.engine.openPaths()).toEqual([]);
     await expect(
       service.mcp.callTool({
         agentId: "agent-3",

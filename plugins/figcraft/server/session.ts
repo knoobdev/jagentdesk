@@ -4,7 +4,7 @@ import type {
   BuiltinDownloads,
   SessionOutboundMessage,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import { FigcraftCliError } from "./cli.js";
+import { FigcraftEngineError } from "./engine.js";
 import { cancelledError, FigmaError } from "./figma/errors.js";
 import type { PageProgress } from "./figma/workspace.js";
 import { FigcraftError, type FigcraftService } from "./service.js";
@@ -67,7 +67,7 @@ function errorPayload(error: unknown): { error: string; errorCode: string } {
   if (
     error instanceof FigcraftError ||
     error instanceof FigmaError ||
-    error instanceof FigcraftCliError
+    error instanceof FigcraftEngineError
   )
     return { error: error.message, errorCode: error.code };
   return {
@@ -134,7 +134,7 @@ export class FigcraftSession {
         !(
           error instanceof FigcraftError ||
           error instanceof FigmaError ||
-          error instanceof FigcraftCliError
+          error instanceof FigcraftEngineError
         )
       )
         this.logger.warn({ err: error, type: message.type }, "FigCraft request failed");
