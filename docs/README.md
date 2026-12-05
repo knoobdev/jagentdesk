@@ -63,6 +63,8 @@ release notes live in [`releases/`](releases/v0.12.12.md).
 - [docker.md](docker.md) — running the daemon and web UI in Docker.
 - [kubernetes.md](kubernetes.md) — the Clusters built-in.
 - [signoz.md](signoz.md) — the SigNoz built-in and its cockpit RPC contract.
+- [figcraft.md](figcraft.md) — the FigCraft built-in: engine, editor, agents, Figma.
+- [figcraft-native.md](figcraft-native.md) — the FigCraft engine module: build, CI, no-network rule, upgrades.
 - [databases.md](databases.md) — the Databases built-in.
 - [ssh.md](ssh.md) — the SSH servers built-in.
 - [remote-tasks.md](remote-tasks.md) — the Remote tasks built-in.

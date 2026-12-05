@@ -3,19 +3,18 @@
 The `figcraft` built-in ("FigCraft", off by default) runs the FigCraft design app
 (github.com/storytold/figcraft, MIT OR Apache-2.0) inside JAgentDesk: a Tools screen, an embedded
 editor, an agent chat, an MCP server for agents, and an optional Figma account. Spec 48 and
-ADR-0086 in the spec repo. Code: `plugins/figcraft/`.
+ADR-0086/0088/0089 in the spec repo. Code: `plugins/figcraft/`.
 
-## Install
+## Engine
 
-Turning it on downloads the release pinned in `plugins/figcraft/server/release.ts` (the CLI for the
-host's OS/arch plus `figcraft-web`) into `$JAGENTDESK_HOME/builtin-plugins/figcraft/<version>/`.
-Each archive is hashed while it streams and must match the SHA-256 copied from the release's
-`SHA256SUMS.txt`; a mismatch installs nothing and the screen shows the error with Retry. Linux and
-Windows have no separate CLI asset, so the app archive is downloaded and only `figcraft-cli` is
-used. To update FigCraft, change the version and every hash together.
-
-Every one-shot CLI run (`render`, `convert`, `export`, `run`) passes `--automation-read-root` /
-`--automation-write-root`, so a design file cannot make the CLI touch the rest of the disk.
+FigCraft is built from `vendor/figcraft` and ships with JAgentDesk; nothing is downloaded. The
+daemon runs the engine in-process through `@jagentdesk/figcraft-native`, loaded on first use while
+the plugin is on (`server/engine.ts`; build, CI and the no-network rule in
+[FigCraft engine module](figcraft-native.md)). `figcraft.get_status` reports `ready`, or
+`unsupported` / `failed` when the build has no module for the host; `figcraft.install.retry` only
+reports again. The editor's web build is the bundled `@jagentdesk/figcraft-web` `dist`
+(`manifest.json` lists `threaded/` and `single/`); `figcraft.web.get_asset` serves only files the
+manifest lists.
 
 ## Protocol
 
@@ -52,12 +51,14 @@ hash. Phones get previews and chat only.
 
 ## Agents
 
-While the plugin is on, it registers `figcraft-cli mcp --headless` in the core registry
+While the plugin is on, it registers FigCraft's MCP server (the engine's `figcraft-mcp` crate, the
+tools `figcraft-cli mcp --headless` serves) in the core registry
 `packages/server/src/server/plugins/builtin/plugin-mcp-servers.ts`. MCP Manager lists it as a
 built-in server (`builtinPluginId`, command not editable) and gives every agent its tools as
-`mcp__figcraft__<tool>`. One process per agent, read and write root = the agent's cwd (Designs when
-it has none), stopped after five idle minutes; turning the plugin off stops them all. The tool list
-is read once per FigCraft version into `mcp-tools.json`.
+`mcp__figcraft__<tool>`; `mcp_call` does not reach built-in servers. One in-process session per
+agent, read and write root = the agent's cwd (Designs when it has none), closed after five idle
+minutes; turning the plugin off closes them all. The tool list is cached per engine version in
+`mcp-tools.json`.
 
 The same registry carries `figma` (ADR-0086 §2b, spec 48.4): while a Figma account is connected and
 the Figma connection is `Ready`, the daemon is a local MCP server whose tools are Figma's Remote MCP
@@ -171,12 +172,13 @@ which the app sends only after the risk dialog. Code: `plugins/figcraft/server/f
 
 ## Test seams
 
-Environment variables read when the service starts: `JAGENTDESK_FIGCRAFT_RELEASE_URL` (release
-downloads), `JAGENTDESK_FIGCRAFT_FIGMA_API_URL` and `_FIGMA_AUTH_URL` (Figma REST and OAuth),
+Environment variables read when the service starts: `JAGENTDESK_FIGCRAFT_NATIVE` (another build
+of the engine module), `JAGENTDESK_FIGCRAFT_FIGMA_API_URL` and `_FIGMA_AUTH_URL` (Figma REST and OAuth),
 `JAGENTDESK_FIGCRAFT_FIGMA_MCP_URL` (the endpoint given to the Codex client),
 `JAGENTDESK_FIGCRAFT_CODEX_RELEASE_URL` (Codex downloads; the pinned hashes still apply),
 `JAGENTDESK_FIGCRAFT_FIGMA_MULTIPLAYER_ORIGIN` (a local multiplayer origin Live sync may accept
-besides figma.com). Tests use the real pinned release (downloaded once into the OS temp dir),
+besides figma.com). Tests use the real engine module built for the host (`requireEngine()` in
+`server/test-support/release.ts` says how to build it),
 `server/test-support/fake-figma.ts`, `fake-figma-mcp.ts`, `fake-codex.ts`, `fake-codex-release.ts`
 and `fake-multiplayer.ts`; never the real Figma API, figma.com or a real cookie. Two tests run the
 real pinned Codex (its archive downloaded once from GitHub and served locally) against the local
