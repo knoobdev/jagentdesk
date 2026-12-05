@@ -174,13 +174,9 @@ fn import_inner(bytes: &[u8], name: &str, image_limit: u64, higher: bool) -> Res
         canonical_image_refs(&mut json, &aliases);
     }
     let images = |r: &str| archive.image(r).or_else(|| embedded.get(r).map(|b| b.to_vec()));
-    let built = crate::rest::import_with_networks(&json, &images, networks, max_nodes);
-    // JAgentDesk (ADR-0088): the file JSON is a tree of millions of small allocations; freeing it
-    // here took 8 s of a 1 M-layer import. Nothing reads it again, so it is freed on a thread of its
-    // own while the import goes on. (The decoded message above is freed in place: the layers built
-    // next reuse its memory, which keeps the peak lower.)
-    release_detached(json);
-    let (mut doc, more) = built?;
+    // JAgentDesk (ADR-0088): the JSON goes in owned, and each layer's part is freed once its node
+    // is built (`import_with_networks_owned`).
+    let (mut doc, more) = crate::rest::import_with_networks_owned(json, &images, networks, max_nodes)?;
     let skipped = archive.images_skipped();
     if skipped > 0 {
         warnings.push(format!("{skipped} ZIP image(s) skipped by the total ZIP image byte budget ({image_limit} bytes)"));
@@ -201,21 +197,6 @@ fn import_inner(bytes: &[u8], name: &str, image_limit: u64, higher: bool) -> Res
     let retryable = max_nodes < raised.1
         && warnings.iter().any(|note| note.starts_with(&layer_note) || note.starts_with(&component_scan) || note.starts_with(&library_scan));
     Ok(Imported { doc, warnings, retryable })
-}
-
-/// JAgentDesk (ADR-0088): stack of the thread that frees the file JSON. Freeing a nested value
-/// recurses once per level, as deep as the import itself went.
-#[cfg(not(target_arch = "wasm32"))]
-const RELEASE_STACK: usize = 64 << 20;
-
-/// JAgentDesk (ADR-0088): free `value` on a thread of its own without waiting for it.
-fn release_detached<T: Send + 'static>(value: T) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = std::thread::Builder::new().name("figcraft-free".into()).stack_size(RELEASE_STACK).spawn(move || drop(value));
-    }
-    #[cfg(target_arch = "wasm32")]
-    drop(value);
 }
 
 fn corrupt(msg: impl Into<String>) -> FormatError {

@@ -45,7 +45,9 @@ mod tests;
 mod text;
 mod variables;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use figcraft_doc::color::{Paint, PaintKind};
@@ -64,7 +66,7 @@ pub use variables::export as export_variables;
 pub const MAX_NODES: usize = 200_000;
 /// Deepest layer nesting followed.
 const MAX_DEPTH: usize = 256;
-/// The `.fig` mapping's private handoffs, read only by the `.fig` import ([`import_with_networks`]).
+/// The `.fig` mapping's private handoffs, read only by the `.fig` import ([`import_with_networks_owned`]).
 pub(crate) use craft_fig::rest::{FIG_CAPPED_MAINS_FIELD, FIG_LIBRARY_CONTEXTS_FIELD, FIG_SOURCE_FIELD};
 /// Longest SVG path string read from one geometry entry.
 const MAX_PATH_BYTES: usize = 4 << 20;
@@ -172,7 +174,7 @@ pub fn import_with(v: &Value, variables: Option<&Value>, images: ImageResolver) 
 }
 
 /// Internal .fig JSON path: GUID provenance is not part of the public REST import contract.
-/// The `.fig` import itself goes through [`import_with_networks`].
+/// The `.fig` import itself goes through [`import_with_networks_owned`].
 #[cfg(test)]
 pub(crate) fn import_fig(v: &Value, images: ImageResolver) -> Result<(Document, Vec<String>), FormatError> {
     import_with_networks(v, images, Vec::new(), MAX_NODES)
@@ -180,7 +182,9 @@ pub(crate) fn import_fig(v: &Value, images: ImageResolver) -> Result<(Document, 
 
 /// [`import_fig`] for the `.fig` import's JSON, whose vectors name their networks by
 /// `vectorNetworkRef`, an index in `networks` (built once each, and far smaller than as JSON).
-/// `max_nodes`: the layer cap, set by the `.fig` import in place of [`MAX_NODES`].
+/// `max_nodes`: the layer cap, set by the `.fig` import in place of [`MAX_NODES`]. JAgentDesk
+/// (ADR-0088): the `.fig` import uses [`import_with_networks_owned`]; tests import borrowed JSON.
+#[cfg(test)]
 pub(crate) fn import_with_networks(
     v: &Value,
     images: ImageResolver,
@@ -190,7 +194,52 @@ pub(crate) fn import_with_networks(
     import_parts(v, None, images, networks, max_nodes, true)
 }
 
-/// [`import_with_networks`] for imports other than `.fig` (no `.fig` source identities): the
+/// JAgentDesk (ADR-0088): the `.fig` import. It takes the mapped JSON and frees
+/// each layer's JSON once its node is built. A 1 M-layer file's JSON took about as much memory as
+/// the document built from it, and both were held at once. The layers are built in the same order
+/// from the same values, so the document is the same; what a later pass reads from a layer
+/// (instances, slots, prototypes, overlays, board connectors) is kept, without its children.
+pub(crate) fn import_with_networks_owned(
+    mut v: Value,
+    images: ImageResolver,
+    networks: Vec<Option<VectorNetwork>>,
+    max_nodes: usize,
+) -> Result<(Document, Vec<String>), FormatError> {
+    if !is_document(&v) {
+        return import_parts(&v, None, images, networks, max_nodes, true);
+    }
+    let root = v.get_mut("document").map(Value::take);
+    let contexts = v.get_mut(FIG_LIBRARY_CONTEXTS_FIELD).map(Value::take);
+    let roots = Roots { documents: root.into_iter().map(Cow::Owned).collect(), contexts: contexts.map(Cow::Owned) };
+    let entry = &v;
+    import_roots(&v, std::slice::from_ref(&entry), roots, None, images, networks, max_nodes, true)
+}
+
+/// JAgentDesk (ADR-0088): the layer trees an import builds, borrowed from the file JSON or owned
+/// (then consumed as they are built): each entry's `document`, and the `.fig` library contexts.
+struct Roots<'a> {
+    documents: Vec<Cow<'a, Value>>,
+    contexts: Option<Cow<'a, Value>>,
+}
+
+/// JAgentDesk (ADR-0088): the items of array `v` (`Owned`: moved out of it).
+fn items<'a>(v: Cow<'a, Value>) -> Vec<Cow<'a, Value>> {
+    match v {
+        Cow::Borrowed(v) => v.as_array().map(|a| a.iter().map(Cow::Borrowed).collect()).unwrap_or_default(),
+        Cow::Owned(Value::Array(a)) => a.into_iter().map(Cow::Owned).collect(),
+        Cow::Owned(_) => Vec::new(),
+    }
+}
+
+/// JAgentDesk (ADR-0088): the children of layer `v` (`Owned`: moved out of it, leaving it without).
+fn take_children<'a>(v: &mut Cow<'a, Value>) -> Vec<Cow<'a, Value>> {
+    match v {
+        Cow::Borrowed(v) => children(v).iter().map(Cow::Borrowed).collect(),
+        Cow::Owned(o) => o.get_mut("children").map(Value::take).map(|c| items(Cow::Owned(c))).unwrap_or_default(),
+    }
+}
+
+/// [`import_with_networks_owned`] for imports other than `.fig`, borrowed (no `.fig` source identities): the
 /// `.sketch` import.
 pub(crate) fn import_with_networks_plain(
     v: &Value,
@@ -210,6 +259,23 @@ fn import_parts(
     fig_sources: bool,
 ) -> Result<(Document, Vec<String>), FormatError> {
     let entries: Vec<&Value> = if is_document(v) { vec![v] } else { nodes_entries(v).collect() };
+    let contexts = if fig_sources { v.get(FIG_LIBRARY_CONTEXTS_FIELD).map(Cow::Borrowed) } else { None };
+    let roots = Roots { documents: entries.iter().filter_map(|e| e.get("document")).map(Cow::Borrowed).collect(), contexts };
+    import_roots(v, &entries, roots, variables, images, networks, max_nodes, fig_sources)
+}
+
+/// [`import_parts`] once the layer trees are picked out (JAgentDesk (ADR-0088): so they can be
+/// owned and consumed). `entries`: the file's entries, for their metadata.
+fn import_roots<'a>(
+    v: &'a Value,
+    entries: &[&'a Value],
+    roots: Roots<'a>,
+    variables: Option<&'a Value>,
+    images: ImageResolver<'a>,
+    networks: Vec<Option<VectorNetwork>>,
+    max_nodes: usize,
+    fig_sources: bool,
+) -> Result<(Document, Vec<String>), FormatError> {
     if entries.is_empty() {
         return Err(FormatError::Corrupt("not a REST API file JSON (no `document`)".into()));
     }
@@ -218,7 +284,7 @@ fn import_parts(
     cx.fig_sources = fig_sources.then(|| fig_sources::Sources::new(max_nodes));
     let blank = cx.doc.first_page();
     let mut loose: Option<NodeId> = None;
-    for e in &entries {
+    for e in entries {
         cx.collect_meta(e);
     }
     // Variables first: layers link to them as they are built.
@@ -233,18 +299,17 @@ fn import_parts(
     cx.max_nodes = max_nodes;
     // The `.fig` mapper already kept the layers, library copies included, within the cap; each
     // library copy's wrapper frame is the one layer here it doesn't count (#981).
-    let contexts = if fig_sources { v.get(FIG_LIBRARY_CONTEXTS_FIELD).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() } else { &[] };
+    let contexts = roots.contexts.map(items).unwrap_or_default();
     if fig_sources {
         cx.capped_mains =
             v.get(FIG_CAPPED_MAINS_FIELD).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
         cx.max_nodes = max_nodes.saturating_add(contexts.len());
     }
-    for e in entries {
-        let Some(root) = e.get("document") else { continue };
-        match text(root, "type") {
+    for mut root in roots.documents {
+        match text(&root, "type") {
             Some("DOCUMENT") => {
-                for c in children(root) {
-                    if text(c, "type") == Some("CANVAS") {
+                for c in take_children(&mut root) {
+                    if text(&c, "type") == Some("CANVAS") {
                         cx.page(c);
                     } else {
                         cx.warn("document children other than pages were skipped");
@@ -365,9 +430,13 @@ impl Default for Space {
     }
 }
 
+/// JAgentDesk (ADR-0088): a layer's JSON kept for a pass that runs once every layer is in
+/// (borrowed from the file JSON, or the layer itself, owned, without its children).
+type Kept<'a> = Rc<Cow<'a, Value>>;
+
 /// A layer [`Ctx::build`] has yet to import, with where it goes.
 struct Layer<'a> {
-    j: &'a Value,
+    j: Cow<'a, Value>,
     parent: NodeId,
     space: Space,
     parent_mode: Option<LayoutMode>,
@@ -393,7 +462,7 @@ pub(crate) struct Ctx<'a> {
     /// up, and a large file's ids (`I12:34;56:78…`, long shared prefixes) made every ordered lookup a
     /// row of long string compares.
     ids: HashMap<String, NodeId>,
-    fig_sources: Option<fig_sources::Sources<'a>>,
+    fig_sources: Option<fig_sources::Sources>,
     component_meta: BTreeMap<&'a str, &'a Value>,
     set_meta: BTreeMap<&'a str, &'a Value>,
     style_meta: BTreeMap<&'a str, &'a Value>,
@@ -401,11 +470,11 @@ pub(crate) struct Ctx<'a> {
     /// would be quadratic in a document with many distinct references).
     style_ids: BTreeSet<String>,
     /// Instances (imported as frames until their main is resolved) with their JSON.
-    instances: Vec<(NodeId, &'a Value)>,
+    instances: Vec<(NodeId, Kept<'a>)>,
     /// `SLOT` layers (imported as frames until their slot property is resolved) with their JSON.
-    slots: Vec<(NodeId, &'a Value)>,
+    slots: Vec<(NodeId, Kept<'a>)>,
     /// Slot property defaults (the main's slot content id): (component or set, property) → value.
-    slot_defaults: BTreeMap<(NodeId, String), &'a Value>,
+    slot_defaults: BTreeMap<(NodeId, String), Value>,
     /// Instance-swap property defaults: (component or set, property, REST id of the default).
     swap_defaults: Vec<(NodeId, String, String)>,
     /// Property definitions of component sets, shared by their variants.
@@ -413,11 +482,11 @@ pub(crate) struct Ctx<'a> {
     /// Prototype starting points: (page, name, REST node id).
     flows: Vec<(NodeId, String, String)>,
     /// Board connectors and labels, resolved once every layer is imported (their ends name layers).
-    pending_boards: Vec<(NodeId, &'a Value)>,
+    pending_boards: Vec<(NodeId, Kept<'a>)>,
     /// Layers with prototype interactions, resolved once every layer is imported.
-    protos: Vec<(NodeId, &'a Value)>,
+    protos: Vec<(NodeId, Kept<'a>)>,
     /// Layers that carry overlay settings (position, background, outside clicks), by REST id.
-    overlay_meta: BTreeMap<&'a str, &'a Value>,
+    overlay_meta: BTreeMap<String, Kept<'a>>,
     /// Imported variables by id, and the mode ids of imported collections (default first).
     var_kinds: BTreeMap<String, VariableType>,
     var_modes: BTreeMap<String, Vec<String>>,
@@ -478,7 +547,9 @@ impl<'a> Ctx<'a> {
     }
 
     /// A CANVAS → a page.
-    fn page(&mut self, c: &'a Value) {
+    fn page(&mut self, mut page_json: Cow<'a, Value>) {
+        let kids = take_children(&mut page_json);
+        let c: &Value = &page_json;
         let page = self.doc.add_page(text(c, "name").map_or("Page", clip_str));
         let modes = self.modes(c);
         if let Some(n) = self.doc.node_mut(page).filter(|_| !modes.is_empty()) {
@@ -505,7 +576,7 @@ impl<'a> Ctx<'a> {
         {
             self.flows.push((page, "Flow 1".into(), start.to_string()));
         }
-        for ch in children(c) {
+        for ch in kids {
             self.build(ch, page, Space::default(), None, 0, false);
         }
     }
@@ -514,7 +585,7 @@ impl<'a> Ctx<'a> {
     /// bounds (roots of a nodes response, whose parent isn't in the file). Depth first in the
     /// file's order, on a work list rather than the call stack (#1101): a level took about 4 KB of
     /// stack, so the deepest files filled the browser's 1 MB.
-    fn build(&mut self, j: &'a Value, parent: NodeId, space: Space, parent_mode: Option<LayoutMode>, depth: usize, root_abs: bool) {
+    fn build(&mut self, j: Cow<'a, Value>, parent: NodeId, space: Space, parent_mode: Option<LayoutMode>, depth: usize, root_abs: bool) {
         let mut work = vec![Build::Layer(Layer { j, parent, space, parent_mode, depth, root_abs })];
         while let Some(step) = work.pop() {
             match step {
@@ -530,7 +601,7 @@ impl<'a> Ctx<'a> {
     /// One layer of [`Self::build`]: its node, then its children pushed on `work` (and, when its
     /// bounds follow them, the fit after them).
     fn build_layer(&mut self, layer: Layer<'a>, work: &mut Vec<Build<'a>>) {
-        let Layer { j, parent, space, parent_mode, depth, root_abs } = layer;
+        let Layer { j: mut layer_json, parent, space, parent_mode, depth, root_abs } = layer;
         if depth > MAX_DEPTH {
             self.warn(format!("layers nested deeper than {MAX_DEPTH} levels were skipped"));
             return;
@@ -540,6 +611,11 @@ impl<'a> Ctx<'a> {
             self.warn(format!("the file has more than {max} layers; the rest were skipped"));
             return;
         }
+        // JAgentDesk (ADR-0088): the children go to the work list, so an owned layer's JSON is
+        // freed when this returns, unless a later pass keeps it.
+        let kids = take_children(&mut layer_json);
+        let kept: Kept<'a> = Rc::new(layer_json);
+        let j: &Value = &kept;
         let Some(ty) = text(j, "type") else {
             self.warn("layers without a type were skipped");
             return;
@@ -559,7 +635,7 @@ impl<'a> Ctx<'a> {
             }
         }
         n.transform = local(space.world, world);
-        self.common(&mut n, j, parent_mode);
+        self.common(&mut n, &kept, parent_mode);
         let (container, follows, mode) = (n.kind.is_container(), n.kind.bounds_follow_children(), n.layout.as_ref().map(|l| l.mode));
         if self.doc.insert(n, parent, None).is_err() {
             return;
@@ -572,11 +648,10 @@ impl<'a> Ctx<'a> {
             }
         }
         match ty {
-            "INSTANCE" => self.instances.push((id, j)),
-            "SLOT" => self.slots.push((id, j)),
+            "INSTANCE" => self.instances.push((id, kept.clone())),
+            "SLOT" => self.slots.push((id, kept.clone())),
             _ => {}
         }
-        let kids = children(j);
         if kids.is_empty() {
             return;
         }
@@ -590,11 +665,13 @@ impl<'a> Ctx<'a> {
         }
         // Reversed, so the first child comes off the list first.
         work.extend(
-            kids.iter().rev().map(|c| Build::Layer(Layer { j: c, parent: id, space: inner, parent_mode: mode, depth: depth + 1, root_abs: false })),
+            kids.into_iter()
+                .rev()
+                .map(|c| Build::Layer(Layer { j: c, parent: id, space: inner, parent_mode: mode, depth: depth + 1, root_abs: false })),
         );
     }
 
-    fn kind(&mut self, ty: &str, j: &'a Value) -> Option<NodeKind> {
+    fn kind(&mut self, ty: &str, j: &Value) -> Option<NodeKind> {
         let point_count = || num(j, "pointCount").filter(|c| *c >= 3.0).map(|c| c.min(1000.0) as u32);
         let has_geometry = !list(j, "fillGeometry").is_empty() || !list(j, "strokeGeometry").is_empty();
         Some(match ty {
@@ -694,7 +771,8 @@ impl<'a> Ctx<'a> {
     }
 
     /// Properties shared by every layer type.
-    fn common(&mut self, n: &mut Node, j: &'a Value, parent_mode: Option<LayoutMode>) {
+    fn common(&mut self, n: &mut Node, kept: &Kept<'a>, parent_mode: Option<LayoutMode>) {
+        let j: &Value = kept;
         n.visible = flag(j, "visible").unwrap_or(true);
         n.locked = flag(j, "locked").unwrap_or(false);
         n.opacity = num(j, "opacity").map_or(1.0, |o| o.clamp(0.0, 1.0) as f32);
@@ -750,16 +828,16 @@ impl<'a> Ctx<'a> {
         self.link_styles(n, j);
         proto::scrolling(n, j);
         if !list(j, "interactions").is_empty() || j.get("transitionNodeID").is_some_and(Value::is_string) {
-            self.protos.push((n.id, j));
+            self.protos.push((n.id, kept.clone()));
         }
         if let Some(rid) = text(j, "id")
             && ["overlayPositionType", "overlayBackground", "overlayBackgroundInteraction"].iter().any(|k| j.get(k).is_some())
         {
-            self.overlay_meta.entry(rid).or_insert(j);
+            self.overlay_meta.entry(rid.to_string()).or_insert_with(|| kept.clone());
         }
         self.bindings(n, j);
-        if let Some(b) = j.get("board") {
-            self.board_item(n, b);
+        if j.get("board").is_some() {
+            self.board_item(n, kept);
         }
         let restored = j.get("outlinedStroke").is_some_and(|original| restore_stroke(n, original));
         // Styles and bindings were read against the stroke: they follow its paints to the fill.
@@ -771,11 +849,12 @@ impl<'a> Ctx<'a> {
     /// The `board` field (a FigCraft extension): what the object is on a board. A sticky or shape
     /// is set at once, a connector (a vector) once every layer is in and its ends can be found;
     /// anything else, or junk, is ignored with a warning.
-    fn board_item(&mut self, n: &mut Node, b: &'a Value) {
+    fn board_item(&mut self, n: &mut Node, kept: &Kept<'a>) {
+        let Some(b) = kept.get("board") else { return };
         // A sticky or shape is a frame holding its layers: on anything else it is ignored.
         let frame = n.kind.is_frame_like();
         if text(b, "type") == Some("connector") && matches!(n.kind, NodeKind::Vector { .. }) {
-            self.pending_boards.push((n.id, b));
+            self.pending_boards.push((n.id, kept.clone()));
             return;
         }
         let item = match text(b, "type") {
@@ -800,7 +879,8 @@ impl<'a> Ctx<'a> {
     /// on the layer, as fractions of its box) or a page point `{x, y}`; `routing` is straight,
     /// elbow or curved. One whose ends don't resolve is ignored with a warning (it stays a vector).
     fn resolve_boards(&mut self) {
-        for (id, b) in std::mem::take(&mut self.pending_boards) {
+        for (id, layer) in std::mem::take(&mut self.pending_boards) {
+            let Some(b) = layer.get("board") else { continue };
             let end = |e: &Value| -> Option<figcraft_doc::End> {
                 let Some(rest_id) = text(e, "node") else {
                     let (x, y) = (num(e, "x")?, num(e, "y")?);
@@ -912,7 +992,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// Component property definitions (variant ones are implied by the variant names).
-    fn prop_defs(&mut self, owner: NodeId, j: &'a Value) -> BTreeMap<String, PropDef> {
+    fn prop_defs(&mut self, owner: NodeId, j: &Value) -> BTreeMap<String, PropDef> {
         let mut out = BTreeMap::new();
         for (name, d) in j.get("componentPropertyDefinitions").and_then(Value::as_object).into_iter().flatten().take(256) {
             let default = d.get("defaultValue");
@@ -928,7 +1008,7 @@ impl<'a> Ctx<'a> {
                 Some("VARIANT") => continue,
                 Some("SLOT") => {
                     if let Some(d) = default {
-                        self.slot_defaults.insert((owner, name.clone()), d);
+                        self.slot_defaults.insert((owner, name.clone()), d.clone());
                     }
                     self.slot_notes(d);
                     PropDef::Slot { preferred: Vec::new() }
@@ -1149,7 +1229,7 @@ impl<'a> Ctx<'a> {
         }
         self.rename_props();
         for (id, j) in std::mem::take(&mut self.protos) {
-            let list = self.interactions(j);
+            let list = self.interactions(&j);
             if let Some(n) = self.doc.node_mut(id) {
                 n.interactions = list;
             }
@@ -1253,9 +1333,9 @@ impl<'a> Ctx<'a> {
     /// through other components), stay frames.
     fn resolve_instances(&mut self) {
         let frames: BTreeSet<NodeId> = self.instances.iter().map(|(i, _)| *i).collect();
-        let mut links: Vec<(NodeId, NodeId, &'a Value)> = Vec::new();
+        let mut links: Vec<(NodeId, NodeId, Kept<'a>)> = Vec::new();
         for (inst, j) in std::mem::take(&mut self.instances) {
-            let main = text(j, "componentId");
+            let main = text(&j, "componentId");
             match main.and_then(|r| self.component(r)) {
                 None if main.is_some_and(|r| self.capped_mains.contains(r)) => {
                     self.warn("instances whose component was past the layer limit were imported as frames");
@@ -1280,7 +1360,7 @@ impl<'a> Ctx<'a> {
                 self.warn("instances that would nest a component inside itself were imported as frames");
                 continue;
             }
-            let props = self.instance_props(j);
+            let props = self.instance_props(&j);
             if let Some(n) = self.doc.node_mut(inst) {
                 n.kind = NodeKind::Instance { component: c, props };
                 linked.push((inst, j));
@@ -1289,7 +1369,7 @@ impl<'a> Ctx<'a> {
         self.resolve_slots(&frames, &linked);
         // Overridden fields the file lists, on the instance and its layers.
         for (inst, j) in linked {
-            for o in list(j, "overrides") {
+            for o in list(&j, "overrides") {
                 let Some(&id) = text(o, "id").and_then(|r| self.ids.get(r)) else { continue };
                 if !(id == inst || self.doc.is_ancestor(inst, id)) {
                     continue;
@@ -1309,8 +1389,8 @@ impl<'a> Ctx<'a> {
     /// values to compare, a slot holding layers keeps them as its own). A slot without a property
     /// stays a frame. `frames`: every instance
     /// layer of the file, `linked`: those that became instances.
-    fn resolve_slots(&mut self, frames: &BTreeSet<NodeId>, linked: &[(NodeId, &'a Value)]) {
-        let linked: BTreeMap<NodeId, &Value> = linked.iter().copied().collect();
+    fn resolve_slots(&mut self, frames: &BTreeSet<NodeId>, linked: &[(NodeId, Kept<'a>)]) {
+        let linked: BTreeMap<NodeId, &Value> = linked.iter().map(|(id, j)| (*id, &***j)).collect();
         let mut bound: BTreeSet<(NodeId, String)> = BTreeSet::new();
         for (id, j) in std::mem::take(&mut self.slots) {
             // The nearest main component or instance above the slot owns it; in an instance whose
@@ -1327,7 +1407,7 @@ impl<'a> Ctx<'a> {
             let Some((main, inst)) = owner else { continue };
             let Some(NodeKind::Component { props, .. }) = self.doc.node(main).map(|n| &n.kind) else { continue };
             let defs: Vec<&String> = props.iter().filter(|(_, d)| matches!(d, PropDef::Slot { .. })).map(|(k, _)| k).collect();
-            let layer = text(j, "name").unwrap_or_default();
+            let layer = text(&j, "name").unwrap_or_default();
             let refs: Vec<&str> =
                 j.get("componentPropertyReferences").and_then(Value::as_object).into_iter().flatten().filter_map(|(_, v)| v.as_str()).collect();
             // An instance's slot is matched against all of its main's slot properties.
@@ -1353,11 +1433,11 @@ impl<'a> Ctx<'a> {
             };
             let set = self.doc.node(main).and_then(|n| n.parent);
             let default =
-                name.as_ref().and_then(|p| [Some(main), set].into_iter().flatten().find_map(|o| self.slot_defaults.get(&(o, p.clone())).copied()));
+                name.as_ref().and_then(|p| [Some(main), set].into_iter().flatten().find_map(|o| self.slot_defaults.get(&(o, p.clone())).cloned()));
             let value = name.as_ref().and_then(|p| inst.get("componentProperties")?.get(p)?.get("value"));
             let own = name.is_some()
                 && match (value, default) {
-                    (Some(v), Some(d)) => v != d,
+                    (Some(v), Some(d)) => *v != d,
                     _ => has_content,
                 };
             if own && let Some(n) = self.doc.node_mut(id) {
