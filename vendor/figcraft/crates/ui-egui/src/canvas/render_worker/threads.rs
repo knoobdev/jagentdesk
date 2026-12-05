@@ -30,8 +30,6 @@ use super::{Done, Inline, Job, PREVIEW_AFTER_MS, Refined, Renders, SETTLE_MS, Su
 
 /// One threaded worker at a time: its two loops hold pool threads for as long as it lives.
 static RUNNING: AtomicBool = AtomicBool::new(false);
-/// How long an idle loop sleeps before it looks for a request again (the page thread also wakes it).
-const IDLE: Duration = Duration::from_millis(4);
 /// How long the page thread waits for a loop to start before it renders inline instead.
 const START_MS: f64 = 2000.0;
 
@@ -98,7 +96,8 @@ impl Shared {
             if left.is_zero() || self.stopped() {
                 return None;
             }
-            std::thread::park_timeout(left.min(IDLE));
+            // `submit` unparks the loops, so the wait ends as soon as a request comes.
+            std::thread::park_timeout(left);
         }
     }
 }
@@ -129,7 +128,9 @@ fn render_loop(shared: &Shared) {
     let mut next: Option<(u64, Job)> = None;
     while !shared.stopped() {
         let Some((seq, job)) = next.take().or_else(|| take(&shared.job)) else {
-            std::thread::park_timeout(IDLE);
+            // Idle: sleep until `submit` or `Drop` unparks this thread (no polling, spec 48.2a F4).
+            // A wake-up that came before the park leaves the token set, so none is lost.
+            std::thread::park();
             continue;
         };
         if let Some(d) = renders.preview(&job) {
@@ -184,7 +185,8 @@ fn surround_loop(shared: &Shared) {
     let mut surround = Surround::default();
     while !shared.stopped() {
         let Some((seq, job)) = take(&shared.around_job) else {
-            std::thread::park_timeout(IDLE);
+            // Idle until the render loop hands a request over (it unparks both loops).
+            std::thread::park();
             continue;
         };
         if let Some(d) = surround.render(&job) {
