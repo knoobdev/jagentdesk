@@ -2,9 +2,11 @@
 //! global pool on Web Workers through wasm-bindgen-rayon).
 //!
 //! The page's main thread may not block: `Atomics.wait` (which std's futex, and so rayon's
-//! `join`/`scope`/`install`, use) traps there. So the bands go to the pool with `rayon::spawn` and
-//! the caller spins on a counter; it takes no lock while the bands run (only the allocator's,
-//! which spins on wasm). The pool is used only once the host said it is up ([`set_threads`]).
+//! `join`/`scope`/`install`, use) traps there. So from the page thread the bands go to the pool
+//! with `rayon::spawn` and the caller spins on a counter; it takes no lock while the bands run
+//! (only the allocator's, which spins on wasm). On a pool thread (the canvas's render loop,
+//! [`spawn`]) they run as a parallel iterator, the caller drawing its share. The pool is used only
+//! once the host said it is up ([`set_threads`]).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -26,8 +28,19 @@ pub fn threads() -> usize {
     THREADS.load(Ordering::Relaxed)
 }
 
-/// `job(0..n)` on the pool, results in order; spins until all are done.
+/// Run `f` on a pool thread for as long as it takes: the canvas's render loops, which hold a
+/// thread each while the editor runs. Queue one only while no pool thread is inside a parallel
+/// render: one waiting there could take the loop up and never return.
+pub fn spawn(f: impl FnOnce() + Send + 'static) {
+    rayon::spawn(f);
+}
+
+/// `job(0..n)` on the pool, results in order; on the page thread, spins until all are done.
 fn map<T: Send + Sync + 'static>(n: usize, job: impl Fn(usize) -> Option<T> + Send + Sync + 'static) -> Vec<Option<T>> {
+    if rayon::current_thread_index().is_some() {
+        use rayon::prelude::*;
+        return (0..n).into_par_iter().map(job).collect();
+    }
     let job = Arc::new(job);
     let slots: Arc<Vec<OnceLock<Option<T>>>> = Arc::new((0..n).map(|_| OnceLock::new()).collect());
     let done = Arc::new(AtomicUsize::new(0));

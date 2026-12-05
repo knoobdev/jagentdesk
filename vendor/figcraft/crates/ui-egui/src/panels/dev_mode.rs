@@ -202,6 +202,12 @@ pub fn draw(app: &mut FigApp, painter: &egui::Painter) {
 /// Bring the current page's measurements up to date (when the document, its revision or the page
 /// changed).
 pub fn refresh_measurements(app: &mut FigApp) {
+    // JAgentDesk (ADR-0088): only the Inspect tab shows them, and finding them walks the page's
+    // layers: on a page of 50,000 layers that took a quarter of the browser's frames while zooming.
+    // The key is kept, so they are found again on the way back to Inspect if anything changed.
+    if !active(app) {
+        return;
+    }
     let Ok(ds) = app.session.ds() else { return };
     let key = (ds.uid, ds.revision, ds.page);
     if app.ui.dev.measured_key != Some(key) {

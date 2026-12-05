@@ -88,7 +88,7 @@ impl PixmapCache {
 /// The sides image `hash` is decoded at in the cache (any filters and profile), smallest first.
 #[cfg(test)]
 pub(crate) fn cached_sides(hash: &str) -> Vec<u32> {
-    let c = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let c = crate::nowait::lock(&cache());
     let mut sides: Vec<u32> = c.map.keys().filter(|k| k.0 == hash).map(|k| k.3).collect();
     sides.sort_unstable();
     sides
@@ -288,11 +288,11 @@ fn thumbnail_f32(img: &craft_image_codecs::Image, nw: u32, nh: u32) -> Option<cr
 pub(crate) fn opaque(hash: &str, pm: &Pixmap) -> bool {
     static C: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
     let c = C.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(o) = c.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(hash) {
+    if let Some(o) = crate::nowait::lock(&c).get(hash) {
         return *o;
     }
     let o = pm.pixels().iter().all(|p| p.alpha() == u8::MAX);
-    let mut c = c.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut c = crate::nowait::lock(&c);
     if c.len() > 4096 {
         c.clear();
     }
@@ -308,11 +308,11 @@ fn profile_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
 /// The name of image `hash`'s own colour profile (empty for an unnamed one); `None` when unknown,
 /// and it's taken as sRGB. Cached.
 pub fn profile_name(hash: &str, data: Option<&ImageData>) -> Option<String> {
-    if let Some(n) = profile_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(hash) {
+    if let Some(n) = crate::nowait::lock(&profile_cache()).get(hash) {
         return n.clone();
     }
     let name = crate::image_profile::Source::of(&data?.bytes).name;
-    let mut c = profile_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut c = crate::nowait::lock(&profile_cache());
     if c.len() > 256 {
         c.clear();
     }
@@ -382,7 +382,7 @@ pub(crate) fn display_side(long: u32, side: f64) -> u32 {
 /// [`get`] scaled down to at most `max_side` wide and tall.
 fn get_within(hash: &str, data: Option<&ImageData>, filters: &ImageFilters, profile: ColorProfile, max_side: u32) -> Option<Arc<Pixmap>> {
     let key = (hash.to_string(), fkey(filters), profile, max_side);
-    if let Some(p) = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+    if let Some(p) = crate::nowait::lock(&cache()).get(&key) {
         return Some(p);
     }
     let (mut p, srgb) = decode_within(&data?.bytes, profile, MAX_SIDE, MAX_DECODED_BYTES)?;
@@ -391,7 +391,7 @@ fn get_within(hash: &str, data: Option<&ImageData>, filters: &ImageFilters, prof
     // A copy averages the finished pixels, as drawing the image smaller does: adjustments clamp,
     // and premultiplied colour keeps transparent pixels from darkening their neighbours.
     let p = Arc::new(shrink(p, max_side)?);
-    cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, p.clone(), MAX_CACHED_BYTES);
+    crate::nowait::lock(&cache()).insert(key, p.clone(), MAX_CACHED_BYTES);
     Some(p)
 }
 
@@ -498,7 +498,7 @@ fn anim_cache() -> &'static Mutex<AnimCache> {
 /// `None` for anything that doesn't move.
 pub fn animation(hash: &str, data: Option<&ImageData>, filters: &ImageFilters, profile: ColorProfile) -> Option<Arc<Animation>> {
     let key = (hash.to_string(), fkey(filters), profile);
-    if let Some(a) = anim_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+    if let Some(a) = crate::nowait::lock(&anim_cache()).get(&key) {
         return a.clone();
     }
     let a = decode_frames(&data?.bytes).map(|frames| {
@@ -513,7 +513,7 @@ pub fn animation(hash: &str, data: Option<&ImageData>, filters: &ImageFilters, p
             .unzip();
         Arc::new(Animation { frames, ends })
     });
-    let mut c = anim_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut c = crate::nowait::lock(&anim_cache());
     let held: u64 = c.values().flatten().map(|a| a.bytes()).sum();
     if held + a.as_ref().map_or(0, |a| a.bytes()) > MAX_CACHED_ANIMATION_BYTES || c.len() > 256 {
         c.clear();
@@ -618,10 +618,10 @@ fn padded_cache() -> &'static Mutex<PixmapCache> {
 /// `pm` with a transparent 1-pixel border (cached; a smaller copy of the image apart).
 pub fn padded(hash: &str, filters: &ImageFilters, profile: ColorProfile, pm: &Pixmap) -> Option<Arc<Pixmap>> {
     let key = (hash.to_string(), fkey(filters), profile, pm.width().max(pm.height()));
-    if let Some(p) = padded_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+    if let Some(p) = crate::nowait::lock(&padded_cache()).get(&key) {
         return Some(p);
     }
     let out = Arc::new(pad(pm)?);
-    padded_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, out.clone(), MAX_CACHED_BYTES);
+    crate::nowait::lock(&padded_cache()).insert(key, out.clone(), MAX_CACHED_BYTES);
     Some(out)
 }

@@ -20,15 +20,21 @@ impl PackedFont {
 
     /// Restore static font bytes once, or report the unavailable face once and cache the failure.
     pub(crate) fn data(&'static self, family: &str, style: &str) -> Option<&'static [u8]> {
-        self.decoded
-            .get_or_init(|| {
-                let bytes = unpack(self.bytes, self.unpacked_len);
-                if bytes.is_none() {
-                    log::warn!("embedded font {family} {style} could not be decoded");
-                }
-                bytes
-            })
-            .as_deref()
+        let decode = || {
+            let bytes = unpack(self.bytes, self.unpacked_len);
+            if bytes.is_none() {
+                log::warn!("embedded font {family} {style} could not be decoded");
+            }
+            bytes
+        };
+        // JAgentDesk (ADR-0088): in the threaded browser build a render on a Web Worker may decode
+        // a face the page thread then asks for; `get_or_init` would make the page thread wait for
+        // it, which traps there. Two threads may then both decode it; the first one's bytes stay.
+        #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+        if self.decoded.get().is_none() {
+            let _ = self.decoded.set(decode());
+        }
+        self.decoded.get_or_init(decode).as_deref()
     }
 }
 

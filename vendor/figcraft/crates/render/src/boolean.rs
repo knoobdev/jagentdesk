@@ -61,7 +61,7 @@ impl PathCache {
 
 /// The shared cache of a cache-returning `OnceLock`, recovering from a poisoned lock.
 pub(crate) fn locked(c: &Mutex<PathCache>) -> std::sync::MutexGuard<'_, PathCache> {
-    c.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    crate::nowait::lock(&c)
 }
 
 fn cache() -> &'static Mutex<PathCache> {
