@@ -23,6 +23,9 @@ craft-figcraft-format = { git = "https://github.com/storytold/craft-libs", rev =
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# The module's allocator (src/lib.rs). Importing a large .fig is millions of small allocations and
+# frees; with the system allocator they were a third of the import's CPU time (ADR-0088).
+mimalloc = { version = "0.1", default-features = false }
 
 [build-dependencies]
 napi-build = "2"
@@ -38,3 +41,7 @@ strip = "symbols"
 # The only one of FigCraft's [patch.crates-io] entries in the engine's graph (the egui/winit forks
 # are UI-only; listing them here would make an offline build look for them in the vendor dir).
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "d00725a7ad5f9aeecf32686d600ea4ba376b83ed" }
+
+# craft-libs crates carried as source with JAgentDesk patches (vendor/craft-libs/README.md).
+[patch."https://github.com/storytold/craft-libs"]
+craft-figcraft-format = { path = "../../vendor/craft-libs/crates/figcraft-format" }

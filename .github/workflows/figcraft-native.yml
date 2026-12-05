@@ -15,12 +15,14 @@ on:
   pull_request:
     paths:
       - "vendor/figcraft/**"
+      - "vendor/craft-libs/**"
       - "packages/figcraft-native/**"
       - ".github/workflows/figcraft-native.yml"
   push:
     branches: [main]
     paths:
       - "vendor/figcraft/**"
+      - "vendor/craft-libs/**"
       - "packages/figcraft-native/**"
       - ".github/workflows/figcraft-native.yml"
   workflow_call:
