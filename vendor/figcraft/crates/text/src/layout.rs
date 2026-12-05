@@ -513,7 +513,7 @@ fn shape_text(text: &TextData) -> ShapedText {
         last = [Some(idx), last[0]];
         span_style.push(idx);
     }
-    let mut dbw = db().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut dbw = crate::nowait::write(&db());
     let mut fallbacks = dbw.fallbacks();
     let mut faces: Vec<Option<Arc<Face>>> = Vec::with_capacity(styles.len());
     let mut style_fallbacks: Vec<Vec<Arc<Face>>> = Vec::with_capacity(styles.len());

@@ -12,14 +12,14 @@ mod actor;
 mod doc;
 mod mcp;
 mod offline;
+mod priority;
 
 use napi_derive::napi;
 
-/// Every Rust allocation in this module goes through mimalloc; Node's own heap is untouched. A
-/// 380 k-layer `.fig` import took 35 % less CPU time than with the system allocator, the document
-/// built byte-for-byte the same.
-#[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+// The system allocator, not mimalloc (spec 48.2a). mimalloc made a 380 k-layer `.fig` import 35 %
+// cheaper in CPU, but after the document closed it kept 5–6 GB resident for over a minute, with
+// `mi_collect(true)`, `MIMALLOC_PURGE_DELAY=0` and `MIMALLOC_PURGE_DECOMMITS=1` alike; the system
+// allocator gives it back (`release_memory`).
 
 /// FigCraft's version this module is built from (`vendor/figcraft`).
 #[napi]
@@ -42,6 +42,12 @@ pub fn configure(options: ConfigureOptions) -> bool {
         Some(dir) => offline::set_store_dir(dir.into()),
         None => false,
     }
+}
+
+/// Returns memory the allocator keeps cached after documents closed (call when idle).
+#[napi]
+pub fn release_memory() {
+    priority::release_memory();
 }
 
 /// Whether `font.download` is refused in this process (always true once a document opened).

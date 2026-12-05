@@ -38,8 +38,18 @@ covers the module.
   A document with versions, branches or a published library falls back to FigCraft's encoder.
   The same cost is in every `.figcraft` save FigCraft makes, the editor's included; the upstream
   fix is a buffered writer in craft-libs `add_document_json`.
+- **The engine stays in the background (spec 48.2a).** Document threads lower themselves when they
+  start (`src/priority.rs`: macOS QoS `utility`, Linux nice 10; Windows keeps the default), and the
+  render band pool and encoder threads they create inherit it. `engine.ts` sets
+  `RAYON_NUM_THREADS` to half the cores (at least 2) before loading the module, which sizes
+  FigCraft's band pool without a vendor patch.
+- **The system allocator, and `releaseMemory()`.** mimalloc made a 380 k-layer `.fig` import 35 %
+  cheaper but kept 5–6 GB resident for over a minute after the document closed, whatever its purge
+  options. With the system allocator, `releaseMemory()` (`malloc_zone_pressure_relief` /
+  `malloc_trim`) brings the same run from 5.7 GB to 1.6–1.8 GB within 2 s. `engine.ts` calls it 2 s
+  after a document closes.
 - **Documents stay open.** `plugins/figcraft/server/engine.ts` keeps up to three documents open,
-  keyed by path and mtime, and closes one after five idle minutes. A render after an import or a
+  keyed by path and mtime, and closes one after 30 idle seconds. A render after an import or a
   convert reuses the parsed document and never re-encodes. A file that changed on disk opens
   again.
 - **Large data never crosses into JS as one value.** Files are opened by path. JSON goes to a

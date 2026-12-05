@@ -29,6 +29,7 @@ impl<S: 'static> Actor<S> {
             .name(name.into())
             .stack_size(STACK_BYTES)
             .spawn(move || {
+                crate::priority::lower_this_thread();
                 crate::offline::ensure();
                 let mut state = make();
                 for job in rx {

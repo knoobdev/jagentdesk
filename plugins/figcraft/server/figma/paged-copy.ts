@@ -172,9 +172,10 @@ export async function mergePages(input: {
   const stopAll = () => workers.forEach((worker) => worker.stop());
   signal?.addEventListener("abort", stopAll, { once: true });
   try {
+    // Spec 48.2a: at most half the cores.
     const size = Math.min(
       MAX_MERGE_WORKERS,
-      Math.max(1, os.availableParallelism() - 1),
+      Math.max(1, Math.floor(os.availableParallelism() / 2)),
       jobs.length,
     );
     for (let i = 0; i < size; i++) {

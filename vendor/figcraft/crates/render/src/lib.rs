@@ -18,6 +18,8 @@ pub mod image_profile;
 pub mod images;
 mod layer_budget;
 pub mod lod;
+// JAgentDesk (ADR-0088): cache locks the browser page thread may take.
+mod nowait;
 pub mod paint;
 pub mod pattern;
 mod resample;

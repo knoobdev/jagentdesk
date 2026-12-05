@@ -511,7 +511,7 @@ impl EdgeFields {
     /// asking at once wait for the first).
     fn bends(&self, reach: f32) -> Bends {
         let bits = reach.to_bits();
-        let mut kept = self.bends.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut kept = crate::nowait::lock(&self.bends);
         if let Some(i) = kept.iter().position(|(b, _)| *b == bits) {
             let hit = kept.remove(i);
             let bends = hit.1.clone();
@@ -762,8 +762,7 @@ fn whole_shape(shape: &Outline, xf: Affine, m: u32, r: usize) -> Option<(Arc<Edg
         let origin = (x0 as i64 - 1 - i64::from(margin), y0 as i64 - 1 - i64::from(margin));
         Some(EdgeFields::new(&win, origin.0, origin.1, r))
     };
-    let slot =
-        shape_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).slot(&key, ww * wh * FIELD_PX_BYTES, crate::render_number())?;
+    let slot = crate::nowait::lock(&shape_cache()).slot(&key, ww * wh * FIELD_PX_BYTES, crate::render_number())?;
     Some((slot.get_or_init(|| compute().map(Arc::new)).clone()?, shift))
 }
 

@@ -103,6 +103,8 @@ export interface ConfigureOptions {
 /** Only the first call before any document opens counts. */
 export declare function configure(options: ConfigureOptions): boolean;
 export declare function engineVersion(): string;
+/** Returns memory the allocator keeps cached after documents closed (call when idle). */
+export declare function releaseMemory(): void;
 /** Always false: this module never downloads fonts. */
 export declare function fontDownloadsAllowed(): boolean;
 /** `tools/list`'s tools as JSON. */

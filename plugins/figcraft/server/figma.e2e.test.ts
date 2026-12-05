@@ -12,7 +12,9 @@ import { FigcraftService } from "./service.js";
 import { FigcraftSession } from "./session.js";
 import {
   FAKE_WEB_PROJECT,
+  FAKE_WEB_SUBFOLDER,
   FAKE_WEB_TEAM,
+  FAKE_WEB_TEAM_2,
   FAKE_WEB_USER,
   startFakeFigmaWeb,
   type FakeFigmaWeb,
@@ -186,20 +188,28 @@ describe("Figma by sign-in only (ADR-0089)", () => {
     expect(await secrets.get(`figcraft/figma/${accountId}/live`)).toContain(FAKE_LIVE_COOKIE.value);
   });
 
-  it("browses team → project → file with the web session", async () => {
-    await service.figma.addTeam(
-      accountId,
-      `https://www.figma.com/files/team/${FAKE_WEB_TEAM.id}/x`,
-    );
+  it("browses every team of the account → folders → sub-folders and files (spec 48.2d)", async () => {
+    // No team link pasted: the account's teams come from its web session, all of them (session
+    // state lists only one, like figma.com).
     expect(await service.figma.browse({ accountId })).toEqual([
       expect.objectContaining({ id: FAKE_WEB_TEAM.id, kind: "team", name: FAKE_WEB_TEAM.name }),
+      expect.objectContaining({ id: FAKE_WEB_TEAM_2.id, kind: "team", name: FAKE_WEB_TEAM_2.name }),
     ]);
+    // A team's top-level folders only; the sub-folder shows inside its folder, before the files.
     expect(await service.figma.browse({ accountId, teamId: FAKE_WEB_TEAM.id })).toEqual([
       expect.objectContaining({ id: FAKE_WEB_PROJECT.id, kind: "project" }),
     ]);
     expect(await service.figma.browse({ accountId, projectId: FAKE_WEB_PROJECT.id })).toEqual([
+      expect.objectContaining({ id: FAKE_WEB_SUBFOLDER.id, kind: "project" }),
       expect.objectContaining({ id: FILE_KEY, kind: "file", name: "Sample board" }),
     ]);
+    expect(await service.figma.browse({ accountId, projectId: FAKE_WEB_SUBFOLDER.id })).toEqual([]);
+    // A team added by link stays next to them.
+    await service.figma.addTeam(
+      accountId,
+      `https://www.figma.com/files/team/${FAKE_WEB_TEAM.id}/x`,
+    );
+    expect(service.accounts.get(accountId).teams).toHaveLength(2);
   });
 
   it("opens every page over the sync channel and keeps it page by page, with progress", async () => {

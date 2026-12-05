@@ -126,6 +126,54 @@ describe("editor page", () => {
   });
 });
 
+// JAgentDesk's own builds (packages/figcraft-web) write a Trunk-shaped index.html.
+const jadIndexHtml = readFileSync(
+  path.join(__dirname, "__fixtures__", "figcraft-web-jad-index.html"),
+  "utf8",
+);
+
+describe("editor page with JAgentDesk's builds", () => {
+  const urls = { glueUrl: "blob:glue", wasmUrl: "blob:wasm" };
+
+  it("finds the glue and the wasm and builds a page-host document", () => {
+    expect(bundleEntry(jadIndexHtml)).toEqual({
+      glue: "figcraft-web.js",
+      wasm: "figcraft-web_bg.wasm",
+    });
+    const html = editorDocument({ indexHtml: jadIndexHtml, ...urls, dark: false });
+    expect(html).toContain('data-host="page" data-save="managed"');
+    expect(html).not.toContain("./figcraft-web");
+    // The single-thread build starts no pool.
+    expect(html).toContain("const threads = null;");
+  });
+
+  it("starts the threaded build's pool and applies the theme before the first frame", () => {
+    const theme = { dark: true, light: {}, darkTokens: { bg: "#181b1a" } };
+    const html = editorDocument({
+      indexHtml: jadIndexHtml,
+      ...urls,
+      dark: true,
+      threads: { pool: 9, bands: 7 },
+      theme,
+    });
+    expect(html).toContain("initThreadPool(threads.pool)");
+    expect(html).toContain('"pool":9');
+    expect(html).toContain("figcraftThreadsReady(threads.bands)");
+    expect(html.indexOf("figcraftSetTheme")).toBeLessThan(html.indexOf("TrunkApplicationStarted"));
+    expect(html).toContain('"bg":"#181b1a"');
+  });
+
+  it("keeps a theme value from closing the loader script", () => {
+    const theme = {
+      dark: false,
+      light: { bg: "</script><script>alert(1)</script>" },
+      darkTokens: {},
+    };
+    const html = editorDocument({ indexHtml: jadIndexHtml, ...urls, dark: false, theme });
+    expect(html).not.toContain("</script><script>alert(1)");
+  });
+});
+
 describe("FigCraft agent", () => {
   it("names the open design and its Figma file in the hidden context", () => {
     expect(

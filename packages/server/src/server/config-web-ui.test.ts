@@ -47,6 +47,19 @@ describe("daemon web UI config", () => {
     expectBundledWebUiDistDir(config.webUi.distDir);
   });
 
+  test("cross-origin isolation for FigCraft is on unless turned off", async () => {
+    const defaults = loadConfig(await createJAgentDeskHome({ version: 1 }), { env: {} });
+    expect(defaults.webUi.crossOriginIsolation).toBe(true);
+
+    const home = await createJAgentDeskHome({
+      version: 1,
+      features: { webUi: { crossOriginIsolation: false } },
+    });
+    expect(loadConfig(home, { env: {} }).webUi.crossOriginIsolation).toBe(false);
+    const env = { JAGENTDESK_WEB_UI_CROSS_ORIGIN_ISOLATION: "true" };
+    expect(loadConfig(home, { env }).webUi.crossOriginIsolation).toBe(true);
+  });
+
   test("JAGENTDESK_WEB_UI_ENABLED overrides persisted setting", async () => {
     const home = await createJAgentDeskHome({
       version: 1,

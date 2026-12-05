@@ -305,6 +305,9 @@ pub struct Renders {
     frame: u64,
     /// Whether that image was handed over with a soft proof's stripes ([`Job::proof`]).
     frame_proofed: bool,
+    /// The most bands a render drawn in steps has ([`MAX_BANDS`]; JAgentDesk (ADR-0088): fewer
+    /// on Web Workers, where no frame waits for a step).
+    max_bands: u32,
     #[cfg(test)]
     refine_gate: Option<RefineGate>,
 }
@@ -378,9 +381,17 @@ impl Renders {
             steps: None,
             frame: 0,
             frame_proofed: false,
+            max_bands: MAX_BANDS,
             #[cfg(test)]
             refine_gate: None,
         }
+    }
+
+    /// JAgentDesk (ADR-0088): renders drawn in steps of at most `bands` bands. A render on Web
+    /// Workers splits each band over the pool's threads, and every part walks the page's layers:
+    /// with the browser's eight bands, more threads made the image arrive later.
+    pub fn with_max_bands(self, bands: u32) -> Self {
+        Self { max_bands: bands.max(1), ..self }
     }
 
     #[cfg(test)]
@@ -542,7 +553,7 @@ impl Renders {
     /// else shown while it is drawn again.
     fn begin(&mut self, job: &Job, t0: Instant, mut drawn: Option<Done>, holds: Option<u64>) -> Option<Refined> {
         // The snapped view may be a row taller.
-        let rows = job.view.height.saturating_add(1).div_ceil(MAX_BANDS).max(MIN_BAND_ROWS);
+        let rows = job.view.height.saturating_add(1).div_ceil(self.max_bands).max(MIN_BAND_ROWS);
         // The canvas holds the image this render starts from: one that only patches it hands
         // over the patches.
         // Not when that image was handed over with a soft proof's stripes on it: the renderer's
@@ -864,8 +875,14 @@ pub struct Inline {
     holds: Option<u64>,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
 pub type Worker = Inline;
+
+// JAgentDesk (ADR-0088): the threaded browser build renders on Web Workers (#1500).
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+mod threads;
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+pub use threads::Worker;
 
 impl Inline {
     pub fn new(ctx: egui::Context) -> Self {

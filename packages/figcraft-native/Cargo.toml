@@ -23,9 +23,8 @@ craft-figcraft-format = { git = "https://github.com/storytold/craft-libs", rev =
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# The module's allocator (src/lib.rs). Importing a large .fig is millions of small allocations and
-# frees; with the system allocator they were a third of the import's CPU time (ADR-0088).
-mimalloc = { version = "0.1", default-features = false }
+# Thread priority (src/priority.rs).
+libc = "0.2"
 
 [build-dependencies]
 napi-build = "2"

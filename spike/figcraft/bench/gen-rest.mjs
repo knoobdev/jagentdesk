@@ -1,5 +1,7 @@
 // Deterministic synthetic Figma REST file JSON for the FigCraft spike (ADR-0088).
 // usage: node gen-rest.mjs <out.json> [pages=20] [framesPerPage=48] [cardsPerFrame=24]
+// The 1 M-node file of the wasm editor measurement (fcwasm): 20 96 88. Up to 6 card rows the output is
+// byte-identical to the spike's (frames 1440 x 1080); more rows make frames taller.
 import { writeFileSync } from "node:fs";
 
 const [out, pagesArg, framesArg, cardsArg] = process.argv.slice(2);
@@ -40,7 +42,11 @@ const sentence = (n) =>
   Array.from({ length: n }, () => words[Math.floor(rnd() * words.length)]).join(" ");
 
 let nodes = 0;
-const id = (p, f, k) => `${p + 1}:${f * 1000 + k}`;
+const ID_STRIDE = CARDS * 10 + 10 > 900 ? 10_000 : 1000;
+const id = (p, f, k) => `${p + 1}:${f * ID_STRIDE + (k >= 900 ? k - 900 + ID_STRIDE - 100 : k)}`;
+const CARD_ROWS = Math.ceil(CARDS / 8);
+const FRAME_H = CARD_ROWS <= 6 ? 1080 : 96 + CARD_ROWS * 136 + 24;
+const FRAME_PITCH = FRAME_H + 40;
 function card(p, f, c, x, y) {
   const k = c * 10;
   nodes += 6;
@@ -106,7 +112,7 @@ function card(p, f, c, x, y) {
 }
 function frame(p, f) {
   const fx = (f % 8) * 1480;
-  const fy = Math.floor(f / 8) * 1120;
+  const fy = Math.floor(f / 8) * FRAME_PITCH;
   nodes += 3;
   const children = [
     {
@@ -132,7 +138,7 @@ function frame(p, f) {
     id: id(p, f, 999),
     name: `Screen ${f + 1}`,
     type: "FRAME",
-    absoluteBoundingBox: box(fx, fy, 1440, 1080),
+    absoluteBoundingBox: box(fx, fy, 1440, FRAME_H),
     fills: [solid({ r: 0.97, g: 0.98, b: 0.99, a: 1 })],
     effects: [shadow()],
     children,

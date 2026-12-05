@@ -1,0 +1,3 @@
+# Built by scripts/build.mjs (CI: .github/workflows/figcraft-web.yml).
+/dist/
+/target/

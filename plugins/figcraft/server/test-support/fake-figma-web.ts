@@ -2,8 +2,10 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 
 // A local stand-in for the figma.com web endpoints the FigCraft built-in calls with a signed-in
-// session (ADR-0089, figma/web-api.ts): session state, a team's folders, a folder's files, file
-// metadata and comments. It checks the session cookie the fake multiplayer server uses. Neutral
+// session (ADR-0089, figma/web-api.ts): session state, user state (every team: session state lists
+// only one, as figma.com does), a team's folders (sub-folders by `parent_folder_id`), a folder's
+// files, file metadata and comments. Shapes follow what figma.com's own web app received
+// (2026-12-06, keys only). It checks the session cookie the fake multiplayer server uses. Neutral
 // fixture: never figma.com, never a real cookie.
 
 export const FAKE_WEB_USER = {
@@ -13,6 +15,10 @@ export const FAKE_WEB_USER = {
 };
 export const FAKE_WEB_TEAM = { id: "1234567", name: "Sample team" };
 export const FAKE_WEB_PROJECT = { id: "777", name: "Sample project" };
+/** A second team: only `/api/user/state` lists it. */
+export const FAKE_WEB_TEAM_2 = { id: "7654321", name: "Second team" };
+/** A sub-folder of the sample project. */
+export const FAKE_WEB_SUBFOLDER = { id: "778", name: "Sub folder" };
 
 export interface FakeFigmaWeb {
   url: string;
@@ -84,11 +90,39 @@ export async function startFakeFigmaWeb(input: {
       return json(res, 401, { status: 401, error: true, message: "Unauthorized" });
     if (url.pathname === "/api/session/state")
       return json(res, 200, { meta: { users: [FAKE_WEB_USER], teams: [FAKE_WEB_TEAM] } });
-    if (url.pathname === `/api/teams/${FAKE_WEB_TEAM.id}/folders`)
-      return json(res, 200, { meta: { team: FAKE_WEB_TEAM, folder_rows: [FAKE_WEB_PROJECT] } });
+    if (url.pathname === "/api/user/state")
+      return json(res, 200, { meta: { teams: [FAKE_WEB_TEAM, FAKE_WEB_TEAM_2] } });
+    if (url.pathname === `/api/teams/${FAKE_WEB_TEAM.id}/folders`) {
+      const project = { ...FAKE_WEB_PROJECT, team_id: FAKE_WEB_TEAM.id, parent_folder_id: null };
+      const sub = {
+        ...FAKE_WEB_SUBFOLDER,
+        team_id: FAKE_WEB_TEAM.id,
+        parent_folder_id: FAKE_WEB_PROJECT.id,
+      };
+      return json(res, 200, {
+        meta: {
+          folders: { [project.id]: project, [sub.id]: sub },
+          folder_rows: [project, sub],
+        },
+      });
+    }
+    if (url.pathname === `/api/teams/${FAKE_WEB_TEAM_2.id}/folders`)
+      return json(res, 200, { meta: { folders: {}, folder_rows: [] } });
+    if (url.pathname === `/api/folders/${FAKE_WEB_SUBFOLDER.id}/paginated_files`)
+      return json(res, 200, {
+        meta: {
+          folder: {
+            ...FAKE_WEB_SUBFOLDER,
+            team_id: FAKE_WEB_TEAM.id,
+            parent_folder_id: FAKE_WEB_PROJECT.id,
+          },
+          files: [],
+        },
+      });
     if (url.pathname === `/api/folders/${FAKE_WEB_PROJECT.id}/paginated_files`)
       return json(res, 200, {
         meta: {
+          folder: { ...FAKE_WEB_PROJECT, team_id: FAKE_WEB_TEAM.id, parent_folder_id: null },
           files: [...files].map(([key, name]) => ({
             key,
             name,
