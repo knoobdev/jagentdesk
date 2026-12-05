@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execCommand } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
@@ -8,6 +9,11 @@ import { execCommand } from "../../../packages/server/src/server/plugins/builtin
 // write only a private temp folder, so a file never makes the CLI touch the rest of the disk.
 
 const RUN_TIMEOUT_MS = 120_000;
+/** `renderPages` loads the file once and draws every page: more time per page. */
+const RENDER_PAGES_TIMEOUT_PER_PAGE_MS = 30_000;
+const RENDER_PAGES_MAX_TIMEOUT_MS = 15 * 60_000;
+/** How often `renderPages` looks for the next finished picture. */
+const RENDER_POLL_MS = 100;
 
 export class FigcraftCliError extends Error {
   constructor(
@@ -53,7 +59,12 @@ export class FigcraftCli {
     }
   }
 
-  private async exec(args: string[], readRoots: string[], writeRoot: string) {
+  private async exec(
+    args: string[],
+    readRoots: string[],
+    writeRoot: string,
+    timeout = RUN_TIMEOUT_MS,
+  ) {
     const confine = [
       ...readRoots.flatMap((root) => ["--automation-read-root", root]),
       "--automation-write-root",
@@ -61,7 +72,7 @@ export class FigcraftCli {
     ];
     try {
       return await execCommand(this.bin(), [...args, ...confine], {
-        timeout: RUN_TIMEOUT_MS,
+        timeout,
         maxBuffer: 64 * 1024 * 1024,
         envMode: "internal",
       });
@@ -118,12 +129,80 @@ export class FigcraftCli {
     });
   }
 
+  /**
+   * PNG previews of several pages from one `figcraft-cli run` (spec 48.2c): the file is read
+   * once, then `page.select` + `file.export` per page. `run` prints its results only at the end,
+   * so each picture is handed to `onPage` as soon as the next one appears (or the run ends).
+   * Pages the run did not draw (a step failed and rolled back) come back in the result.
+   */
+  async renderPages(
+    file: string,
+    pages: { index: number; name: string }[],
+    scale: number,
+    onPage: (page: { index: number; name: string }, png: Buffer) => void,
+  ): Promise<{ index: number; name: string }[]> {
+    if (pages.length === 0) return [];
+    const clamped = Math.min(Math.max(scale, 0.1), 4);
+    return this.withTemp(async (tmp) => {
+      const out = (position: number) => path.join(tmp, `page-${position}.png`);
+      const script = path.join(tmp, "previews.json");
+      await writeFile(
+        script,
+        JSON.stringify(
+          pages.flatMap((page, position) => [
+            { command: "page.select", params: { index: page.index } },
+            {
+              command: "file.export",
+              params: { format: "png", scale: clamped, path: out(position) },
+            },
+          ]),
+        ),
+      );
+      let next = 0;
+      const deliver = async (finished: boolean) => {
+        // A picture is complete once the next one exists, or when the run is over.
+        const complete = (position: number) =>
+          existsSync(out(position)) && (finished || existsSync(out(position + 1)));
+        while (next < pages.length && complete(next)) {
+          const position = next++;
+          onPage(pages[position], await readFile(out(position)));
+        }
+      };
+      let polling = Promise.resolve();
+      const timer = setInterval(() => {
+        polling = polling.then(() => deliver(false)).catch(() => undefined);
+      }, RENDER_POLL_MS);
+      try {
+        await this.exec(
+          ["run", script, "--in", file],
+          [tmp, path.dirname(file)],
+          tmp,
+          Math.min(
+            RUN_TIMEOUT_MS + pages.length * RENDER_PAGES_TIMEOUT_PER_PAGE_MS,
+            RENDER_PAGES_MAX_TIMEOUT_MS,
+          ),
+        ).catch(() => undefined);
+      } finally {
+        clearInterval(timer);
+        await polling;
+      }
+      await deliver(true);
+      return pages.slice(next);
+    });
+  }
+
   /** Converts by extension (`.json` REST file → `.figcraft`, `.figcraft` → FigCraft `.json`). */
-  async convert(input: string, output: string, readRoots: string[] = []): Promise<string[]> {
+  async convert(
+    input: string,
+    output: string,
+    readRoots: string[] = [],
+    timeout = RUN_TIMEOUT_MS,
+  ): Promise<string[]> {
     const { stderr } = await this.exec(
       ["convert", input, output],
       [path.dirname(input), ...readRoots],
       path.dirname(output),
+      timeout,
     );
     return noteLines(stderr);
   }

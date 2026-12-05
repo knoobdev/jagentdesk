@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FigcraftFigmaNotSaved } from "@jagentdesk/protocol/figcraft/rpc-schemas";
 import type { FigcraftDocumentJson, FigcraftDocumentNode } from "../cli.js";
 
@@ -22,6 +23,55 @@ export interface SaveOp {
 export interface SavePlan {
   ops: SaveOp[];
   notSaved: FigcraftFigmaNotSaved[];
+}
+
+/** `format` of a compact baseline (spec 48.2c): a Figma file's full FigCraft JSON was 106 MB. */
+export const COMPACT_BASELINE_FORMAT = "figcraft-baseline-compact-1";
+
+/** Properties Save to Figma (official and Live sync) turns into changes, kept as they are. */
+const COMPARED_KEYS = new Set([
+  "id",
+  "type",
+  "name",
+  "parent",
+  "children",
+  "visible",
+  "opacity",
+  "transform",
+  "width",
+  "height",
+  "characters",
+  "style",
+  "fills",
+  "strokes",
+  "stroke_weight",
+  "corner_radius",
+  "clip",
+  "layout",
+  "child_layout",
+  "effects",
+]);
+
+/**
+ * The document reduced to what the diff needs: the compared properties as they are, every other
+ * property as a short hash, so a change to it is still reported in "Not saved to Figma" without
+ * keeping its value (vector paths, images, prototype data). Both sides of a diff go through this.
+ */
+export function compactDocument(doc: FigcraftDocumentJson): FigcraftDocumentJson {
+  if (doc.format === COMPACT_BASELINE_FORMAT) return doc;
+  const nodes: Record<string, FigcraftDocumentNode> = {};
+  for (const [id, node] of Object.entries(doc.nodes)) {
+    const compact: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node))
+      compact[key] = COMPARED_KEYS.has(key)
+        ? value
+        : `#${createHash("sha1")
+            .update(JSON.stringify(value) ?? "")
+            .digest("base64url")
+            .slice(0, 16)}`;
+    nodes[id] = compact as FigcraftDocumentNode;
+  }
+  return { format: COMPACT_BASELINE_FORMAT, name: doc.name, pages: doc.pages, nodes };
 }
 
 /** FigCraft id → Figma id, from a parallel walk of the REST tree and its FigCraft import. */

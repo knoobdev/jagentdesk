@@ -13,7 +13,7 @@ export type {
   JAgentDeskToolExecutionContext,
   JAgentDeskToolResult,
 } from "../../agent/tools/types.js";
-export type { BuiltinCoreServices, BuiltinPlatformServices } from "./services.js";
+export type { BuiltinCoreServices, BuiltinDownloads, BuiltinPlatformServices } from "./services.js";
 export { createDaemonSlot } from "./host.js";
 export { FileSecretStore, type SecretStore } from "../../database/secret-store.js";
 export { ensurePrivateDirectory, writePrivateFileAtomicSync } from "../../private-files.js";

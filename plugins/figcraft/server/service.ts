@@ -83,6 +83,8 @@ export class FigcraftService {
   readonly mcp: FigcraftMcpPool;
   private readonly statusListeners = new Set<(status: FigcraftStatus) => void>();
   private readonly renderCache = new Map<string, Buffer>();
+  /** Running all-pages renders by file, mtime and scale (`pageBatch`). */
+  private readonly pageBatches = new Map<string, Promise<Map<string, Promise<Buffer>>>>();
   private listCache: { at: number; files: FigcraftFile[] } | null = null;
   private readonly watchers = new Map<string, Set<(mtime: number | null) => void>>();
   /** mtimes this service wrote itself, so a Save does not report "changed on disk". */
@@ -294,6 +296,21 @@ export class FigcraftService {
     };
   }
 
+  /** What the HTTP download route needs to stream a design (`figcraft.files.read {stream}`). */
+  async describeForStream(
+    file: string,
+  ): Promise<{ absolutePath: string; name: string; size: number; mtime_ms: number }> {
+    const resolved = await this.resolveDesignPath(file);
+    const info = await stat(resolved).catch(() => null);
+    if (!info?.isFile()) throw new FigcraftError("not_found", "This design no longer exists.");
+    return {
+      absolutePath: resolved,
+      name: path.basename(resolved),
+      size: info.size,
+      mtime_ms: info.mtimeMs,
+    };
+  }
+
   /** Atomic write (temp file + rename); `conflict` when the disk has a newer version. */
   async writeFile(input: { path: string; bytes: Buffer; expectedMtime_ms?: number | null }) {
     const resolved = await this.resolveDesignPath(input.path);
@@ -375,28 +392,119 @@ export class FigcraftService {
     return { name: info.name, pages: info.pages, mtime_ms: (await stat(resolved)).mtimeMs };
   }
 
-  /** PNG of one page, cached by file mtime, page and scale. */
+  /**
+   * PNG of one page, cached by file mtime, page and scale. A page of a `.figcraft` file that is
+   * not cached starts (or joins) one render of every page of that file (`renderAllPages`), so a
+   * grid of 21 tiles reads the file once instead of 21 times.
+   */
   async render(input: { path: string; page?: string | null; scale: number }) {
     this.requireReady();
     const resolved = await this.resolveDesignPath(input.path);
     const mtime = (await stat(resolved)).mtimeMs;
-    const key = `${resolved}\u0000${mtime}\u0000${input.page ?? ""}\u0000${input.scale}`;
+    const key = renderKey(resolved, mtime, input.page ?? "", input.scale);
     const cached = this.renderCache.get(key);
     if (cached) return { png: cached, empty: cached.length === 0, mtime_ms: mtime };
-    let png: Buffer;
+    const batched =
+      input.page && path.extname(resolved).toLowerCase() === ".figcraft"
+        ? (await this.pageBatch(resolved, mtime, input.scale)).get(input.page)
+        : undefined;
+    const png = await (batched ?? this.renderOne(resolved, input.page ?? null, input.scale));
+    this.cacheRender(key, png);
+    return { png, empty: png.length === 0, mtime_ms: mtime };
+  }
+
+  /**
+   * Every page's preview at `scale` from one `figcraft-cli` run (spec 48.2c), each cached the
+   * moment it is drawn; `onPage` follows along (the import's `Rendering previews n/N`).
+   */
+  async renderAllPages(
+    file: string,
+    scale: number,
+    onPage?: (page: string, done: number, total: number) => void,
+  ): Promise<void> {
+    this.requireReady();
+    const resolved = await this.resolveDesignPath(file);
+    const mtime = (await stat(resolved)).mtimeMs;
+    const pages = await this.pageBatch(resolved, mtime, scale);
+    let done = 0;
+    await Promise.all(
+      [...pages.entries()].map(async ([name, png]) => {
+        await png.catch(() => undefined);
+        onPage?.(name, ++done, pages.size);
+      }),
+    );
+  }
+
+  /** One render of every page of `file` at `scale`, shared by every caller while it runs. */
+  private pageBatch(
+    file: string,
+    mtime: number,
+    scale: number,
+  ): Promise<Map<string, Promise<Buffer>>> {
+    const key = renderKey(file, mtime, "", scale);
+    const running = this.pageBatches.get(key);
+    if (running) return running;
+    const started = (async () => {
+      const info = await this.cli.info(file);
+      const waiting = new Map<
+        string,
+        { resolve: (png: Buffer) => void; reject: (error: unknown) => void }
+      >();
+      const results = new Map<string, Promise<Buffer>>();
+      const drawn: { index: number; name: string }[] = [];
+      for (const [index, page] of info.pages.entries()) {
+        if (results.has(page.name)) continue;
+        results.set(
+          page.name,
+          new Promise<Buffer>((resolve, reject) => waiting.set(page.name, { resolve, reject })),
+        );
+        // Silences an unobserved rejection; callers still see it through `results`.
+        results.get(page.name)?.catch(() => undefined);
+        if (page.nodes > 0) drawn.push({ index, name: page.name });
+      }
+      const settle = (name: string, png: Buffer) => {
+        this.cacheRender(renderKey(file, mtime, name, scale), png);
+        waiting.get(name)?.resolve(png);
+      };
+      for (const page of info.pages) if (page.nodes === 0) settle(page.name, Buffer.alloc(0));
+      void this.cli
+        .renderPages(file, drawn, scale, (page, png) => settle(page.name, png))
+        // Pages the run did not draw (a step failed): one render each, as before.
+        .then(async (left) => {
+          for (const page of left)
+            await this.renderOne(file, page.name, scale).then(
+              (png) => settle(page.name, png),
+              (error: unknown) => waiting.get(page.name)?.reject(error),
+            );
+          return left;
+        })
+        .catch((error: unknown) => {
+          for (const entry of waiting.values()) entry.reject(error);
+        })
+        .finally(() => this.pageBatches.delete(key));
+      return results;
+    })();
+    started.catch(() => this.pageBatches.delete(key));
+    this.pageBatches.set(key, started);
+    return started;
+  }
+
+  private async renderOne(file: string, page: string | null, scale: number): Promise<Buffer> {
     try {
-      png = await this.cli.render(resolved, { page: input.page, scale: input.scale });
+      return await this.cli.render(file, { page, scale });
     } catch (error) {
-      if (error instanceof FigcraftCliError && error.code === "empty_page") png = Buffer.alloc(0);
-      else throw error;
+      if (error instanceof FigcraftCliError && error.code === "empty_page") return Buffer.alloc(0);
+      throw error;
     }
+  }
+
+  private cacheRender(key: string, png: Buffer): void {
     this.renderCache.set(key, png);
     while (this.renderCache.size > RENDER_CACHE_ENTRIES) {
       const oldest = this.renderCache.keys().next().value;
       if (oldest === undefined) break;
       this.renderCache.delete(oldest);
     }
-    return { png, empty: png.length === 0, mtime_ms: mtime };
   }
 
   async export(file: string, format: string) {
@@ -508,6 +616,10 @@ async function describe(
     mtime_ms: info.mtimeMs,
     size: info.size,
   };
+}
+
+function renderKey(file: string, mtime: number, page: string, scale: number): string {
+  return `${file}\u0000${mtime}\u0000${page}\u0000${scale}`;
 }
 
 function cleanName(name: string): string {

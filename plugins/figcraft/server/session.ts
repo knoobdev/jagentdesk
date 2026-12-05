@@ -1,6 +1,9 @@
 import type { Logger } from "pino";
 import type { FigcraftRequest } from "@jagentdesk/protocol/figcraft/rpc-schemas";
-import type { SessionOutboundMessage } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import type {
+  BuiltinDownloads,
+  SessionOutboundMessage,
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { FigcraftCliError } from "./cli.js";
 import type { PageProgress } from "./figma/page-loader.js";
 import { cancelledError, FigmaError } from "./figma/rest.js";
@@ -82,6 +85,8 @@ export class FigcraftSession {
     private readonly service: FigcraftService,
     private readonly push: Push,
     private readonly logger: Logger,
+    /** The daemon's one-time download tokens (`/api/files/download`); absent in some tests. */
+    private readonly downloads?: BuiltinDownloads,
   ) {}
 
   // The host keeps one contribution per session and calls stop() / start() again when the plugin
@@ -181,10 +186,16 @@ export class FigcraftSession {
     const controller = new AbortController();
     const openId = message.openId ?? null;
     if (openId) service.figmaOpens.set(openId, controller);
+    const started = Date.now();
     const progress = (step: PageProgress) =>
       this.send({
         type: "figcraft.figma.open.progress",
-        payload: { fileKey: message.fileKey, ...(openId ? { openId } : {}), ...step },
+        payload: {
+          fileKey: message.fileKey,
+          ...(openId ? { openId } : {}),
+          ...step,
+          elapsed_ms: Date.now() - started,
+        },
       });
     try {
       const opened = await service.figma.open({
@@ -194,15 +205,19 @@ export class FigcraftSession {
         teamName: account.teams[0]?.name ?? null,
         onProgress: progress,
         signal: controller.signal,
+        // Every page's preview from one figcraft-cli run, each tile cached as it is drawn.
         afterImport: async (working) => {
-          const pages = (await service.inspect(working)).pages;
-          for (const [index, page] of pages.entries()) {
-            if (controller.signal.aborted) break;
-            progress({ phase: "rendering", page: page.name, done: index, total: pages.length });
-            await service
-              .render({ path: working, page: page.name, scale: PREVIEW_SCALE })
-              .catch(() => undefined);
-          }
+          progress({ phase: "rendering", page: "", done: 0, total: 0 });
+          await Promise.race([
+            service.renderAllPages(working, PREVIEW_SCALE, (page, done, total) =>
+              progress({ phase: "rendering", page, done, total }),
+            ),
+            new Promise<never>((_, reject) =>
+              controller.signal.addEventListener("abort", () => reject(cancelledError()), {
+                once: true,
+              }),
+            ),
+          ]);
           if (controller.signal.aborted) throw cancelledError();
         },
       });
@@ -236,6 +251,26 @@ export class FigcraftSession {
           }),
         };
       case "figcraft.files.read.request": {
+        // `stream` (spec 48.2c): the bytes come from the daemon's HTTP download route, read
+        // straight from disk, with a one-time token; the app picks the page itself.
+        if (message.stream && this.downloads && !message.page) {
+          const file = await service.describeForStream(message.path);
+          this.watch(file.absolutePath);
+          const { token } = this.downloads.issue({
+            path: file.absolutePath,
+            absolutePath: file.absolutePath,
+            fileName: file.name,
+            mimeType: "application/octet-stream",
+            size: file.size,
+          });
+          return {
+            name: file.name,
+            bytesBase64: null,
+            mtime_ms: file.mtime_ms,
+            downloadToken: token,
+            size: file.size,
+          };
+        }
         const read = await service.readFile(message.path, message.page);
         this.watch(await service.resolveDesignPath(message.path));
         return {

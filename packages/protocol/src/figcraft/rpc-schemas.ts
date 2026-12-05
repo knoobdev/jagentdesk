@@ -102,11 +102,19 @@ export const FigcraftFilesReadRequestSchema = request("figcraft.files.read.reque
   path: z.string(),
   /** A page name: the bytes open on that page in the editor (spec 48.2, a page tile). */
   page: z.string().nullable().optional(),
+  /**
+   * Spec 48.2c: answer with `downloadToken` for the daemon's HTTP download route instead of
+   * `bytesBase64` (clients on a direct connection; the page is then chosen in the editor).
+   */
+  stream: z.boolean().optional(),
 });
 export const FigcraftFilesReadResponseSchema = response("figcraft.files.read.response", {
   name: z.string(),
   bytesBase64: z.string().nullable(),
   mtime_ms: z.number().nullable(),
+  /** One-time token for `GET /api/files/download?token=` (a `stream` request). */
+  downloadToken: z.string().nullable().optional(),
+  size: z.number().nullable().optional(),
 });
 
 export const FigcraftFilesWriteRequestSchema = request("figcraft.files.write.request", {
@@ -475,6 +483,8 @@ export const FigcraftFigmaOpenProgressSchema = z.object({
     openId: z.string().optional(),
     /** `loading` (pages from Figma) | `converting` | `rendering` (previews). */
     phase: z.string().optional(),
+    /** Since the import started (spec 48.2c). */
+    elapsed_ms: z.number().optional(),
   }),
 });
 

@@ -103,6 +103,7 @@ export function register(host: BuiltinServerHost) {
         running.service,
         (message) => services.push(message),
         services.logger,
+        services.downloads,
       );
       return {
         handle: (message) => session.handle(message as FigcraftRequest),
