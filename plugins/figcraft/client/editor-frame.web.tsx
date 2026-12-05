@@ -39,8 +39,11 @@ const OPEN_TIMEOUT_MS = 10 * 60_000;
 // until `document.inspect` answers with the document.
 const ASSETS_SHARE = 30;
 const BYTES_SHARE = 55;
-/** How often the editor looks at FigCraft's current page (a Figma file kept page by page). */
-const PAGE_WATCH_MS = 700;
+/**
+ * After a click or key press in the editor, when to look at FigCraft's current page (a Figma file
+ * kept page by page). Only input can change it, so an idle editor costs nothing (spec 48.2a).
+ */
+const PAGE_CHECK_AFTER_INPUT_MS = 250;
 /** A page switch first saves the page left; this long at most. */
 const SWITCH_SAVE_TIMEOUT_MS = 60_000;
 
@@ -263,6 +266,7 @@ export function FigcraftEditorFrame({
     let cancelled = false;
     let detach: (() => void) | null = null;
     let watchTimer: ReturnType<typeof setTimeout> | null = null;
+    let unwatchPages: (() => void) | null = null;
     let switching = false;
     const savedWaiters = new Set<(ok: boolean) => void>();
     const sendFile = async (
@@ -300,10 +304,13 @@ export function FigcraftEditorFrame({
       if (!cancelled) setOpening(null);
       if (control && read.paged) watchPages(canvas, win);
     };
-    /** Follows FigCraft's page list: another page picked there opens that page's document. */
+    /**
+     * Follows FigCraft's page list: another page picked there opens that page's document. Checked
+     * once after each click or key press in the editor, never on a timer.
+     */
     const watchPages = (canvas: HTMLCanvasElement, win: Window & typeof globalThis) => {
-      if (watchTimer) clearTimeout(watchTimer);
-      const tick = async () => {
+      unwatchPages?.();
+      const check = async () => {
         watchTimer = null;
         const control = controlOf(win);
         const paged = pagedRef.current;
@@ -312,13 +319,20 @@ export function FigcraftEditorFrame({
           .request("document.inspect", { depth: 0, fields: ["name"] })
           .catch(() => null);
         const wanted = currentPageName(inspected as Parameters<typeof currentPageName>[0]);
-        if (!cancelled && wanted && wanted !== paged.page && paged.pages.includes(wanted)) {
+        if (!cancelled && wanted && wanted !== paged.page && paged.pages.includes(wanted))
           await switchPage(canvas, win, wanted);
-          return;
-        }
-        if (!cancelled) watchTimer = setTimeout(() => void tick(), PAGE_WATCH_MS);
       };
-      watchTimer = setTimeout(() => void tick(), PAGE_WATCH_MS);
+      const onInput = () => {
+        if (watchTimer) clearTimeout(watchTimer);
+        watchTimer = setTimeout(() => void check(), PAGE_CHECK_AFTER_INPUT_MS);
+      };
+      win.addEventListener("pointerup", onInput, true);
+      win.addEventListener("keyup", onInput, true);
+      unwatchPages = () => {
+        win.removeEventListener("pointerup", onInput, true);
+        win.removeEventListener("keyup", onInput, true);
+        unwatchPages = null;
+      };
     };
     /** Saves the page left (when changed), closes its tab and opens `next`'s document. */
     const switchPage = async (
@@ -532,6 +546,7 @@ export function FigcraftEditorFrame({
     return () => {
       cancelled = true;
       if (watchTimer) clearTimeout(watchTimer);
+      unwatchPages?.();
       frame.removeEventListener("load", onLoad);
       detach?.();
     };

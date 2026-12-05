@@ -361,6 +361,7 @@ impl FigcraftDoc {
                 Err(e) => return deferred.reject(Error::from_reason(e.to_string())),
             };
             let spawned = std::thread::Builder::new().name("figcraft-copy".into()).stack_size(256 << 20).spawn(move || {
+                crate::priority::lower_this_thread();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> R<usize> {
                     let mut doc = (*doc).clone();
                     doc.current_page = Some(page);
@@ -391,6 +392,7 @@ impl FigcraftDoc {
                 Err(e) => return deferred.reject(Error::from_reason(e.to_string())),
             };
             let spawned = std::thread::Builder::new().name("figcraft-save".into()).stack_size(256 << 20).spawn(move || {
+                crate::priority::lower_this_thread();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> R<usize> {
                     let bytes = snapshot.encode().map_err(text)?;
                     write_atomic(&path, &bytes)?;

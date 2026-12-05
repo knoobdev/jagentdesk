@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type * as Native from "@jagentdesk/figcraft-native";
 
@@ -15,7 +16,10 @@ import type * as Native from "@jagentdesk/figcraft-native";
 
 export const FIGCRAFT_ENGINE_VERSION = "0.19.0";
 const MAX_OPEN_DOCS = 3;
-const IDLE_CLOSE_MS = 5 * 60_000;
+/** Spec 48.2a: memory is back to idle within a minute of the last use. */
+const IDLE_CLOSE_MS = 30_000;
+/** A closed document is freed on its own thread; the allocator is asked to let go after this. */
+const RELEASE_AFTER_MS = 2_000;
 
 export class FigcraftEngineError extends Error {
   constructor(
@@ -65,6 +69,11 @@ export interface EngineAvailability {
 }
 
 const require = createRequire(import.meta.url);
+
+/** Threads the engine may keep busy: half the cores, at least 2 (spec 48.2a). */
+export function engineThreads(): number {
+  return Math.max(2, Math.floor(os.availableParallelism() / 2));
+}
 
 /** Whether this host has the prebuilt module, without loading it. */
 export function engineAvailability(): EngineAvailability {
@@ -116,6 +125,9 @@ export class FigcraftEngine {
   module(): NativeModule {
     if (this.native) return this.native;
     try {
+      // Spec 48.2a: the engine renders on at most half the cores (at least 2). Its band pool is
+      // built with rayon's defaults, which read this variable when the pool starts.
+      process.env.RAYON_NUM_THREADS ??= String(engineThreads());
       const loaded = this.options.load
         ? this.options.load()
         : (require("@jagentdesk/figcraft-native") as NativeModule);
@@ -158,6 +170,22 @@ export class FigcraftEngine {
     this.docs.delete(file);
     if (entry.timer) clearTimeout(entry.timer);
     entry.doc.close();
+    this.releaseSoon();
+  }
+
+  private releaseTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * Asks the module's allocator to return what closed documents left cached (spec 48.2a), once
+   * their threads have freed them.
+   */
+  releaseSoon(): void {
+    if (!this.native || this.releaseTimer) return;
+    this.releaseTimer = setTimeout(() => {
+      this.releaseTimer = null;
+      this.native?.releaseMemory();
+    }, RELEASE_AFTER_MS);
+    this.releaseTimer.unref?.();
   }
 
   private evict(): void {
@@ -335,6 +363,7 @@ export class FigcraftEngine {
       throw asEngineError(error);
     } finally {
       doc.close();
+      this.releaseSoon();
     }
   }
 

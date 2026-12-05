@@ -141,15 +141,16 @@ if the import fails or is cancelled. Copies opened before paging (one `<name>.fi
 The import answers as soon as every page is merged; the previews follow page by page, smallest
 first, each cached as it lands, so the grid fills while the biggest pages are still drawing. Page
 work (previews, making a page) runs one page at a time in the daemon, a page the user is opening
-ahead of previews. Drawing a page's preview opens its `.fig` once and also writes the page's
+ahead of previews; with the engine's limits below, that is spec 48.2a's budget. Drawing a page's preview opens its `.fig` once and also writes the page's
 `.figcraft` from that open, with the preview as thumbnail, so after the previews every page opens
 without waiting. The addon's `writeCopy` writes it: FigCraft's own `.figcraft` encoder takes 30×
 longer on a Figma page (see [FigCraft engine module](figcraft-native.md)).
 
 The editor opens one page's document. `files.read {page}` streams that page's `.figcraft` and
-answers `page` and `pages`; picking another page in FigCraft's page list (the app watches
-`document.inspect`'s `currentPage`) saves the page left when it changed, closes its tab and opens
-the picked page's document. `files.write {page}` saves a page; Save (⌘S) never writes the whole
+answers `page` and `pages`; picking another page in FigCraft's page list saves the page left when
+it changed, closes its tab and opens the picked page's document. The app reads
+`document.inspect`'s `currentPage` once after each click or key press in the frame, never on a
+timer, so an idle editor costs no CPU (spec 48.2a). `files.write {page}` saves a page; Save (⌘S) never writes the whole
 file. `export {page}` exports one page. Progress pushes carry `phase` (`loading` per page,
 `converting` per page merged, `rendering` per preview) and `elapsed_ms`. The dialog
 (`client/figma-browser.tsx`) never shows Figma's own error text: it maps `errorCode` to a sentence
