@@ -1,0 +1,215 @@
+name: FigCraft engine
+
+# Builds @jagentdesk/figcraft-native (FigCraft's engine as a Node-API module, ADR-0088) for the six
+# targets the desktop app and the daemon support, and uploads each as the artifact
+# `figcraft-native-<platform>-<arch>` holding prebuilds/<platform>-<arch>/figcraft-native.node.
+# release.yml calls this workflow and copies each prebuild into the matching desktop build.
+#
+# Builds are offline and locked: one job runs `cargo vendor` for packages/figcraft-native's lock
+# (FigCraft's crates and its craft-libs git dependencies) and caches the tarball keyed on the
+# locks; every target builds from it with `--offline --locked`. craft-fonts (the fonts FigCraft
+# embeds) is pinned to the commit FigCraft 0.19.0's own CI uses and cached by that commit.
+# Linux builds link against glibc 2.28 (cargo-zigbuild), so the module loads on older distros.
+
+on:
+  pull_request:
+    paths:
+      - "vendor/figcraft/**"
+      - "packages/figcraft-native/**"
+      - ".github/workflows/figcraft-native.yml"
+  push:
+    branches: [main]
+    paths:
+      - "vendor/figcraft/**"
+      - "packages/figcraft-native/**"
+      - ".github/workflows/figcraft-native.yml"
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit or tag to build"
+        required: false
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.95.0"
+  # storytold/craft-fonts at the commit FigCraft 0.19.0's CI pins (vendor/figcraft/.github/workflows/ci.yml).
+  CRAFT_FONTS_REF: 37827adc41fd165f9a9234ac40f94dbad353aa69
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  vendor:
+    name: Vendor crates and fonts
+    runs-on: ubuntu-22.04
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+
+      - name: Cache key from the locks
+        id: key
+        run: echo "key=figcraft-vendor-${{ hashFiles('packages/figcraft-native/Cargo.lock', 'packages/figcraft-native/Cargo.toml', 'vendor/figcraft/Cargo.lock') }}-fonts-${CRAFT_FONTS_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the vendor tarball
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: figcraft-vendor.tar.zst
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+
+      - name: cargo vendor + craft-fonts
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p staging/.cargo
+          cargo +"$RUST_TOOLCHAIN" vendor --locked --versioned-dirs \
+            --manifest-path packages/figcraft-native/Cargo.toml \
+            staging/crates > staging/.cargo/config.toml
+          # The config cargo prints names the folder as given; builds point it at their own copy.
+          sed -i 's|directory = ".*staging/crates"|directory = "@CRATES@"|' staging/.cargo/config.toml
+          git init -q staging/craft-fonts
+          git -C staging/craft-fonts fetch -q --depth 1 https://github.com/storytold/craft-fonts "$CRAFT_FONTS_REF"
+          git -C staging/craft-fonts checkout -q FETCH_HEAD
+          rm -rf staging/craft-fonts/.git
+          tar -C staging -cf - . | zstd -T0 -15 -o figcraft-vendor.tar.zst
+          du -h figcraft-vendor.tar.zst
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: figcraft-vendor
+          path: figcraft-vendor.tar.zst
+          retention-days: 3
+          compression-level: 0
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: vendor
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+            triple: aarch64-apple-darwin
+          - target: darwin-x64
+            runner: macos-15-intel
+            triple: x86_64-apple-darwin
+          - target: win32-x64
+            runner: windows-2022
+            triple: x86_64-pc-windows-msvc
+          - target: win32-arm64
+            runner: windows-11-arm
+            triple: aarch64-pc-windows-msvc
+          - target: linux-x64
+            runner: ubuntu-22.04
+            triple: x86_64-unknown-linux-gnu
+            zig: "2.28"
+          - target: linux-arm64
+            runner: ubuntu-22.04-arm
+            triple: aarch64-unknown-linux-gnu
+            zig: "2.28"
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/packages/figcraft-native/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: figcraft-vendor
+
+      - name: Unpack crates and fonts
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/figcraft-vendor"
+          zstd -d -c figcraft-vendor.tar.zst | tar -C "$RUNNER_TEMP/figcraft-vendor" -xf -
+          crates="$RUNNER_TEMP/figcraft-vendor/crates"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then crates="$(cygpath -m "$crates")"; fi
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$cargo_home"
+          sed "s|@CRATES@|$crates|" "$RUNNER_TEMP/figcraft-vendor/.cargo/config.toml" > "$cargo_home/config.toml"
+          fonts="$RUNNER_TEMP/figcraft-vendor/craft-fonts"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then fonts="$(cygpath -m "$fonts")"; fi
+          echo "CRAFT_FONTS_DIR=$fonts" >> "$GITHUB_ENV"
+          echo "CRAFT_FONTS_REQUIRED=1" >> "$GITHUB_ENV"
+
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target ${{ matrix.triple }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/figcraft-native -> target
+          key: ${{ matrix.target }}-${{ needs.vendor.outputs.key }}
+          shared-key: figcraft-native
+
+      - name: Install cargo-zigbuild
+        if: matrix.zig
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user ziglang==0.13.0
+          # From crates.io, before the build switches cargo to the offline vendor source.
+          CARGO_HOME="$RUNNER_TEMP/zigbuild-home" cargo +"$RUST_TOOLCHAIN" install --locked cargo-zigbuild --root "$HOME/.cargo"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.20.0"
+
+      - name: Build
+        working-directory: packages/figcraft-native
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ matrix.zig }}" ]]; then
+            node scripts/build.mjs --zig --target "${{ matrix.triple }}.${{ matrix.zig }}" -- --locked --offline
+          else
+            node scripts/build.mjs --target "${{ matrix.triple }}" -- --locked --offline
+          fi
+          ls -l prebuilds/${{ matrix.target }}/
+
+      - name: Linux module needs glibc 2.28 at most
+        if: matrix.zig
+        working-directory: packages/figcraft-native
+        run: |
+          set -euo pipefail
+          newest=$(objdump -T prebuilds/${{ matrix.target }}/figcraft-native.node | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "newest glibc symbol: $newest"
+          [[ "$(printf '%s\nGLIBC_2.28\n' "$newest" | sort -V | tail -1)" == "GLIBC_2.28" ]]
+
+      - name: Load it in Node and render a page
+        working-directory: packages/figcraft-native
+        run: |
+          node -e '
+            const n = require("./index.js");
+            (async () => {
+              const doc = new n.FigcraftDoc();
+              await doc.createEmpty("CI");
+              await doc.apply(JSON.stringify([{ command: "node.create", params: { type: "frame", width: 64, height: 64 } }]));
+              const r = await doc.renderPages({ scale: 1 });
+              if (r.rendered !== 1 || n.fontDownloadsAllowed()) process.exit(1);
+              console.log(n.engineVersion(), r.pages[0].png.length, "bytes");
+            })().catch((e) => { console.error(e); process.exit(1); });'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: figcraft-native-${{ matrix.target }}
+          path: packages/figcraft-native/prebuilds/${{ matrix.target }}/figcraft-native.node
+          retention-days: 14

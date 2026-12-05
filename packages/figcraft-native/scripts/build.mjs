@@ -7,7 +7,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const args = process.argv.slice(2);
+const all = process.argv.slice(2);
+const split = all.indexOf("--");
+// Everything after `--` goes to cargo as is (CI: --locked --offline).
+const args = split >= 0 ? all.slice(0, split) : all;
+const passthrough = split >= 0 ? all.slice(split + 1) : [];
 const debug = args.includes("--debug");
 const targetIndex = args.indexOf("--target");
 const triple = targetIndex >= 0 ? args[targetIndex + 1] : null;
@@ -30,6 +34,7 @@ const platform = nodeTarget.split("-")[0];
 
 const cargoArgs = [zig ? "zigbuild" : "build", ...(debug ? [] : ["--release"])];
 if (triple) cargoArgs.push("--target", triple);
+cargoArgs.push(...passthrough);
 const result = spawnSync("cargo", cargoArgs, { cwd: root, stdio: "inherit" });
 if (result.status !== 0) process.exit(result.status ?? 1);
 
