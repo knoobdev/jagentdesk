@@ -16,6 +16,7 @@ log.initialize({
 
 import { inheritLoginShellEnvAsync } from "./login-shell-env.js";
 import { resolvePathOverride } from "./startup-paths.js";
+import { electronSwitches } from "./electron-flags.js";
 
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -529,15 +530,13 @@ if (process.platform === "linux" && process.env.APPIMAGE) {
   app.commandLine.appendSwitch("no-sandbox");
 }
 
-// Allow users to pass Chromium flags via JAGENTDESK_ELECTRON_FLAGS for debugging
-// rendering issues (e.g. "--disable-gpu --ozone-platform=x11").
-// Must run before app.whenReady().
+// SharedArrayBuffer for FigCraft's threaded editor, plus JAGENTDESK_ELECTRON_FLAGS (see
+// electron-flags.ts). Must run before app.whenReady().
 const electronFlags = process.env.JAGENTDESK_ELECTRON_FLAGS?.trim();
+for (const [key, value] of electronSwitches(electronFlags)) {
+  app.commandLine.appendSwitch(key, value);
+}
 if (electronFlags) {
-  for (const token of electronFlags.split(/\s+/)) {
-    const [key, ...rest] = token.replace(/^--/, "").split("=");
-    app.commandLine.appendSwitch(key, rest.join("=") || undefined);
-  }
   log.info("[electron-flags]", electronFlags);
 }
 
