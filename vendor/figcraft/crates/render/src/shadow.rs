@@ -111,7 +111,7 @@ fn band(path: &BezPath, rule: FillRule, half: f64, shrink: bool, res: f32) -> Op
     hash_path(path, &mut h);
     (rule == FillRule::EvenOdd, half.to_bits(), shrink, res.to_bits()).hash(&mut h);
     let key = h.finish();
-    if let Some(b) = band_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+    if let Some(b) = crate::nowait::lock(&band_cache()).get(&key) {
         return b.clone();
     }
     let simplified = (shrink && rule == FillRule::Winding).then(|| figcraft_pathops::simplify(path).ok()).flatten();
@@ -123,7 +123,7 @@ fn band(path: &BezPath, rule: FillRule, half: f64, shrink: bool, res: f32) -> Op
         ..Default::default()
     };
     let made = ts_path(simplified.as_ref().unwrap_or(path)).and_then(|p| p.stroke(&stroke, res)).map(Arc::new);
-    let mut c = band_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut c = crate::nowait::lock(&band_cache());
     if c.len() > 1024 {
         c.clear();
     }

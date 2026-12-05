@@ -13,6 +13,8 @@ pub mod display;
 mod embedded;
 pub mod fontdb;
 mod layout;
+// JAgentDesk (ADR-0088): cache locks the browser page thread may take.
+mod nowait;
 mod onpath;
 
 pub use breaks::{backspace_step, grapheme_step};
@@ -57,7 +59,7 @@ static LAYOUT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 
 /// Forget cached layouts (after fonts were added). Bumps [`layout_generation`].
 pub fn clear_layout_cache() {
-    *layout_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = LayoutCache::default();
+    *crate::nowait::lock(&layout_cache()) = LayoutCache::default();
     LAYOUT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -85,13 +87,11 @@ pub fn layout_cached(t: &figcraft_doc::TextData, w: Option<f64>, h: Option<f64>)
     let (wb, hb) = (w.map(f64::to_bits), h.map(f64::to_bits));
     let key = fingerprint(t, wb, hb);
     let hit = |c: &Cached| c.w == wb && c.h == hb && c.text == *t;
-    if let Some(l) =
-        layout_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).buckets.get(&key).and_then(|b| b.iter().find(|c| hit(c)))
-    {
+    if let Some(l) = crate::nowait::lock(&layout_cache()).buckets.get(&key).and_then(|b| b.iter().find(|c| hit(c))) {
         return l.layout.clone();
     }
     let l = std::sync::Arc::new(layout(t, w, h));
-    let mut c = layout_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut c = crate::nowait::lock(&layout_cache());
     if c.len >= LAYOUT_CACHE_MAX {
         *c = LayoutCache::default();
     }

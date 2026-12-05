@@ -10,7 +10,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::PoisonError;
 
 use figcraft_geom::Affine;
 use skrifa::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
@@ -115,7 +114,7 @@ impl Face {
         }
         let size = size.clamp(1.0, MAX_PX_PER_EM);
         let key = (gid, coords.clone(), size.to_bits());
-        let mut cache = self.rasters.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut cache = crate::nowait::lock(&self.rasters);
         if cache.known(&key) {
             return cache.get(&key);
         }
@@ -129,7 +128,7 @@ impl Face {
         if !self.colr {
             return None;
         }
-        let mut cache = self.layers.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut cache = crate::nowait::lock(&self.layers);
         if let Some(hit) = cache.get(&gid) {
             return hit.clone();
         }

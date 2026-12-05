@@ -57,8 +57,62 @@ document instead (below).
 
 Save is confirmed: the app answers `figcraft:saved` only after `figcraft.files.write` succeeded
 (atomic write, `conflict` when the file changed since it was read). Without an answer FigCraft keeps
-the changes unsaved and reports it after 30 s. Downloaded bytes stay in IndexedDB per version and
-hash. Phones get previews and chat only.
+the changes unsaved and reports it after 30 s. Phones get previews and chat only.
+
+### Editor builds
+
+JAgentDesk builds the editor from `vendor/figcraft` twice (ADR-0088 §3; `packages/figcraft-web`,
+CI `.github/workflows/figcraft-web.yml`):
+
+| Build      | Toolchain                                                                     | Canvas renders                       |
+| ---------- | ----------------------------------------------------------------------------- | ------------------------------------ |
+| `threaded` | pinned nightly, `-Z build-std`, `+atomics`, shared memory, wasm-bindgen-rayon | on rayon's pool of Web Workers       |
+| `single`   | FigCraft's own (`rust-toolchain.toml`), its stock flags                       | on the page thread, a band per frame |
+
+`scripts/copy-figcraft-web.mjs` puts both into the app's web export as `figcraft-web/`, so desktop
+loads the editor from the app bundle and the daemon's web UI serves it as static files. A bundle
+without them (Metro dev, an app older than its host) uses the host's copy through
+`figcraft.web.get_asset`, names prefixed with the build (`threaded/…`). The version is FigCraft's
+plus the git hash of `vendor/figcraft`, so any vendor patch changes it and the IndexedDB key.
+
+The loader (`client/editor-wasm.ts`) runs `threaded` only when a shared `WebAssembly.Memory`
+reaches a Worker. Never gate on `crossOriginIsolated`: it stays false in Electron even when
+threads work. Where threads come from:
+
+- **Electron:** `--enable-features=SharedArrayBuffer`, always on (`packages/desktop/src/electron-flags.ts`,
+  merged with `JAGENTDESK_ELECTRON_FLAGS`). Electron 41 enforces COOP/COEP but never isolates a
+  page. The switch is process-wide: agent-browser `<webview>` guests get `SharedArrayBuffer` and
+  its precise timers too. Site isolation stays on, and a per-window scope does not work
+  (`additionalArguments` is ignored for this gate).
+- **Daemon web UI:** COOP `same-origin` + COEP `credentialless` on `index.html` only, while FigCraft is
+  on (`packages/server/src/server/web-ui.ts`; off with `features.webUi.crossOriginIsolation: false`
+  or `JAGENTDESK_WEB_UI_CROSS_ORIGIN_ISOLATION=0`). While it is on, cross-origin iframes inside
+  artifact and preview HTML don't load, and the web MCP sign-in can't close its popup. Remote images
+  still load.
+- **No threads, single build:** plain-http LAN or Tailscale addresses (not a secure context), Safari
+  (no `credentialless`), proxies that drop the headers.
+
+What the threaded build changes in FigCraft (every patch is marked `JAgentDesk (ADR-0088)`):
+
+- `crates/ui-egui/src/canvas/render_worker/threads.rs` runs the desktop worker's loops on two pool
+  threads: preview, settle, band-by-band full render, and the image around the view. A newer request
+  stops a full render between two bands.
+- The page thread must never wait. `memory.atomic.wait32` traps there and takes the editor down.
+  So the caches that renders share with it lock by spinning (`crates/{render,text}/src/nowait.rs`),
+  an embedded font decodes without `OnceLock::get_or_init`, and a loop never calls into egui: the
+  canvas polls while a request is in flight. Any new lock that both a render and the UI can take must
+  go through `nowait`.
+- A long-running job queued on the pool can be stolen by a thread waiting inside a parallel render,
+  and that job never returns. So the loops start one at a time, each running before the next is
+  queued, and only one threaded worker runs at a time.
+
+### Theme
+
+The editor follows the app's theme live. `client/editor-theme.ts` maps `theme.colors` to FigCraft's
+`theme::Tokens` names, and the app calls `figcraftSetTheme` in the frame on every change (through
+`withUnistyles`, not a page rebuild). FigCraft refuses unknown or malformed tokens and keeps its own
+text colour where the app's would fall under 4.5:1. The canvas page colour is document data and
+stays.
 
 ## Agents
 

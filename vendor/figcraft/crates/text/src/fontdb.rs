@@ -269,7 +269,7 @@ impl Face {
     /// Glyph outline in font units, y down, at variation `coords`.
     pub fn outline_at(&self, gid: u32, coords: &Coords) -> Arc<BezPath> {
         let key = (gid, coords.clone());
-        if let Some(p) = self.outlines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+        if let Some(p) = crate::nowait::lock(&self.outlines).get(&key) {
             return p.clone();
         }
         let mut pen = FlipPen(BezPath::new());
@@ -279,7 +279,7 @@ impl Face {
             let _ = g.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::new(coords)), &mut pen);
         }
         let p = Arc::new(pen.0);
-        let mut cache = self.outlines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cache = crate::nowait::lock(&self.outlines);
         if cache.len() > 20_000 {
             cache.clear();
         }
@@ -295,7 +295,7 @@ impl Face {
     /// Horizontal advance in font units at variation `coords`.
     pub fn advance_at(&self, gid: u32, coords: &Coords) -> f64 {
         let key = (gid, coords.clone());
-        if let Some(a) = self.advances.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+        if let Some(a) = crate::nowait::lock(&self.advances).get(&key) {
             return *a;
         }
         let adv = skrifa::FontRef::from_index(self.bytes.data(), self.index)
@@ -304,7 +304,7 @@ impl Face {
             .map(f64::from)
             .filter(|a| a.is_finite())
             .unwrap_or(self.upem * 0.5);
-        let mut cache = self.advances.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cache = crate::nowait::lock(&self.advances);
         if cache.len() > 50_000 {
             cache.clear();
         }
@@ -853,7 +853,7 @@ impl FontDb {
 
     /// The name lookups of this generation (those of an earlier one are dropped).
     fn names(&self) -> std::sync::MutexGuard<'_, Names> {
-        let mut names = self.names.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut names = crate::nowait::lock(&self.names);
         if names.generation != self.generation {
             *names = Names { generation: self.generation, ..Names::default() };
         }
@@ -1568,32 +1568,32 @@ pub fn postscript_face(ps: &str) -> Option<(String, String)> {
     if ps.is_empty() {
         return None;
     }
-    db().read().unwrap_or_else(std::sync::PoisonError::into_inner).postscript_face(ps)
+    crate::nowait::read(&db()).postscript_face(ps)
 }
 
 pub fn find_face(family: &str, style: &str) -> Option<Arc<Face>> {
-    let mut db = db().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut db = crate::nowait::write(&db());
     db.find_or_stand_in(family, style)
 }
 
 /// All family names known to the global db.
 pub fn family_names() -> Vec<String> {
-    db().read().unwrap_or_else(std::sync::PoisonError::into_inner).families()
+    crate::nowait::read(&db()).families()
 }
 
 /// The global db has `family` (embedded, loaded or indexed; any case).
 pub fn has_family(family: &str) -> bool {
-    db().read().unwrap_or_else(std::sync::PoisonError::into_inner).has_family(family)
+    crate::nowait::read(&db()).has_family(family)
 }
 
 /// Style names of a family in the global db.
 pub fn family_styles(family: &str) -> Vec<String> {
-    db().write().unwrap_or_else(std::sync::PoisonError::into_inner).styles(family)
+    crate::nowait::write(&db()).styles(family)
 }
 
 /// [`family_styles`] with the weight each is listed by (see [`FontDb::style_weights`]).
 pub fn family_style_weights(family: &str) -> Vec<(String, u16)> {
-    db().write().unwrap_or_else(std::sync::PoisonError::into_inner).style_weights(family)
+    crate::nowait::write(&db()).style_weights(family)
 }
 
 /// Scan system fonts into the global db (desktop; a no-op on the web, or with
@@ -1606,7 +1606,7 @@ pub fn scan_system_fonts() {
             SCANS.fetch_add(1, Ordering::Relaxed);
             let mut found: BTreeMap<String, (String, Vec<Pending>)> = BTreeMap::new();
             scan_installed_fonts(&mut found);
-            let mut w = raw_db().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut w = crate::nowait::write(&raw_db());
             w.system_scanned = true;
             w.merge_scan(found);
             drop(w);
@@ -1622,15 +1622,14 @@ pub fn rescan_system_fonts() -> Rescan {
     #[cfg(not(target_arch = "wasm32"))]
     if !system_fonts_opted_out() {
         if SCANNED.get().is_none() {
-            let before: std::collections::BTreeSet<String> =
-                raw_db().read().unwrap_or_else(std::sync::PoisonError::into_inner).families().into_iter().collect();
+            let before: std::collections::BTreeSet<String> = crate::nowait::read(&raw_db()).families().into_iter().collect();
             scan_system_fonts();
             let added: Vec<String> = family_names().into_iter().filter(|f| !before.contains(f)).collect();
             return Rescan { changed: added.clone(), added };
         }
         let mut found: BTreeMap<String, (String, Vec<Pending>)> = BTreeMap::new();
         scan_installed_fonts(&mut found);
-        let rescan = raw_db().write().unwrap_or_else(std::sync::PoisonError::into_inner).merge_rescan(found);
+        let rescan = crate::nowait::write(&raw_db()).merge_rescan(found);
         if !rescan.changed.is_empty() {
             crate::clear_layout_cache();
         }
@@ -1647,7 +1646,7 @@ pub fn load_font_bytes(bytes: Vec<u8>) -> Vec<String> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut h);
     let key = (h.finish(), bytes.len());
-    let mut db = db().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut db = crate::nowait::write(&db());
     if let Some(families) = db.loaded_bytes.get(&key) {
         return families.clone();
     }
@@ -1666,7 +1665,7 @@ pub fn load_font_bytes(bytes: Vec<u8>) -> Vec<String> {
 /// the font list by name, and their bytes are asked for ([`take_wanted_local_fonts`]) when text
 /// uses them. The families that were unknown.
 pub fn add_local_fonts(fonts: Vec<LocalFont>) -> Vec<String> {
-    let added = db().write().unwrap_or_else(std::sync::PoisonError::into_inner).add_local(fonts);
+    let added = crate::nowait::write(&db()).add_local(fonts);
     // Text that fell back while its family was unknown is laid out again (and asks for it).
     crate::clear_layout_cache();
     added
@@ -1675,13 +1674,13 @@ pub fn add_local_fonts(fonts: Vec<LocalFont>) -> Vec<String> {
 /// The browser fonts text asked for since the last call, each once ([`load_local_font`] takes
 /// their bytes).
 pub fn take_wanted_local_fonts() -> Vec<usize> {
-    std::mem::take(&mut db().write().unwrap_or_else(std::sync::PoisonError::into_inner).wanted)
+    std::mem::take(&mut crate::nowait::write(&db()).wanted)
 }
 
 /// Browser font `id`'s bytes (empty: they couldn't be read, and it is dropped): the family its
 /// face joined, if they were a font.
 pub fn load_local_font(id: usize, bytes: Vec<u8>) -> Option<String> {
-    let family = db().write().unwrap_or_else(std::sync::PoisonError::into_inner).load_local(id, bytes);
+    let family = crate::nowait::write(&db()).load_local(id, bytes);
     if family.is_some() {
         crate::clear_layout_cache();
     }
@@ -1690,7 +1689,7 @@ pub fn load_local_font(id: usize, bytes: Vec<u8>) -> Option<String> {
 
 /// `family` is known only by the names the browser gave its fonts (none read yet).
 pub fn local_only(family: &str) -> bool {
-    db().read().unwrap_or_else(std::sync::PoisonError::into_inner).local_only(family)
+    crate::nowait::read(&db()).local_only(family)
 }
 
 /// `FIGCRAFT_NO_SYSTEM_FONTS` is set (and not `0`), or the process opted out
@@ -1724,13 +1723,13 @@ pub fn scan_system_fonts_on_demand() {
 
 /// Whether the system fonts were indexed ([`scan_system_fonts`] finished; always false on the web).
 pub fn system_fonts_scanned() -> bool {
-    raw_db().read().unwrap_or_else(std::sync::PoisonError::into_inner).system_scanned
+    crate::nowait::read(&raw_db()).system_scanned
 }
 
 /// The first of `families` (embedded or system) whose regular face draws `c`, for a UI toolkit
 /// that needs a font for a script its own fonts lack.
 pub fn face_with_char(c: char, families: &[&str]) -> Option<Arc<Face>> {
-    let mut db = db().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut db = crate::nowait::write(&db());
     families.iter().filter_map(|f| db.find_one(f, "Regular")).find(|f| f.has_char(c))
 }
 

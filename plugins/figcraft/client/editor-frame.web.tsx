@@ -1,6 +1,6 @@
-import { createElement, useEffect, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { FigcraftWebFile } from "@jagentdesk/protocol/figcraft/rpc-schemas";
 import {
@@ -22,11 +22,21 @@ import {
   withControl,
 } from "./editor-page";
 import type { EditorFrameProps } from "./editor-frame";
+import { figcraftHostTheme, type FigcraftHostColors, type FigcraftHostTheme } from "./editor-theme";
+import {
+  fetchBundledFile,
+  fetchBundledManifest,
+  probeWasmThreads,
+  resolveEditorBuild,
+  type EditorBuildFile,
+} from "./editor-wasm";
 
 // The embedded FigCraft editor on web and Electron (spec 48.2; mechanism in editor-page.ts). The
-// web build's bytes come from the daemon in slices and stay in IndexedDB per FigCraft version,
-// so the 25 MB wasm crosses the connection once per host and version. The frame is created only
-// while the editor is open (spec 47.1: nothing loads with the grid).
+// build (threaded or single-thread) and where its bytes come from are chosen in editor-wasm.ts:
+// the app bundle's copy, or the host's in slices kept in IndexedDB per version, so a 26 MB wasm
+// crosses the connection once per host and version. The frame is created only while the editor
+// is open (spec 47.1: nothing loads with the grid). The editor follows the app's theme live
+// (editor-theme.ts).
 
 const DB_NAME = "jagentdesk-figcraft-web";
 const STORE = "assets";
@@ -112,9 +122,9 @@ async function loadAsset(
   client: FigcraftClient,
   db: IDBDatabase | null,
   version: string,
-  file: FigcraftWebFile,
+  { file, hostName }: EditorBuildFile,
 ): Promise<Uint8Array> {
-  const key = `${version}/${file.name}/${file.sha256}`;
+  const key = `${version}/${hostName}/${file.sha256}`;
   if (db) {
     const cached = await idb<Uint8Array>(db, "readonly", (store) => store.get(key));
     if (cached && cached.byteLength === file.size) return cached;
@@ -123,7 +133,7 @@ async function loadAsset(
   for (let offset = 0; offset < file.size; offset += SLICE) {
     const payload = await client.figcraft(
       "figcraft.web.get_asset.request",
-      { name: file.name, offset, length: SLICE },
+      { name: hostName, offset, length: SLICE },
       { timeout: 120_000 },
     );
     if (payload.error || !payload.bytesBase64) throw new Error(payload.error ?? "No bytes");
@@ -139,43 +149,45 @@ const TYPES: Record<string, string> = {
   html: "text/html",
 };
 
-/**
- * The bundled web build lists `threaded/…` and `single/…` files (`@jagentdesk/figcraft-web`'s
- * manifest). This page runs the single-thread build: the threaded one needs a cross-origin
- * isolated document. Each file keeps its daemon name for loading and gets its name inside the
- * build for the page.
- */
-function singleBuild(files: FigcraftWebFile[]): (FigcraftWebFile & { local: string })[] {
-  const single = files.filter((file) => file.name.startsWith("single/"));
-  const chosen = single.length > 0 ? single : files;
-  const prefix = single.length > 0 ? "single/".length : 0;
-  return chosen.map((file) =>
-    Object.assign(Object.create(null) as object, file, { local: file.name.slice(prefix) }),
-  );
-}
-
 async function buildSrcdoc(
   client: FigcraftClient,
-  version: string,
-  webFiles: FigcraftWebFile[],
+  hostVersion: string,
+  hostFiles: FigcraftWebFile[],
   dark: boolean,
+  theme: FigcraftHostTheme | null,
   urls: string[],
   onProgress: (fraction: number) => void,
 ): Promise<string> {
-  const files = singleBuild(webFiles);
-  const total = files.reduce((sum, file) => sum + file.size, 0) || 1;
+  const origin = window.location.origin;
+  const [manifest, threads] = await Promise.all([
+    fetchBundledManifest(origin),
+    probeWasmThreads(window),
+  ]);
+  const build = resolveEditorBuild({
+    manifest,
+    hostFiles,
+    hostVersion,
+    threads,
+    cores: navigator.hardwareConcurrency,
+  });
+  if (!build) throw new Error("This host has no FigCraft editor build for this browser.");
+  const db = build.source === "host" ? await openDb() : null;
+  const files = build.files;
+  const total = files.reduce((sum, entry) => sum + entry.file.size, 0) || 1;
   let loaded = 0;
-  const loadOne = async (file: FigcraftWebFile) => {
-    const bytes = await loadAsset(client, db, version, file);
-    loaded += file.size;
+  const load = async (entry: EditorBuildFile) => {
+    const bytes =
+      build.source === "bundle"
+        ? await fetchBundledFile(origin, build.build, entry.file)
+        : await loadAsset(client, db, build.version, entry);
+    loaded += entry.file.size;
     onProgress(loaded / total);
     return bytes;
   };
-  const db = await openDb();
-  const index = files.find((file) => file.local === "index.html");
+  const index = files.find((entry) => entry.file.name === "index.html");
   if (!index) throw new Error("The FigCraft web build has no index.html.");
   const decoder = new TextDecoder();
-  const indexHtml = decoder.decode(await loadOne(index));
+  const indexHtml = decoder.decode(await load(index));
   const entry = bundleEntry(indexHtml);
   const blobUrls: Record<string, string> = {};
   const blobFor = (bytes: Uint8Array | string, name: string) => {
@@ -185,19 +197,42 @@ async function buildSrcdoc(
     return url;
   };
   // Leaf scripts first (snippets), then the glue with its imports pointed at their blob URLs.
-  const scripts = files.filter((file) => file.local.endsWith(".js"));
-  for (const file of scripts.filter((script) => script.local !== entry.glue)) {
-    const text = decoder.decode(await loadOne(file));
-    blobUrls[file.local] = blobFor(text, file.local);
+  const scripts = files.filter((script) => script.file.name.endsWith(".js"));
+  for (const script of scripts.filter((one) => one.file.name !== entry.glue)) {
+    const text = decoder.decode(await load(script));
+    blobUrls[script.file.name] = blobFor(text, script.file.name);
   }
-  const glueFile = files.find((file) => file.local === entry.glue);
-  const wasmFile = files.find((file) => file.local === entry.wasm);
+  const glueFile = files.find((one) => one.file.name === entry.glue);
+  const wasmFile = files.find((one) => one.file.name === entry.wasm);
   if (!glueFile || !wasmFile) throw new Error("The FigCraft web build is incomplete.");
-  const glue = withControl(rewriteImports(decoder.decode(await loadOne(glueFile)), blobUrls));
-  const glueUrl = blobFor(glue, glueFile.local);
-  const wasmUrl = blobFor(await loadOne(wasmFile), wasmFile.local);
-  return editorDocument({ indexHtml, glueUrl, wasmUrl, dark });
+  const glue = withControl(rewriteImports(decoder.decode(await load(glueFile)), blobUrls));
+  const glueUrl = blobFor(glue, glueFile.file.name);
+  const wasmUrl = blobFor(await load(wasmFile), wasmFile.file.name);
+  return editorDocument({ indexHtml, glueUrl, wasmUrl, dark, threads: build.threads, theme });
 }
+
+/** The editor's window, where the build put its exports (`window.wasmBindings`). */
+interface EditorWindow {
+  wasmBindings?: { figcraftSetTheme?: (json: string) => string };
+}
+
+/** Hands the app's theme to `onTheme` whenever it changes (`withUnistyles`, not the banned hook). */
+function ThemeSink(props: {
+  colors: FigcraftHostColors;
+  colorScheme: "light" | "dark";
+  onTheme: (theme: FigcraftHostTheme) => void;
+}) {
+  const { colors, colorScheme, onTheme } = props;
+  useEffect(() => {
+    onTheme(figcraftHostTheme(colors, colorScheme));
+  }, [colors, colorScheme, onTheme]);
+  return null;
+}
+
+const EditorTheme = withUnistyles(ThemeSink, (theme: Theme) => ({
+  colors: theme.colors,
+  colorScheme: theme.colorScheme,
+}));
 
 export function FigcraftEditorFrame({
   serverId,
@@ -233,8 +268,17 @@ export function FigcraftEditorFrame({
   const readyRef = useRef(false);
   const callbacks = useRef({ onDirty, onSaved, onSaveFailed, onReady });
   callbacks.current = { onDirty, onSaved, onSaveFailed, onReady };
+  // The theme applies live (figcraftSetTheme); the page is built with the one current then.
+  const themeRef = useRef<FigcraftHostTheme | null>(null);
+  const darkRef = useRef(dark);
+  darkRef.current = dark;
+  const onTheme = useCallback((next: FigcraftHostTheme) => {
+    themeRef.current = next;
+    const win = frameRef.current?.contentWindow as EditorWindow | null | undefined;
+    win?.wasmBindings?.figcraftSetTheme?.(JSON.stringify(next));
+  }, []);
 
-  // Build the page once per host, version and theme.
+  // Build the page once per host and version (the theme changes live, see onTheme).
   useEffect(() => {
     if (!client) return undefined;
     let cancelled = false;
@@ -242,7 +286,7 @@ export function FigcraftEditorFrame({
     setSrcdoc(null);
     setFailure(null);
     setOpening(0);
-    buildSrcdoc(client, version, webFiles, dark, urls, (fraction) => {
+    buildSrcdoc(client, version, webFiles, darkRef.current, themeRef.current, urls, (fraction) => {
       if (!cancelled) setOpening(Math.round(fraction * ASSETS_SHARE));
     })
       .then((html) => {
@@ -256,7 +300,7 @@ export function FigcraftEditorFrame({
       cancelled = true;
       for (const url of urls) URL.revokeObjectURL(url);
     };
-  }, [client, dark, version, webFiles]);
+  }, [client, version, webFiles]);
 
   // Send the design whenever the frame is ready, the file changes, or Reload is pressed.
   useEffect(() => {
@@ -552,9 +596,11 @@ export function FigcraftEditorFrame({
     };
   }, [client, file.path, httpTarget, reloadToken, srcdoc, t]);
 
+  const themeSink = <EditorTheme onTheme={onTheme} />;
   if (failure)
     return (
       <View style={styles.center} testID="figcraft-editor-failed">
+        {themeSink}
         <Text style={styles.error}>{t("figcraft.editor.failed", { reason: failure })}</Text>
       </View>
     );
@@ -572,6 +618,7 @@ export function FigcraftEditorFrame({
   if (!srcdoc)
     return (
       <View style={styles.center} testID="figcraft-editor-loading">
+        {themeSink}
         {cover}
       </View>
     );
@@ -579,6 +626,7 @@ export function FigcraftEditorFrame({
   // and a sandbox with allow-scripts plus allow-same-origin would protect nothing.
   return (
     <View style={styles.frameHost}>
+      {themeSink}
       {/* oxlint-disable-next-line react/iframe-missing-sandbox */}
       {createElement("iframe", {
         ref: frameRef,
