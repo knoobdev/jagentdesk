@@ -386,6 +386,9 @@ const INBOUND_PERMISSION = {
   "daemon.config.reload.request": "daemon.manage",
   "daemon.get_pairing_offer.request": "access.manage",
   "daemon.clients.list.request": "access.manage",
+  "host.tsnet.get_status.request": "daemon.read",
+  "host.tsnet.login.request": "daemon.manage",
+  "host.tsnet.logout.request": "daemon.manage",
   "daemon.get_status.request": "daemon.read",
   "daemon.update.request": "daemon.manage",
   delete_agent_request: "workspace.write",
@@ -973,6 +976,9 @@ const INBOUND_PERMISSION = {
 
 const OUTBOUND_PERMISSION = {
   "daemon.clients.list.response": "access.manage",
+  "host.tsnet.get_status.response": "daemon.read",
+  "host.tsnet.login.response": "daemon.manage",
+  "host.tsnet.logout.response": "daemon.manage",
   "daemon.clients.changed": "access.manage",
   "tunnel.providers.list.response": "daemon.read",
   "tunnel.exposures.list.response": "daemon.read",

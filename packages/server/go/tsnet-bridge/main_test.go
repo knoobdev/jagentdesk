@@ -1,11 +1,17 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 )
 
 func TestStalledWhoIsDoesNotBlockNextPeer(t *testing.T) {
@@ -57,5 +63,44 @@ func TestStalledWhoIsDoesNotBlockNextPeer(t *testing.T) {
 	}
 	if n, err := peer1.Read(make([]byte, 1)); n != 0 || err == nil {
 		t.Fatal("unexpected application response")
+	}
+}
+
+func TestBuildStateReportCarriesSettingsFieldsWithoutAuthURL(t *testing.T) {
+	status := &ipnstate.Status{
+		BackendState: "Running",
+		AuthURL:      "https://login.tailscale.com/a/secret",
+		Version:      "1.106.1",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.7")},
+		Self: &ipnstate.PeerStatus{
+			ID:       tailcfg.StableNodeID("nStable123"),
+			HostName: "workstation",
+			DNSName:  "workstation.example-tailnet.ts.net.",
+			UserID:   tailcfg.UserID(42),
+		},
+		User: map[tailcfg.UserID]tailcfg.UserProfile{42: {LoginName: "owner@example.test"}},
+		CurrentTailnet: &ipnstate.TailnetStatus{
+			Name:            "owner@example.test",
+			MagicDNSEnabled: true,
+		},
+	}
+	encoded, err := json.Marshal(buildStateReport(status))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(encoded)
+	want := `{"backendState":"Running","nodeName":"workstation","stableId":"nStable123","dnsName":"workstation.example-tailnet.ts.net","tailscaleIps":["100.64.0.7"],"tailnetName":"owner@example.test","magicDnsEnabled":true,"loginName":"owner@example.test","version":"1.106.1"}`
+	if got != want {
+		t.Fatalf("report = %s\nwant %s", got, want)
+	}
+	if strings.Contains(got, "login.tailscale.com") {
+		t.Fatal("state report must never carry the auth URL")
+	}
+}
+
+func TestBuildStateReportBeforeLogin(t *testing.T) {
+	encoded, _ := json.Marshal(buildStateReport(&ipnstate.Status{BackendState: "NeedsLogin"}))
+	if string(encoded) != `{"backendState":"NeedsLogin"}` {
+		t.Fatalf("report = %s", encoded)
 	}
 }

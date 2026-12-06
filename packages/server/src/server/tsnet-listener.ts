@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server as HTTPServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -7,8 +7,34 @@ import { fileURLToPath } from "node:url";
 import { spawn, type ChildProcess } from "node:child_process";
 import type pino from "pino";
 import { WebSocketServer } from "ws";
+import type { TailscaleHostStatus } from "@jagentdesk/protocol/host-tsnet";
 
+import {
+  deriveTailscaleStatus,
+  parseBridgeStateLine,
+  readStoredTsnetLogin,
+  type BridgeStateReport,
+} from "./tsnet-host-state.js";
 import type { ExternalSocketMetadata, WebSocketLike } from "./websocket-server.js";
+
+/** Spec 17.3.2: a node still `starting` after this long reports `stopped`. */
+export const TSNET_START_TIMEOUT_MS = 30_000;
+/** How long sign-out waits for the bridge to confirm the tsnet logout. */
+const TSNET_LOGOUT_TIMEOUT_MS = 15_000;
+/** Close code and reason for tailnet sockets when the node leaves `running` (07.8.5). */
+export const TAILSCALE_OFFLINE_CLOSE_CODE = 4503;
+export const TAILSCALE_OFFLINE_REASON = "tailscale_offline_host";
+
+/** A `host.tsnet.*` failure with the wire error code of spec 07.8.7. */
+export class TsnetControlError extends Error {
+  constructor(
+    public readonly code: "tsnet_already_running" | "tsnet_unavailable",
+    message: string,
+  ) {
+    super(message);
+    this.name = "TsnetControlError";
+  }
+}
 
 /**
  * Direct tailnet address clients dial for the /ws endpoint.
@@ -64,6 +90,17 @@ export interface TsnetListener {
   /** Bind the tailnet listener and begin accepting application sockets. */
   start(): Promise<void>;
   stop(): Promise<void>;
+  /** `server_info.tailscale` (spec 07.8.6). */
+  getStatus(): TailscaleHostStatus;
+  /** Called after every change of `getStatus()`; returns the unsubscribe. */
+  onStatusChange(listener: () => void): () => void;
+  /**
+   * Starts the node now (Settings "Start", 15.12.2). Clears a sign-out. A node without a login
+   * goes to `needs_login`; the desktop's sign-in screen opens the URL.
+   */
+  login(): Promise<TailscaleHostStatus>;
+  /** The four sign-out steps of spec 15.12.3, in order. Paired devices are not touched. */
+  logout(): Promise<TailscaleHostStatus>;
 }
 
 export interface TsnetListenerOptions {
@@ -93,6 +130,12 @@ export interface TsnetListenerOptions {
   hostname?: string;
   /** Local status file consumed by the desktop health monitor. */
   statusFile?: string;
+  /**
+   * Written by sign-out, removed by sign-in. While it exists an interactive start
+   * (`JAGENTDESK_TAILSCALE_INTERACTIVE=1`) does not launch the bridge, so a daemon restart
+   * keeps a signed-out host signed out. An auth key still joins (an explicit setup path).
+   */
+  signedOutMarkerFile?: string;
   /** Public Ed25519 key used by the desktop renderer for signed tailnet hello. */
   daemonPublicKeyB64?: string;
   /** Injectable process spawner (defaults to `node:child_process.spawn`). */
@@ -155,6 +198,19 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
   let loginUrl: string | null = null;
   let localProxyPort: number | null = null;
   let tailnetSocks: TailnetSocksProxy | null = null;
+  let report: BridgeStateReport | null = null;
+  let startingSince: number | null = null;
+  let startTimer: ReturnType<typeof setTimeout> | null = null;
+  let startTimedOut = false;
+  let nodeRemoved = false;
+  // Set by login/logout: the runtime answer to "is Tailscale on for this daemon" that the
+  // status file reports to the desktop instead of the launch environment.
+  let enabledOverride: boolean | null = null;
+  let lastStatusKey = "";
+  // Sign-out passes through "bridge gone, login still on disk" (stopped); clients see only the end.
+  let signingOut = false;
+  let logoutWaiter: ((outcome: "logged_out" | "error" | "exit") => void) | null = null;
+  const statusListeners = new Set<() => void>();
 
   function resolveConfiguredLocalProxyPort(): number {
     const raw = process.env.JAGENTDESK_TAILSCALE_PROXY_PORT?.trim() ?? "";
@@ -162,6 +218,7 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
     return Number.isInteger(parsed) && parsed > 0 && parsed <= 65_535 ? parsed : 0;
   }
 
+  const bridgeToken = randomBytes(32).toString("base64url");
   const staticHost = (options.tailnetHost ?? "").trim();
   const allowExternalServe = options.allowExternalServe === true;
   const binary = resolveBridgeBinary(options.bridgeBinary);
@@ -180,7 +237,9 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
         daemonPublicKeyB64: options.daemonPublicKeyB64 ?? null,
         updatedAt: Date.now(),
       };
-      if (process.env.JAGENTDESK_TAILSCALE_ENABLED === "0") {
+      if (enabledOverride !== null) {
+        status.enabled = enabledOverride;
+      } else if (process.env.JAGENTDESK_TAILSCALE_ENABLED === "0") {
         status.enabled = false;
       } else if (process.env.JAGENTDESK_TAILSCALE_ENABLED === "1") {
         status.enabled = true;
@@ -189,6 +248,85 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
     } catch {
       // Health reporting is best effort and must never prevent the daemon from serving.
     }
+  }
+
+  function computeStatus(): TailscaleHostStatus {
+    return deriveTailscaleStatus({
+      bridgeRunning: child !== null,
+      report,
+      startTimedOut,
+      storedLogin: child === null ? readStoredTsnetLogin(stateDir) : null,
+      nodeRemoved,
+      port: options.port > 0 ? options.port : null,
+      nowMs: Date.now(),
+    });
+  }
+
+  /** Tells listeners when anything but the timestamp moved. */
+  function publishStatus(): void {
+    if (signingOut) return;
+    const { checkedAt_ms: _checkedAt, ...rest } = computeStatus();
+    const key = JSON.stringify(rest);
+    if (key === lastStatusKey) return;
+    lastStatusKey = key;
+    for (const listener of statusListeners) {
+      try {
+        listener();
+      } catch (error) {
+        logger.warn({ err: error }, "tailscale status listener failed");
+      }
+    }
+  }
+
+  function clearStartTimer(): void {
+    if (startTimer) clearTimeout(startTimer);
+    startTimer = null;
+    startingSince = null;
+    startTimedOut = false;
+  }
+
+  function applyBridgeReport(next: BridgeStateReport): void {
+    const previous = report?.backendState ?? null;
+    if (previous === "Running" && next.backendState !== "Running") {
+      if (next.backendState === "NeedsLogin") {
+        // Spec 07.8.5 / 15.12.5: the node was removed in the admin console.
+        nodeRemoved = true;
+        logger.warn({ code: "tsnet_node_revoked" }, "tsnet node left the tailnet: needs login");
+      }
+      closeTailnetConnections();
+    } else if (next.backendState !== "NeedsLogin") {
+      nodeRemoved = false;
+    }
+    report = next;
+    if (next.backendState === "Starting" || next.backendState === "NoState") {
+      if (startingSince === null) {
+        startingSince = Date.now();
+        startTimer = setTimeout(() => {
+          startTimer = null;
+          startTimedOut = true;
+          logger.warn(
+            { code: "tsnet_start_timeout", timeoutMs: TSNET_START_TIMEOUT_MS },
+            "tsnet_start_timeout: node stayed starting; reporting stopped",
+          );
+          publishStatus();
+        }, TSNET_START_TIMEOUT_MS);
+        startTimer.unref?.();
+      }
+    } else {
+      clearStartTimer();
+    }
+    publishStatus();
+  }
+
+  /** Closes every open tailnet socket with `tailscale_offline_host`; local sockets stay. */
+  function closeTailnetConnections(): number {
+    if (!ingressWss) return 0;
+    let closed = 0;
+    for (const socket of ingressWss.clients) {
+      socket.close(TAILSCALE_OFFLINE_CLOSE_CODE, TAILSCALE_OFFLINE_REASON);
+      closed += 1;
+    }
+    return closed;
   }
 
   function extractTailscaleLoginUrl(line: string): string | null {
@@ -250,6 +388,23 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
           writeStatus(Boolean(readyHost), readyHost);
           continue;
         }
+        if (trimmed.startsWith("TSNET_STATE ")) {
+          const parsed = parseBridgeStateLine(trimmed);
+          if (parsed) applyBridgeReport(parsed);
+          continue;
+        }
+        if (trimmed === "TSNET_LOGGED_OUT") {
+          logoutWaiter?.("logged_out");
+          continue;
+        }
+        if (trimmed.startsWith("TSNET_LOGOUT_ERROR ")) {
+          logger.warn(
+            { message: trimmed.slice("TSNET_LOGOUT_ERROR ".length) },
+            "tsnet logout failed; removing the local login anyway",
+          );
+          logoutWaiter?.("error");
+          continue;
+        }
         if (trimmed.startsWith("TSNET_SOCKS5 ")) {
           const parsed = parseSocksLine(trimmed);
           if (parsed) {
@@ -304,21 +459,31 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
     });
     bridgeProcess.on("exit", (code, signal) => {
       logger.warn({ code, signal }, "tsnet bridge exited");
+      logoutWaiter?.("exit");
+      if (child !== bridgeProcess) return;
       readyHost = null;
       loginUrl = null;
-      localProxyPort = null;
       tailnetSocks = null;
-      writeStatus(false);
       child = null;
+      report = null;
+      nodeRemoved = false;
+      clearStartTimer();
+      closeTailnetConnections();
+      writeStatus(false);
+      publishStatus();
     });
     bridgeProcess.on("error", (error) => {
       logger.error({ err: error }, "tsnet bridge spawn failed");
+      logoutWaiter?.("exit");
+      if (child !== bridgeProcess) return;
       readyHost = null;
       loginUrl = null;
-      localProxyPort = null;
       tailnetSocks = null;
       child = null;
+      report = null;
+      clearStartTimer();
       writeStatus(false);
+      publishStatus();
     });
   }
 
@@ -357,11 +522,17 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
     // state directory. Otherwise the embedded listener would try to join with
     // no credentials and block startup.
     const stateDirExists = stateDir.length > 0 && existsSync(stateDir);
+    const signedOut = isSignedOut();
     const tailnetEnabled =
-      options.authKey !== undefined ||
+      Boolean(options.authKey) ||
       stateDirExists ||
-      options.bridgeBinary !== undefined ||
-      process.env.JAGENTDESK_TAILSCALE_INTERACTIVE === "1";
+      (!signedOut &&
+        (options.bridgeBinary !== undefined ||
+          process.env.JAGENTDESK_TAILSCALE_INTERACTIVE === "1"));
+    if (!tailnetEnabled && signedOut) {
+      logger.info("tsnet listener: this host was signed out of Tailscale; skipping bridge");
+      return false;
+    }
     if (!tailnetEnabled) {
       logger.info(
         {
@@ -373,6 +544,157 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
       return false;
     }
     return true;
+  }
+
+  function isSignedOut(): boolean {
+    return Boolean(options.signedOutMarkerFile && existsSync(options.signedOutMarkerFile));
+  }
+
+  async function ensureIngress(): Promise<number> {
+    if (ingressServer && localProxyPort !== null) return localProxyPort;
+    // Local ingress the bridge forwards tailnet TCP to. It performs the HTTP
+    // upgrade and WebSocket framing, then hands the socket to the daemon.
+    const server = createServer();
+    const wss = new WebSocketServer({ server, path: "/ws" });
+    wss.on("connection", (ws, request) => {
+      const verified = request.headers["x-jagentdesk-bridge"] === bridgeToken;
+      const nodeId = verified ? request.headers["x-jagentdesk-node"] : undefined;
+      void options.attachSocket(ws as unknown as WebSocketLike, {
+        transport: "tailnet",
+        ...(typeof nodeId === "string" ? { tailnetNodeId: nodeId } : {}),
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(resolveConfiguredLocalProxyPort(), "127.0.0.1", () => resolve());
+    });
+    ingressServer = server;
+    ingressWss = wss;
+    const localPort = (server.address() as AddressInfo).port;
+    localProxyPort = localPort;
+    // Persist the loopback ingress as soon as it exists. Desktop uses this
+    // endpoint to send its own client through the same tailnet-authenticated
+    // WebSocket path as mobile, without relying on the OS Tailscale DNS
+    // resolver (the embedded tsnet node owns DNS internally).
+    writeStatus(false);
+    return localPort;
+  }
+
+  async function closeIngress(): Promise<void> {
+    closeTailnetConnections();
+    if (ingressWss) {
+      ingressWss.close();
+      ingressWss = null;
+    }
+    if (ingressServer) {
+      const server = ingressServer;
+      ingressServer = null;
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+    }
+    localProxyPort = null;
+  }
+
+  async function launchBridge(bridgeBinary: string): Promise<void> {
+    const localPort = await ensureIngress();
+    const args = [
+      "--tailnet-port",
+      String(options.port),
+      "--local-port",
+      String(localPort),
+      ...(stateDir ? ["--state-dir", stateDir] : []),
+      ...(options.hostname ? ["--hostname", options.hostname] : []),
+      ...(options.useTls ? ["--tls"] : []),
+    ];
+    // The default spawner must translate the (binary, args, env) contract into
+    // node's spawn(command, args, { env }) shape. Passing the env object as the
+    // options argument directly would drop TS_AUTHKEY (it is not a SpawnOptions
+    // field), leaving the bridge stuck on interactive login.
+    const spawnBridge =
+      options.spawnBridge ??
+      ((binaryPath, bridgeArgs, bridgeEnv) => spawn(binaryPath, bridgeArgs, { env: bridgeEnv }));
+    report = null;
+    clearStartTimer();
+    const bridgeProcess = spawnBridge(bridgeBinary, args, {
+      ...process.env,
+      JAGENTDESK_TSNET_INGRESS_TOKEN: bridgeToken,
+      // The Go bridge consumes the standard Tailscale variable only inside
+      // this child process. JAgentDesk configuration uses its own namespace.
+      TS_AUTHKEY: options.authKey ?? process.env.JAGENTDESK_TAILSCALE_AUTH_KEY ?? "",
+      TS_STATE_DIR: stateDir,
+    });
+    child = bridgeProcess;
+    attachBridgeOutputHandlers(bridgeProcess);
+    publishStatus();
+  }
+
+  /** Step 2 of sign-out: tsnet logout through the bridge, then make sure it is gone. */
+  async function logoutBridge(): Promise<"logged_out" | "error" | "exit" | "timeout" | "none"> {
+    const proc = child;
+    if (!proc) return "none";
+    type LogoutOutcome = "logged_out" | "error" | "exit" | "timeout";
+    let resolveOutcome: (result: LogoutOutcome) => void = () => {};
+    const outcomePromise = new Promise<LogoutOutcome>((resolve) => {
+      resolveOutcome = resolve;
+    });
+    let settled = false;
+    const settle = (result: LogoutOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveOutcome(result);
+    };
+    const timer = setTimeout(() => settle("timeout"), TSNET_LOGOUT_TIMEOUT_MS);
+    timer.unref?.();
+    logoutWaiter = settle;
+    if (!proc.stdin || proc.stdin.destroyed) {
+      settle("exit");
+    } else {
+      proc.stdin.write("LOGOUT\n", (error) => {
+        if (error) settle("exit");
+      });
+    }
+    const outcome = await outcomePromise;
+    logoutWaiter = null;
+    if (child === proc) {
+      child = null;
+      proc.kill("SIGTERM");
+    }
+    readyHost = null;
+    loginUrl = null;
+    tailnetSocks = null;
+    report = null;
+    nodeRemoved = false;
+    clearStartTimer();
+    return outcome;
+  }
+
+  /** Spec 15.12.3: the four sign-out steps, in order. devices.json is not touched. */
+  async function runLogout(): Promise<TailscaleHostStatus> {
+    const closed = closeTailnetConnections();
+    await closeIngress();
+    readyHost = null;
+    logger.info({ step: 1, closedConnections: closed }, "tsnet sign-out: tailnet listener closed");
+    const logoutOutcome = await logoutBridge();
+    logger.info({ step: 2, outcome: logoutOutcome }, "tsnet sign-out: tsnet logout");
+    if (stateDir) rmSync(stateDir, { recursive: true, force: true });
+    logger.info({ step: 3 }, "tsnet sign-out: login state removed");
+    if (options.signedOutMarkerFile) {
+      mkdirSync(path.dirname(options.signedOutMarkerFile), { recursive: true });
+      writeFileSync(
+        options.signedOutMarkerFile,
+        JSON.stringify({ signedOutAt: new Date().toISOString() }),
+        "utf8",
+      );
+    }
+    enabledOverride = false;
+    writeStatus(false);
+    signingOut = false;
+    publishStatus();
+    logger.info({ step: 4, state: computeStatus().state }, "tsnet sign-out: status broadcast");
+    return computeStatus();
   }
 
   function currentAddress(): DirectTailnetAddress | null {
@@ -395,62 +717,12 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
       }
       started = true;
       writeStatus(false);
-      if (!shouldStartBridge()) return;
+      if (!shouldStartBridge()) {
+        publishStatus();
+        return;
+      }
       if (!binary) return;
-
-      // Local ingress the bridge forwards tailnet TCP to. It performs the HTTP
-      // upgrade and WebSocket framing, then hands the socket to the daemon.
-      const bridgeToken = randomBytes(32).toString("base64url");
-      const server = createServer();
-      const wss = new WebSocketServer({ server, path: "/ws" });
-      wss.on("connection", (ws, request) => {
-        const verified = request.headers["x-jagentdesk-bridge"] === bridgeToken;
-        const nodeId = verified ? request.headers["x-jagentdesk-node"] : undefined;
-        void options.attachSocket(ws as unknown as WebSocketLike, {
-          transport: "tailnet",
-          ...(typeof nodeId === "string" ? { tailnetNodeId: nodeId } : {}),
-        });
-      });
-      await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(resolveConfiguredLocalProxyPort(), "127.0.0.1", () => resolve());
-      });
-      ingressServer = server;
-      ingressWss = wss;
-      const localPort = (server.address() as AddressInfo).port;
-      localProxyPort = localPort;
-      // Persist the loopback ingress as soon as it exists. Desktop uses this
-      // endpoint to send its own client through the same tailnet-authenticated
-      // WebSocket path as mobile, without relying on the OS Tailscale DNS
-      // resolver (the embedded tsnet node owns DNS internally).
-      writeStatus(false);
-
-      const args = [
-        "--tailnet-port",
-        String(options.port),
-        "--local-port",
-        String(localPort),
-        ...(stateDir ? ["--state-dir", stateDir] : []),
-        ...(options.hostname ? ["--hostname", options.hostname] : []),
-        ...(options.useTls ? ["--tls"] : []),
-      ];
-      // The default spawner must translate the (binary, args, env) contract into
-      // node's spawn(command, args, { env }) shape. Passing the env object as the
-      // options argument directly would drop TS_AUTHKEY (it is not a SpawnOptions
-      // field), leaving the bridge stuck on interactive login.
-      const spawnBridge =
-        options.spawnBridge ??
-        ((bridgeBinary, bridgeArgs, bridgeEnv) =>
-          spawn(bridgeBinary, bridgeArgs, { env: bridgeEnv }));
-      child = spawnBridge(binary, args, {
-        ...process.env,
-        JAGENTDESK_TSNET_INGRESS_TOKEN: bridgeToken,
-        // The Go bridge consumes the standard Tailscale variable only inside
-        // this child process. JAgentDesk configuration uses its own namespace.
-        TS_AUTHKEY: options.authKey ?? process.env.JAGENTDESK_TAILSCALE_AUTH_KEY ?? "",
-        TS_STATE_DIR: stateDir,
-      });
-      attachBridgeOutputHandlers(child);
+      await launchBridge(binary);
     },
     stop: async () => {
       if (stopped) {
@@ -464,22 +736,48 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
       tailnetSocks = null;
       writeStatus(false);
 
+      clearStartTimer();
+      statusListeners.clear();
+
       if (child) {
         const proc = child;
         child = null;
         proc.kill("SIGTERM");
       }
-      if (ingressWss) {
-        ingressWss.close();
-        ingressWss = null;
+      await closeIngress();
+    },
+    getStatus: () => computeStatus(),
+    onStatusChange: (listener) => {
+      statusListeners.add(listener);
+      return () => statusListeners.delete(listener);
+    },
+    login: async () => {
+      if (stopped) throw new TsnetControlError("tsnet_unavailable", "The daemon is stopping.");
+      const current = computeStatus();
+      if (current.state === "running") {
+        throw new TsnetControlError("tsnet_already_running", "Tailscale is already running.");
       }
-      if (ingressServer) {
-        const server = ingressServer;
-        ingressServer = null;
-        await new Promise<void>((resolve) => {
-          server.close(() => resolve());
-          server.closeAllConnections?.();
-        });
+      if (child) return current;
+      if (options.port <= 0 || !binary) {
+        throw new TsnetControlError(
+          "tsnet_unavailable",
+          "This daemon cannot run Tailscale: it has no TCP listen port or no tailnet bridge.",
+        );
+      }
+      if (options.signedOutMarkerFile) {
+        rmSync(options.signedOutMarkerFile, { force: true });
+      }
+      enabledOverride = true;
+      logger.info("tsnet sign-in requested: starting the bridge");
+      await launchBridge(binary);
+      return computeStatus();
+    },
+    logout: async () => {
+      signingOut = true;
+      try {
+        return await runLogout();
+      } finally {
+        signingOut = false;
       }
     },
   };

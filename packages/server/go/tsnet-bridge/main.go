@@ -20,9 +20,21 @@
 // prints `TSNET_SOCKS5_ERROR <message>` and continues.
 //
 // Startup failures print TSNET_ERROR <message> and exit non-zero.
+//
+// From the moment the node starts, every change of its backend state prints
+//
+//	TSNET_STATE <json>
+//
+// with the fields of stateReport (spec 07.8.4); the auth URL is never part of it.
+// The bridge reads commands from stdin, one per line:
+//
+//	LOGOUT   log the node out of the tailnet, print TSNET_LOGGED_OUT (or
+//	         TSNET_LOGOUT_ERROR <message>) and exit. The caller deletes the state dir.
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,6 +52,9 @@ import (
 	"syscall"
 	"time"
 
+	"tailscale.com/client/local"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 	"tailscale.com/version"
 )
@@ -99,6 +114,16 @@ func main() {
 			emitLoginURL(message)
 		},
 		Ephemeral: false,
+	}
+
+	// Report state from the start so the daemon sees NeedsLogin, Starting and
+	// NeedsMachineAuth, not only the final TSNET_READY. A failed Start surfaces
+	// through srv.Up below with its usual TSNET_ERROR.
+	if err := srv.Start(); err == nil {
+		if stateClient, err := srv.LocalClient(); err == nil {
+			go reportState(stateClient)
+			go readCommands(srv, stateClient)
+		}
 	}
 
 	// Interactive browser authentication can take longer than a minute. Keep
@@ -265,4 +290,105 @@ func (listener *peerListener) Close() error {
 func fail(message string) {
 	fmt.Printf("TSNET_ERROR %s\n", message)
 	os.Exit(1)
+}
+
+// stateReport is the TSNET_STATE payload: the parts of ipnstate.Status that
+// Settings -> Host -> Tailscale shows (spec 07.8.4). Never the auth URL.
+type stateReport struct {
+	BackendState    string   `json:"backendState"`
+	NodeName        string   `json:"nodeName,omitempty"`
+	StableID        string   `json:"stableId,omitempty"`
+	DNSName         string   `json:"dnsName,omitempty"`
+	TailscaleIPs    []string `json:"tailscaleIps,omitempty"`
+	TailnetName     string   `json:"tailnetName,omitempty"`
+	MagicDNSEnabled *bool    `json:"magicDnsEnabled,omitempty"`
+	LoginName       string   `json:"loginName,omitempty"`
+	Version         string   `json:"version,omitempty"`
+}
+
+func buildStateReport(status *ipnstate.Status) stateReport {
+	report := stateReport{BackendState: status.BackendState, Version: status.Version}
+	if status.Self != nil {
+		report.NodeName = status.Self.HostName
+		report.StableID = string(status.Self.ID)
+		report.DNSName = strings.TrimSuffix(status.Self.DNSName, ".")
+		if user, ok := status.User[status.Self.UserID]; ok {
+			report.LoginName = user.LoginName
+		}
+	}
+	for _, ip := range status.TailscaleIPs {
+		report.TailscaleIPs = append(report.TailscaleIPs, ip.String())
+	}
+	if status.CurrentTailnet != nil {
+		report.TailnetName = status.CurrentTailnet.Name
+		enabled := status.CurrentTailnet.MagicDNSEnabled
+		report.MagicDNSEnabled = &enabled
+	}
+	return report
+}
+
+// stateLineMu keeps TSNET_STATE lines whole when two goroutines report at once.
+var stateLineMu sync.Mutex
+
+// reportState prints TSNET_STATE on every IPN bus notification and every 5 s
+// (07.8.4: events first, a 5 s poll as the safety net), only when it changed.
+func reportState(lc *local.Client) {
+	kick := make(chan struct{}, 1)
+	go func() {
+		watcher, err := lc.WatchIPNBus(context.Background(), ipn.NotifyInitialState)
+		if err != nil {
+			return
+		}
+		defer watcher.Close()
+		for {
+			if _, err := watcher.Next(); err != nil {
+				return
+			}
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	var last []byte
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		status, err := lc.StatusWithoutPeers(ctx)
+		cancel()
+		if err == nil {
+			encoded, _ := json.Marshal(buildStateReport(status))
+			if !bytes.Equal(encoded, last) {
+				last = encoded
+				stateLineMu.Lock()
+				fmt.Printf("TSNET_STATE %s\n", encoded)
+				stateLineMu.Unlock()
+			}
+		}
+		select {
+		case <-kick:
+		case <-ticker.C:
+		}
+	}
+}
+
+// readCommands handles the daemon's stdin commands until stdin closes.
+func readCommands(srv *tsnet.Server, lc *local.Client) {
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		switch strings.TrimSpace(scanner.Text()) {
+		case "LOGOUT":
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			err := lc.Logout(ctx)
+			cancel()
+			if err != nil {
+				fmt.Printf("TSNET_LOGOUT_ERROR %s\n", singleLine(err.Error()))
+			} else {
+				fmt.Println("TSNET_LOGGED_OUT")
+			}
+			srv.Close()
+			os.Exit(0)
+		}
+	}
 }
