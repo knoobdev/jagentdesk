@@ -74,7 +74,7 @@ fn crop_target(app: &FigApp) -> Option<(NodeId, bool, usize, ImagePaint, UnitRec
     }
     let data = doc.images.get(&img.image)?;
     let crop = img.effective_crop(f64::from(data.width), f64::from(data.height), n.width, n.height);
-    Some((id, fills, index, img.clone(), ImagePaint::crop_rect(crop)))
+    Some((id, fills, index, (*(*img)).clone(), ImagePaint::crop_rect(crop)))
 }
 
 fn crop_corners(app: &FigApp, id: NodeId, r: (f64, f64, f64, f64)) -> Option<[Pos2; 4]> {
@@ -243,7 +243,7 @@ fn gradient_target(app: &FigApp) -> Option<(NodeId, bool, usize, figcraft_color:
     let n = app.session.doc().ok()?.node(id)?;
     let list = edited_list(app, n, *fills)?;
     match &list.get(*index)?.kind {
-        PaintKind::Gradient(g) => Some((id, *fills, *index, g.clone())),
+        PaintKind::Gradient(g) => Some((id, *fills, *index, (*(*g)).clone())),
         _ => None,
     }
 }
@@ -283,7 +283,7 @@ fn set_gradient(app: &mut FigApp, id: NodeId, fills: bool, index: usize, g: figc
     let Some(n) = app.session.doc().ok().and_then(|d| d.node(id)).cloned() else { return };
     let Some(list) = edited_list(app, &n, fills) else { return };
     let Some(mut paint) = list.get(index).cloned() else { return };
-    paint.kind = PaintKind::Gradient(g);
+    paint.kind = PaintKind::Gradient(Box::new(g));
     let cmd = if fills { "fill.set" } else { "stroke.set" };
     let _ = app.session.execute(cmd, &json!({"ids": [id], "index": index, "paint": paint}));
 }

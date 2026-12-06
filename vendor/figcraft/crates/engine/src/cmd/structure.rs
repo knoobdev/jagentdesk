@@ -450,7 +450,7 @@ fn flatten(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(f) = first {
         v.fills = output_fills;
         v.strokes = f.strokes.clone();
-        v.stroke = StrokeProps { align: StrokeAlign::Center, ..f.stroke.clone() };
+        v.stroke = (StrokeProps { align: StrokeAlign::Center, ..(*f.stroke).clone() }).into();
         v.effects = f.effects.clone();
         v.opacity = f.opacity;
         v.blend = if matches!(f.blend, figcraft_color::BlendMode::PassThrough) { figcraft_color::BlendMode::Normal } else { f.blend };
@@ -584,7 +584,7 @@ fn outline_stroke(s: &mut Session, p: &Value) -> Result<Value> {
                     Ok(r) => {
                         if let Some(v) = id_of(&r["id"]) {
                             let o = s.doc_mut()?.get_mut(v)?;
-                            (o.styles.fill, o.styles.effect) = (n.styles.fill, n.styles.effect);
+                            (o.styles.fill, o.styles.effect) = (n.styles.fill.clone(), n.styles.effect.clone());
                             (o.constraints, o.child_layout, o.visible, o.locked) = (n.constraints, n.child_layout, n.visible, n.locked);
                             out.push(v);
                         }
@@ -625,7 +625,7 @@ fn outline_stroke(s: &mut Session, p: &Value) -> Result<Value> {
         // The stroke's paints (and its colour style) fill the outline.
         v.fills = n.strokes.clone();
         v.strokes.clear();
-        v.styles.fill = n.styles.stroke;
+        v.styles.fill = n.styles.stroke.clone();
         let region_fill = matches!(&n.kind, NodeKind::Vector { network } if network.regions.iter().any(|r| r.fills.as_ref().is_some_and(|fills| fills.iter().any(|f| f.visible))));
         if (n.fills.iter().any(|f| f.visible) || region_fill) && closed {
             // Keep the fill as its own layer under the outline, grouped.
@@ -642,7 +642,7 @@ fn outline_stroke(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         // Standing in for the layer, the outline keeps how it is drawn and placed.
-        (v.opacity, v.blend, v.effects, v.styles.effect) = (n.opacity, n.blend, n.effects.clone(), n.styles.effect);
+        (v.opacity, v.blend, v.effects, v.styles.effect) = (n.opacity, n.blend, n.effects.clone(), n.styles.effect.clone());
         (v.constraints, v.child_layout, v.visible, v.locked) = (n.constraints, n.child_layout.clone(), n.visible, n.locked);
         doc.insert(v, parent, idx.map(|x| x + 1))?;
         doc.remove(i)?;
@@ -804,7 +804,7 @@ fn layout_add(s: &mut Session, p: &Value) -> Result<Value> {
         let empty = doc.node(*f).is_some_and(|n| n.children.iter().filter_map(|c| doc.node(*c)).all(|c| !c.visible || c.child_layout.absolute));
         let n = doc.get_mut(*f)?;
         n.children = kids;
-        n.layout = Some(al);
+        n.layout = Some(Box::new(al));
         if single_group {
             n.fills.clear();
             n.clip = false;

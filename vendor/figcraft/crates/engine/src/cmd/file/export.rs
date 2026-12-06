@@ -281,7 +281,7 @@ pub struct ExportJob {
 /// The files exporting `ids` with their export settings makes, with unique names (repeats get
 /// " 2", " 3"…). Layers without settings make none.
 pub fn export_jobs(doc: &Document, ids: &[NodeId]) -> Vec<ExportJob> {
-    jobs_for(ids.iter().filter_map(|i| Some((*i, doc.node(*i)?.exports.clone()))), doc)
+    jobs_for(ids.iter().filter_map(|i| Some((*i, (*doc.node(*i)?.exports).clone()))), doc)
 }
 
 /// The files exporting each layer with the settings beside it makes (see [`export_jobs`]).

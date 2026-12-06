@@ -62,7 +62,7 @@ fn css(s: &mut Session, id: NodeId) -> String {
 fn gradient(kind: GradientKind, from: (f64, f64), to: (f64, f64)) -> Paint {
     let mut g = Gradient::default_for(kind, Color::BLACK);
     (g.from, g.to) = (from, to);
-    Paint { kind: PaintKind::Gradient(g), ..Paint::solid(Color::BLACK) }
+    Paint { kind: PaintKind::Gradient(Box::new(g)), ..Paint::solid(Color::BLACK) }
 }
 
 #[test]

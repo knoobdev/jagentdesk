@@ -20,8 +20,11 @@ fn scene(kind: &NodeKind, align: StrokeAlign, shadow: bool) -> Option<Document> 
     (n.stroke.weight, n.stroke.align) = (3.0, align);
     if shadow {
         let offset = (OFFSET.0 as f64, OFFSET.1 as f64);
-        n.effects =
-            vec![Effect { kind: EffectKind::DropShadow(Shadow { color: hex("#000000"), offset, radius: 0.0, ..Shadow::default() }), visible: true }];
+        n.effects = (vec![Effect {
+            kind: EffectKind::DropShadow(Shadow { color: hex("#000000"), offset, radius: 0.0, ..Shadow::default() }),
+            visible: true,
+        }])
+        .into();
     }
     if matches!(kind, NodeKind::Text(_)) {
         (n.width, n.height) = figcraft_text::auto_size(n)?;

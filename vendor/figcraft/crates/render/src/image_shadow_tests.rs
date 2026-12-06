@@ -31,7 +31,7 @@ fn scene(circle: bool, effect: EffectKind, opacity: f32) -> (Document, NodeId) {
     let n = d.create(p, NodeKind::Rectangle, "R", 100.0, 100.0, 200.0, 200.0).unwrap();
     let node = d.get_mut(n).unwrap();
     node.fills = vec![Paint::image(id, ImageScaleMode::Fill)];
-    node.effects = vec![Effect { kind: effect, visible: true }];
+    node.effects = (vec![Effect { kind: effect, visible: true }]).into();
     node.opacity = opacity;
     (d, n)
 }

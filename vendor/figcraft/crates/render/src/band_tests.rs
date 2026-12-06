@@ -34,20 +34,20 @@ fn scene(shadows: bool, glass: bool) -> (Document, NodeId) {
     let n = d.get_mut(e).unwrap();
     n.fills = vec![Paint::image("band-tests-gradient", ImageScaleMode::Fill)];
     if shadows {
-        n.effects = vec![inner_shadow((0.0, 4.0), 8.0, 0.0)];
+        n.effects = (vec![inner_shadow((0.0, 4.0), 8.0, 0.0)]).into();
     }
     let r = d.create(p, NodeKind::Rectangle, "R", 0.0, 0.0, 150.0, 180.0).unwrap();
     let n = d.get_mut(r).unwrap();
     n.fills = vec![Paint::solid(Color::from_hex("3C8CE6").unwrap())];
     n.transform = Affine::translate((260.0, 10.0)) * Affine::rotate(0.35);
     if shadows {
-        n.effects = vec![inner_shadow((4.0, 4.0), 12.0, 2.0)];
+        n.effects = (vec![inner_shadow((4.0, 4.0), 12.0, 2.0)]).into();
     }
     if glass {
         let g = d.create(p, NodeKind::Rectangle, "Glass", 40.0, 60.0, 320.0, 120.0).unwrap();
         let n = d.get_mut(g).unwrap();
         n.fills = vec![Paint::solid(Color::from_hex("FFFFFF33").unwrap())];
-        n.effects = vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(12.0)), visible: true }];
+        n.effects = (vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(12.0)), visible: true }]).into();
     }
     (d, p)
 }
@@ -159,7 +159,7 @@ fn inner_shadow_leaves_the_interior_alone() {
 fn huge_backdrop_blur_renders_in_one_piece() {
     let (mut d, p) = scene(true, true);
     let g = d.find_by_name("Glass", None)[0];
-    d.get_mut(g).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(1e6)), visible: true }];
+    d.get_mut(g).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(1e6)), visible: true }]).into();
     assert!(render_bands(&d, p, &view(1.0), &Options::default(), 4).is_none());
     assert!(render_view(&d, p, &view(1.0), &Options::default()).is_some());
 }
@@ -190,7 +190,7 @@ fn columns_match_one_piece_rendering() {
     }
     let (mut d, p) = scene(true, true);
     let g = d.find_by_name("Glass", None)[0];
-    d.get_mut(g).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(1e6)), visible: true }];
+    d.get_mut(g).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(1e6)), visible: true }]).into();
     assert!(render_columns(&d, p, &view(1.0), &Options::default(), 4).is_none(), "a blur past a whole column: in one piece");
 }
 
@@ -226,7 +226,7 @@ fn a_textured_layer_renders_the_same_in_bands() {
         let n = d.get_mut(r).unwrap();
         n.fills = vec![Paint::solid(Color::from_hex("E03030").unwrap())];
         let texture = figcraft_doc::Texture { size: 0.5, radius: 12.0, clip_to_shape, ..Default::default() };
-        n.effects = vec![Effect { kind: EffectKind::Texture(texture), visible: true }];
+        n.effects = (vec![Effect { kind: EffectKind::Texture(texture), visible: true }]).into();
         let v = View { origin: (0.0, 0.0), scale: 1.7, width: 760, height: 400 };
         let one = render_view_single(&d, p, &v, &Options::default()).unwrap();
         for bands in [2, 3, 7] {

@@ -167,8 +167,8 @@ fn a_reshaped_path_is_saved_and_older_files_open() {
     reshape(&mut s, k, 1.0, 250.0, 170.0).unwrap();
     let c = connector(&s, k);
     assert_eq!(c.path, Some(ConnectorPath::Runs { across: true, at: vec![50.0] }));
-    let saved = serde_json::to_value(BoardItem::Connector(c.clone())).unwrap();
-    assert_eq!(serde_json::from_value::<BoardItem>(saved).unwrap(), BoardItem::Connector(c.clone()));
+    let saved = serde_json::to_value(BoardItem::Connector(Box::new(c.clone()))).unwrap();
+    assert_eq!(serde_json::from_value::<BoardItem>(saved).unwrap(), BoardItem::Connector(Box::new(c.clone())));
     // Saved without one (every older file), it routes itself; none isn't written out.
     let plain = figcraft_doc::Connector { path: None, ..c };
     let saved = serde_json::to_value(&plain).unwrap();

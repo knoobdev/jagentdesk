@@ -668,9 +668,11 @@ impl PatternPaint {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PaintKind {
     Solid { color: Color },
-    Gradient(Gradient),
-    Image(ImagePaint),
-    Pattern(PatternPaint),
+    // JAgentDesk (ADR-0088): the larger kinds are boxed, so a solid paint (most fills and strokes)
+    // is 40 bytes instead of 144.
+    Gradient(Box<Gradient>),
+    Image(Box<ImagePaint>),
+    Pattern(Box<PatternPaint>),
 }
 
 /// One fill or stroke paint.
@@ -718,19 +720,19 @@ impl Paint {
     }
 
     pub fn gradient(g: Gradient) -> Self {
-        Self { kind: PaintKind::Gradient(g), opacity: 1.0, visible: true, blend: BlendMode::Normal, color_alpha: 1.0 }
+        Self { kind: PaintKind::Gradient(Box::new(g)), opacity: 1.0, visible: true, blend: BlendMode::Normal, color_alpha: 1.0 }
     }
 
     pub fn image(hash: impl Into<String>, mode: ImageScaleMode) -> Self {
         Self {
-            kind: PaintKind::Image(ImagePaint {
+            kind: PaintKind::Image(Box::new(ImagePaint {
                 image: hash.into(),
                 scale_mode: mode,
                 scale: 1.0,
                 rotation: 0,
                 crop: None,
                 filters: ImageFilters::default(),
-            }),
+            })),
             opacity: 1.0,
             visible: true,
             blend: BlendMode::Normal,
@@ -740,7 +742,13 @@ impl Paint {
 
     /// Layer `source` (a node id) tiled at its own size.
     pub fn pattern(source: u64) -> Self {
-        Self { kind: PaintKind::Pattern(PatternPaint::new(source)), opacity: 1.0, visible: true, blend: BlendMode::Normal, color_alpha: 1.0 }
+        Self {
+            kind: PaintKind::Pattern(Box::new(PatternPaint::new(source))),
+            opacity: 1.0,
+            visible: true,
+            blend: BlendMode::Normal,
+            color_alpha: 1.0,
+        }
     }
 
     /// The solid colour (with the paint opacity folded into alpha), if solid.

@@ -29,7 +29,7 @@ fn scene() -> Document {
         let n = d.get_mut(dot).unwrap();
         n.fills = vec![Paint::solid(hex("E04040"))];
         let shadow = Shadow { color: Color::new(0.0, 0.0, 0.0, 0.4), offset: (4.0, 6.0), radius: 6.0, ..Shadow::default() };
-        n.effects = vec![Effect { kind: EffectKind::DropShadow(shadow), visible: true }];
+        n.effects = (vec![Effect { kind: EffectKind::DropShadow(shadow), visible: true }]).into();
     }
     let square = d.create(card, NodeKind::Rectangle, "Square", 110.0, 90.0, 50.0, 50.0).unwrap();
     {

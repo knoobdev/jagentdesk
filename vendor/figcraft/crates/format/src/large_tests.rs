@@ -32,7 +32,7 @@ fn large(screens: usize) -> Document {
         let screen = d.create(page, NodeKind::Frame, &format!("Screen {s}"), (s % 20) as f64 * 400.0, (s / 20) as f64 * 300.0, 360.0, 240.0).unwrap();
         let n = d.get_mut(screen).unwrap();
         n.clip = true;
-        n.layout = Some(AutoLayout { gap: 6.0, padding: [4.0; 4], ..AutoLayout::default() });
+        n.layout = Some(Box::new(AutoLayout { gap: 6.0, padding: [4.0; 4], ..AutoLayout::default() }));
         n.exports.push(ExportSetting::default());
         n.corners.radii = [4.0, 0.0, 4.0, 0.0];
         for k in 0..20 {
@@ -71,7 +71,7 @@ fn large(screens: usize) -> Document {
                         kind: EffectKind::DropShadow(Shadow { offset: (1.0, 2.0), radius: 3.0, ..Shadow::default() }),
                         visible: true,
                     });
-                    n.child_layout = ChildLayout { sizing_h: Sizing::Fill, min_w: Some(4.0), ..ChildLayout::default() };
+                    n.child_layout = (ChildLayout { sizing_h: Sizing::Fill, min_w: Some(4.0), ..ChildLayout::default() }).into();
                     n.constrain_proportions = true;
                 }
                 _ => {

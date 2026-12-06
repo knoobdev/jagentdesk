@@ -46,14 +46,15 @@ fn scene() -> (Document, NodeId) {
     let c1 = shape(&mut d, g1, NodeKind::Rectangle, (60.0, 50.0, 400.0, 300.0), "E03030");
     let n = d.get_mut(c1).unwrap();
     n.opacity = 0.6;
-    n.effects = vec![Effect {
+    n.effects = (vec![Effect {
         kind: EffectKind::DropShadow(Shadow { color: Color::BLACK, offset: (8.0, 12.0), radius: 10.0, ..Shadow::default() }),
         visible: true,
-    }];
+    }])
+    .into();
     let c2 = shape(&mut d, g1, NodeKind::Rectangle, (150.0, 120.0, 160.0, 90.0), "2040E0");
     turn(&mut d, c2, 30.0);
     let pane = shape(&mut d, g1, NodeKind::Rectangle, (120.0, 100.0, 140.0, 80.0), "FFFFFF33");
-    d.get_mut(pane).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(6.0)), visible: true }];
+    d.get_mut(pane).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(6.0)), visible: true }]).into();
     // Nested: a turned luminance mask inside the first group.
     let (g2, m2) = mask_group(&mut d, g1, NodeKind::Rectangle, (200.0, 140.0, 150.0, 110.0), MaskType::Luminance);
     turn(&mut d, m2, 20.0);

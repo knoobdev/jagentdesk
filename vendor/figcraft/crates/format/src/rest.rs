@@ -54,7 +54,7 @@ use figcraft_doc::color::{Paint, PaintKind};
 use figcraft_doc::geom::{Affine, BezPath, Rect, Shape};
 use figcraft_doc::proto::Flow;
 use figcraft_doc::{
-    BoolOp, Document, ImageData, LayoutMode, Node, NodeId, NodeKind, PropDef, Style, StyleKind, VariableType, VectorNetwork, WindingRule,
+    BoolOp, Document, ImageData, LayoutMode, Node, NodeId, NodeKind, PropDef, Shared, Style, StyleKind, VariableType, VectorNetwork, WindingRule,
 };
 use serde_json::Value;
 
@@ -295,7 +295,8 @@ fn import_roots<'a>(
         cx.warn("the variables JSON has no `variableCollections` (expected the local variables response) and was ignored");
     }
     cx.style_definitions(v);
-    cx.networks = networks;
+    // JAgentDesk (ADR-0088): one shared copy per network: every layer naming it points at it.
+    cx.networks = networks.into_iter().map(|n| n.map(Shared::new)).collect();
     cx.max_nodes = max_nodes;
     // The `.fig` mapper already kept the layers, library copies included, within the cap; each
     // library copy's wrapper frame is the one layer here it doesn't count (#981).
@@ -338,6 +339,8 @@ fn import_roots<'a>(
     cx.doc.current_page = cx.doc.first_page();
     cx.styles_take_bindings();
     cx.finish();
+    // JAgentDesk (ADR-0088): mirrored layers share their main's text and vectors in memory.
+    cx.doc.share_mirrored_payloads();
     let warnings = cx.warnings.finish();
     Ok((cx.doc, warnings))
 }
@@ -387,7 +390,7 @@ fn restore_stroke(n: &mut Node, original: &Value) -> bool {
     sp.dashes.truncate(64);
     o.fills.truncate(64);
     o.strokes.truncate(64);
-    (n.kind, n.fills, n.strokes, n.stroke) = (o.kind, o.fills, o.strokes, o.stroke);
+    (n.kind, n.fills, n.strokes, n.stroke) = (o.kind, o.fills, o.strokes, o.stroke.into());
     true
 }
 
@@ -491,7 +494,7 @@ pub(crate) struct Ctx<'a> {
     var_kinds: BTreeMap<String, VariableType>,
     var_modes: BTreeMap<String, Vec<String>>,
     /// Vector networks built by the `.fig` import, named by layers' `vectorNetworkRef`.
-    networks: Vec<Option<VectorNetwork>>,
+    networks: Vec<Option<Shared<VectorNetwork>>>,
     /// Most layers imported: [`MAX_NODES`], or the `.fig` import's own cap.
     max_nodes: usize,
     /// Mains the `.fig` file has but its layer cap kept out ([`FIG_CAPPED_MAINS_FIELD`]).
@@ -553,7 +556,7 @@ impl<'a> Ctx<'a> {
         let page = self.doc.add_page(text(c, "name").map_or("Page", clip_str));
         let modes = self.modes(c);
         if let Some(n) = self.doc.node_mut(page).filter(|_| !modes.is_empty()) {
-            n.var_modes = modes;
+            n.var_modes = modes.into();
         }
         if let Some(bg) = c.get("backgroundColor").and_then(props::color)
             && let Some(NodeKind::Page { background, .. }) = self.doc.node_mut(page).map(|n| &mut n.kind)
@@ -563,7 +566,7 @@ impl<'a> Ctx<'a> {
         if let Some(s) = proto::page_settings(c)
             && let Some(NodeKind::Page { prototype, .. }) = self.doc.node_mut(page).map(|n| &mut n.kind)
         {
-            *prototype = s;
+            **prototype = s;
         }
         for f in list(c, "flowStartingPoints") {
             if let Some(start) = text(f, "nodeId") {
@@ -792,8 +795,11 @@ impl<'a> Ctx<'a> {
             _ => {}
         }
         n.strokes = props::paints(self, j, "strokes").unwrap_or_default();
-        props::stroke_props(j, &mut n.stroke);
-        n.effects = props::effects(self, j);
+        // JAgentDesk (ADR-0088): read into a local; `n.stroke` stays unallocated at the default.
+        let mut stroke = (*n.stroke).clone();
+        props::stroke_props(j, &mut stroke);
+        n.stroke = stroke.into();
+        n.effects = (props::effects(self, j)).into();
         if n.kind.has_corner_radius() {
             props::corners(j, &mut n.corners.radii, &mut n.corners.smoothing);
         }
@@ -804,11 +810,11 @@ impl<'a> Ctx<'a> {
             if let Some(c) = flag(j, "clipsContent") {
                 n.clip = c;
             }
-            n.layout = props::auto_layout(j, self.fig_sources.is_some());
-            n.grids = props::layout_grids(j);
+            n.layout = props::auto_layout(j, self.fig_sources.is_some()).map(Box::new);
+            n.grids = props::layout_grids(j).into();
         }
-        n.child_layout = props::child_layout(j, n.layout.as_ref().map(|l| l.mode), parent_mode);
-        n.exports = props::export_settings(j);
+        n.child_layout = props::child_layout(j, n.layout.as_ref().map(|l| l.mode), parent_mode).into();
+        n.exports = props::export_settings(j).into();
         for (field, prop) in j.get("componentPropertyReferences").and_then(Value::as_object).into_iter().flatten() {
             let supported = matches!(field.as_str(), "visible" | "characters" | "mainComponent") || (field == "slot" && self.fig_sources.is_some());
             if let (Some(p), true) = (prop.as_str(), supported) {
@@ -899,7 +905,8 @@ impl<'a> Ctx<'a> {
             let routing = text(b, "routing").and_then(figcraft_doc::Routing::from_id).unwrap_or_default();
             match (ends, self.doc.node_mut(id)) {
                 (Some((from, to)), Some(n)) => {
-                    n.board = Some(figcraft_doc::BoardItem::Connector(figcraft_doc::Connector { from, to, routing, path: None, branch: false }));
+                    n.board =
+                        Some(figcraft_doc::BoardItem::Connector(Box::new(figcraft_doc::Connector { from, to, routing, path: None, branch: false })));
                 }
                 (_, n) => {
                     let name = n.map(|n| n.name.clone()).unwrap_or_default();
@@ -936,14 +943,14 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
-                network
+                Shared::new(network)
             })),
             None => j.get("vectorNetworkRef").map(|r| r.as_u64().and_then(|i| self.networks.get(usize::try_from(i).ok()?).cloned().flatten())),
         };
         if let Some(net) = net {
             match net {
                 Some(network) => {
-                    n.kind = NodeKind::Vector { network: network.into() };
+                    n.kind = NodeKind::Vector { network };
                     return false;
                 }
                 None => self.warn("invalid or oversized vector networks import as outlines"),
@@ -1067,12 +1074,12 @@ impl<'a> Ctx<'a> {
                     "fill"
                 }
                 StyleKind::Effect { effects } => {
-                    sample.effects.clone_from(effects);
+                    sample.effects = effects.clone().into();
                     "effect"
                 }
                 StyleKind::Grid { grids } => {
                     sample.kind = NodeKind::Frame;
-                    sample.grids.clone_from(grids);
+                    sample.grids = grids.clone().into();
                     "grid"
                 }
                 StyleKind::Text { .. } => {
@@ -1094,8 +1101,8 @@ impl<'a> Ctx<'a> {
             let (kind, target) = match slot.as_str() {
                 "fill" | "fills" => (StyleKind::Paint { paints: n.fills.clone() }, &mut n.styles.fill),
                 "stroke" | "strokes" => (StyleKind::Paint { paints: n.strokes.clone() }, &mut n.styles.stroke),
-                "effect" | "effects" => (StyleKind::Effect { effects: n.effects.clone() }, &mut n.styles.effect),
-                "grid" | "grids" => (StyleKind::Grid { grids: n.grids.clone() }, &mut n.styles.grid),
+                "effect" | "effects" => (StyleKind::Effect { effects: (*n.effects).clone() }, &mut n.styles.effect),
+                "grid" | "grids" => (StyleKind::Grid { grids: (*n.grids).clone() }, &mut n.styles.grid),
                 "text" => match &n.kind {
                     NodeKind::Text(t) => {
                         (StyleKind::Text { style: t.style.as_text_style(), paragraph: Box::new(t.paragraph_style()) }, &mut n.styles.text)
@@ -1123,7 +1130,7 @@ impl<'a> Ctx<'a> {
     fn styles_take_bindings(&mut self) {
         let ids: Vec<NodeId> = self.doc.nodes().filter(|n| !n.styles.is_empty() && !n.bound.is_empty()).map(|n| n.id).collect();
         for id in ids {
-            let Some((refs, bound)) = self.doc.node(id).map(|n| (n.styles.clone(), n.bound.clone())) else { continue };
+            let Some((refs, bound)) = self.doc.node(id).map(|n| ((*n.styles).clone(), n.bound.clone())) else { continue };
             let mut moved: Vec<String> = Vec::new();
             for (slot, sid) in [("fill", refs.fill), ("stroke", refs.stroke), ("effect", refs.effect), ("grid", refs.grid), ("text", refs.text)] {
                 let Some(sid) = sid else { continue };
@@ -1231,7 +1238,7 @@ impl<'a> Ctx<'a> {
         for (id, j) in std::mem::take(&mut self.protos) {
             let list = self.interactions(&j);
             if let Some(n) = self.doc.node_mut(id) {
-                n.interactions = list;
+                n.interactions = list.into();
             }
         }
         for (page, name, start) in std::mem::take(&mut self.flows) {

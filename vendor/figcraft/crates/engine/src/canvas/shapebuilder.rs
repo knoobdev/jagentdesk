@@ -369,7 +369,7 @@ fn create_merged(doc: &mut Document, style: Part, area: &BezPath) -> Result<Node
     let region_fills = source_region.and_then(|r| r.fills.clone());
     if style.stroke {
         src.fills = std::mem::take(&mut src.strokes);
-        src.stroke = StrokeProps::default();
+        src.stroke = StrokeProps::default().into();
         src.styles.fill = src.styles.stroke.take();
     }
     let style = style.id;

@@ -221,7 +221,7 @@ pub fn rebase_instance_with(doc: &mut Document, inst: NodeId, mains: &mut MainPa
                 overrides.insert("component".into());
             }
         }
-        updates.push((*id, source, overrides));
+        updates.push((*id, source, overrides.into()));
     }
     // A placed nested root compares to its actual slot. A detached root compares to its own main.
     let root_base = placed_source.or_else(|| {
@@ -254,7 +254,7 @@ pub fn rebase_instance_with(doc: &mut Document, inst: NodeId, mains: &mut MainPa
     for (id, main, overrides) in updates {
         if let Some(n) = doc.node_mut(id) {
             n.source = main;
-            n.overrides = if main.is_some() { overrides } else { BTreeSet::new() };
+            n.overrides = if main.is_some() { overrides } else { BTreeSet::new().into() };
         }
     }
     if let Some(n) = doc.node_mut(inst) {

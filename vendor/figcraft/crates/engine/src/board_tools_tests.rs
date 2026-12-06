@@ -15,7 +15,7 @@ use crate::tools::{PointerEvent, PointerKind, ToolId};
 fn connector_in(s: &Session, ids: &[NodeId]) -> Option<figcraft_doc::Connector> {
     let doc = s.doc().ok()?;
     ids.iter().find_map(|i| match &doc.node(*i)?.board {
-        Some(BoardItem::Connector(k)) => Some(k.clone()),
+        Some(BoardItem::Connector(k)) => Some((**k).clone()),
         _ => None,
     })
 }

@@ -73,7 +73,7 @@ fn background_blur_is_drawn_from_what_lies_beneath() {
         let pane = d.create(p, NodeKind::Rectangle, "Pane", 40.0, 30.0, 100.0, 60.0).unwrap();
         let n = d.get_mut(pane).unwrap();
         n.fills = vec![Paint::solid(Color::from_hex("FFFFFF40").unwrap())];
-        n.effects = vec![Effect { kind: EffectKind::BackgroundBlur(b.clone()), visible: true }];
+        n.effects = (vec![Effect { kind: EffectKind::BackgroundBlur(b.clone()), visible: true }]).into();
         let svg = export(&d, &[under, pane]);
         let img = svg.find("<image").unwrap_or_else(|| panic!("{b:?}: {svg}"));
         // Under the pane's own fill.

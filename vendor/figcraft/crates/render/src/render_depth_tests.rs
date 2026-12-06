@@ -19,7 +19,7 @@ fn chain(d: &mut Document, parent: NodeId, levels: usize, heavy: bool) -> (NodeI
         let n = d.get_mut(at).unwrap();
         n.fills.clear();
         if heavy {
-            n.effects = vec![Effect::of_type("DROP_SHADOW").unwrap()];
+            n.effects = (vec![Effect::of_type("DROP_SHADOW").unwrap()]).into();
         }
         first.get_or_insert(at);
     }
@@ -27,7 +27,7 @@ fn chain(d: &mut Document, parent: NodeId, levels: usize, heavy: bool) -> (NodeI
 }
 
 fn pattern_of(source: NodeId) -> Paint {
-    Paint { kind: PaintKind::Pattern(PatternPaint::new(source.0)), ..Paint::solid(Color::WHITE) }
+    Paint { kind: PaintKind::Pattern(Box::new(PatternPaint::new(source.0))), ..Paint::solid(Color::WHITE) }
 }
 
 /// A page whose `outer`-deep chain ends in a frame filled with a pattern of another chain,

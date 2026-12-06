@@ -112,10 +112,11 @@ fn exported_effects_come_back_as_they_were() {
     let shadow = Shadow { color: Color::new(0.1, 0.2, 0.3, 0.4), offset: (3.0, 5.0), radius: 6.0, ..Shadow::default() };
     let node = d.get_mut(r).unwrap();
     node.fills = vec![Paint::solid(Color::from_hex("336699").unwrap())];
-    node.effects = vec![
+    node.effects = (vec![
         Effect { kind: EffectKind::DropShadow(shadow.clone()), visible: true },
         Effect { kind: EffectKind::LayerBlur(Blur { radius: 4.0, ..Blur::default() }), visible: true },
-    ];
+    ])
+    .into();
     let svg = crate::export_svg(&d, &[r], &crate::SvgOptions::default()).unwrap();
     let mut d2 = Document::new("back");
     let p2 = d2.first_page().unwrap();
@@ -141,11 +142,12 @@ fn stacked_blurs_and_their_shadow_come_back_drawing_the_same() {
     let shadow = Shadow { color: Color::new(0.0, 0.0, 0.0, 0.8), offset: (0.0, 24.0), radius: 4.0, ..Shadow::default() };
     let node = d.get_mut(r).unwrap();
     node.fills = vec![Paint::solid(Color::from_hex("336699").unwrap())];
-    node.effects = vec![
+    node.effects = (vec![
         Effect { kind: EffectKind::LayerBlur(Blur { radius: 12.0, ..Blur::default() }), visible: true },
         Effect { kind: EffectKind::LayerBlur(Blur { radius: 16.0, ..Blur::default() }), visible: true },
         Effect { kind: EffectKind::DropShadow(shadow.clone()), visible: true },
-    ];
+    ])
+    .into();
     let svg = crate::export_svg(&d, &[r], &crate::SvgOptions::default()).unwrap();
     assert!(
         svg.contains(

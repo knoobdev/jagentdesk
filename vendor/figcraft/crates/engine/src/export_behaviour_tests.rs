@@ -403,7 +403,7 @@ fn pane_scene(effect: EffectKind) -> (figcraft_doc::Document, NodeId, NodeId) {
     d.get_mut(under).unwrap().fills = vec![figcraft_color::Paint::solid(figcraft_color::Color::from_hex("E03030").unwrap())];
     let pane = d.create(page, NodeKind::Rectangle, "Glass", 60.0, 20.0, 120.0, 80.0).unwrap();
     d.get_mut(pane).unwrap().fills = vec![];
-    d.get_mut(pane).unwrap().effects = vec![Effect { kind: effect, visible: true }];
+    d.get_mut(pane).unwrap().effects = (vec![Effect { kind: effect, visible: true }]).into();
     (d, under, pane)
 }
 
@@ -444,7 +444,7 @@ fn a_blurred_pane_inside_a_frame_keeps_the_frame_and_the_layer_beneath() {
     d.get_mut(under).unwrap().fills = vec![figcraft_color::Paint::solid(figcraft_color::Color::from_hex("E03030").unwrap())];
     let pane = d.create(art, NodeKind::Rectangle, "Glass", 60.0, 20.0, 120.0, 80.0).unwrap();
     d.get_mut(pane).unwrap().fills = vec![];
-    d.get_mut(pane).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(12.0)), visible: true }];
+    d.get_mut(pane).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(12.0)), visible: true }]).into();
     let (exported, canvas) = export_vs_canvas(&d, &[pane]);
     assert_eq!(exported.get_pixel(60, 40), canvas.get_pixel(60, 40), "the blurred square under the pane");
     assert_eq!(exported.get_pixel(100, 40).0[3], 255, "the frame's white behind the pane, opaque");

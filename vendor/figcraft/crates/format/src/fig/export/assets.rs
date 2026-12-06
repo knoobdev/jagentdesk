@@ -202,7 +202,7 @@ impl<'d> Exporter<'d> {
                 if let StyleKind::Text { style, .. } = &st.kind {
                     sample.kind = NodeKind::Text((TextData { style: style.as_text_style(), ..TextData::new("Ag") }).into());
                 }
-                sample.bound.clone_from(&st.bound);
+                sample.bound = st.bound.clone().into();
                 self.bound(&sample)
             };
             let entries = none.entries.clone();

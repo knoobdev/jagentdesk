@@ -23,6 +23,7 @@ pub mod library;
 pub mod node;
 pub mod props;
 pub mod proto;
+pub mod rare;
 pub mod shared;
 pub mod styles;
 pub mod text;
@@ -44,6 +45,7 @@ pub use handoff::*;
 pub use library::*;
 pub use node::*;
 pub use props::*;
+pub use rare::Rare;
 pub use shared::Shared;
 pub use styles::*;
 pub use text::*;
@@ -422,6 +424,77 @@ impl Document {
 
     pub fn contains(&self, id: NodeId) -> bool {
         self.nodes.contains_key(&id)
+    }
+
+    /// JAgentDesk (ADR-0088): every layer's fill, stroke, effect and child lists trimmed to their
+    /// length. A file read grows each list from nothing (one paint keeps room for four), which on a
+    /// large page is tens of megabytes of room never used.
+    pub fn shrink_lists(&mut self) {
+        let loose = |n: &Node| {
+            n.fills.capacity() > n.fills.len()
+                || n.strokes.capacity() > n.strokes.len()
+                || n.effects.if_set().is_some_and(|e| e.capacity() > e.len())
+                || n.children.capacity() > n.children.len()
+        };
+        let ids: Vec<NodeId> = self.nodes.values().filter(|n| loose(n)).map(|n| n.id).collect();
+        for id in ids {
+            if let Some(n) = self.nodes.get_mut(&id) {
+                let n = Arc::make_mut(n);
+                n.fills.shrink_to_fit();
+                n.strokes.shrink_to_fit();
+                if let Some(e) = n.effects.if_set_mut() {
+                    e.shrink_to_fit();
+                }
+                n.children.shrink_to_fit();
+            }
+        }
+    }
+
+    /// JAgentDesk (ADR-0088): layers inside instances whose text or vector equals that of the layer
+    /// they mirror (`source`, followed while equal) share its payload instead of holding a copy of
+    /// their own. Payloads are copy-on-write ([`Shared`]): every value, and so everything saved or
+    /// drawn, is unchanged. Imports and file reads build each layer's payload on its own. Returns
+    /// how many layers now share.
+    pub fn share_mirrored_payloads(&mut self) -> usize {
+        // The payload of `b` when `a`'s equals it and isn't already the same allocation.
+        fn same(a: &NodeKind, b: &NodeKind) -> Option<NodeKind> {
+            match (a, b) {
+                (NodeKind::Text(x), NodeKind::Text(y)) if !x.ptr_eq(y) && **x == **y => Some(NodeKind::Text(y.clone())),
+                (NodeKind::Vector { network: x }, NodeKind::Vector { network: y }) if !x.ptr_eq(y) && **x == **y => {
+                    Some(NodeKind::Vector { network: y.clone() })
+                }
+                _ => None,
+            }
+        }
+        let mut swaps: Vec<(NodeId, NodeKind)> = Vec::new();
+        for n in self.nodes.values() {
+            if !matches!(n.kind, NodeKind::Text(_) | NodeKind::Vector { .. }) {
+                continue;
+            }
+            // The farthest layer up the `source` chain still holding an equal payload.
+            let mut best = None;
+            let mut at = n.source;
+            for _ in 0..64 {
+                let Some(src) = at.and_then(|s| self.nodes.get(&s)) else { break };
+                match same(&n.kind, &src.kind) {
+                    Some(kind) => best = Some(kind),
+                    // Already the same allocation: look further up.
+                    None if src.kind == n.kind => {}
+                    None => break,
+                }
+                at = src.source;
+            }
+            if let Some(kind) = best {
+                swaps.push((n.id, kind));
+            }
+        }
+        let shared = swaps.len();
+        for (id, kind) in swaps {
+            if let Some(n) = self.nodes.get_mut(&id) {
+                Arc::make_mut(n).kind = kind;
+            }
+        }
+        shared
     }
 
     pub fn node_count(&self) -> usize {

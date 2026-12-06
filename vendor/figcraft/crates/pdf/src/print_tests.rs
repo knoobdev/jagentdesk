@@ -58,7 +58,7 @@ fn page_boxes_frame_the_trim_bleed_and_sheet() {
 #[test]
 fn a_frame_trims_to_its_box_not_its_shadow() {
     let (mut d, f) = frame();
-    d.get_mut(f).unwrap().effects = vec![Effect { kind: EffectKind::DropShadow(Default::default()), visible: true }];
+    d.get_mut(f).unwrap().effects = (vec![Effect { kind: EffectKind::DropShadow(Default::default()), visible: true }]).into();
     // Plain export takes the shadow in; for print the shadow goes into the bleed.
     let plain = export(&d, f, PrintSettings::default());
     assert!(pdf_box(&plain, "MediaBox").is_some_and(|b| b[3] > 100.0));
@@ -149,7 +149,7 @@ fn cmyk_writes_every_colour_in_cmyk() {
         n.fills = vec![Paint::gradient(Gradient { kind: GradientKind::Linear, stops, from: (0.0, 0.5), to: (1.0, 0.5), width: (0.0, 1.0) })];
         n.strokes = vec![Paint::solid(Color::from_hex("336699").unwrap())];
         n.stroke.weight = 2.0;
-        n.effects = vec![Effect { kind: EffectKind::DropShadow(Default::default()), visible: true }];
+        n.effects = (vec![Effect { kind: EffectKind::DropShadow(Default::default()), visible: true }]).into();
     }
     let rgb = export(&d, f, PrintSettings::default());
     let cmyk = export(&d, f, PrintSettings { cmyk: true, ..Default::default() });

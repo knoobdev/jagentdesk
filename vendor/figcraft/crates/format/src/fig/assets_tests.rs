@@ -77,10 +77,10 @@ fn themed() -> Document {
     doc.node_mut(page).unwrap().var_modes.insert("c-space".into(), "m-only".into());
     let bind = |n: &mut Node, pairs: &[(&str, &str)]| n.bound.extend(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     let frame = add(&mut doc, page, NodeKind::Frame, "Card", (0.0, 0.0), (300.0, 200.0), &|n| {
-        n.layout = Some(AutoLayout::default());
+        n.layout = Some(Box::new(AutoLayout::default()));
         n.strokes = vec![solid(0.0, 0.0, 0.0)];
         n.stroke.sides = Some([2.0, 1.0, 1.0, 1.0]);
-        n.grids = vec![LayoutGrid { kind: GridKind::Columns, ..LayoutGrid::default() }];
+        n.grids = (vec![LayoutGrid { kind: GridKind::Columns, ..LayoutGrid::default() }]).into();
         n.var_modes.insert("c-theme".into(), "m-dark".into());
         bind(
             n,
@@ -106,10 +106,10 @@ fn themed() -> Document {
         g.stops = vec![ColorStop { position: 0.0, color: Color::BLACK }, ColorStop { position: 1.0, color: Color::WHITE }];
         n.fills = vec![
             solid(0.5, 0.5, 0.5),
-            Paint { kind: PaintKind::Gradient(g), opacity: 1.0, visible: true, blend: BlendMode::Normal, color_alpha: 1.0 },
+            Paint { kind: PaintKind::Gradient(Box::new(g)), opacity: 1.0, visible: true, blend: BlendMode::Normal, color_alpha: 1.0 },
         ];
         n.strokes = vec![solid(0.0, 0.0, 0.0), solid(1.0, 0.0, 0.0)];
-        n.effects = vec![Effect {
+        n.effects = (vec![Effect {
             kind: EffectKind::DropShadow(Shadow {
                 color: Color::new(0.0, 0.0, 0.0, 0.25),
                 offset: (0.0, 4.0),
@@ -119,7 +119,8 @@ fn themed() -> Document {
                 show_behind: false,
             }),
             visible: true,
-        }];
+        }])
+        .into();
         bind(
             n,
             &[
@@ -198,7 +199,7 @@ fn by_name(doc: &mut Document) {
             *v = name(v);
         }
         n.var_modes = std::mem::take(&mut n.var_modes).into_iter().map(|(c, m)| (name(&c), name(&m))).collect();
-        for r in [&mut n.styles.fill, &mut n.styles.stroke, &mut n.styles.effect, &mut n.styles.grid, &mut n.styles.text] {
+        for r in n.styles.if_set_mut().into_iter().flat_map(|st| [&mut st.fill, &mut st.stroke, &mut st.effect, &mut st.grid, &mut st.text]) {
             *r = r.as_ref().map(name);
         }
     }
@@ -453,8 +454,8 @@ fn styled() -> Document {
     ];
     doc.styles[1].description = "The brand colour".into();
     let frame = add(&mut doc, page, NodeKind::Frame, "Screen", (0.0, 0.0), (400.0, 300.0), &|n| {
-        n.grids = vec![grid.clone()];
-        n.effects = vec![shadow.clone()];
+        n.grids = (vec![grid.clone()]).into();
+        n.effects = (vec![shadow.clone()]).into();
         n.styles.grid = Some("s-grid".into());
         n.styles.effect = Some("s-shadow".into());
     });
@@ -1119,8 +1120,8 @@ fn a_scaled_instance_keeps_main_equal_layout_and_grid_lengths() {
             n.kind = NodeKind::Frame;
         }
         n.corners.radii = [4.0, 8.0, 12.0, 16.0];
-        n.layout = Some(AutoLayout { gap: 8.0, cross_gap: 6.0, padding: [2.0, 4.0, 6.0, 8.0], ..AutoLayout::default() });
-        n.grids = vec![LayoutGrid { kind: GridKind::Columns, count: 4, gutter: 8.0, ..LayoutGrid::default() }];
+        n.layout = Some(Box::new(AutoLayout { gap: 8.0, cross_gap: 6.0, padding: [2.0, 4.0, 6.0, 8.0], ..AutoLayout::default() }));
+        n.grids = (vec![LayoutGrid { kind: GridKind::Columns, count: 4, gutter: 8.0, ..LayoutGrid::default() }]).into();
         n.child_layout.min_w = Some(20.0);
         n.child_layout.max_h = Some(200.0);
     }
@@ -1138,7 +1139,7 @@ fn a_scaled_instance_keeps_main_equal_stroke_and_effect_lengths() {
         let n = doc.node_mut(id).unwrap();
         n.corners.radii = [2.0, 4.0, 6.0, 8.0];
         n.stroke.dashes = vec![4.0, 2.0];
-        n.effects = vec![Effect {
+        n.effects = (vec![Effect {
             kind: EffectKind::DropShadow(Shadow {
                 color: Color::new(0.0, 0.0, 0.0, 0.25),
                 offset: (2.0, 4.0),
@@ -1148,7 +1149,8 @@ fn a_scaled_instance_keeps_main_equal_stroke_and_effect_lengths() {
                 show_behind: false,
             }),
             visible: true,
-        }];
+        }])
+        .into();
     }
     let nodes = written(&doc);
     assert_eq!(named(&nodes, "Scaled")["symbolData"]["uniformScaleFactor"], 1.5);
@@ -1225,8 +1227,8 @@ fn a_scaled_instance_keeps_reset_lists_above_a_changed_style_link() {
         for id in [source, child] {
             let n = doc.node_mut(id).unwrap();
             let value = if id == source { Some(10.0) } else { value };
-            n.effects = value.map_or_else(Vec::new, effects);
-            n.grids = value.map_or_else(Vec::new, grids);
+            n.effects = (value.map_or_else(Vec::new, effects)).into();
+            n.grids = value.map_or_else(Vec::new, grids).into();
             n.styles.effect = Some(if id == source { "effect-a" } else { "effect-b" }.into());
             n.styles.grid = Some(if id == source { "grid-a" } else { "grid-b" }.into());
         }

@@ -365,7 +365,7 @@ impl<'d> Exporter<'d> {
                 Bound::default()
             } else {
                 let mut sample = Node::new(NodeId(0), NodeKind::Rectangle, "", 0.0, 0.0);
-                sample.bound.clone_from(&style.bound);
+                sample.bound = style.bound.clone().into();
                 self.bound(&sample)
             };
             let target = match (&style.kind, field) {

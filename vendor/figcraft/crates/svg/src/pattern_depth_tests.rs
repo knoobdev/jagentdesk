@@ -17,7 +17,7 @@ fn chain(d: &mut Document, parent: NodeId, levels: usize, shadowed: bool) -> (No
         let n = d.get_mut(at).unwrap();
         n.fills.clear();
         if shadowed {
-            n.effects = vec![Effect::of_type("DROP_SHADOW").unwrap()];
+            n.effects = (vec![Effect::of_type("DROP_SHADOW").unwrap()]).into();
         }
         first.get_or_insert(at);
     }
@@ -33,7 +33,7 @@ fn export(outer: usize, inner: usize, shadowed: bool) -> String {
     let (source, red) = chain(&mut d, sources, inner, shadowed);
     d.get_mut(red).unwrap().fills = vec![Paint::solid(Color::from_hex("FF0000").unwrap())];
     let (root, filled) = chain(&mut d, page, outer, false);
-    d.get_mut(filled).unwrap().fills = vec![Paint { kind: PaintKind::Pattern(PatternPaint::new(source.0)), ..Paint::solid(Color::WHITE) }];
+    d.get_mut(filled).unwrap().fills = vec![Paint { kind: PaintKind::Pattern(Box::new(PatternPaint::new(source.0))), ..Paint::solid(Color::WHITE) }];
     export_svg(&d, &[root], &SvgOptions::default()).unwrap()
 }
 

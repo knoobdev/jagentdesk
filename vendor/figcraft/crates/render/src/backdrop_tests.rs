@@ -52,7 +52,7 @@ fn scene(holder: Holder) -> (Document, NodeId, NodeId) {
     let pane = d.create(parent, NodeKind::Rectangle, "Pane", 60.0, 40.0, 120.0, 80.0).unwrap();
     let n = d.get_mut(pane).unwrap();
     n.fills = vec![];
-    n.effects = vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(BLUR)), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(BLUR)), visible: true }]).into();
     (d, f, pane)
 }
 
@@ -188,7 +188,7 @@ fn background_blur_reads_past_its_own_box() {
 fn glass_scene(g: Glass) -> (Document, NodeId, NodeId) {
     let (mut d, f, pane) = scene(Holder::ClipFrame);
     let n = d.get_mut(pane).unwrap();
-    n.effects = vec![Effect { kind: EffectKind::Glass(g), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Glass(g), visible: true }]).into();
     // 80..200 × 40..120: stripe edges (x = 90, 150, 180) run through its rims.
     n.transform = Affine::translate((80.0, 40.0));
     (d, f, pane)
@@ -303,7 +303,7 @@ fn glass_over_nothing_still_catches_the_light() {
     let pane = d.create(p, NodeKind::Rectangle, "Glass", 40.0, 30.0, 120.0, 80.0).unwrap();
     let n = d.get_mut(pane).unwrap();
     n.fills.clear();
-    n.effects = vec![Effect { kind: EffectKind::Glass(Glass { light_intensity: 1.0, ..Glass::default() }), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Glass(Glass { light_intensity: 1.0, ..Glass::default() }), visible: true }]).into();
     let out = render_area(&d, &[pane], Rect::new(0.0, 0.0, 200.0, 140.0), 1.0).unwrap();
     // The top-left corner faces the light (from the top left): white, as opaque as it is bright.
     let corner = px(&out, 40, 30);
@@ -346,8 +346,9 @@ fn hostile_backdrop_values_do_not_crash() {
         assert!(render_node(&d, f, 1.0).is_some());
     }
     let (mut d, f, pane) = scene(Holder::ClipFrame);
-    d.get_mut(pane).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(f64::NAN)), visible: true }];
+    d.get_mut(pane).unwrap().effects =
+        (vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(f64::NAN)), visible: true }]).into();
     assert!(render_node(&d, f, 1.0).is_some());
-    d.get_mut(pane).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(1e12)), visible: true }];
+    d.get_mut(pane).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(figcraft_doc::Blur::uniform(1e12)), visible: true }]).into();
     assert!(render_node(&d, f, 0.5).is_some());
 }

@@ -26,7 +26,7 @@ fn scene(circle: bool, effect: EffectKind) -> (Document, NodeId) {
     let n = d.create(p, NodeKind::Rectangle, "R", 10.0, 10.0, 100.0, 100.0).unwrap();
     let node = d.get_mut(n).unwrap();
     node.fills = vec![Paint::image(id, ImageScaleMode::Fill)];
-    node.effects = vec![Effect { kind: effect, visible: true }];
+    node.effects = (vec![Effect { kind: effect, visible: true }]).into();
     (d, n)
 }
 

@@ -34,7 +34,7 @@ fn a_groups_inner_shadow_is_an_image_of_its_layers_shade() {
     n.effects.clear();
     n.fills = vec![figcraft_color::Paint::solid(Color::WHITE)];
     let shadow = Shadow { color: Color::BLACK, offset: (6.0, 6.0), radius: 0.0, ..Shadow::default() };
-    d.get_mut(g).unwrap().effects = on(EffectKind::InnerShadow(shadow));
+    d.get_mut(g).unwrap().effects = on(EffectKind::InnerShadow(shadow)).into();
     let opts = PdfOptions::default();
     let mut ex = Exporter::new(&d, &opts);
     let b = figcraft_render::export_bounds(&d, f).unwrap();

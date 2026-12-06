@@ -60,6 +60,6 @@ fn export_depth_ignores_hidden_subtrees_and_checks_masks_and_raster_fallbacks() 
     assert!(matches!(export_pdf(&doc, &[root], &PdfOptions::default()), Err(PdfError::Depth(_))));
     doc.get_mut(inner).unwrap().is_mask = false;
     doc.get_mut(root).unwrap().effects =
-        vec![figcraft_doc::Effect { kind: figcraft_doc::EffectKind::LayerBlur(figcraft_doc::Blur::uniform(1.0)), visible: true }];
+        (vec![figcraft_doc::Effect { kind: figcraft_doc::EffectKind::LayerBlur(figcraft_doc::Blur::uniform(1.0)), visible: true }]).into();
     assert!(matches!(export_pdf(&doc, &[root], &PdfOptions::default()), Err(PdfError::Depth(_))));
 }

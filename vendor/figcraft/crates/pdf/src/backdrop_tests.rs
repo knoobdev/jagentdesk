@@ -26,7 +26,7 @@ pub(crate) fn scene(effect: EffectKind) -> (Document, NodeId, NodeId) {
     let pane = d.create(f, NodeKind::Rectangle, "Pane", 80.0, 40.0, 120.0, 80.0).unwrap();
     let n = d.get_mut(pane).unwrap();
     n.fills = vec![];
-    n.effects = vec![Effect { kind: effect, visible: true }];
+    n.effects = (vec![Effect { kind: effect, visible: true }]).into();
     (d, f, pane)
 }
 
@@ -85,8 +85,8 @@ fn pdf_places_the_backdrop_image() {
     assert!(with > without, "{with} / {without}");
     // Glass with a layer blur on top: the backdrop image goes under the rasterised layer (an image
     // of its own).
-    d.get_mut(pane).unwrap().effects = vec![Effect::glass(), Effect::layer_blur()];
+    d.get_mut(pane).unwrap().effects = (vec![Effect::glass(), Effect::layer_blur()]).into();
     let both = images(&d, f);
-    d.get_mut(pane).unwrap().effects = vec![Effect::layer_blur()];
+    d.get_mut(pane).unwrap().effects = (vec![Effect::layer_blur()]).into();
     assert!(both > images(&d, f), "{both}");
 }

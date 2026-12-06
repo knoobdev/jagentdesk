@@ -91,7 +91,7 @@ pub(super) fn make(doc: &mut Document, page: NodeId, c: Connector, caps: (Stroke
         n.stroke.weight = LINE_WEIGHT;
         n.stroke.join = StrokeJoin::Round;
         (n.stroke.cap_start, n.stroke.cap_end) = caps;
-        n.board = Some(BoardItem::Connector(c.clone()));
+        n.board = Some(BoardItem::Connector(Box::new(c.clone())));
     })?;
     place_route(doc, id, &pts, c.routing);
     Ok(id)
@@ -100,9 +100,9 @@ pub(super) fn make(doc: &mut Document, page: NodeId, c: Connector, caps: (Stroke
 /// The connector `id` names: a connector, or the label on one.
 pub(super) fn connector_of(cmd: &str, doc: &Document, id: NodeId) -> Result<(NodeId, Connector)> {
     match doc.get(id)?.board.clone() {
-        Some(BoardItem::Connector(c)) => Ok((id, c)),
+        Some(BoardItem::Connector(c)) => Ok((id, *c)),
         Some(BoardItem::Label { connector }) => match doc.get(connector)?.board.clone() {
-            Some(BoardItem::Connector(c)) => Ok((connector, c)),
+            Some(BoardItem::Connector(c)) => Ok((connector, *c)),
             _ => Err(bad(cmd, "that isn't a connector")),
         },
         _ => Err(bad(cmd, "that isn't a connector")),
@@ -133,7 +133,7 @@ pub(super) fn reattach(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "the ends are in the same place"));
     }
     let routing = c.routing;
-    doc.get_mut(id)?.board = Some(BoardItem::Connector(c));
+    doc.get_mut(id)?.board = Some(BoardItem::Connector(Box::new(c)));
     place_route(doc, id, &pts, routing);
     Ok(json!({"id": id}))
 }

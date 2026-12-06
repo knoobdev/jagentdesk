@@ -46,7 +46,7 @@ fn exports(doc: &Document, sel: &[NodeId]) -> Exports {
     let layers: BTreeSet<NodeId> = jobs.iter().map(|j| j.id).collect();
     Exports {
         mixed: shared.is_none() && sel.len() > 1,
-        list: shared.unwrap_or_default(),
+        list: shared.unwrap_or_default().into_inner(),
         text: sel.iter().all(|i| matches!(doc.node(*i).map(|n| &n.kind), Some(NodeKind::Text(_)))),
         first: jobs.first().map(|j| j.id),
         name: layers.first().and_then(|i| doc.node(*i)).map(|n| n.name.clone()),

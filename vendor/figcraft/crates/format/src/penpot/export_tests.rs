@@ -57,7 +57,7 @@ fn automatic_wrapped_line_alignment_follows_the_cross_axis() {
         let mut doc = Document::new("Wrapped alignment");
         let p = page(&doc);
         let frame = add(&mut doc, p, NodeKind::Frame, "Wrapped", 0.0, 0.0, 100.0, 100.0);
-        doc.node_mut(frame).unwrap().layout = Some(AutoLayout { wrap: true, cross_align, ..AutoLayout::default() });
+        doc.node_mut(frame).unwrap().layout = Some(Box::new(AutoLayout { wrap: true, cross_align, ..AutoLayout::default() }));
         let exported = entries(&export(&doc).unwrap().0);
         assert_eq!(shape(&exported, "Wrapped")["layoutAlignContent"], expected);
     }
@@ -289,12 +289,13 @@ fn shadows_and_blurs_round_trip() {
     let p = page(&doc);
     let id = add(&mut doc, p, NodeKind::Rectangle, "Shadowed", 0.0, 0.0, 50.0, 50.0);
     let shadow = Shadow { color: Color::from_hex("#00000040").unwrap(), offset: (2.0, 4.0), radius: 8.0, spread: 1.0, ..Shadow::default() };
-    doc.node_mut(id).unwrap().effects = vec![
+    doc.node_mut(id).unwrap().effects = (vec![
         Effect { kind: EffectKind::DropShadow(shadow.clone()), visible: true },
         Effect { kind: EffectKind::InnerShadow(shadow), visible: false },
         Effect { kind: EffectKind::LayerBlur(Blur::uniform(3.0)), visible: true },
         Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(6.0)), visible: true },
-    ];
+    ])
+    .into();
     let (back, e, _) = roundtrip(&doc);
     let s = shape(&e, "Shadowed");
     assert_eq!(s["shadow"][1]["style"], "inner-shadow");
@@ -318,7 +319,7 @@ fn flex_layout_round_trips_with_its_child_order() {
     }
     let second = named(&doc, "Second");
     doc.node_mut(second).unwrap().child_layout.sizing_h = Sizing::Fill;
-    doc.node_mut(frame).unwrap().layout = Some(AutoLayout {
+    doc.node_mut(frame).unwrap().layout = Some(Box::new(AutoLayout {
         mode: LayoutMode::Horizontal,
         gap: 12.0,
         cross_gap: 6.0,
@@ -328,7 +329,7 @@ fn flex_layout_round_trips_with_its_child_order() {
         wrap: true,
         strokes_included: false,
         ..AutoLayout::default()
-    });
+    }));
 
     let (back, e, _) = roundtrip(&doc);
     let s = shape(&e, "Row");
@@ -361,7 +362,7 @@ fn grid_layout_keeps_tracks_and_cells() {
         n.child_layout.grid_column = Some(0);
         n.child_layout.grid_column_span = 2;
     }
-    doc.node_mut(frame).unwrap().layout = Some(AutoLayout {
+    doc.node_mut(frame).unwrap().layout = Some(Box::new(AutoLayout {
         mode: LayoutMode::Grid,
         grid_columns: 3,
         grid_rows: 2,
@@ -370,7 +371,7 @@ fn grid_layout_keeps_tracks_and_cells() {
         gap: 5.0,
         cross_gap: 7.0,
         ..AutoLayout::default()
-    });
+    }));
     let (back, e, _) = roundtrip(&doc);
     let s = shape(&e, "Grid");
     assert_eq!(s["layoutGridColumns"], json!([{"type": "fixed", "value": 50}, {"type": "flex", "value": 2}, {"type": "fixed", "value": 75}]));
@@ -699,7 +700,7 @@ fn prototype_interactions_and_flows_round_trip() {
     let next = add(&mut doc, p, NodeKind::Frame, "Next", 200.0, 0.0, 100.0, 100.0);
     let menu = add(&mut doc, p, NodeKind::Frame, "Menu", 400.0, 0.0, 50.0, 50.0);
     let button = add(&mut doc, home, NodeKind::Rectangle, "Go", 10.0, 10.0, 30.0, 30.0);
-    doc.node_mut(button).unwrap().interactions = vec![
+    doc.node_mut(button).unwrap().interactions = (vec![
         Interaction {
             trigger: Trigger::OnClick,
             actions: vec![Action::Navigate { dest: next, preserve_scroll: true }],
@@ -731,7 +732,8 @@ fn prototype_interactions_and_flows_round_trip() {
             easing: Easing::Linear,
             delay_ms: 0,
         },
-    ];
+    ])
+    .into();
     if let NodeKind::Page { flows, .. } = &mut doc.node_mut(p).unwrap().kind {
         flows.push(Flow { name: "Main".into(), start: home, description: String::new() });
     }
@@ -830,10 +832,11 @@ fn display_grids_and_guides_round_trip() {
     let frame = add(&mut doc, p, NodeKind::Frame, "Board", 100.0, 50.0, 400.0, 300.0);
     {
         let n = doc.node_mut(frame).unwrap();
-        n.grids = vec![
+        n.grids = (vec![
             figcraft_doc::LayoutGrid { count: 12, gutter: 16.0, offset: 24.0, ..figcraft_doc::LayoutGrid::columns() },
             figcraft_doc::LayoutGrid { size: 8.0, ..figcraft_doc::LayoutGrid::default() },
-        ];
+        ])
+        .into();
         n.guides = vec![figcraft_doc::Guide { vertical: false, offset: 10.0 }];
     }
     let (back, e, _) = roundtrip(&doc);
@@ -881,7 +884,8 @@ fn grid_children_beyond_the_declared_rows_get_implicit_rows() {
     for i in 0..5 {
         add(&mut doc, frame, NodeKind::Rectangle, &format!("Item {i}"), 0.0, 0.0, 10.0, 10.0);
     }
-    doc.node_mut(frame).unwrap().layout = Some(AutoLayout { mode: LayoutMode::Grid, grid_columns: 2, grid_rows: 1, ..AutoLayout::default() });
+    doc.node_mut(frame).unwrap().layout =
+        Some(Box::new(AutoLayout { mode: LayoutMode::Grid, grid_columns: 2, grid_rows: 1, ..AutoLayout::default() }));
     let (bytes, warnings) = export(&doc).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
     let e = entries(&bytes);

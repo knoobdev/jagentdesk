@@ -186,7 +186,7 @@ fn rect(s: &mut Session, name: &str, w: f64, h: f64) -> NodeId {
 }
 
 fn exports(s: &Session, id: NodeId) -> Vec<ExportSetting> {
-    s.doc().unwrap().node(id).unwrap().exports.clone()
+    (*s.doc().unwrap().node(id).unwrap().exports).clone()
 }
 
 /// Width of a PNG from its header.

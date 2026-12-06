@@ -6,6 +6,7 @@ use crate::props::{
     StrokeProps,
 };
 use crate::proto::{Interaction, Overflow, ScrollPosition};
+use crate::rare::Rare;
 use crate::shared::Shared;
 use crate::styles::{CollectionId, ModeId, StyleRefs, VariableId};
 use crate::text::TextData;
@@ -87,8 +88,9 @@ pub enum NodeKind {
         background: Color,
         #[serde(default)]
         flows: Vec<crate::proto::Flow>,
+        /// JAgentDesk (ADR-0088): boxed, so every other kind of layer is 56 bytes smaller.
         #[serde(default)]
-        prototype: crate::proto::PrototypeSettings,
+        prototype: Box<crate::proto::PrototypeSettings>,
         /// The page chosen to open the file on for everyone (`page.setOpening`; at most one page):
         /// saving writes it as the document's `current_page` instead of the page the saver was viewing.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -455,6 +457,26 @@ impl NodeKind {
     }
 }
 
+// JAgentDesk (ADR-0088): the fields below that are usually at their default are `Rare` (one
+// pointer each) instead of inline, and `layout` is boxed (so are a page's prototype settings and a
+// board connector): a node went from 1,400 to 568 bytes.
+crate::rare_default!(
+    StrokeProps,
+    ChildLayout,
+    StyleRefs,
+    Vec<LayoutGrid>,
+    Vec<ExportSetting>,
+    Vec<Interaction>,
+    BTreeMap<String, String>,
+    String,
+    Vec<Annotation>,
+    Vec<CodeLink>,
+    Vec<DevResource>,
+    Vec<Measurement>,
+    Vec<Effect>,
+    BTreeSet<String>,
+);
+
 /// One node of the scene graph.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
@@ -484,18 +506,18 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "is_default")]
     pub strokes: Vec<Paint>,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub stroke: StrokeProps,
+    pub stroke: Rare<StrokeProps>,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub effects: Vec<Effect>,
+    pub effects: Rare<Vec<Effect>>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub corners: Corners,
     #[serde(default, skip_serializing_if = "is_default")]
     pub constraints: Constraints,
     /// Auto layout (frame-like nodes only).
     #[serde(default, skip_serializing_if = "is_default")]
-    pub layout: Option<AutoLayout>,
+    pub layout: Option<Box<AutoLayout>>,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub child_layout: ChildLayout,
+    pub child_layout: Rare<ChildLayout>,
     /// Clip content (frames).
     #[serde(default, skip_serializing_if = "is_default")]
     pub clip: bool,
@@ -506,26 +528,26 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "MaskType::is_alpha")]
     pub mask_type: MaskType,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub grids: Vec<LayoutGrid>,
+    pub grids: Rare<Vec<LayoutGrid>>,
     /// A page's or frame's ruler guides, in its own coordinates (see [`guides_key`]).
     #[serde(flatten, with = "guides_key")]
     pub guides: Vec<Guide>,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub exports: Vec<ExportSetting>,
+    pub exports: Rare<Vec<ExportSetting>>,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub interactions: Vec<Interaction>,
+    pub interactions: Rare<Vec<Interaction>>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub overflow: Overflow,
     #[serde(default, skip_serializing_if = "is_default")]
     pub scroll_position: ScrollPosition,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub styles: StyleRefs,
+    pub styles: Rare<StyleRefs>,
     /// Variable bindings: field name ("fills/0/color", "width", "cornerRadius", "characters", …) → id.
     #[serde(default, skip_serializing_if = "is_default")]
-    pub bound: BTreeMap<String, VariableId>,
+    pub bound: Rare<BTreeMap<String, VariableId>>,
     /// Explicit variable modes (collection → mode) set on this container.
     #[serde(default, skip_serializing_if = "is_default")]
-    pub var_modes: BTreeMap<CollectionId, ModeId>,
+    pub var_modes: Rare<BTreeMap<CollectionId, ModeId>>,
     /// An instance's scale factor (the Scale tool): the variables bound on its layers draw at their
     /// value times this, and times the factors of the instances around it. 1 on everything else.
     #[serde(default = "one64", skip_serializing_if = "is_one64")]
@@ -552,33 +574,33 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev_changed: bool,
     /// Why the last change to a ready-for-dev layer was made (entered when resolving it).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub dev_note: String,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub dev_note: Rare<String>,
     /// Inside an instance: property groups overridden locally ("fills", "characters", …; "slot":
     /// this slot holds the instance's own content).
     #[serde(default, skip_serializing_if = "is_default")]
-    pub overrides: BTreeSet<String>,
+    pub overrides: Rare<BTreeSet<String>>,
     /// Component property references: which property controls this node's
     /// "visible" (boolean), "characters" (text) or "mainComponent" (instance swap), or which slot
     /// property this frame is ("slot").
     #[serde(default, skip_serializing_if = "is_default")]
-    pub prop_refs: BTreeMap<String, String>,
+    pub prop_refs: Rare<BTreeMap<String, String>>,
     /// Free-form plugin / agent data.
     #[serde(default, skip_serializing_if = "is_default")]
-    pub plugin_data: BTreeMap<String, String>,
+    pub plugin_data: Rare<BTreeMap<String, String>>,
     /// Dev Mode annotations, in the order they were added.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub annotations: Vec<Annotation>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub annotations: Rare<Vec<Annotation>>,
     /// Main components and component sets: the code components they are linked to, one per
     /// language.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub code_links: Vec<CodeLink>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub code_links: Rare<Vec<CodeLink>>,
     /// Dev resources: links for developers (docs, code, tickets…), in the order they were added.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dev_resources: Vec<DevResource>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub dev_resources: Rare<Vec<DevResource>>,
     /// Dev Mode measurements that start from this layer, in the order they were added.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub measurements: Vec<Measurement>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub measurements: Rare<Vec<Measurement>>,
     /// On a board: what this object is (a sticky note, a connector, a stamp…).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<crate::BoardItem>,
@@ -737,24 +759,24 @@ impl Node {
             height: height.max(0.0),
             fills,
             strokes,
-            stroke,
-            effects: Vec::new(),
+            stroke: stroke.into(),
+            effects: Rare::unset(),
             corners,
             constraints: Constraints::default(),
             layout: None,
-            child_layout: ChildLayout::default(),
+            child_layout: Rare::unset(),
             clip,
             is_mask: false,
             mask_type: MaskType::Alpha,
-            grids: Vec::new(),
+            grids: Rare::unset(),
             guides: Vec::new(),
-            exports: Vec::new(),
-            interactions: Vec::new(),
+            exports: Rare::unset(),
+            interactions: Rare::unset(),
             overflow: Default::default(),
             scroll_position: Default::default(),
-            styles: StyleRefs::default(),
-            bound: BTreeMap::new(),
-            var_modes: BTreeMap::new(),
+            styles: Rare::unset(),
+            bound: Rare::unset(),
+            var_modes: Rare::unset(),
             scale_factor: 1.0,
             bool_op: None,
             constrain_proportions: false,
@@ -763,14 +785,14 @@ impl Node {
 
             dev_status: DevStatus::None,
             dev_changed: false,
-            dev_note: String::new(),
-            overrides: BTreeSet::new(),
-            prop_refs: BTreeMap::new(),
-            plugin_data: BTreeMap::new(),
-            annotations: Vec::new(),
-            code_links: Vec::new(),
-            dev_resources: Vec::new(),
-            measurements: Vec::new(),
+            dev_note: Rare::unset(),
+            overrides: Rare::unset(),
+            prop_refs: Rare::unset(),
+            plugin_data: Rare::unset(),
+            annotations: Rare::unset(),
+            code_links: Rare::unset(),
+            dev_resources: Rare::unset(),
+            measurements: Rare::unset(),
             board: None,
         }
     }

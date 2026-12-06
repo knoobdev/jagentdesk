@@ -290,7 +290,7 @@ pub fn swap_library(doc: &mut Document, from: &str, to: &PublishedLibrary) -> Re
     let ids: Vec<NodeId> = doc.nodes().map(|n| n.id).collect();
     for id in ids {
         let Ok(n) = doc.get_mut(id) else { continue };
-        for r in [&mut n.styles.fill, &mut n.styles.stroke, &mut n.styles.effect, &mut n.styles.grid, &mut n.styles.text] {
+        for r in n.styles.if_set_mut().into_iter().flat_map(|st| [&mut st.fill, &mut st.stroke, &mut st.effect, &mut st.grid, &mut st.text]) {
             if let Some(b) = r.as_ref().and_then(|s| styles.get(s)) {
                 *r = Some(b.clone());
             }
@@ -303,7 +303,7 @@ pub fn swap_library(doc: &mut Document, from: &str, to: &PublishedLibrary) -> Re
                 *v = b.clone();
             }
         }
-        n.var_modes = move_modes(std::mem::take(&mut n.var_modes), &colls, &still_a);
+        n.var_modes = move_modes(std::mem::take(&mut n.var_modes), &colls, &still_a).into();
     }
     for v in doc.variables.variables.iter_mut().filter(|v| !remote.contains(&v.id)) {
         for r in v.values.values_mut().flat_map(VariableValue::references_mut) {

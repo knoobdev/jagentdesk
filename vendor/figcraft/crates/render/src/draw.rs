@@ -328,7 +328,7 @@ fn ring(n: &Node, inset: f64) -> Option<BezPath> {
 
 /// Stroke each side at its own weight, meeting its neighbours on the corner bisectors.
 fn cut_side_strokes(n: &Node, path: &BezPath, sides: [f64; 4]) -> BezPath {
-    let band = |weight| figcraft_pathops::stroke_outline(path, &figcraft_doc::StrokeProps { weight, sides: None, ..n.stroke.clone() }, true);
+    let band = |weight| figcraft_pathops::stroke_outline(path, &figcraft_doc::StrokeProps { weight, sides: None, ..(*n.stroke).clone() }, true);
     if sides.iter().all(|w| *w == sides[0]) {
         return band(sides[0]);
     }

@@ -244,7 +244,7 @@ impl DecodeState {
                 node.parent = m.parent;
                 node.children.clear();
                 node.source = Some(m.source);
-                node.overrides = m.overrides;
+                node.overrides = m.overrides.into();
                 for delta in m.deltas {
                     apply_field_delta(&mut node, delta, &self.vectors)?;
                 }

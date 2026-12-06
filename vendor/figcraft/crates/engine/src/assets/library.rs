@@ -1028,7 +1028,7 @@ fn localize(n: &mut Node, src: &Document, map: &BTreeMap<NodeId, NodeId>, styles
         _ => {}
     }
     if let Some(styles) = styles {
-        for r in [&mut n.styles.fill, &mut n.styles.stroke, &mut n.styles.effect, &mut n.styles.grid, &mut n.styles.text] {
+        for r in n.styles.if_set_mut().into_iter().flat_map(|st| [&mut st.fill, &mut st.stroke, &mut st.effect, &mut st.grid, &mut st.text]) {
             *r = r.take().and_then(|s| styles.get(&s).cloned());
         }
         if let NodeKind::Text(t) = &mut n.kind {

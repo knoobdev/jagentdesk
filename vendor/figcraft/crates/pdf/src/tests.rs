@@ -119,7 +119,7 @@ pub(crate) fn sample_doc() -> (Document, Vec<NodeId>) {
         n.stroke.weight = 6.0;
         n.stroke.align = StrokeAlign::Inside;
         n.corners.radii = [12.0; 4];
-        n.effects = vec![Effect::drop_shadow()];
+        n.effects = (vec![Effect::drop_shadow()]).into();
     }
     // Linear gradient ellipse with an outside stroke.
     let e = d.create(f1, NodeKind::Ellipse { start: 0.0, sweep: std::f64::consts::TAU, inner: 0.0 }, "E", 160.0, 16.0, 120.0, 80.0).unwrap();
@@ -167,7 +167,7 @@ pub(crate) fn sample_doc() -> (Document, Vec<NodeId>) {
     {
         let n = d.get_mut(di).unwrap();
         n.fills = vec![Paint::gradient(Gradient::default_for(GradientKind::Diamond, Color::from_hex("FFAA00").unwrap()))];
-        n.effects = vec![Effect::inner_shadow()];
+        n.effects = (vec![Effect::inner_shadow()]).into();
     }
     let bl = d.create(f2, NodeKind::Rectangle, "Blend", 100.0, 120.0, 80.0, 80.0).unwrap();
     {
@@ -177,7 +177,7 @@ pub(crate) fn sample_doc() -> (Document, Vec<NodeId>) {
         n.opacity = 0.7;
     }
     let blur = d.create(f2, NodeKind::Ellipse { start: 0.0, sweep: std::f64::consts::TAU, inner: 0.0 }, "Blurred", 120.0, 160.0, 60.0, 60.0).unwrap();
-    d.get_mut(blur).unwrap().effects = vec![Effect { kind: EffectKind::LayerBlur(figcraft_doc::Blur::uniform(6.0)), visible: true }];
+    d.get_mut(blur).unwrap().effects = (vec![Effect { kind: EffectKind::LayerBlur(figcraft_doc::Blur::uniform(6.0)), visible: true }]).into();
     let frames = d.top_frames(p);
     (d, frames)
 }
@@ -283,10 +283,11 @@ fn hostile_inputs_error_or_skip() {
         let mut g = Gradient::default_for(GradientKind::Linear, Color::BLACK);
         g.to = (f64::NAN, 0.0);
         n.fills = vec![Paint::gradient(g)];
-        n.effects = vec![Effect {
+        n.effects = (vec![Effect {
             kind: EffectKind::DropShadow(figcraft_doc::Shadow { radius: f64::NAN, spread: 1e9, ..Default::default() }),
             visible: true,
-        }];
+        }])
+        .into();
     }
     let t = d.create(f, NodeKind::Text(TextData::new("x").into()), "T", 0.0, 0.0, 10.0, 10.0).unwrap();
     if let NodeKind::Text(td) = &mut d.get_mut(t).unwrap().kind {

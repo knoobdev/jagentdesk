@@ -118,7 +118,7 @@ fn spread_of_layers_without_one_outline_grows_their_pixels() {
     let g = d.create(p, NodeKind::Group, "G", 100.0, 100.0, 200.0, 200.0).unwrap();
     let r = d.create(g, NodeKind::Rectangle, "R", 0.0, 0.0, 200.0, 200.0).unwrap();
     d.get_mut(r).unwrap().fills = vec![Paint::solid(Color::WHITE)];
-    d.get_mut(g).unwrap().effects = vec![Effect { kind: EffectKind::DropShadow(shadow(10.0)), visible: true }];
+    d.get_mut(g).unwrap().effects = (vec![Effect { kind: EffectKind::DropShadow(shadow(10.0)), visible: true }]).into();
     assert!(shadow::silhouette(&d, d.node(g).unwrap()).is_none());
     let pix = render(&d, g);
     assert_eq!(alpha(&pix, 92.0, 92.0), 255);

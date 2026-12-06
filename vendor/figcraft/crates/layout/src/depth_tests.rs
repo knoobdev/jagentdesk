@@ -76,13 +76,13 @@ fn deeply_nested_fill_frames_lay_out_without_running_out_of_stack() {
         let mut d = Document::new("deep");
         let page = d.first_page().unwrap();
         let root = d.create(page, NodeKind::Frame, "F", 0.0, 0.0, 100.0, 100.0).unwrap();
-        d.get_mut(root).unwrap().layout = Some(AutoLayout { padding: [0.0; 4], ..AutoLayout::default() });
+        d.get_mut(root).unwrap().layout = Some(Box::new(AutoLayout { padding: [0.0; 4], ..AutoLayout::default() }));
         let mut parent = root;
         let mut chain = Vec::new();
         for _ in 0..DEEP {
             let f = d.create(parent, NodeKind::Frame, "F", 0.0, 0.0, 10.0, 10.0).unwrap();
             let n = d.get_mut(f).unwrap();
-            n.layout = Some(AutoLayout { padding: [0.0; 4], ..AutoLayout::default() });
+            n.layout = Some(Box::new(AutoLayout { padding: [0.0; 4], ..AutoLayout::default() }));
             n.child_layout.sizing_h = Sizing::Fill;
             chain.push(f);
             parent = f;
@@ -100,7 +100,7 @@ fn snap_lines_are_bounded_across_a_frames_grids() {
     let mut d = Document::new("t");
     let p = d.first_page().unwrap();
     let f = d.create(p, NodeKind::Frame, "F", 0.0, 0.0, 4000.0, 4000.0).unwrap();
-    d.get_mut(f).unwrap().grids = vec![LayoutGrid { kind: GridKind::Grid, size: 1.0, visible: true, ..LayoutGrid::default() }; 1000];
+    d.get_mut(f).unwrap().grids = (vec![LayoutGrid { kind: GridKind::Grid, size: 1.0, visible: true, ..LayoutGrid::default() }; 1000]).into();
     let (xs, ys) = crate::grid_snap_lines(&d, f);
     assert!(xs.len() + ys.len() <= 200_000, "{}", xs.len() + ys.len());
     assert!(xs.len() > 4000 && ys.len() > 4000, "the first grids still give their lines");

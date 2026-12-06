@@ -17,7 +17,7 @@ fn files() -> (Document, Document, Document, NodeId) {
     let n = base.get_mut(r).unwrap();
     n.fills = vec![Paint::solid(Color::BLACK), Paint::solid(Color::WHITE)];
     n.strokes = vec![Paint::solid(Color::BLACK)];
-    n.effects = vec![Effect::drop_shadow(), Effect::layer_blur()];
+    n.effects = (vec![Effect::drop_shadow(), Effect::layer_blur()]).into();
     let mut branch = base.clone();
     branch.set_client_id(base.highest_id_space() + 1);
     let main = base.clone();
@@ -112,11 +112,11 @@ fn the_other_item_lists_merge_one_by_one_too() {
     let grid = |size: f64| LayoutGrid { size, ..Default::default() };
     let res = |url: &str| figcraft_doc::DevResource { url: url.into(), name: String::new() };
     let n = base.get_mut(r).unwrap();
-    n.exports = vec![export("@1"), export("@2")];
+    n.exports = (vec![export("@1"), export("@2")]).into();
     n.guides = vec![guide(true, 10.0), guide(false, 20.0)];
-    n.annotations = vec![annot("a1"), annot("a2")];
-    n.grids = vec![grid(10.0), grid(20.0)];
-    n.dev_resources = vec![res("https://a.test"), res("https://b.test")];
+    n.annotations = (vec![annot("a1"), annot("a2")]).into();
+    n.grids = (vec![grid(10.0), grid(20.0)]).into();
+    n.dev_resources = (vec![res("https://a.test"), res("https://b.test")]).into();
     let (mut branch, mut main) = (base.clone(), base.clone());
     branch.set_client_id(base.highest_id_space() + 1);
     // The branch changes the first item of each list; main the second.
@@ -146,11 +146,12 @@ fn the_same_item_of_another_list_changed_both_ways_conflicts() {
     let (mut base, _, _, r) = files();
     let link = |language: &str| figcraft_doc::CodeLink { language: language.into(), ..Default::default() };
     let n = base.get_mut(r).unwrap();
-    n.exports = vec![
+    n.exports = (vec![
         figcraft_doc::ExportSetting { suffix: "@1".into(), ..Default::default() },
         figcraft_doc::ExportSetting { suffix: "@2".into(), ..Default::default() },
-    ];
-    n.code_links = vec![link("react"), link("vue")];
+    ])
+    .into();
+    n.code_links = (vec![link("react"), link("vue")]).into();
     let (mut branch, mut main) = (base.clone(), base.clone());
     branch.set_client_id(base.highest_id_space() + 1);
     branch.get_mut(r).unwrap().exports[0].suffix = "@b".into();
@@ -178,7 +179,7 @@ fn interactions_merge_item_by_item() {
     };
     let durations = |doc: &Document, r: NodeId| doc.node(r).unwrap().interactions.iter().map(|i| i.duration_ms).collect::<Vec<_>>();
     let (mut base, _, _, r) = files();
-    base.get_mut(r).unwrap().interactions = vec![ia(100), ia(200)];
+    base.get_mut(r).unwrap().interactions = (vec![ia(100), ia(200)]).into();
     let fork = || {
         let (mut branch, main) = (base.clone(), base.clone());
         branch.set_client_id(base.highest_id_space() + 1);

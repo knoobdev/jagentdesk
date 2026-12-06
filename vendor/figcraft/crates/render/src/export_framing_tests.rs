@@ -22,7 +22,8 @@ fn a_shadow_reaches_into_the_export_as_far_as_its_blur_radius() {
     let (mut d, p) = page();
     let b = d.create(p, NodeKind::Frame, "Button", 100.0, 100.0, 44.0, 44.0).unwrap();
     let n = d.get_mut(b).unwrap();
-    (n.fills, n.effects) = (vec![Paint::solid(Color::WHITE)], vec![shadow(16.0, (0.0, 4.0))]);
+    n.fills = vec![Paint::solid(Color::WHITE)];
+    n.effects = vec![shadow(16.0, (0.0, 4.0))].into();
     let r = export_bounds(&d, b).unwrap();
     // 44 + 2 × 16 square, moved down by the offset: 76 × 76, as the reference tool exports it.
     assert_eq!((r.x0, r.y0, r.x1, r.y1), (84.0, 88.0, 160.0, 164.0));

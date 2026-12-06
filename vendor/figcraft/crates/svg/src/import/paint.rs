@@ -187,7 +187,7 @@ fn pattern(cx: &mut Ctx, pat: &usvg::Pattern, t: Target) -> Option<Paint> {
         ip.scale = a;
     }
     let mut out = Paint::image(String::new(), ImageScaleMode::Fill);
-    out.kind = PaintKind::Image(ip);
+    out.kind = PaintKind::Image(Box::new(ip));
     Some(out)
 }
 

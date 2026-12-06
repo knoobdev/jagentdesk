@@ -24,7 +24,7 @@ fn scene(show_behind: bool, blur: bool) -> (Document, NodeId) {
     let n = d.get_mut(pane).unwrap();
     n.fills = vec![Paint::solid(Color::new(0.0, 0.0, 0.0, 0.2))];
     let shadow = Shadow { color: Color::new(0.0, 0.0, 0.0, 1.0), offset: (0.0, 40.0), radius: 0.0, show_behind, ..Shadow::default() };
-    n.effects = vec![Effect { kind: EffectKind::DropShadow(shadow), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::DropShadow(shadow), visible: true }]).into();
     if blur {
         n.effects.push(Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(8.0)), visible: true });
     }

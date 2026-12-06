@@ -90,7 +90,9 @@ pub fn specs() -> Vec<CommandSpec> {
                         || n.kind.text().is_some_and(|t| t.links_text_style(&sid)))
                 {
                     let n = doc.get_mut(nid)?;
-                    for r in [&mut n.styles.fill, &mut n.styles.stroke, &mut n.styles.effect, &mut n.styles.grid, &mut n.styles.text] {
+                    for r in
+                        n.styles.if_set_mut().into_iter().flat_map(|st| [&mut st.fill, &mut st.stroke, &mut st.effect, &mut st.grid, &mut st.text])
+                    {
                         if r.as_deref() == Some(sid.as_str()) {
                             *r = None;
                         }
@@ -382,8 +384,8 @@ fn kind_from_node(t: &str, n: &Node) -> Option<StyleKind> {
         "paint" | "color" | "fill" => StyleKind::Paint { paints: n.fills.clone() },
         "stroke" => StyleKind::Paint { paints: n.strokes.clone() },
         "text" => StyleKind::Text { style: text_style_of(n, None)?, paragraph: Box::new(paragraph_style_of(n, None)?) },
-        "effect" => StyleKind::Effect { effects: n.effects.clone() },
-        "grid" => StyleKind::Grid { grids: n.grids.clone() },
+        "effect" => StyleKind::Effect { effects: (*n.effects).clone() },
+        "grid" => StyleKind::Grid { grids: (*n.grids).clone() },
         _ => return None,
     })
 }
@@ -470,11 +472,11 @@ pub fn apply_style_ref(doc: &mut Document, id: NodeId, field: &str, sid: Option<
             n.styles.stroke = Some(id.clone());
         }
         ("effectStyle", Some(Style { kind: StyleKind::Effect { effects }, id, .. })) => {
-            n.effects = effects.clone();
+            n.effects = effects.clone().into();
             n.styles.effect = Some(id.clone());
         }
         ("gridStyle", Some(Style { kind: StyleKind::Grid { grids }, id, .. })) => {
-            n.grids = grids.clone();
+            n.grids = grids.clone().into();
             n.styles.grid = Some(id.clone());
         }
         ("textStyle", Some(Style { kind: StyleKind::Text { style, paragraph }, id, .. })) => {
@@ -886,7 +888,8 @@ pub fn sync_list_styles(doc: &mut Document, before: &Document, ids: &[NodeId]) {
             continue;
         }
         let Ok(n) = doc.get_mut(id) else { continue };
-        for (gone, r) in [(fill, &mut n.styles.fill), (stroke, &mut n.styles.stroke), (effect, &mut n.styles.effect), (grid, &mut n.styles.grid)] {
+        let Some(st) = n.styles.if_set_mut() else { continue };
+        for (gone, r) in [(fill, &mut st.fill), (stroke, &mut st.stroke), (effect, &mut st.effect), (grid, &mut st.grid)] {
             if gone {
                 *r = None;
             }

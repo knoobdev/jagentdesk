@@ -41,9 +41,9 @@ fn make_code_block(doc: &mut Document, parent: NodeId, at: (f64, f64), width: f6
     let frame = add(doc, parent, NodeKind::Frame, "Code block", at, (width, CODE_MIN_H), |n| {
         n.fills = vec![Paint::solid(CODE_PANEL)];
         n.corners.radii = [CODE_RADIUS; 4];
-        n.effects = vec![soft_shadow()];
+        n.effects = (vec![soft_shadow()]).into();
         n.clip = false;
-        n.layout = Some(block_layout());
+        n.layout = Some(Box::new(block_layout()));
         n.child_layout.sizing_v = Sizing::Hug;
         n.child_layout.min_h = Some(CODE_MIN_H);
         n.child_layout.min_w = Some(CODE_MIN_W);
@@ -243,8 +243,8 @@ pub(crate) fn settle_code(doc: &mut Document, touched: &BTreeSet<NodeId>) {
         // The frame's form is complete first: its layout and minimums (or it cannot hug) and a width that
         // is not Hug (or its text cannot fill), else normalize puts them back every pass.
         if let Some(n) = doc.node_mut(b) {
-            if n.layout.as_ref() != Some(&block_layout()) {
-                n.layout = Some(block_layout());
+            if n.layout.as_deref() != Some(&block_layout()) {
+                n.layout = Some(Box::new(block_layout()));
             }
             if n.child_layout.min_h != Some(CODE_MIN_H) {
                 n.child_layout.min_h = Some(CODE_MIN_H);

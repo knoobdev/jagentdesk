@@ -73,11 +73,11 @@ fn shown(s: &Session, n: NodeId, kind: &str) -> String {
 fn link(s: &Session, n: NodeId, kind: &str) -> Option<String> {
     let r = node(s, n).styles;
     match kind {
-        "paint" => r.fill,
-        "stroke" => r.stroke,
-        "effect" => r.effect,
-        "grid" => r.grid,
-        _ => r.text,
+        "paint" => r.fill.clone(),
+        "stroke" => r.stroke.clone(),
+        "effect" => r.effect.clone(),
+        "grid" => r.grid.clone(),
+        _ => r.text.clone(),
     }
 }
 

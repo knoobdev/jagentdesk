@@ -28,7 +28,7 @@ pub(crate) fn node(s: &Session, id: NodeId) -> Node {
 
 pub(crate) fn connector(s: &Session, id: NodeId) -> Connector {
     match node(s, id).board {
-        Some(BoardItem::Connector(c)) => c,
+        Some(BoardItem::Connector(c)) => *c,
         other => panic!("not a connector: {other:?}"),
     }
 }

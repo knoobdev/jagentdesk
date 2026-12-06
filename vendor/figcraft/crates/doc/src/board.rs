@@ -46,7 +46,8 @@ pub enum BoardItem {
     /// A shape with text: a frame holding the outline (a vector) and a centred text.
     Shape { shape: BoardShape },
     /// A line between two objects or points (a vector, re-routed when they move).
-    Connector(Connector),
+    /// JAgentDesk (ADR-0088): boxed, so `Option<BoardItem>` on every layer is 40 bytes, not 120.
+    Connector(Box<Connector>),
     /// The label in the middle of connector `connector` (a frame holding its text).
     Label { connector: NodeId },
     /// A stamp, who placed it, and the object it sits on (it moves with it).

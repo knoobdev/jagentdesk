@@ -91,7 +91,7 @@ fn resolve_change(s: &mut Session, p: &Value) -> Result<Value> {
         let n = doc.get_mut(i)?;
         if n.dev_status == DevStatus::ReadyForDev && n.dev_changed {
             n.dev_changed = false;
-            n.dev_note = reason.clone();
+            n.dev_note = reason.clone().into();
             out.push(i);
         }
     }

@@ -22,7 +22,7 @@ fn content(kind: NodeKind) -> String {
     n.strokes = vec![Paint::solid(Color::from_hex("00FF00").unwrap())];
     n.stroke.weight = 10.0;
     n.stroke.align = StrokeAlign::Inside;
-    n.effects = vec![Effect { kind: EffectKind::InnerShadow(Shadow::default()), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::InnerShadow(Shadow::default()), visible: true }]).into();
     if n.kind.is_frame_like() {
         let c = d.create(r, NodeKind::Rectangle, "C", 20.0, 20.0, 40.0, 40.0).unwrap();
         d.get_mut(c).unwrap().fills = vec![Paint::solid(Color::from_hex("FF0000").unwrap())];
@@ -59,7 +59,7 @@ fn progressive_layer_blur_is_rasterised() {
     d.get_mut(pane).unwrap().fills = vec![Paint::solid(Color::WHITE)];
     let plain = images(&d, f);
     let b = Blur { radius: 12.0, blur_type: BlurType::Progressive, ..Blur::default() };
-    d.get_mut(pane).unwrap().effects = vec![Effect { kind: EffectKind::LayerBlur(b), visible: true }];
+    d.get_mut(pane).unwrap().effects = (vec![Effect { kind: EffectKind::LayerBlur(b), visible: true }]).into();
     assert!(images(&d, f) > plain);
 }
 

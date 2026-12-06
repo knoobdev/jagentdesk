@@ -58,7 +58,7 @@ fn scene(holder: Holder, fills: &[Paint], effects: &[Effect], backdrop: &dyn Fn(
         }
     };
     if holder != Holder::Plain {
-        d.get_mut(on).unwrap().effects = effects.to_vec();
+        d.get_mut(on).unwrap().effects = effects.to_vec().into();
     }
     render(&d)
 }
@@ -114,7 +114,7 @@ fn a_groups_inner_shadow_is_cast_by_its_layers_together() {
         let a = rect(&mut d, g, (50.0, 50.0, 40.0, 40.0), vec![Paint::solid(hex("FF0000"))]);
         let b = rect(&mut d, g, (90.0, 50.0, 40.0, 40.0), vec![Paint::solid(hex("0000FF"))]);
         for id in if on_group { vec![g] } else { vec![a, b] } {
-            d.get_mut(id).unwrap().effects = vec![inner((6.0, 0.0), 0.0, 0.0)];
+            d.get_mut(id).unwrap().effects = (vec![inner((6.0, 0.0), 0.0, 0.0)]).into();
         }
         let pix = render(&d);
         assert!(near(px(&pix, 93, 70), seam, 2), "{why}: {:?}", px(&pix, 93, 70));
@@ -164,6 +164,6 @@ fn hidden_empty_and_junk_effects_on_groups_draw_nothing_odd() {
     // An empty group with effects draws nothing.
     let (mut d, p) = page();
     let g = group(&mut d, p);
-    d.get_mut(g).unwrap().effects = vec![inner((6.0, 6.0), 4.0, 0.0), fx(EffectKind::BackgroundBlur(Blur::uniform(8.0)))];
+    d.get_mut(g).unwrap().effects = (vec![inner((6.0, 6.0), 4.0, 0.0), fx(EffectKind::BackgroundBlur(Blur::uniform(8.0)))]).into();
     assert!(render(&d).data().chunks_exact(4).all(|c| c[..3] == [255, 255, 255]));
 }

@@ -62,11 +62,11 @@ fn spread_without_an_outline_keeps_the_filter() {
     let g = d.create(p, NodeKind::Group, "G", 0.0, 0.0, 50.0, 50.0).unwrap();
     let r = d.create(g, NodeKind::Rectangle, "R", 0.0, 0.0, 50.0, 50.0).unwrap();
     d.get_mut(r).unwrap().fills = vec![Paint::solid(Color::BLACK)];
-    d.get_mut(g).unwrap().effects = vec![Effect { kind: EffectKind::DropShadow(shadow(5.0)), visible: true }];
+    d.get_mut(g).unwrap().effects = (vec![Effect { kind: EffectKind::DropShadow(shadow(5.0)), visible: true }]).into();
     let svg = export(&d, g);
     assert!(svg.contains("feMorphology") && svg.contains("operator=\"dilate\" radius=\"5\""), "{svg}");
     // No spread: no morphology at all.
-    d.get_mut(g).unwrap().effects = vec![Effect { kind: EffectKind::DropShadow(shadow(0.0)), visible: true }];
+    d.get_mut(g).unwrap().effects = (vec![Effect { kind: EffectKind::DropShadow(shadow(0.0)), visible: true }]).into();
     assert!(!export(&d, g).contains("feMorphology"));
 }
 

@@ -402,7 +402,7 @@ fn instance_child_layout(doc: &Document, root: &Node, comp: &Node) -> figcraft_d
     let mut cl = root.child_layout.clone();
     // One "size" override covers both axes, as in Figma ("Reset size"): it keeps both.
     if root.overrides.contains("size") || root.overrides.contains("resizing") {
-        return cl;
+        return cl.into_inner();
     }
     let in_flow = root.parent.and_then(|p| doc.node(p)).is_some_and(|p| p.layout.is_some());
     let take = |own: &mut figcraft_doc::Sizing, main: figcraft_doc::Sizing| {
@@ -412,7 +412,7 @@ fn instance_child_layout(doc: &Document, root: &Node, comp: &Node) -> figcraft_d
     };
     take(&mut cl.sizing_h, comp.child_layout.sizing_h);
     take(&mut cl.sizing_v, comp.child_layout.sizing_v);
-    cl
+    cl.into_inner()
 }
 
 /// The rebuilt root of instance `inst` of `comp`.
@@ -430,7 +430,7 @@ fn fresh_root(doc: &Document, root: &mut Node, comp: &Node, inst: NodeId, compon
     let nested_copy = inside_instance(doc, inst);
     fresh.source = if nested_copy { root.source } else { Some(component) };
     fresh.constraints = root.constraints;
-    fresh.child_layout = instance_child_layout(doc, root, comp);
+    fresh.child_layout = (instance_child_layout(doc, root, comp)).into();
     fresh.interactions = root.interactions.clone();
     fresh.exports = root.exports.clone();
     fresh.prop_refs = root.prop_refs.clone();

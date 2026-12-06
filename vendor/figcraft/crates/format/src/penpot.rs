@@ -877,7 +877,7 @@ fn link_local_instances(doc: &mut Document, warnings: &mut Vec<String>) {
         for (copy, source, overrides) in pairs {
             if let Some(node) = doc.node_mut(copy) {
                 node.source = Some(source);
-                node.overrides = overrides;
+                node.overrides = overrides.into();
                 if copy == id {
                     node.kind = NodeKind::Instance { component: main, props: BTreeMap::new() };
                     node.plugin_data.insert("penpot.componentLinkStatus".into(), "linked".into());
@@ -1259,11 +1259,12 @@ fn apply_child_layout(v: &Value, cell: Option<&Value>, node: &mut figcraft_doc::
     {
         node.plugin_data.insert("penpot.unsupported.itemLayout".into(), "true".into());
     }
+    let child_layout = &mut *node.child_layout;
     for (key, target) in [
-        ("layoutItemMinW", &mut node.child_layout.min_w),
-        ("layoutItemMaxW", &mut node.child_layout.max_w),
-        ("layoutItemMinH", &mut node.child_layout.min_h),
-        ("layoutItemMaxH", &mut node.child_layout.max_h),
+        ("layoutItemMinW", &mut child_layout.min_w),
+        ("layoutItemMaxW", &mut child_layout.max_w),
+        ("layoutItemMinH", &mut child_layout.min_h),
+        ("layoutItemMaxH", &mut child_layout.max_h),
     ] {
         if v.get(key).is_some() {
             *target = Some(number(v, key, 0.0).max(0.0));
@@ -3396,9 +3397,9 @@ impl LayerImport<'_, '_> {
             node.fills = fills;
             node.strokes = strokes;
             apply_appearance(node, v);
-            node.effects = effects(v, self.warnings);
+            node.effects = (effects(v, self.warnings)).into();
             if node.kind.is_frame_like() {
-                node.grids = display_grids(v, self.warnings);
+                node.grids = display_grids(v, self.warnings).into();
                 node.guides = penpot_guides(v.get("guides"));
             }
             if typ == "svg-raw" {
@@ -3442,7 +3443,7 @@ impl LayerImport<'_, '_> {
                 if !node.kind.is_frame_like() {
                     warn(self.warnings, "Layout on non-frame-like Penpot layer retained as metadata".into());
                 } else {
-                    node.layout = layout;
+                    node.layout = layout.map(Box::new);
                 }
             }
         }

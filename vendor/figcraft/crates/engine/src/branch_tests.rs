@@ -324,7 +324,7 @@ pub(crate) fn base_with_lists() -> Document {
     let mut doc = base();
     let f = doc.node(doc.first_page().unwrap()).unwrap().children[0];
     let n = doc.get_mut(f).unwrap();
-    n.exports = ["@1", "@2"].map(|suffix| figcraft_doc::ExportSetting { suffix: suffix.into(), ..Default::default() }).to_vec();
+    n.exports = (["@1", "@2"].map(|suffix| figcraft_doc::ExportSetting { suffix: suffix.into(), ..Default::default() }).to_vec()).into();
     n.guides = vec![figcraft_doc::Guide { vertical: true, offset: 10.0 }, figcraft_doc::Guide { vertical: false, offset: 20.0 }];
     doc
 }

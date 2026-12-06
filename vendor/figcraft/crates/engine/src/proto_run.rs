@@ -146,7 +146,7 @@ pub fn play_interactions(doc: &mut Document) {
         .collect();
     for (id, its) in plays {
         if let Some(n) = doc.node_mut(id) {
-            n.interactions = its;
+            n.interactions = its.into();
         }
     }
 }

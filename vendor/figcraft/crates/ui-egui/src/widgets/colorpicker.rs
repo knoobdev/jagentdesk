@@ -746,9 +746,9 @@ fn paint_type_row(ui: &mut Ui, app: &mut FigApp, target: &PickerTarget, paint: &
                     let kind = [GradientKind::Linear, GradientKind::Radial, GradientKind::Angular, GradientKind::Diamond][k - 1];
                     match &paint.kind {
                         PaintKind::Gradient(g) => {
-                            PaintKind::Gradient(Gradient { kind, ..Gradient::default_for(kind, base).with_stops(g.stops.clone()) })
+                            PaintKind::Gradient(Box::new(Gradient { kind, ..Gradient::default_for(kind, base).with_stops(g.stops.clone()) }))
                         }
-                        _ => PaintKind::Gradient(Gradient::default_for(kind, base)),
+                        _ => PaintKind::Gradient(Box::new(Gradient::default_for(kind, base))),
                     }
                 }
             };
@@ -788,7 +788,7 @@ fn image_controls(app: &mut FigApp, ui: &mut Ui, target: &PickerTarget, paint: &
             ] {
                 if crate::right::menu_item(ui, l, "") {
                     img.scale_mode = m;
-                    paint.kind = PaintKind::Image(img.clone());
+                    paint.kind = PaintKind::Image(Box::new(img.clone()));
                     write(app, target, paint, false);
                     ui.close();
                 }
@@ -799,7 +799,7 @@ fn image_controls(app: &mut FigApp, ui: &mut Ui, target: &PickerTarget, paint: &
             if img.scale_mode == ImageScaleMode::Crop {
                 img.crop = None;
             }
-            paint.kind = PaintKind::Image(img.clone());
+            paint.kind = PaintKind::Image(Box::new(img.clone()));
             write(app, target, paint, false);
         }
     });
@@ -843,7 +843,7 @@ fn image_controls(app: &mut FigApp, ui: &mut Ui, target: &PickerTarget, paint: &
                     "Highlights" => f.highlights = v,
                     _ => f.shadows = v,
                 }
-                paint.kind = PaintKind::Image(img.clone());
+                paint.kind = PaintKind::Image(Box::new(img.clone()));
                 write(app, target, paint, !r.drag_stopped());
             }
             if r.drag_stopped() {
@@ -916,7 +916,7 @@ fn gradient_controls(
     }
     ui.data_mut(|d| d.insert_temp(sel_stop_id, sel));
     if changed {
-        paint.kind = PaintKind::Gradient(g.clone());
+        paint.kind = PaintKind::Gradient(Box::new(g.clone()));
         write(app, target, paint, !done);
     }
     if done {
@@ -928,14 +928,14 @@ fn gradient_controls(
         if ui.small_button(tr("Remove stop")).clicked() && g.stops.len() > 2 {
             g.stops.remove(sel);
             ui.data_mut(|d| d.insert_temp(sel_stop_id, 0usize));
-            paint.kind = PaintKind::Gradient(g.clone());
+            paint.kind = PaintKind::Gradient(Box::new(g.clone()));
             write(app, target, paint, false);
         }
         if ui.small_button(tr("Flip")).clicked() {
             for s in &mut g.stops {
                 s.position = 1.0 - s.position;
             }
-            paint.kind = PaintKind::Gradient(g.clone());
+            paint.kind = PaintKind::Gradient(Box::new(g.clone()));
             write(app, target, paint, false);
         }
         if ui.small_button(tr("Rotate 90°")).clicked() {
@@ -943,7 +943,7 @@ fn gradient_controls(
             let rot = |(x, y): (f64, f64)| (fx - (y - fy), fy + (x - fx));
             g.to = rot(g.to);
             g.width = rot(g.width);
-            paint.kind = PaintKind::Gradient(g.clone());
+            paint.kind = PaintKind::Gradient(Box::new(g.clone()));
             write(app, target, paint, false);
         }
     });
@@ -1081,16 +1081,16 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
         };
         let sel_stop_id = stop_id();
         if let (PaintKind::Gradient(g), false) = (paint.kind.clone(), placeholder) {
-            edit_color = gradient_controls(app, ui, &target, &mut paint, g, &t, sel_stop_id);
+            edit_color = gradient_controls(app, ui, &target, &mut paint, *g, &t, sel_stop_id);
         }
         if is_image || placeholder {
             image_well(app, ui, &target, &paint, &t);
         }
         if let PaintKind::Image(img) = paint.kind.clone() {
-            image_controls(app, ui, &target, &mut paint, img, &t);
+            image_controls(app, ui, &target, &mut paint, *img, &t);
         }
         if let PaintKind::Pattern(pt) = paint.kind.clone() {
-            pattern_controls(app, ui, &target, &mut paint, pt);
+            pattern_controls(app, ui, &target, &mut paint, *pt);
         }
         if let Some(color) = edit_color {
             let mut hsb = ui
@@ -1352,7 +1352,7 @@ fn pattern_controls(app: &mut FigApp, ui: &mut Ui, target: &PickerTarget, paint:
         }
     });
     if let Some(live) = changed {
-        paint.kind = PaintKind::Pattern(pt);
+        paint.kind = PaintKind::Pattern(Box::new(pt));
         write(app, target, paint, live);
         if !live {
             finish(app);

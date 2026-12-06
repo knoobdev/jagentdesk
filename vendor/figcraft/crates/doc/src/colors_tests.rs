@@ -18,9 +18,9 @@ fn colourful() -> (Document, NodeId) {
         let n = d.node_mut(r).unwrap();
         n.fills = vec![Paint::solid(RED)];
         n.strokes = vec![Paint::solid(RED)];
-        n.effects = vec![Effect { kind: EffectKind::DropShadow(Shadow { color: RED, ..Shadow::default() }), visible: true }];
-        n.grids = vec![LayoutGrid { color: RED, ..LayoutGrid::default() }];
-        n.interactions = vec![proto::Interaction {
+        n.effects = (vec![Effect { kind: EffectKind::DropShadow(Shadow { color: RED, ..Shadow::default() }), visible: true }]).into();
+        n.grids = (vec![LayoutGrid { color: RED, ..LayoutGrid::default() }]).into();
+        n.interactions = (vec![proto::Interaction {
             trigger: Default::default(),
             actions: vec![proto::Action::OpenOverlay {
                 dest: p,
@@ -34,7 +34,8 @@ fn colourful() -> (Document, NodeId) {
             duration_ms: 300,
             easing: Default::default(),
             delay_ms: 0,
-        }];
+        }])
+        .into();
     }
     if let Some(NodeKind::Text(td)) = d.node_mut(t).map(|n| &mut n.kind) {
         td.characters = "ab".into();
