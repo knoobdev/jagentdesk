@@ -1,5 +1,6 @@
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { hostTailscaleStrings } from "./host-tailscale";
 import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
@@ -34,6 +35,7 @@ export const vi = {
   },
   bots: botsStrings,
   memory: memoryStrings,
+  hostTailscale: hostTailscaleStrings,
   mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.vi,
   progress: progressStrings.vi,

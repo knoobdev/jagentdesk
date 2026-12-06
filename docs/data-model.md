@@ -52,6 +52,9 @@ $JAGENTDESK_HOME/
 ├── finish-subscriptions.json            # Durable local finish-notification intent
 ├── remote-finish-subscriptions.json     # Finish intent for agents on saved hosts
 ├── jagentdesk.pid                       # Daemon PID lock file
+├── tailscale/                           # tsnet login state and node key (deleted by sign-out)
+├── tailscale-status.json                # Tailnet listener state for the desktop app
+├── tailscale-signed-out.json            # Present after Settings → Host → Tailscale sign-out
 ├── daemon.log                           # Default log file (path configurable)
 ├── agents/
 │   └── {sanitized-cwd}/
@@ -378,14 +381,15 @@ Simple set of Expo push notification tokens. Loaded with permissive parsing (fil
 
 These small files are not validated as full Zod schemas but are persisted under `$JAGENTDESK_HOME` for daemon identity and runtime coordination.
 
-| Path                  | Format                                 | Notes                                                                                                                                                                                               |
-| --------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server-id`           | Plain text, e.g. `srv_<base64url>`     | Stable per-`$JAGENTDESK_HOME` daemon ID. Overridable via `JAGENTDESK_SERVER_ID` env.                                                                                                                |
-| `daemon-keypair.json` | `{ v: 2, publicKeyB64, secretKeyB64 }` | Noise key used for pairing and E2EE. `relayPublicKeyB64`/`relaySecretKeyB64` appear after the first relay enable. Mode `0600`. Keep it with `server-id`; see [relay.md](relay.md#trust-boundaries). |
-| `paired-devices.json` | JSON `{ devices: [...] }`              | Device public keys, kinds, and pinned tailnet node IDs ([permissions.md](permissions.md#device-pairing)).                                                                                           |
-| `hosts.json`          | JSON                                   | Saved-host registrations with private device keys. Mode `0600`; keep out of diagnostic bundles ([connected-hosts.md](connected-hosts.md)).                                                          |
-| `jagentdesk.pid`      | JSON `{ pid, startedAt, ... }`         | PID lock; prevents two daemons sharing one `$JAGENTDESK_HOME`. `desktopManaged` marks a daemon the desktop app started.                                                                             |
-| `daemon.log`          | Pino log output                        | Default location; path/rotation configurable via `log.file` in `config.json`.                                                                                                                       |
+| Path                        | Format                                 | Notes                                                                                                                                                                                                                                                                      |
+| --------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server-id`                 | Plain text, e.g. `srv_<base64url>`     | Stable per-`$JAGENTDESK_HOME` daemon ID. Overridable via `JAGENTDESK_SERVER_ID` env.                                                                                                                                                                                       |
+| `daemon-keypair.json`       | `{ v: 2, publicKeyB64, secretKeyB64 }` | Noise key used for pairing and E2EE. `relayPublicKeyB64`/`relaySecretKeyB64` appear after the first relay enable. Mode `0600`. Keep it with `server-id`; see [relay.md](relay.md#trust-boundaries).                                                                        |
+| `paired-devices.json`       | JSON `{ devices: [...] }`              | Device public keys, kinds, and pinned tailnet node IDs ([permissions.md](permissions.md#device-pairing)).                                                                                                                                                                  |
+| `hosts.json`                | JSON                                   | Saved-host registrations with private device keys. Mode `0600`; keep out of diagnostic bundles ([connected-hosts.md](connected-hosts.md)).                                                                                                                                 |
+| `jagentdesk.pid`            | JSON `{ pid, startedAt, ... }`         | PID lock; prevents two daemons sharing one `$JAGENTDESK_HOME`. `desktopManaged` marks a daemon the desktop app started.                                                                                                                                                    |
+| `daemon.log`                | Pino log output                        | Default location; path/rotation configurable via `log.file` in `config.json`.                                                                                                                                                                                              |
+| `tailscale-signed-out.json` | JSON `{ signedOutAt }`                 | Written by Tailscale sign-out (`host.tsnet.logout`), removed by any sign-in. While it exists, an interactive launch (`JAGENTDESK_TAILSCALE_INTERACTIVE=1`) does not start the bridge, so a daemon restart cannot sign the host back in by itself. An auth key still joins. |
 
 ---
 

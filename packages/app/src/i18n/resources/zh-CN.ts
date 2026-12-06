@@ -2,6 +2,7 @@ import { sshModuleStrings } from "./ssh-modules";
 import { builtinPluginStrings } from "./builtin-plugins";
 import { botsStrings } from "./bots";
 import { memoryStrings } from "./memory";
+import { hostTailscaleStrings } from "./host-tailscale";
 import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
@@ -18,6 +19,7 @@ import { pluginSettings } from "./plugin-settings";
 export const zhCN: TranslationResources = {
   bots: botsStrings,
   memory: memoryStrings,
+  hostTailscale: hostTailscaleStrings,
   mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.zhCN,
   progress: progressStrings.zhCN,

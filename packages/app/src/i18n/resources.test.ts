@@ -52,6 +52,8 @@ const OPTIONAL_ENGLISH_FALLBACK_PREFIXES = [
   "builtinPlugins.",
   "bots.",
   "memory.",
+  // Settings → Host → Tailscale (resources/host-tailscale.ts) ships English in every locale for now.
+  "hostTailscale.",
   // MCP Manager (resources/mcp-manager.ts): spec 46.6 keeps its strings English.
   "mcpManager.",
   // SigNoz cockpit (resources/signoz-cockpit.ts) ships English in every locale for now.
