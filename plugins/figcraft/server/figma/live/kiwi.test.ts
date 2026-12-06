@@ -17,7 +17,13 @@ import {
   isFigWireFrame,
   schemaFromFigWire,
 } from "./wire.js";
-import { multiplayerTemplate, urlForFile, withInitialNode } from "./sync-url.js";
+import {
+  initialNodeOf,
+  multiplayerTemplate,
+  urlForFile,
+  withInitialNode,
+  withoutInitialNode,
+} from "./sync-url.js";
 
 // The Kiwi codec and the multiplayer frames (spec 48.2b Live sync): what goes over the wire must
 // decode with the server's own schema, byte rules as in the Kiwi spec / craft-kiwi.
@@ -119,5 +125,21 @@ describe("multiplayer frames", () => {
     expect(() =>
       multiplayerTemplate("wss://evil.test/api/multiplayer/AbC123?x", undefined),
     ).toThrow(/not Figma/);
+  });
+
+  it("drops the parameters of the captured page load: checkpoint reconnect, pinned version, script hash", () => {
+    // The parameter order and spelling of figma.com's loader (`mpGlobal.url`), made-up values.
+    const captured =
+      "wss://www.figma.com/api/multiplayer/AbC123?role=editor&tracking_session_id=OLDOLDOLDOLDOLD1&version=283&recentReload=1&file-load-streaming-compression&use-incremental-for-editors=1&user-id=1&target-file-version=9&client_release=abc&fullscreen-script-hash=h%3D&previousLoadMode=full&reconnect-key=00000000-0000-4000-8000-000000000000&reconnect-sequence-number=4242&initialFileVersion=77";
+    const url = urlForFile(multiplayerTemplate(captured, undefined), "XyZ789", "NEWNEWNEWNEWNEW2");
+    expect(url).toBe(
+      "wss://www.figma.com/api/multiplayer/XyZ789?role=editor&tracking_session_id=NEWNEWNEWNEWNEW2&version=283&recentReload=0&file-load-streaming-compression&use-incremental-for-editors=1&user-id=1&client_release=abc",
+    );
+    // A template stored before the fix is cleaned when used.
+    const stored = captured.replace("/AbC123?", "/{fileKey}?");
+    expect(urlForFile(stored, "XyZ789", "NEWNEWNEWNEWNEW2")).toBe(url);
+    expect(initialNodeOf(withInitialNode(url, "3:4"))).toBe("3:4");
+    expect(withoutInitialNode(withInitialNode(url, "3:4"))).toBe(url);
+    expect(withoutInitialNode(`${withInitialNode(url, "3:4")}&x=1`)).toBe(`${url}&x=1`);
   });
 });

@@ -10,7 +10,7 @@ import {
   type SceneDownloadProgress,
 } from "./scene-download.js";
 import { guidKey, LiveSession, LiveSyncError, type LiveCredentials } from "./session.js";
-import { urlForFile, withInitialNode } from "./sync-url.js";
+import { urlForFile, withInitialNode, withoutInitialNode } from "./sync-url.js";
 
 // Figma over its sync channel, the way the Figma app talks to it (spec 48.2b/48.3b, ADR-0089):
 // the only way JAgentDesk opens and saves Figma files. The sign-in (cookies + sync address) comes
@@ -54,7 +54,10 @@ export class FigmaSync {
     const { secret, credentials } = await this.credentials(input.accountId);
     try {
       return await downloadPages({
-        urlFor: (node) => withInitialNode(urlForFile(secret.urlTemplate, input.fileKey), node),
+        urlFor: (node) => {
+          const url = urlForFile(secret.urlTemplate, input.fileKey);
+          return node ? withInitialNode(url, node) : withoutInitialNode(url);
+        },
         credentials,
         dir: input.dir,
         onProgress: input.onProgress,

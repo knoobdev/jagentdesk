@@ -7,7 +7,8 @@ import { CompiledSchema, KiwiWalker } from "./kiwi-walk.js";
 import { discoverPages, frameBytes, messageHead } from "./scene-frames.js";
 import { mergeFrames } from "./scene-merge.js";
 import { LiveSyncError, type LiveCredentials } from "./session.js";
-import { isFigWireFrame, schemaFromFigWire } from "./wire.js";
+import type { KiwiSchema } from "./kiwi.js";
+import { decodeFrame, isFigWireFrame, schemaFromFigWire } from "./wire.js";
 
 // The whole file over Figma's sync channel (ADR-0089), streamed to disk. Pages load lazily: a
 // connection sends the DOCUMENT, every CANVAS and the subtree of the page named by
@@ -18,6 +19,11 @@ import { isFigWireFrame, schemaFromFigWire } from "./wire.js";
 // workspace.ts), so no step ever holds or converts the whole file; `downloadScene` merges every
 // page into one `.fig` for tests. Memory holds a frame at a time: the largest files are millions
 // of nodes, gigabytes as JSON.
+//
+// The first connection asks for page `0:1`. When that brings no pages (the file has no `0:1`, or
+// the server answered with changes only), it is asked again without naming a page, so the server
+// picks; if that also lists none, the error says what each connection received (message types,
+// access, signals; never names or ids) so a real account's answer can be read from the log.
 //
 // A page that fails is tried once more, then reported by name while the others carry on. A
 // refused cookie (401/403) stops everything with `sign_in_again`; the signal cancels everything.
@@ -59,6 +65,40 @@ interface Connection {
   sessionID: number | null;
   frames: number;
   bytes: number;
+  seen: ConnectionSeen;
+}
+
+/** What a connection received, for the error when no pages came (no names, ids or values). */
+export interface ConnectionSeen {
+  /** Message type name → count, schema frame excluded. */
+  types: Record<string, number>;
+  /** JOIN_START's `access`, when the schema has it. */
+  access: string | null;
+  /** SIGNAL names (Figma's constants), at most 8. */
+  signals: string[];
+  /** How the connection ended: JOIN_END, the quiet timer after NODE_CHANGES. */
+  ended: "join_end" | "quiet";
+}
+
+/** Small frames other than NODE_CHANGES are decoded whole for ConnectionSeen. */
+const SEEN_DECODE_MAX = 64 * 1024;
+
+function describeSeen(asked: string, seen: ConnectionSeen): string {
+  const types = Object.entries(seen.types)
+    .map(([type, count]) => `${type} ${count}`)
+    .join(", ");
+  const extra = [
+    seen.access ? `access ${seen.access}` : null,
+    seen.signals.length ? `signals ${seen.signals.join(", ")}` : null,
+    `ended by ${seen.ended === "join_end" ? "JOIN_END" : "silence"}`,
+  ].filter(Boolean);
+  return `${asked}: ${types || "nothing"}; ${extra.join("; ")}`;
+}
+
+/** A Figma constant, or a placeholder when it looks like anything else (never user data). */
+function constantName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return /^[A-Za-z][A-Za-z0-9_.-]{0,47}$/.test(value) ? value : "(other)";
 }
 
 function cancelled(): FigmaError {
@@ -80,6 +120,38 @@ function toBytes(data: WebSocket.RawData): Uint8Array {
   if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data));
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+}
+
+interface SeenSchema {
+  walker: KiwiWalker;
+  kiwi: KiwiSchema;
+  /** MessageType value → name. */
+  typeNames: Map<number, string>;
+}
+
+function seenSchema(kiwi: KiwiSchema): SeenSchema {
+  const compiled = new CompiledSchema(kiwi);
+  const typeNames = new Map<number, string>();
+  if (compiled.msgType)
+    for (const [name, value] of compiled.defs[compiled.msgType.def].values)
+      typeNames.set(value, name);
+  return { walker: new KiwiWalker(compiled), kiwi, typeNames };
+}
+
+/** Counts a frame by type; small frames give JOIN_START's `access` and SIGNAL names. */
+function noteSeen(schema: SeenSchema, type: number, raw: Uint8Array, seen: ConnectionSeen): void {
+  const s = schema.walker.s;
+  const name = schema.typeNames.get(type) ?? `#${type}`;
+  seen.types[name] = (seen.types[name] ?? 0) + 1;
+  if (type === s.NODE_CHANGES || raw.length > SEEN_DECODE_MAX) return;
+  try {
+    const message = decodeFrame(schema.kiwi, raw) as Record<string, unknown>;
+    if (type === s.JOIN_START) seen.access = constantName(message.access);
+    const signal = constantName(message.signalName);
+    if (signal && seen.signals.length < 8) seen.signals.push(signal);
+  } catch {
+    // Diagnostics only: a frame this decoder can't read is still counted by type.
+  }
 }
 
 /** One sync connection; every NODE_CHANGES frame goes to `file` as `u32 length + bytes`. */
@@ -111,7 +183,9 @@ function loadConnection(input: {
     const out = createWriteStream(input.file);
     out.on("error", (error) => fail(error));
     let settled = false;
-    let schema: Omit<Connection, "sessionID" | "frames" | "bytes"> | null = null;
+    let schema: (Omit<Connection, "sessionID" | "frames" | "bytes" | "seen"> & SeenSchema) | null =
+      null;
+    const seen: ConnectionSeen = { types: {}, access: null, signals: [], ended: "quiet" };
     let sessionID: number | null = null;
     let frames = 0;
     let bytes = 0;
@@ -145,8 +219,8 @@ function loadConnection(input: {
       clear();
       ws.close(1000);
       setTimeout(() => ws.terminate(), 2000).unref();
-      const loaded = schema;
-      out.end(() => resolve({ ...loaded, sessionID, frames, bytes }));
+      const { schemaChunk, schemaBytes, walker } = schema;
+      out.end(() => resolve({ schemaChunk, schemaBytes, walker, sessionID, frames, bytes, seen }));
     };
     resetIdle();
     ws.on("unexpected-response", (_request, response) => {
@@ -178,12 +252,14 @@ function loadConnection(input: {
           schema = {
             schemaChunk: Uint8Array.from(frame.subarray(12)),
             schemaBytes: parsed.bytes,
-            walker: new KiwiWalker(new CompiledSchema(parsed.schema)),
+            ...seenSchema(parsed.schema),
           };
           return;
         }
         const s = schema.walker.s;
-        const head = messageHead(schema.walker, frameBytes(frame));
+        const raw = frameBytes(frame);
+        const head = messageHead(schema.walker, raw);
+        noteSeen(schema, head.type, raw, seen);
         if (head.sessionID !== null && (head.type === s.JOIN_START || sessionID === null))
           sessionID = head.sessionID;
         if (head.type === s.NODE_CHANGES) {
@@ -199,7 +275,10 @@ function loadConnection(input: {
           if (quiet) clearTimeout(quiet);
           quiet = setTimeout(done, SYNC_QUIET_MS);
         }
-        if (head.type === s.JOIN_END) done();
+        if (head.type === s.JOIN_END) {
+          seen.ended = "join_end";
+          done();
+        }
       } catch (error) {
         fail(
           new LiveSyncError(
@@ -229,7 +308,8 @@ async function withRetry<T>(load: () => Promise<T>): Promise<T> {
 }
 
 export interface DownloadInput {
-  urlFor: (initialNode: string) => string;
+  /** The sync address asking for `initialNode` whole; `null` asks for no page (server's pick). */
+  urlFor: (initialNode: string | null) => string;
   credentials: LiveCredentials;
   origin?: string;
   dir: string;
@@ -237,6 +317,24 @@ export interface DownloadInput {
   onProgress?: (p: SceneDownloadProgress) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
+}
+
+/**
+ * The first connection: page FIRST_NODE, then (no pages listed) no page named. Throws naming
+ * what each connection received when neither lists a page.
+ */
+async function listPages(file: string, connect: (node: string | null) => Promise<Connection>) {
+  const tried: string[] = [];
+  for (const node of [FIRST_NODE, null]) {
+    const opened = await withRetry(() => connect(node));
+    const { canvases } = await discoverPages(file, opened.walker);
+    if (canvases.length > 0) return { opened, firstNode: node, canvases };
+    tried.push(describeSeen(node ? `page ${node}` : "no page", opened.seen));
+  }
+  throw new LiveSyncError(
+    "unavailable",
+    `Figma sent no pages for this file. Received (${tried.join(" | ")}).`,
+  );
 }
 
 /** One page's frames on disk (`file` null when Figma would not send the page). */
@@ -278,7 +376,7 @@ export async function downloadPages(input: DownloadInput): Promise<DownloadedPag
   await mkdir(input.dir, { recursive: true });
   const frameFiles: string[] = [];
   let kept = false;
-  const connect = (initialNode: string, file: string, schemaBytes?: Uint8Array) =>
+  const connect = (initialNode: string | null, file: string, schemaBytes?: Uint8Array) =>
     loadConnection({
       url: input.urlFor(initialNode),
       credentials: input.credentials,
@@ -291,19 +389,19 @@ export async function downloadPages(input: DownloadInput): Promise<DownloadedPag
   try {
     const firstFile = path.join(input.dir, "page-first.frames");
     frameFiles.push(firstFile);
-    const first = await withRetry(() => connect(FIRST_NODE, firstFile));
-    const { canvases } = await discoverPages(firstFile, first.walker);
-    if (canvases.length === 0)
-      throw new LiveSyncError("unavailable", "Figma sent no pages for this file.");
+    const { opened, firstNode, canvases } = await listPages(firstFile, (node) =>
+      connect(node, firstFile),
+    );
     const total = canvases.length;
     const fileOf = new Map<string, string>();
     const bytesOf = new Map<string, number>();
     const pageErrors: SceneDownloadResult["pageErrors"] = [];
     let done = 0;
-    const firstPage = canvases.find((canvas) => canvas.id === FIRST_NODE);
+    // Only a page the first connection named is known to have come whole with it.
+    const firstPage = firstNode ? canvases.find((canvas) => canvas.id === firstNode) : undefined;
     if (firstPage) {
       fileOf.set(firstPage.id, firstFile);
-      bytesOf.set(firstPage.id, first.bytes);
+      bytesOf.set(firstPage.id, opened.bytes);
       done += 1;
     }
     input.onProgress?.({ phase: "loading", page: (firstPage ?? canvases[0]).name, done, total });
@@ -320,7 +418,7 @@ export async function downloadPages(input: DownloadInput): Promise<DownloadedPag
         frameFiles.push(file);
         input.onProgress?.({ phase: "loading", page: canvas.name, done, total });
         try {
-          const loaded = await withRetry(() => connect(canvas.id, file, first.schemaBytes));
+          const loaded = await withRetry(() => connect(canvas.id, file, opened.schemaBytes));
           fileOf.set(canvas.id, file);
           bytesOf.set(canvas.id, loaded.bytes);
         } catch (error) {
@@ -345,9 +443,9 @@ export async function downloadPages(input: DownloadInput): Promise<DownloadedPag
     if (controller.signal.aborted) throw cancelled();
     kept = true;
     return {
-      schemaChunk: first.schemaChunk,
-      schemaBytes: first.schemaBytes,
-      sessionID: first.sessionID ?? 0,
+      schemaChunk: opened.schemaChunk,
+      schemaBytes: opened.schemaBytes,
+      sessionID: opened.sessionID ?? 0,
       firstFile,
       pages: canvases.map((canvas) => ({
         id: canvas.id,

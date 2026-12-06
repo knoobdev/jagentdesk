@@ -8,6 +8,7 @@ import type { NativeModule } from "../../engine.js";
 import { FAKE_LIVE_COOKIE } from "../../test-support/fake-multiplayer.js";
 import {
   ensureLargeScene,
+  fakeCheckpointUrl,
   fakeUrlFor,
   fakeVectorVertices,
   SMALL_SCENE,
@@ -22,6 +23,12 @@ import { dropFrames, mergePages } from "../paged-copy.js";
 import { downloadPages, downloadScene, type SceneDownloadProgress } from "./scene-download.js";
 import { mergeFrames } from "./scene-merge.js";
 import { guidKey, LiveSyncError } from "./session.js";
+import {
+  multiplayerTemplate,
+  urlForFile,
+  withInitialNode,
+  withoutInitialNode,
+} from "./sync-url.js";
 import { figWireFrame, inflate } from "./wire.js";
 
 // ADR-0089 scene download against a LOCAL fake multiplayer server that loads pages lazily (one
@@ -340,6 +347,75 @@ describe("scene download over the sync channel", () => {
     expect(info.pages[0].nodes).toBeGreaterThan(withScreen?.nodes ?? 0);
     doc.close();
   }, 120_000);
+
+  it("loads every page from a checkpoint-reconnect sign-in address, as figma.com answered it (fcreal)", async () => {
+    // The real run: the sign-in window's sync address was a checkpoint reconnect, and replayed
+    // as is the server sent only changes, so the import said "Figma sent no pages".
+    fake.realEnvelope = true;
+    try {
+      const captured = fakeCheckpointUrl(fake.origin);
+      const dir = await mkdtemp(path.join(root, "checkpoint-"));
+      const replayed = downloadPages({
+        urlFor: () => captured,
+        credentials,
+        dir,
+        timeoutMs: 10_000,
+      });
+      await expect(replayed).rejects.toMatchObject({ name: "LiveSyncError", kind: "unavailable" });
+      // The error says what came, with no names or ids.
+      await expect(replayed).rejects.toThrow(
+        /no pages for this file\. Received \(page 0:1: JOIN_START 1, NODE_CHANGES 1, SIGNAL 2, JOIN_END 1; access edit; signals FILE_LOADED, PRESENCE_READY; ended by JOIN_END \| no page: /,
+      );
+
+      // Through the product's template: the load's own parameters are gone.
+      const before = fake.urls.length;
+      const template = multiplayerTemplate(captured, fake.origin);
+      const result = await download({
+        urlFor: (node) => {
+          const url = urlForFile(template, "LargeFileKey0001");
+          return node ? withInitialNode(url, node) : withoutInitialNode(url);
+        },
+      });
+      const urls = fake.urls.slice(before);
+      expect(urls.length).toBe(fake.meta.pages.length);
+      for (const url of urls) {
+        expect(url).not.toMatch(/reconnect-key|reconnect-sequence-number|initialFileVersion/);
+        expect(url).not.toMatch(/previousLoadMode/);
+        expect(url).toMatch(/recentReload=0&file-load-streaming-compression&/);
+        expect(url).toMatch(/&scenegraph-queries-initial-nodes=\d+:\d+$/);
+        expect(url).toMatch(/&version=283&/);
+      }
+      expect(result.pageErrors).toEqual([]);
+      expect(result.pages.map((page) => [page.id, page.nodes])).toEqual(
+        fake.meta.pages.map((page) => [page.id, page.nodes]),
+      );
+      expect(result.nodes).toBe(fake.meta.totalNodes);
+    } finally {
+      fake.realEnvelope = false;
+    }
+  }, 120_000);
+
+  it("asks again without naming a page when page 0:1 brings no pages", async () => {
+    fake.absentNodes.add("0:1");
+    try {
+      const before = fake.initialNodes.length;
+      const dir = await mkdtemp(path.join(root, "absent-"));
+      const pages = await downloadPages({
+        urlFor: (node) => fakeUrlFor(fake.capturedUrl, node),
+        credentials,
+        dir,
+        timeoutMs: 10_000,
+      });
+      const asked = fake.initialNodes.slice(before);
+      expect(asked.slice(0, 2)).toEqual(["0:1", "head"]);
+      expect(pages.pages.map((page) => page.id)).toEqual(fake.meta.pages.map((page) => page.id));
+      // No page came whole with a connection that named none: page 0:1 got its own.
+      expect(asked.filter((node) => node === "0:1").length).toBe(2);
+      await rm(dir, { recursive: true, force: true });
+    } finally {
+      fake.absentNodes.clear();
+    }
+  }, 60_000);
 
   it("tries a broken page once more and reports one that keeps failing by name", async () => {
     const before = fake.initialNodes.length;

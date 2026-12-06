@@ -8,10 +8,13 @@ import { withPresenceSchema } from "./fake-presence.js";
 // (`fillGeometry`/`strokeGeometry` Paths naming `commandsBlob`), vector networks
 // (`vectorData.vectorNetworkBlob`), images (`Image.dataBlob`), components and instances
 // (`symbolData.symbolID`), prototypes (`prototypeInteractions` → `actions[].transitionNodeID`),
-// shared styles and variables; plus the multiplayer envelope (`type`, `sessionID`, `blobs`).
+// shared styles and variables; plus the multiplayer envelope (`type`, `sessionID`, `blobs`) and
+// the envelope fields a real figma.com connection carried (fcreal, keys and types only:
+// `stableSessionID`, `access`, `fileVersion`, `blobBaseIndex`, `reconnectSequenceNumber`,
+// `nodeChangeOrder`, SCENE_GRAPH_REPLY's `sceneGraphQueries`, SIGNAL's `signalName`).
 
 export const FAKE_LARGE_SCHEMA_TEXT = `
-enum MessageType JOIN_START NODE_CHANGES USER_CHANGES JOIN_END SIGNAL
+enum MessageType JOIN_START NODE_CHANGES USER_CHANGES JOIN_END SIGNAL SCENE_GRAPH_REPLY CLIENT_BROADCAST
 enum NodeType NONE DOCUMENT CANVAS GROUP FRAME BOOLEAN_OPERATION VECTOR STAR LINE ELLIPSE RECTANGLE REGULAR_POLYGON ROUNDED_RECTANGLE TEXT SLICE SYMBOL INSTANCE STICKY VARIABLE VARIABLE_SET SHAPE_WITH_TEXT CONNECTOR TABLE
 enum PaintType SOLID GRADIENT_LINEAR IMAGE EMOJI
 enum ImageScaleMode STRETCH FIT FILL TILE
@@ -79,7 +82,8 @@ message Interaction Event event, Action[] actions
 message StartingPoint string name, string position
 message NodeChange GUID guid, ParentIndex parentIndex, NodeType type, string name, bool visible, float opacity, Vector size, Matrix transform, Paint[] fillPaints, Paint[] strokePaints, float strokeWeight, float cornerRadius, bool resizeToFit, bool internalOnly, float fontSize, FontName fontName, TextData textData, uint styleID, Path[] fillGeometry, Path[] strokeGeometry, StyleType styleType, StyleId styleIdForFill, SymbolData symbolData, PropDef[] componentPropDefs, PropAssignment[] componentPropAssignments, VariableDataMap parameterConsumptionMap, SetMode[] variableSetModes, VariableID variableSetID, ResolvedType variableResolvedType, Values variableDataValues, ModeMap variableModeBySetMap, Interaction[] prototypeInteractions, StartingPoint prototypeStartingPoint, GUIDPath guidPath, StackMode stackMode, float stackSpacing, float stackHorizontalPadding, float stackVerticalPadding, uint count, float starInnerScale, VectorData vectorData, StrokeCap strokeCap, StrokeJoin strokeJoin, VectorMirror handleMirroring, ShapeWithTextType shapeWithTextType, ConnectorEndpoint connectorStart, ConnectorEndpoint connectorEnd, StrokeCap connectorStartCap, StrokeCap connectorEndCap, ConnectorLineStyle connectorLineStyle, ConstraintType horizontalConstraint, ConstraintType verticalConstraint, NodeChange[] derivedSymbolData, string key, string version, LeadingTrim leadingTrim, float[] dashPattern, ConnectorControlPoint[] connectorControlPoints, NodePhase phase, GUID overriddenSymbolID
 message Blob byte[] bytes
-message Message MessageType type, uint sessionID, uint ackID, uint64 sentTimestamp, NodeChange[] nodeChanges, Blob[] blobs
+message SceneGraphQuery GUID startingNode, uint depth
+message Message MessageType type, uint sessionID, uint ackID, uint64 sentTimestamp, NodeChange[] nodeChanges, Blob[] blobs, string stableSessionID, string access, uint fileVersion, uint blobBaseIndex, uint reconnectSequenceNumber, string nodeChangeOrder, SceneGraphQuery[] sceneGraphQueries, string signalName, string signalPayload
 `;
 
 export function fakeLargeSchema() {

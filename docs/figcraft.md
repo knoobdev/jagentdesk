@@ -187,10 +187,22 @@ becomes a sentence. Pasting a file link always works without it.
 Keep the captured query string byte for byte: Figma rejects a re-serialized one. Only the file
 key, `tracking_session_id` and `scenegraph-queries-initial-nodes` are swapped (`live/sync-url.ts`).
 
+Drop the parameters that belong to the one page load the sign-in window made (`PER_LOAD_PARAMS`
+in `live/sync-url.ts`). figma.com's loader opens a file from a checkpoint when the page offers
+one: it downloads a snapshot over HTTP, then connects with `reconnect-key`,
+`reconnect-sequence-number`, `initialFileVersion` and `previousLoadMode=full`, and without
+`scenegraph-queries-initial-nodes`. Replay that address and the server sends only the changes
+since the snapshot: no DOCUMENT, no pages. This is how the first real-account import failed with
+"Figma sent no pages". The loader's code is in the `mpGlobal.url` function of the early script
+inlined in every figma.com page, the login page included, so you can read the current parameter
+list without signing in.
+
 Figma loads pages lazily: a connection sends the DOCUMENT, the CANVAS list and the page its
 `scenegraph-queries-initial-nodes` names, with what that page uses (components from other pages).
 `live/scene-download.ts` connects once to find the pages, then once per page, four at a time, and
-writes every zstd frame to that page's file as it arrives.
+writes every zstd frame to that page's file as it arrives. When the first connection (page `0:1`)
+lists no pages, it asks once more without naming a page. If that lists none either, the error
+names the message types, `access` and SIGNAL names each connection received.
 
 JAgentDesk keeps the file the same way: a page at a time (`figma/paged-copy.ts`). Each page's
 frames, plus the hidden `internalOnly` canvas of local styles and variables, are merged on their

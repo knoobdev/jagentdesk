@@ -6,6 +6,31 @@ import { FigmaError } from "../errors.js";
 // `tracking_session_id` and the `scenegraph-queries-initial-nodes` value (the page the server
 // sends whole) are swapped, with plain string edits (`URL.searchParams` would percent-encode the
 // colon and add `=` to the bare `file-load-streaming-compression` flag).
+//
+// Parameters that belong to the one page load the sign-in window made are dropped
+// (PER_LOAD_PARAMS). figma.com's loader (`mpGlobal.url` in the page's early script) opens a file
+// from a checkpoint when the page offers one: it downloads a snapshot over HTTP, then connects with
+// `reconnect-key`, `reconnect-sequence-number`, `initialFileVersion` and `previousLoadMode=full`
+// and without `scenegraph-queries-initial-nodes`. The server then sends only what changed since
+// that snapshot. Kept in the template, every later connection asked for those changes, never got
+// the DOCUMENT or its pages, and the import of a real file failed with "Figma sent no pages"
+// (fcreal, 2026-12-06).
+
+/**
+ * Query parameters of one page load, never replayed: checkpoint reconnect, a pinned file version,
+ * the page's script hash, log tags and the reload flag (sent as `recentReload=0`).
+ */
+const PER_LOAD_PARAMS = new Set([
+  "reconnect-key",
+  "reconnect-sequence-number",
+  "initialFileVersion",
+  "previousLoadMode",
+  "target-file-version",
+  "fullscreen-script-hash",
+  "tag-for-logging",
+  "canvas-query-skip-containers",
+  "force-dpl-journaled-reconnect",
+]);
 
 /** Tests point the allowed sync origin at a local fake (`ws://127.0.0.1:<port>`); never a proxy. */
 export const LIVE_ORIGIN_ENV = "JAGENTDESK_FIGCRAFT_FIGMA_MULTIPLAYER_ORIGIN";
@@ -29,14 +54,39 @@ export function multiplayerTemplate(
   const match = /\/api\/multiplayer\/([A-Za-z0-9]+)/.exec(raw);
   if (!match)
     throw new FigmaError("invalid_input", "The sign-in did not capture Figma's sync address.");
-  return raw.trim().replace(match[0], "/api/multiplayer/{fileKey}");
+  return withoutLoadParams(raw.trim().replace(match[0], "/api/multiplayer/{fileKey}"));
+}
+
+/** `url` without the parameters of the load it was captured from (PER_LOAD_PARAMS). */
+export function withoutLoadParams(url: string): string {
+  const query = url.indexOf("?");
+  if (query < 0) return url;
+  const kept = url
+    .slice(query + 1)
+    .split("&")
+    .filter((pair) => pair && !PER_LOAD_PARAMS.has(pair.split("=")[0]))
+    .map((pair) => (pair.split("=")[0] === "recentReload" ? "recentReload=0" : pair));
+  return `${url.slice(0, query)}?${kept.join("&")}`;
 }
 
 export function urlForFile(template: string, fileKey: string, tracking = trackingId()): string {
-  const url = template.replace("{fileKey}", fileKey);
+  // Templates stored before PER_LOAD_PARAMS existed still carry them.
+  const url = withoutLoadParams(template.replace("{fileKey}", fileKey));
   return /tracking_session_id=[^&]*/.test(url)
     ? url.replace(/tracking_session_id=[^&]*/, `tracking_session_id=${tracking}`)
     : url;
+}
+
+/** The `scenegraph-queries-initial-nodes` value of `url`, if any. */
+export function initialNodeOf(url: string): string | null {
+  return /[?&]scenegraph-queries-initial-nodes=([^&]*)/.exec(url)?.[1] ?? null;
+}
+
+/** The same address without `scenegraph-queries-initial-nodes`: the server picks what to send. */
+export function withoutInitialNode(url: string): string {
+  return url.replace(/([?&])scenegraph-queries-initial-nodes=[^&]*(&?)/, (_all, lead, tail) =>
+    tail ? lead : "",
+  );
 }
 
 /** The same address asking for `nodeId` (a page) whole; added when the capture had none. */

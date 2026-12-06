@@ -594,6 +594,29 @@ export interface FakeMultiplayerLarge {
   close(): Promise<void>;
   /** Other people on the file (spec A48.e1). */
   presence: FakePresence;
+  /** The full upgrade URL of each connection, in order. */
+  urls: string[];
+  /**
+   * Answer like figma.com did to the sign-in window (fcreal): JOIN_START with `access`,
+   * `stableSessionID` and `fileVersion`, an empty NODE_CHANGES with the real envelope fields,
+   * then the page, SCENE_GRAPH_REPLY, SIGNALs, JOIN_END and a CLIENT_BROADCAST.
+   */
+  realEnvelope: boolean;
+  /**
+   * Nodes the file doesn't have: a connection asking for one gets no NODE_CHANGES with nodes
+   * (the same as a checkpoint reconnect, below).
+   */
+  absentNodes: Set<string>;
+}
+
+/**
+ * A sync address as figma.com's loader builds it after downloading a checkpoint (`mpGlobal.url`
+ * in the page's early script, read 2026-12-06): no `scenegraph-queries-initial-nodes`, plus
+ * `previousLoadMode=full`, `reconnect-key`, `reconnect-sequence-number` and `initialFileVersion`.
+ * Made-up values.
+ */
+export function fakeCheckpointUrl(origin: string, fileKey = "LargeFileKey0001"): string {
+  return `${origin}/api/multiplayer/${fileKey}?role=editor&tracking_session_id=AAAAAAAAAAAAAAAA&version=283&recentReload=1&file-load-streaming-compression&use-incremental-for-editors=1&user-id=1000000000000000001&client_release=0000000000000000000000000000000000000000&previousLoadMode=full&reconnect-key=00000000-0000-4000-8000-000000000000&reconnect-sequence-number=4242&initialFileVersion=77`;
 }
 
 export async function startFakeMultiplayerLarge(
@@ -617,6 +640,9 @@ export async function startFakeMultiplayerLarge(
     peakOpen: 0,
     received: [],
     presence: new FakePresence(),
+    urls: [],
+    realEnvelope: false,
+    absentNodes: new Set(),
     close: async () => {
       state.presence.stop();
       for (const client of wss.clients) client.terminate();
@@ -635,9 +661,13 @@ export async function startFakeMultiplayerLarge(
       socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
       return;
     }
-    const node = decodeURIComponent(
-      /scenegraph-queries-initial-nodes=([^&]*)/.exec(request.url)?.[1] ?? "0:1",
-    );
+    state.urls.push(request.url);
+    // A checkpoint reconnect asks for what changed since the snapshot, not for a page.
+    const node = /[?&]reconnect-key=/.test(request.url)
+      ? "checkpoint"
+      : decodeURIComponent(
+          /scenegraph-queries-initial-nodes=([^&]*)/.exec(request.url)?.[1] ?? "head",
+        );
     state.initialNodes.push(node);
     const sessionID = 1000 + state.connections;
     wss.handleUpgrade(request, socket, head, (ws) => {
@@ -675,7 +705,43 @@ export async function startFakeMultiplayerLarge(
       ).catch(() => undefined);
     });
     await send(ws, figWireFrame(schemaBytes));
-    await send(ws, encodeFrame(schema, { type: "JOIN_START", sessionID }));
+    const real = state.realEnvelope;
+    await send(
+      ws,
+      encodeFrame(
+        schema,
+        real
+          ? {
+              type: "JOIN_START",
+              sessionID,
+              stableSessionID: `stable-${sessionID}`,
+              access: "edit",
+              fileVersion: 77,
+            }
+          : { type: "JOIN_START", sessionID },
+      ),
+    );
+    const envelope = {
+      type: "NODE_CHANGES",
+      sessionID,
+      ackID: 0,
+      blobBaseIndex: 0,
+      reconnectSequenceNumber: 4243,
+      nodeChangeOrder: "0",
+      blobs: [],
+      nodeChanges: [],
+    };
+    const signals = ["FILE_LOADED", "PRESENCE_READY"].map((signalName) =>
+      encodeFrame(schema, { type: "SIGNAL", signalName, signalPayload: "{}" }),
+    );
+    if (node === "checkpoint" || state.absentNodes.has(node)) {
+      // Changes since the snapshot (none here): no DOCUMENT, no pages.
+      await send(ws, encodeFrame(schema, envelope));
+      for (const signal of signals) await send(ws, signal);
+      await send(ws, encodeFrame(schema, { type: "JOIN_END", sessionID }));
+      return;
+    }
+    if (real) await send(ws, encodeFrame(schema, envelope));
     const file = pageIds.has(node)
       ? path.join(dir, `page-${node.replace(":", "_")}.frames`)
       : path.join(dir, "head.frames");
@@ -691,7 +757,23 @@ export async function startFakeMultiplayerLarge(
       await send(ws, frame);
       sent += 1;
     }
+    if (real) {
+      const [sessionPart, localPart] = (pageIds.has(node) ? node : "0:0").split(":").map(Number);
+      await send(
+        ws,
+        encodeFrame(schema, {
+          type: "SCENE_GRAPH_REPLY",
+          ackID: 0,
+          sceneGraphQueries: [
+            { startingNode: { sessionID: 0, localID: 0 }, depth: 1 },
+            { startingNode: { sessionID: sessionPart, localID: localPart }, depth: 0 },
+          ],
+        }),
+      );
+      for (const signal of signals) await send(ws, signal);
+    }
     await send(ws, encodeFrame(schema, { type: "JOIN_END", sessionID }));
+    if (real) await send(ws, encodeFrame(schema, { type: "CLIENT_BROADCAST" }));
     state.presence.join(ws, schema);
   }
   await new Promise<void>((resolve) => server.listen(input.port ?? 0, "127.0.0.1", resolve));
@@ -702,7 +784,8 @@ export async function startFakeMultiplayerLarge(
 }
 
 /** The captured URL asking for `node` (string edits, as the product keeps the query raw). */
-export function fakeUrlFor(capturedUrl: string, node: string): string {
+export function fakeUrlFor(capturedUrl: string, node: string | null): string {
+  if (node === null) return capturedUrl.replace(/&scenegraph-queries-initial-nodes=[^&]*/, "");
   return capturedUrl.replace(
     /scenegraph-queries-initial-nodes=[^&]*/,
     `scenegraph-queries-initial-nodes=${node}`,
