@@ -55,6 +55,11 @@ function createParentManager() {
       return () => listeners.delete(listener);
     }),
     hasPendingWakeup: vi.fn(() => pendingWakeup.value),
+    // Paseo #11969: a running turn is pending work unless finish notices alone started it.
+    hasPendingTurnWork: vi.fn(
+      (agentId: string) => ({ parent, child })[agentId]?.lifecycle === "running",
+    ),
+    wasTurnNotificationOnly: vi.fn(() => false),
     onStop: vi.fn(() => () => {}),
     canSteer: vi.fn(() => false),
     // Finish notices default to steer (Paseo #11915); an idle parent has no turn to steer, so
