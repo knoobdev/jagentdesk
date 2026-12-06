@@ -22,7 +22,7 @@ fn pane_over_stripes(g: Glass, radius: f64) -> (Document, NodeId, NodeId) {
     n.transform = Affine::translate((300.0, 220.0));
     n.corners.radii = [radius; 4];
     n.fills = vec![Paint::solid(Color { a: 0.1, ..Color::WHITE })];
-    n.effects = vec![Effect { kind: EffectKind::Glass(g), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Glass(g), visible: true }]).into();
     (d, p, pane)
 }
 
@@ -73,7 +73,7 @@ fn the_light_is_a_line_on_the_bevel() {
     let g = Glass { depth: 300.0, light_angle: -90.0, light_intensity: 1.0, frost: 0.0, refraction: 0.0, ..Glass::default() };
     let n = d.get_mut(pane).unwrap();
     n.fills.clear();
-    n.effects = vec![Effect { kind: EffectKind::Glass(g), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Glass(g), visible: true }]).into();
     let full = render_view_single(&d, p, &View { origin: (0.0, 0.0), scale: 2.0, width: 1400, height: 1400 }, &Options::default()).unwrap();
     let row = &full.data()[700 * 1400 * 4..][..1400 * 4];
     let red: Vec<u8> = row.chunks(4).map(|px| px[0]).collect();
@@ -166,7 +166,7 @@ fn pane(g: Glass, x: f64, y: f64, w: f64, h: f64) -> (Document, NodeId, NodeId) 
     n.transform = Affine::translate((x, y));
     n.corners.radii = [12.0; 4];
     n.corners.smoothing = 0.6;
-    n.effects = vec![Effect { kind: EffectKind::Glass(g), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Glass(g), visible: true }]).into();
     (d, p, pane)
 }
 
@@ -204,7 +204,7 @@ fn kept_fields_render_the_same_pixels_as_fresh_ones() {
 #[test]
 fn what_the_shape_depends_on_works_it_out_again_and_nothing_else_does() {
     let (mut d, p, pane) = pane(Glass::default(), 40.0, 30.0, 223.0, 149.0);
-    let set = |d: &mut Document, g: Glass| d.get_mut(pane).unwrap().effects = vec![Effect { kind: EffectKind::Glass(g), visible: true }];
+    let set = |d: &mut Document, g: Glass| d.get_mut(pane).unwrap().effects = (vec![Effect { kind: EffectKind::Glass(g), visible: true }]).into();
     // Asked for twice: kept.
     let _ = render(&d, p, (0.0, 0.0), 1.0);
     let _ = render(&d, p, (0.0, 0.0), 1.0);

@@ -28,7 +28,7 @@ fn sharp(offset: (f64, f64), spread: f64) -> Shadow {
 fn square(fills: Vec<Paint>, effects: Vec<Effect>) -> (Document, NodeId) {
     let (mut d, p) = page();
     let r = rect(&mut d, p, (50.0, 50.0, 40.0, 40.0), fills);
-    d.get_mut(r).unwrap().effects = effects;
+    d.get_mut(r).unwrap().effects = effects.into();
     (d, r)
 }
 
@@ -110,18 +110,18 @@ fn blurs_spread_by_a_gaussian_of_half_the_radius() {
     // Drop shadow of a white 120 × 120 square at (40, 40), black, no offset.
     let (mut d, p) = page();
     let r = rect(&mut d, p, (40.0, 40.0, 120.0, 120.0), vec![Paint::solid(Color::WHITE)]);
-    d.get_mut(r).unwrap().effects = vec![fx(EffectKind::DropShadow(Shadow { radius: 20.0, ..sharp((0.0, 0.0), 0.0) }))];
+    d.get_mut(r).unwrap().effects = (vec![fx(EffectKind::DropShadow(Shadow { radius: 20.0, ..sharp((0.0, 0.0), 0.0) }))]).into();
     let shadow = render(&d);
     // Layer blur of a black square, same place.
     let (mut d, p) = page();
     let r = rect(&mut d, p, (40.0, 40.0, 120.0, 120.0), vec![Paint::solid(Color::BLACK)]);
-    d.get_mut(r).unwrap().effects = vec![fx(EffectKind::LayerBlur(Blur::uniform(20.0)))];
+    d.get_mut(r).unwrap().effects = (vec![fx(EffectKind::LayerBlur(Blur::uniform(20.0)))]).into();
     let layer = render(&d);
     // Background blur: black left of x = 160 seen through a clear pane across the edge.
     let (mut d, p) = page();
     rect(&mut d, p, (0.0, 0.0, 160.0, 200.0), vec![Paint::solid(Color::BLACK)]);
     let pane = rect(&mut d, p, (110.0, 40.0, 90.0, 120.0), vec![]);
-    d.get_mut(pane).unwrap().effects = vec![fx(EffectKind::BackgroundBlur(Blur::uniform(20.0)))];
+    d.get_mut(pane).unwrap().effects = (vec![fx(EffectKind::BackgroundBlur(Blur::uniform(20.0)))]).into();
     let back = render(&d);
     // (blur, pixel column, its centre's distance past the edge at x = 160)
     let rows = [
@@ -215,10 +215,10 @@ fn effects_on_a_group_apply_to_the_group_as_a_whole() {
         let red = rect(&mut d, g, (40.0, 40.0, 40.0, 40.0), vec![Paint::solid(hex("FF0000"))]);
         let shadow = vec![fx(EffectKind::DropShadow(sharp((10.0, 10.0), 0.0)))];
         if on_group {
-            d.get_mut(g).unwrap().effects = shadow;
+            d.get_mut(g).unwrap().effects = shadow.into();
         } else {
             for id in [blue, red] {
-                d.get_mut(id).unwrap().effects = shadow.clone();
+                d.get_mut(id).unwrap().effects = shadow.clone().into();
             }
         }
         let pix = render(&d);
@@ -249,9 +249,9 @@ fn a_containers_effects_reach_past_what_its_children_paint() {
             let node = d.get_mut(c).unwrap();
             node.clip = false;
             node.fills.clear();
-            node.effects = effects.clone();
+            node.effects = effects.clone().into();
             let r = rect(&mut d, c, (x, y, w, h), vec![Paint::solid(hex("FF0000"))]);
-            d.get_mut(r).unwrap().effects = child_fx.clone();
+            d.get_mut(r).unwrap().effects = child_fx.clone().into();
             if room {
                 rect(&mut d, c, (-200.0, -200.0, 600.0, 600.0), vec![]);
             }
@@ -308,12 +308,12 @@ fn effects_reach_as_far_under_a_scaled_or_turned_transform() {
             let n = d.create(p, kind.clone(), "N", 0.0, 0.0, 100.0, 100.0).unwrap();
             if let Some(cfx) = &child_fx {
                 let r = rect(&mut d, n, (0.0, 0.0, 100.0, 100.0), vec![Paint::solid(hex("FF0000"))]);
-                d.get_mut(r).unwrap().effects = with_room(cfx.clone());
+                d.get_mut(r).unwrap().effects = with_room(cfx.clone()).into();
             }
             let node = d.get_mut(n).unwrap();
             node.fills = vec![Paint::solid(hex("FF0000"))];
             node.transform = xf;
-            node.effects = with_room(effects.clone());
+            node.effects = with_room(effects.clone()).into();
             (d, n)
         };
         let ((d, n), (truth, _)) = (scene(false), scene(true));
@@ -339,7 +339,7 @@ fn effects_reach_as_far_under_a_tiny_scale() {
         let r = rect(&mut d, p, (0.0, 0.0, w, w), vec![Paint::solid(hex("FF0000"))]);
         let n = d.get_mut(r).unwrap();
         n.transform = figcraft_geom::kurbo::Affine::scale(100.0 / w);
-        n.effects = vec![fx(EffectKind::DropShadow(sharp((0.0, 80.0), 0.0)))];
+        n.effects = (vec![fx(EffectKind::DropShadow(sharp((0.0, 80.0), 0.0)))]).into();
         d
     };
     let v = View { origin: (-100.0, -100.0), scale: 1.0, width: 400, height: 400 };
@@ -361,7 +361,7 @@ fn a_spread_counts_once_in_an_export() {
         let r = rect(&mut d, p, (0.0, 0.0, 100.0, 100.0), vec![Paint::solid(hex("FF0000"))]);
         let n = d.get_mut(r).unwrap();
         n.transform = figcraft_geom::kurbo::Affine::scale(scale);
-        n.effects = vec![fx(EffectKind::DropShadow(sharp((0.0, 0.0), 20.0)))];
+        n.effects = (vec![fx(EffectKind::DropShadow(sharp((0.0, 0.0), 20.0)))]).into();
         let px = render_node(&d, r, 1.0).unwrap();
         assert_eq!((px.width(), px.height()), (side, side), "at scale {scale}");
     }
@@ -417,7 +417,7 @@ fn inner_shadows_paint_inside_over_the_fills_under_strokes_and_children() {
         let r = d.create(p, kind, "S", 50.0, 50.0, 40.0, 40.0).unwrap();
         let n = d.get_mut(r).unwrap();
         n.fills = vec![Paint::solid(Color::WHITE)];
-        n.effects = vec![fx(EffectKind::InnerShadow(sharp(offset, spread)))];
+        n.effects = (vec![fx(EffectKind::InnerShadow(sharp(offset, spread)))]).into();
         if let Some(f) = extra {
             f(&mut d, r);
         }
@@ -476,7 +476,7 @@ fn background_blur_shows_through_the_fill_inside_the_shape() {
         let (mut d, p) = page();
         rect(&mut d, p, (0.0, 0.0, 100.0, 200.0), vec![Paint::solid(Color::BLACK)]);
         let pane = rect(&mut d, p, (50.0, 50.0, 100.0, 100.0), fills);
-        d.get_mut(pane).unwrap().effects = vec![fx(EffectKind::BackgroundBlur(Blur::uniform(20.0)))];
+        d.get_mut(pane).unwrap().effects = (vec![fx(EffectKind::BackgroundBlur(Blur::uniform(20.0)))]).into();
         let got = px(&render(&d), x, y);
         assert!(near(got, want, 8), "{why}: {got:?} want {want:?}");
     }
@@ -522,7 +522,7 @@ fn exports_include_what_effects_paint_outside_the_layer() {
     // A clipping frame exports its shadow too.
     let (mut d, p) = page();
     let f = d.create(p, NodeKind::Frame, "F", 50.0, 50.0, 40.0, 40.0).unwrap();
-    d.get_mut(f).unwrap().effects = vec![fx(EffectKind::DropShadow(sharp((0.0, 10.0), 0.0)))];
+    d.get_mut(f).unwrap().effects = (vec![fx(EffectKind::DropShadow(sharp((0.0, 10.0), 0.0)))]).into();
     assert!(render_node(&d, f, 1.0).unwrap().height() >= 50, "frame shadow exported");
 }
 
@@ -556,7 +556,7 @@ fn blurred_frame(radius: f64) -> Pixmap {
     let f = d.create(p, NodeKind::Frame, "Square", 156.0, 156.0, 200.0, 200.0).unwrap();
     let n = d.get_mut(f).unwrap();
     n.fills = vec![Paint::solid(Color::BLACK)];
-    n.effects = vec![fx(EffectKind::LayerBlur(Blur::uniform(radius)))];
+    n.effects = (vec![fx(EffectKind::LayerBlur(Blur::uniform(radius)))]).into();
     let view = View { origin: (0.0, 0.0), scale: 1.0, width: 512, height: 512 };
     render_view(&d, p, &view, &Options::default()).unwrap()
 }

@@ -52,7 +52,8 @@ fn scene(kind: NodeKind, blend: BlendMode, fills: Vec<Paint>, effects: Vec<Effec
     let (mut d, p) = backdrop();
     let id = d.create(p, kind, "L", 20.0, 40.0, 160.0, 120.0).unwrap();
     let n = d.get_mut(id).unwrap();
-    (n.fills, n.effects, n.blend) = (fills, effects, blend);
+    (n.fills, n.blend) = (fills, blend);
+    n.effects = effects.into();
     render(&d)
 }
 
@@ -114,7 +115,8 @@ fn a_nested_pass_through_frames_fills_blend_with_the_backdrop_under_shadows() {
         let (mut d, p) = backdrop();
         let outer = d.create(p, NodeKind::Frame, "Outer", 20.0, 40.0, 160.0, 120.0).unwrap();
         let n = d.get_mut(outer).unwrap();
-        (n.fills, n.effects, n.blend) = (vec![], effects.clone(), BlendMode::PassThrough);
+        (n.fills, n.blend) = (vec![], BlendMode::PassThrough);
+        n.effects = effects.clone().into();
         let inner = d.create(outer, NodeKind::Frame, "Inner", 0.0, 0.0, 160.0, 120.0).unwrap();
         let n = d.get_mut(inner).unwrap();
         (n.fills, n.blend) = (vec![blended("FFFF00", 1.0, BlendMode::Multiply)], BlendMode::PassThrough);
@@ -129,7 +131,8 @@ fn text_in_frame(effects: Vec<Effect>, base: bool) -> Pixmap {
     let (mut d, p) = backdrop();
     let frame = d.create(p, NodeKind::Frame, "Frame", 20.0, 40.0, 160.0, 120.0).unwrap();
     let n = d.get_mut(frame).unwrap();
-    (n.fills, n.effects, n.blend) = (vec![], effects, BlendMode::PassThrough);
+    (n.fills, n.blend) = (vec![], BlendMode::PassThrough);
+    n.effects = effects.into();
     let mut td = figcraft_doc::TextData::new("MM");
     td.style.font_size = 72.0;
     let fills = Some(vec![blended("FFFF00", 1.0, BlendMode::Multiply)]);

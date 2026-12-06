@@ -726,10 +726,11 @@ mod tests {
             &s.execute("vector.create", &json!({"path": "M0 0 H24 V24 H0 Z", "name": "effect icon", "props": {"fill": "#FFFFFF"}})).unwrap()["id"],
         )
         .unwrap();
-        s.doc_mut().unwrap().get_mut(vector).unwrap().effects = vec![
+        s.doc_mut().unwrap().get_mut(vector).unwrap().effects = (vec![
             figcraft_doc::Effect { kind: EffectKind::LayerBlur(figcraft_doc::Blur::uniform(8.0)), visible: true },
             figcraft_doc::Effect { kind: EffectKind::DropShadow(Shadow { radius: 4.0, offset: (3.0, 4.0), ..Default::default() }), visible: true },
-        ];
+        ])
+        .into();
         let html = code_for(s.doc().unwrap(), vector, CodeLang::Html);
         assert!(!html.contains("filter: blur(") && !html.contains("box-shadow:"), "the SVG owns these effects: {html}");
         let svg = embedded_svgs(&html);

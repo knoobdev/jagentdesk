@@ -67,7 +67,7 @@ fn make_sticky(doc: &mut Document, parent: NodeId, at: (f64, f64), text: &str, c
     let id = add(doc, parent, NodeKind::Frame, "Sticky", at, (STICKY, STICKY), |n| {
         n.fills = vec![Paint::solid(color)];
         n.corners.radii = [2.0; 4];
-        n.effects = vec![soft_shadow()];
+        n.effects = (vec![soft_shadow()]).into();
         n.clip = false;
         n.layout = Some(Box::new(AutoLayout {
             mode: LayoutMode::Vertical,
@@ -353,7 +353,7 @@ pub(super) fn stamp_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let id = add(doc, page, NodeKind::Frame, stamp.label(), (x - half, y - half), (STAMP_SIZE, STAMP_SIZE), |n| {
         n.fills = vec![Paint::solid(stamp.color())];
         n.corners.radii = [half; 4];
-        n.effects = vec![soft_shadow()];
+        n.effects = (vec![soft_shadow()]).into();
         n.clip = false;
         n.board = Some(BoardItem::Stamp { stamp, author, on });
     })?;

@@ -17,7 +17,7 @@ fn chain(d: &mut Document, parent: NodeId, levels: usize, shadowed: bool) -> (No
         let n = d.get_mut(at).unwrap();
         n.fills.clear();
         if shadowed {
-            n.effects = vec![Effect::of_type("DROP_SHADOW").unwrap()];
+            n.effects = (vec![Effect::of_type("DROP_SHADOW").unwrap()]).into();
         }
         first.get_or_insert(at);
     }

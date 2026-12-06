@@ -13,7 +13,7 @@ fn square(kind: EffectKind) -> (Document, NodeId) {
     let r = d.create(p, NodeKind::Rectangle, "R", 50.0, 50.0, 100.0, 100.0).unwrap();
     let n = d.get_mut(r).unwrap();
     n.fills = vec![Paint::solid(Color::from_hex("808080").unwrap())];
-    n.effects = vec![Effect { kind, visible: true }];
+    n.effects = (vec![Effect { kind, visible: true }]).into();
     (d, r)
 }
 
@@ -175,7 +175,8 @@ fn texture_moves_far_into_a_wide_layer_stay_put() {
     let stops = (0..=800).map(|i| ColorStop { position: i as f32 / 800.0, color: if i % 2 == 0 { Color::BLACK } else { Color::WHITE } }).collect();
     n.fills = vec![Paint::gradient(Gradient { kind: GradientKind::Linear, stops, from: (0.0, 0.5), to: (1.0, 0.5), width: (0.0, 1.0) })];
     n.effects =
-        vec![Effect { kind: EffectKind::Texture(Texture { size: 1.0, radius: 12.0, clip_to_shape: false, ..Texture::default() }), visible: true }];
+        (vec![Effect { kind: EffectKind::Texture(Texture { size: 1.0, radius: 12.0, clip_to_shape: false, ..Texture::default() }), visible: true }])
+            .into();
     let view = |x: f64, w: u32| View { origin: (x, -20.0), scale: 1.0, width: w, height: 100 };
     let mut a = Pixmap::new(2440, 100).unwrap();
     render_nodes_into(&d, &[r], &view(-20.0, 2440), &mut a);

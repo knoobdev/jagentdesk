@@ -384,7 +384,7 @@ fn kind_from_node(t: &str, n: &Node) -> Option<StyleKind> {
         "paint" | "color" | "fill" => StyleKind::Paint { paints: n.fills.clone() },
         "stroke" => StyleKind::Paint { paints: n.strokes.clone() },
         "text" => StyleKind::Text { style: text_style_of(n, None)?, paragraph: Box::new(paragraph_style_of(n, None)?) },
-        "effect" => StyleKind::Effect { effects: n.effects.clone() },
+        "effect" => StyleKind::Effect { effects: (*n.effects).clone() },
         "grid" => StyleKind::Grid { grids: (*n.grids).clone() },
         _ => return None,
     })
@@ -472,7 +472,7 @@ pub fn apply_style_ref(doc: &mut Document, id: NodeId, field: &str, sid: Option<
             n.styles.stroke = Some(id.clone());
         }
         ("effectStyle", Some(Style { kind: StyleKind::Effect { effects }, id, .. })) => {
-            n.effects = effects.clone();
+            n.effects = effects.clone().into();
             n.styles.effect = Some(id.clone());
         }
         ("gridStyle", Some(Style { kind: StyleKind::Grid { grids }, id, .. })) => {

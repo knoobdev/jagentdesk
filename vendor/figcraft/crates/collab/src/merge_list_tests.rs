@@ -17,7 +17,7 @@ fn files() -> (Document, Document, Document, NodeId) {
     let n = base.get_mut(r).unwrap();
     n.fills = vec![Paint::solid(Color::BLACK), Paint::solid(Color::WHITE)];
     n.strokes = vec![Paint::solid(Color::BLACK)];
-    n.effects = vec![Effect::drop_shadow(), Effect::layer_blur()];
+    n.effects = (vec![Effect::drop_shadow(), Effect::layer_blur()]).into();
     let mut branch = base.clone();
     branch.set_client_id(base.highest_id_space() + 1);
     let main = base.clone();

@@ -424,10 +424,11 @@ fn a_shadow_cast_from_a_blurred_layer_draws_the_same_in_a_cut_view() {
     let b = d.create(page, NodeKind::Rectangle, "B", 100.0, 0.0, 200.0, 100.0).unwrap();
     solid(d.get_mut(b).unwrap(), "20C040");
     let shadow = Shadow { color: Color::new(0.0, 0.0, 0.0, 1.0), offset: (0.0, 300.0), radius: 0.0, ..Shadow::default() };
-    d.get_mut(b).unwrap().effects = vec![
+    d.get_mut(b).unwrap().effects = (vec![
         Effect { kind: EffectKind::LayerBlur(figcraft_doc::Blur::uniform(50.0)), visible: true },
         Effect { kind: EffectKind::DropShadow(shadow), visible: true },
-    ];
+    ])
+    .into();
     let whole = View { origin: (0.0, 0.0), scale: 1.0, width: 400, height: 600 };
     let one = crate::render_view_single(&d, page, &whole, &Options::default()).unwrap();
     // The view starts below the rectangle, near the bottom of its shadow: a margin of the shadow's
@@ -443,7 +444,7 @@ fn a_shadow_cast_from_a_blurred_layer_draws_the_same_in_a_cut_view() {
 fn effect_margins_too_large_to_add_stay_large() {
     let mut n = Node::new(NodeId(1), NodeKind::Rectangle, "T", 10.0, 10.0);
     let t = figcraft_doc::Texture { radius: 1e308, ..Default::default() };
-    n.effects = vec![Effect { kind: EffectKind::Texture(t.clone()), visible: true }, Effect { kind: EffectKind::Texture(t), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Texture(t.clone()), visible: true }, Effect { kind: EffectKind::Texture(t), visible: true }]).into();
     let m = crate::draw::effect_margin(&n);
     assert_eq!(m, 2.0 * crate::draw::MAX_REACH);
 }
@@ -461,7 +462,7 @@ fn a_moved_layer_renders_where_its_effects_paint_and_no_further() {
         let p = d.first_page().unwrap();
         let id = d.create(p, NodeKind::Rectangle, "R", 300.0, 200.0, 120.0, 120.0).unwrap();
         solid(d.node_mut(id).unwrap(), "3366FF");
-        d.node_mut(id).unwrap().effects = effects;
+        d.node_mut(id).unwrap().effects = effects.into();
         let before = Arc::new(d);
         let after = edit(&before, |d| d.get_mut(id).unwrap().transform = Affine::translate((315.0, 210.0)));
         let v = View { origin: (0.0, 0.0), scale: 1.0, width: 1000, height: 800 };
@@ -514,7 +515,7 @@ fn backdrops_at_the_views_edge_patch_as_they_render() {
             let e = d.create(p, NodeKind::Rectangle, "E", -60.0, 50.0, 160.0, 200.0).unwrap();
             let n = d.node_mut(e).unwrap();
             n.fills = vec![Paint { opacity: 0.2, ..Paint::solid(Color::WHITE) }];
-            n.effects = vec![fx.clone()];
+            n.effects = (vec![fx.clone()]).into();
             let m = d.create(p, NodeKind::Rectangle, "M", from.0, from.1, 40.0, 40.0).unwrap();
             solid(d.node_mut(m).unwrap(), "00AA00");
             let before = Arc::new(d);
@@ -554,7 +555,7 @@ fn pans_patch_backdrops_at_the_edges_that_moved_in() {
         let e = d.create(p, NodeKind::Rectangle, "E", -60.0, -60.0, 500.0, 420.0).unwrap();
         let n = d.node_mut(e).unwrap();
         n.fills = vec![Paint { opacity: 0.2, ..Paint::solid(Color::WHITE) }];
-        n.effects = vec![fx];
+        n.effects = (vec![fx]).into();
         let doc = Arc::new(d);
         for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
             let mut r = Retained::default();
@@ -582,7 +583,7 @@ fn grainy_layers_patch_as_they_render() {
         let p = d.first_page().unwrap();
         let e = d.create(p, NodeKind::Rectangle, "E", 60.0, 50.0, 120.0, 90.0).unwrap();
         solid(d.get_mut(e).unwrap(), "E03030");
-        d.get_mut(e).unwrap().effects = vec![Effect { kind, visible: true }];
+        d.get_mut(e).unwrap().effects = (vec![Effect { kind, visible: true }]).into();
         let m = d.create(p, NodeKind::Rectangle, "M", 220.0, 60.0, 30.0, 30.0).unwrap();
         solid(d.get_mut(m).unwrap(), "20A060");
         let doc = Arc::new(d);

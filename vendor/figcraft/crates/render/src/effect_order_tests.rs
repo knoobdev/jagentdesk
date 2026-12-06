@@ -31,7 +31,7 @@ fn stroked(kind: NodeKind, effects: Vec<Effect>) -> (Document, NodeId) {
     n.strokes = vec![Paint::solid(hex("00FF00"))];
     n.stroke.weight = 12.0;
     n.stroke.align = StrokeAlign::Inside;
-    n.effects = effects;
+    n.effects = effects.into();
     (d, r)
 }
 
@@ -74,7 +74,7 @@ fn a_frames_children_draw_over_its_inner_shadow() {
     let n = d.get_mut(f).unwrap();
     n.fills = vec![Paint::solid(Color::WHITE)];
     n.clip = true;
-    n.effects = vec![red_inner_shadow()];
+    n.effects = (vec![red_inner_shadow()]).into();
     let c = d.create(f, NodeKind::Rectangle, "C", 0.0, 30.0, 40.0, 40.0).unwrap();
     d.get_mut(c).unwrap().fills = vec![Paint::solid(hex("0000FF"))];
     let pix = render(&d, f);

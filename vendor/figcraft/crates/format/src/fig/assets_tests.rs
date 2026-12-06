@@ -109,7 +109,7 @@ fn themed() -> Document {
             Paint { kind: PaintKind::Gradient(Box::new(g)), opacity: 1.0, visible: true, blend: BlendMode::Normal, color_alpha: 1.0 },
         ];
         n.strokes = vec![solid(0.0, 0.0, 0.0), solid(1.0, 0.0, 0.0)];
-        n.effects = vec![Effect {
+        n.effects = (vec![Effect {
             kind: EffectKind::DropShadow(Shadow {
                 color: Color::new(0.0, 0.0, 0.0, 0.25),
                 offset: (0.0, 4.0),
@@ -119,7 +119,8 @@ fn themed() -> Document {
                 show_behind: false,
             }),
             visible: true,
-        }];
+        }])
+        .into();
         bind(
             n,
             &[
@@ -454,7 +455,7 @@ fn styled() -> Document {
     doc.styles[1].description = "The brand colour".into();
     let frame = add(&mut doc, page, NodeKind::Frame, "Screen", (0.0, 0.0), (400.0, 300.0), &|n| {
         n.grids = (vec![grid.clone()]).into();
-        n.effects = vec![shadow.clone()];
+        n.effects = (vec![shadow.clone()]).into();
         n.styles.grid = Some("s-grid".into());
         n.styles.effect = Some("s-shadow".into());
     });
@@ -1138,7 +1139,7 @@ fn a_scaled_instance_keeps_main_equal_stroke_and_effect_lengths() {
         let n = doc.node_mut(id).unwrap();
         n.corners.radii = [2.0, 4.0, 6.0, 8.0];
         n.stroke.dashes = vec![4.0, 2.0];
-        n.effects = vec![Effect {
+        n.effects = (vec![Effect {
             kind: EffectKind::DropShadow(Shadow {
                 color: Color::new(0.0, 0.0, 0.0, 0.25),
                 offset: (2.0, 4.0),
@@ -1148,7 +1149,8 @@ fn a_scaled_instance_keeps_main_equal_stroke_and_effect_lengths() {
                 show_behind: false,
             }),
             visible: true,
-        }];
+        }])
+        .into();
     }
     let nodes = written(&doc);
     assert_eq!(named(&nodes, "Scaled")["symbolData"]["uniformScaleFactor"], 1.5);
@@ -1225,7 +1227,7 @@ fn a_scaled_instance_keeps_reset_lists_above_a_changed_style_link() {
         for id in [source, child] {
             let n = doc.node_mut(id).unwrap();
             let value = if id == source { Some(10.0) } else { value };
-            n.effects = value.map_or_else(Vec::new, effects);
+            n.effects = (value.map_or_else(Vec::new, effects)).into();
             n.grids = value.map_or_else(Vec::new, grids).into();
             n.styles.effect = Some(if id == source { "effect-a" } else { "effect-b" }.into());
             n.styles.grid = Some(if id == source { "grid-a" } else { "grid-b" }.into());

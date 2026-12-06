@@ -158,11 +158,11 @@ fn what_has_no_equivalent_is_left_out_and_named_once_per_kind() {
     d.get_mut(f).unwrap().fills.clear();
     for i in 0..5 {
         let r = rect(&mut d, f, &format!("Shadow {i}"), 40.0 * i as f64, 0.0, 30.0, 30.0, "FF0000");
-        d.get_mut(r).unwrap().effects = vec![Effect::drop_shadow()];
+        d.get_mut(r).unwrap().effects = (vec![Effect::drop_shadow()]).into();
     }
     let b = rect(&mut d, f, "", 0.0, 100.0, 30.0, 30.0, "00FF00");
     d.get_mut(b).unwrap().blend = BlendMode::Multiply;
-    d.get_mut(b).unwrap().effects = vec![Effect::layer_blur()];
+    d.get_mut(b).unwrap().effects = (vec![Effect::layer_blur()]).into();
     let img = rect(&mut d, f, "Photo", 100.0, 100.0, 30.0, 30.0, "000000");
     d.get_mut(img).unwrap().fills = vec![Paint::image("abc", figcraft_color::ImageScaleMode::Fill)];
     let out = export(&d, &[f], Compat::BestEffort);

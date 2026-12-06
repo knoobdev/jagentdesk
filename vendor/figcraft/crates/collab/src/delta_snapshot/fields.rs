@@ -4,7 +4,7 @@
 //! Float and paint fields therefore compare bit-for-bit or via serialized JSON so mirror
 //! encoding never drops data that legacy snapshots preserve.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use figcraft_doc::color::{BlendMode, Paint, PaintKind};
 use figcraft_doc::geom::Affine;
@@ -110,7 +110,9 @@ rare_wire!(
     Vec<Annotation>,
     Vec<CodeLink>,
     Vec<DevResource>,
-    Vec<Measurement>
+    Vec<Measurement>,
+    Vec<Effect>,
+    BTreeSet<String>
 );
 
 impl WireField<Option<AutoLayout>> for Option<Box<AutoLayout>> {

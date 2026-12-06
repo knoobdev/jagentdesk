@@ -424,7 +424,7 @@ impl Gen {
         let fx = effect(&mut self.r);
         let n = self.doc.node_mut(icon).unwrap();
         n.prop_refs.insert("visible".into(), "Show".into());
-        n.effects = vec![fx];
+        n.effects = (vec![fx]).into();
         self.doc.node_mut(label).unwrap().prop_refs.insert("characters".into(), "Label".into());
         let props = BTreeMap::from([("Show".to_string(), Value::Bool(false)), ("Label".to_string(), Value::String("Hi".into()))]);
         let inst = self.instance(comp, page, props);
@@ -1349,7 +1349,7 @@ fn a_glass_frost_is_written_as_it_draws() {
         let mut doc = Document::new("glass");
         let page = doc.first_page().unwrap();
         let r = doc.create(page, NodeKind::Rectangle, "Pane", 0.0, 0.0, 24.0, 24.0).unwrap();
-        doc.get_mut(r).unwrap().effects = vec![Effect { kind: EffectKind::Glass(Glass { frost, ..Glass::default() }), visible: true }];
+        doc.get_mut(r).unwrap().effects = (vec![Effect { kind: EffectKind::Glass(Glass { frost, ..Glass::default() }), visible: true }]).into();
         let (bytes, _) = export(&doc, None).unwrap();
         let archive = Archive::open(&bytes).unwrap();
         let (schema, message) = decode_canvas(&archive.canvas).unwrap();

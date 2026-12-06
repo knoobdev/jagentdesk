@@ -33,7 +33,7 @@ fn scene() -> (Document, NodeId, NodeId, NodeId) {
     n.transform = Affine::translate((300.0, 220.0));
     n.corners.radii = [40.0; 4];
     n.fills = vec![Paint::solid(Color { a: 0.1, ..Color::WHITE })];
-    n.effects = vec![Effect { kind: EffectKind::Glass(Glass::default()), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Glass(Glass::default()), visible: true }]).into();
     (d, p, pane, card)
 }
 
@@ -77,7 +77,7 @@ fn canvas(d: &Document, p: NodeId, scale: f64, edit: impl Fn(&mut Document, u32)
 }
 
 fn set_glass(d: &mut Document, pane: NodeId, g: Glass) {
-    d.get_mut(pane).unwrap().effects = vec![Effect { kind: EffectKind::Glass(g), visible: true }];
+    d.get_mut(pane).unwrap().effects = (vec![Effect { kind: EffectKind::Glass(g), visible: true }]).into();
 }
 
 /// Writes the bench scene's render (rendered twice, so a kept shape is read) to the PNG named by

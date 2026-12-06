@@ -799,7 +799,7 @@ impl<'a> Ctx<'a> {
         let mut stroke = (*n.stroke).clone();
         props::stroke_props(j, &mut stroke);
         n.stroke = stroke.into();
-        n.effects = props::effects(self, j);
+        n.effects = (props::effects(self, j)).into();
         if n.kind.has_corner_radius() {
             props::corners(j, &mut n.corners.radii, &mut n.corners.smoothing);
         }
@@ -1074,7 +1074,7 @@ impl<'a> Ctx<'a> {
                     "fill"
                 }
                 StyleKind::Effect { effects } => {
-                    sample.effects.clone_from(effects);
+                    sample.effects = effects.clone().into();
                     "effect"
                 }
                 StyleKind::Grid { grids } => {
@@ -1101,7 +1101,7 @@ impl<'a> Ctx<'a> {
             let (kind, target) = match slot.as_str() {
                 "fill" | "fills" => (StyleKind::Paint { paints: n.fills.clone() }, &mut n.styles.fill),
                 "stroke" | "strokes" => (StyleKind::Paint { paints: n.strokes.clone() }, &mut n.styles.stroke),
-                "effect" | "effects" => (StyleKind::Effect { effects: n.effects.clone() }, &mut n.styles.effect),
+                "effect" | "effects" => (StyleKind::Effect { effects: (*n.effects).clone() }, &mut n.styles.effect),
                 "grid" | "grids" => (StyleKind::Grid { grids: (*n.grids).clone() }, &mut n.styles.grid),
                 "text" => match &n.kind {
                     NodeKind::Text(t) => {

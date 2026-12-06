@@ -80,7 +80,7 @@ fn a_copied_effect_replaces_an_effect_row_or_adds_one() {
     assert_eq!(node(&s, b).effects, vec![e.clone()]);
     // With no row: it adds one on top.
     ex(&mut s, "effect.paste", json!({"ids": [b]}));
-    assert_eq!(node(&s, b).effects, [e.clone(), e]);
+    assert_eq!(*node(&s, b).effects, [e.clone(), e]);
     ex(&mut s, "edit.undo", json!({}));
     assert_eq!(node(&s, b).effects.len(), 1);
     let Effect { kind: EffectKind::DropShadow(shadow), visible } = node(&s, b).effects[0].clone() else {

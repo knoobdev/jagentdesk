@@ -12,7 +12,7 @@ fn imported(effects: Value) -> (Vec<figcraft_doc::Effect>, Vec<String>) {
         ]}
     ]}});
     let (doc, warnings) = import(&file, &no_images).unwrap();
-    (doc.nodes().find(|n| n.name == "S").unwrap().effects.clone(), warnings)
+    ((*doc.nodes().find(|n| n.name == "S").unwrap().effects).clone(), warnings)
 }
 
 #[test]

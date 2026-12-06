@@ -57,7 +57,7 @@ fn blur_elsewhere() -> (Arc<Document>, NodeId, NodeId) {
     }
     let other = d.add_page("Other");
     let frosted = d.create(other, NodeKind::Rectangle, "Frosted", 0.0, 0.0, 400.0, 300.0).unwrap();
-    d.get_mut(frosted).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(1000.0)), visible: true }];
+    d.get_mut(frosted).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(1000.0)), visible: true }]).into();
     (Arc::new(d), p, shape.unwrap())
 }
 
@@ -80,7 +80,7 @@ fn a_blur_on_the_page_still_renders_full_when_it_reaches_past_a_patch() {
     // The same blur on the page shown.
     let doc = edit(&doc, |d| {
         let frosted = d.create(p, NodeKind::Rectangle, "Frosted", 300.0, 200.0, 200.0, 150.0).unwrap();
-        d.get_mut(frosted).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(1000.0)), visible: true }];
+        d.get_mut(frosted).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(1000.0)), visible: true }]).into();
     });
     let v = View { origin: (0.0, 0.0), scale: 1.0, width: 700, height: 500 };
     let mut r = Retained::default();
@@ -134,7 +134,7 @@ fn a_grainy_layer_patches_as_it_renders_after_a_zoom() {
     let grainy = d.create(p, NodeKind::Rectangle, "Grain", 60.0, 50.0, 120.0, 90.0).unwrap();
     solid(&mut d, grainy, "E03030");
     let noise = figcraft_doc::Noise { size: 0.5, density: 0.4, color: Color::BLACK, ..Default::default() };
-    d.get_mut(grainy).unwrap().effects = vec![Effect { kind: EffectKind::Noise(noise), visible: true }];
+    d.get_mut(grainy).unwrap().effects = (vec![Effect { kind: EffectKind::Noise(noise), visible: true }]).into();
     let other = d.add_page("Other");
     let far = d.create(other, NodeKind::Rectangle, "Far", 0.0, 0.0, 10.0, 10.0).unwrap();
     solid(&mut d, far, "2040E0");
@@ -194,13 +194,13 @@ fn backdrops_here_and_wider_elsewhere() -> (Arc<Document>, NodeId, NodeId) {
     let n = d.get_mut(pane).unwrap();
     n.corners.radii = [24.0; 4];
     n.fills = vec![Paint::solid(Color { a: 0.1, ..Color::WHITE })];
-    n.effects = vec![Effect { kind: EffectKind::Glass(figcraft_doc::Glass::default()), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Glass(figcraft_doc::Glass::default()), visible: true }]).into();
     let frosted = d.create(p, NodeKind::Rectangle, "Frosted", 420.0, 260.0, 160.0, 120.0).unwrap();
     d.get_mut(frosted).unwrap().fills = vec![Paint::solid(Color { a: 0.2, ..Color::WHITE })];
-    d.get_mut(frosted).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(6.0)), visible: true }];
+    d.get_mut(frosted).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(6.0)), visible: true }]).into();
     let other = d.add_page("Other");
     let wide = d.create(other, NodeKind::Rectangle, "Wide", 0.0, 0.0, 300.0, 200.0).unwrap();
-    d.get_mut(wide).unwrap().effects = vec![Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(400.0)), visible: true }];
+    d.get_mut(wide).unwrap().effects = (vec![Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(400.0)), visible: true }]).into();
     (Arc::new(d), p, stripes[9])
 }
 

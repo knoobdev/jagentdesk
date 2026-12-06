@@ -45,12 +45,12 @@ fn backdrops(d: &mut Document, page: NodeId) {
     let pane = d.create(page, NodeKind::Rectangle, "Frosted", 1100.0, 1100.0, 500.0, 300.0).unwrap();
     let n = d.get_mut(pane).unwrap();
     n.fills = vec![Paint::solid(Color { a: 0.2, ..Color::WHITE })];
-    n.effects = vec![Effect { kind: EffectKind::BackgroundBlur(Blur { radius: 24.0, ..Blur::default() }), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::BackgroundBlur(Blur { radius: 24.0, ..Blur::default() }), visible: true }]).into();
     let glass = d.create(page, NodeKind::Rectangle, "Glass", 1700.0, 1300.0, 400.0, 260.0).unwrap();
     let n = d.get_mut(glass).unwrap();
     n.corners.radii = [32.0; 4];
     n.fills = vec![Paint::solid(Color { a: 0.1, ..Color::WHITE })];
-    n.effects = vec![Effect { kind: EffectKind::Glass(Glass::default()), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::Glass(Glass::default()), visible: true }]).into();
 }
 
 fn file(scene: Scene) -> File {
@@ -78,7 +78,8 @@ fn file(scene: Scene) -> File {
                 let n = d.get_mut(card).unwrap();
                 n.fills = vec![Paint::solid(Color::WHITE)];
                 n.effects =
-                    vec![Effect { kind: EffectKind::DropShadow(Shadow { radius: 12.0, offset: (0.0, 4.0), ..Shadow::default() }), visible: true }];
+                    (vec![Effect { kind: EffectKind::DropShadow(Shadow { radius: 12.0, offset: (0.0, 4.0), ..Shadow::default() }), visible: true }])
+                        .into();
                 for y in 0..7u32 {
                     for x in 0..7u32 {
                         let r =
@@ -212,10 +213,11 @@ fn mixed() -> File {
     let grainy = d.create(f.page, NodeKind::Rectangle, "Grain", 1500.0, 1150.0, 200.0, 120.0).unwrap();
     let n = d.get_mut(grainy).unwrap();
     n.fills = vec![Paint::solid(Color::from_hex("20C060").unwrap())];
-    n.effects = vec![Effect {
+    n.effects = (vec![Effect {
         kind: EffectKind::Noise(figcraft_doc::Noise { size: 0.5, density: 0.4, color: Color::BLACK, ..Default::default() }),
         visible: true,
-    }];
+    }])
+    .into();
     f
 }
 

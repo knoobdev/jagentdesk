@@ -41,7 +41,7 @@ fn make_code_block(doc: &mut Document, parent: NodeId, at: (f64, f64), width: f6
     let frame = add(doc, parent, NodeKind::Frame, "Code block", at, (width, CODE_MIN_H), |n| {
         n.fills = vec![Paint::solid(CODE_PANEL)];
         n.corners.radii = [CODE_RADIUS; 4];
-        n.effects = vec![soft_shadow()];
+        n.effects = (vec![soft_shadow()]).into();
         n.clip = false;
         n.layout = Some(Box::new(block_layout()));
         n.child_layout.sizing_v = Sizing::Hug;

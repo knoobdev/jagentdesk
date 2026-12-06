@@ -459,7 +459,7 @@ impl NodeKind {
 
 // JAgentDesk (ADR-0088): the fields below that are usually at their default are `Rare` (one
 // pointer each) instead of inline, and `layout` is boxed (so are a page's prototype settings and a
-// board connector): a node went from 1,400 to 616 bytes.
+// board connector): a node went from 1,400 to 568 bytes.
 crate::rare_default!(
     StrokeProps,
     ChildLayout,
@@ -473,6 +473,8 @@ crate::rare_default!(
     Vec<CodeLink>,
     Vec<DevResource>,
     Vec<Measurement>,
+    Vec<Effect>,
+    BTreeSet<String>,
 );
 
 /// One node of the scene graph.
@@ -506,7 +508,7 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "is_default")]
     pub stroke: Rare<StrokeProps>,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub effects: Vec<Effect>,
+    pub effects: Rare<Vec<Effect>>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub corners: Corners,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -542,7 +544,7 @@ pub struct Node {
     pub styles: Rare<StyleRefs>,
     /// Variable bindings: field name ("fills/0/color", "width", "cornerRadius", "characters", …) → id.
     #[serde(default, skip_serializing_if = "is_default")]
-    pub bound: BTreeMap<String, VariableId>,
+    pub bound: Rare<BTreeMap<String, VariableId>>,
     /// Explicit variable modes (collection → mode) set on this container.
     #[serde(default, skip_serializing_if = "is_default")]
     pub var_modes: Rare<BTreeMap<CollectionId, ModeId>>,
@@ -577,7 +579,7 @@ pub struct Node {
     /// Inside an instance: property groups overridden locally ("fills", "characters", …; "slot":
     /// this slot holds the instance's own content).
     #[serde(default, skip_serializing_if = "is_default")]
-    pub overrides: BTreeSet<String>,
+    pub overrides: Rare<BTreeSet<String>>,
     /// Component property references: which property controls this node's
     /// "visible" (boolean), "characters" (text) or "mainComponent" (instance swap), or which slot
     /// property this frame is ("slot").
@@ -758,7 +760,7 @@ impl Node {
             fills,
             strokes,
             stroke: stroke.into(),
-            effects: Vec::new(),
+            effects: Rare::unset(),
             corners,
             constraints: Constraints::default(),
             layout: None,
@@ -773,7 +775,7 @@ impl Node {
             overflow: Default::default(),
             scroll_position: Default::default(),
             styles: Rare::unset(),
-            bound: BTreeMap::new(),
+            bound: Rare::unset(),
             var_modes: Rare::unset(),
             scale_factor: 1.0,
             bool_op: None,
@@ -784,7 +786,7 @@ impl Node {
             dev_status: DevStatus::None,
             dev_changed: false,
             dev_note: Rare::unset(),
-            overrides: BTreeSet::new(),
+            overrides: Rare::unset(),
             prop_refs: Rare::unset(),
             plugin_data: Rare::unset(),
             annotations: Rare::unset(),

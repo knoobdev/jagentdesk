@@ -214,3 +214,24 @@ impl<T: RareDefault + Extend<A>, A> Extend<A> for Rare<T> {
         }
     }
 }
+
+impl<'a, T> IntoIterator for &'a Rare<std::collections::BTreeSet<T>>
+where
+    std::collections::BTreeSet<T>: RareDefault,
+{
+    type Item = &'a T;
+    type IntoIter = std::collections::btree_set::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        (**self).iter()
+    }
+}
+
+impl<T> IntoIterator for Rare<std::collections::BTreeSet<T>> {
+    type Item = T;
+    type IntoIter = std::collections::btree_set::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.map(|s| *s).unwrap_or_default().into_iter()
+    }
+}

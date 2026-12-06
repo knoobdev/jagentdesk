@@ -28,7 +28,7 @@ fn blurred(kind: Option<Blur>) -> (Document, NodeId) {
     let p = d.first_page().unwrap();
     let f = stripes(&mut d, p);
     if let Some(b) = kind {
-        d.get_mut(f).unwrap().effects = vec![Effect { kind: EffectKind::LayerBlur(b), visible: true }];
+        d.get_mut(f).unwrap().effects = (vec![Effect { kind: EffectKind::LayerBlur(b), visible: true }]).into();
     }
     (d, f)
 }
@@ -119,7 +119,7 @@ fn background_blur_ramps_across_the_backdrop() {
     let n = d.get_mut(pane).unwrap();
     n.fills = vec![];
     // Sharp at the top of the pane, radius 16 at its bottom.
-    n.effects = vec![Effect { kind: EffectKind::BackgroundBlur(progressive(0.0, 16.0, (0.5, 0.0), (0.5, 1.0))), visible: true }];
+    n.effects = (vec![Effect { kind: EffectKind::BackgroundBlur(progressive(0.0, 16.0, (0.5, 0.0), (0.5, 1.0))), visible: true }]).into();
     let pix = render_view(&d, p, &View { origin: (0.0, 0.0), scale: 1.0, width: 200, height: 200 }, &Options::default()).unwrap();
     assert_eq!(contrast(&pix, 42), 255, "the top of the pane is sharp");
     assert!(contrast(&pix, 100) < 200, "{}", contrast(&pix, 100));
@@ -139,7 +139,7 @@ fn bands_match_one_piece() {
         d.get_mut(f).unwrap().transform = Affine::translate((x, 20.0));
         let b = progressive(0.0, 12.0, (0.0, 0.0), (1.0, 1.0));
         let kind = if i == 1 { EffectKind::BackgroundBlur(b) } else { EffectKind::LayerBlur(b) };
-        d.get_mut(f).unwrap().effects = vec![Effect { kind, visible: true }];
+        d.get_mut(f).unwrap().effects = (vec![Effect { kind, visible: true }]).into();
     }
     let v = View { origin: (-10.0, 0.0), scale: 1.5, width: 1000, height: 400 };
     let opts = Options::default();
@@ -157,7 +157,7 @@ fn hostile_progressive_values_render() {
         let mut d = Document::new("hostile");
         let p = d.first_page().unwrap();
         let f = stripes(&mut d, p);
-        d.get_mut(f).unwrap().effects = vec![Effect { kind: kind(progressive(v, -v, (v, 0.5), (0.5, v))), visible: true }];
+        d.get_mut(f).unwrap().effects = (vec![Effect { kind: kind(progressive(v, -v, (v, 0.5), (0.5, v))), visible: true }]).into();
         let pix = render_view(&d, p, &View { origin: (0.0, 0.0), scale: 1.0, width: 120, height: 120 }, &Options::default());
         assert!(pix.is_some(), "{v}");
         // Too large to export at this scale is refused, not drawn.

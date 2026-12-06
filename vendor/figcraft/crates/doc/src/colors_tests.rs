@@ -18,7 +18,7 @@ fn colourful() -> (Document, NodeId) {
         let n = d.node_mut(r).unwrap();
         n.fills = vec![Paint::solid(RED)];
         n.strokes = vec![Paint::solid(RED)];
-        n.effects = vec![Effect { kind: EffectKind::DropShadow(Shadow { color: RED, ..Shadow::default() }), visible: true }];
+        n.effects = (vec![Effect { kind: EffectKind::DropShadow(Shadow { color: RED, ..Shadow::default() }), visible: true }]).into();
         n.grids = (vec![LayoutGrid { color: RED, ..LayoutGrid::default() }]).into();
         n.interactions = (vec![proto::Interaction {
             trigger: Default::default(),

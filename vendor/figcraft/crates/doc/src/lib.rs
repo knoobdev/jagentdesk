@@ -433,7 +433,7 @@ impl Document {
         let loose = |n: &Node| {
             n.fills.capacity() > n.fills.len()
                 || n.strokes.capacity() > n.strokes.len()
-                || n.effects.capacity() > n.effects.len()
+                || n.effects.if_set().is_some_and(|e| e.capacity() > e.len())
                 || n.children.capacity() > n.children.len()
         };
         let ids: Vec<NodeId> = self.nodes.values().filter(|n| loose(n)).map(|n| n.id).collect();
@@ -442,7 +442,9 @@ impl Document {
                 let n = Arc::make_mut(n);
                 n.fills.shrink_to_fit();
                 n.strokes.shrink_to_fit();
-                n.effects.shrink_to_fit();
+                if let Some(e) = n.effects.if_set_mut() {
+                    e.shrink_to_fit();
+                }
                 n.children.shrink_to_fit();
             }
         }

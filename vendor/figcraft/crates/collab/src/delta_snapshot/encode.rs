@@ -171,7 +171,7 @@ fn encode_one_node(node: &Node, pos: String, seen: &HashMap<NodeId, &Node>, inte
             parent: node.parent,
             pos,
             source: src_id,
-            overrides: node.overrides.clone(),
+            overrides: (*node.overrides).clone(),
             deltas,
         })));
     }

@@ -297,7 +297,7 @@ fn group(cx: &mut Ctx, g: &usvg::Group, parent: NodeId, base: Affine, depth: usi
     // Filters apply before clipping and masking: on the content.
     let content = if masked && !effects.is_empty() { cx.group(inner, "Group", true).unwrap_or(inner) } else { inner };
     if let Some(n) = cx.doc.node_mut(content) {
-        n.effects = effects;
+        n.effects = effects.into();
     }
     children(cx, g, content, base, depth);
     finish(cx, content);

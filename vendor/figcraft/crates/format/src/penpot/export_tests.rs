@@ -289,12 +289,13 @@ fn shadows_and_blurs_round_trip() {
     let p = page(&doc);
     let id = add(&mut doc, p, NodeKind::Rectangle, "Shadowed", 0.0, 0.0, 50.0, 50.0);
     let shadow = Shadow { color: Color::from_hex("#00000040").unwrap(), offset: (2.0, 4.0), radius: 8.0, spread: 1.0, ..Shadow::default() };
-    doc.node_mut(id).unwrap().effects = vec![
+    doc.node_mut(id).unwrap().effects = (vec![
         Effect { kind: EffectKind::DropShadow(shadow.clone()), visible: true },
         Effect { kind: EffectKind::InnerShadow(shadow), visible: false },
         Effect { kind: EffectKind::LayerBlur(Blur::uniform(3.0)), visible: true },
         Effect { kind: EffectKind::BackgroundBlur(Blur::uniform(6.0)), visible: true },
-    ];
+    ])
+    .into();
     let (back, e, _) = roundtrip(&doc);
     let s = shape(&e, "Shadowed");
     assert_eq!(s["shadow"][1]["style"], "inner-shadow");

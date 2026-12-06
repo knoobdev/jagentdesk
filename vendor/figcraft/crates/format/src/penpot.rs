@@ -877,7 +877,7 @@ fn link_local_instances(doc: &mut Document, warnings: &mut Vec<String>) {
         for (copy, source, overrides) in pairs {
             if let Some(node) = doc.node_mut(copy) {
                 node.source = Some(source);
-                node.overrides = overrides;
+                node.overrides = overrides.into();
                 if copy == id {
                     node.kind = NodeKind::Instance { component: main, props: BTreeMap::new() };
                     node.plugin_data.insert("penpot.componentLinkStatus".into(), "linked".into());
@@ -3397,7 +3397,7 @@ impl LayerImport<'_, '_> {
             node.fills = fills;
             node.strokes = strokes;
             apply_appearance(node, v);
-            node.effects = effects(v, self.warnings);
+            node.effects = (effects(v, self.warnings)).into();
             if node.kind.is_frame_like() {
                 node.grids = display_grids(v, self.warnings).into();
                 node.guides = penpot_guides(v.get("guides"));

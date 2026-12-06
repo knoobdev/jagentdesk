@@ -25,10 +25,11 @@ fn cards() -> (Arc<Document>, NodeId) {
             let n = d.get_mut(c).unwrap();
             n.fills = vec![Paint::solid(Color::new(x as f32 / 60.0, y as f32 / 60.0, 0.7, 1.0))];
             n.corners.radii = [12.0; 4];
-            n.effects = vec![
+            n.effects = (vec![
                 Effect { kind: EffectKind::DropShadow(Shadow { radius: 18.0, offset: (0.0, 6.0), ..Shadow::default() }), visible: true },
                 Effect { kind: EffectKind::InnerShadow(Shadow { radius: 8.0, ..Shadow::default() }), visible: true },
-            ];
+            ])
+            .into();
         }
     }
     (Arc::new(d), p)

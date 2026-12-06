@@ -214,7 +214,7 @@ pub fn refresh(doc: &mut Document, before: Option<&Document>, only: Option<&BTre
         if let Some(StyleKind::Effect { effects }) = of(&n.styles.effect).as_deref()
             && was.is_none_or(|w| w.effects == n.effects)
         {
-            next.effects.clone_from(effects);
+            next.effects = effects.clone().into();
         }
         if let Some(StyleKind::Grid { grids }) = of(&n.styles.grid).as_deref()
             && was.is_none_or(|w| w.grids == n.grids)
