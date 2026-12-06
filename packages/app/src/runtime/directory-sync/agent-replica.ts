@@ -147,6 +147,7 @@ export class AgentDirectoryReplica {
   remove(agentId: string): void {
     useDraftStore.getState().clearDraftInput({
       draftKey: buildDraftStoreKey({ serverId: this.serverId, agentId }),
+      lifecycle: "abandoned",
     });
     this.members.delete(agentId);
     this.advance(agentId);

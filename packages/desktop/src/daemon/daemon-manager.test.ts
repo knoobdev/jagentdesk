@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createDesktopAttachmentManager } from "../features/attachments";
 import { DEFAULT_DESKTOP_SETTINGS } from "../settings/desktop-settings";
 import { getBundledCliShimPath } from "../integrations/cli-install";
 import { createDaemonCommandHandlers } from "./daemon-manager";
@@ -670,5 +671,32 @@ describe("daemon-manager commands", () => {
         "\n",
       ),
     });
+  });
+
+  // Paseo #12082. resolveJAgentDeskHome is mocked to mocks.jagentdeskHome in this file, so the
+  // shared desktop-attachments directory lives there instead of under a temp JAGENTDESK_HOME.
+  it("scopes attachment writes and garbage collection by sender webContentsId", async () => {
+    mkdirSync(mocks.jagentdeskHome, { recursive: true });
+    const attachments = createDesktopAttachmentManager();
+    attachments.registerWindow(10);
+    attachments.registerWindow(20);
+    const handlers = createDaemonCommandHandlers({ attachments });
+
+    const written = (await handlers.write_attachment_bytes(
+      { attachmentId: "att_win10", bytes: new Uint8Array([1, 2, 3]), extension: ".png" },
+      { senderWebContentsId: 10 },
+    )) as { path: string };
+    await handlers.garbage_collect_attachment_files(
+      { referencedIds: ["att_win10"] },
+      { senderWebContentsId: 10 },
+    );
+
+    // Window 20 sweeps with no references; window 10's file must remain readable.
+    await expect(
+      handlers.garbage_collect_attachment_files({ referencedIds: [] }, { senderWebContentsId: 20 }),
+    ).resolves.toBe(0);
+    await expect(
+      handlers.read_file_base64({ path: written.path }, { senderWebContentsId: 10 }),
+    ).resolves.toBe(Buffer.from([1, 2, 3]).toString("base64"));
   });
 });
