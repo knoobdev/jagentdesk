@@ -74,7 +74,15 @@ function point(value: unknown): { x: number; y: number } | null {
   const x = num(v.x);
   const y = num(v.y);
   if (x !== null && y !== null) return { x, y };
-  for (const inner of ["position", "canvasSpacePosition", "cursor", "point", "canvasPosition"]) {
+  // Figma's own schema: `Mouse.canvasSpaceLocation` (`Mouse.cursor` is the pointer's shape, an enum).
+  for (const inner of [
+    "canvasSpaceLocation",
+    "position",
+    "canvasSpacePosition",
+    "cursor",
+    "point",
+    "canvasPosition",
+  ]) {
     const p = point(v[inner]);
     if (p) return p;
   }

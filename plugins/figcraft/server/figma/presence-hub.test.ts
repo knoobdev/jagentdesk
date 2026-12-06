@@ -116,6 +116,47 @@ describe("presence entries", () => {
     expect(readPresenceEntry({ name: "no session" })).toBeNull();
   });
 
+  it("reads a viewer in the shape figma.com's own schema sends (fcreal, made-up values)", () => {
+    // UserChange as the real sync channel declared it: `viewport.canvasSpaceBounds` {x, y, w, h},
+    // `mouse` {cursor: MouseCursor enum, canvasSpaceLocation, canvasGuid}.
+    const read = readPresenceEntry({
+      sessionID: 41,
+      stableSessionID: "s",
+      connected: true,
+      name: "Ana Lee",
+      color: { r: 0, g: 0.5, b: 1, a: 1 },
+      imageURL: "",
+      deviceName: "desktop",
+      userID: "1",
+      canWrite: true,
+      connectedAtTimeS: 1,
+      viewport: {
+        canvasSpaceBounds: { x: -10, y: 20, w: 300, h: 200 },
+        pixelPreview: false,
+        pixelDensity: 2,
+        canvasGuid: { sessionID: 12, localID: 3 },
+      },
+      mouse: {
+        cursor: "DEFAULT",
+        canvasSpaceLocation: { x: 40, y: 50 },
+        canvasGuid: { sessionID: 12, localID: 3 },
+      },
+      selection: [],
+    });
+    expect(read).toEqual({
+      sessionId: 41,
+      left: false,
+      update: {
+        name: "Ana Lee",
+        color: "#0080ff",
+        pageId: "12:3",
+        viewport: { x: -10, y: 20, width: 300, height: 200 },
+        cursor: { x: 40, y: 50 },
+        selection: [],
+      },
+    });
+  });
+
   it("decodes only presence frames: the scenegraph and large frames are skipped unread", () => {
     const schema = fakeMultiplayerSchema();
     const scene = encodeFrame(schema, { type: "NODE_CHANGES", nodeChanges: fakeScene() });
