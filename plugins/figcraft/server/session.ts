@@ -1,5 +1,8 @@
 import type { Logger } from "pino";
-import type { FigcraftRequest } from "@jagentdesk/protocol/figcraft/rpc-schemas";
+import type {
+  FigcraftFigmaPresence,
+  FigcraftRequest,
+} from "@jagentdesk/protocol/figcraft/rpc-schemas";
 import type {
   BuiltinDownloads,
   SessionOutboundMessage,
@@ -11,6 +14,8 @@ import { FigcraftError, type FigcraftService } from "./service.js";
 
 /** The page-tile render scale; the app's grid asks for the same, so the cache answers it. */
 const PREVIEW_SCALE = 0.5;
+/** A presence watch the app stopped renewing (it renews every 30 s) ends this long after. */
+export const PRESENCE_LEASE_MS = 90_000;
 
 // One client session's `figcraft.*` requests (spec 48.5; contract in docs/figcraft.md). Reading a
 // design watches it for this session, so the editor learns "This file changed on disk." when an
@@ -57,6 +62,9 @@ const EMPTY: Record<string, Record<string, unknown>> = {
   },
   "figcraft.figma.comments.list.request": { comments: [] },
   "figcraft.figma.comments.add.request": { comment: null },
+  "figcraft.figma.comments.resolve.request": { comment: null },
+  "figcraft.figma.presence.watch.request": { presence: null },
+  "figcraft.figma.presence.unwatch.request": {},
   "figcraft.figma.write_access.get_status.request": { access: null },
   "figcraft.figma.write_access.begin.request": { access: null, authorizationUrl: null },
   "figcraft.figma.live.set_enabled.request": { account: null },
@@ -79,6 +87,11 @@ function errorPayload(error: unknown): { error: string; errorCode: string } {
 export class FigcraftSession {
   private readonly unsubscribers: (() => void)[] = [];
   private readonly watches = new Map<string, () => void>();
+  /** Figma presence watched by this session (spec 48.2e): by file, the stop and the lease timer. */
+  private readonly presence = new Map<
+    string,
+    { stop: Promise<() => void>; lease: NodeJS.Timeout }
+  >();
   private stopped = false;
 
   constructor(
@@ -112,10 +125,47 @@ export class FigcraftSession {
     this.unsubscribers.length = 0;
     for (const unwatch of this.watches.values()) unwatch();
     this.watches.clear();
+    for (const file of this.presence.keys()) this.unwatchPresence(file);
   }
 
   private send(message: SessionOutboundMessage): void {
     if (!this.stopped) this.push(message);
+  }
+
+  /**
+   * Starts or renews this session's presence watch on `file` (spec 48.2e); pushes follow as
+   * `figcraft.figma.presence`, with the path the app asked with. Answers with the latest state.
+   */
+  private async watchPresence(file: string, asked: string): Promise<FigcraftFigmaPresence | null> {
+    const held = this.presence.get(file);
+    if (held) {
+      held.lease.refresh();
+      return null;
+    }
+    let latest: FigcraftFigmaPresence | null = null;
+    const stop = this.service.figma.presence.watch(file, (presence) => {
+      latest = { ...presence, path: asked };
+      this.send({ type: "figcraft.figma.presence", payload: latest });
+    });
+    const lease = setTimeout(() => this.unwatchPresence(file), PRESENCE_LEASE_MS);
+    lease.unref();
+    this.presence.set(file, { stop, lease });
+    try {
+      await stop;
+    } catch (error) {
+      clearTimeout(lease);
+      this.presence.delete(file);
+      throw error;
+    }
+    return latest;
+  }
+
+  private unwatchPresence(file: string): void {
+    const held = this.presence.get(file);
+    if (!held) return;
+    this.presence.delete(file);
+    clearTimeout(held.lease);
+    void held.stop.then((stop) => stop()).catch(() => undefined);
   }
 
   async handle(message: FigcraftRequest): Promise<void> {
@@ -390,8 +440,29 @@ export class FigcraftSession {
         };
       case "figcraft.figma.comments.add.request":
         return {
-          comment: await service.figma.addComment(),
+          comment: await service.figma.addComment(
+            await service.resolveDesignPath(message.path),
+            message,
+          ),
         };
+      case "figcraft.figma.comments.resolve.request":
+        return {
+          comment: await service.figma.resolveComment(
+            await service.resolveDesignPath(message.path),
+            message.commentId,
+            message.resolved,
+          ),
+        };
+      case "figcraft.figma.presence.watch.request":
+        return {
+          presence: await this.watchPresence(
+            await service.resolveDesignPath(message.path),
+            message.path,
+          ),
+        };
+      case "figcraft.figma.presence.unwatch.request":
+        this.unwatchPresence(await service.resolveDesignPath(message.path));
+        return {};
       case "figcraft.figma.write_access.get_status.request":
       case "figcraft.figma.write_access.begin.request":
       case "figcraft.figma.live.set_enabled.request":

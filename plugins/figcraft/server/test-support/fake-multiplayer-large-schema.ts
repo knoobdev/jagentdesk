@@ -1,4 +1,5 @@
 import { parseSchemaText } from "../figma/live/kiwi.js";
+import { withPresenceSchema } from "./fake-presence.js";
 
 // The Kiwi schema of the large fake multiplayer server (ADR-0089 scene download): the fake
 // schema of fake-multiplayer-schema.ts grown to the fields FigCraft 0.19's `.fig` importer reads,
@@ -82,5 +83,5 @@ message Message MessageType type, uint sessionID, uint ackID, uint64 sentTimesta
 `;
 
 export function fakeLargeSchema() {
-  return parseSchemaText(FAKE_LARGE_SCHEMA_TEXT);
+  return parseSchemaText(withPresenceSchema(FAKE_LARGE_SCHEMA_TEXT));
 }

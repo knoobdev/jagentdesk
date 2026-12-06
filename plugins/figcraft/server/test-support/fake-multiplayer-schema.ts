@@ -1,4 +1,5 @@
 import { parseSchemaText } from "../figma/live/kiwi.js";
+import { withPresenceSchema } from "./fake-presence.js";
 
 // A neutral subset of the Kiwi schema Figma's multiplayer server sends in its first frame, with
 // Figma's field names (as craft-libs' `.fig` tests and figma-kiwi-protocol's notes use them). Tests
@@ -24,5 +25,5 @@ message Message MessageType type, uint sessionID, uint ackID, uint64 sentTimesta
 `;
 
 export function fakeMultiplayerSchema() {
-  return parseSchemaText(FAKE_MULTIPLAYER_SCHEMA_TEXT);
+  return parseSchemaText(withPresenceSchema(FAKE_MULTIPLAYER_SCHEMA_TEXT));
 }

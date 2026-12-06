@@ -250,6 +250,9 @@ mod booleans_tests;
 mod bound_alpha_tests;
 #[cfg(test)]
 mod branch_live_tests;
+// JAgentDesk (ADR-0088).
+#[cfg(test)]
+mod bridge_live_tests;
 #[cfg(test)]
 mod branch_tests;
 #[cfg(test)]

@@ -11,7 +11,6 @@ import { StyleSheet, UnistylesRuntime, withUnistyles } from "react-native-unisty
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Download, Figma, MessageSquare, PenTool, Upload } from "lucide-react-native";
 import type {
-  FigcraftFigmaComment,
   FigcraftFigmaNotSaved,
   FigcraftFile,
   FigcraftPage,
@@ -42,6 +41,13 @@ import {
   useFigcraftViewStore,
 } from "./data";
 import { FigcraftEditorFrame } from "./editor-frame";
+import {
+  CommentsTab,
+  FollowBanner,
+  PresenceAvatars,
+  useFigmaLive,
+  type FigmaLive,
+} from "./figma-live";
 import { FigmaBrowserModal } from "./figma-browser";
 import { FigcraftPanel } from "./panel";
 import { pngSize, TILE_LOADING, tileLayout } from "./view-model";
@@ -412,52 +418,6 @@ function NotSavedList({ items }: { items: FigcraftFigmaNotSaved[] }) {
   );
 }
 
-// Read-only (ADR-0089 §5): the Figma web sign-in has no known endpoint for posting a comment.
-function CommentsPanel({
-  serverId,
-  file,
-  onClose,
-}: {
-  serverId: string;
-  file: FigcraftFile;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
-  const [comments, setComments] = useState<FigcraftFigmaComment[]>([]);
-  const load = useCallback(() => {
-    if (!client) return;
-    void client
-      .figcraft("figcraft.figma.comments.list.request", { path: file.path })
-      .then((payload) => {
-        setComments(payload.comments);
-        return payload;
-      });
-  }, [client, file.path]);
-  useEffect(load, [load]);
-  return (
-    <View style={styles.comments} testID="figcraft-comments">
-      <View style={styles.commentsHeader}>
-        <Text style={styles.fileTitle}>{t("figcraft.figma.commentsTitle")}</Text>
-        <Button size="sm" variant="ghost" onPress={onClose}>
-          {t("figcraft.chat.close")}
-        </Button>
-      </View>
-      <ScrollView contentContainerStyle={styles.commentList}>
-        {comments.length === 0 ? (
-          <Text style={styles.muted}>{t("figcraft.figma.noComments")}</Text>
-        ) : null}
-        {comments.map((comment) => (
-          <View key={comment.id} style={styles.comment}>
-            <Text style={styles.commentAuthor}>{comment.author}</Text>
-            <Text style={styles.commentText}>{comment.message}</Text>
-          </View>
-        ))}
-      </ScrollView>
-    </View>
-  );
-}
-
 function downloadBytes(name: string, base64: string): void {
   if (!isWeb) return;
   const url = URL.createObjectURL(new Blob([base64ToBytes(base64) as BlobPart]));
@@ -531,6 +491,8 @@ function EditorBar({
   file,
   dirty,
   commentCount,
+  unread,
+  live,
   saveState,
   onBack,
   onExport,
@@ -540,6 +502,10 @@ function EditorBar({
   file: FigcraftFile;
   dirty: boolean;
   commentCount: number | null;
+  /** New comments since the Comments tab was last open (spec 48.2e badge). */
+  unread: number;
+  /** Who is viewing (spec 48.2e); null for designs not from Figma or older hosts. */
+  live: FigmaLive | null;
   saveState: FigmaSaveState;
   onBack: () => void;
   onExport: () => void;
@@ -572,6 +538,14 @@ function EditorBar({
         </View>
       ) : null}
       <View style={styles.flex} />
+      {live ? (
+        <PresenceAvatars
+          viewers={live.viewers}
+          openPage={live.editor?.page ?? null}
+          following={live.following?.id ?? null}
+          onFollow={live.follow}
+        />
+      ) : null}
       <Button
         size="sm"
         variant="outline"
@@ -592,6 +566,11 @@ function EditorBar({
           >
             {t("figcraft.editor.comments", { count: commentCount ?? 0 })}
           </Button>
+          {unread > 0 ? (
+            <View style={styles.badge} testID="figcraft-comments-badge">
+              <Text style={styles.badgeText}>{unread > 99 ? "99+" : unread}</Text>
+            </View>
+          ) : null}
           <Button
             size="sm"
             variant="default"
@@ -627,10 +606,18 @@ function EditorView({
   const [changedOnDisk, setChangedOnDisk] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [commentCount, setCommentCount] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const figmaSave = useFigmaSave(serverId, file);
   const isFigma = file.source === "figma";
+  // COMPAT(figmaPresence): added in v0.12.13, remove after 2027-06-01.
+  const presenceSupported = useHostFeature(serverId, "figmaPresence");
+  const live = useFigmaLive({
+    serverId,
+    path: file.path,
+    enabled: isFigma && presenceSupported,
+    commentsOpen,
+  });
+  const commentCount = isFigma && presenceSupported ? live.openCount : null;
   const dark = UnistylesRuntime.getTheme().colorScheme === "dark";
 
   // An agent or another app wrote the file (spec 48.2).
@@ -640,15 +627,6 @@ function EditorView({
       if (message.payload.path === file.path) setChangedOnDisk(true);
     });
   }, [client, file.path]);
-  useEffect(() => {
-    if (!client || !isFigma) return;
-    void client
-      .figcraft("figcraft.figma.comments.list.request", { path: file.path })
-      .then((payload) => {
-        setCommentCount(payload.error ? null : payload.comments.length);
-        return payload;
-      });
-  }, [client, file.path, isFigma, commentsOpen]);
 
   const exportFig = useCallback(async () => {
     if (!client) return;
@@ -689,6 +667,8 @@ function EditorView({
         file={file}
         dirty={dirty}
         commentCount={commentCount}
+        unread={isFigma && presenceSupported && !commentsOpen ? live.unread : 0}
+        live={isFigma && presenceSupported ? live : null}
         saveState={figmaSave.state}
         onBack={onBack}
         onExport={pressExport}
@@ -702,6 +682,7 @@ function EditorView({
         </View>
       ) : null}
       <SaveOutcome state={figmaSave.state} onRetry={saveToFigma} />
+      {live.following ? <FollowBanner viewer={live.following} onStop={live.stopFollowing} /> : null}
       <View style={styles.editorBody}>
         <View style={styles.flex}>
           <FigcraftEditorFrame
@@ -716,10 +697,23 @@ function EditorView({
             onDirty={setDirty}
             onSaved={saved}
             onSaveFailed={saveFailed}
+            onEditor={live.setEditor}
           />
         </View>
-        {commentsOpen && isFigma ? (
-          <CommentsPanel serverId={serverId} file={file} onClose={closeComments} />
+        {commentsOpen && isFigma && presenceSupported ? (
+          <CommentsTab
+            comments={live.comments}
+            error={live.commentsError}
+            showResolved={live.showResolved}
+            onShowResolved={live.setShowResolved}
+            activeThread={live.activeThread}
+            onOpenThread={live.openThread}
+            onReply={live.reply}
+            onResolve={live.resolve}
+            onCreate={live.create}
+            newCommentWhere={live.newCommentWhere}
+            onClose={closeComments}
+          />
         ) : null}
       </View>
     </View>
@@ -970,4 +964,16 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
   },
   commentText: { fontSize: 13, color: theme.colors.foreground },
+  badge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    marginLeft: -14,
+    marginTop: -16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.destructive,
+  },
+  badgeText: { fontSize: 10, fontWeight: theme.fontWeight.semibold, color: "#ffffff" },
 }));

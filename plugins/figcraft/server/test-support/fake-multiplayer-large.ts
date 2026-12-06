@@ -10,6 +10,7 @@ import { readFrameFile } from "../figma/live/scene-frames.js";
 import { decodeFrame, encodeFrame, figWireFrame } from "../figma/live/wire.js";
 import { FAKE_LIVE_COOKIE } from "./fake-multiplayer.js";
 import { fakeLargeSchema } from "./fake-multiplayer-large-schema.js";
+import { FakePresence } from "./fake-presence.js";
 
 // A local stand-in for Figma's multiplayer server with a LARGE file (ADR-0089 scene download).
 // Like fake-multiplayer.ts it checks the session cookie on the upgrade and sends the schema in a
@@ -591,6 +592,8 @@ export interface FakeMultiplayerLarge {
   /** NodeChanges sent by clients (Save to Figma), one list per message; each is acknowledged. */
   received: KiwiValue[][];
   close(): Promise<void>;
+  /** Other people on the file (spec A48.e1). */
+  presence: FakePresence;
 }
 
 export async function startFakeMultiplayerLarge(
@@ -613,7 +616,9 @@ export async function startFakeMultiplayerLarge(
     reject: false,
     peakOpen: 0,
     received: [],
+    presence: new FakePresence(),
     close: async () => {
+      state.presence.stop();
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
@@ -687,6 +692,7 @@ export async function startFakeMultiplayerLarge(
       sent += 1;
     }
     await send(ws, encodeFrame(schema, { type: "JOIN_END", sessionID }));
+    state.presence.join(ws, schema);
   }
   await new Promise<void>((resolve) => server.listen(input.port ?? 0, "127.0.0.1", resolve));
   const bound = (server.address() as AddressInfo).port;

@@ -66,6 +66,18 @@ export class FigmaSync {
     }
   }
 
+  /**
+   * The address and sign-in of a listening connection to `fileKey` (spec 48.2e presence): the
+   * first page's address, as the page listing asks it (DOCUMENT and pages).
+   */
+  async listenConnection(accountId: string, fileKey: string) {
+    const { secret, credentials } = await this.credentials(accountId);
+    return {
+      url: withInitialNode(urlForFile(secret.urlTemplate, fileKey), "0:1"),
+      credentials,
+    };
+  }
+
   private async connect(accountId: string, fileKey: string) {
     const { secret, credentials } = await this.credentials(accountId);
     return LiveSession.connect({ url: urlForFile(secret.urlTemplate, fileKey), credentials });

@@ -31,7 +31,10 @@ import {
 } from "./paged-copy.js";
 import { compactDocument, mapFigmaIds } from "./save-plan.js";
 import { readTree } from "./tree.js";
-import type { FigmaWebApi, FigmaWebComment } from "./web-api.js";
+import type { FigmaWebApi } from "./web-api.js";
+import { FigmaCommentsWriter, type CommentPin, type FigmaWebThreadComment } from "./comments.js";
+import { NodePaths, type LocatedNode } from "./node-paths.js";
+import { FigmaPresenceHub, type PresenceTarget } from "./presence-hub.js";
 
 // Figma files opened in FigCraft (spec 48.2b–48.3b, ADR-0089). Opening streams every page over the
 // sync channel into `<root>/<accountId>/<fileKey>/` and keeps it page by page (paged-copy.ts):
@@ -137,6 +140,10 @@ export class FigmaWorkspace {
   /** Engine work on pages, one at a time (memory: one page document), highest priority first. */
   private readonly pageJobs: { priority: number; weight: number; run: () => Promise<void> }[] = [];
   private pageJobRunning = false;
+  /** Who is viewing each open Figma file (spec 48.2e). */
+  readonly presence: FigmaPresenceHub;
+  private readonly commentsWriter: FigmaCommentsWriter;
+  private readonly nodePaths = new NodePaths();
 
   constructor(
     private readonly root: string,
@@ -144,7 +151,14 @@ export class FigmaWorkspace {
     private readonly web: FigmaWebApi,
     private readonly engine: FigcraftEngine,
     private readonly sync: FigmaSync,
-  ) {}
+  ) {
+    this.commentsWriter = new FigmaCommentsWriter({ baseUrl: web.baseUrl });
+    this.presence = new FigmaPresenceHub({
+      target: (file) => this.presenceTarget(file),
+      connection: (accountId, fileKey) => sync.listenConnection(accountId, fileKey),
+      refused: (accountId) => accounts.refused(accountId, "Figma refused the saved sign-in."),
+    });
+  }
 
   private fileDir(accountId: string, fileKey: string): string {
     return path.join(this.root, accountId, fileKey);
@@ -558,20 +572,142 @@ export class FigmaWorkspace {
 
   // ── comments ──
 
+  /** Every comment of the file (threads with their replies, resolved ones too), pins located. */
   async comments(file: string): Promise<FigcraftFigmaComment[]> {
     const meta = await this.requireMeta(file);
     const comments = await this.withWeb(meta.accountId, (credentials) =>
       this.web.comments(credentials, meta.fileKey),
     );
-    return comments.map(toComment);
+    const listed = comments.map((comment) => toComment(comment as FigmaWebThreadComment));
+    await this.locatePins(file, meta, listed);
+    return listed;
   }
 
-  /** ADR-0089 §5: no known web endpoint to post a comment; the app hides the field. */
-  async addComment(): Promise<FigcraftFigmaComment> {
-    throw new FigmaError(
-      "unsupported",
-      "Adding comments to Figma is not available with a Figma sign-in.",
+  /** Spec 48.2e: the pinned layers' paths in FigCraft's copy, and their pages' names. */
+  private async locatePins(
+    file: string,
+    meta: FigmaFileMeta,
+    comments: FigcraftFigmaComment[],
+  ): Promise<void> {
+    const target = await this.presenceTarget(file, meta);
+    const names = new Map(target.pages.map((page) => [page.id, page.name]));
+    const trees = target.wholeTree
+      ? [target.wholeTree]
+      : target.pages.flatMap((page) => (page.treeFile ? [page.treeFile] : []));
+    const nodeIds = comments.flatMap((comment) => (comment.nodeId ? [comment.nodeId] : []));
+    const located = new Map<string, LocatedNode>();
+    for (const tree of nodeIds.length > 0 ? trees : []) {
+      const missing = nodeIds.filter((id) => !located.has(id));
+      if (missing.length === 0) break;
+      for (const [id, at] of await this.nodePaths.locate(tree, missing)) located.set(id, at);
+    }
+    for (const comment of comments) {
+      const at = comment.nodeId ? located.get(comment.nodeId) : undefined;
+      if (at) {
+        comment.pageId ??= at.pageId;
+        comment.nodePath = at.path;
+      }
+      comment.pageName = comment.pageId ? (names.get(comment.pageId) ?? null) : null;
+    }
+  }
+
+  /**
+   * A reply (`parentId`) or a new thread pinned to a point of a page or to a layer of the open
+   * page (`nodePath`, found in the page's Figma tree), written to Figma (spec 48.2e).
+   */
+  async addComment(file: string, input: NewFigmaComment): Promise<FigcraftFigmaComment> {
+    const meta = await this.requireMeta(file);
+    const pin = input.parentId ? null : await this.commentPin(file, meta, input);
+    const made = await this.withWeb(meta.accountId, (credentials) =>
+      this.commentsWriter.add({
+        credentials,
+        fileKey: meta.fileKey,
+        message: input.message,
+        parentId: input.parentId ?? null,
+        pin,
+      }),
     );
+    return withPin(toComment(made), input, pin);
+  }
+
+  /** Where a new thread goes: the layer at `nodePath` when Figma's tree has it, else the point. */
+  private async commentPin(
+    file: string,
+    meta: FigmaFileMeta,
+    input: NewFigmaComment,
+  ): Promise<CommentPin> {
+    const pageId = input.pageId ?? null;
+    const nodeId =
+      input.nodePath && input.nodePath.length > 0 && pageId
+        ? await this.nodeAtPath(file, meta, pageId, input.nodePath)
+        : null;
+    if (nodeId)
+      return {
+        kind: "node",
+        pageId,
+        nodeId,
+        offsetX: input.offsetX ?? 0,
+        offsetY: input.offsetY ?? 0,
+      };
+    if (typeof input.x === "number" && typeof input.y === "number")
+      return { kind: "point", pageId, x: input.x, y: input.y };
+    throw new FigmaError("invalid_input", "A new comment needs a place on the page.");
+  }
+
+  async resolveComment(
+    file: string,
+    commentId: string,
+    resolved: boolean,
+  ): Promise<FigcraftFigmaComment | null> {
+    const meta = await this.requireMeta(file);
+    const answer = await this.withWeb(meta.accountId, (credentials) =>
+      this.commentsWriter.resolve({ credentials, fileKey: meta.fileKey, commentId, resolved }),
+    );
+    return answer ? toComment(answer) : null;
+  }
+
+  /** The Figma id of the layer at `nodePath` on page `pageId`, from the page's tree. */
+  private async nodeAtPath(
+    file: string,
+    meta: FigmaFileMeta,
+    pageId: string,
+    nodePath: [string, number][],
+  ): Promise<string | null> {
+    const target = await this.presenceTarget(file, meta);
+    const tree = target.pages.find((page) => page.id === pageId)?.treeFile ?? target.wholeTree;
+    if (!tree) return null;
+    const root = readTree(await readFile(tree, "utf8").catch(() => ""));
+    let at = root?.children?.find((page) => page.id === pageId);
+    for (const [name, nth] of nodePath) {
+      at = at?.children?.filter((child) => (child.name ?? "") === name)[nth];
+      if (!at) return null;
+    }
+    return at && at.id !== pageId ? at.id : null;
+  }
+
+  // ── presence (spec 48.2e) ──
+
+  /** The Figma file behind a working copy, its pages and where their layer trees are. */
+  async presenceTarget(file: string, known?: FigmaFileMeta): Promise<PresenceTarget> {
+    const meta = known ?? (await this.requireMeta(file));
+    const dir = path.dirname(file);
+    if (meta.layout === "pages" && meta.pages)
+      return {
+        accountId: meta.accountId,
+        fileKey: meta.fileKey,
+        pages: meta.pages.map((page) => ({
+          id: page.figmaId,
+          name: page.name,
+          treeFile: page.dir ? path.join(dir, page.dir, TREE_FILE) : null,
+        })),
+        wholeTree: null,
+      };
+    return {
+      accountId: meta.accountId,
+      fileKey: meta.fileKey,
+      pages: [],
+      wholeTree: path.join(dir, TREE_FILE),
+    };
   }
 
   private async requireMeta(file: string): Promise<FigmaFileMeta> {
@@ -779,14 +915,59 @@ function dedupe(items: FigcraftFigmaNotSaved[]): FigcraftFigmaNotSaved[] {
   });
 }
 
-function toComment(comment: FigmaWebComment): FigcraftFigmaComment {
+export interface NewFigmaComment {
+  message: string;
+  parentId?: string | null;
+  pageId?: string | null;
+  x?: number | null;
+  y?: number | null;
+  nodePath?: [string, number][] | null;
+  offsetX?: number | null;
+  offsetY?: number | null;
+}
+
+/** A comment Figma confirmed, with what was asked for where Figma's answer leaves it out. */
+function withPin(
+  comment: FigcraftFigmaComment,
+  input: NewFigmaComment,
+  pin: CommentPin | null,
+): FigcraftFigmaComment {
+  comment.parentId ??= input.parentId ?? null;
+  if (comment.parentId || !pin) return comment;
+  comment.pageId ??= pin.pageId;
+  if (pin.kind === "point") {
+    comment.x ??= pin.x;
+    comment.y ??= pin.y;
+    return comment;
+  }
+  comment.nodeId ??= pin.nodeId;
+  comment.nodePath = input.nodePath ?? null;
+  comment.offsetX ??= pin.offsetX;
+  comment.offsetY ??= pin.offsetY;
+  return comment;
+}
+
+function toComment(comment: FigmaWebThreadComment): FigcraftFigmaComment {
+  const meta = comment.client_meta ?? null;
+  const finite = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) ? value : null;
   return {
     id: comment.id,
     author: comment.user?.handle ?? "",
     message: comment.message ?? "",
-    nodeId: comment.client_meta?.node_id ?? null,
+    nodeId: meta?.node_id ?? null,
     createdAt_ms: comment.created_at ? Date.parse(comment.created_at) : 0,
     resolved: Boolean(comment.resolved_at),
+    parentId: comment.parent_id ? String(comment.parent_id) : null,
+    orderId:
+      comment.order_id === null || comment.order_id === undefined ? null : String(comment.order_id),
+    pageId: meta?.page_id ?? null,
+    pageName: null,
+    x: finite(meta?.x),
+    y: finite(meta?.y),
+    nodePath: null,
+    offsetX: finite(meta?.node_offset?.x),
+    offsetY: finite(meta?.node_offset?.y),
   };
 }
 

@@ -254,6 +254,7 @@ export function FigcraftEditorFrame({
   onSaved,
   onSaveFailed,
   onReady,
+  onEditor,
 }: EditorFrameProps) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
@@ -274,8 +275,8 @@ export function FigcraftEditorFrame({
   const pagedRef = useRef<Paged | null>(null);
   const dirtyRef = useRef(false);
   const readyRef = useRef(false);
-  const callbacks = useRef({ onDirty, onSaved, onSaveFailed, onReady });
-  callbacks.current = { onDirty, onSaved, onSaveFailed, onReady };
+  const callbacks = useRef({ onDirty, onSaved, onSaveFailed, onReady, onEditor });
+  callbacks.current = { onDirty, onSaved, onSaveFailed, onReady, onEditor };
   // The theme applies live (figcraftSetTheme); the page is built with the one current then.
   const themeRef = useRef<FigcraftHostTheme | null>(null);
   const darkRef = useRef(dark);
@@ -360,6 +361,27 @@ export function FigcraftEditorFrame({
       }
       if (!cancelled) setOpening(null);
       if (control && read.paged) watchPages(canvas, win);
+      if (control && !cancelled)
+        callbacks.current.onEditor?.({
+          execute: (command, params) => control.execute(command, params ?? {}),
+          page: read.paged?.page ?? null,
+          openPage: async (name) => {
+            const paged = pagedRef.current;
+            if (cancelled || switching || !paged?.pages.includes(name)) return false;
+            if (paged.page === name) return true;
+            await switchPage(canvas, win, name);
+            return pagedRef.current?.page === name;
+          },
+          onInput: (listener) => {
+            // Wheel too: panning and zooming are how following stops (spec 48.2e).
+            const events = ["pointerup", "keyup", "wheel"] as const;
+            for (const name of events)
+              win.addEventListener(name, listener, { capture: true, passive: true });
+            return () => {
+              for (const name of events) win.removeEventListener(name, listener, { capture: true });
+            };
+          },
+        });
     };
     /**
      * Follows FigCraft's page list: another page picked there opens that page's document. Checked
@@ -419,6 +441,7 @@ export function FigcraftEditorFrame({
           }
         }
         setOpening(ASSETS_SHARE);
+        callbacks.current.onEditor?.(null);
         await control.execute("file.close", { force: true }).catch(() => undefined);
         if (!cancelled) await sendFile(canvas, win, next);
       } finally {
@@ -609,6 +632,7 @@ export function FigcraftEditorFrame({
     frame.addEventListener("load", onLoad);
     return () => {
       cancelled = true;
+      callbacks.current.onEditor?.(null);
       if (watchTimer) clearTimeout(watchTimer);
       unwatchPages?.();
       frame.removeEventListener("load", onLoad);

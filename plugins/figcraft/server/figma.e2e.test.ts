@@ -259,11 +259,122 @@ describe("Figma by sign-in only (ADR-0089)", () => {
     });
   });
 
-  it("lists comments through the web session; adding one is not offered", async () => {
-    expect(await service.figma.comments(working)).toEqual([
-      expect.objectContaining({ id: "c1", author: FAKE_WEB_USER.handle, nodeId: "1:2" }),
+  it("lists comment threads with their pins; reply, resolve and a new pinned thread reach Figma (A48.e1)", async () => {
+    const comments = await service.figma.comments(working);
+    expect(comments.map((comment) => comment.id)).toEqual(["c1", "c2", "c3"]);
+    expect(comments[0]).toMatchObject({
+      author: FAKE_WEB_USER.handle,
+      nodeId: "1:2",
+      parentId: null,
+      orderId: "1",
+      pageId: "0:1",
+      pageName: "Page one",
+      nodePath: [["Card", 0]],
+      offsetX: 20,
+      offsetY: 20,
+    });
+    expect(comments[1]).toMatchObject({ parentId: "c1" });
+    expect(comments[2]).toMatchObject({ resolved: true, pageName: "Page two", x: 40, y: 60 });
+
+    const rpcSession = session();
+    const writes = web.writes.length;
+    const reply = await rpc(rpcSession, {
+      type: "figcraft.figma.comments.add.request",
+      path: working,
+      message: "On it",
+      parentId: "c1",
+    });
+    expect(reply.payload).toMatchObject({
+      error: null,
+      comment: { parentId: "c1", message: "On it" },
+    });
+    const resolved = await rpc(rpcSession, {
+      type: "figcraft.figma.comments.resolve.request",
+      path: working,
+      commentId: "c1",
+      resolved: true,
+    });
+    expect(resolved.payload).toMatchObject({ error: null, comment: { id: "c1", resolved: true } });
+    const pinned = await rpc(rpcSession, {
+      type: "figcraft.figma.comments.add.request",
+      path: working,
+      message: "Title too long",
+      pageId: "0:1",
+      nodePath: [
+        ["Card", 0],
+        ["Title", 0],
+      ],
+      offsetX: 4,
+      offsetY: 6,
+      x: 20,
+      y: 22,
+    });
+    expect(pinned.payload).toMatchObject({
+      error: null,
+      comment: { nodeId: "1:3", pageId: "0:1" },
+    });
+    const point = await rpc(rpcSession, {
+      type: "figcraft.figma.comments.add.request",
+      path: working,
+      message: "Empty area",
+      pageId: "0:2",
+      x: 300,
+      y: 400,
+    });
+    expect(point.payload).toMatchObject({ error: null, comment: { x: 300, y: 400 } });
+    const sent = web.writes.slice(writes);
+    expect(sent.map((write) => `${write.method} ${write.path}`)).toEqual([
+      `POST /api/file/${FILE_KEY}/comments`,
+      `PUT /api/file/${FILE_KEY}/comments/c1`,
+      `POST /api/file/${FILE_KEY}/comments`,
+      `POST /api/file/${FILE_KEY}/comments`,
     ]);
-    await expect(service.figma.addComment()).rejects.toMatchObject({ code: "unsupported" });
+    expect(sent[0].body).toMatchObject({ message: "On it", parent_id: "c1" });
+    expect(sent[1].body.resolved_at).toEqual(expect.any(String));
+    expect(sent[2].body).toMatchObject({
+      client_meta: { node_id: "1:3", node_offset: { x: 4, y: 6 }, page_id: "0:1" },
+    });
+    expect(sent[3].body).toMatchObject({ client_meta: { x: 300, y: 400, page_id: "0:2" } });
+    // An empty message is refused before anything is sent.
+    const empty = await rpc(rpcSession, {
+      type: "figcraft.figma.comments.add.request",
+      path: working,
+      message: "  ",
+      parentId: "c1",
+    });
+    expect(empty.payload.errorCode).toBe("invalid_input");
+    expect(web.writes.length).toBe(writes + 4);
+  });
+
+  it("pushes who is viewing the open file while the editor watches it (A48.e1)", async () => {
+    const rpcSession = session();
+    rpcSession.start();
+    const watched = await rpc(rpcSession, {
+      type: "figcraft.figma.presence.watch.request",
+      path: working,
+    });
+    expect(watched.payload.error).toBeNull();
+    const deadline = Date.now() + 10_000;
+    while (multiplayer.presence.listening === 0 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    multiplayer.presence.script({ pages: ["0:1", "0:2"], selectA: ["1:4"] });
+    type Push = { type: string; payload: { viewers: { name: string; pageName: string | null }[] } };
+    const latest = () =>
+      (pushes as Push[]).filter((push) => push.type === "figcraft.figma.presence").at(-1);
+    while ((latest()?.payload.viewers.length ?? 0) < 2 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      latest()
+        ?.payload.viewers.map((viewer) => `${viewer.name} · ${viewer.pageName}`)
+        .sort(),
+    ).toEqual(["Ada Lovelace · Page one", "Ben Okafor · Page two"]);
+    await rpc(rpcSession, { type: "figcraft.figma.presence.unwatch.request", path: working });
+    while (multiplayer.presence.listening > 0 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(multiplayer.presence.listening).toBe(0);
+    multiplayer.presence.leave(501);
+    multiplayer.presence.leave(502);
+    rpcSession.stop();
   });
 
   it("Save to Figma builds the baseline once and sends the changes as Kiwi NodeChanges", async () => {

@@ -397,6 +397,24 @@ export const FigcraftFigmaCommentSchema = z.object({
   nodeId: z.string().nullable(),
   createdAt_ms: z.number(),
   resolved: z.boolean(),
+  // Spec 48.2e (threads, pins). All optional: older daemons send none of them.
+  /** The thread a reply belongs to; null for a thread's first comment. */
+  parentId: z.string().nullable().optional(),
+  /** The thread's number as Figma shows it. */
+  orderId: z.string().nullable().optional(),
+  /** The Figma page the pin is on. */
+  pageId: z.string().nullable().optional(),
+  pageName: z.string().nullable().optional(),
+  /** A pin at a point of the page (page coordinates). */
+  x: z.number().nullable().optional(),
+  y: z.number().nullable().optional(),
+  /** A pin on a layer: its path in FigCraft's copy of the page (`[name, nth]` steps) + offset. */
+  nodePath: z
+    .array(z.tuple([z.string(), z.number()]))
+    .nullable()
+    .optional(),
+  offsetX: z.number().nullable().optional(),
+  offsetY: z.number().nullable().optional(),
 });
 export type FigcraftFigmaComment = z.infer<typeof FigcraftFigmaCommentSchema>;
 
@@ -411,11 +429,90 @@ export const FigcraftFigmaCommentsListResponseSchema = response(
 
 export const FigcraftFigmaCommentsAddRequestSchema = request(
   "figcraft.figma.comments.add.request",
-  { path: z.string(), message: z.string(), nodeId: z.string().nullable().optional() },
+  {
+    path: z.string(),
+    message: z.string(),
+    nodeId: z.string().nullable().optional(),
+    // Spec 48.2e: a reply (`parentId`), or a new thread pinned to a point of a page (`pageId`,
+    // `x`, `y`) or to a layer of the open page (`nodePath` + `offsetX`/`offsetY`).
+    parentId: z.string().nullable().optional(),
+    pageId: z.string().nullable().optional(),
+    x: z.number().nullable().optional(),
+    y: z.number().nullable().optional(),
+    nodePath: z
+      .array(z.tuple([z.string(), z.number()]))
+      .nullable()
+      .optional(),
+    offsetX: z.number().nullable().optional(),
+    offsetY: z.number().nullable().optional(),
+  },
 );
 export const FigcraftFigmaCommentsAddResponseSchema = response(
   "figcraft.figma.comments.add.response",
   { comment: FigcraftFigmaCommentSchema.nullable() },
+);
+
+/** Marks a thread resolved or open again (spec 48.2e), written to Figma with the web sign-in. */
+export const FigcraftFigmaCommentsResolveRequestSchema = request(
+  "figcraft.figma.comments.resolve.request",
+  { path: z.string(), commentId: z.string(), resolved: z.boolean() },
+);
+export const FigcraftFigmaCommentsResolveResponseSchema = response(
+  "figcraft.figma.comments.resolve.response",
+  { comment: FigcraftFigmaCommentSchema.nullable() },
+);
+
+// ── presence (spec 48.2e) ───────────────────────────────────────────────
+
+export const FigcraftFigmaViewerSchema = z.object({
+  /** The viewer's sync session (one per tab they have open). */
+  id: z.string(),
+  name: z.string(),
+  initials: z.string(),
+  /** `#rrggbb`. */
+  color: z.string(),
+  pageId: z.string().nullable(),
+  pageName: z.string().nullable(),
+  /** Page coordinates. */
+  cursor: z.object({ x: z.number(), y: z.number() }).nullable(),
+  viewport: z
+    .object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
+    .nullable(),
+  /** Their selected layers as paths in FigCraft's copy of their page (`[name, nth]` steps). */
+  selectionPaths: z.array(z.array(z.tuple([z.string(), z.number()]))),
+});
+export type FigcraftFigmaViewer = z.infer<typeof FigcraftFigmaViewerSchema>;
+
+export const FigcraftFigmaPresenceSchema = z.object({
+  path: z.string(),
+  /** `connecting` | `live` | `unavailable` | `sign_in_again`. */
+  state: z.string(),
+  viewers: z.array(FigcraftFigmaViewerSchema),
+  error: z.string().nullable(),
+  /** The file's Figma pages (id and name), for pinning a new comment on the open page. */
+  pages: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+});
+export type FigcraftFigmaPresence = z.infer<typeof FigcraftFigmaPresenceSchema>;
+
+/**
+ * Keeps the file's presence coming while its editor is open: the app sends it again every 30 s
+ * (a lease; the daemon stops listening 90 s after the last one) and `unwatch` when it closes.
+ */
+export const FigcraftFigmaPresenceWatchRequestSchema = request(
+  "figcraft.figma.presence.watch.request",
+  { path: z.string() },
+);
+export const FigcraftFigmaPresenceWatchResponseSchema = response(
+  "figcraft.figma.presence.watch.response",
+  { presence: FigcraftFigmaPresenceSchema.nullable() },
+);
+export const FigcraftFigmaPresenceUnwatchRequestSchema = request(
+  "figcraft.figma.presence.unwatch.request",
+  { path: z.string() },
+);
+export const FigcraftFigmaPresenceUnwatchResponseSchema = response(
+  "figcraft.figma.presence.unwatch.response",
+  {},
 );
 
 export const FigcraftWriteAccessSchema = z.object({
@@ -523,6 +620,12 @@ export const FigcraftFigmaOpenProgressSchema = z.object({
   }),
 });
 
+/** Who is viewing a watched Figma file (spec 48.2e), at most 20 a second, only on change. */
+export const FigcraftFigmaPresencePushSchema = z.object({
+  type: z.literal("figcraft.figma.presence"),
+  payload: FigcraftFigmaPresenceSchema,
+});
+
 export const FigcraftFigmaAccountsChangedSchema = z.object({
   type: z.literal("figcraft.figma.accounts.changed"),
   payload: z.object({ accounts: z.array(FigcraftFigmaAccountSchema) }),
@@ -552,6 +655,9 @@ export const FigcraftRequestSchemas = [
   FigcraftFigmaSaveRequestSchema,
   FigcraftFigmaCommentsListRequestSchema,
   FigcraftFigmaCommentsAddRequestSchema,
+  FigcraftFigmaCommentsResolveRequestSchema,
+  FigcraftFigmaPresenceWatchRequestSchema,
+  FigcraftFigmaPresenceUnwatchRequestSchema,
   FigcraftFigmaWriteAccessGetStatusRequestSchema,
   FigcraftFigmaWriteAccessBeginRequestSchema,
   FigcraftFigmaLiveSetEnabledRequestSchema,
@@ -580,6 +686,9 @@ export const FigcraftResponseSchemas = [
   FigcraftFigmaSaveResponseSchema,
   FigcraftFigmaCommentsListResponseSchema,
   FigcraftFigmaCommentsAddResponseSchema,
+  FigcraftFigmaCommentsResolveResponseSchema,
+  FigcraftFigmaPresenceWatchResponseSchema,
+  FigcraftFigmaPresenceUnwatchResponseSchema,
   FigcraftFigmaWriteAccessGetStatusResponseSchema,
   FigcraftFigmaWriteAccessBeginResponseSchema,
   FigcraftFigmaLiveSetEnabledResponseSchema,
@@ -592,6 +701,7 @@ export const FigcraftPushSchemas = [
   FigcraftFigmaSaveProgressSchema,
   FigcraftFigmaOpenProgressSchema,
   FigcraftFigmaAccountsChangedSchema,
+  FigcraftFigmaPresencePushSchema,
 ] as const;
 
 export type FigcraftRequest = z.infer<(typeof FigcraftRequestSchemas)[number]>;
@@ -610,6 +720,7 @@ export const FIGCRAFT_MANAGE_REQUEST_TYPES = [
   "figcraft.figma.teams.add.request",
   "figcraft.figma.save.request",
   "figcraft.figma.comments.add.request",
+  "figcraft.figma.comments.resolve.request",
   "figcraft.figma.write_access.begin.request",
   "figcraft.figma.live.set_enabled.request",
   "figcraft.figma.live.sign_in.request",
