@@ -7,7 +7,7 @@ GitHub release. To cut one:
 ```bash
 # set "version" in the root package.json, then sync every workspace:
 npm run version:sync-internal
-git tag v0.12.12
+git tag v0.12.13
 git push origin main --tags
 ```
 
