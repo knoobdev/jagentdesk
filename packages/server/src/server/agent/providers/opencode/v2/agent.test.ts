@@ -3,7 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { FormInfo, ModelInfo, SessionInfo, SessionMessageInfo } from "@opencode/client";
+import {
+  ClientError,
+  type FormInfo,
+  type ModelInfo,
+  type SessionInfo,
+  type SessionMessageInfo,
+} from "@opencode/client";
 import { describe, expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../../../../test-utils/test-logger.js";
@@ -15,6 +21,8 @@ import { V2Harness } from "../test-utils/v2-harness.js";
 import type { V2Api } from "./api.js";
 import { V2Runtime, type V2RuntimeAcquireOptions } from "./runtime.js";
 import { OpenCodeBridge } from "../bridge.js";
+import { OpenCodeHttpError } from "../http-error.js";
+import { validateOpenCodeResponse } from "./http-response.js";
 import { writeStdioMcpFixture } from "../test-utils/mcp-fixtures.js";
 
 function terminalEvents(events: AgentStreamEvent[]) {
@@ -2618,4 +2626,115 @@ describe("OpenCode v2 rewind", () => {
     expect(calls).toEqual(["stage", "commit"]);
     expect(stages).toEqual([expect.objectContaining({ messageID: "msg_1", files: true })]);
   });
+});
+
+describe("OpenCode v2 children OpenCode no longer serves", () => {
+  test("reopening a parent whose child 404s succeeds and lists no commands for a missing location", async () => {
+    const harness = new V2Harness();
+    const children: SessionInfo[] = [
+      { ...harness.info, id: "child-1", parentID: "session" },
+      { ...harness.info, id: "child-2", parentID: "session" },
+      { ...harness.info, id: "child-3", parentID: "session" },
+    ];
+    harness.api.session.list = async (input) => ({
+      data: input?.parentID === "session" ? children : [],
+      cursor: {},
+    });
+    const permissionReads: string[] = [];
+    // The user's OpenCode server lists child-2 but answers 404 for its per-session routes.
+    harness.api.permission.list = async ({ sessionID }) => {
+      permissionReads.push(sessionID);
+      if (sessionID === "child-2")
+        throw new ClientError("Transport", {
+          cause: new OpenCodeHttpError({
+            operation: `/api/session/${sessionID}/permission`,
+            status: 404,
+            html: false,
+          }),
+        });
+      return [];
+    };
+    const client = new OpenCodeV2AgentClient({
+      logger: createTestLogger(),
+      runtime: harness.runtime,
+    });
+    const session = await client.resumeSession(
+      { provider: "opencode", sessionId: "session", metadata: { cwd: "/tmp/project" } },
+      { cwd: "/tmp/project" },
+      undefined,
+      { purpose: "history" },
+    );
+    try {
+      expect(permissionReads).toEqual(
+        expect.arrayContaining(["session", "child-1", "child-2", "child-3"]),
+      );
+      harness.api.command.list = async () => {
+        throw new ClientError("Transport", {
+          cause: new OpenCodeHttpError({
+            operation: "/api/command",
+            status: 404,
+            html: false,
+            errorTag: "LocationNotFoundError",
+          }),
+        });
+      };
+      harness.api.skill.list = async () => ({ location: harness.info.location, data: [] });
+      await expect(session.listCommands!()).resolves.toEqual([]);
+    } finally {
+      await session.close();
+    }
+  });
+});
+
+test("OpenCode v2 runtime safety skips a missing location and still checks surviving locations", async () => {
+  const harness = new V2Harness();
+  const client = new OpenCodeV2AgentClient({
+    logger: createTestLogger(),
+    runtime: harness.runtime,
+  });
+  const session = await client.createSession({ provider: "opencode", cwd: "/tmp/project" });
+  const child = {
+    ...harness.info,
+    id: "child",
+    parentID: session.id!,
+    location: { directory: "/tmp/child-worktree" },
+  };
+  harness.api.session.list = async (input) => ({
+    data: input.parentID === session.id ? [child] : [],
+    cursor: {},
+  });
+  let missingResponse = Response.json({ _tag: "LocationNotFoundError" }, { status: 404 });
+  let childRunning = true;
+  harness.api.shell.list = async (input) => {
+    const directory = input?.location?.directory ?? "";
+    if (directory === harness.info.location.directory) {
+      await validateOpenCodeResponse("http://localhost/api/shell", missingResponse);
+    }
+    return {
+      location: { directory },
+      data: childRunning
+        ? [
+            {
+              id: "child-shell",
+              status: "running",
+              command: "sleep 7200",
+              cwd: directory,
+              shell: "sh",
+              file: "/tmp/out",
+              metadata: {},
+              time: { started: 1 },
+            },
+          ]
+        : [],
+    };
+  };
+  try {
+    expect(await session.canStopRuntime!()).toBe(false);
+    childRunning = false;
+    expect(await session.canStopRuntime!()).toBe(true);
+    missingResponse = Response.json({}, { status: 404 });
+    await expect(session.canStopRuntime!()).rejects.toThrow("HTTP 404");
+  } finally {
+    await session.close();
+  }
 });

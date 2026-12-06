@@ -45,6 +45,7 @@ import { attachMcpServers } from "./mcp-attach.js";
 import { type ProviderOptions } from "@jagentdesk/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../../../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../../../provider-options.js";
+import { isOpenCodeLocationNotFound, isOpenCodeSessionGone } from "../http-error.js";
 import { OpenCodeProviderOptionsSchema } from "../options.js";
 
 /** Exceeds 3x OpenCode's 15s SSE keepalive heartbeat so half-open sockets reconnect without thrashing idle streams. */
@@ -188,6 +189,11 @@ export class OpenCodeV2Session implements AgentSession {
         this.logger.warn(
           { error: toDiagnosticErrorMessage(error) },
           "OpenCode child reconciliation failed",
+        ),
+      reportGone: (childSessionId, error) =>
+        this.logger.debug(
+          { childSessionId, error: toDiagnosticErrorMessage(error) },
+          "OpenCode no longer serves a child session; marking it ended",
         ),
     });
     this.turns = new SessionTurns({
@@ -663,7 +669,17 @@ export class OpenCodeV2Session implements AgentSession {
 
   async listCommands() {
     await this.reconnectIfExited();
-    return commands(this.client, this.config.cwd);
+    try {
+      return await commands(this.client, this.config.cwd);
+    } catch (error) {
+      // A session or location OpenCode no longer has offers no commands; that is not a failure.
+      if (!isOpenCodeSessionGone(error)) throw error;
+      this.logger.debug(
+        { error: toDiagnosticErrorMessage(error) },
+        "OpenCode has no session or location for commands; listing none",
+      );
+      return [];
+    }
   }
 
   describePersistence(): AgentPersistenceHandle {
@@ -967,8 +983,12 @@ export class OpenCodeV2Session implements AgentSession {
       } while (cursor);
     }
     for (const directory of directories) {
-      const shells = await this.client.shell.list({ location: { directory } }, request);
-      if (shells.data.some((shell) => shell.status === "running")) return false;
+      try {
+        const shells = await this.client.shell.list({ location: { directory } }, request);
+        if (shells.data.some((shell) => shell.status === "running")) return false;
+      } catch (error) {
+        if (!isOpenCodeLocationNotFound(error)) throw error;
+      }
     }
     return !this.turns.id && !this.dirty;
   }

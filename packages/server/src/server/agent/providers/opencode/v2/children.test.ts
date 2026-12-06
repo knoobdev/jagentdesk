@@ -1,10 +1,11 @@
-import type { SessionInfo, SessionMessageAssistant } from "@opencode/client";
+import { ClientError, type SessionInfo, type SessionMessageAssistant } from "@opencode/client";
 import { describe, expect, test, vi } from "vitest";
 
 import type { AgentStreamEvent } from "../../../agent-sdk-types.js";
 import { V2Harness } from "../test-utils/v2-harness.js";
 import { SessionChildren } from "./children.js";
 import { ProviderSubagentStore } from "../../../provider-subagents/store.js";
+import { OpenCodeHttpError } from "../http-error.js";
 
 function setup() {
   const harness = new V2Harness();
@@ -538,5 +539,167 @@ describe("OpenCode v2 subagent launches", () => {
     expect(store.list("parent")).toMatchObject([{ id: "child", status: "failed" }]);
     const items = store.fetchTimeline("parent", "child").rows.map((row) => row.item);
     expect(items).toContainEqual({ type: "error", message: "401 Invalid credential" });
+  });
+});
+
+/** What @opencode/client throws when OpenCode answers 404 for a per-session route. */
+function sessionRouteNotFound(sessionID: string, route = "permission") {
+  return new ClientError("Transport", {
+    cause: new OpenCodeHttpError({
+      operation: `/api/session/${sessionID}/${route}`,
+      status: 404,
+      html: false,
+    }),
+  });
+}
+
+function setupWithGoneChild() {
+  const harness = new V2Harness();
+  const sessions = new Map<string, SessionInfo>(
+    ["first", "second", "third"].map((id) => [
+      id,
+      { ...harness.info, id, parentID: "session", title: `Child ${id}` },
+    ]),
+  );
+  harness.api.session.list = async (input) => ({
+    data: [...sessions.values()].filter((info) => info.parentID === input?.parentID),
+    cursor: {},
+  });
+  harness.api.session.get = async ({ sessionID }) => {
+    const info = sessions.get(sessionID);
+    if (!info) throw { _tag: "SessionNotFoundError", sessionID };
+    return info;
+  };
+  let running = new Set(["first", "second", "third"]);
+  harness.api.session.active = async () =>
+    Object.fromEntries([...running].map((id) => [id, { type: "running" as const }]));
+  harness.history.push({
+    id: "child-msg",
+    type: "assistant",
+    agent: "worker",
+    model: { providerID: "test", id: "model" },
+    time: { created: 10 },
+    content: [{ type: "text", text: "child work" }],
+  });
+  const gone = new Set<string>();
+  const adoptFails = new Set<string>();
+  const permissionReads: string[] = [];
+  const reportedGone: string[] = [];
+  const store = new ProviderSubagentStore();
+  const children = new SessionChildren({
+    client: () => harness.api,
+    id: "session",
+    emit: (event) => {
+      if (event.type === "provider_subagent") store.apply("parent", "opencode", event.event);
+    },
+    reconcilePermissions: async (id) => {
+      permissionReads.push(id);
+      if (gone.has(id)) throw sessionRouteNotFound(id);
+    },
+    adoptChild: async (id) => {
+      if (adoptFails.has(id)) throw sessionRouteNotFound(id, "bind");
+    },
+    reportGone: (id) => reportedGone.push(id),
+  });
+  const statuses = () =>
+    Object.fromEntries(store.list("parent").map((child) => [child.id, child.status]));
+  const historyOf = (id: string) => store.fetchTimeline("parent", id).rows.map((row) => row.item);
+  return {
+    harness,
+    children,
+    store,
+    gone,
+    adoptFails,
+    permissionReads,
+    reportedGone,
+    statuses,
+    historyOf,
+    finishAll: () => {
+      running = new Set();
+    },
+  };
+}
+
+describe("OpenCode v2 children OpenCode no longer serves", () => {
+  test("a child that answers 404 ends with its history kept, and its siblings reconcile", async () => {
+    const { children, gone, reportedGone, statuses, historyOf, finishAll } = setupWithGoneChild();
+    await children.reconcile("session");
+    expect(statuses()).toEqual({ first: "running", second: "running", third: "running" });
+    expect(historyOf("second")).toMatchObject([{ type: "assistant_message", text: "child work" }]);
+
+    gone.add("second");
+    finishAll();
+    await expect(children.reconcile("session")).resolves.toBeUndefined();
+    expect(statuses()).toEqual({ first: "completed", second: "canceled", third: "completed" });
+    expect(historyOf("second")).toMatchObject([{ type: "assistant_message", text: "child work" }]);
+    expect(reportedGone).toEqual(["second"]);
+  });
+
+  test("a gone child is not read again, so reconnects do not spin on it", async () => {
+    const { children, gone, permissionReads, reportedGone } = setupWithGoneChild();
+    gone.add("second");
+    await children.reconcile("session");
+    expect(permissionReads).toEqual(["first", "second", "third"]);
+
+    permissionReads.length = 0;
+    await children.reconcile("session");
+    await children.reconcile("session");
+    expect(permissionReads).toEqual(["first", "third", "first", "third"]);
+    expect(reportedGone).toEqual(["second"]);
+
+    permissionReads.length = 0;
+    children.enqueue({
+      id: "late",
+      created: 3,
+      type: "session.execution.started",
+      durable: { aggregateID: "second", seq: 1, version: 1 },
+      data: { sessionID: "second" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(permissionReads).toEqual([]);
+  });
+
+  test("a gone child that had finished keeps its status", async () => {
+    const { children, gone, statuses, finishAll } = setupWithGoneChild();
+    finishAll();
+    await children.reconcile("session");
+    gone.add("second");
+    await children.reconcile("session");
+    expect(statuses()).toEqual({ first: "completed", second: "completed", third: "completed" });
+  });
+
+  test("a child OpenCode cannot adopt on reconnect ends instead of failing the restore", async () => {
+    const { children, adoptFails, statuses, historyOf } = setupWithGoneChild();
+    await children.reconcile("session");
+    adoptFails.add("third");
+    await expect(children.restoreAdoptions()).resolves.toBeUndefined();
+    expect(statuses()).toMatchObject({ third: "canceled" });
+    expect(historyOf("third")).toMatchObject([{ type: "assistant_message", text: "child work" }]);
+  });
+
+  test("other failures still fail the reconciliation", async () => {
+    const harness = new V2Harness();
+    harness.api.session.list = async (input) => ({
+      data:
+        input?.parentID === "session"
+          ? [{ ...harness.info, id: "child", parentID: "session" }]
+          : [],
+      cursor: {},
+    });
+    const children = new SessionChildren({
+      client: () => harness.api,
+      id: "session",
+      emit: () => {},
+      reconcilePermissions: async () => {
+        throw new ClientError("Transport", {
+          cause: new OpenCodeHttpError({
+            operation: "/api/session/child/permission",
+            status: 500,
+            html: false,
+          }),
+        });
+      },
+    });
+    await expect(children.reconcile("session")).rejects.toThrow();
   });
 });

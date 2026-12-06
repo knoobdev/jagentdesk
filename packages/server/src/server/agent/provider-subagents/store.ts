@@ -47,7 +47,12 @@ export type ProviderSubagentInputEvent =
       item: AgentTimelineItem;
       timestamp?: string;
     }
-  | { type: "remove"; id: string };
+  | { type: "remove"; id: string }
+  /**
+   * The provider no longer has the child's session. Its saved history stays; a child still
+   * marked running becomes canceled, a finished one keeps its status.
+   */
+  | { type: "ended"; id: string; timestamp?: string };
 
 export type ProviderSubagentStoreEvent =
   | { type: "upsert"; subagent: ProviderSubagentDescriptor }
@@ -91,6 +96,17 @@ export class ProviderSubagentStore {
     if (event.type === "remove") {
       if (!this.timeline.removeChild(scope)) return null;
       return { type: "remove", parentAgentId, subagentId: event.id };
+    }
+
+    if (event.type === "ended") {
+      const known = this.get(parentAgentId, event.id);
+      if (known?.status !== "running") return null;
+      const subagent = this.timeline.recordChild(scope, (previous) => ({
+        ...(previous ?? known),
+        status: "canceled",
+        updatedAt: event.timestamp ?? new Date().toISOString(),
+      }));
+      return subagent ? { type: "upsert", subagent } : null;
     }
 
     if (event.type === "timeline") {
