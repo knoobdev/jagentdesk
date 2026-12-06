@@ -2251,7 +2251,7 @@ export class AgentManager {
   }
 
   fetchTimeline(id: string, options?: AgentTimelineFetchOptions): AgentTimelineFetchResult {
-    this.requireAgent(id);
+    this.requireHistory(id);
     return this.timelineStore.fetch(id, options);
   }
 
@@ -8832,6 +8832,15 @@ export class AgentManager {
       throw new Error(`Unknown agent '${normalizedId}'`);
     }
     return agent;
+  }
+
+  /** A loaded agent, or a stored one whose history the daemon holds (Paseo #11410). */
+  private requireHistory(id: string): void {
+    const normalizedId = validateAgentId(id, "requireHistory");
+    if (this.agents.has(normalizedId)) return;
+    if (!this.timelineStore.has(normalizedId)) {
+      throw new Error(`Unknown agent '${normalizedId}'`);
+    }
   }
 
   private requireSessionAgent(id: string): ActiveManagedAgent {

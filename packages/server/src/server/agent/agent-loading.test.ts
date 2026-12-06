@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
-import { ensureAgentLoaded } from "./agent-loading.js";
+import { ensureAgentLoaded, loadAgentHistory } from "./agent-loading.js";
 import { startAgentRun } from "./agent-prompt.js";
 import { AgentStorage } from "./agent-storage.js";
 import type {
@@ -223,6 +223,157 @@ test("timeline reads keep runnable unarchived agents interactive for the next pr
       { purpose: "history" },
       undefined, // Reload uses the provider's interactive default.
     ]);
+  } finally {
+    await ctx.cleanup();
+    await rm(cwd, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("reads the stored history when the provider session fails or is slow to reopen", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-loading-stored-history-"));
+  const logger = createTestLogger();
+  const storage = new AgentStorage(path.join(root, "agents"), logger);
+  const baseClient = createTestAgentClient("pi");
+  let reopen: "fail" | "hang" | "open" = "open";
+  let release: (() => void) | null = null;
+  const client: AgentClient = {
+    provider: baseClient.provider,
+    capabilities: baseClient.capabilities,
+    createSession: async (config, launchContext) =>
+      await baseClient.createSession(config, launchContext),
+    resumeSession: async (handle, overrides, launchContext) => {
+      // What the user's daemon logged when an OpenCode child session was gone.
+      if (reopen === "fail")
+        throw new Error("OpenCode /api/session/child-2/permission failed (HTTP 404)");
+      if (reopen === "hang")
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return await baseClient.resumeSession(handle, overrides, launchContext);
+    },
+    fetchCatalog: async (options) => await baseClient.fetchCatalog(options),
+    isAvailable: async () => await baseClient.isAvailable(),
+  };
+  const manager = new AgentManager({ clients: { pi: client }, registry: storage, logger });
+  const agentId = "00000000-0000-4000-8000-000000000311";
+  const deps = {
+    agentManager: manager,
+    agentStorage: storage,
+    logger,
+    purpose: "history" as const,
+  };
+
+  try {
+    await manager.createAgent({ provider: "pi", cwd: root }, agentId, { workspaceId: "workspace" });
+    await manager.appendTimelineItem(agentId, { type: "user_message", text: "build it" });
+    await manager.appendTimelineItem(agentId, { type: "assistant_message", text: "built" });
+    await manager.closeAgent(agentId);
+    expect(manager.hasStoredHistory(agentId)).toBe(true);
+
+    reopen = "fail";
+    const failed = await loadAgentHistory(agentId, deps);
+    expect(failed).toMatchObject({
+      kind: "stored",
+      record: { id: agentId },
+      providerError: "OpenCode /api/session/child-2/permission failed (HTTP 404)",
+    });
+    expect(manager.getAgent(agentId)).toBeNull();
+    expect(manager.fetchTimeline(agentId).rows.map((row) => row.item)).toMatchObject([
+      { type: "user_message", text: "build it" },
+      { type: "assistant_message", text: "built" },
+    ]);
+
+    reopen = "hang";
+    const slow = await loadAgentHistory(agentId, { ...deps, resumeDeadlineMs: 20 });
+    expect(slow).toMatchObject({ kind: "stored", providerError: null });
+    expect(manager.fetchTimeline(agentId).rows).toHaveLength(2);
+    // The resume that outlasted the read keeps going and loads the agent.
+    await vi.waitFor(() => expect(release).not.toBeNull());
+    release!();
+    await vi.waitFor(() => expect(manager.getAgent(agentId)).not.toBeNull());
+    expect(await loadAgentHistory(agentId, deps)).toMatchObject({ kind: "live" });
+  } finally {
+    await manager.closeAgent(agentId).catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a resume that fails without a stored history fails the history read", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-loading-no-history-"));
+  const logger = createTestLogger();
+  const storage = new AgentStorage(path.join(root, "agents"), logger);
+  const baseClient = createTestAgentClient("pi");
+  const agentId = "00000000-0000-4000-8000-000000000312";
+  const writer = new AgentManager({ clients: { pi: baseClient }, registry: storage, logger });
+  await writer.createAgent({ provider: "pi", cwd: root }, agentId, { workspaceId: "workspace" });
+  await writer.closeAgent(agentId);
+  // A daemon whose timeline does not hold the agent (its history is still to be imported).
+  const failing: AgentClient = {
+    provider: baseClient.provider,
+    capabilities: baseClient.capabilities,
+    createSession: async (config, launchContext) =>
+      await baseClient.createSession(config, launchContext),
+    resumeSession: async () => {
+      throw new Error("provider is down");
+    },
+    fetchCatalog: async (options) => await baseClient.fetchCatalog(options),
+    isAvailable: async () => await baseClient.isAvailable(),
+  };
+  const manager = new AgentManager({ clients: { pi: failing }, registry: storage, logger });
+  try {
+    expect(manager.hasStoredHistory(agentId)).toBe(false);
+    await expect(
+      loadAgentHistory(agentId, {
+        agentManager: manager,
+        agentStorage: storage,
+        logger,
+        purpose: "history",
+      }),
+    ).rejects.toThrow("provider is down");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a timeline request answers from the stored history when the provider cannot reopen", async () => {
+  const clients = createTestAgentClients();
+  const base = clients.codex!;
+  let reopenFails = false;
+  const client: AgentClient = {
+    provider: base.provider,
+    capabilities: base.capabilities,
+    createSession: (config, context) => base.createSession(config, context),
+    resumeSession: async (handle, overrides, context, options) => {
+      // The user's OpenCode parent failed to reopen because one child session answered 404.
+      if (reopenFails)
+        throw new Error("OpenCode /api/session/child-2/permission failed (HTTP 404)");
+      return await base.resumeSession(handle, overrides, context, options);
+    },
+    fetchCatalog: (options) => base.fetchCatalog(options),
+    isAvailable: () => base.isAvailable(),
+  };
+  const ctx = await createDaemonTestContext({ agentClients: { codex: client } });
+  const cwd = await mkdtemp(path.join(tmpdir(), "timeline-provider-down-"));
+  try {
+    const agent = await ctx.client.createAgent({ provider: "codex", cwd });
+    await ctx.client.sendMessage(agent.id, "remember this conversation");
+    await ctx.client.waitForFinish(agent.id, 15000);
+    const before = await ctx.client.fetchAgentTimeline(agent.id);
+    await ctx.daemon.daemon.agentManager.closeAgent(agent.id);
+
+    reopenFails = true;
+    const after = await ctx.client.fetchAgentTimeline(agent.id);
+    expect(after.error).toBeNull();
+    expect(after.entries.length).toBeGreaterThan(0);
+    expect(after.entries).toEqual(before.entries);
+    expect(after.agent).toMatchObject({
+      id: agent.id,
+      lastError: "OpenCode /api/session/child-2/permission failed (HTTP 404)",
+    });
+
+    reopenFails = false;
+    await ctx.client.sendMessage(agent.id, "continue once the provider is back");
+    expect((await ctx.client.waitForFinish(agent.id, 15000)).status).toBe("idle");
   } finally {
     await ctx.cleanup();
     await rm(cwd, { recursive: true, force: true });
