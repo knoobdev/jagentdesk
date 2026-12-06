@@ -120,7 +120,10 @@ fn sizing(s: &str) -> Option<Sizing> {
 /// A `fills` / `strokes` list.
 pub(super) fn paints(cx: &mut Ctx, v: &Value, k: &str) -> Option<Vec<Paint>> {
     let a = v.get(k)?.as_array()?;
-    Some(a.iter().take(MAX_LIST).filter_map(|p| paint(cx, p)).collect())
+    let mut paints: Vec<Paint> = a.iter().take(MAX_LIST).filter_map(|p| paint(cx, p)).collect();
+    // JAgentDesk (ADR-0088): `filter_map` collects into room for four; most layers have one paint.
+    paints.shrink_to_fit();
+    Some(paints)
 }
 
 fn paint(cx: &mut Ctx, p: &Value) -> Option<Paint> {

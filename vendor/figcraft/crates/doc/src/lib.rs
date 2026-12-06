@@ -426,6 +426,28 @@ impl Document {
         self.nodes.contains_key(&id)
     }
 
+    /// JAgentDesk (ADR-0088): every layer's fill, stroke, effect and child lists trimmed to their
+    /// length. A file read grows each list from nothing (one paint keeps room for four), which on a
+    /// large page is tens of megabytes of room never used.
+    pub fn shrink_lists(&mut self) {
+        let loose = |n: &Node| {
+            n.fills.capacity() > n.fills.len()
+                || n.strokes.capacity() > n.strokes.len()
+                || n.effects.capacity() > n.effects.len()
+                || n.children.capacity() > n.children.len()
+        };
+        let ids: Vec<NodeId> = self.nodes.values().filter(|n| loose(n)).map(|n| n.id).collect();
+        for id in ids {
+            if let Some(n) = self.nodes.get_mut(&id) {
+                let n = Arc::make_mut(n);
+                n.fills.shrink_to_fit();
+                n.strokes.shrink_to_fit();
+                n.effects.shrink_to_fit();
+                n.children.shrink_to_fit();
+            }
+        }
+    }
+
     /// JAgentDesk (ADR-0088): layers inside instances whose text or vector equals that of the layer
     /// they mirror (`source`, followed while equal) share its payload instead of holding a copy of
     /// their own. Payloads are copy-on-write ([`Shared`]): every value, and so everything saved or
