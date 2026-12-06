@@ -106,4 +106,42 @@ describe("ProviderSubagentStore", () => {
     expect(page.rows.at(-1)?.seq).toBe(101);
     expect(page.hasOlder).toBe(false);
   });
+
+  test("an ended child that was running becomes canceled; a finished one and an unknown one stay", () => {
+    const subagents = new ProviderSubagentStore();
+    for (const [id, status] of [
+      ["running-child", "running"],
+      ["finished-child", "completed"],
+    ] as const)
+      subagents.apply("parent", "opencode", {
+        type: "upsert",
+        id,
+        status,
+        timestamp: "2026-12-06T10:00:00.000Z",
+      });
+    subagents.apply("parent", "opencode", {
+      type: "timeline",
+      id: "running-child",
+      item: { type: "assistant_message", text: "partial work" },
+    });
+
+    expect(
+      subagents.apply("parent", "opencode", {
+        type: "ended",
+        id: "running-child",
+        timestamp: "2026-12-06T10:00:05.000Z",
+      }),
+    ).toMatchObject({ type: "upsert", subagent: { id: "running-child", status: "canceled" } });
+    expect(
+      subagents.apply("parent", "opencode", { type: "ended", id: "finished-child" }),
+    ).toBeNull();
+    expect(subagents.apply("parent", "opencode", { type: "ended", id: "unknown" })).toBeNull();
+
+    expect(
+      Object.fromEntries(subagents.list("parent").map((child) => [child.id, child.status])),
+    ).toEqual({ "running-child": "canceled", "finished-child": "completed" });
+    expect(subagents.fetchTimeline("parent", "running-child").rows.map((row) => row.item)).toEqual([
+      { type: "assistant_message", text: "partial work" },
+    ]);
+  });
 });

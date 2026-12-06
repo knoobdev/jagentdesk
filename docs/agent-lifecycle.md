@@ -32,6 +32,13 @@ the agent runs through `ensureAgentLoaded()`, which resumes the durable provider
 same JAgentDesk agent ID. Provider history is not appended again when the canonical timeline is already
 primed.
 
+Reading an agent's history (`fetch_agent_timeline`) also resumes a closed agent first, so opening a chat
+stays interactive. When the daemon already holds that agent's history, a resume that fails or takes
+longer than 5 s (`HISTORY_RESUME_DEADLINE_MS` in `packages/server/src/server/agent/agent-loading.ts`) does
+not fail the read: the reply carries the stored history and agent, with the provider error as `lastError`.
+A slow resume keeps running and loads the agent when it finishes. Without stored history the resume is
+what imports it, so its error still fails the read.
+
 Idle runtimes are released after one hour while their saved conversations remain resumable.
 Reopening a runtime starts a fresh idle window without changing sidebar activity timestamps.
 Tracked background work, outstanding local finish subscriptions, queued messages, and provider
@@ -358,6 +365,11 @@ Workspace status is an aggregate activity signal computed **per `workspaceId`**.
 Running provider-native subagents contribute `running` to the workspace owned by their parent agent. Their completed, failed, and canceled states stay in the parent's subagents track.
 
 Only the parent's current runtime makes a provider child running. A child's stored status is the last report about it, and that report can come from provider history or from a runtime an earlier daemon ran, so a stored `running` child does not make the workspace running or keep the parent's runtime alive. It counts again once the live session reports it running. Closing a runtime cancels the children that runtime reported running; children it never reported keep their stored status.
+
+A provider child the provider no longer serves is ended, not an error for the parent. For OpenCode this is
+a typed session-not-found error or a non-HTML 404/410 on one of the child's session routes: a running child
+becomes `canceled`, a finished one keeps its status, its history stays, and it is not reconciled again for
+the life of that session. Its siblings still reconcile, and the parent resumes normally.
 
 A finished or failed workspace can be marked unread after it has been reviewed. The daemon restores
 attention on its newest eligible workspace-root agent, `error` for an agent whose lifecycle is

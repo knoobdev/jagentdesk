@@ -1,9 +1,16 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.12`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.13`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.13 — 2026-12-06
+
+Fix: an OpenCode agent whose subagent session OpenCode no longer serves showed "Couldn't refresh agent history" and
+retried forever (also "Failed to list commands"). Such a subagent is now marked ended and the parent resumes, and a
+chat's history loads from what the host stored when the provider cannot reopen the session.
+Full notes: [docs/releases/v0.12.13.md](docs/releases/v0.12.13.md).
 
 ## v0.12.12 — 2026-12-05
 

@@ -620,11 +620,11 @@ test("an OpenCode permission the server no longer has is dropped instead of fail
   // OpenCode 2.4.2 answers a reply for a request it no longer has with 404.
   harness.api.permission.reply = async (input) => {
     throw new ClientError("Transport", {
-      cause: new OpenCodeHttpError(
-        `/api/session/${input.sessionID}/permission/${input.requestID}/reply`,
-        404,
-        false,
-      ),
+      cause: new OpenCodeHttpError({
+        operation: `/api/session/${input.sessionID}/permission/${input.requestID}/reply`,
+        status: 404,
+        html: false,
+      }),
     });
   };
   const client = new OpenCodeV2AgentClient({ logger, runtime: harness.runtime });

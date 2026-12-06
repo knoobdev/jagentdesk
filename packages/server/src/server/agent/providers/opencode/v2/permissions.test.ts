@@ -421,11 +421,11 @@ describe("OpenCode v2 permissions OpenCode no longer has", () => {
     harness.api.permission.reply = async (input) => {
       // What @opencode/client throws when validateOpenCodeResponse rejects the 404.
       throw new ClientError("Transport", {
-        cause: new OpenCodeHttpError(
-          `/api/session/${input.sessionID}/permission/${input.requestID}/reply`,
-          404,
-          false,
-        ),
+        cause: new OpenCodeHttpError({
+          operation: `/api/session/${input.sessionID}/permission/${input.requestID}/reply`,
+          status: 404,
+          html: false,
+        }),
       });
     };
     try {
@@ -455,7 +455,11 @@ describe("OpenCode v2 permissions OpenCode no longer has", () => {
     const harness = new V2Harness();
     const { session } = await pendingExternalDirectory(harness);
     harness.api.permission.reply = async () => {
-      throw new OpenCodeHttpError("/api/session/session/permission/per_external/reply", 500, false);
+      throw new OpenCodeHttpError({
+        operation: "/api/session/session/permission/per_external/reply",
+        status: 500,
+        html: false,
+      });
     };
     try {
       await expect(
@@ -524,11 +528,11 @@ describe("OpenCode v2 requests that OpenCode dropped", () => {
       if (state.dropped)
         // The client reports a failed response as a transport error caused by JAgentDesk's check.
         throw new ClientError("Transport", {
-          cause: new OpenCodeHttpError(
-            `/api/session/${input.sessionID}/permission/${input.requestID}/reply`,
-            404,
-            false,
-          ),
+          cause: new OpenCodeHttpError({
+            operation: `/api/session/${input.sessionID}/permission/${input.requestID}/reply`,
+            status: 404,
+            html: false,
+          }),
         });
       state.dropped = true;
     };

@@ -11,6 +11,7 @@ import type { AgentStreamEvent } from "../../../agent-sdk-types.js";
 
 import type { ProviderSubagentInputEvent } from "../../../provider-subagents/store.js";
 
+import { isOpenCodeSessionGone } from "../http-error.js";
 import { syncTailMessages } from "./history.js";
 import { buildOpenCodeSubagentSubtitle } from "../subagent-presentation.js";
 import {
@@ -30,6 +31,8 @@ interface ChildrenOptions {
   /** Prepares a descendant session for the current connection. */
   adoptChild?: (id: string) => Promise<void>;
   reportError?: (error: unknown) => void;
+  /** Called once per child whose session OpenCode no longer has (see `SessionChildren.end`). */
+  reportGone?: (id: string, error: unknown) => void;
   deltaDebounceMs?: number;
 }
 /** The parent's `subagent` call that started a child: the parent's timeline row opens it. */
@@ -48,6 +51,8 @@ export class SessionChildren {
   private readonly launches = new Map<string, Launch>();
   private readonly pendingParents = new Set<string>();
   private readonly pendingChildren = new Set<string>();
+  /** Children OpenCode still lists but no longer serves; they are not reconciled again. */
+  private readonly gone = new Set<string>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private flushDelay: number | null = null;
   private pendingDelay: number | null = null;
@@ -73,8 +78,9 @@ export class SessionChildren {
       try {
         await adoptChild(id);
       } catch (error) {
-        if (!isSessionNotFoundError(error)) throw error;
-        this.remove(id);
+        if (isSessionNotFoundError(error)) this.remove(id);
+        else if (isOpenCodeSessionGone(error)) this.end(id, error);
+        else throw error;
       }
     }
   }
@@ -98,6 +104,7 @@ export class SessionChildren {
       delayMs = 0;
     }
     if ("sessionID" in event.data && typeof event.data.sessionID === "string") {
+      if (this.gone.has(event.data.sessionID)) return;
       if (this.children.has(event.data.sessionID)) {
         this.pendingChildren.add(event.data.sessionID);
         const eventDelay =
@@ -173,7 +180,9 @@ export class SessionChildren {
       });
       for (const child of page.data) {
         seen.add(child.id);
+        if (this.gone.has(child.id)) continue;
         await this.reconcileChild(child, parentID);
+        if (this.gone.has(child.id) || !this.children.has(child.id)) continue;
         await this.reconcile(child.id);
       }
       cursor = page.cursor.next ?? undefined;
@@ -189,6 +198,7 @@ export class SessionChildren {
         continue;
       }
       await this.reconcileChild(info, parentID);
+      if (this.gone.has(id) || !this.children.has(id)) continue;
       await this.reconcile(id);
     }
   }
@@ -247,7 +257,37 @@ export class SessionChildren {
       event: { type: "remove", id },
     });
   }
+  /**
+   * A child whose session OpenCode no longer serves (its location was removed, or it went away
+   * between listing and reading) ends here: its saved history stays, it is not reconciled again,
+   * and the parent's reconciliation goes on with its other children.
+   */
+  private end(id: string, error: unknown) {
+    if (this.gone.has(id)) return;
+    this.gone.add(id);
+    this.pendingChildren.delete(id);
+    this.pendingParents.delete(id);
+    this.children.delete(id);
+    this.options.reportGone?.(id, error);
+    this.options.emit({
+      type: "provider_subagent",
+      provider: "opencode",
+      event: { type: "ended", id },
+    });
+  }
+
   private async reconcileChild(info: SessionInfo, parentID: string) {
+    if (this.gone.has(info.id)) return;
+    try {
+      await this.reconcileLiveChild(info, parentID);
+    } catch (error) {
+      if (isSessionNotFoundError(error)) this.remove(info.id);
+      else if (isOpenCodeSessionGone(error)) this.end(info.id, error);
+      else throw error;
+    }
+  }
+
+  private async reconcileLiveChild(info: SessionInfo, parentID: string) {
     await this.options.reconcilePermissions(info.id);
     let child = this.children.get(info.id);
     if (!child) {

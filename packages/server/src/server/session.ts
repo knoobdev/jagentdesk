@@ -129,7 +129,12 @@ import {
   isStoredAgentProviderAvailable,
   toAgentPersistenceHandle,
 } from "./persistence-hooks.js";
-import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent/agent-loading.js";
+import {
+  type AgentHistorySource,
+  ensureAgentLoaded,
+  ensureUnarchivedAgentLoaded,
+  loadAgentHistory,
+} from "./agent/agent-loading.js";
 import { searchTimeline } from "./agent/chat-search/index.js";
 import {
   resolveCreateAgentTitles,
@@ -2901,6 +2906,15 @@ export class Session {
 
   private buildAgentPayload(agent: ManagedAgent): Promise<AgentSnapshotPayload> {
     return this.enrichAgentPayload(toAgentPayload(agent));
+  }
+
+  /** A history read answered from storage carries the provider's failure as a status, not an error. */
+  private async buildHistoryAgentPayload(
+    source: AgentHistorySource,
+  ): Promise<AgentSnapshotPayload> {
+    if (source.kind === "live") return await this.buildAgentPayload(source.agent);
+    const payload = this.buildStoredAgentPayload(source.record);
+    return source.providerError ? { ...payload, lastError: source.providerError } : payload;
   }
 
   private buildStoredAgentPayload(
@@ -9452,13 +9466,14 @@ export class Session {
       : undefined;
 
     try {
-      const snapshot = await ensureAgentLoaded(msg.agentId, {
+      const history = await loadAgentHistory(msg.agentId, {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
         purpose: "history",
       });
-      const agentPayload = await this.buildAgentPayload(snapshot);
+      const agentPayload = await this.buildHistoryAgentPayload(history);
+      const provider = history.kind === "live" ? history.agent.provider : history.record.provider;
 
       const fetchedControlTimeline = this.agentManager.fetchTimeline(msg.agentId, {
         direction,
@@ -9504,7 +9519,7 @@ export class Session {
           entries: selectedTimeline.entries
             .filter((entry) => this.supportsTimelineItem(entry.item, source))
             .map((entry) => ({
-              provider: snapshot.provider,
+              provider,
               item: entry.item,
               timestamp: entry.timestamp,
               turnId: entry.turnId,

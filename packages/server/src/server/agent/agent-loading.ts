@@ -1,7 +1,7 @@
 import { type Logger } from "pino";
 import { type AgentProvider } from "./agent-sdk-types.js";
 import { type AgentManager, type ManagedAgent } from "./agent-manager.js";
-import { type AgentStorage } from "./agent-storage.js";
+import { type AgentStorage, type StoredAgentRecord } from "./agent-storage.js";
 import {
   buildConfigOverrides,
   extractAttention,
@@ -43,6 +43,66 @@ export interface EnsureAgentLoadedDeps {
   /** Keep the resumed session's history replay for a Reload agent read (Paseo #11410). */
   keepHistoryReplay?: boolean;
   logger: Logger;
+}
+
+/**
+ * The agent's history to read: from its runtime, or stored when the provider session could not be
+ * opened in time. `providerError` is why the session failed to open, null while it is still
+ * opening; the read succeeds either way.
+ */
+export type AgentHistorySource =
+  | { kind: "live"; agent: ManagedAgent }
+  | { kind: "stored"; record: StoredAgentRecord; providerError: string | null };
+
+export interface LoadAgentHistoryDeps extends EnsureAgentLoadedDeps {
+  agentManager: AgentLoaderManager & Pick<AgentManager, "hasStoredHistory">;
+  /** How long a read waits for the provider session before it answers from the stored history. */
+  resumeDeadlineMs?: number;
+}
+
+/** A resume still running when the read answers keeps going and loads the agent when it ends. */
+export const HISTORY_RESUME_DEADLINE_MS = 5_000;
+
+/**
+ * Resolves an agent for reading its history (Paseo #11410's `loadAgentHistory`). A loaded agent
+ * is read live. Otherwise the provider session is resumed, as opening a chat always did. When the
+ * daemon already holds the history, a resume that fails (an OpenCode server that 404s a child
+ * session, a provider that is down) or outlasts the deadline does not fail the read: it answers
+ * from the stored history. Without a stored history the resume is what imports it, so its error
+ * is the read's.
+ */
+export async function loadAgentHistory(
+  agentId: string,
+  deps: LoadAgentHistoryDeps,
+): Promise<AgentHistorySource> {
+  const live = deps.agentManager.getAgent(agentId);
+  if (live) return { kind: "live", agent: live };
+  if (!deps.agentManager.hasStoredHistory(agentId)) {
+    return { kind: "live", agent: await ensureAgentLoaded(agentId, deps) };
+  }
+  const loading = ensureAgentLoaded(agentId, deps);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"slow">((resolve) => {
+    timer = setTimeout(() => resolve("slow"), deps.resumeDeadlineMs ?? HISTORY_RESUME_DEADLINE_MS);
+    timer.unref?.();
+  });
+  let providerError: string | null;
+  try {
+    const outcome = await Promise.race([loading, deadline]);
+    if (outcome !== "slow") return { kind: "live", agent: outcome };
+    providerError = null;
+    loading.catch((error: unknown) => {
+      deps.logger.warn({ err: error, agentId }, "Agent resume failed after its history was read");
+    });
+  } catch (error) {
+    deps.logger.warn({ err: error, agentId }, "Agent resume failed; reading its stored history");
+    providerError = error instanceof Error ? error.message : String(error);
+  } finally {
+    clearTimeout(timer);
+  }
+  const record = await deps.agentStorage.get(agentId);
+  if (!record) throw new AgentNotFoundError(agentId);
+  return { kind: "stored", record, providerError };
 }
 
 export async function ensureUnarchivedAgentLoaded(
