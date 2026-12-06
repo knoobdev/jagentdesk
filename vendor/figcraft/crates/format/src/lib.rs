@@ -475,6 +475,8 @@ fn parse_json(text: &str) -> Result<(Document, Vec<String>, ImageIndex), FormatE
     if !issues.is_empty() {
         doc.repair();
     }
+    // JAgentDesk (ADR-0088): mirrored layers share their main's text and vectors in memory.
+    doc.share_mirrored_payloads();
     Ok((doc, issues, images))
 }
 

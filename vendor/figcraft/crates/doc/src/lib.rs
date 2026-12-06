@@ -426,6 +426,53 @@ impl Document {
         self.nodes.contains_key(&id)
     }
 
+    /// JAgentDesk (ADR-0088): layers inside instances whose text or vector equals that of the layer
+    /// they mirror (`source`, followed while equal) share its payload instead of holding a copy of
+    /// their own. Payloads are copy-on-write ([`Shared`]): every value, and so everything saved or
+    /// drawn, is unchanged. Imports and file reads build each layer's payload on its own. Returns
+    /// how many layers now share.
+    pub fn share_mirrored_payloads(&mut self) -> usize {
+        // The payload of `b` when `a`'s equals it and isn't already the same allocation.
+        fn same(a: &NodeKind, b: &NodeKind) -> Option<NodeKind> {
+            match (a, b) {
+                (NodeKind::Text(x), NodeKind::Text(y)) if !x.ptr_eq(y) && **x == **y => Some(NodeKind::Text(y.clone())),
+                (NodeKind::Vector { network: x }, NodeKind::Vector { network: y }) if !x.ptr_eq(y) && **x == **y => {
+                    Some(NodeKind::Vector { network: y.clone() })
+                }
+                _ => None,
+            }
+        }
+        let mut swaps: Vec<(NodeId, NodeKind)> = Vec::new();
+        for n in self.nodes.values() {
+            if !matches!(n.kind, NodeKind::Text(_) | NodeKind::Vector { .. }) {
+                continue;
+            }
+            // The farthest layer up the `source` chain still holding an equal payload.
+            let mut best = None;
+            let mut at = n.source;
+            for _ in 0..64 {
+                let Some(src) = at.and_then(|s| self.nodes.get(&s)) else { break };
+                match same(&n.kind, &src.kind) {
+                    Some(kind) => best = Some(kind),
+                    // Already the same allocation: look further up.
+                    None if src.kind == n.kind => {}
+                    None => break,
+                }
+                at = src.source;
+            }
+            if let Some(kind) = best {
+                swaps.push((n.id, kind));
+            }
+        }
+        let shared = swaps.len();
+        for (id, kind) in swaps {
+            if let Some(n) = self.nodes.get_mut(&id) {
+                Arc::make_mut(n).kind = kind;
+            }
+        }
+        shared
+    }
+
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }

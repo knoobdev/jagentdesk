@@ -1162,3 +1162,28 @@ fn remove_children_removes_every_subtree_and_keeps_the_parent() {
     assert!(!doc.contains(inner) && !doc.contains(leaf));
     assert!(doc.get(frame).unwrap().children.is_empty());
 }
+
+// JAgentDesk (ADR-0088): a mirrored layer shares its main's text in memory, and an edit to it
+// stays its own.
+#[test]
+fn mirrored_text_is_shared_until_edited() {
+    let mut d = Document::new("x");
+    let p = page(&d);
+    let main = d.create(p, NodeKind::Text(TextData::new("Hi").into()), "Main", 0.0, 0.0, 10.0, 10.0).unwrap();
+    let copy = d.create(p, NodeKind::Text(TextData::new("Hi").into()), "Copy", 0.0, 0.0, 10.0, 10.0).unwrap();
+    let other = d.create(p, NodeKind::Text(TextData::new("Bye").into()), "Other", 0.0, 0.0, 10.0, 10.0).unwrap();
+    d.get_mut(copy).unwrap().source = Some(main);
+    d.get_mut(other).unwrap().source = Some(main);
+    let text = |d: &Document, id| {
+        let NodeKind::Text(t) = &d.node(id).unwrap().kind else { panic!("not a text") };
+        t.clone()
+    };
+    assert_eq!(d.share_mirrored_payloads(), 1, "only the equal mirror shares");
+    assert!(text(&d, copy).ptr_eq(&text(&d, main)));
+    assert!(!text(&d, other).ptr_eq(&text(&d, main)));
+    if let NodeKind::Text(t) = &mut d.get_mut(copy).unwrap().kind {
+        t.characters = "Changed".into();
+    }
+    assert_eq!(text(&d, main).characters, "Hi", "the main keeps its text");
+    assert_eq!(text(&d, copy).characters, "Changed");
+}

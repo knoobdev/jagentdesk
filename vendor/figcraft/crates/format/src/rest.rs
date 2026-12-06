@@ -339,6 +339,8 @@ fn import_roots<'a>(
     cx.doc.current_page = cx.doc.first_page();
     cx.styles_take_bindings();
     cx.finish();
+    // JAgentDesk (ADR-0088): mirrored layers share their main's text and vectors in memory.
+    cx.doc.share_mirrored_payloads();
     let warnings = cx.warnings.finish();
     Ok((cx.doc, warnings))
 }
