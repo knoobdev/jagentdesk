@@ -171,15 +171,27 @@ MIT; the Kiwi codec from craft-libs `crates/kiwi`, MIT OR Apache-2.0).
 | Comments                       | `/api/file/<key>/comments`                                | Writes are inferred, see [Who is viewing, comments](#who-is-viewing-comments) |
 
 Recents is not an HTTP call: figma.com's file browser reads it, like most of its lists, over
-the LiveGraph socket (`wss://www.figma.com/api/livegraph`). Seen on a real account (2026-12-06,
-keys only): the client sends `auth` (`clientType`, `tags`, `clientRequestedVersion`) and gets
-`authSuccess`; then one `subscribe` per view (`viewName`, `viewHash`, `loadType`, `args`), answered
-by `viewLoaded` and by `denormalizedPendingMutations`, an entity graph keyed by view and query.
-Recents is the view `FileBrowserRecentResourcesByPlanView` (`args`: `firstPageSize`,
-`resourceTypes` of three, `planId`); its rows are `User.recentResourcesWithoutBranchesByPlan` →
-`UserRecentResource` → `userRecentResourceFile.file`. `viewHash` changes with Figma's deploys.
-JAgentDesk does not show Recents yet: the subscribe frame's values and the row fields were not
-captured. None of this is a public API: answers are read defensively and an unexpected one
+the LiveGraph socket (`wss://www.figma.com/api/livegraph`). `figma/livegraph-recents.ts` does what
+the Recents page does:
+
+1. GET `/files/recents-and-sharing/recently-viewed` (it redirects under the user's team) and read
+   the page's `<script type="application/json" data-initial>`: `INITIAL_OPTIONS.page_load_token`
+   (a signed `pv`/`pr`/`pt`/`ph` query), `user_data.id`, `release_manifest_git_commit` and
+   `livegraph_preload_views`, `{viewName: {hash, args}}`.
+2. Open the socket with the token's parameters, `userId`, `clientType=web`, `commitHash`,
+   `preload` (only `FileBrowserRecentResourcesByPlanView`), `requestedProtocolVersion=2`,
+   `clientUrl`, `connectionType=initial`, `reconnect=0`, and send `auth`.
+3. Rows arrive in `denormalizedPendingMutations`: `mutations` keyed by `[viewName, args]`, then by
+   entity: `UserRecentResource` (`actionAt`, `isActive`) → `UserRecentResourceFile`
+   (`resourceIdOrKey`) → `File` (`_name`, `trashedAt`; `name`, `touchedAt`,
+   `signedThumbnailUrl` under `computations`).
+
+You can't subscribe to the view with a `subscribe` frame alone: its `viewHash` changes with
+Figma's deploys and the page gets it only through `livegraph_preload_views`. That is also why
+capturing frames after the page loaded never shows the Recents subscription. The URL's
+parameter order and the `preload` shape were seen on a real account (2026-12-06, keys only). The
+`auth` frame is copied from the web app's. The whole exchange is tested against a fake, not yet
+against figma.com. None of this is a public API: answers are read defensively and an unexpected one
 becomes a sentence. Pasting a file link always works without it.
 
 ### Opening a file

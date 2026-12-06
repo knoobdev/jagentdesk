@@ -11,7 +11,7 @@ import {
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
-import { ChevronDown, ChevronRight, Figma, Folder, Users } from "lucide-react-native";
+import { ChevronDown, ChevronRight, Clock, Figma, Folder, Users } from "lucide-react-native";
 import type {
   FigcraftFigmaAccount,
   FigcraftFigmaBrowseEntry,
@@ -68,8 +68,13 @@ export const useFigmaBrowserStore = create<BrowserState>((set) => ({
 interface Level {
   teamId: string | null;
   projectId: string | null;
+  /** The account's Recents (spec 48.2d). */
+  recents?: boolean;
   label: string;
 }
+
+/** The root's Recents row; `kind` "recents" is the dialog's own, never the daemon's. */
+const RECENTS_ENTRY_ID = "recents";
 
 interface Importing {
   openId: string;
@@ -82,6 +87,7 @@ const ThemedFigma = withUnistyles(Figma);
 // Web: the 40 px box draws the focus state, so the input itself has no outline.
 const NO_OUTLINE = { outlineStyle: "none" } as unknown as TextStyle;
 const ThemedUsers = withUnistyles(Users);
+const ThemedClock = withUnistyles(Clock);
 const ThemedFolder = withUnistyles(Folder);
 const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedChevronDown = withUnistyles(ChevronDown);
@@ -227,6 +233,7 @@ function EntryRow({
   );
   let secondLine = t("figcraft.importDialog.kind.team");
   if (entry.kind === "project") secondLine = t("figcraft.importDialog.kind.project");
+  if (entry.kind === "recents") secondLine = t("figcraft.importDialog.kind.recents");
   if (entry.kind === "file")
     secondLine = entry.lastModified_ms
       ? t("figcraft.importDialog.edited", { when: relativeTime(entry.lastModified_ms) })
@@ -246,6 +253,9 @@ function EntryRow({
         ) : null}
         {!thumbnail && entry.kind === "team" ? (
           <ThemedUsers size={16} uniProps={mutedTint} />
+        ) : null}
+        {!thumbnail && entry.kind === "recents" ? (
+          <ThemedClock size={16} uniProps={mutedTint} />
         ) : null}
         {!thumbnail && entry.kind === "project" ? (
           <ThemedFolder size={16} uniProps={mutedTint} />
@@ -309,6 +319,18 @@ function BrowseSection({
     [teamFocused],
   );
   const level = path.at(-1) ?? null;
+  // COMPAT(figmaRecents): added in v0.12.13, remove after 2027-06-01.
+  const recentsSupported = useHostFeature(serverId, "figmaRecents");
+  const recentsEntry = useMemo<FigcraftFigmaBrowseEntry>(
+    () => ({
+      id: RECENTS_ENTRY_ID,
+      name: t("figcraft.importDialog.recents"),
+      kind: "recents",
+      lastModified_ms: null,
+      thumbnailUrl: null,
+    }),
+    [t],
+  );
 
   useEffect(() => {
     if (!client) return undefined;
@@ -322,6 +344,7 @@ function BrowseSection({
           accountId: account.id,
           teamId: level?.teamId ?? null,
           projectId: level?.projectId ?? null,
+          ...(level?.recents ? { recents: true } : {}),
         },
         { timeout: 60_000 },
       )
@@ -346,6 +369,10 @@ function BrowseSection({
     (entry: FigcraftFigmaBrowseEntry) => {
       if (entry.kind === "file") {
         onImport(entry.id);
+        return;
+      }
+      if (entry.kind === "recents") {
+        setPath([{ teamId: null, projectId: null, recents: true, label: entry.name }]);
         return;
       }
       setPath((current) => [
@@ -466,9 +493,10 @@ function BrowseSection({
         </View>
       ) : null}
       {!loading && !error && entries.length === 0 ? (
-        <Text style={styles.muted}>
-          {level ? t("figcraft.importDialog.nothingHere") : t("figcraft.importDialog.noTeams")}
-        </Text>
+        <Text style={styles.muted}>{t(emptyKey(level))}</Text>
+      ) : null}
+      {!loading && !level && recentsSupported ? (
+        <EntryRow entry={recentsEntry} disabled={locked} onEnter={enter} />
       ) : null}
       {loading
         ? null
@@ -482,6 +510,12 @@ function BrowseSection({
           ))}
     </View>
   );
+}
+
+/** What an empty level says. */
+function emptyKey(level: Level | null): string {
+  if (level?.recents) return "figcraft.importDialog.noRecents";
+  return level ? "figcraft.importDialog.nothingHere" : "figcraft.importDialog.noTeams";
 }
 
 /** `Date.now()`, refreshed every second while `running`, for the elapsed time. */

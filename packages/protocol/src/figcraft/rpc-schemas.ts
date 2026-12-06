@@ -325,6 +325,8 @@ export const FigcraftFigmaBrowseRequestSchema = request("figcraft.figma.browse.r
   accountId: z.string(),
   teamId: z.string().nullable().optional(),
   projectId: z.string().nullable().optional(),
+  /** The account's recent files, newest first (gate: `features.figmaRecents`). */
+  recents: z.boolean().optional(),
 });
 export const FigcraftFigmaBrowseResponseSchema = response("figcraft.figma.browse.response", {
   entries: z.array(FigcraftFigmaBrowseEntrySchema),

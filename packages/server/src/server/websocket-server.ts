@@ -3250,6 +3250,8 @@ export class VoiceAssistantWebSocketServer {
         figmaSignIn: true,
         // Figma presence and comment writes (spec 48.2e).
         figmaPresence: true,
+        // Recents over figma.com's LiveGraph (spec 48.2d).
+        figmaRecents: true,
         // MCP Manager (spec 46 / ADR-0078): the built-in plugin state masks this (default on).
         mcpManager: true,
         // Remote devices (spec 45 / ADR-0072): the built-in plugin state masks this (default on).

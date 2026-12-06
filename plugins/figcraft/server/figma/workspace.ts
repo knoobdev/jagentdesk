@@ -229,8 +229,19 @@ export class FigmaWorkspace {
     accountId: string;
     teamId?: string | null;
     projectId?: string | null;
+    recents?: boolean;
   }): Promise<FigcraftFigmaBrowseEntry[]> {
     const { accountId, projectId, teamId } = input;
+    if (input.recents) {
+      const files = await this.withWeb(accountId, (credentials) => this.web.recents(credentials));
+      return files.map((file) => ({
+        id: file.key,
+        name: file.name,
+        kind: "file",
+        lastModified_ms: file.lastModified_ms ?? file.lastOpened_ms,
+        thumbnailUrl: file.thumbnailUrl,
+      }));
+    }
     const folderEntry = (folder: { id: string; name: string }): FigcraftFigmaBrowseEntry => ({
       id: folder.id,
       name: folder.name,

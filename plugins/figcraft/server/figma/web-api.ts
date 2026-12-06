@@ -1,4 +1,10 @@
 import { FigmaError } from "./errors.js";
+import {
+  readRecentsOverLiveGraph,
+  readRecentsPage,
+  recentsSocketUrl,
+  type RecentFile,
+} from "./livegraph-recents.js";
 
 // What the FigCraft built-in asks figma.com with the signed-in web session (ADR-0089 §2): who is
 // signed in, a team's projects, a project's files, a file's name, its comments. These are the
@@ -19,6 +25,9 @@ export const FIGMA_WEB_URL = "https://www.figma.com";
 export const FIGMA_WEB_URL_ENV = "JAGENTDESK_FIGCRAFT_FIGMA_WEB_URL";
 
 const REQUEST_TIMEOUT_MS = 30_000;
+/** figma.com's Recents page; it redirects to the same page under the user's team. */
+const RECENTS_PAGE = "/files/recents-and-sharing/recently-viewed";
+const RECENTS_TIMEOUT_MS = 15_000;
 
 export interface FigmaWebCredentials {
   cookie: string;
@@ -217,6 +226,76 @@ export class FigmaWebApi {
       name: text(file.name),
       version: text(file.version) ?? text(file.checkpoint_created_at) ?? text(file.touched_at),
     };
+  }
+
+  /**
+   * The account's recent files (spec 48.2d), as figma.com's Recents page reads them: the page's
+   * options, then its LiveGraph view (`livegraph-recents.ts`). Read only.
+   */
+  async recents(credentials: FigmaWebCredentials): Promise<RecentFile[]> {
+    const { html, path } = await this.page(credentials, RECENTS_PAGE);
+    const page = readRecentsPage(html);
+    if (!page)
+      throw new FigmaError(
+        "figma_error",
+        "Figma's Recents page changed; JAgentDesk can't read it.",
+      );
+    const clientUrl = `${FIGMA_WEB_URL}${path}`;
+    return readRecentsOverLiveGraph({
+      url: recentsSocketUrl(this.baseUrl.replace(/^http/, "ws"), page, clientUrl),
+      page,
+      clientUrl,
+      cookie: credentials.cookie,
+      userAgent: credentials.userAgent || "Mozilla/5.0",
+      origin: FIGMA_WEB_URL,
+      timeoutMs: RECENTS_TIMEOUT_MS,
+    });
+  }
+
+  /** A figma.com page's HTML, following its redirects on figma.com; the login page = signed out. */
+  private async page(
+    credentials: FigmaWebCredentials,
+    start: string,
+  ): Promise<{ html: string; path: string }> {
+    let path = start;
+    for (let hop = 0; hop < 5; hop++) {
+      let response: Response;
+      try {
+        response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+          headers: {
+            Accept: "text/html",
+            Cookie: credentials.cookie,
+            "User-Agent": credentials.userAgent || "Mozilla/5.0",
+          },
+          redirect: "manual",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+      } catch (error) {
+        throw new FigmaError(
+          "network",
+          `Could not reach figma.com: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      const location = response.headers.get("location");
+      if (response.status >= 300 && response.status < 400 && location) {
+        await response.body?.cancel();
+        const next = new URL(location, `${this.baseUrl}${path}`);
+        if (next.origin !== new URL(this.baseUrl).origin || /^\/(login|signup)/.test(next.pathname))
+          throw new FigmaError("sign_in_again", "Figma refused the saved sign-in.");
+        path = `${next.pathname}${next.search}`;
+        continue;
+      }
+      if (response.status === 401) {
+        await response.body?.cancel();
+        throw new FigmaError("sign_in_again", "Figma refused the saved sign-in.");
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new FigmaError("figma_error", `figma.com answered ${response.status}.`);
+      }
+      return { html: await response.text(), path: new URL(path, this.baseUrl).pathname };
+    }
+    throw new FigmaError("figma_error", "figma.com redirected too many times.");
   }
 
   async comments(credentials: FigmaWebCredentials, fileKey: string): Promise<FigmaWebComment[]> {

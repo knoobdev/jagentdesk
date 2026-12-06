@@ -125,6 +125,11 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+interface PresencePush {
+  type: string;
+  payload: { viewers: { name: string; pageName: string | null }[] };
+}
+
 describe("Figma by sign-in only (ADR-0089)", () => {
   it("keeps a v0.12.12 token account as a row that needs a new sign-in, without its token", async () => {
     expect(service.accounts.get("fga_legacy")).toMatchObject({
@@ -210,6 +215,52 @@ describe("Figma by sign-in only (ADR-0089)", () => {
       `https://www.figma.com/files/team/${FAKE_WEB_TEAM.id}/x`,
     );
     expect(service.accounts.get(accountId).teams).toHaveLength(2);
+  });
+
+  it("lists the account's Recents over figma.com's LiveGraph, newest first (spec 48.2d)", async () => {
+    web.files.set("RecentKey0000000000002", "Second recent");
+    web.recents = ["RecentKey0000000000002", FILE_KEY];
+    try {
+      const entries = await service.figma.browse({ accountId, recents: true });
+      expect(entries).toEqual([
+        expect.objectContaining({
+          id: "RecentKey0000000000002",
+          kind: "file",
+          name: "Second recent",
+        }),
+        expect.objectContaining({ id: FILE_KEY, kind: "file", name: "Sample board" }),
+      ]);
+      // As figma.com's page: its options, then one socket preloading only the Recents view.
+      expect(web.requests).toContain("GET /files/recents-and-sharing/recently-viewed");
+      const query = new URLSearchParams(web.liveGraph.urls.at(-1));
+      expect([...query.keys()]).toEqual([
+        "pv",
+        "pr",
+        "pt",
+        "ph",
+        "userId",
+        "anonUserId",
+        "clientType",
+        "commitHash",
+        "preload",
+        "requestedProtocolVersion",
+        "clientUrl",
+        "connectionType",
+        "reconnect",
+      ]);
+      expect(Object.keys(JSON.parse(query.get("preload") ?? "{}"))).toEqual([
+        "FileBrowserRecentResourcesByPlanView",
+      ]);
+      expect(query.get("clientUrl")).toMatch(
+        /^https:\/\/www\.figma\.com\/files\/team\/\d+\/recents/,
+      );
+      expect(web.liveGraph.sent.at(-1)).toMatchObject({ messageType: "auth", clientType: "web" });
+      // Read only: nothing but auth went out.
+      expect(web.liveGraph.sent.every((m) => m.messageType === "auth")).toBe(true);
+    } finally {
+      web.recents = null;
+      web.files.delete("RecentKey0000000000002");
+    }
   });
 
   it("opens every page over the sync channel and keeps it page by page, with progress", async () => {
@@ -358,9 +409,8 @@ describe("Figma by sign-in only (ADR-0089)", () => {
     while (multiplayer.presence.listening === 0 && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 20));
     multiplayer.presence.script({ pages: ["0:1", "0:2"], selectA: ["1:4"] });
-    type Push = { type: string; payload: { viewers: { name: string; pageName: string | null }[] } };
     const latest = () =>
-      (pushes as Push[]).filter((push) => push.type === "figcraft.figma.presence").at(-1);
+      (pushes as PresencePush[]).findLast((push) => push.type === "figcraft.figma.presence");
     while ((latest()?.payload.viewers.length ?? 0) < 2 && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 20));
     expect(

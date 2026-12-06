@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { WebSocketServer } from "ws";
 
 // A local stand-in for the figma.com web endpoints the FigCraft built-in calls with a signed-in
 // session (ADR-0089, figma/web-api.ts): session state, user state (every team: session state lists
@@ -30,7 +31,103 @@ export interface FakeFigmaWeb {
   comments: Record<string, unknown>[];
   /** Comment writes received: method, path and JSON body (spec A48.e1). */
   writes: { method: string; path: string; body: Record<string, unknown> }[];
+  /** LiveGraph sockets opened (query strings) and the messages clients sent on them. */
+  liveGraph: { urls: string[]; sent: Record<string, unknown>[] };
+  /** Recent files, newest first, as keys of `files` (default: every file, in order). */
+  recents: string[] | null;
   close(): Promise<void>;
+}
+
+/**
+ * figma.com's per-page-load LiveGraph options, as the Recents page's `data-initial` JSON carries
+ * them (fcreal, keys as captured; made-up values).
+ */
+export const FAKE_RECENTS_OPTIONS = {
+  pageLoadToken:
+    "pv=1&pr=0a1b2c3d4e5f6a7b&pt=1796500000&ph=SampleSignatureSampleSignatureSampleSignat",
+  commit: "0123456789abcdef0123456789abcdef01234567",
+  hash: "00aa11bb22cc33dd44ee55ff66aa77bb88cc99dd00aa11bb22cc33dd44ee55ff",
+  planId: "00000000-0000-4000-8000-0000000000aa",
+};
+
+function recentsHtml(): string {
+  const initial = {
+    INITIAL_OPTIONS: {
+      page_load_token: FAKE_RECENTS_OPTIONS.pageLoadToken,
+      release_manifest_git_commit: FAKE_RECENTS_OPTIONS.commit,
+      user_data: { id: FAKE_WEB_USER.id, handle: FAKE_WEB_USER.handle },
+      livegraph_preload_views: {
+        FileBrowserSidebarData: {
+          hash: "11",
+          args: { currentOrgId: null, currentTeamId: FAKE_WEB_TEAM.id },
+        },
+        FileBrowserRecentResourcesByPlanView: {
+          hash: FAKE_RECENTS_OPTIONS.hash,
+          args: {
+            firstPageSize: 25,
+            resourceTypes: ["file", "repo", "prototype"],
+            planId: FAKE_RECENTS_OPTIONS.planId,
+          },
+        },
+      },
+    },
+  };
+  return `<!doctype html><html><head><script nonce="n" type="application/json" data-initial>${JSON.stringify(initial)}</script></head><body></body></html>`;
+}
+
+/** The Recents view's rows for `keys` (newest first), in the captured mutation shape. */
+function recentsMutations(keys: string[], files: Map<string, string>): Record<string, unknown> {
+  const view = JSON.stringify([
+    "FileBrowserRecentResourcesByPlanView",
+    {
+      firstPageSize: 25,
+      planId: FAKE_RECENTS_OPTIONS.planId,
+      resourceTypes: ["file", "repo", "prototype"],
+    },
+  ]);
+  const recent: Record<string, unknown> = {};
+  const links: Record<string, unknown> = {};
+  const fileRows: Record<string, unknown> = {};
+  const computations: Record<string, unknown> = {};
+  keys.forEach((key, index) => {
+    const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+    recent[id] = {
+      id,
+      actionAt: new Date(Date.UTC(2026, 11, 6, 10) - index * 3_600_000).toISOString(),
+      userId: FAKE_WEB_USER.id,
+      action: "view",
+      resourceType: "file",
+      isActive: true,
+      parentRepoIdSnapshot: null,
+      planId: FAKE_RECENTS_OPTIONS.planId,
+    };
+    links[id] = { id, resourceIdOrKey: key, resourceType: "file", userId: FAKE_WEB_USER.id };
+    fileRows[key] = {
+      id: key,
+      key,
+      _name: files.get(key) ?? key,
+      updatedAt: "2026-12-01T00:00:00Z",
+      trashedAt: null,
+      deletedAt: null,
+    };
+    computations[JSON.stringify(["File", "name", key, { _rootId: key }])] = {
+      fieldName: "name",
+      value: files.get(key) ?? key,
+    };
+  });
+  return {
+    messageType: "denormalizedPendingMutations",
+    mutations: {
+      [view]: {
+        UserRecentResource: {
+          queries: { q: { initial: recent, pagination: { start: null, end: null } } },
+          computations: {},
+        },
+        UserRecentResourceFile: { queries: { q: { initial: links } }, computations: {} },
+        File: { queries: { q: { initial: fileRows } }, computations },
+      },
+    },
+  };
 }
 
 /** Two threads on two pages, a reply and a resolved one (neutral text, made-up people). */
@@ -77,7 +174,12 @@ export async function startFakeFigmaWeb(input: {
   const files = new Map(Object.entries(input.files));
   const versions = new Map<string, string>();
   const requests: string[] = [];
-  const state = { comments: fakeComments(), writes: [] as FakeFigmaWeb["writes"] };
+  const state = {
+    comments: fakeComments(),
+    writes: [] as FakeFigmaWeb["writes"],
+    recents: null as string[] | null,
+  };
+  const liveGraph: FakeFigmaWeb["liveGraph"] = { urls: [], sent: [] };
   const json = (res: http.ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
@@ -88,6 +190,17 @@ export async function startFakeFigmaWeb(input: {
     const cookie = req.headers.cookie ?? "";
     if (!cookie.split(/;\s*/).includes(`${input.cookie.name}=${input.cookie.value}`))
       return json(res, 401, { status: 401, error: true, message: "Unauthorized" });
+    // The Recents page redirects to the same page under the user's team, as figma.com does.
+    if (url.pathname === "/files/recents-and-sharing/recently-viewed") {
+      res.writeHead(302, {
+        location: `/files/team/${FAKE_WEB_TEAM.id}/recents-and-sharing/recently-viewed`,
+      });
+      return res.end();
+    }
+    if (url.pathname === `/files/team/${FAKE_WEB_TEAM.id}/recents-and-sharing/recently-viewed`) {
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(recentsHtml());
+    }
     if (url.pathname === "/api/session/state")
       return json(res, 200, { meta: { users: [FAKE_WEB_USER], teams: [FAKE_WEB_TEAM] } });
     if (url.pathname === "/api/user/state")
@@ -177,6 +290,64 @@ export async function startFakeFigmaWeb(input: {
     }
     return json(res, 404, { status: 404, error: true });
   });
+  // LiveGraph: answers `auth` with the preloaded Recents view, as a real Recents page load got it.
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (request, socket, head) => {
+    socket.on("error", () => undefined);
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const cookie = request.headers.cookie ?? "";
+    let preload: Record<string, { hash?: string }> = {};
+    try {
+      preload = JSON.parse(url.searchParams.get("preload") ?? "{}");
+    } catch {}
+    const signed =
+      url.searchParams.get("ph") ===
+      new URLSearchParams(FAKE_RECENTS_OPTIONS.pageLoadToken).get("ph");
+    if (
+      url.pathname !== "/api/livegraph" ||
+      !cookie.split(/;\s*/).includes(`${input.cookie.name}=${input.cookie.value}`) ||
+      !signed
+    ) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    liveGraph.urls.push(url.search);
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      ws.on("error", () => undefined);
+      ws.on("message", (data) => {
+        let message: Record<string, unknown>;
+        try {
+          message = JSON.parse(String(data));
+        } catch {
+          return;
+        }
+        liveGraph.sent.push(message);
+        if (message.messageType !== "auth") return;
+        ws.send(
+          JSON.stringify({
+            messageType: "authSuccess",
+            userId: FAKE_WEB_USER.id,
+            sessionId: "s",
+            anonymousUserId: null,
+            podName: "p",
+            containerName: "c",
+            serverVersion: "v",
+            protocolVersion: 2,
+          }),
+        );
+        if (preload.FileBrowserRecentResourcesByPlanView?.hash !== FAKE_RECENTS_OPTIONS.hash)
+          return;
+        ws.send(
+          JSON.stringify({
+            messageType: "viewLoaded",
+            viewName: "FileBrowserRecentResourcesByPlanView",
+            args: {},
+          }),
+        );
+        ws.send(JSON.stringify(recentsMutations(state.recents ?? [...files.keys()], files)));
+      });
+    });
+  });
   await new Promise<void>((resolve) => server.listen(input.port ?? 0, "127.0.0.1", resolve));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
@@ -190,6 +361,17 @@ export async function startFakeFigmaWeb(input: {
       state.comments = value;
     },
     writes: state.writes,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    liveGraph,
+    get recents() {
+      return state.recents;
+    },
+    set recents(value) {
+      state.recents = value;
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const client of wss.clients) client.terminate();
+        server.close(() => resolve());
+      }),
   };
 }
