@@ -298,6 +298,10 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
       nodeRemoved = false;
     }
     report = next;
+    if (next.backendState === "Running" && isSignedOut() && options.signedOutMarkerFile) {
+      // Signed in again by some path (an auth key, the desktop's sign-in): the sign-out is over.
+      rmSync(options.signedOutMarkerFile, { force: true });
+    }
     if (next.backendState === "Starting" || next.backendState === "NoState") {
       if (startingSince === null) {
         startingSince = Date.now();
