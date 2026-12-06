@@ -583,6 +583,9 @@ describe("finish-notice-only turns and queues are not pending work (Paseo #11969
       expect(isNotificationOnlyText(middle.session.turns[1]!.prompt)).toBe(false);
       expect(daemon.ownPendingWork(middle.id)).toContain("turn");
 
+      // Paseo #12225: Middle's watch on Sub must end first, or Sub still counts as a delegate and
+      // Parent hears "still waiting" instead of Middle's final result.
+      await until(() => daemon.store.delegatesOf(middle.id).length === 0);
       middle.session.completeTurn("Middle final after mixed batch");
       await until(() => daemon.delivery.hasPending(parent.id));
       await daemon.tickTimers();
