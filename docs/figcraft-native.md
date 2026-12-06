@@ -65,8 +65,14 @@ engine's side:
   in the heap of the thread that allocated them. `engine.ts` keeps one document open, closes it
   after 30 idle seconds and calls `releaseMemory()` 2 s after a close.
 
-On macOS, check memory with `footprint -p <pid>`, not `ps` RSS. Pages mimalloc gave back still
-count as resident until the system reclaims them.
+On macOS, check memory with `footprint -p <pid>` (`phys_footprint`, and `phys_footprint_peak`
+for the peak), not `ps` RSS. mimalloc gives pages back with `MADV_FREE_REUSABLE`: they leave the
+footprint at once, but `ps` keeps counting them as resident until the system is short of memory.
+On an idle machine the XL import below reads 2.5 GB of RSS before and 90 s after it, while the
+footprint goes back to the daemon's idle. `footprint` shows those pages under "IOAccelerator",
+because macOS names mimalloc's default VM tag (100) that way; they are not GPU memory. RSS
+figures therefore depend on memory pressure: the allocator table below was measured under load
+16–37, which is why its idle RSS ends below the daemon's own idle.
 
 Measured inside a daemon (dist build, isolated home) importing the 1.75 M-node XL fake
 (`test-support/fake-multiplayer-large.ts`) with pages split at 130 k layers (spec 48.2a, see
@@ -76,6 +82,20 @@ Measured inside a daemon (dist build, isolated home) importing the 1.75 M-node X
 | --------- | --------------- | ------------------------- | --------------- | --------------------- |
 | mimalloc  | 7.6 s           | 9.8 s / 100 s             | 1.94 GB         | 628 MB / 87 MB        |
 | system    | 10.5 s          | 15.8 s / 174 s            | 1.99 GB         | 84 MB / 100 MB        |
+
+The same import measured by footprint (2026-12-07, load 2–3, the module built after the presence
+merge vs the one above):
+
+| Module          | Import answered | First / all previews | Peak footprint | Footprint idle before → 5–90 s after |
+| --------------- | --------------- | -------------------- | -------------- | ------------------------------------ |
+| after the merge | 3.3 s           | 4.7 s / 54 s         | 1.59 GB        | 177 MB → 218 MB                      |
+| the one above   | 3.4 s           | 4.7 s / 54 s         | 1.58 GB        | 190 MB → 221 MB                      |
+
+Whole-process CPU over 1 s windows peaked at 5.3–5.5 of 8 cores with either module, during the
+page merges: four merge workers (half the cores) at about 0.9 of a core each, plus libuv's file
+threads, the daemon's own thread and V8's GC threads. Three workers still peaked at 4.1–4.7 cores
+and made the page list 10–25 % slower, so the worker count stays at half the cores. The peak you
+measure depends on how busy the machine is.
 
 One page's open and preview alone, by size (sync layers → FigCraft layers; peak RSS of the
 process):
