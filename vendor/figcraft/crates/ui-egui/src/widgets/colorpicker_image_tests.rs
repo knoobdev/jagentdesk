@@ -74,7 +74,7 @@ fn drop_png(u: &mut Ui, at: Option<Pos2>, bytes: Vec<u8>) {
 fn top_image(u: &Ui, id: NodeId, index: usize) -> figcraft_color::ImagePaint {
     let paint = u.app.session.doc().unwrap().node(id).unwrap().fills[index].clone();
     let PaintKind::Image(img) = paint.kind else { panic!("not an image: {paint:?}") };
-    img
+    *img
 }
 
 fn layers(u: &Ui) -> usize {

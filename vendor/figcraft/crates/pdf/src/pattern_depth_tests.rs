@@ -28,7 +28,7 @@ fn export(outer: usize, inner: usize) -> String {
     let (source, red) = chain(&mut d, sources, inner);
     d.get_mut(red).unwrap().fills = vec![Paint::solid(Color::from_hex("FF0000").unwrap())];
     let (root, filled) = chain(&mut d, page, outer);
-    d.get_mut(filled).unwrap().fills = vec![Paint { kind: PaintKind::Pattern(PatternPaint::new(source.0)), ..Paint::solid(Color::WHITE) }];
+    d.get_mut(filled).unwrap().fills = vec![Paint { kind: PaintKind::Pattern(Box::new(PatternPaint::new(source.0))), ..Paint::solid(Color::WHITE) }];
     inflated(&export_pdf(&d, &[root], &PdfOptions::default()).unwrap())
 }
 

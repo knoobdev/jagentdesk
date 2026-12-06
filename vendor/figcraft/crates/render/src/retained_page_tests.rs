@@ -16,7 +16,7 @@ fn solid(d: &mut Document, id: NodeId, hex: &str) {
 
 fn pattern(d: &mut Document, id: NodeId, source: NodeId) {
     let pt = PatternPaint::new(source.0);
-    d.get_mut(id).unwrap().fills = vec![Paint { kind: PaintKind::Pattern(pt), ..Paint::solid(Color::BLACK) }];
+    d.get_mut(id).unwrap().fills = vec![Paint { kind: PaintKind::Pattern(Box::new(pt)), ..Paint::solid(Color::BLACK) }];
 }
 
 fn edit(doc: &Arc<Document>, f: impl FnOnce(&mut Document)) -> Arc<Document> {
@@ -251,7 +251,7 @@ fn edits_to_a_pattern_a_vector_region_fills_with_show_on_the_page() {
     let other = d.add_page("Sources");
     let source = d.create(other, NodeKind::Rectangle, "Source", 0.0, 0.0, 20.0, 20.0).unwrap();
     solid(&mut d, source, "E03030");
-    let tile = Paint { kind: PaintKind::Pattern(PatternPaint::new(source.0)), ..Paint::solid(Color::BLACK) };
+    let tile = Paint { kind: PaintKind::Pattern(Box::new(PatternPaint::new(source.0))), ..Paint::solid(Color::BLACK) };
     let network = VectorNetwork {
         vertices: [(0.0, 0.0), (200.0, 0.0), (200.0, 160.0), (0.0, 160.0)].into_iter().map(|(x, y)| Vertex::new(x, y)).collect(),
         segments: (0..4).map(|i| Segment::line(i, (i + 1) % 4)).collect(),

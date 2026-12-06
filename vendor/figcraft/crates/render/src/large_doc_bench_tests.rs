@@ -208,7 +208,7 @@ fn mixed() -> File {
     d.get_mut(dot).unwrap().fills = vec![Paint::solid(Color::from_hex("2040E0").unwrap())];
     let filled = d.create(f.page, NodeKind::Rectangle, "Filled", 1300.0, 1500.0, 300.0, 200.0).unwrap();
     let pt = figcraft_color::PatternPaint::new(source.0);
-    d.get_mut(filled).unwrap().fills = vec![Paint { kind: figcraft_color::PaintKind::Pattern(pt), ..Paint::solid(Color::BLACK) }];
+    d.get_mut(filled).unwrap().fills = vec![Paint { kind: figcraft_color::PaintKind::Pattern(Box::new(pt)), ..Paint::solid(Color::BLACK) }];
     let grainy = d.create(f.page, NodeKind::Rectangle, "Grain", 1500.0, 1150.0, 200.0, 120.0).unwrap();
     let n = d.get_mut(grainy).unwrap();
     n.fills = vec![Paint::solid(Color::from_hex("20C060").unwrap())];

@@ -61,7 +61,7 @@ fn paint(r: &mut Lcg, image: &str) -> Paint {
             let k = r.pick(&[0.5, 1.0]);
             g.width = (g.from.0 - (g.to.1 - g.from.1) * k, g.from.1 + (g.to.0 - g.from.0) * k);
             g.stops = vec![ColorStop { position: 0.0, color: rgb(r) }, ColorStop { position: 0.5, color: rgb(r).with_alpha(0.5) }];
-            PaintKind::Gradient(g)
+            PaintKind::Gradient(Box::new(g))
         }
         _ => {
             let mut p =

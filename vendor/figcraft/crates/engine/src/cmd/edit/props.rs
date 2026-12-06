@@ -696,9 +696,11 @@ pub(super) fn pattern_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let (lo, hi) = figcraft_color::PatternPaint::SCALE_RANGE;
     pt.scale = num(p, "scale").filter(|v| v.is_finite()).unwrap_or(1.0).clamp(lo, hi);
     let mut q = if p.is_object() { p.clone() } else { json!({}) };
-    q["paint"] =
-        serde_json::to_value(figcraft_color::Paint { kind: figcraft_color::PaintKind::Pattern(pt), ..figcraft_color::Paint::pattern(src.0) })
-            .map_err(|e| bad(CMD, e.to_string()))?;
+    q["paint"] = serde_json::to_value(figcraft_color::Paint {
+        kind: figcraft_color::PaintKind::Pattern(Box::new(pt)),
+        ..figcraft_color::Paint::pattern(src.0)
+    })
+    .map_err(|e| bad(CMD, e.to_string()))?;
     paint_set_in(s, &q, true, false)
 }
 

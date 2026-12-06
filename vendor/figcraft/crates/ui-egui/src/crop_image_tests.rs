@@ -240,7 +240,7 @@ fn image_at(u: &Ui, id: NodeId, fills: bool, region: Option<usize>) -> figcraft_
         None => n.strokes.clone(),
     };
     match &list[0].kind {
-        PaintKind::Image(img) => img.clone(),
+        PaintKind::Image(img) => (*(*img)).clone(),
         k => panic!("not an image: {k:?}"),
     }
 }

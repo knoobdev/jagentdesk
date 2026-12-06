@@ -20,7 +20,7 @@ fn fill(svg: &str) -> Paint {
 
 fn gradient(svg: &str) -> Gradient {
     match fill(svg).kind {
-        PaintKind::Gradient(g) => g,
+        PaintKind::Gradient(g) => *g,
         k => panic!("{k:?}"),
     }
 }
@@ -91,7 +91,7 @@ const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAE0lEQVR4nGP4z
 fn image_paint(svg: &str) -> (figcraft_color::ImagePaint, Document) {
     let (d, nodes, _) = import(svg);
     match nodes.get(1).and_then(|n| n.fills.first()).map(|p| p.kind.clone()) {
-        Some(PaintKind::Image(i)) => (i, d),
+        Some(PaintKind::Image(i)) => (*i, d),
         k => panic!("{k:?}"),
     }
 }

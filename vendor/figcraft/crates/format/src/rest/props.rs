@@ -135,12 +135,12 @@ fn paint(cx: &mut Ctx, p: &Value) -> Option<Paint> {
             color_alpha = c.a;
             PaintKind::Solid { color: c.with_alpha(1.0) }
         }
-        "GRADIENT_LINEAR" => PaintKind::Gradient(gradient(GradientKind::Linear, p)),
-        "GRADIENT_RADIAL" => PaintKind::Gradient(gradient(GradientKind::Radial, p)),
-        "GRADIENT_ANGULAR" => PaintKind::Gradient(gradient(GradientKind::Angular, p)),
-        "GRADIENT_DIAMOND" => PaintKind::Gradient(gradient(GradientKind::Diamond, p)),
-        "IMAGE" => PaintKind::Image(image(cx, p)),
-        "PATTERN" => PaintKind::Pattern(pattern(cx, p)?),
+        "GRADIENT_LINEAR" => PaintKind::Gradient(Box::new(gradient(GradientKind::Linear, p))),
+        "GRADIENT_RADIAL" => PaintKind::Gradient(Box::new(gradient(GradientKind::Radial, p))),
+        "GRADIENT_ANGULAR" => PaintKind::Gradient(Box::new(gradient(GradientKind::Angular, p))),
+        "GRADIENT_DIAMOND" => PaintKind::Gradient(Box::new(gradient(GradientKind::Diamond, p))),
+        "IMAGE" => PaintKind::Image(Box::new(image(cx, p))),
+        "PATTERN" => PaintKind::Pattern(Box::new(pattern(cx, p)?)),
         other => {
             cx.warn(format!("{} paints are not supported and were skipped", clip_str(other)));
             return None;

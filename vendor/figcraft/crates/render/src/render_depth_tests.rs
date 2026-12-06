@@ -27,7 +27,7 @@ fn chain(d: &mut Document, parent: NodeId, levels: usize, heavy: bool) -> (NodeI
 }
 
 fn pattern_of(source: NodeId) -> Paint {
-    Paint { kind: PaintKind::Pattern(PatternPaint::new(source.0)), ..Paint::solid(Color::WHITE) }
+    Paint { kind: PaintKind::Pattern(Box::new(PatternPaint::new(source.0))), ..Paint::solid(Color::WHITE) }
 }
 
 /// A page whose `outer`-deep chain ends in a frame filled with a pattern of another chain,

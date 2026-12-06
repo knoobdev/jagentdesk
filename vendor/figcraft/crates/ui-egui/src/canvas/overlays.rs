@@ -948,7 +948,10 @@ mod caret_tests {
     #[test]
     fn gradient_or_missing_fills_have_no_fill_colour() {
         let mut g = Paint::solid(hex("#FF0000"));
-        g.kind = figcraft_color::PaintKind::Gradient(figcraft_color::Gradient::default_for(figcraft_color::GradientKind::Linear, hex("#FF0000")));
+        g.kind = figcraft_color::PaintKind::Gradient(Box::new(figcraft_color::Gradient::default_for(
+            figcraft_color::GradientKind::Linear,
+            hex("#FF0000"),
+        )));
         assert_eq!(caret_fill(&text("Caret", vec![g]), 2), None);
         assert_eq!(caret_fill(&text("Caret", vec![]), 2), None);
         let mut hidden = Paint::solid(hex("#FF0000"));

@@ -86,7 +86,7 @@ fn region_paint_space_preserves_gradient_image_and_pattern_placement() {
         Paint::gradient(Gradient::default_for(GradientKind::Linear, Color::BLACK)),
         Paint::image("region-frame-image", ImageScaleMode::Fill),
         Paint::image("region-frame-image", ImageScaleMode::Tile),
-        Paint { kind: PaintKind::Pattern(pattern), ..Paint::solid(Color::WHITE) },
+        Paint { kind: PaintKind::Pattern(Box::new(pattern)), ..Paint::solid(Color::WHITE) },
     ];
     let frame = Affine::translate((35.0, 25.0)) * Affine::rotate(0.3);
     let id = d.create(page, NodeKind::Rectangle, "Source", 0.0, 0.0, 60.0, 30.0).unwrap();
