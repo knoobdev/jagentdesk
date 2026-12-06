@@ -44,10 +44,8 @@ fn is_mind_node(s: &Session, n: NodeId) -> bool {
 fn kids(doc: &Document, parent: NodeId) -> Vec<NodeId> {
     let mut v: Vec<(f64, NodeId)> = doc
         .nodes()
-        .filter_map(|n| match &n.board {
-            Some(BoardItem::Connector(Connector { from: End::Node { node, .. }, to: End::Node { node: to, .. }, branch: true, .. }))
-                if *node == parent =>
-            {
+        .filter_map(|n| match n.board.as_ref().and_then(|b| if let BoardItem::Connector(c) = b { Some(&**c) } else { None }) {
+            Some(Connector { from: End::Node { node, .. }, to: End::Node { node: to, .. }, branch: true, .. }) if *node == parent => {
                 doc.world_bounds(*to).map(|b| (b.center().y, *to))
             }
             _ => None,

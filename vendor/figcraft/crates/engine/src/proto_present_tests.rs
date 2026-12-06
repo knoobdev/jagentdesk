@@ -11,7 +11,7 @@ use crate::params::id_of;
 fn settings(s: &Session) -> PrototypeSettings {
     let doc = s.doc().unwrap();
     match &doc.node(s.page().unwrap()).unwrap().kind {
-        NodeKind::Page { prototype, .. } => prototype.clone(),
+        NodeKind::Page { prototype, .. } => (**prototype).clone(),
         _ => panic!("not a page"),
     }
 }

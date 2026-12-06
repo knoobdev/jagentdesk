@@ -98,7 +98,20 @@ macro_rules! rare_wire {
         }
     )*};
 }
-rare_wire!(StrokeProps, ChildLayout, StyleRefs);
+rare_wire!(
+    StrokeProps,
+    ChildLayout,
+    StyleRefs,
+    Vec<LayoutGrid>,
+    Vec<ExportSetting>,
+    Vec<Interaction>,
+    BTreeMap<String, String>,
+    String,
+    Vec<Annotation>,
+    Vec<CodeLink>,
+    Vec<DevResource>,
+    Vec<Measurement>
+);
 
 impl WireField<Option<AutoLayout>> for Option<Box<AutoLayout>> {
     fn wire(&self) -> Option<AutoLayout> {

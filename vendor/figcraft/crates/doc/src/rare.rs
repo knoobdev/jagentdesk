@@ -1,8 +1,8 @@
 //! JAgentDesk (ADR-0088): [`Rare`], a layer field that is usually at its default, kept out of line.
 //!
 //! A large page holds hundreds of thousands of [`crate::Node`]s, and most of their stroke, style,
-//! child-layout and auto-layout fields are at their defaults. Inline they made a node 1,400 bytes;
-//! a [`Rare`] is one pointer, and allocates only once the field is set. Reading it gives the value
+//! child-layout, grid, export, prototype, dev and plugin fields are at their defaults. Inline they
+//! made a node 1,400 bytes; a [`Rare`] is one pointer, and allocates only once the field is set. Reading it gives the value
 //! (or the type's default), writing through it allocates; equality, `Debug` and serde see the value,
 //! so files and output are unchanged.
 
@@ -39,12 +39,12 @@ impl<T> Rare<T> {
     }
 
     /// The value when set (`None`: at the default, nothing to change in place).
-    pub fn get(&self) -> Option<&T> {
+    pub fn if_set(&self) -> Option<&T> {
         self.0.as_deref()
     }
 
     /// The value to change in place when set, without allocating when it is not.
-    pub fn get_mut(&mut self) -> Option<&mut T> {
+    pub fn if_set_mut(&mut self) -> Option<&mut T> {
         self.0.as_deref_mut()
     }
 }
@@ -123,14 +123,94 @@ impl<'de, T: RareDefault + PartialEq + Deserialize<'de>> Deserialize<'de> for Ra
     }
 }
 
-impl<'a, T: RareDefault> IntoIterator for &'a Rare<T>
+impl<'a, T> IntoIterator for &'a Rare<Vec<T>>
 where
-    &'a T: IntoIterator,
+    Vec<T>: RareDefault,
 {
-    type Item = <&'a T as IntoIterator>::Item;
-    type IntoIter = <&'a T as IntoIterator>::IntoIter;
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
 
     fn into_iter(self) -> Self::IntoIter {
-        (**self).into_iter()
+        (**self).iter()
+    }
+}
+
+impl<'a, K, V> IntoIterator for &'a Rare<std::collections::BTreeMap<K, V>>
+where
+    std::collections::BTreeMap<K, V>: RareDefault,
+{
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::collections::btree_map::Iter<'a, K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        (**self).iter()
+    }
+}
+
+/// Iterating mutably changes what is set: an unset list stays unset (nothing to visit).
+impl<'a, T> IntoIterator for &'a mut Rare<Vec<T>> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.as_deref_mut().map_or_else(Default::default, Vec::as_mut_slice).iter_mut()
+    }
+}
+
+impl<'a, K, V> IntoIterator for &'a mut Rare<std::collections::BTreeMap<K, V>> {
+    type Item = (&'a K, &'a mut V);
+    type IntoIter = std::collections::btree_map::IterMut<'a, K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.as_deref_mut().map(std::collections::BTreeMap::iter_mut).unwrap_or_default()
+    }
+}
+
+impl<T> IntoIterator for Rare<Vec<T>> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.map(|v| *v).unwrap_or_default().into_iter()
+    }
+}
+
+impl<K, V> IntoIterator for Rare<std::collections::BTreeMap<K, V>> {
+    type Item = (K, V);
+    type IntoIter = std::collections::btree_map::IntoIter<K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.map(|m| *m).unwrap_or_default().into_iter()
+    }
+}
+
+impl<T: RareDefault + PartialEq + FromIterator<A>, A> FromIterator<A> for Rare<T> {
+    fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Self {
+        Self::new(iter.into_iter().collect())
+    }
+}
+
+impl<T> PartialEq<Rare<Vec<T>>> for Vec<T>
+where
+    Vec<T>: RareDefault + PartialEq,
+{
+    fn eq(&self, other: &Rare<Vec<T>>) -> bool {
+        *self == **other
+    }
+}
+
+impl<T: RareDefault + fmt::Display> fmt::Display for Rare<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+/// Extending with nothing leaves an unset value unset.
+impl<T: RareDefault + Extend<A>, A> Extend<A> for Rare<T> {
+    fn extend<I: IntoIterator<Item = A>>(&mut self, iter: I) {
+        let mut items = iter.into_iter().peekable();
+        if items.peek().is_some() {
+            (**self).extend(items);
+        }
     }
 }

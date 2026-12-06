@@ -298,7 +298,7 @@ pub(super) fn resolve_destinations(doc: &mut Document, by_penpot_id: &BTreeMap<S
     }
     for (id, interactions) in updates {
         if let Some(node) = doc.node_mut(id) {
-            node.interactions = interactions;
+            node.interactions = interactions.into();
         }
     }
     if mapped > 0 {

@@ -245,7 +245,7 @@ pub fn page_settings(doc: &Document, id: NodeId) -> PrototypeSettings {
     doc.page_of(id)
         .and_then(|pg| doc.node(pg))
         .and_then(|n| match &n.kind {
-            NodeKind::Page { prototype, .. } => Some(prototype.clone()),
+            NodeKind::Page { prototype, .. } => Some((**prototype).clone()),
             _ => None,
         })
         .unwrap_or_default()

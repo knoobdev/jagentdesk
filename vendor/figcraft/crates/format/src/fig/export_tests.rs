@@ -155,7 +155,8 @@ fn style(r: &mut Lcg, n: &mut Node, image: &str) {
     }
     if r.chance(15) {
         n.exports =
-            vec![ExportSetting { size: ExportSize::Scale { value: 2.0 }, suffix: "@2x".into(), format: ExportFormat::Png, ..Default::default() }];
+            (vec![ExportSetting { size: ExportSize::Scale { value: 2.0 }, suffix: "@2x".into(), format: ExportFormat::Png, ..Default::default() }])
+                .into();
     }
 }
 
@@ -278,7 +279,7 @@ impl Gen {
                     }
                 }
                 if self.r.chance(20) {
-                    self.doc.node_mut(id).unwrap().grids = vec![LayoutGrid::columns(), LayoutGrid::rows()];
+                    self.doc.node_mut(id).unwrap().grids = (vec![LayoutGrid::columns(), LayoutGrid::rows()]).into();
                 }
                 if self.r.chance(15) {
                     let n = self.doc.node_mut(id).unwrap();
@@ -1364,7 +1365,7 @@ fn a_vector_drawable_export_setting_is_written_as_svg_with_a_warning() {
     let mut doc = Document::new("vd");
     let page = doc.first_page().unwrap();
     let r = doc.create(page, NodeKind::Rectangle, "Icon", 0.0, 0.0, 24.0, 24.0).unwrap();
-    doc.get_mut(r).unwrap().exports = vec![ExportSetting { format: ExportFormat::VectorDrawable, ..Default::default() }];
+    doc.get_mut(r).unwrap().exports = (vec![ExportSetting { format: ExportFormat::VectorDrawable, ..Default::default() }]).into();
     let (bytes, warnings) = export(&doc, None).unwrap();
     assert_eq!(warnings, ["Android Vector Drawable (XML) export settings were written as SVG"]);
     let (back, _) = import(&bytes, "x").unwrap();

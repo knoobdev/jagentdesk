@@ -70,7 +70,7 @@ fn drag(t: &mut Setup, source: NodeId, to: Pos2) {
 }
 
 fn interactions(t: &Setup, n: NodeId) -> Vec<figcraft_doc::proto::Interaction> {
-    t.u.app.session.doc().unwrap().node(n).unwrap().interactions.clone()
+    (*t.u.app.session.doc().unwrap().node(n).unwrap().interactions).clone()
 }
 
 fn assert_change_to(t: &Setup, source: NodeId, dest: NodeId) {

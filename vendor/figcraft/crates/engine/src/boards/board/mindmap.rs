@@ -105,8 +105,8 @@ struct Branch {
 fn branches(doc: &Document) -> Vec<Branch> {
     let mut v: Vec<Branch> = doc
         .nodes()
-        .filter_map(|n| match &n.board {
-            Some(BoardItem::Connector(Connector { from: End::Node { node: a, side, .. }, to: End::Node { node: b, .. }, branch: true, .. }))
+        .filter_map(|n| match n.board.as_ref().and_then(|b| if let BoardItem::Connector(c) = b { Some(&**c) } else { None }) {
+            Some(Connector { from: End::Node { node: a, side, .. }, to: End::Node { node: b, .. }, branch: true, .. })
                 if a != b && doc.contains(*a) && doc.contains(*b) && doc.page_of(*a) == doc.page_of(n.id) && doc.page_of(*b) == doc.page_of(n.id) =>
             {
                 Some(Branch { line: n.id, parent: *a, child: *b, left: *side == Side::Left })

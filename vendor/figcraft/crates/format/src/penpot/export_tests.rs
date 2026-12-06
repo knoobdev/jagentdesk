@@ -699,7 +699,7 @@ fn prototype_interactions_and_flows_round_trip() {
     let next = add(&mut doc, p, NodeKind::Frame, "Next", 200.0, 0.0, 100.0, 100.0);
     let menu = add(&mut doc, p, NodeKind::Frame, "Menu", 400.0, 0.0, 50.0, 50.0);
     let button = add(&mut doc, home, NodeKind::Rectangle, "Go", 10.0, 10.0, 30.0, 30.0);
-    doc.node_mut(button).unwrap().interactions = vec![
+    doc.node_mut(button).unwrap().interactions = (vec![
         Interaction {
             trigger: Trigger::OnClick,
             actions: vec![Action::Navigate { dest: next, preserve_scroll: true }],
@@ -731,7 +731,8 @@ fn prototype_interactions_and_flows_round_trip() {
             easing: Easing::Linear,
             delay_ms: 0,
         },
-    ];
+    ])
+    .into();
     if let NodeKind::Page { flows, .. } = &mut doc.node_mut(p).unwrap().kind {
         flows.push(Flow { name: "Main".into(), start: home, description: String::new() });
     }
@@ -830,10 +831,11 @@ fn display_grids_and_guides_round_trip() {
     let frame = add(&mut doc, p, NodeKind::Frame, "Board", 100.0, 50.0, 400.0, 300.0);
     {
         let n = doc.node_mut(frame).unwrap();
-        n.grids = vec![
+        n.grids = (vec![
             figcraft_doc::LayoutGrid { count: 12, gutter: 16.0, offset: 24.0, ..figcraft_doc::LayoutGrid::columns() },
             figcraft_doc::LayoutGrid { size: 8.0, ..figcraft_doc::LayoutGrid::default() },
-        ];
+        ])
+        .into();
         n.guides = vec![figcraft_doc::Guide { vertical: false, offset: 10.0 }];
     }
     let (back, e, _) = roundtrip(&doc);

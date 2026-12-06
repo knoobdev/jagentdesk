@@ -219,7 +219,7 @@ pub fn refresh(doc: &mut Document, before: Option<&Document>, only: Option<&BTre
         if let Some(StyleKind::Grid { grids }) = of(&n.styles.grid).as_deref()
             && was.is_none_or(|w| w.grids == n.grids)
         {
-            next.grids.clone_from(grids);
+            next.grids = grids.clone().into();
         }
         if let NodeKind::Text(t) = &mut next.kind
             && was.is_none_or(|w| w.kind == n.kind)

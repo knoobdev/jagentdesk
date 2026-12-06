@@ -32,7 +32,7 @@ impl<'d> Exporter<'d> {
             if prototype.background.a < 1.0 {
                 self.warn("a prototype background's opacity was left out");
             }
-            if (figcraft_doc::proto::PrototypeSettings { background: defaults.background, ..prototype.clone() }) != defaults {
+            if (figcraft_doc::proto::PrototypeSettings { background: defaults.background, ..(**prototype).clone() }) != defaults {
                 self.warn("prototype device settings were left out");
             }
             self.modes(n, &mut f);

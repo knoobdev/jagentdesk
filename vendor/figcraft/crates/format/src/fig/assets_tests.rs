@@ -80,7 +80,7 @@ fn themed() -> Document {
         n.layout = Some(Box::new(AutoLayout::default()));
         n.strokes = vec![solid(0.0, 0.0, 0.0)];
         n.stroke.sides = Some([2.0, 1.0, 1.0, 1.0]);
-        n.grids = vec![LayoutGrid { kind: GridKind::Columns, ..LayoutGrid::default() }];
+        n.grids = (vec![LayoutGrid { kind: GridKind::Columns, ..LayoutGrid::default() }]).into();
         n.var_modes.insert("c-theme".into(), "m-dark".into());
         bind(
             n,
@@ -198,7 +198,7 @@ fn by_name(doc: &mut Document) {
             *v = name(v);
         }
         n.var_modes = std::mem::take(&mut n.var_modes).into_iter().map(|(c, m)| (name(&c), name(&m))).collect();
-        for r in n.styles.get_mut().into_iter().flat_map(|st| [&mut st.fill, &mut st.stroke, &mut st.effect, &mut st.grid, &mut st.text]) {
+        for r in n.styles.if_set_mut().into_iter().flat_map(|st| [&mut st.fill, &mut st.stroke, &mut st.effect, &mut st.grid, &mut st.text]) {
             *r = r.as_ref().map(name);
         }
     }
@@ -453,7 +453,7 @@ fn styled() -> Document {
     ];
     doc.styles[1].description = "The brand colour".into();
     let frame = add(&mut doc, page, NodeKind::Frame, "Screen", (0.0, 0.0), (400.0, 300.0), &|n| {
-        n.grids = vec![grid.clone()];
+        n.grids = (vec![grid.clone()]).into();
         n.effects = vec![shadow.clone()];
         n.styles.grid = Some("s-grid".into());
         n.styles.effect = Some("s-shadow".into());
@@ -1120,7 +1120,7 @@ fn a_scaled_instance_keeps_main_equal_layout_and_grid_lengths() {
         }
         n.corners.radii = [4.0, 8.0, 12.0, 16.0];
         n.layout = Some(Box::new(AutoLayout { gap: 8.0, cross_gap: 6.0, padding: [2.0, 4.0, 6.0, 8.0], ..AutoLayout::default() }));
-        n.grids = vec![LayoutGrid { kind: GridKind::Columns, count: 4, gutter: 8.0, ..LayoutGrid::default() }];
+        n.grids = (vec![LayoutGrid { kind: GridKind::Columns, count: 4, gutter: 8.0, ..LayoutGrid::default() }]).into();
         n.child_layout.min_w = Some(20.0);
         n.child_layout.max_h = Some(200.0);
     }
@@ -1226,7 +1226,7 @@ fn a_scaled_instance_keeps_reset_lists_above_a_changed_style_link() {
             let n = doc.node_mut(id).unwrap();
             let value = if id == source { Some(10.0) } else { value };
             n.effects = value.map_or_else(Vec::new, effects);
-            n.grids = value.map_or_else(Vec::new, grids);
+            n.grids = value.map_or_else(Vec::new, grids).into();
             n.styles.effect = Some(if id == source { "effect-a" } else { "effect-b" }.into());
             n.styles.grid = Some(if id == source { "grid-a" } else { "grid-b" }.into());
         }

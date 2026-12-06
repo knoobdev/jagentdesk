@@ -432,7 +432,7 @@ fn page_properties_and_other_page_summaries_respect_fields() {
 fn the_catalogue_accepts_emitted_keys_and_structure_keys() {
     let (mut s, frame, text) = tree();
     run(&mut s, "node.set", json!({"ids": [frame], "props": {"layout": "grid", "fill": "#123456", "stroke": "#abcdef"}}));
-    s.doc_mut().unwrap().get_mut(frame).unwrap().dev_note = "Ready for review".into();
+    s.doc_mut().unwrap().get_mut(frame).unwrap().dev_note = String::from("Ready for review").into();
     s.doc_mut().unwrap().get_mut(frame).unwrap().dev_changed = true;
     let main = create(&mut s, json!({"type": "component", "name": "Button"}));
     let instance = crate::params::id_of(&run(&mut s, "instance.create", json!({"component": main}))["id"]).unwrap();

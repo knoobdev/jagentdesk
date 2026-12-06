@@ -134,7 +134,7 @@ impl Restyle {
                 }
                 None => false,
             },
-            BoardItem::Connector(ref c) => self.restyle_connector(doc, id, c.clone())?,
+            BoardItem::Connector(ref c) => self.restyle_connector(doc, id, (**c).clone())?,
             _ => false,
         };
         // Text sizes: the text of stickies, shapes, labels and mind nodes (a sticky's note grows taller
@@ -154,7 +154,7 @@ impl Restyle {
             // A path shaped by hand is for the style it was shaped in.
             c.path = c.path.filter(|_| c.routing == r);
             c.routing = r;
-            n.board = Some(BoardItem::Connector(c));
+            n.board = Some(BoardItem::Connector(Box::new(c)));
         }
         if let Some(cap) = self.start {
             n.stroke.cap_start = cap;

@@ -439,7 +439,7 @@ fn settings(app: &mut FigApp, ui: &mut Ui, doc: &Document, page: NodeId) {
         app.run("proto.preview", json!({}));
     }
     let settings = match doc.node(page).map(|n| &n.kind) {
-        Some(NodeKind::Page { prototype, .. }) => prototype.clone(),
+        Some(NodeKind::Page { prototype, .. }) => (**prototype).clone(),
         _ => proto::PrototypeSettings::default(),
     };
     let bg = settings.background;

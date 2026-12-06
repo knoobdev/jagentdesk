@@ -33,7 +33,7 @@ fn moved(doc: &Document, c: &Connector, portion: usize, p: Point) -> Option<Conn
 fn place(doc: &mut Document, id: NodeId, c: Connector) -> Option<()> {
     let pts = route(doc, &c)?;
     let routing = c.routing;
-    doc.node_mut(id)?.board = Some(BoardItem::Connector(c));
+    doc.node_mut(id)?.board = Some(BoardItem::Connector(Box::new(c)));
     place_route(doc, id, &pts, routing);
     Some(())
 }

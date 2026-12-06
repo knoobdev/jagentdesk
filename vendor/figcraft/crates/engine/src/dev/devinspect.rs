@@ -125,7 +125,7 @@ pub fn assets(doc: &Document, ids: &[NodeId]) -> Vec<Asset> {
             && !out.iter().any(|a: &Asset| a.id == id)
         {
             let settings = match kind {
-                AssetKind::Export => n.exports.clone(),
+                AssetKind::Export => (*n.exports).clone(),
                 AssetKind::Icon => vec![ExportSetting { format: ExportFormat::Svg, ..Default::default() }],
                 AssetKind::Image => vec![ExportSetting::default()],
             };

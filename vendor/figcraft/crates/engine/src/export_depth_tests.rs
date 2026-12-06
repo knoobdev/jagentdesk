@@ -24,7 +24,7 @@ fn export_depth_errors_reach_commands_and_preserve_existing_files() {
     for format in [ExportFormat::Svg, ExportFormat::Pdf] {
         let path = dir.join(format!("deep.{}", format.ext()));
         std::fs::write(&path, b"previous export").unwrap();
-        s.doc_mut().unwrap().get_mut(root).unwrap().exports = vec![ExportSetting { format, ..Default::default() }];
+        s.doc_mut().unwrap().get_mut(root).unwrap().exports = (vec![ExportSetting { format, ..Default::default() }]).into();
         let mut commands = vec![
             ("file.export", json!({"ids": [root], "format": format.ext(), "size": "512w", "path": path})),
             ("file.exportLayers", json!({"ids": [root], "dir": dir})),

@@ -3399,7 +3399,7 @@ impl LayerImport<'_, '_> {
             apply_appearance(node, v);
             node.effects = effects(v, self.warnings);
             if node.kind.is_frame_like() {
-                node.grids = display_grids(v, self.warnings);
+                node.grids = display_grids(v, self.warnings).into();
                 node.guides = penpot_guides(v.get("guides"));
             }
             if typ == "svg-raw" {

@@ -554,7 +554,7 @@ impl<'a> Ctx<'a> {
         let page = self.doc.add_page(text(c, "name").map_or("Page", clip_str));
         let modes = self.modes(c);
         if let Some(n) = self.doc.node_mut(page).filter(|_| !modes.is_empty()) {
-            n.var_modes = modes;
+            n.var_modes = modes.into();
         }
         if let Some(bg) = c.get("backgroundColor").and_then(props::color)
             && let Some(NodeKind::Page { background, .. }) = self.doc.node_mut(page).map(|n| &mut n.kind)
@@ -564,7 +564,7 @@ impl<'a> Ctx<'a> {
         if let Some(s) = proto::page_settings(c)
             && let Some(NodeKind::Page { prototype, .. }) = self.doc.node_mut(page).map(|n| &mut n.kind)
         {
-            *prototype = s;
+            **prototype = s;
         }
         for f in list(c, "flowStartingPoints") {
             if let Some(start) = text(f, "nodeId") {
@@ -809,10 +809,10 @@ impl<'a> Ctx<'a> {
                 n.clip = c;
             }
             n.layout = props::auto_layout(j, self.fig_sources.is_some()).map(Box::new);
-            n.grids = props::layout_grids(j);
+            n.grids = props::layout_grids(j).into();
         }
         n.child_layout = props::child_layout(j, n.layout.as_ref().map(|l| l.mode), parent_mode).into();
-        n.exports = props::export_settings(j);
+        n.exports = props::export_settings(j).into();
         for (field, prop) in j.get("componentPropertyReferences").and_then(Value::as_object).into_iter().flatten() {
             let supported = matches!(field.as_str(), "visible" | "characters" | "mainComponent") || (field == "slot" && self.fig_sources.is_some());
             if let (Some(p), true) = (prop.as_str(), supported) {
@@ -903,7 +903,8 @@ impl<'a> Ctx<'a> {
             let routing = text(b, "routing").and_then(figcraft_doc::Routing::from_id).unwrap_or_default();
             match (ends, self.doc.node_mut(id)) {
                 (Some((from, to)), Some(n)) => {
-                    n.board = Some(figcraft_doc::BoardItem::Connector(figcraft_doc::Connector { from, to, routing, path: None, branch: false }));
+                    n.board =
+                        Some(figcraft_doc::BoardItem::Connector(Box::new(figcraft_doc::Connector { from, to, routing, path: None, branch: false })));
                 }
                 (_, n) => {
                     let name = n.map(|n| n.name.clone()).unwrap_or_default();
@@ -1076,7 +1077,7 @@ impl<'a> Ctx<'a> {
                 }
                 StyleKind::Grid { grids } => {
                     sample.kind = NodeKind::Frame;
-                    sample.grids.clone_from(grids);
+                    sample.grids = grids.clone().into();
                     "grid"
                 }
                 StyleKind::Text { .. } => {
@@ -1099,7 +1100,7 @@ impl<'a> Ctx<'a> {
                 "fill" | "fills" => (StyleKind::Paint { paints: n.fills.clone() }, &mut n.styles.fill),
                 "stroke" | "strokes" => (StyleKind::Paint { paints: n.strokes.clone() }, &mut n.styles.stroke),
                 "effect" | "effects" => (StyleKind::Effect { effects: n.effects.clone() }, &mut n.styles.effect),
-                "grid" | "grids" => (StyleKind::Grid { grids: n.grids.clone() }, &mut n.styles.grid),
+                "grid" | "grids" => (StyleKind::Grid { grids: (*n.grids).clone() }, &mut n.styles.grid),
                 "text" => match &n.kind {
                     NodeKind::Text(t) => {
                         (StyleKind::Text { style: t.style.as_text_style(), paragraph: Box::new(t.paragraph_style()) }, &mut n.styles.text)
@@ -1235,7 +1236,7 @@ impl<'a> Ctx<'a> {
         for (id, j) in std::mem::take(&mut self.protos) {
             let list = self.interactions(&j);
             if let Some(n) = self.doc.node_mut(id) {
-                n.interactions = list;
+                n.interactions = list.into();
             }
         }
         for (page, name, start) in std::mem::take(&mut self.flows) {

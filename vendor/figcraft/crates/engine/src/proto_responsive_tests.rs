@@ -24,7 +24,7 @@ fn idv(v: &Value) -> NodeId {
 fn settings(s: &Session) -> PrototypeSettings {
     let doc = s.doc().unwrap();
     match &doc.node(s.page().unwrap()).unwrap().kind {
-        NodeKind::Page { prototype, .. } => prototype.clone(),
+        NodeKind::Page { prototype, .. } => (**prototype).clone(),
         _ => panic!("not a page"),
     }
 }
@@ -120,7 +120,7 @@ fn settings_are_saved_and_old_files_read_as_before() {
     let bytes = figcraft_format::save_bytes(s.doc().unwrap(), None).unwrap();
     let (doc, _) = figcraft_format::load_bytes(&bytes).unwrap();
     let NodeKind::Page { prototype, .. } = &doc.node(doc.pages[0]).unwrap().kind else { panic!("not a page") };
-    assert_eq!(prototype, &settings(&s));
+    assert_eq!(&**prototype, &settings(&s));
     assert!(prototype.responsive);
     assert_eq!((prototype.color.as_str(), prototype.custom_size), ("Green", [800.0, 600.0]));
     // Defaults aren't written; files without the fields read as before.
