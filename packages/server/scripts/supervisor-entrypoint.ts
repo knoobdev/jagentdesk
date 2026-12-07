@@ -13,6 +13,7 @@ import { PRIVATE_FILE_MODE } from "../src/server/private-files.js";
 import { loadPersistedConfig } from "../src/server/persisted-config.js";
 import { reapTerminalWorkers } from "../src/terminal/terminal-worker-reaper.js";
 import { runSupervisor } from "./supervisor.js";
+import { memoryPoolArgs } from "./worker-v8-args.js";
 import { resolveSupervisorLogFile } from "./supervisor-log-config.js";
 
 process.title = "JAgentDesk Supervisor";
@@ -73,7 +74,15 @@ function resolveDevWorkerEntry(): string {
 // nursery after any burst (opening agents, a seed). 4 MB semi-spaces keep it at 8 MB; the old
 // generation stayed the same size (docs/perf/v0.12.11-perf5.md). Node/V8 flags, so they go
 // before the script in both the fork and the packaged Electron-as-node spawn.
-const WORKER_V8_ARGS = ["--max-semi-space-size=4"];
+//
+// --no-memory-pool: V8 14's process-wide page pool keeps every heap page a GC frees and is meant
+// to hand them back after --memory-pool-timeout; in the Electron-as-node daemon they never went
+// back. After a spike (opening big agents, a FigCraft import) the daemon kept hundreds of MB of
+// empty heap pages: measured in Electron 41, a 260 MB spike then a compacting GC left the
+// footprint at 286 MB with the pool and 25 MB without. Without the pool a freed page is unmapped
+// at once and a new one is mapped when the heap grows again. Only V8 14.6+ knows the flag, and an
+// unknown flag stops Node from starting (Node 22 and 24 run the dev and CLI daemons).
+const WORKER_V8_ARGS = ["--max-semi-space-size=4", ...memoryPoolArgs(process.versions.v8)];
 
 function resolveWorkerExecArgv(workerEntry: string, devMode: boolean): string[] {
   const execArgv = [...WORKER_V8_ARGS, ...(workerEntry.endsWith(".ts") ? ["--import", "tsx"] : [])];

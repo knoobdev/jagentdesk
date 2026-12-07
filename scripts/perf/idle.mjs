@@ -597,6 +597,11 @@ async function daemonSpike({ run, idleAgentId, port }) {
     const out = execFileSync("footprint", ["-p", String(daemonPid)], { encoding: "utf8" });
     return /Footprint:\s+([\d.]+ \w+)/.exec(out)?.[1] ?? null;
   };
+  const { daemonPid } = daemonIds(port);
+  const command = execFileSync("ps", ["-o", "args=", "-p", String(daemonPid)], {
+    encoding: "utf8",
+  }).trim();
+  log(`spike: daemon ${daemonPid} ${command.slice(0, 200)}`);
   const samples = [{ t: 0, phase: "before", footprint: footprint() }];
   log(`spike: daemon footprint before ${samples[0].footprint}`);
   const startedAt = Date.now();
