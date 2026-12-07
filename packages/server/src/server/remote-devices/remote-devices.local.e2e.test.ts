@@ -124,6 +124,7 @@ async function isolatedHome(): Promise<string> {
     "grok-usage-source",
     "kimi-usage-source",
     "minimax-usage-source",
+    "omp-usage-source",
     "opencode-go-usage-source",
     "openrouter-host-usage-source",
     "zai-usage-source",
