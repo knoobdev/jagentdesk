@@ -280,6 +280,7 @@ import { withTerminalCreateHook } from "../terminal/terminal-create-hook.js";
 import { createSshTerminalManager } from "../terminal/ssh-terminal-manager.js";
 import { SshService } from "./ssh/ssh-service.js";
 import { removeRetiredFigmaData } from "./retired-figma-data.js";
+import { removeRetiredFigcraftData } from "./retired-figcraft-data.js";
 import { SshModules } from "./ssh/ssh-modules.js";
 import { SshModules as SshServerModules } from "./ssh/modules.js";
 import { applyTerminalAgentHookSetting } from "../terminal/agent-hooks/terminal-agent-hook-setting.js";
@@ -1799,6 +1800,8 @@ export async function createJAgentDeskDaemon(
   sshService.sessionModules = sshModules;
   logger.info("SSH service initialized");
   await removeRetiredFigmaData({ jagentdeskHome: config.jagentdeskHome, logger });
+  // Before the built-in services open the shared built-in secret store.
+  await removeRetiredFigcraftData({ jagentdeskHome: config.jagentdeskHome, logger });
   const createScheduleLocalWorkspaceExternal = async (input: {
     cwd: string;
     firstAgentContext: FirstAgentContext;
