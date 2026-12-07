@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
   platform: process.platform,
   browserHostLabel: readArgValue("--jagentdesk-browser-host-label="),
   browserHostInstanceId: readArgValue("--jagentdesk-browser-host-instance-id="),
+  deviceName: readArgValue("--jagentdesk-device-name="),
+  osVersion: readArgValue("--jagentdesk-os-version="),
   invoke: (command: string, args?: Record<string, unknown>) =>
     ipcRenderer.invoke("jagentdesk:invoke", command, args),
   getPendingOpenProject: () =>

@@ -1,22 +1,20 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
-import type { HelloClientInfo, HelloClientPlatform } from "@jagentdesk/protocol/daemon-clients";
-
-function mapNativePlatform(os: string): HelloClientPlatform {
-  if (os === "ios") return "ios";
-  if (os === "android") return "android";
-  return "unknown";
-}
+import type { HelloClientInfo } from "@jagentdesk/protocol/daemon-clients";
+import {
+  resolveNativeClientIdentity,
+  type NativePlatformConstantsInput,
+} from "./client-info-parsers";
 
 /**
- * The name and platform this app shows in a host's Connected clients list (ADR-0087). The hello
- * keeps clientType "mobile": the daemon gates behaviour on it, and Paseo's "browser" type is not
- * part of this port.
+ * The name, platform, OS and device model this app shows in a host's Connected clients list
+ * (ADR-0087, Paseo #11902). The hello keeps clientType "mobile".
  */
 export function resolveAppClientInfo(): HelloClientInfo {
-  const deviceName = Constants.deviceName?.trim();
-  return {
-    platform: mapNativePlatform(Platform.OS),
-    ...(deviceName ? { name: deviceName.slice(0, 128) } : {}),
-  };
+  return resolveNativeClientIdentity({
+    os: Platform.OS,
+    version: Platform.Version,
+    constants: Platform.constants as NativePlatformConstantsInput | undefined,
+    deviceName: Constants.deviceName,
+  }).clientInfo;
 }

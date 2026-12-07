@@ -325,6 +325,8 @@ export interface DesktopHostBridge {
   sentry?: DesktopSentryBridge;
   browserHostLabel?: string;
   browserHostInstanceId?: string;
+  deviceName?: string;
+  osVersion?: string;
   invoke?: DesktopInvokeBridge["invoke"];
   getPendingOpenProject?: () => Promise<string | null>;
   agentNavigation?: DesktopAgentNavigationBridge;

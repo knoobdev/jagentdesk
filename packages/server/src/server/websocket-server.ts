@@ -1633,6 +1633,9 @@ export class VoiceAssistantWebSocketServer {
             transport: socketIdentity.transport,
             peer: socketIdentity.peer,
             ...(socketIdentity.userAgent ? { userAgent: socketIdentity.userAgent } : {}),
+            ...(socketIdentity.remoteAddress
+              ? { remoteAddress: socketIdentity.remoteAddress }
+              : {}),
           };
       }
       const pluginId = connection.clientId.startsWith("plugin:")
@@ -1640,6 +1643,7 @@ export class VoiceAssistantWebSocketServer {
         : null;
       records.push({
         sessionId: connection.session.getSessionId(),
+        clientId: connection.clientId,
         principalId: connection.principalId ?? "local",
         clientType: connection.clientType,
         clientInfo: connection.clientInfo,
