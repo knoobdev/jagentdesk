@@ -1,7 +1,14 @@
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Text, View, type LayoutChangeEvent } from "react-native";
+import {
+  Alert,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type NativeSyntheticEvent,
+  type TextInputSelectionChangeEventData,
+} from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { Check, Eye, EyeOff, Link2 } from "lucide-react-native";
@@ -19,8 +26,10 @@ import { useHardwareKeyboardPresent } from "@/keyboard/availability";
 import { getConnectionAuthFailureReason } from "@/utils/test-daemon-connection";
 import {
   canSwitchToForm,
+  commitHost,
   editForm,
   editHost,
+  editPort,
   editPromptPassword,
   editUri,
   openDirectConnection,
@@ -32,6 +41,7 @@ import {
   type DirectConnectionMode,
   type DirectConnectionUri,
   type ResolvedDirectConnection,
+  type TextSelection,
 } from "./direct-connection";
 
 const DEFAULT_PORT_LABEL = String(DEFAULT_JAGENTDESK_DAEMON_PORT);
@@ -476,14 +486,61 @@ function DirectFormFields({
     [isSaving, input.useTls],
   );
 
-  const handleHostChange = useCallback(
-    (host: string) => onChange(editHost(input, host)),
+  // The fields are uncontrolled; a smart fill (Paseo #12099) remounts them with the parsed values.
+  const [fillRevision, setFillRevision] = useState(0);
+  const hostSelectionRef = useRef<TextSelection | null>(null);
+  const portSelectionRef = useRef<TextSelection | null>(null);
+  const applyFieldEdit = useCallback(
+    (next: DirectConnectionInput, typed: { field: "host" | "port"; text: string }) => {
+      const filled =
+        next.mode !== "form" ||
+        next[typed.field] !== typed.text ||
+        (typed.field === "host" ? next.port !== input.port : next.host !== input.host) ||
+        next.password !== input.password ||
+        next.useTls !== input.useTls;
+      if (filled) setFillRevision((revision) => revision + 1);
+      onChange(next);
+    },
     [input, onChange],
+  );
+  const handleHostChange = useCallback(
+    (host: string) =>
+      applyFieldEdit(editHost(input, host, { selection: hostSelectionRef.current }), {
+        field: "host",
+        text: host,
+      }),
+    [applyFieldEdit, input],
   );
   const handlePortChange = useCallback(
-    (port: string) => onChange(editForm(input, { port })),
-    [input, onChange],
+    (port: string) =>
+      applyFieldEdit(editPort(input, port, { selection: portSelectionRef.current }), {
+        field: "port",
+        text: port,
+      }),
+    [applyFieldEdit, input],
   );
+  const handleHostSelectionChange = useCallback(
+    (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+      hostSelectionRef.current = event.nativeEvent.selection;
+    },
+    [],
+  );
+  const handlePortSelectionChange = useCallback(
+    (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+      portSelectionRef.current = event.nativeEvent.selection;
+    },
+    [],
+  );
+  // Leaving Host commits a typed host:port or URL into the structured fields.
+  const { onBlur: onFieldBlur } = fieldEvents;
+  const handleHostBlur = useCallback(() => {
+    const next = commitHost(input);
+    if (next !== input) {
+      setFillRevision((revision) => revision + 1);
+      onChange(next);
+    }
+    onFieldBlur();
+  }, [input, onChange, onFieldBlur]);
   const handlePasswordChange = useCallback(
     (password: string) => onChange(editForm(input, { password })),
     [input, onChange],
@@ -508,9 +565,11 @@ function DirectFormFields({
             nativeID="direct-host-input"
             accessibilityLabel={t("pairing.direct.fields.host")}
             initialValue={input.host}
+            resetKey={fillRevision}
             onChangeText={handleHostChange}
+            onSelectionChange={handleHostSelectionChange}
             onFocus={fieldEvents.onFocus}
-            onBlur={fieldEvents.onBlur}
+            onBlur={handleHostBlur}
             autoFocus={fieldEvents.autoFocus}
             placeholder="localhost"
             style={styles.input}
@@ -528,7 +587,9 @@ function DirectFormFields({
             nativeID="direct-port-input"
             accessibilityLabel={t("pairing.direct.fields.port")}
             initialValue={input.port}
+            resetKey={fillRevision}
             onChangeText={handlePortChange}
+            onSelectionChange={handlePortSelectionChange}
             onFocus={fieldEvents.onFocus}
             onBlur={fieldEvents.onBlur}
             placeholder={DEFAULT_PORT_LABEL}
@@ -571,6 +632,7 @@ function DirectFormFields({
             nativeID="direct-password-input"
             accessibilityLabel={t("pairing.direct.fields.password")}
             initialValue={input.password}
+            resetKey={fillRevision}
             onChangeText={handlePasswordChange}
             onFocus={fieldEvents.onFocus}
             onBlur={fieldEvents.onBlur}
