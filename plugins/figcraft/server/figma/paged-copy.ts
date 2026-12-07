@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
@@ -66,16 +67,40 @@ export function unitKey(page: FigmaPageEntry): string {
   return page.part ? `${page.index}.${page.part.n}` : String(page.index);
 }
 
-/** Merges running at once: the merge is CPU-bound JS and pages are independent. */
-const MAX_MERGE_WORKERS = 4;
+/**
+ * Merges running at once. Spec 48.2a F1 caps the whole daemon at half the cores (at least 2) in
+ * every 1 s window; a merge keeps its thread busy and adds file and compression work on libuv's
+ * pool, and the daemon's own thread and V8's GC need room too, so half that budget. On the
+ * 1.75 M-node fake, 8 cores: 2 workers merge every page in 2.1 s at 2.5 cores at most; 3 reach 3.8.
+ */
+export function mergeWorkers(): number {
+  const override = Number(process.env.JAGENTDESK_FIGCRAFT_MERGE_WORKERS);
+  if (Number.isFinite(override) && override > 0) return Math.floor(override);
+  const budget = Math.max(2, Math.floor(os.availableParallelism() / 2));
+  return Math.max(1, Math.floor(budget / 2));
+}
+
+/** The engine module's path, for the workers' thread priority; null without one. */
+function nativeModulePath(): string | null {
+  try {
+    return createRequire(import.meta.url).resolve("@jagentdesk/figcraft-native");
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A worker that merges pages (eval source, like the WAL checkpointer): it imports scene-merge by
  * URL, so the built daemon runs the same module. Where the module can't load in a worker (vitest
  * transforms TypeScript only in its own threads), the pages merge in the daemon thread instead.
+ * The worker lowers its own priority through the engine module (utility QoS, as the engine's
+ * threads): an import is background work (spec 48.2a F1).
  */
 const MERGE_WORKER = `
 const { parentPort, workerData } = require("node:worker_threads");
+try {
+  if (workerData.native) require(workerData.native).lowerThisThread?.();
+} catch {}
 import(workerData.module).then(
   ({ mergeFrames }) => {
     parentPort.postMessage({ ready: true });
@@ -129,7 +154,10 @@ async function startMergeWorker(): Promise<{
 } | null> {
   const worker = new Worker(MERGE_WORKER, {
     eval: true,
-    workerData: { module: new URL("./live/scene-merge.js", import.meta.url).href },
+    workerData: {
+      module: new URL("./live/scene-merge.js", import.meta.url).href,
+      native: nativeModulePath(),
+    },
   });
   worker.unref();
   const ready = await new Promise<boolean>((resolve) => {
@@ -239,12 +267,7 @@ export async function mergePages(input: {
   const stopAll = () => workers.forEach((worker) => worker.stop());
   signal?.addEventListener("abort", stopAll, { once: true });
   try {
-    // Spec 48.2a: at most half the cores.
-    const size = Math.min(
-      MAX_MERGE_WORKERS,
-      Math.max(1, Math.floor(os.availableParallelism() / 2)),
-      jobs.length,
-    );
+    const size = Math.min(mergeWorkers(), jobs.length);
     for (let i = 0; i < size; i++) {
       const worker = await startMergeWorker();
       if (!worker) break;
