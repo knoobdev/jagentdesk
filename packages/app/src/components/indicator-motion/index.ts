@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { AccessibilityInfo } from "react-native";
 import { useReducedMotion as useReducedMotionAtLaunch } from "react-native-reanimated";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { useAppVisible } from "@/hooks/use-app-visible";
+import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 
 // Reanimated knows the setting synchronously but only as it was at launch; React Native reports
 // every later change but answers the first question asynchronously. Together they are right from
@@ -39,7 +39,8 @@ function useReducedMotion(): boolean {
  *
  * - `moving`: it runs.
  * - `held`: nobody can see it, in a retained panel that is not showing or in an app that is in the
- *   background. It runs nothing and keeps its place, so it continues from there when it is seen
+ *   background, or nobody is using the window: a desktop or browser window that is on screen but
+ *   not focused. It runs nothing and keeps its place, so it continues from there when it is seen
  *   again. A panel slides into view before it counts as showing, and an indicator that dropped to
  *   its resting frame would jump when the slide ends.
  * - `resting`: the system asks for reduced motion. It draws its resting frame and runs nothing.
@@ -48,8 +49,11 @@ export type IndicatorMotion = "moving" | "held" | "resting";
 
 export function useIndicatorMotion(): IndicatorMotion {
   const panelActive = useRetainedPanelActive();
-  const appVisible = useAppVisible();
+  // Spec 47.1: any running compositor animation keeps the renderer and the GPU process drawing at
+  // the display's rate, so on web a window you are not using holds its indicators. On native,
+  // actively visible is the same as visible.
+  const appActive = useAppActivelyVisible();
   const reducedMotion = useReducedMotion();
   if (reducedMotion) return "resting";
-  return panelActive && appVisible ? "moving" : "held";
+  return panelActive && appActive ? "moving" : "held";
 }
