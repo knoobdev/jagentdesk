@@ -83,35 +83,38 @@ Measured inside a daemon (dist build, isolated home) importing the 1.75 M-node X
 | mimalloc  | 7.6 s           | 9.8 s / 100 s             | 1.94 GB         | 628 MB / 87 MB        |
 | system    | 10.5 s          | 15.8 s / 174 s            | 1.99 GB         | 84 MB / 100 MB        |
 
-The same import measured by footprint (2026-12-07, load 2–3, the module built after the presence
-merge vs the one above):
+The same import measured by footprint and by whole-daemon CPU over 1 s windows (2026-12-07, load
+4–5, two runs each, back to back), before and after the 568-byte `Node` and the one-walk merge:
 
-| Module          | Import answered | First / all previews | Peak footprint | Footprint idle before → 5–90 s after |
-| --------------- | --------------- | -------------------- | -------------- | ------------------------------------ |
-| after the merge | 3.3 s           | 4.7 s / 54 s         | 1.59 GB        | 177 MB → 218 MB                      |
-| the one above   | 3.4 s           | 4.7 s / 54 s         | 1.58 GB        | 190 MB → 221 MB                      |
+| Build                           | Import answered | First / all previews | Peak footprint | CPU peak (8 cores) |
+| ------------------------------- | --------------- | -------------------- | -------------- | ------------------ |
+| 568-byte `Node`, one-walk merge | 2.6–2.9 s       | 3.9–4.4 s / 54 s     | 1.51 GB        | 3.0–3.4 cores      |
+| before                          | 3.1–3.6 s       | 4.6–5.2 s / 55 s     | 1.58 GB        | 4.7–4.8 cores      |
 
-Whole-process CPU over 1 s windows peaked at 5.3–5.5 of 8 cores with either module, during the
-page merges: four merge workers (half the cores) at about 0.9 of a core each, plus libuv's file
-threads, the daemon's own thread and V8's GC threads. Three workers still peaked at 4.1–4.7 cores
-and made the page list 10–25 % slower, so the worker count stays at half the cores. The peak you
-measure depends on how busy the machine is.
+F1 counts the whole daemon, and the CPU peak comes from the page merges (`scene-merge.ts`, JS on
+worker threads), not from the engine. Most of a merge is walking Kiwi bytes, so the merge walks
+each page's frames once and copies byte ranges afterwards. A split page used to be walked once
+per part, twice over. Two workers (half of F1's half) then keep the daemon near 3 cores; four still
+reached 4–5 because libuv's file and zstd threads, the daemon's own thread and V8's GC come on
+top. Each worker calls the module's `lowerThisThread()` first, so it runs at the engine's utility
+QoS (`ps -M` shows the merge threads at priority 20, the daemon's own thread at 31).
 
-One page's open and preview alone, by size (sync layers → FigCraft layers; peak RSS of the
-process):
+One page's open and preview alone, by size (sync layers → FigCraft layers; peak footprint of the
+process, 568-byte `Node`):
 
-| Page or part | FigCraft layers | mimalloc | system  |
-| ------------ | --------------- | -------- | ------- |
-| 100 k        | 149 k           | 1.38 GB  | 1.42 GB |
-| 127 k        | 189 k           | 1.57 GB  | 1.81 GB |
-| 200 k        | 298 k           | 2.30 GB  | 2.61 GB |
-| 380 k        | 567 k           | 3.46 GB  | 4.30 GB |
+| Page or part | FigCraft layers | Peak footprint |
+| ------------ | --------------- | -------------- |
+| 100 k        | 149 k           | 1.07 GB        |
+| 127 k        | 189 k           | 1.35 GB        |
+| 190 k        | 283 k           | 2.00 GB        |
+| 380 k        | 567 k           | 3.98 GB        |
 
-Over 2 GB the cost is FigCraft's import design. The Kiwi message is decoded into a tree,
-mapped to REST file JSON (about 3.7 KB a layer as `serde_json::Value`), and built into a document
-of about 2.4 KB a layer (`Node` alone is 1,400 bytes). The `.fig` import frees each layer's JSON
-once its node is built (`import_with_networks_owned`). That is why the daemon splits a page over
-130 k sync layers into parts.
+The peak is the import's transient data, not the document. The Kiwi message is decoded into a
+tree and mapped to REST file JSON (each JSON object costs a B-tree leaf), and those dominate the
+peak at about 10.5 MB per 1 k sync layers. The document they build is about 1 KB a layer. The
+`.fig` import frees each layer's JSON once its node is built (`import_with_networks_owned`). So
+F1, not the editor's F3, sets the part threshold: parts stay at 130 k sync layers until the
+import's transient data shrinks (craft-fig).
 
 ## Build and layout
 
@@ -124,6 +127,10 @@ the one `locate.js` loads. `JAGENTDESK_FIGCRAFT_NATIVE` points at another build.
 (`rust-toolchain.toml`). Without `CRAFT_FONTS_DIR` the module embeds no fonts and renders text in
 system faces, so its output no longer matches FigCraft's own builds. CI and releases set
 `CRAFT_FONTS_REQUIRED=1`.
+
+When you compare two builds for speed, build both with the same `CRAFT_FONTS_DIR`. Embedded fonts
+change how long text takes to shape, and a page preview with them ran 5–7 % faster on the XL
+fake than without. A comparison across that line once looked like a 6–7 % render regression.
 
 The crate has its own Cargo workspace, and its `Cargo.lock` started from FigCraft's. Keep shared
 crates at FigCraft's versions: after `cargo update`, compare the two locks and pin back with

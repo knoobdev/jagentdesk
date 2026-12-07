@@ -460,21 +460,20 @@ impl NodeKind {
 // JAgentDesk (ADR-0088): the fields below that are usually at their default are `Rare` (one
 // pointer each) instead of inline, and `layout` is boxed (so are a page's prototype settings and a
 // board connector): a node went from 1,400 to 568 bytes.
-crate::rare_default!(
-    StrokeProps,
-    ChildLayout,
-    StyleRefs,
-    Vec<LayoutGrid>,
-    Vec<ExportSetting>,
-    Vec<Interaction>,
-    BTreeMap<String, String>,
-    String,
-    Vec<Annotation>,
-    Vec<CodeLink>,
-    Vec<DevResource>,
-    Vec<Measurement>,
-    Vec<Effect>,
-    BTreeSet<String>,
+crate::rare_default!(ChildLayout, StyleRefs);
+crate::rare_default_const!(
+    StrokeProps = StrokeProps::DEFAULT,
+    Vec<LayoutGrid> = Vec::new(),
+    Vec<ExportSetting> = Vec::new(),
+    Vec<Interaction> = Vec::new(),
+    BTreeMap<String, String> = BTreeMap::new(),
+    String = String::new(),
+    Vec<Annotation> = Vec::new(),
+    Vec<CodeLink> = Vec::new(),
+    Vec<DevResource> = Vec::new(),
+    Vec<Measurement> = Vec::new(),
+    Vec<Effect> = Vec::new(),
+    BTreeSet<String> = BTreeSet::new(),
 );
 
 /// One node of the scene graph.

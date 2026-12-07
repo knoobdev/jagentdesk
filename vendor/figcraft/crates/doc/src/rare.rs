@@ -21,8 +21,25 @@ pub trait RareDefault: Default + 'static {
 macro_rules! rare_default {
     ($($t:ty),* $(,)?) => {$(
         impl $crate::rare::RareDefault for $t {
+            #[inline]
             fn default_ref() -> &'static Self {
                 static DEFAULT: std::sync::LazyLock<$t> = std::sync::LazyLock::new(<$t>::default);
+                &DEFAULT
+            }
+        }
+    )*};
+}
+
+/// Implements [`RareDefault`] with a plain static built from a constant (`Type = expr`): reading an
+/// unset field is then a load of a fixed address, with no lazy-init check. For the fields drawing
+/// reads on every layer (strokes, effects); the constant must equal `Type::default()` (tested).
+#[macro_export]
+macro_rules! rare_default_const {
+    ($($t:ty = $e:expr),* $(,)?) => {$(
+        impl $crate::rare::RareDefault for $t {
+            #[inline]
+            fn default_ref() -> &'static Self {
+                static DEFAULT: $t = $e;
                 &DEFAULT
             }
         }
@@ -39,6 +56,7 @@ impl<T> Rare<T> {
     }
 
     /// The value when set (`None`: at the default, nothing to change in place).
+    #[inline]
     pub fn if_set(&self) -> Option<&T> {
         self.0.as_deref()
     }
@@ -82,6 +100,7 @@ impl<T: Clone> Clone for Rare<T> {
 impl<T: RareDefault> Deref for Rare<T> {
     type Target = T;
 
+    #[inline]
     fn deref(&self) -> &T {
         self.0.as_deref().unwrap_or_else(|| T::default_ref())
     }
@@ -233,5 +252,40 @@ impl<T> IntoIterator for Rare<std::collections::BTreeSet<T>> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.map(|s| *s).unwrap_or_default().into_iter()
+    }
+}
+
+// JAgentDesk (ADR-0088): an unset field reads exactly what `T::default()` builds, whichever macro
+// gave its default (the constants of `rare_default_const!` must not drift from `Default`).
+#[cfg(test)]
+mod tests {
+    use super::{Rare, RareDefault};
+    use crate::node::{Annotation, CodeLink, DevResource, Measurement};
+    use crate::props::{ChildLayout, Effect, ExportSetting, LayoutGrid, StrokeProps};
+    use crate::proto::Interaction;
+    use crate::styles::StyleRefs;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn unset_reads_default<T: RareDefault + PartialEq + std::fmt::Debug>() {
+        assert_eq!(*Rare::<T>::unset(), T::default());
+        assert!(std::ptr::eq(&*Rare::<T>::unset(), &*Rare::<T>::unset()), "one shared default");
+    }
+
+    #[test]
+    fn every_rare_default_equals_default() {
+        unset_reads_default::<StrokeProps>();
+        unset_reads_default::<ChildLayout>();
+        unset_reads_default::<StyleRefs>();
+        unset_reads_default::<Vec<LayoutGrid>>();
+        unset_reads_default::<Vec<ExportSetting>>();
+        unset_reads_default::<Vec<Interaction>>();
+        unset_reads_default::<BTreeMap<String, String>>();
+        unset_reads_default::<String>();
+        unset_reads_default::<Vec<Annotation>>();
+        unset_reads_default::<Vec<CodeLink>>();
+        unset_reads_default::<Vec<DevResource>>();
+        unset_reads_default::<Vec<Measurement>>();
+        unset_reads_default::<Vec<Effect>>();
+        unset_reads_default::<BTreeSet<String>>();
     }
 }
