@@ -1,6 +1,6 @@
 {
   "name": "@jagentdesk/figcraft-native",
-  "version": "0.19.0",
+  "version": "0.12.13",
   "private": true,
   "description": "FigCraft's engine as a Node-API module for the JAgentDesk daemon (ADR-0088)",
   "license": "MIT OR Apache-2.0",
