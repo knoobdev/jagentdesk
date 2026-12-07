@@ -2367,6 +2367,7 @@ export const en = {
     },
     backToWorkspace: "Back",
     addHost: "Add host",
+    manageHosts: "Manage hosts",
     enableBuiltInDaemon: "Enable built-in daemon",
     projects: "Projects",
     projectList: {

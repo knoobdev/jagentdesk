@@ -183,6 +183,16 @@ function HostRow({ serverId }: { serverId: string }) {
     [focusHost],
   );
   const add = useCallback(() => router.push(buildSettingsAddHostRoute(Date.now())), []);
+  const compact = useIsCompactFormFactor();
+  const manageHosts = useCallback(
+    () =>
+      openSettingsFromSidebar({
+        workspace: getLastWorkspaceSelection(),
+        isCompact: compact,
+        route: buildSettingsSectionRoute("hosts"),
+      }),
+    [compact],
+  );
   return (
     <HostPicker
       hosts={hosts}
@@ -193,6 +203,7 @@ function HostRow({ serverId }: { serverId: string }) {
       anchorRef={anchorRef}
       includeAddHost
       onAddHost={add}
+      onManageHosts={manageHosts}
       showActiveConnection
       searchable
       desktopPlacement="bottom-start"

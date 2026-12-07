@@ -2383,6 +2383,7 @@ export const fr: TranslationResources = {
     },
     backToWorkspace: "Retour",
     addHost: "Ajouter un hôte",
+    manageHosts: "Gérer les hôtes",
     enableBuiltInDaemon: "Activer le daemon int\u00E9gr\u00E9",
     projects: "Projets",
     projectList: {

@@ -93,6 +93,20 @@ export function iconButtonChromeGlyphSize(size: IconButtonChromeSize, compact = 
   return compact ? 18 : 14;
 }
 
+/**
+ * How far a button's frame reaches past its glyph on each side, as a negative margin. A button
+ * with this margin ends its glyph on the surrounding rail without its frame growing the row.
+ */
+export function iconButtonChromeHang(size: IconButtonChromeSize): { xs: number; md: number } {
+  if (size === "large") {
+    return { xs: (ICON_SIZE.md - 32) / 2, md: (ICON_SIZE.md - HEADER_CONTROL_HEIGHT) / 2 };
+  }
+  return {
+    xs: (18 - COMPACT_SMALL_ICON_BUTTON_SIZE) / 2,
+    md: (14 - SMALL_ICON_BUTTON_SIZE) / 2,
+  };
+}
+
 export function smallIconButtonChromeFrameSize(compact = false): number {
   return compact ? COMPACT_SMALL_ICON_BUTTON_SIZE : SMALL_ICON_BUTTON_SIZE;
 }
