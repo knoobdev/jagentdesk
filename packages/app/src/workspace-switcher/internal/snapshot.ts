@@ -45,11 +45,13 @@ function readLiveWorkspaceCandidates(): SwitcherWorkspaceCandidate[] {
         const prHint = descriptor?.githubRuntime?.pullRequest
           ? selectPrHintFromStatus(descriptor.githubRuntime.pullRequest, descriptor.forge)
           : null;
-        const activityAt =
+        const activitySource =
           workspace.statusEnteredAt ??
           descriptor?.lastUserMessageAt ??
           descriptor?.createdAt ??
           null;
+        // JAgentDesk's workspace descriptors carry some of these timestamps as ISO strings.
+        const activityAt = toActivityDate(activitySource);
 
         candidates.push({
           serverId: host.serverId,
@@ -62,7 +64,6 @@ function readLiveWorkspaceCandidates(): SwitcherWorkspaceCandidate[] {
           projectId: host.projectId,
           repoRoot: host.repoRoot,
           customIconRevision: host.customIconRevision,
-          iconRevision: host.iconRevision,
           currentBranch: workspace.currentBranch,
           prHint,
           changeRequestNumber: workspace.changeRequestNumber,
@@ -103,4 +104,9 @@ export function readWorkspaceSwitcherCandidates(input: {
     availableWorkspaces: readLiveWorkspaceCandidates(),
     limit: input.limit,
   });
+}
+
+function toActivityDate(value: string | Date | null): Date | null {
+  if (value === null || value instanceof Date) return value;
+  return new Date(value);
 }

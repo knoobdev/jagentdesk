@@ -21,7 +21,7 @@ import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-over
 import { useAppSettings, type WorkspaceTitleSource } from "@/hooks/use-settings";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import type { HostBadgeModel } from "@/hosts/appearance";
-import { HostBadge, HOST_BADGE_ICON_SIZE } from "@/hosts/host-badge";
+import { HostBadge } from "@/components/sidebar/host-badge";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import {
   useHardwareKeyboardPresent,
@@ -67,7 +67,8 @@ const SWITCHER_OVERLAY_KEYS = [
 ] as const;
 
 const PROJECT_ICON_SIZE = 22;
-const META_ICON_SIZE = HOST_BADGE_ICON_SIZE;
+// The sidebar host badge glyph size (JAgentDesk keeps it local to HostBadge).
+const META_ICON_SIZE = 9;
 
 const ThemedGitBranch = withUnistyles(GitBranch);
 const ThemedGitPullRequest = withUnistyles(GitPullRequest);
@@ -389,10 +390,10 @@ const WorkspaceSwitcherRow = memo(function WorkspaceSwitcherRow({
   let backdrop: SurfaceBackdrop = "surface0";
   let rowStateStyle = null;
   if (selected) {
-    backdrop = "surfaceSelected";
+    backdrop = "surface2";
     rowStateStyle = styles.rowSelected;
   } else if (isHovered) {
-    backdrop = "surfaceHover";
+    backdrop = "surface1";
     rowStateStyle = styles.rowHovered;
   }
   const showBranch = Boolean(
@@ -423,7 +424,8 @@ const WorkspaceSwitcherRow = memo(function WorkspaceSwitcherRow({
               iconDataUri={iconDataUri}
               initial={initial}
               projectViewKey={item.projectViewKey}
-              size={PROJECT_ICON_SIZE}
+              imageStyle={styles.projectIcon}
+              fallbackStyle={styles.projectIcon}
               textStyle={styles.projectIconFallbackText}
             />
           </StatusIcon>
@@ -466,7 +468,13 @@ const WorkspaceSwitcherRow = memo(function WorkspaceSwitcherRow({
             {hostBadge ? (
               <>
                 <Text style={styles.metaSeparator}>·</Text>
-                <HostBadge badge={hostBadge} />
+                <HostBadge
+                  serverId={hostBadge.serverId}
+                  label={hostBadge.label}
+                  color={hostBadge.color}
+                  icon={hostBadge.icon}
+                  showLabel={hostBadge.showLabel}
+                />
               </>
             ) : null}
           </View>
@@ -541,13 +549,13 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.lg,
   },
   rowHovered: {
-    backgroundColor: theme.colors.surfaceHover,
+    backgroundColor: theme.colors.surface1,
   },
   rowSelected: {
-    backgroundColor: theme.colors.surfaceSelected,
+    backgroundColor: theme.colors.surface2,
   },
   rowPressed: {
-    backgroundColor: theme.colors.surfaceSelected,
+    backgroundColor: theme.colors.surface2,
   },
   leadingSlot: {
     width: PROJECT_ICON_SIZE,
@@ -555,6 +563,15 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
+  },
+  // JAgentDesk's ProjectIconView takes explicit image and fallback styles instead of a size.
+  projectIcon: {
+    width: PROJECT_ICON_SIZE,
+    height: PROJECT_ICON_SIZE,
+    borderRadius: theme.borderRadius.sm,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.surface2,
   },
   projectIconFallbackText: {
     fontSize: 11,
@@ -638,7 +655,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   keycapSelected: {
-    borderColor: theme.colors.borderFocus,
+    borderColor: theme.colors.borderAccent,
     backgroundColor: theme.colors.surface0,
   },
   keycapText: {
