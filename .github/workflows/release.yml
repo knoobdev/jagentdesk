@@ -156,6 +156,14 @@ jobs:
           name: figcraft-native-${{ matrix.native }}
           path: packages/figcraft-native/prebuilds/${{ matrix.native }}
 
+      # electron-builder's Windows config also packs win-arm64 in the same job.
+      - name: Download the FigCraft engine for Windows arm64
+        if: matrix.native == 'win32-x64'
+        uses: actions/download-artifact@v4
+        with:
+          name: figcraft-native-win32-arm64
+          path: packages/figcraft-native/prebuilds/win32-arm64
+
       # build:server (also called by the desktop build) stamps both Tailscale
       # version accessors from go.mod through build-tsnet-bridge.mjs.
       - name: Build desktop package
