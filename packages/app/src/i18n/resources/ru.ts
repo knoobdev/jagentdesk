@@ -230,6 +230,8 @@ export const ru: TranslationResources = {
     queue: {
       title: "Сообщения в очереди",
       waitingForHost: "В очереди · отправится после переподключения",
+      offlineFull: "Слишком много сообщений ждут хост. Отправьте ещё, когда он вернётся.",
+      sendFailed: "Не удалось отправить: {{error}}",
       edit: "Изменить сообщение в очереди",
       sendNow: "Отправить сообщение из очереди сейчас",
       cancel: "Отменить сообщение в очереди",
@@ -348,7 +350,6 @@ export const ru: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Хост не в сети · Переподключение…",
       historyWhenHostBack: "Сообщения появятся, когда хост вернётся.",
       notFound: "Agent не найден",
       failedToLoad: "Не удалось загрузить агент",

@@ -211,6 +211,8 @@ export const es: TranslationResources = {
     queue: {
       title: "Mensajes en cola",
       waitingForHost: "En cola · se envía al reconectar",
+      offlineFull: "Hay demasiados mensajes esperando al host. Envía más cuando vuelva.",
+      sendFailed: "No se pudo enviar: {{error}}",
       edit: "Editar mensaje en cola",
       sendNow: "Enviar ahora el mensaje en cola",
       cancel: "Cancelar mensaje en cola",
@@ -329,7 +331,6 @@ export const es: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Host sin conexión · Reconectando…",
       historyWhenHostBack: "Los mensajes aparecerán cuando el host vuelva.",
       notFound: "Agentno encontrado",
       failedToLoad: "No se pudo cargar el agente",

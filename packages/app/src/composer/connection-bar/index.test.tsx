@@ -4,7 +4,9 @@ import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { i18n } from "@/i18n/i18next";
-import { ComposerConnectionBar, resolveComposerConnectionBar } from "./index";
+import { resolveHostConnectionNotice as resolveComposerConnectionBar } from "@/hosts/connection-notice";
+import { AgentOfflineStrip } from "@/panels/agent-offline-state";
+import { ComposerConnectionBar } from "./index";
 
 const runtime = vi.hoisted(() => ({
   status: "online" as HostRuntimeConnectionStatus,
@@ -148,5 +150,44 @@ describe("ComposerConnectionBar", () => {
     setStatus("online");
     expect(screen.queryByTestId("composer-connection-bar")).toBeNull();
     expect(screen.queryByTestId("composer-connection-spinner")).toBeNull();
+  });
+});
+
+describe("the chat strip and the composer bar", () => {
+  it("say the same thing in every state, and neither promises a reconnect that stopped", () => {
+    const cases: Array<[HostRuntimeConnectionStatus, boolean, string]> = [
+      ["connecting", false, "Reconnecting to Studio Mac…"],
+      ["offline", false, "Studio Mac is offline · Reconnecting…"],
+      ["error", false, "Studio Mac is offline · Reconnecting…"],
+      ["offline", true, "Can't reach Studio Mac"],
+    ];
+    for (const [status, exhausted, label] of cases) {
+      runtime.status = status;
+      runtime.retriesExhausted = exhausted;
+      const view = render(
+        <I18nextProvider i18n={i18n}>
+          <AgentOfflineStrip serverId="host-1" />
+          <ComposerConnectionBar serverId="host-1" />
+        </I18nextProvider>,
+      );
+      const strip = screen.getByTestId("agent-offline-strip");
+      const bar = screen.getByTestId("composer-connection-bar");
+      expect(strip.textContent).toBe(label);
+      expect(bar.textContent?.startsWith(label)).toBe(true);
+      expect(strip.getAttribute("data-state")).toBe(bar.getAttribute("data-state"));
+      view.unmount();
+    }
+  });
+
+  it("both leave when the host is online", () => {
+    runtime.status = "online";
+    render(
+      <I18nextProvider i18n={i18n}>
+        <AgentOfflineStrip serverId="host-1" />
+        <ComposerConnectionBar serverId="host-1" />
+      </I18nextProvider>,
+    );
+    expect(screen.queryByTestId("agent-offline-strip")).toBeNull();
+    expect(screen.queryByTestId("composer-connection-bar")).toBeNull();
   });
 });

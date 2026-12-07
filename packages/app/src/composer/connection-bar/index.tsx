@@ -1,79 +1,33 @@
-import { memo, useCallback, type ReactElement } from "react";
+import { memo, type ReactElement } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { COMPOSER_PILL_MIN_HEIGHT } from "@/composer/pill-styles";
-import {
-  getHostRuntimeStore,
-  type HostRuntimeConnectionStatus,
-  useHostRuntimeConnectionStatus,
-  useHostRuntimeSnapshot,
-  useHosts,
-} from "@/runtime/host-runtime";
+import { type HostConnectionNoticeState, useHostConnectionNotice } from "@/hosts/connection-notice";
 import { STATUS_INDICATOR_FILLED_DOT_SIZE } from "@/utils/status-indicator-geometry";
 import { ConnectionSpinner } from "./spinner";
-
-export type ComposerConnectionBarState = "hidden" | "reconnecting" | "offline" | "stopped";
-
-/**
- * Every status but `online` shows the bar (spec 10 §18.4, 2026-12-07). A host still trying, or
- * not tried yet, is reconnecting; one that reported itself gone or failed is offline, and the app
- * keeps retrying it. A local host that used up its retry budget (`localRetriesExhausted`, REQ 4 in
- * `runtime/host-runtime.ts`) is no longer being retried, so the bar stops saying it is and offers
- * Retry instead.
- */
-export function resolveComposerConnectionBar(
-  status: HostRuntimeConnectionStatus,
-  retriesExhausted = false,
-): ComposerConnectionBarState {
-  if (status === "online") return "hidden";
-  if (retriesExhausted) return "stopped";
-  switch (status) {
-    case "offline":
-    case "error":
-      return "offline";
-    case "connecting":
-    case "idle":
-      return "reconnecting";
-  }
-}
 
 /**
  * The line above the composer while the agent's host is not connected. It is shaped like the
  * composer's pills and stands where they stand, and it leaves in place when the host is back. The
- * spinner only exists while the bar does, so a connected composer animates nothing.
+ * spinner only exists while the bar does, so a connected composer animates nothing. Its state and
+ * words are the chat strip's (`@/hosts/connection-notice`).
  */
 export const ComposerConnectionBar = memo(function ComposerConnectionBar({
   serverId,
 }: {
   serverId: string;
 }): ReactElement | null {
-  const status = useHostRuntimeConnectionStatus(serverId);
-  const retriesExhausted = useHostRuntimeSnapshot(serverId)?.localRetriesExhausted ?? false;
-  const hosts = useHosts();
-  const { t } = useTranslation();
-  const retry = useCallback(() => {
-    const store = getHostRuntimeStore();
-    store.resetLocalRetries(serverId);
-    void store.runProbeCycleNow(serverId);
-  }, [serverId]);
-  const state = resolveComposerConnectionBar(status, retriesExhausted);
-  if (!serverId || state === "hidden") return null;
-  const hostName = hosts.find((host) => host.serverId === serverId)?.label || serverId;
+  const notice = useHostConnectionNotice(serverId);
+  if (notice.state === "hidden") return null;
   return (
     <ComposerConnectionBarView
-      state={state}
-      label={t(BAR_LABEL_KEY[state], { hostName })}
-      onRetry={state === "stopped" ? retry : undefined}
+      state={notice.state}
+      label={notice.label}
+      onRetry={notice.state === "stopped" ? notice.retry : undefined}
     />
   );
 });
-
-const BAR_LABEL_KEY = {
-  reconnecting: "composer.connection.reconnectingTo",
-  offline: "composer.connection.offlineReconnecting",
-  stopped: "composer.connection.cantReach",
-} as const;
 
 const RETRY_HIT_SLOP = 10;
 
@@ -89,7 +43,7 @@ export function ComposerConnectionBarView({
   label,
   onRetry,
 }: {
-  state: Exclude<ComposerConnectionBarState, "hidden">;
+  state: Exclude<HostConnectionNoticeState, "hidden">;
   label: string;
   onRetry?: () => void;
 }): ReactElement {

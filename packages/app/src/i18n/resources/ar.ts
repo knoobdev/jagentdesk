@@ -227,6 +227,8 @@ export const ar: TranslationResources = {
     queue: {
       title: "الرسائل المنتظرة",
       waitingForHost: "في قائمة الانتظار · يُرسل عند إعادة الاتصال",
+      offlineFull: "رسائل كثيرة تنتظر المضيف. أرسل المزيد عند عودته.",
+      sendFailed: "تعذّر الإرسال: {{error}}",
       edit: "تعديل الرسالة في قائمة الانتظار",
       sendNow: "إرسال الرسالة المنتظرة الآن",
       cancel: "إلغاء الرسالة المنتظرة",
@@ -344,7 +346,6 @@ export const ar: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "المضيف غير متصل · جارٍ إعادة الاتصال…",
       historyWhenHostBack: "تظهر الرسائل عند عودة المضيف.",
       notFound: "لم يتم العثور على Agent",
       failedToLoad: "فشل تحميل الوكيل",

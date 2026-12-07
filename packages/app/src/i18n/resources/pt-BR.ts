@@ -211,6 +211,8 @@ export const ptBR: TranslationResources = {
     queue: {
       title: "Mensagens na fila",
       waitingForHost: "Na fila · envia ao reconectar",
+      offlineFull: "Há mensagens demais esperando o host. Envie mais quando ele voltar.",
+      sendFailed: "Não foi possível enviar: {{error}}",
       edit: "Editar mensagem na fila",
       sendNow: "Enviar agora a mensagem na fila",
       cancel: "Cancelar mensagem na fila",
@@ -328,7 +330,6 @@ export const ptBR: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Host offline · Reconectando…",
       historyWhenHostBack: "As mensagens aparecem quando o host voltar.",
       notFound: "Agente não encontrado",
       failedToLoad: "Falha ao carregar agente",

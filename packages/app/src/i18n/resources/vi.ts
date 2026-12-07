@@ -196,6 +196,8 @@ export const vi = {
     },
     queue: {
       waitingForHost: "Đang chờ · gửi khi kết nối lại",
+      offlineFull: "Quá nhiều tin đang chờ host. Hãy gửi thêm khi host trở lại.",
+      sendFailed: "Không gửi được: {{error}}",
     },
     placeholders: {
       desktop: "Nhắn cho agent, gắn @tệp, hoặc dùng /lệnh và /skills",

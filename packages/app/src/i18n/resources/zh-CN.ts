@@ -212,6 +212,8 @@ export const zhCN: TranslationResources = {
     queue: {
       title: "排队消息",
       waitingForHost: "已排队 · 重新连接后发送",
+      offlineFull: "等待主机的消息过多。请在主机恢复后再发送。",
+      sendFailed: "发送失败：{{error}}",
       edit: "编辑排队消息",
       sendNow: "立即发送排队消息",
       cancel: "取消排队消息",
@@ -329,7 +331,6 @@ export const zhCN: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "主机离线 · 正在重新连接…",
       historyWhenHostBack: "主机恢复后将显示消息。",
       notFound: "未找到 Agent",
       failedToLoad: "加载 Agent 失败",

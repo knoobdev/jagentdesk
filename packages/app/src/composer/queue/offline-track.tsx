@@ -8,7 +8,7 @@ import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { COMPOSER_PADDING_HORIZONTAL } from "@/composer/input/toolbar-rails";
 import { ICON_SIZE } from "@/styles/theme";
-import { type OfflineQueuedMessage, takeOfflineMessage, useOfflineOutbox } from "./offline-outbox";
+import { type OfflineQueuedMessage, offlineOutbox } from "./offline-outbox";
 
 const ThemedClock = withUnistyles(Clock);
 const ThemedPaperclip = withUnistyles(Paperclip);
@@ -30,17 +30,17 @@ export function ComposerOfflineQueueTrack({
   onRestore: (message: OfflineQueuedMessage) => void;
 }): ReactElement | null {
   const { t } = useTranslation();
-  const messages = useOfflineOutbox(serverId, agentId);
+  const messages = offlineOutbox.useQueue(serverId, agentId);
   const handleEdit = useCallback(
     (messageId: string) => {
-      const message = takeOfflineMessage(serverId, agentId, messageId);
+      const message = offlineOutbox.take(serverId, agentId, messageId);
       if (message) onRestore(message);
     },
     [agentId, onRestore, serverId],
   );
   const handleCancel = useCallback(
     (messageId: string) => {
-      takeOfflineMessage(serverId, agentId, messageId);
+      offlineOutbox.take(serverId, agentId, messageId);
     },
     [agentId, serverId],
   );
@@ -90,6 +90,11 @@ function OfflineQueueRow({
             {t("composer.queue.waitingForHost")}
           </Text>
         </View>
+        {message.lastError ? (
+          <Text style={styles.errorText} numberOfLines={2} testID="composer-offline-queue-error">
+            {t("composer.queue.sendFailed", { error: message.lastError })}
+          </Text>
+        ) : null}
         {preview ? (
           <Text style={styles.preview} numberOfLines={2} ellipsizeMode="tail">
             {preview}
@@ -164,6 +169,10 @@ const styles = StyleSheet.create((theme) => ({
   metaText: {
     flexShrink: 1,
     color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  errorText: {
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
   },
   preview: {

@@ -214,6 +214,8 @@ export const fr: TranslationResources = {
     queue: {
       title: "Messages en attente",
       waitingForHost: "En file · envoi à la reconnexion",
+      offlineFull: "Trop de messages attendent l’hôte. Envoyez-en d’autres à son retour.",
+      sendFailed: "Échec de l’envoi : {{error}}",
       edit: "Modifier le message en attente",
       sendNow: "Envoyer maintenant le message en attente",
       cancel: "Annuler le message en attente",
@@ -332,7 +334,6 @@ export const fr: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Hôte hors ligne · Reconnexion…",
       historyWhenHostBack: "Les messages apparaîtront au retour de l’hôte.",
       notFound: "Agent introuvable",
       failedToLoad: "Impossible de charger l\u2019agent",

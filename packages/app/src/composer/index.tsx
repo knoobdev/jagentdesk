@@ -120,10 +120,10 @@ import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { ComposerOfflineQueueTrack } from "@/composer/queue/offline-track";
 import {
-  enqueueOfflineMessage,
+  OfflineOutboxFullError,
   type OfflineQueuedMessage,
+  offlineOutbox,
   resolveOfflineDelivery,
-  useOfflineOutboxFlush,
 } from "@/composer/queue/offline-outbox";
 import { ComposerConnectionBar } from "@/composer/connection-bar";
 import { ComposerInputCap } from "@/composer/dock";
@@ -1846,18 +1846,27 @@ function ComposerContentImpl({
             beginSubmit(submitAttachments);
           }
           if (holdsSendsUntilReconnect) {
+            try {
+              offlineOutbox.enqueue({
+                serverId,
+                agentId,
+                text: submitText,
+                attachments: submitAttachments,
+                hiddenAttachments: hiddenAttachmentsRef.current ?? [],
+                delivery: resolveOfflineDelivery({
+                  isAgentRunning,
+                  hostHasMessageQueue: supportsQueue,
+                  forceSend,
+                }),
+                activeTurnBehavior: appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
+              });
+            } catch (error) {
+              if (error instanceof OfflineOutboxFullError) {
+                throw new Error(t("composer.queue.offlineFull"), { cause: error });
+              }
+              throw error;
+            }
             onMessageSent?.();
-            enqueueOfflineMessage({
-              serverId,
-              agentId,
-              text: submitText,
-              attachments: submitAttachments,
-              delivery: resolveOfflineDelivery({
-                isAgentRunning,
-                hostHasMessageQueue: supportsQueue,
-                forceSend,
-              }),
-            });
             return;
           }
           await submitMessage(submitText, submitAttachments);
@@ -1883,6 +1892,7 @@ function ComposerContentImpl({
     [
       agentId,
       allowEmptySubmit,
+      appSettings.sendBehavior,
       beginSubmit,
       clearDraft,
       completeSubmit,
@@ -2167,28 +2177,6 @@ function ComposerContentImpl({
     },
     [focusInput, replaceUserInput, setSelectedAttachments],
   );
-  // The host is back: hand it what was written while it was away, oldest first, as each send
-  // would have gone with the host here. A failure leaves the rest queued for the next reconnect.
-  const deliverOfflineMessage = useCallback(
-    (message: OfflineQueuedMessage) =>
-      message.delivery === "queue"
-        ? enqueueMessage(message.text, message.attachments)
-        : submitMessage(message.text, message.attachments),
-    [enqueueMessage, submitMessage],
-  );
-  const handleOfflineFlushError = useCallback(
-    (error: unknown) => {
-      setSendError(resolveErrorMessage(error) ?? t("composer.errors.failedToSend"));
-    },
-    [t],
-  );
-  useOfflineOutboxFlush({
-    serverId,
-    agentId,
-    connected: isConnected && client !== null,
-    deliver: deliverOfflineMessage,
-    onError: handleOfflineFlushError,
-  });
   const handleQueuedMessageAlreadySending = useCallback(() => {
     toastErrorRef.current(t("composer.queue.alreadySending"));
   }, [t]);
