@@ -95,9 +95,15 @@ export function engineAvailability(): EngineAvailability {
   }
 }
 
+/** A file's version: nanosecond mtime and size, so a write in the same millisecond still counts. */
+async function fileStamp(file: string): Promise<string> {
+  const info = await stat(file, { bigint: true });
+  return `${info.mtimeNs}:${info.size}`;
+}
+
 interface CachedDoc {
   doc: FigcraftDoc;
-  mtimeMs: number;
+  stamp: string;
   /** Calls in flight; an idle close waits for none. */
   busy: number;
   lastUsed: number;
@@ -201,10 +207,10 @@ export class FigcraftEngine {
     }
   }
 
-  private remember(file: string, doc: FigcraftDoc, mtimeMs: number): CachedDoc {
+  private remember(file: string, doc: FigcraftDoc, stamp: string): CachedDoc {
     const previous = this.docs.get(file);
     if (previous && previous.doc !== doc) this.drop(file);
-    const entry: CachedDoc = { doc, mtimeMs, busy: 0, lastUsed: Date.now(), timer: null };
+    const entry: CachedDoc = { doc, stamp, busy: 0, lastUsed: Date.now(), timer: null };
     this.docs.set(file, entry);
     this.touch(file, entry);
     this.evict();
@@ -214,10 +220,10 @@ export class FigcraftEngine {
   private async acquire(file: string): Promise<CachedDoc> {
     if (this.stopped) throw new FigcraftEngineError("FigCraft is turned off.", "unavailable");
     const resolved = path.resolve(file);
-    const mtimeMs = (await stat(resolved)).mtimeMs;
+    const stamp = await fileStamp(resolved);
     const cached = this.docs.get(resolved);
-    if (cached && Math.abs(cached.mtimeMs - mtimeMs) <= 1) return cached;
-    const key = `${resolved}\u0000${mtimeMs}`;
+    if (cached && cached.stamp === stamp) return cached;
+    const key = `${resolved}\u0000${stamp}`;
     let opening = this.opening.get(key);
     if (!opening) {
       opening = (async () => {
@@ -228,7 +234,7 @@ export class FigcraftEngine {
           doc.close();
           throw asEngineError(error);
         }
-        return this.remember(resolved, doc, mtimeMs);
+        return this.remember(resolved, doc, stamp);
       })();
       this.opening.set(key, opening);
       void opening.finally(() => this.opening.delete(key)).catch(() => undefined);
@@ -343,7 +349,7 @@ export class FigcraftEngine {
         return info.notes;
       }
       await doc.saveFigcraft(output);
-      this.remember(path.resolve(output), doc, (await stat(output)).mtimeMs);
+      this.remember(path.resolve(output), doc, await fileStamp(output));
       return info.notes;
     } catch (error) {
       doc.close();
@@ -404,7 +410,7 @@ export class FigcraftEngine {
     try {
       const info = await doc.openBytes(bytes, name);
       await doc.saveFigcraft(output);
-      this.remember(path.resolve(output), doc, (await stat(output)).mtimeMs);
+      this.remember(path.resolve(output), doc, await fileStamp(output));
       return info.notes;
     } catch (error) {
       doc.close();
@@ -418,7 +424,7 @@ export class FigcraftEngine {
     try {
       await doc.createEmpty(path.basename(output, path.extname(output)));
       await doc.saveFigcraft(output);
-      this.remember(path.resolve(output), doc, (await stat(output)).mtimeMs);
+      this.remember(path.resolve(output), doc, await fileStamp(output));
     } catch (error) {
       doc.close();
       throw asEngineError(error);
@@ -480,7 +486,7 @@ export class FigcraftEngine {
       const results = JSON.parse(await doc.apply(JSON.stringify(script))) as unknown;
       await doc.saveFigcraft(path.resolve(file));
       const entry = this.docs.get(path.resolve(file));
-      if (entry) entry.mtimeMs = (await stat(file)).mtimeMs;
+      if (entry) entry.stamp = await fileStamp(file);
       return results;
     });
   }
