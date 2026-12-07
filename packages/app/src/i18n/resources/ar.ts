@@ -177,7 +177,10 @@ export const ar: TranslationResources = {
     },
   },
   composer: {
-    sendsWhenHostBack: "يُرسل عند عودة المضيف.",
+    connection: {
+      reconnectingTo: "جارٍ إعادة الاتصال بـ{{hostName}}…",
+      offlineReconnecting: "{{hostName}} غير متصل · جارٍ إعادة الاتصال…",
+    },
     placeholders: {
       desktop: "أرسل رسالة إلى الوكيل أو ضع علامة على @files أو استخدم /commands و /skills",
       mobile: "الرسالة، @files ، /commands",
@@ -221,6 +224,7 @@ export const ar: TranslationResources = {
     },
     queue: {
       title: "الرسائل المنتظرة",
+      waitingForHost: "في قائمة الانتظار · يُرسل عند إعادة الاتصال",
       edit: "تعديل الرسالة في قائمة الانتظار",
       sendNow: "إرسال الرسالة المنتظرة الآن",
       cancel: "إلغاء الرسالة المنتظرة",

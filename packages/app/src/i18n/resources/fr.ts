@@ -163,7 +163,10 @@ export const fr: TranslationResources = {
     },
   },
   composer: {
-    sendsWhenHostBack: "Envoi au retour de l’hôte.",
+    connection: {
+      reconnectingTo: "Reconnexion à {{hostName}}…",
+      offlineReconnecting: "{{hostName}} est hors ligne · Reconnexion…",
+    },
     placeholders: {
       desktop:
         "\u00C9crivez \u00E0 l\u2019agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
@@ -208,6 +211,7 @@ export const fr: TranslationResources = {
     },
     queue: {
       title: "Messages en attente",
+      waitingForHost: "En file · envoi à la reconnexion",
       edit: "Modifier le message en attente",
       sendNow: "Envoyer maintenant le message en attente",
       cancel: "Annuler le message en attente",

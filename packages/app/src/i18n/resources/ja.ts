@@ -166,7 +166,10 @@ export const ja: TranslationResources = {
     },
   },
   composer: {
-    sendsWhenHostBack: "ホストが戻ると送信されます。",
+    connection: {
+      reconnectingTo: "{{hostName}} に再接続中…",
+      offlineReconnecting: "{{hostName}} はオフライン · 再接続中…",
+    },
     placeholders: {
       desktop: "エージェントにメッセージ、@ファイル、/コマンドや/スキルを入力",
       mobile: "メッセージ、@ファイル、/コマンド",
@@ -210,6 +213,7 @@ export const ja: TranslationResources = {
     },
     queue: {
       title: "キュー内のメッセージ",
+      waitingForHost: "キュー済み · 再接続時に送信",
       edit: "キュー内のメッセージを編集",
       sendNow: "キュー内のメッセージを今すぐ送信",
       cancel: "キュー内のメッセージを取り消す",

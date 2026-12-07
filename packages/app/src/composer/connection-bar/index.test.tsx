@@ -1,0 +1,119 @@
+/** @vitest-environment jsdom */
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { I18nextProvider } from "react-i18next";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
+import { i18n } from "@/i18n/i18next";
+import { ComposerConnectionBar, resolveComposerConnectionBar } from "./index";
+
+const runtime = vi.hoisted(() => ({
+  status: "online" as HostRuntimeConnectionStatus,
+  listeners: new Set<() => void>(),
+  motion: "moving" as "moving" | "held" | "resting",
+}));
+
+vi.mock("@/runtime/host-runtime", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    runtime.listeners.add(listener);
+    return () => runtime.listeners.delete(listener);
+  };
+  return {
+    useHostRuntimeConnectionStatus: () => useSyncExternalStore(subscribe, () => runtime.status),
+    useHosts: () => [{ serverId: "host-1", label: "Studio Mac" }],
+  };
+});
+
+// The bar's spinner follows the indicator motion policy; the loop itself is the browser's.
+const loops = vi.hoisted(() => ({ calls: [] as Array<unknown> }));
+vi.mock("@/components/indicator-motion", () => ({
+  useIndicatorMotion: () => runtime.motion,
+}));
+vi.mock("@/components/indicator-motion/loop.web", () => ({
+  useIndicatorLoop: (loop: unknown) => {
+    loops.calls.push(loop);
+    return { current: null };
+  },
+}));
+
+function setStatus(status: HostRuntimeConnectionStatus): void {
+  act(() => {
+    runtime.status = status;
+    for (const listener of runtime.listeners) listener();
+  });
+}
+
+function renderBar() {
+  return render(
+    <I18nextProvider i18n={i18n}>
+      <ComposerConnectionBar serverId="host-1" />
+    </I18nextProvider>,
+  );
+}
+
+beforeEach(() => {
+  runtime.status = "online";
+  runtime.motion = "moving";
+  loops.calls = [];
+});
+afterEach(cleanup);
+
+describe("resolveComposerConnectionBar", () => {
+  it("hides only for a connected host", () => {
+    expect(resolveComposerConnectionBar("online")).toBe("hidden");
+    expect(resolveComposerConnectionBar("connecting")).toBe("reconnecting");
+    expect(resolveComposerConnectionBar("idle")).toBe("reconnecting");
+    expect(resolveComposerConnectionBar("offline")).toBe("offline");
+    expect(resolveComposerConnectionBar("error")).toBe("offline");
+  });
+});
+
+describe("ComposerConnectionBar", () => {
+  it("shows nothing, and runs no spinner, while the host is connected", () => {
+    renderBar();
+    expect(screen.queryByTestId("composer-connection-bar")).toBeNull();
+    expect(screen.queryByTestId("composer-connection-spinner")).toBeNull();
+    expect(loops.calls).toEqual([]);
+  });
+
+  it("names the host with a turning spinner while it reconnects", () => {
+    runtime.status = "connecting";
+    renderBar();
+    const bar = screen.getByTestId("composer-connection-bar");
+    expect(bar.textContent).toBe("Reconnecting to Studio Mac…");
+    expect(screen.getByTestId("composer-connection-spinner")).toBeTruthy();
+    expect(screen.queryByTestId("composer-connection-offline-dot")).toBeNull();
+    expect(loops.calls.at(-1)).not.toBeNull();
+  });
+
+  it("draws the spinner still when the system asks for reduced motion", () => {
+    runtime.status = "connecting";
+    runtime.motion = "resting";
+    renderBar();
+    expect(screen.getByTestId("composer-connection-spinner")).toBeTruthy();
+    expect(loops.calls.length).toBeGreaterThan(0);
+    expect(loops.calls.every((loop) => loop === null)).toBe(true);
+  });
+
+  it("says the host is offline with a danger dot once it reports itself gone", () => {
+    runtime.status = "offline";
+    renderBar();
+    expect(screen.getByTestId("composer-connection-bar").textContent).toBe(
+      "Studio Mac is offline · Reconnecting…",
+    );
+    expect(screen.getByTestId("composer-connection-offline-dot")).toBeTruthy();
+    expect(screen.queryByTestId("composer-connection-spinner")).toBeNull();
+  });
+
+  it("leaves in place when the host comes back", () => {
+    runtime.status = "offline";
+    renderBar();
+    setStatus("connecting");
+    expect(screen.getByTestId("composer-connection-bar").textContent).toBe(
+      "Reconnecting to Studio Mac…",
+    );
+    setStatus("online");
+    expect(screen.queryByTestId("composer-connection-bar")).toBeNull();
+    expect(screen.queryByTestId("composer-connection-spinner")).toBeNull();
+  });
+});

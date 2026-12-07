@@ -161,7 +161,10 @@ export const ptBR: TranslationResources = {
     },
   },
   composer: {
-    sendsWhenHostBack: "Envia quando o host voltar.",
+    connection: {
+      reconnectingTo: "Reconectando a {{hostName}}…",
+      offlineReconnecting: "{{hostName}} está offline · Reconectando…",
+    },
     placeholders: {
       desktop: "Envie uma mensagem ao agente, marque @files ou use /commands e /skills",
       mobile: "Mensagem, @files, /commands",
@@ -205,6 +208,7 @@ export const ptBR: TranslationResources = {
     },
     queue: {
       title: "Mensagens na fila",
+      waitingForHost: "Na fila · envia ao reconectar",
       edit: "Editar mensagem na fila",
       sendNow: "Enviar agora a mensagem na fila",
       cancel: "Cancelar mensagem na fila",

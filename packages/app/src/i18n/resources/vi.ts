@@ -188,7 +188,13 @@ export const vi = {
     },
   },
   composer: {
-    sendsWhenHostBack: "Sẽ gửi khi host trở lại.",
+    connection: {
+      reconnectingTo: "Đang kết nối lại với {{hostName}}…",
+      offlineReconnecting: "{{hostName}} đang offline · Đang kết nối lại…",
+    },
+    queue: {
+      waitingForHost: "Đang chờ · gửi khi kết nối lại",
+    },
     placeholders: {
       desktop: "Nhắn cho agent, gắn @tệp, hoặc dùng /lệnh và /skills",
       mobile: "Tin nhắn, @tệp, /lệnh",

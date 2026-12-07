@@ -155,7 +155,10 @@ export const en = {
     },
   },
   composer: {
-    sendsWhenHostBack: "Sends when the host is back.",
+    connection: {
+      reconnectingTo: "Reconnecting to {{hostName}}…",
+      offlineReconnecting: "{{hostName}} is offline · Reconnecting…",
+    },
     placeholders: {
       desktop: "Message the agent, tag @files, or use /commands and /skills",
       mobile: "Message, @files, /commands",
@@ -199,6 +202,7 @@ export const en = {
     },
     queue: {
       title: "Queued messages",
+      waitingForHost: "Queued · sends when reconnected",
       edit: "Edit queued message",
       sendNow: "Send queued message now",
       cancel: "Cancel queued message",

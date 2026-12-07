@@ -162,7 +162,10 @@ export const zhCN: TranslationResources = {
     },
   },
   composer: {
-    sendsWhenHostBack: "主机恢复后发送。",
+    connection: {
+      reconnectingTo: "正在重新连接到 {{hostName}}…",
+      offlineReconnecting: "{{hostName}} 已离线 · 正在重新连接…",
+    },
     placeholders: {
       desktop: "给 Agent 发消息，标记 @files，或使用 /commands 和 /skills",
       mobile: "发消息，@files，/commands",
@@ -206,6 +209,7 @@ export const zhCN: TranslationResources = {
     },
     queue: {
       title: "排队消息",
+      waitingForHost: "已排队 · 重新连接后发送",
       edit: "编辑排队消息",
       sendNow: "立即发送排队消息",
       cancel: "取消排队消息",

@@ -3,7 +3,7 @@ import { i18n } from "@/i18n/i18next";
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
 
-function collectManagedAttachmentIds(attachments: readonly unknown[]): string[] {
+export function collectManagedAttachmentIds(attachments: readonly unknown[]): string[] {
   const ids: string[] = [];
   for (const attachment of attachments) {
     if (typeof attachment !== "object" || attachment === null || !("kind" in attachment)) {

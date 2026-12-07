@@ -118,6 +118,14 @@ import { forgeItemKey } from "@/composer/attachments/forge-item-key";
 import { RestoredAttachmentPill } from "@/composer/attachments/restored-pill";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
+import { ComposerOfflineQueueTrack } from "@/composer/queue/offline-track";
+import {
+  enqueueOfflineMessage,
+  type OfflineQueuedMessage,
+  resolveOfflineDelivery,
+  useOfflineOutboxFlush,
+} from "@/composer/queue/offline-outbox";
+import { ComposerConnectionBar } from "@/composer/connection-bar";
 import { ComposerInputCap } from "@/composer/dock";
 import { useHostFeature } from "@/runtime/host-features";
 import { resolveProviderDefinition } from "@/utils/provider-definitions";
@@ -1779,6 +1787,11 @@ function ComposerContentImpl({
     supportsQueue,
   );
   const hasAgent = agentState.status !== null;
+  // While the host is away an agent's message waits on this device and goes once the host is back
+  // (spec 10 §18.4). A parent-managed submit, such as a new agent's first message, decides its own
+  // failure mode instead.
+  const holdsSendsUntilReconnect =
+    Boolean(serverId) && !isConnected && hasAgent && !onSubmitMessage;
 
   // The host's queue holds the message until the running turn ends (Paseo #11424).
   const enqueueMessage = useCallback(
@@ -1818,7 +1831,7 @@ function ComposerContentImpl({
         allowEmptySubmit,
         forceSend,
         submitBehavior,
-        isAgentRunning: isAgentRunning && supportsQueue,
+        isAgentRunning: !holdsSendsUntilReconnect && isAgentRunning && supportsQueue,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
@@ -1831,6 +1844,21 @@ function ComposerContentImpl({
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
+          }
+          if (holdsSendsUntilReconnect) {
+            onMessageSent?.();
+            enqueueOfflineMessage({
+              serverId,
+              agentId,
+              text: submitText,
+              attachments: submitAttachments,
+              delivery: resolveOfflineDelivery({
+                isAgentRunning,
+                hostHasMessageQueue: supportsQueue,
+                forceSend,
+              }),
+            });
+            return;
           }
           await submitMessage(submitText, submitAttachments);
         },
@@ -1853,6 +1881,7 @@ function ComposerContentImpl({
       });
     },
     [
+      agentId,
       allowEmptySubmit,
       beginSubmit,
       clearDraft,
@@ -1860,7 +1889,10 @@ function ComposerContentImpl({
       enqueueMessage,
       getDraftRevision,
       hasExternalContent,
+      holdsSendsUntilReconnect,
       isAgentRunning,
+      onMessageSent,
+      serverId,
       supportsQueue,
       setSelectedAttachments,
       replaceUserInput,
@@ -2127,6 +2159,36 @@ function ComposerContentImpl({
     },
     [focusInput, replaceUserInput, setSelectedAttachments],
   );
+  const handleRestoreOfflineMessage = useCallback(
+    (message: OfflineQueuedMessage) => {
+      replaceUserInput(message.text);
+      setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(message.attachments));
+      focusInput();
+    },
+    [focusInput, replaceUserInput, setSelectedAttachments],
+  );
+  // The host is back: hand it what was written while it was away, oldest first, as each send
+  // would have gone with the host here. A failure leaves the rest queued for the next reconnect.
+  const deliverOfflineMessage = useCallback(
+    (message: OfflineQueuedMessage) =>
+      message.delivery === "queue"
+        ? enqueueMessage(message.text, message.attachments)
+        : submitMessage(message.text, message.attachments),
+    [enqueueMessage, submitMessage],
+  );
+  const handleOfflineFlushError = useCallback(
+    (error: unknown) => {
+      setSendError(resolveErrorMessage(error) ?? t("composer.errors.failedToSend"));
+    },
+    [t],
+  );
+  useOfflineOutboxFlush({
+    serverId,
+    agentId,
+    connected: isConnected && client !== null,
+    deliver: deliverOfflineMessage,
+    onError: handleOfflineFlushError,
+  });
   const handleQueuedMessageAlreadySending = useCallback(() => {
     toastErrorRef.current(t("composer.queue.alreadySending"));
   }, [t]);
@@ -2563,10 +2625,8 @@ function ComposerContentImpl({
 
   const isSubmitLoadingVisible =
     isProcessing || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
-  // The draft stays editable while the host is offline; sending waits until it is back.
-  const isHostOffline = Boolean(serverId) && !isConnected;
   const isSubmitDisabled =
-    isSubmitLoadingVisible || isHostOffline || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
+    isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
 
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the
@@ -2583,23 +2643,15 @@ function ComposerContentImpl({
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
-  const sendErrorNode = useMemo(() => {
-    if (sendError) {
-      return (
+  const sendErrorNode = useMemo(
+    () =>
+      sendError ? (
         <Text accessibilityRole="alert" style={styles.sendErrorText}>
           {sendError}
         </Text>
-      );
-    }
-    if (isHostOffline) {
-      return (
-        <Text style={styles.offlineHintText} testID="composer-offline-hint">
-          {t("composer.sendsWhenHostBack")}
-        </Text>
-      );
-    }
-    return null;
-  }, [isHostOffline, sendError, t]);
+      ) : null,
+    [sendError],
+  );
   const githubEmptyText = githubSearchResultsQuery.isFetching
     ? t("composer.github.searching")
     : t("composer.github.noResults");
@@ -2689,6 +2741,14 @@ function ComposerContentImpl({
                 onRestore={handleRestoreQueuedMessage}
                 onAlreadySending={handleQueuedMessageAlreadySending}
                 onError={handleQueueError}
+              />
+            ) : null}
+            {!isFullscreen && serverId ? <ComposerConnectionBar serverId={serverId} /> : null}
+            {!isFullscreen && hasAgent ? (
+              <ComposerOfflineQueueTrack
+                serverId={serverId}
+                agentId={agentId}
+                onRestore={handleRestoreOfflineMessage}
               />
             ) : null}
             {!isFullscreen && topContent}
@@ -2886,10 +2946,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   sendErrorText: {
     color: theme.colors.palette.red[500],
     fontSize: theme.fontSize.base,
-  },
-  offlineHintText: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
 })) as unknown as Record<string, object>;
 
