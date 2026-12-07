@@ -350,9 +350,9 @@ async function dispatch(
     }
     case "session.close": {
       const session = requireSession(state, input.sessionId);
-      state.sessions.delete(input.sessionId);
+      // The session stays routable until its process is confirmed gone, so a failed close can retry.
       await session.runtime.closeSession();
-      state.emit({ type: "session.closed", sessionId: input.sessionId });
+      retireSession(state, input.sessionId);
       state.emit({ type: "request.completed", requestId: input.requestId });
       return;
     }
@@ -1094,6 +1094,8 @@ class AcpRuntime {
     }
     if (this.closing || this.processFailed) {
       if (this.retirementFinalized || !this.activePrompt) {
+        // Retiring announces the session gone, so the process must be confirmed gone first.
+        await this.close();
         return { retired: true };
       }
     }
@@ -1419,7 +1421,7 @@ class AcpRuntime {
       // Let the ACP SDK flush the cancel response on the wire before closing the session/stream.
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    if (this.nativeSessionId) {
+    if (this.nativeSessionId && !this.closing) {
       await withTimeout(
         this.call(this.connection.closeSession({ sessionId: this.nativeSessionId })),
         1_000,

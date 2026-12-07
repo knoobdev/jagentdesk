@@ -1764,7 +1764,6 @@ export class PluginRuntime {
     if (input.type === "session.open" && !state.sessions.has(input.sessionId)) {
       state.sessions.set(input.sessionId, []);
     }
-    if (input.type === "session.close") state.sessions.delete(input.sessionId);
   }
 
   private handleMalformedChildMessage(
