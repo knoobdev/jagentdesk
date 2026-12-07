@@ -180,6 +180,8 @@ export const ar: TranslationResources = {
     connection: {
       reconnectingTo: "جارٍ إعادة الاتصال بـ{{hostName}}…",
       offlineReconnecting: "{{hostName}} غير متصل · جارٍ إعادة الاتصال…",
+      cantReach: "تعذّر الوصول إلى {{hostName}}",
+      retry: "إعادة المحاولة",
     },
     placeholders: {
       desktop: "أرسل رسالة إلى الوكيل أو ضع علامة على @files أو استخدم /commands و /skills",

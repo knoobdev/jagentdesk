@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
@@ -10,6 +10,9 @@ const runtime = vi.hoisted(() => ({
   status: "online" as HostRuntimeConnectionStatus,
   listeners: new Set<() => void>(),
   motion: "moving" as "moving" | "held" | "resting",
+  retriesExhausted: false,
+  resetLocalRetries: vi.fn(),
+  runProbeCycleNow: vi.fn(async () => {}),
 }));
 
 vi.mock("@/runtime/host-runtime", async () => {
@@ -20,7 +23,15 @@ vi.mock("@/runtime/host-runtime", async () => {
   };
   return {
     useHostRuntimeConnectionStatus: () => useSyncExternalStore(subscribe, () => runtime.status),
+    useHostRuntimeSnapshot: () =>
+      useSyncExternalStore(subscribe, () => runtime.retriesExhausted)
+        ? { localRetriesExhausted: true }
+        : { localRetriesExhausted: false },
     useHosts: () => [{ serverId: "host-1", label: "Studio Mac" }],
+    getHostRuntimeStore: () => ({
+      resetLocalRetries: runtime.resetLocalRetries,
+      runProbeCycleNow: runtime.runProbeCycleNow,
+    }),
   };
 });
 
@@ -54,6 +65,9 @@ function renderBar() {
 beforeEach(() => {
   runtime.status = "online";
   runtime.motion = "moving";
+  runtime.retriesExhausted = false;
+  runtime.resetLocalRetries.mockClear();
+  runtime.runProbeCycleNow.mockClear();
   loops.calls = [];
 });
 afterEach(cleanup);
@@ -65,6 +79,12 @@ describe("resolveComposerConnectionBar", () => {
     expect(resolveComposerConnectionBar("idle")).toBe("reconnecting");
     expect(resolveComposerConnectionBar("offline")).toBe("offline");
     expect(resolveComposerConnectionBar("error")).toBe("offline");
+  });
+
+  it("stops promising a reconnect once a local host used up its retries", () => {
+    expect(resolveComposerConnectionBar("offline", true)).toBe("stopped");
+    expect(resolveComposerConnectionBar("connecting", true)).toBe("stopped");
+    expect(resolveComposerConnectionBar("online", true)).toBe("hidden");
   });
 });
 
@@ -103,6 +123,19 @@ describe("ComposerConnectionBar", () => {
     );
     expect(screen.getByTestId("composer-connection-offline-dot")).toBeTruthy();
     expect(screen.queryByTestId("composer-connection-spinner")).toBeNull();
+  });
+
+  it("offers Retry instead of a spinner when the app stopped retrying", () => {
+    runtime.status = "offline";
+    runtime.retriesExhausted = true;
+    renderBar();
+    const bar = screen.getByTestId("composer-connection-bar");
+    expect(bar.textContent).toContain("Can't reach Studio Mac");
+    expect(bar.textContent).not.toContain("Reconnecting");
+    expect(screen.queryByTestId("composer-connection-spinner")).toBeNull();
+    fireEvent.click(screen.getByTestId("composer-connection-retry"));
+    expect(runtime.resetLocalRetries).toHaveBeenCalledWith("host-1");
+    expect(runtime.runProbeCycleNow).toHaveBeenCalledWith("host-1");
   });
 
   it("leaves in place when the host comes back", () => {

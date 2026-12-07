@@ -191,6 +191,8 @@ export const vi = {
     connection: {
       reconnectingTo: "Đang kết nối lại với {{hostName}}…",
       offlineReconnecting: "{{hostName}} đang offline · Đang kết nối lại…",
+      cantReach: "Không kết nối được {{hostName}}",
+      retry: "Thử lại",
     },
     queue: {
       waitingForHost: "Đang chờ · gửi khi kết nối lại",

@@ -164,6 +164,8 @@ export const es: TranslationResources = {
     connection: {
       reconnectingTo: "Reconectando con {{hostName}}…",
       offlineReconnecting: "{{hostName}} está sin conexión · Reconectando…",
+      cantReach: "No se puede conectar con {{hostName}}",
+      retry: "Reintentar",
     },
     placeholders: {
       desktop: "Envíe un mensaje al agente, etiquete@fileso use/commandsy/skills",

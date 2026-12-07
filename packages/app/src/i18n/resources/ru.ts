@@ -183,6 +183,8 @@ export const ru: TranslationResources = {
     connection: {
       reconnectingTo: "Переподключение к {{hostName}}…",
       offlineReconnecting: "{{hostName}} не в сети · Переподключение…",
+      cantReach: "Не удаётся подключиться к {{hostName}}",
+      retry: "Повторить",
     },
     placeholders: {
       desktop: "Напишите агенту сообщение, отметьте @files или используйте /commands и /skills.",

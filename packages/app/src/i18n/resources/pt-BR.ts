@@ -164,6 +164,8 @@ export const ptBR: TranslationResources = {
     connection: {
       reconnectingTo: "Reconectando a {{hostName}}…",
       offlineReconnecting: "{{hostName}} está offline · Reconectando…",
+      cantReach: "Não foi possível alcançar {{hostName}}",
+      retry: "Tentar novamente",
     },
     placeholders: {
       desktop: "Envie uma mensagem ao agente, marque @files ou use /commands e /skills",

@@ -169,6 +169,8 @@ export const ja: TranslationResources = {
     connection: {
       reconnectingTo: "{{hostName}} に再接続中…",
       offlineReconnecting: "{{hostName}} はオフライン · 再接続中…",
+      cantReach: "{{hostName}} に接続できません",
+      retry: "再試行",
     },
     placeholders: {
       desktop: "エージェントにメッセージ、@ファイル、/コマンドや/スキルを入力",

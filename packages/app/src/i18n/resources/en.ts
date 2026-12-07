@@ -158,6 +158,8 @@ export const en = {
     connection: {
       reconnectingTo: "Reconnecting to {{hostName}}…",
       offlineReconnecting: "{{hostName}} is offline · Reconnecting…",
+      cantReach: "Can't reach {{hostName}}",
+      retry: "Retry",
     },
     placeholders: {
       desktop: "Message the agent, tag @files, or use /commands and /skills",

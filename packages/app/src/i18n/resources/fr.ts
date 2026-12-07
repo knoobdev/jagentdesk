@@ -166,6 +166,8 @@ export const fr: TranslationResources = {
     connection: {
       reconnectingTo: "Reconnexion à {{hostName}}…",
       offlineReconnecting: "{{hostName}} est hors ligne · Reconnexion…",
+      cantReach: "Impossible de joindre {{hostName}}",
+      retry: "Réessayer",
     },
     placeholders: {
       desktop:

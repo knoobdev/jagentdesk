@@ -165,6 +165,8 @@ export const zhCN: TranslationResources = {
     connection: {
       reconnectingTo: "正在重新连接到 {{hostName}}…",
       offlineReconnecting: "{{hostName}} 已离线 · 正在重新连接…",
+      cantReach: "无法连接到 {{hostName}}",
+      retry: "重试",
     },
     placeholders: {
       desktop: "给 Agent 发消息，标记 @files，或使用 /commands 和 /skills",
