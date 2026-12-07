@@ -122,6 +122,8 @@ Sometimes the revealed content can't live inside the trigger — a hover card po
 
 For this case, use `useHoverSafeZone` (`packages/app/src/hooks/use-hover-safe-zone.ts`). It computes a rectangular "bridge" between the trigger and the content; while the pointer is inside trigger, content, or the bridge, the card stays open. A short grace timer absorbs jitter at the edges. The canonical caller is `packages/app/src/components/workspace-hover-card.tsx`.
 
+`Tooltip` takes no pointer events and closes when the pointer leaves the trigger. On web, a tooltip with keyboard focus stays open when the pointer leaves the trigger. It follows the trigger as its container scrolls, hides when the trigger scrolls out of view, and returns if the trigger scrolls back into view. Without keyboard focus, scrolling the trigger's container closes the tooltip.
+
 Don't roll your own. The math is annoying, the edge cases (pointer leaves window, drag in progress, content unmounts) are subtle, and we already paid for the hook.
 
 ## Pre-PR checklist
