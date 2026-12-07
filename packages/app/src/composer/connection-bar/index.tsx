@@ -29,8 +29,6 @@ export function resolveComposerConnectionBar(
   if (status === "online") return "hidden";
   if (retriesExhausted) return "stopped";
   switch (status) {
-    case "online":
-      return "hidden";
     case "offline":
     case "error":
       return "offline";
