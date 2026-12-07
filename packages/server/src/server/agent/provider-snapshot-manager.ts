@@ -10,6 +10,7 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { type Logger } from "pino";
+import type { UsageScope } from "@jagentdesk/plugin/server/usage";
 import { expandTilde } from "../../utils/path.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import {
@@ -70,6 +71,12 @@ import { type ProviderOptions } from "@jagentdesk/protocol/agent-types";
 
 const USAGE_PROVIDER_ACTIVITY_TIMEOUT_MS = 5_000;
 const USAGE_PROVIDER_ACTIVITY_TTL_MS = 300_000;
+type TargetUsageScope = Extract<UsageScope, { kind: "session" }>;
+interface TargetUsageScopeCacheEntry {
+  at: number;
+  scope: Promise<TargetUsageScope>;
+}
+
 const DEFAULT_REFRESH_TIMEOUT_MS = 120_000;
 
 const MAX_REFRESH_TIMEOUT_MS = 2_147_483_647;
@@ -327,6 +334,7 @@ export class ProviderSnapshotManager {
   private baseProviderOverrides: Record<string, ProviderOverride> | undefined;
 
   private providerRegistry: Record<AgentProvider, ProviderDefinition>;
+  private readonly targetUsageScopes = new Map<string, TargetUsageScopeCacheEntry>();
 
   private providerClients: Record<AgentProvider, AgentClient>;
 
@@ -632,6 +640,30 @@ export class ProviderSnapshotManager {
     return this.ensureClient(provider, definition).resolveUsageLaunch?.();
   }
 
+  async resolveTargetUsageScope(target: { provider: string; model?: string }) {
+    let cached = this.targetUsageScopes.get(target.provider);
+    if (!cached || Date.now() - cached.at >= 60_000) {
+      const definition = this.providerRegistry[target.provider];
+      if (!definition?.enabled) return null;
+      const runtimeSettings = definition.configuration?.runtimeSettings;
+      const env = createProviderEnv({ baseEnv: process.env, runtimeSettings });
+      const scope = this.resolveUsageLaunch(target.provider).then((launch) => ({
+        kind: "session" as const,
+        provider: definition.derivedFromProviderId ?? target.provider,
+        env,
+        ...(launch ? { launch } : {}),
+      }));
+      cached = { at: Date.now(), scope };
+      this.targetUsageScopes.set(target.provider, cached);
+      void scope.catch(() => {
+        if (this.targetUsageScopes.get(target.provider)?.scope === scope)
+          this.targetUsageScopes.delete(target.provider);
+      });
+    }
+    const scope = await cached.scope;
+    return { ...scope, model: target.model };
+  }
+
   async listProviders(input: ProviderSnapshotReadOptions = {}): Promise<ProviderSnapshotEntry[]> {
     const target = resolveProviderSnapshotTarget(input.cwd);
     if (input.wait) {
@@ -931,6 +963,7 @@ export class ProviderSnapshotManager {
     previous: MutableProviderState,
     changed: ReadonlySet<AgentProvider>,
   ): void {
+    this.targetUsageScopes.clear();
     for (const provider of changed) {
       this.endpointRejected.delete(provider);
       // Clear the persisted catalog of a removed provider. Config changes that affect
