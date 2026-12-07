@@ -13,6 +13,7 @@ const RESIDENT_BROWSER_HOST_ID = "jagentdesk-browser-resident-webviews";
 const BROWSER_ID_ATTRIBUTE = "data-jagentdesk-browser-id";
 const BROWSER_SURFACE_ATTRIBUTE = "data-jagentdesk-browser-surface";
 const BROWSER_WORKSPACE_ATTRIBUTE = "data-jagentdesk-browser-workspace-id";
+const BROWSER_SERVER_ATTRIBUTE = "data-jagentdesk-browser-server-id";
 const RESIDENT_VIEWPORT_WIDTH = 1280;
 const RESIDENT_VIEWPORT_HEIGHT = 800;
 
@@ -108,6 +109,7 @@ interface BrowserWebviewElement extends HTMLElement {
 
 interface BrowserWebviewIdentity {
   browserId: string;
+  serverId: string;
   workspaceId: string;
 }
 
@@ -160,6 +162,7 @@ function registerBrowserWhenAttached(
     void browser
       .registerAttachedBrowser({
         browserId: identity.browserId,
+        serverId: identity.serverId,
         workspaceId: identity.workspaceId,
         webContentsId,
       })
@@ -442,6 +445,7 @@ export function prepareBrowserWebview(
   webview: HTMLElement,
   input: {
     browserId: string;
+    serverId: string;
     workspaceId: string;
     initialUrl?: string | null;
     partition?: string;
@@ -453,6 +457,7 @@ export function prepareBrowserWebview(
   // A new guest for this tab means it is awake again.
   sleepingBrowserIds.delete(input.browserId);
   webview.setAttribute(BROWSER_ID_ATTRIBUTE, input.browserId);
+  webview.setAttribute(BROWSER_SERVER_ATTRIBUTE, input.serverId);
   webview.setAttribute(BROWSER_WORKSPACE_ATTRIBUTE, input.workspaceId);
   webview.setAttribute("partition", targetPartition);
   webview.setAttribute("allowpopups", "true");
@@ -483,6 +488,7 @@ export function getResidentBrowserWebviewPartition(webview: HTMLElement): string
 
 export function ensureResidentBrowserWebview(input: {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   url: string;
   partition?: string;
@@ -525,6 +531,7 @@ export function ensureResidentBrowserWebview(input: {
   const webview = ownerDocument.createElement("webview") as BrowserWebviewElement;
   prepareBrowserWebview(webview, {
     browserId,
+    serverId: input.serverId,
     workspaceId: input.workspaceId,
     initialUrl: input.url,
     partition: desiredPartition,
@@ -664,6 +671,10 @@ export function listResidentBrowserWebviewIds(): string[] {
   return Array.from(residentWebviewsByBrowserId, ([browserId, webview]) =>
     webview.isConnected ? browserId : null,
   ).filter((browserId): browserId is string => browserId !== null);
+}
+
+export function getBrowserWebviewServerId(webview: HTMLElement): string | null {
+  return trimNonEmpty(webview.getAttribute(BROWSER_SERVER_ATTRIBUTE));
 }
 
 export function getBrowserWebviewWorkspaceId(webview: HTMLElement): string | null {

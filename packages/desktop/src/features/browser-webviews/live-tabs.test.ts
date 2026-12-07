@@ -31,7 +31,7 @@ describe("LiveBrowserTabs", () => {
       browserId: "tab-a",
       hostWebContentsId: HOST,
     });
-    registry.registerWorkspace({ browserId: "tab-a", workspaceId: "ws-1" });
+    registry.registerWorkspace({ browserId: "tab-a", serverId: "server-a", workspaceId: "ws-1" });
 
     expect(live.listForHost(HOST)).toEqual([
       {
@@ -123,7 +123,7 @@ describe("LiveBrowserTabs", () => {
     flush();
     published.length = 0;
 
-    registry.registerWorkspace({ browserId: "tab-a", workspaceId: "ws-2" });
+    registry.registerWorkspace({ browserId: "tab-a", serverId: "server-a", workspaceId: "ws-2" });
     flush();
     expect(published.map(({ tabs }) => tabs[0]?.workspaceId)).toEqual(["ws-2"]);
   });

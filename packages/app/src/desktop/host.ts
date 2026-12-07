@@ -150,8 +150,14 @@ export interface DesktopBrowserDialogEvent {
 
 export interface DesktopAttachedBrowserRegistration {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
+}
+
+export interface DesktopAutomationExecutionContext {
+  serverId: string;
+  uploadRoot: string | null;
 }
 
 // The browser proxy target is the shared transport contract (Paseo #11577).
@@ -212,6 +218,7 @@ export interface DesktopBrowserBridge {
     answer: { action: "accept" | "dismiss"; text?: string },
   ) => Promise<unknown>;
   setWorkspaceActiveBrowser?: (input: {
+    serverId: string;
     workspaceId: string;
     browserId: string | null;
   }) => Promise<void>;
@@ -241,6 +248,7 @@ export interface DesktopBrowserBridge {
   }) => Promise<void>;
   executeAutomationCommand?: (
     request: BrowserAutomationExecuteRequest,
+    context: DesktopAutomationExecutionContext,
   ) => Promise<BrowserAutomationExecuteResponse["payload"]>;
   acknowledgeFocusGuard?: (input: { token: string; composing: boolean }) => void;
   /** Capture a PNG screenshot of the guest viewport cropped to `rect`. */

@@ -137,7 +137,9 @@ export class BrowserTabViewers {
     const tab = this.broker.getAgentTab(input.browserId);
     if (!tab || tab.agentId !== input.agentId) return "This agent has no such browser tab";
     if (!this.broker.getTabHostId(input.browserId)) return NO_DESKTOP_MESSAGE;
+    // The desktop only acts on a tab inside the workspace it registered under (Paseo #11893).
     const payload = await this.broker.execute({
+      ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
       command: { command: "view_input", args: { browserId: input.browserId, input: input.input } },
       timeoutMs: INPUT_COMMAND_TIMEOUT_MS,
     });
@@ -169,7 +171,9 @@ export class BrowserTabViewers {
   }
 
   private async runScreencast(browserId: string, action: "start" | "stop"): Promise<string | null> {
+    const workspaceId = this.broker.getAgentTab(browserId)?.workspaceId;
     const payload = await this.broker.execute({
+      ...(workspaceId ? { workspaceId } : {}),
       command: { command: "view_screencast", args: { browserId, action } },
       timeoutMs: SCREENCAST_COMMAND_TIMEOUT_MS,
     });

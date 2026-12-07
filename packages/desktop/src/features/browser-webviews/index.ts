@@ -9,7 +9,7 @@ import {
   isAllowedBrowserWebviewUrl,
   PendingBrowserWindowOpenRequests,
 } from "./window-open.js";
-import { JAgentDeskBrowserWebviewRegistry } from "./registry.js";
+import { JAgentDeskBrowserWebviewRegistry, type BrowserWorkspaceScope } from "./registry.js";
 import { BROWSER_LIVE_TABS_EVENT, LiveBrowserTabs, type LiveBrowserTab } from "./live-tabs.js";
 import type { BrowserTabSleepPreparation } from "./tab-sleep.js";
 import { GuestFaviconFetcher } from "./favicons.js";
@@ -17,6 +17,7 @@ import { BrowserTabSleepState, GuestDownloadTracker } from "./tab-sleep.js";
 
 export type { LiveBrowserTab, LiveBrowserTabStatus } from "./live-tabs.js";
 export type { BrowserTabSleepPreparation } from "./tab-sleep.js";
+export type { BrowserWorkspaceScope };
 
 export {
   BROWSER_LIVE_TABS_EVENT,
@@ -84,9 +85,8 @@ interface RegisteredBrowserWebContents extends BrowserWebContentsIdentity {
   once(event: "destroyed", listener: () => void): void;
 }
 
-interface AttachedBrowserRegistration {
+interface AttachedBrowserRegistration extends BrowserWorkspaceScope {
   browserId: string;
-  workspaceId: string;
   webContentsId: number;
 }
 
@@ -95,6 +95,8 @@ interface RegisterAttachedBrowserInput extends AttachedBrowserRegistration {
   profileSession: object;
   /** A host partition whose identity and proxy are in place (ADR-0065). */
   isAllowedSession?: (session: object) => boolean;
+  /** The partition session of `serverId`'s tabs; a host tab must use its own host's (Paseo #11893). */
+  hostSessionForServer?: (serverId: string) => object | null;
   findWebContents(webContentsId: number): RegisteredBrowserWebContents | null;
 }
 
@@ -213,22 +215,31 @@ export function listLiveJAgentDeskBrowserTabs(hostWebContentsId: number): LiveBr
 }
 
 export function registerAttachedJAgentDeskBrowser(input: RegisterAttachedBrowserInput): boolean {
+  const serverId = input.serverId.trim();
+  const workspaceId = input.workspaceId.trim();
+  const browserId = input.browserId.trim();
+  if (!serverId || !workspaceId || !browserId) {
+    return false;
+  }
   const guest = input.findWebContents(input.webContentsId);
   const sessionAllowed =
     guest !== null &&
-    (guest.session === input.profileSession || (input.isAllowedSession?.(guest.session) ?? false));
+    (guest.session === input.profileSession ||
+      ((input.isAllowedSession?.(guest.session) ?? false) &&
+        (input.hostSessionForServer?.(serverId) ?? null) === guest.session));
   if (!guest || guest.isDestroyed() || guest.hostWebContents !== input.sender || !sessionAllowed) {
     return false;
   }
 
   browserRegistry.registerWebContents({
     webContentsId: input.webContentsId,
-    browserId: input.browserId,
+    browserId,
     hostWebContentsId: input.sender.id,
   });
   browserRegistry.registerWorkspace({
-    browserId: input.browserId,
-    workspaceId: input.workspaceId,
+    browserId,
+    serverId,
+    workspaceId,
   });
   return true;
 }
@@ -296,31 +307,34 @@ export function unregisterJAgentDeskBrowserHost(hostWebContentsId: number): void
   browserRegistry.unregisterHostWebContents(hostWebContentsId);
 }
 
-export function getJAgentDeskBrowserWorkspaceId(browserId: string): string | null {
-  return browserRegistry.getWorkspaceId(browserId);
+export function getJAgentDeskBrowserScope(browserId: string): BrowserWorkspaceScope | null {
+  return browserRegistry.getScope(browserId);
 }
 
-export function listRegisteredJAgentDeskBrowserIdsForWorkspace(workspaceId: string): string[] {
-  return browserRegistry.listBrowserIdsForWorkspace(workspaceId);
+export function listRegisteredJAgentDeskBrowserIdsForWorkspace(
+  scope: BrowserWorkspaceScope,
+): string[] {
+  return browserRegistry.listBrowserIdsForWorkspace(scope);
 }
 
 export function setWorkspaceActiveJAgentDeskBrowserId(input: {
   hostWebContentsId: number;
+  serverId: string;
   workspaceId: string;
   browserId: string | null;
 }): void {
   browserRegistry.setWorkspaceActiveBrowser(input);
 }
 
-export function getWorkspaceActiveJAgentDeskBrowserId(workspaceId: string): string | null {
-  return browserRegistry.getMostRecentActiveBrowserIdForWorkspace(workspaceId);
+export function getWorkspaceActiveJAgentDeskBrowserId(scope: BrowserWorkspaceScope): string | null {
+  return browserRegistry.getMostRecentActiveBrowserIdForWorkspace(scope);
 }
 
 export function getWorkspaceActiveJAgentDeskBrowserIdForHostWindow(
-  workspaceId: string,
+  scope: BrowserWorkspaceScope,
   hostWebContentsId: number,
 ): string | null {
-  return browserRegistry.getActiveBrowserIdForWorkspaceInHostWindow(hostWebContentsId, workspaceId);
+  return browserRegistry.getActiveBrowserIdForWorkspaceInHostWindow(hostWebContentsId, scope);
 }
 
 export function getJAgentDeskBrowserWebContentsForHostWindow(

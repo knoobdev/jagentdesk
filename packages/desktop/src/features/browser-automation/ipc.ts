@@ -2,7 +2,12 @@ import type { Rectangle } from "electron";
 import { nativeImage } from "electron";
 import { BrowserAutomationExecuteRequestSchema } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
 import type { BrowserAutomationConsoleLogEntry } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
-import type { TabContents, BrowserRegistry, TabImage } from "./service.js";
+import type {
+  AutomationExecutionContext,
+  BrowserRegistry,
+  TabContents,
+  TabImage,
+} from "./service.js";
 import type { IsolatedKeyboardInputEvent } from "./trusted-input.js";
 import { CdpSessionQueue } from "./cdp-session-queue.js";
 import {
@@ -26,11 +31,11 @@ import {
 import { BrowserSnapshotEngine } from "./snapshot-engine.js";
 import { TabScreencasts, type ScreencastGuest, type ScreencastWindow } from "./screencast.js";
 import {
-  listRegisteredJAgentDeskBrowserIds,
   listRegisteredJAgentDeskBrowserIdsForWorkspace,
   getJAgentDeskBrowserWebContentsForHostWindow,
   getWorkspaceActiveJAgentDeskBrowserIdForHostWindow,
-  getJAgentDeskBrowserWorkspaceId,
+  getJAgentDeskBrowserScope,
+  type BrowserWorkspaceScope,
 } from "../browser-webviews/index.js";
 
 const MAX_CONSOLE_MESSAGES_PER_TAB = 200;
@@ -314,7 +319,6 @@ function normalizeConsoleMessage(input: {
 function createRegistry(hostContents: FocusGuardHostWebContents): BrowserRegistry {
   const hostWebContentsId = hostContents.id;
   return {
-    listRegisteredBrowserIds: listRegisteredJAgentDeskBrowserIds,
     listRegisteredBrowserIdsForWorkspace: listRegisteredJAgentDeskBrowserIdsForWorkspace,
     getTabContents(browserId: string): TabContents | null {
       const contents = getJAgentDeskBrowserWebContentsForHostWindow(browserId, hostWebContentsId);
@@ -329,10 +333,30 @@ function createRegistry(hostContents: FocusGuardHostWebContents): BrowserRegistr
           }),
       });
     },
-    getBrowserWorkspaceId: getJAgentDeskBrowserWorkspaceId,
-    getWorkspaceActiveBrowserId(workspaceId: string): string | null {
-      return getWorkspaceActiveJAgentDeskBrowserIdForHostWindow(workspaceId, hostWebContentsId);
+    getBrowserScope: getJAgentDeskBrowserScope,
+    getWorkspaceActiveBrowserId(scope: BrowserWorkspaceScope): string | null {
+      return getWorkspaceActiveJAgentDeskBrowserIdForHostWindow(scope, hostWebContentsId);
     },
+  };
+}
+
+function parseAutomationExecutionContext(rawContext: unknown): AutomationExecutionContext | null {
+  if (typeof rawContext !== "object" || rawContext === null || Array.isArray(rawContext)) {
+    return null;
+  }
+  const record = rawContext as Record<string, unknown>;
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
+    return null;
+  }
+  if (
+    record.uploadRoot !== null &&
+    (typeof record.uploadRoot !== "string" || record.uploadRoot.trim().length === 0)
+  ) {
+    return null;
+  }
+  return {
+    serverId: record.serverId.trim(),
+    uploadRoot: typeof record.uploadRoot === "string" ? record.uploadRoot.trim() : null,
   };
 }
 
@@ -340,7 +364,11 @@ function createRegistry(hostContents: FocusGuardHostWebContents): BrowserRegistr
  * The `jagentdesk:browser:execute-automation-command` handler. Main registers it through
  * `lazy-ipc.ts`, which loads this module on the first command (spec 47.1).
  */
-export async function handleBrowserAutomationCommand(event: unknown, rawRequest: unknown) {
+export async function handleBrowserAutomationCommand(
+  event: unknown,
+  rawRequest: unknown,
+  rawContext: unknown,
+) {
   const hostContents = (event as { sender?: FocusGuardHostWebContents }).sender;
   const hostWebContentsId = hostContents?.id;
   if (!hostContents || typeof hostWebContentsId !== "number") {
@@ -350,6 +378,20 @@ export async function handleBrowserAutomationCommand(event: unknown, rawRequest:
       error: {
         code: "browser_unsupported" as const,
         message: "Browser automation requires a host window.",
+      },
+    };
+  }
+  // Paseo #11893: every command names the server and workspace it acts for; tabs of another
+  // (server, workspace) are invisible to it.
+  const parsedContext = parseAutomationExecutionContext(rawContext);
+  if (!parsedContext) {
+    return {
+      requestId: readRequestId(rawRequest),
+      ok: false as const,
+      error: {
+        code: "browser_unsupported" as const,
+        message: "Invalid automation execution context.",
+        retryable: false,
       },
     };
   }
@@ -367,6 +409,26 @@ export async function handleBrowserAutomationCommand(event: unknown, rawRequest:
     };
   }
   const command = parsed.data.command;
+  if (command.command === "view_screencast" && command.args.action === "start") {
+    const workspaceId = parsed.data.workspaceId?.trim();
+    const tabScope = getJAgentDeskBrowserScope(command.args.browserId);
+    if (
+      !workspaceId ||
+      !tabScope ||
+      tabScope.serverId !== parsedContext.serverId ||
+      tabScope.workspaceId !== workspaceId
+    ) {
+      return {
+        requestId: parsed.data.requestId,
+        ok: false as const,
+        error: {
+          code: "browser_tab_not_found" as const,
+          message: `No browser tab found for ID: ${command.args.browserId}`,
+          retryable: false,
+        },
+      };
+    }
+  }
   if (command.command === "view_screencast") {
     try {
       return await runViewScreencast({
@@ -387,7 +449,7 @@ export async function handleBrowserAutomationCommand(event: unknown, rawRequest:
       };
     }
   }
-  return executeAutomationCommand(parsed.data, registry, {
+  return executeAutomationCommand(parsed.data, registry, parsedContext, {
     snapshotEngine: hostSnapshotEngines.get(hostContents),
   });
 }

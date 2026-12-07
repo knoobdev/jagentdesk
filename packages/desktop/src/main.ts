@@ -108,6 +108,7 @@ import {
 import {
   applyProxiedWebContentsPolicy,
   createElectronBrowserProxyController,
+  getHostBrowserProxyPartition,
 } from "./features/browser-proxy/index.js";
 import { parseOpenProjectPathFromArgv } from "./open-project-routing.js";
 import { PendingOpenProjectStore } from "./pending-open-project-store.js";
@@ -286,6 +287,7 @@ function goIosUnixName(): string {
 
 interface AttachedBrowserInput {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
 }
@@ -296,6 +298,9 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   }
   const record = input as Record<string, unknown>;
   if (typeof record.browserId !== "string" || record.browserId.trim().length === 0) {
+    return null;
+  }
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
     return null;
   }
   if (typeof record.workspaceId !== "string" || record.workspaceId.trim().length === 0) {
@@ -310,6 +315,7 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   }
   return {
     browserId: record.browserId.trim(),
+    serverId: record.serverId.trim(),
     workspaceId: record.workspaceId.trim(),
     webContentsId: record.webContentsId,
   };
@@ -317,16 +323,23 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
 
 function readActiveBrowserInput(
   input: unknown,
-): { workspaceId: string; browserId: string | null } | null {
+): { serverId: string; workspaceId: string; browserId: string | null } | null {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return null;
   }
   const record = input as Record<string, unknown>;
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
+    return null;
+  }
   if (typeof record.workspaceId !== "string" || record.workspaceId.trim().length === 0) {
     return null;
   }
   const browserId = typeof record.browserId === "string" ? record.browserId.trim() : null;
-  return { workspaceId: record.workspaceId.trim(), browserId: browserId || null };
+  return {
+    serverId: record.serverId.trim(),
+    workspaceId: record.workspaceId.trim(),
+    browserId: browserId || null,
+  };
 }
 
 const browserKeyboard = new BrowserKeyboard(getJAgentDeskBrowserWebviewRegistry());
@@ -673,6 +686,8 @@ ipcMain.handle("jagentdesk:browser:register-attached", (event, rawInput: unknown
     sender: event.sender,
     profileSession: getJAgentDeskBrowserProfileSession(session),
     isAllowedSession: (candidate) => browserProxy.manager.isProxiedSession(candidate),
+    hostSessionForServer: (serverId) =>
+      session.fromPartition(getHostBrowserProxyPartition(serverId)),
     findWebContents: (webContentsId) => webContents.fromId(webContentsId) ?? null,
   });
   if (!registered) {
