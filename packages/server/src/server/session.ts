@@ -1099,6 +1099,12 @@ function queuedReceiptFields(
   return messageId ? { messageId } : {};
 }
 
+// Every outbound message asks whether its type is a subscribable event. A zod parse of the enum
+// cost 13-31 us per message (it builds an error for every other type), on every stream update.
+const SESSION_EVENT_SUBSCRIPTIONS: ReadonlySet<string> = new Set(
+  SessionEventSubscriptionSchema.options,
+);
+
 export class Session {
   private readonly authorization: SessionAuthorization;
   private readonly connectedHostSession: ConnectedHostSession | null;
@@ -11406,7 +11412,7 @@ export class Session {
     this.publishWorkspaceSetupProgress(msg);
     const event = msg.type === "status" ? `status.${msg.payload.status}` : msg.type;
     if (
-      SessionEventSubscriptionSchema.safeParse(event).success &&
+      SESSION_EVENT_SUBSCRIPTIONS.has(event) &&
       !("payload" in msg && "requestId" in msg.payload && typeof msg.payload.requestId === "string")
     ) {
       if (this.clientCapabilitiesBySource.size > 0 && this.onMessageToSource) {
