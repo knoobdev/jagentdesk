@@ -384,8 +384,8 @@ export function registerMcpManagerTools(
     },
   );
 
-  // Built-in servers (FigCraft, spec 48.4): every agent gets their tools while the built-in that
-  // ships them is on; the built-in runs one process per agent in the agent's workspace.
+  // Built-in servers (spec 48.4): every agent gets their tools while the built-in that ships them
+  // is on; the built-in decides how many processes run.
   if (!agentId) return;
   for (const server of service.agentPluginServers()) {
     for (const tool of server.tools()) {

@@ -76,7 +76,6 @@ export const BUILTIN_PLUGIN_FEATURES = {
   argocd: ["argocd"],
   signoz: ["signoz"],
   sentry: ["sentry"],
-  figcraft: ["figcraft"],
   "mcp-manager": ["mcpManager"],
   "remote-devices": [
     "remoteDevices",
@@ -118,12 +117,19 @@ export const BuiltinPluginListItemSchema = z.object({
   unavailableReason: z.string().optional(),
 });
 export type BuiltinPluginListItem = z.infer<typeof BuiltinPluginListItemSchema>;
-// COMPAT(adr0055): added in v0.9.60, remove after 2027-05-25 once the daemon floor no longer lists
-// the removed Figma and Activity graph built-ins. Older daemons still send these ids; accept them on
-// the wire so the whole list parses, and drop them in mergeBuiltinPluginWireState.
-const REMOVED_BUILTIN_PLUGIN_IDS: ReadonlySet<string> = new Set(["figma", "activity-graph"]);
+// COMPAT(adr0055): added in v0.9.60, remove "figma" and "activity-graph" after 2027-05-25 once the
+// daemon floor no longer lists the removed Figma and Activity graph built-ins.
+// COMPAT(adr0091): added in v0.12.14, remove "figcraft" after 2027-06-07 once the daemon floor no
+// longer lists the removed FigCraft built-in.
+// Older daemons still send these ids; accept them on the wire so the whole list parses, and drop
+// them in mergeBuiltinPluginWireState.
+const REMOVED_BUILTIN_PLUGIN_IDS: ReadonlySet<string> = new Set([
+  "figma",
+  "activity-graph",
+  "figcraft",
+]);
 const BuiltinPluginWireListItemSchema = BuiltinPluginListItemSchema.extend({
-  id: z.enum([...BUILTIN_PLUGIN_IDS, "figma", "activity-graph"] as const),
+  id: z.enum([...BUILTIN_PLUGIN_IDS, "figma", "activity-graph", "figcraft"] as const),
 });
 type BuiltinPluginWireListItem = z.infer<typeof BuiltinPluginWireListItemSchema>;
 export const BuiltinPluginListRequestSchema = z.object({

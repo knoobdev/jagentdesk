@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -28,7 +27,6 @@ export const es: TranslationResources = {
   sentry: sentryStrings.es,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,

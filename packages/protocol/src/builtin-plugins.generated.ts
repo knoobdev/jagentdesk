@@ -11,7 +11,6 @@ export const STATIC_BUILTIN_PLUGIN_IDS = [
   "argocd",
   "signoz",
   "sentry",
-  "figcraft",
   "mcp-manager",
   "devices",
   "sideload",
@@ -125,13 +124,6 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     name: "Sentry",
     description:
       "Search Sentry issues, events, traces, releases, alerts, crons, dashboards and replays.",
-    defaultEnabled: false,
-    requires: [],
-  },
-  {
-    id: "figcraft",
-    name: "FigCraft",
-    description: "Design interfaces in JAgentDesk with FigCraft, with or without a Figma account.",
     defaultEnabled: false,
     requires: [],
   },

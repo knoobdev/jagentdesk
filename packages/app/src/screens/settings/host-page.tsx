@@ -1187,8 +1187,8 @@ interface PluginToolGroupRowModel {
 }
 
 /**
- * ADR-0087: each built-in that gives agents tools, and each MCP server a built-in ships (FigCraft,
- * Figma), is a tool group under "Enable tools" while the built-in is on.
+ * ADR-0087: each built-in that gives agents tools, and each MCP server a built-in ships, is a tool
+ * group under "Enable tools" while the built-in is on.
  */
 function PluginToolGroupRows({ serverId }: { serverId: string }) {
   const { t } = useTranslation();

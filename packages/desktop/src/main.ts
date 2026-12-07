@@ -16,7 +16,6 @@ log.initialize({
 
 import { inheritLoginShellEnvAsync } from "./login-shell-env.js";
 import { resolvePathOverride } from "./startup-paths.js";
-import { electronSwitches } from "./electron-flags.js";
 
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -61,7 +60,6 @@ import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { registerDialogHandlers } from "./features/dialogs.js";
 import { registerArgoCdSsoHandlers } from "./features/argocd-sso.js";
 import { registerSignozSignInHandlers } from "./features/signoz-sign-in.js";
-import { registerFigmaLiveSignInHandlers } from "./features/figma-live-sign-in.js";
 import { registerNotificationHandlers } from "./features/notifications.js";
 import { registerOpenerHandlers } from "./features/opener.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
@@ -532,13 +530,15 @@ if (process.platform === "linux" && process.env.APPIMAGE) {
   app.commandLine.appendSwitch("no-sandbox");
 }
 
-// SharedArrayBuffer for FigCraft's threaded editor, plus JAGENTDESK_ELECTRON_FLAGS (see
-// electron-flags.ts). Must run before app.whenReady().
+// Allow users to pass Chromium flags via JAGENTDESK_ELECTRON_FLAGS for debugging
+// rendering issues (e.g. "--disable-gpu --ozone-platform=x11").
+// Must run before app.whenReady().
 const electronFlags = process.env.JAGENTDESK_ELECTRON_FLAGS?.trim();
-for (const [key, value] of electronSwitches(electronFlags)) {
-  app.commandLine.appendSwitch(key, value);
-}
 if (electronFlags) {
+  for (const token of electronFlags.split(/\s+/)) {
+    const [key, ...rest] = token.replace(/^--/, "").split("=");
+    app.commandLine.appendSwitch(key, rest.join("=") || undefined);
+  }
   log.info("[electron-flags]", electronFlags);
 }
 
@@ -1697,7 +1697,6 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerArgoCdSsoHandlers();
   registerSignozSignInHandlers();
-  registerFigmaLiveSignInHandlers();
   registerNotificationHandlers();
   registerOpenerHandlers();
   registerEditorTargetHandlers();

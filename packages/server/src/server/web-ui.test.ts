@@ -73,7 +73,6 @@ function createApp(options: {
   enabled: boolean;
   distDir: string | null;
   publicDir?: string;
-  crossOriginIsolation?: () => boolean;
 }): express.Application {
   const app = express();
   app.use(
@@ -82,7 +81,6 @@ function createApp(options: {
       distDir: options.distDir,
       label: "test-label",
       logger,
-      crossOriginIsolation: options.crossOriginIsolation,
     }),
   );
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
@@ -288,39 +286,13 @@ describe("daemon web UI route module", () => {
     expect(res.body).toBe("public asset");
   });
 
-  test("isolates the app document only while asked to (FigCraft's threaded editor)", async () => {
-    let isolate = true;
-    const app = createApp({
-      enabled: true,
-      distDir,
-      publicDir,
-      crossOriginIsolation: () => isolate,
-    });
-
-    const page = await request(app, "GET", "/");
-    expect(page.headers["cross-origin-opener-policy"]).toBe("same-origin");
-    expect(page.headers["cross-origin-embedder-policy"]).toBe("credentialless");
-
-    const asset = await request(app, "GET", "/styles.css");
-    expect(asset.headers["cross-origin-embedder-policy"]).toBeUndefined();
-
-    isolate = false;
-    const later = await request(app, "GET", "/");
-    expect(later.headers["cross-origin-opener-policy"]).toBeUndefined();
-    expect(later.headers["cross-origin-embedder-policy"]).toBeUndefined();
-  });
-
-  test("serves wasm as application/wasm", async () => {
-    await mkdir(path.join(distDir, "figcraft-web", "threaded"), { recursive: true });
-    await writeFile(
-      path.join(distDir, "figcraft-web", "threaded", "figcraft-web_bg.wasm"),
-      "\0asm",
-    );
+  test("never isolates the app document (FigCraft's COOP/COEP removed, ADR-0091)", async () => {
     const app = createApp({ enabled: true, distDir, publicDir });
 
-    const res = await request(app, "GET", "/figcraft-web/threaded/figcraft-web_bg.wasm");
-    expect(res.status).toBe(200);
-    expect(res.headers["content-type"]).toBe("application/wasm");
+    const page = await request(app, "GET", "/");
+    expect(page.status).toBe(200);
+    expect(page.headers["cross-origin-opener-policy"]).toBeUndefined();
+    expect(page.headers["cross-origin-embedder-policy"]).toBeUndefined();
   });
 
   test("sets no-cache headers for index.html", async () => {

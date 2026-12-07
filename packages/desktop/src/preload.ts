@@ -93,11 +93,6 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
     browserSignIn: (input: { url: string; timeoutMs?: number }) =>
       ipcRenderer.invoke("jagentdesk:signoz:browser-sign-in", input),
   },
-  // FigCraft Live sync "Sign in to Figma" (spec 48.2b): a throwaway-partition figma.com window.
-  figmaLive: {
-    signIn: (input?: { timeoutMs?: number }) =>
-      ipcRenderer.invoke("jagentdesk:figcraft:figma-live-sign-in", input ?? {}),
-  },
   // Sentry "Sign in with browser" (spec 44.1): opens the Sentry approval page in the system browser.
   sentry: {
     openSignIn: (url: string) => ipcRenderer.invoke("jagentdesk:sentry:open-sign-in", url),

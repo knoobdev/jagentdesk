@@ -18,7 +18,6 @@ export {
 export { useContainerWidthBelow } from "@/hooks/use-container-width";
 export { ComposerDock } from "@/composer/dock";
 export { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
-export { useDaemonHttpTarget } from "@/hooks/use-daemon-http-target";
 export { Skeleton, useSkeletonPulse } from "@/components/ui/skeleton";
 export { TerminalPane } from "@/components/terminal-pane";
 export { withSshDocker, type SshDockerTarget } from "@/ssh/ui/ssh-docker-client";
@@ -134,7 +133,6 @@ export { DiffViewer } from "@/components/diff-viewer";
 export { parseUnifiedDiff } from "@/utils/tool-call-parsers";
 export type { DesktopArgoCdBridge } from "@/desktop/host";
 export type { DesktopSignozBridge, DesktopSignozSignInResult } from "@/desktop/host";
-export type { DesktopFigmaLiveBridge, DesktopFigmaLiveSignInResult } from "@/desktop/host";
 export type { DesktopSentryBridge } from "@/desktop/host";
 export { FormTextInput, Field } from "@/components/ui/form-field";
 export { useToast } from "@/contexts/toast-context";

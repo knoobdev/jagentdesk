@@ -87,14 +87,17 @@ export const BUILTIN_PLUGIN_TOOL_GROUPS = [
   "remote-devices",
 ] as const;
 
+export interface PluginMcpServerToolGroup {
+  id: string;
+  pluginId: string;
+  name: string;
+}
+
 /**
- * MCP servers that built-ins ship (spec 48.4: FigCraft's `figcraft` and its Figma proxy `figma`).
- * Each is a tool group while its built-in is on (`daemon.tools.groups.mcpServers[id]`).
+ * MCP servers that built-ins ship (spec 48.4). Each is a tool group while its built-in is on
+ * (`daemon.tools.groups.mcpServers[id]`). None ships one since FigCraft was removed (ADR-0091).
  */
-export const PLUGIN_MCP_SERVER_TOOL_GROUPS = [
-  { id: "figcraft", pluginId: "figcraft", name: "FigCraft" },
-  { id: "figma", pluginId: "figcraft", name: "Figma" },
-] as const;
+export const PLUGIN_MCP_SERVER_TOOL_GROUPS: readonly PluginMcpServerToolGroup[] = [];
 
 export type DaemonToolGroups = Partial<Record<BuiltInToolGroup, boolean>> & {
   plugins?: Readonly<Record<string, boolean>>;

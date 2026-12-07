@@ -62,8 +62,8 @@ it("renders every built-in with its name, default, description and dependencies"
       <BuiltinPluginsSection serverId="host" />
     </QueryClientProvider>,
   );
-  // Counted from the manifests: two branches that each add a built-in (Sideload, FigCraft) must
-  // not each pin their own total.
+  // Counted from the manifests: two branches that each add a built-in must not each pin their own
+  // total.
   expect(screen.getAllByRole("switch")).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length);
   expect(
     screen

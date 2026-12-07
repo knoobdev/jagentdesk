@@ -13,7 +13,7 @@ export type {
   JAgentDeskToolExecutionContext,
   JAgentDeskToolResult,
 } from "../../agent/tools/types.js";
-export type { BuiltinCoreServices, BuiltinDownloads, BuiltinPlatformServices } from "./services.js";
+export type { BuiltinCoreServices, BuiltinPlatformServices } from "./services.js";
 export { createDaemonSlot } from "./host.js";
 export { FileSecretStore, type SecretStore } from "../../database/secret-store.js";
 export { ensurePrivateDirectory, writePrivateFileAtomicSync } from "../../private-files.js";
@@ -184,7 +184,7 @@ export {
   type LiveVideoPacketLike,
   type LiveVideoPusherDeps,
 } from "../../live-video/live-video-push.js";
-// Built-in MCP servers listed by MCP Manager (spec 46, 48.4): FigCraft registers, MCP Manager reads.
+// Built-in MCP servers listed by MCP Manager (spec 46, 48.4): a built-in registers, MCP Manager reads.
 export {
   pluginMcpServers,
   PluginMcpServers,

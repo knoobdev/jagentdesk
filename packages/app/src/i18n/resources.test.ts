@@ -60,8 +60,6 @@ const OPTIONAL_ENGLISH_FALLBACK_PREFIXES = [
   "signozCockpit.",
   // Sentry cockpit (resources/sentry-cockpit.ts) ships English in every locale for now.
   "sentryCockpit.",
-  // FigCraft (resources/figcraft.ts) ships English in every locale for now.
-  "figcraft.",
   // Remote devices (resources/remote-devices.ts) ships English in every locale for now.
   "remoteDevices.",
 ];

@@ -3,7 +3,7 @@
 // Per plugin: the wire names it owns (protocol literals with its prefixes that daemon code uses),
 // the agent tool names daemon code registers, plus the app's i18n keys and the built-in manifest
 // ids. Both revisions are scanned as whole trees, so a moved file keeps its names in the contract.
-// `REMOVED` lists features deleted on purpose (ADR-0055); the script expects them gone and every
+// `REMOVED` lists features deleted on purpose (ADR-0055, ADR-0091); the script expects them gone and every
 // other contract identical.
 import fs from "node:fs";
 import os from "node:os";
@@ -21,7 +21,6 @@ const PLUGINS = {
   argocd: { rpc: ["argocd."], tools: ["argocd_"] },
   signoz: { rpc: ["signoz."], tools: ["signoz_"] },
   sentry: { rpc: ["sentry."], tools: ["sentry_"] },
-  figcraft: { rpc: ["figcraft."], tools: [] },
   "mcp-manager": { rpc: ["mcp_manager."], tools: ["mcp_"] },
   "ssh-servers": { rpc: ["ssh."], tools: ["ssh_"] },
   "remote-tasks": { rpc: ["remote_exec."], tools: ["remote_"] },
@@ -45,12 +44,14 @@ const PLUGINS = {
   "browser-tools": { rpc: ["browser."], tools: ["browser_"] },
   "activity-graph": { rpc: ["agent.activity_graph."], tools: [] },
   figma: { rpc: ["figma."], tools: ["figma_"] },
+  figcraft: { rpc: ["figcraft."], tools: [] },
 };
-const REMOVED = new Set(["activity-graph", "figma"]);
+const REMOVED = new Set(["activity-graph", "figma", "figcraft"]);
 // i18n keys of removed features: any key path segment naming them, or any key of a resource file
-// the feature owned (resources/activity-graph.ts held the activityGraph subtree).
-const REMOVED_I18N = /(^|\.)(figma[A-Za-z]*|activityGraph[A-Za-z]*)(\.|$)/;
-const REMOVED_I18N_FILE = /[/\\](activity-graph|figma)\.(ts|json)$/;
+// the feature owned (resources/activity-graph.ts held the activityGraph subtree, figcraft.ts the
+// figcraft one).
+const REMOVED_I18N = /(^|\.)(figma[A-Za-z]*|figcraft[A-Za-z]*|activityGraph[A-Za-z]*)(\.|$)/;
+const REMOVED_I18N_FILE = /[/\\](activity-graph|figma|figcraft)\.(ts|json)$/;
 const ids = only.length ? only : Object.keys(PLUGINS);
 const ROOTS = ["packages/server/src", "plugins", "packages/protocol/src", "packages/app/src/i18n"];
 

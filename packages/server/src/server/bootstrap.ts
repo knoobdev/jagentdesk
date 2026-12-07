@@ -565,8 +565,6 @@ export interface JAgentDeskDaemonConfig {
   webUi?: {
     enabled: boolean;
     distDir: string | null;
-    /** COOP/COEP on the app document while FigCraft is on (default true). */
-    crossOriginIsolation?: boolean;
   };
   appBaseUrl?: string;
   auth?: DaemonAuthConfig;
@@ -664,7 +662,6 @@ function mountWebUi(
   app: express.Application,
   config: JAgentDeskDaemonConfig,
   logger: Logger,
-  isFigcraftEnabled: () => boolean,
 ): void {
   app.use(
     createWebUiMiddleware({
@@ -672,10 +669,6 @@ function mountWebUi(
       distDir: config.webUi?.distDir ?? null,
       label: getHostName(),
       logger,
-      // FigCraft's threaded editor needs SharedArrayBuffer; isolation costs cross-origin iframes
-      // in artifacts, so only while FigCraft is on (ADR-0088, docs/figcraft.md).
-      crossOriginIsolation: () =>
-        (config.webUi?.crossOriginIsolation ?? true) && isFigcraftEnabled(),
     }),
   );
 }
@@ -1051,7 +1044,7 @@ export async function createJAgentDeskDaemon(
   // classification and host/CORS handling, but before daemon bearer auth, so
   // static app files load without the daemon password while API/WebSocket calls
   // remain protected.
-  mountWebUi(app, config, logger, () => pluginRuntime.builtin.isEnabled("figcraft"));
+  mountWebUi(app, config, logger);
 
   app.use(
     createRequireBearerMiddleware(config.auth, (context) => {

@@ -79,7 +79,6 @@ test("36.6 #1: a new host exposes the static and bundled built-ins independently
   expect(state.plugins.filter(({ enabled }) => !enabled).map(({ id }) => id)).toEqual([
     "signoz",
     "sentry",
-    "figcraft",
     "autorun",
     "session-share",
     "browser-tools",

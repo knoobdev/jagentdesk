@@ -313,23 +313,6 @@ export interface DesktopSignozBridge {
   browserSignIn: (input: { url: string; timeoutMs?: number }) => Promise<DesktopSignozSignInResult>;
 }
 
-export type DesktopFigmaLiveSignInResult =
-  | {
-      ok: true;
-      cookies: { name: string; value: string }[];
-      multiplayerUrl: string;
-      userAgent: string;
-    }
-  | { ok: false; errorCode: "cancelled" | "timeout" | "busy" | "no_session"; message: string };
-
-/**
- * FigCraft "Sign in to Figma" (spec 48.2b, ADR-0089): Electron only, isolated partition. The only
- * way to add a Figma account; it needs no account on the host beforehand.
- */
-export interface DesktopFigmaLiveBridge {
-  signIn: (input?: { timeoutMs?: number }) => Promise<DesktopFigmaLiveSignInResult>;
-}
-
 /** Sentry "Sign in with browser" (spec 44.1): Electron only; opens the system browser. */
 export interface DesktopSentryBridge {
   openSignIn: (url: string) => Promise<void>;
@@ -339,7 +322,6 @@ export interface DesktopHostBridge {
   platform?: string;
   argocd?: DesktopArgoCdBridge;
   signoz?: DesktopSignozBridge;
-  figmaLive?: DesktopFigmaLiveBridge;
   sentry?: DesktopSentryBridge;
   browserHostLabel?: string;
   browserHostInstanceId?: string;
