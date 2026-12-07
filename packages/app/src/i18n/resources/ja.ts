@@ -2773,6 +2773,8 @@ export const ja: TranslationResources = {
         newTab: "新しいタブ",
         closeCurrentTab: "現在のタブを閉じる",
         jumpToWorkspace: "ワークスペースにジャンプ",
+        switchRecentWorkspace: "最近のワークスペースを切り替え",
+        switchRecentWorkspaceReverse: "最近のワークスペースを切り替え（逆順）",
         jumpToTab: "タブにジャンプ",
         previousWorkspace: "前のワークスペース",
         nextWorkspace: "次のワークスペース",
@@ -4036,6 +4038,18 @@ export const ja: TranslationResources = {
       hoursAgo: "{{value}}時間前",
       minutesAgo: "{{value}}分前",
       updated: "更新: {{relativeTime}}",
+    },
+  },
+  workspaceSwitcher: {
+    title: "最近のワークスペース",
+    empty: "最近のワークスペースはありません",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "移動",
+      jump: "ジャンプ",
+      releaseKey: "{{modifier}}を離す",
+      switch: "切り替え",
+      cancel: "キャンセル",
     },
   },
 } as const;

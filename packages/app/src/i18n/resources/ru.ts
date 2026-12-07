@@ -2837,6 +2837,8 @@ export const ru: TranslationResources = {
         newTab: "Новая вкладка",
         closeCurrentTab: "Закрыть текущую вкладку",
         jumpToWorkspace: "Перейти в рабочую область",
+        switchRecentWorkspace: "Переключить недавнее рабочее пространство",
+        switchRecentWorkspaceReverse: "Переключить недавнее рабочее пространство (назад)",
         jumpToTab: "Перейти на вкладку",
         previousWorkspace: "Предыдущая рабочая область",
         nextWorkspace: "Следующая рабочая область",
@@ -4103,6 +4105,18 @@ export const ru: TranslationResources = {
       hoursAgo: "{{value}} ч назад",
       minutesAgo: "{{value}} мин назад",
       updated: "Обновлено {{relativeTime}}",
+    },
+  },
+  workspaceSwitcher: {
+    title: "Недавние рабочие пространства",
+    empty: "Нет недавних рабочих пространств",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "выбор",
+      jump: "переход",
+      releaseKey: "Отпустите {{modifier}}",
+      switch: "открыть",
+      cancel: "отмена",
     },
   },
 };

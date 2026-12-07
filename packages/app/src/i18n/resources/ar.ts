@@ -2781,6 +2781,8 @@ export const ar: TranslationResources = {
         newTab: "علامة تبويب جديدة",
         closeCurrentTab: "إغلاق علامة التبويب الحالية",
         jumpToWorkspace: "انتقل إلى مساحة العمل",
+        switchRecentWorkspace: "التبديل إلى مساحة عمل حديثة",
+        switchRecentWorkspaceReverse: "التبديل إلى مساحة عمل حديثة (عكسي)",
         jumpToTab: "انتقل إلى علامة التبويب",
         previousWorkspace: "مساحة العمل السابقة",
         nextWorkspace: "مساحة العمل التالية",
@@ -4075,6 +4077,18 @@ export const ar: TranslationResources = {
       minutesAgo_many: "قبل {{value}} دقيقة",
       minutesAgo_other: "قبل {{value}} دقيقة",
       updated: "تم التحديث {{relativeTime}}",
+    },
+  },
+  workspaceSwitcher: {
+    title: "مساحات العمل الأخيرة",
+    empty: "لا توجد مساحات عمل حديثة",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "تنقل",
+      jump: "انتقال",
+      releaseKey: "اترك {{modifier}}",
+      switch: "تبديل",
+      cancel: "إلغاء",
     },
   },
 };

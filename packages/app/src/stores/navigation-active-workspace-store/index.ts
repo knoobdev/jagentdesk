@@ -20,6 +20,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/utils/host-route-browser";
 import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navigation";
+import { recordWorkspaceVisit } from "@/workspace-switcher/mru";
 
 export type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 export type { NavigateToWorkspaceInput } from "./navigation";
@@ -50,7 +51,10 @@ function navigateDeps(): NavigateToWorkspaceDeps {
       useWorkspaceLayoutStore.getState().pinAgent(workspaceKey, agentId),
     isWorkspaceLayoutHydrated: () => useWorkspaceLayoutStore.persist.hasHydrated(),
     deferOpenTab: (input) => useWorkspaceLayoutStore.getState().deferOpenTab(input),
-    rememberLastWorkspace: (selection) => lastWorkspaceSelectionStore.remember(selection),
+    rememberLastWorkspace: (selection) => {
+      lastWorkspaceSelectionStore.remember(selection);
+      recordWorkspaceVisit(selection);
+    },
     navigateToRoute: (route) => {
       navigateToHostWorkspaceRoute(route);
       stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit();
@@ -96,6 +100,7 @@ export function useActiveWorkspaceSelection(): ActiveWorkspaceSelection | null {
       return;
     }
     lastWorkspaceSelectionStore.remember({ serverId, workspaceId });
+    recordWorkspaceVisit({ serverId, workspaceId });
   }, [serverId, workspaceId]);
   return selection;
 }

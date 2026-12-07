@@ -46,6 +46,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, UnistylesRuntime, useUnistyles } from "react-native-unistyles";
 import { PluginCatalogSync, PluginCommandCenterActions } from "@/plugins";
 import { CommandCenter } from "@/command-center/command-center";
+import { WorkspaceSwitcherHud } from "@/workspace-switcher";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
@@ -568,6 +569,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       <WorkspaceArchiveUndoShortcutHost />
       <ArchiveCaptureLessonsHost />
       <CommandCenter />
+      <WorkspaceSwitcherHud />
       <AddProjectFlowHost />
       <PairDeviceRequestAutoOpener />
       <GlobalPairDeviceModal />
