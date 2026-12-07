@@ -25,6 +25,8 @@ const patchedPackages = [
     nodeModulesPath: "node_modules/react-dom",
     patchPrefix: "react-dom+",
   },
+  // The web hunks take a fresh exit snapshot before moving children into the clone, so a
+  // fading toast stays where it was (Paseo #12296).
   {
     nodeModulesPath: "node_modules/react-native-reanimated",
     patchPrefix: "react-native-reanimated+",
