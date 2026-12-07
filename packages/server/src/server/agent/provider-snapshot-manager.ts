@@ -19,7 +19,9 @@ import {
   type AgentCreateConfigParent,
   type AgentMode,
   type AgentModelDefinition,
+  type AgentOptionControl,
   type AgentProvider,
+  type AgentSessionConfig,
   type FetchCatalogOptions,
   type ProviderCatalog,
   type ProviderRefreshContext,
@@ -35,6 +37,12 @@ import {
   runProviderRefreshWithDeadline,
 } from "./provider-refresh-deadline.js";
 import { type ManagedAgent } from "./agent-manager.js";
+import {
+  classifyModePrivilege,
+  isDefaultAgentCreateConfigUnattended,
+  mergeAgentModeMetadata,
+  type AgentModePrivilege,
+} from "./create-agent-mode.js";
 import { type WorkspaceGitService } from "../workspace-git-service.js";
 import { type ManagedProcessRegistry } from "../managed-processes/managed-processes.js";
 import { type OpenCodeBridge } from "./providers/opencode/bridge.js";
@@ -721,6 +729,52 @@ export class ProviderSnapshotManager {
     return entry.modes ?? [];
   }
 
+  classifyMode(input: {
+    provider: AgentProvider;
+    cwd: string;
+    modeId: string | null;
+    providerOptions?: ProviderOptions;
+    controls?: AgentOptionControl[];
+    availableModes?: readonly AgentMode[];
+    useDefaultModeFallback?: boolean;
+  }): AgentModePrivilege {
+    const definition = this.providerRegistry[input.provider] as ProviderDefinition | undefined;
+    const snapshotTarget = resolveProviderSnapshotTarget(input.cwd);
+    const snapshotModes = this.snapshots
+      .get(snapshotTarget.snapshotCwd)
+      ?.get(input.provider)?.modes;
+    const availableModes = mergeAgentModeMetadata(
+      input.availableModes,
+      mergeAgentModeMetadata(snapshotModes, definition?.modes),
+    );
+    const config: AgentSessionConfig = {
+      provider: input.provider,
+      cwd: input.cwd,
+      ...(input.modeId ? { modeId: input.modeId } : {}),
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+    };
+    const isUnattended = definition
+      ? definition.isCreateConfigUnattended({
+          modeId: input.modeId,
+          config,
+          controls: input.controls,
+          availableModes,
+        })
+      : isDefaultAgentCreateConfigUnattended({
+          modeId: input.modeId,
+          config,
+          controls: input.controls,
+          availableModes,
+        });
+    return classifyModePrivilege({
+      provider: input.provider,
+      modeId: input.modeId,
+      isUnattended,
+      availableModes,
+      defaultModeId: input.useDefaultModeFallback ? definition?.defaultModeId : undefined,
+    });
+  }
+
   async resolveDefaultModel(input: ResolveDefaultModelOptions): Promise<string | undefined> {
     try {
       const trimmed = input.requestedModel?.trim();
@@ -1105,7 +1159,7 @@ export class ProviderSnapshotManager {
           providerOptions: parent.effectiveOptions ?? parent.config.providerOptions,
         },
         controls: parent.controls,
-        availableModes: parent.availableModes ?? definition.modes ?? [],
+        availableModes: mergeAgentModeMetadata(parent.availableModes, definition.modes),
       }),
     };
   }

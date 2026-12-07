@@ -54,6 +54,7 @@ import {
   type JAgentDeskToolsHealth,
 } from "../agent-sdk-types.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
+import { isCodexCreateConfigUnattended } from "./codex-create-config.js";
 import {
   isInternalJAgentDeskMcpServer,
   JAGENTDESK_MCP_SERVER_NAME,
@@ -8428,6 +8429,7 @@ async function codexHiddenConnectorOverrides(
 export class CodexAppServerAgentClient implements AgentClient {
   readonly provider = CODEX_PROVIDER;
   readonly capabilities = CODEX_APP_SERVER_CAPABILITIES;
+  readonly isCreateConfigUnattended = isCodexCreateConfigUnattended;
   readonly installation: AgentClientInstallation = {
     installUrl: CODEX_INSTALL_URL,
     updateUrl: CODEX_INSTALL_URL,

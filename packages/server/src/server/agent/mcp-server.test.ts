@@ -3680,7 +3680,7 @@ describe("create_agent MCP tool", () => {
 
     try {
       const parent = await agentManager.createAgent(
-        { provider: "claude", cwd: existingCwd },
+        { provider: "claude", cwd: existingCwd, modeId: "bypassPermissions" },
         undefined,
         { workspaceId: "wks_parent" },
       );
@@ -3739,13 +3739,25 @@ describe("create_agent MCP tool", () => {
     });
 
     const tool = registeredTool(server, "create_agent");
+    await expect(
+      tool.handler({
+        ...detachedCurrentWorkspace(),
+        title: "Detached",
+        provider: "codex/gpt-5.4",
+        initialPrompt: "Take over",
+        labels: {
+          [PARENT_AGENT_ID_LABEL]: "spoofed-parent",
+          source: "handoff",
+        },
+      }),
+    ).rejects.toThrow(/reserved JAgentDesk labels/);
+
     await tool.handler({
       ...detachedCurrentWorkspace(),
       title: "Detached",
       provider: "codex/gpt-5.4",
       initialPrompt: "Take over",
       labels: {
-        [PARENT_AGENT_ID_LABEL]: "spoofed-parent",
         source: "handoff",
       },
     });
@@ -4362,7 +4374,7 @@ describe("finish notifications for a child that ends its turn with pending work 
     const subscriptionStore = FinishSubscriptionStore.forHome(workdir, logger);
     configureFinishSubscriptions(agentManager, subscriptionStore);
     const parent = await agentManager.createAgent(
-      { provider: "claude", cwd: existingCwd },
+      { provider: "claude", cwd: existingCwd, modeId: "bypassPermissions" },
       undefined,
       { workspaceId: "wks_parent" },
     );

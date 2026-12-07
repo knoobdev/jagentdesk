@@ -1,5 +1,14 @@
 import { vi } from "vitest";
-import { getAgentProviderDefinition } from "@jagentdesk/protocol/provider-manifest";
+import {
+  AGENT_PROVIDER_DEFINITIONS,
+  DEV_AGENT_PROVIDER_DEFINITIONS,
+  getAgentProviderDefinition,
+} from "@jagentdesk/protocol/provider-manifest";
+import {
+  classifyModePrivilege,
+  isDefaultAgentCreateConfigUnattended,
+  mergeAgentModeMetadata,
+} from "../agent/create-agent-mode.js";
 import {
   type AgentMode,
   type AgentModelDefinition,
@@ -171,6 +180,12 @@ export interface ProviderSnapshotManagerSpies {
   getProvider: ReturnType<typeof vi.fn<[unknown], Promise<ProviderSnapshotEntry>>>;
   listModels: ReturnType<typeof vi.fn<[unknown], Promise<AgentModelDefinition[]>>>;
   listModes: ReturnType<typeof vi.fn<[unknown], Promise<AgentMode[]>>>;
+  classifyMode: ReturnType<
+    typeof vi.fn<
+      Parameters<ProviderSnapshotManager["classifyMode"]>,
+      ReturnType<ProviderSnapshotManager["classifyMode"]>
+    >
+  >;
   resolveCreateConfig: ReturnType<typeof vi.fn<[unknown], Promise<ResolvedProviderCreateConfig>>>;
   resolveDefaultModel: ReturnType<typeof vi.fn<[unknown], Promise<string | undefined>>>;
   getProviderDiagnostic: ReturnType<
@@ -206,6 +221,33 @@ export function createProviderSnapshotManagerStub(): {
   });
   const listModels = vi.fn<[unknown], Promise<AgentModelDefinition[]>>(async () => []);
   const listModes = vi.fn<[unknown], Promise<AgentMode[]>>(async () => []);
+  const classifyMode = vi.fn<
+    Parameters<ProviderSnapshotManager["classifyMode"]>,
+    ReturnType<ProviderSnapshotManager["classifyMode"]>
+  >((input) => {
+    const definition = [...AGENT_PROVIDER_DEFINITIONS, ...DEV_AGENT_PROVIDER_DEFINITIONS].find(
+      (candidate) => candidate.id === input.provider,
+    );
+    const availableModes = mergeAgentModeMetadata(input.availableModes, definition?.modes);
+    const isUnattended = isDefaultAgentCreateConfigUnattended({
+      modeId: input.modeId,
+      config: {
+        provider: input.provider,
+        cwd: input.cwd,
+        ...(input.modeId ? { modeId: input.modeId } : {}),
+        ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+      },
+      controls: input.controls,
+      availableModes,
+    });
+    return classifyModePrivilege({
+      provider: input.provider,
+      modeId: input.modeId,
+      isUnattended,
+      availableModes,
+      defaultModeId: input.useDefaultModeFallback ? definition?.defaultModeId : undefined,
+    });
+  });
   const resolveCreateConfig = vi.fn<[unknown], Promise<ResolvedProviderCreateConfig>>(async () => ({
     modeId: undefined,
     providerOptions: undefined,
@@ -234,6 +276,7 @@ export function createProviderSnapshotManagerStub(): {
     getProvider,
     listModels,
     listModes,
+    classifyMode,
     resolveCreateConfig,
     resolveDefaultModel,
     getProviderDiagnostic,
@@ -259,6 +302,7 @@ export function createProviderSnapshotManagerStub(): {
     getProvider,
     listModels,
     listModes,
+    classifyMode,
     resolveCreateConfig,
     resolveDefaultModel,
     getProviderDiagnostic,
