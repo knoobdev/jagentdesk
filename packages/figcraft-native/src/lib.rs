@@ -37,6 +37,14 @@ pub fn engine_threads() -> u32 {
     budget::engine_threads() as u32
 }
 
+/// Lower the calling thread's priority as the engine's own threads are (utility QoS on macOS, nice
+/// 10 on Linux): the daemon's import workers call it so the whole import runs as background work
+/// (spec 48 §48.2a F1). Never call it on the daemon's main thread.
+#[napi]
+pub fn lower_this_thread() {
+    budget::lower_this_thread();
+}
+
 /// FigCraft's version this module is built from (`vendor/figcraft`).
 #[napi]
 pub fn engine_version() -> String {

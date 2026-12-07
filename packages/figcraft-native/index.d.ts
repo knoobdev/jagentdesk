@@ -112,3 +112,5 @@ export declare function mcpProtocolVersion(): string;
 export declare function releaseMemory(): void;
 /** Threads the engine's parallel work uses: half the cores, at least 2 (spec 48 §48.2a). */
 export declare function engineThreads(): number;
+/** Lower the calling thread's priority as the engine's threads are; for import worker threads, never the main one. */
+export declare function lowerThisThread(): void;
