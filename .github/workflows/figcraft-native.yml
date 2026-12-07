@@ -140,13 +140,16 @@ jobs:
       - name: Unpack crates and fonts
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/figcraft-vendor"
-          zstd -d -c figcraft-vendor.tar.zst | tar -C "$RUNNER_TEMP/figcraft-vendor" -xf -
+          vendor="$RUNNER_TEMP/figcraft-vendor"
+          # GNU tar reads "D:\..." as host:path; give it the POSIX form on Windows.
+          if [[ "$RUNNER_OS" == "Windows" ]]; then vendor="$(cygpath -u "$vendor")"; fi
+          mkdir -p "$vendor"
+          zstd -d -c figcraft-vendor.tar.zst | tar -C "$vendor" -xf -
           crates="$RUNNER_TEMP/figcraft-vendor/crates"
           if [[ "$RUNNER_OS" == "Windows" ]]; then crates="$(cygpath -m "$crates")"; fi
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$cargo_home"
-          sed "s|@CRATES@|$crates|" "$RUNNER_TEMP/figcraft-vendor/.cargo/config.toml" > "$cargo_home/config.toml"
+          sed "s|@CRATES@|$crates|" "$vendor/.cargo/config.toml" > "$cargo_home/config.toml"
           fonts="$RUNNER_TEMP/figcraft-vendor/craft-fonts"
           if [[ "$RUNNER_OS" == "Windows" ]]; then fonts="$(cygpath -m "$fonts")"; fi
           echo "CRAFT_FONTS_DIR=$fonts" >> "$GITHUB_ENV"
@@ -168,7 +171,9 @@ jobs:
           set -euo pipefail
           python3 -m pip install --user ziglang==0.13.0
           # From crates.io, before the build switches cargo to the offline vendor source.
-          CARGO_HOME="$RUNNER_TEMP/zigbuild-home" cargo +"$RUST_TOOLCHAIN" install --locked cargo-zigbuild --root "$HOME/.cargo"
+          # Run outside $HOME: cargo also reads ~/.cargo/config.toml as a parent of the checkout,
+          # and that file now points crates-io at the offline vendor source.
+          (cd /tmp && CARGO_HOME="$RUNNER_TEMP/zigbuild-home" cargo +"$RUST_TOOLCHAIN" install --locked cargo-zigbuild --root "$HOME/.cargo")
 
       - uses: actions/setup-node@v4
         with:
