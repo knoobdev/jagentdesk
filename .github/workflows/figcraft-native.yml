@@ -169,11 +169,10 @@ jobs:
         if: matrix.zig
         run: |
           set -euo pipefail
-          python3 -m pip install --user ziglang==0.13.0
-          # From crates.io, before the build switches cargo to the offline vendor source.
-          # Run outside $HOME: cargo also reads ~/.cargo/config.toml as a parent of the checkout,
-          # and that file now points crates-io at the offline vendor source.
-          (cd /tmp && CARGO_HOME="$RUNNER_TEMP/zigbuild-home" cargo +"$RUST_TOOLCHAIN" install --locked cargo-zigbuild --root "$HOME/.cargo")
+          # cargo-zigbuild's PyPI wheel, not `cargo install`: the unpack step pointed cargo's
+          # crates-io at the offline vendor source, which does not hold cargo-zigbuild.
+          python3 -m pip install --user ziglang==0.13.0 cargo-zigbuild==0.24.1
+          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
 
       - uses: actions/setup-node@v4
         with:
