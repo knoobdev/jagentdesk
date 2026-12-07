@@ -2228,6 +2228,9 @@ export const en = {
     archiveFinishedTooltip: "Archive finished",
   },
   panels: {
+    renderError: {
+      title: "Unable to show this panel",
+    },
     draft: {
       newAgent: "New Agent",
       creatingAgent: "Creating agent",

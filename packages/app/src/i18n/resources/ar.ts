@@ -2211,6 +2211,9 @@ export const ar: TranslationResources = {
     archiveFinishedTooltip: "أرشفة المكتملين",
   },
   panels: {
+    renderError: {
+      title: "تعذّر عرض هذه اللوحة",
+    },
     draft: {
       newAgent: "وكيل جديد",
       creatingAgent: "وكيل الخلق",

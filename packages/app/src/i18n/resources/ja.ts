@@ -2203,6 +2203,9 @@ export const ja: TranslationResources = {
     archiveFinishedTooltip: "完了した項目をアーカイブ",
   },
   panels: {
+    renderError: {
+      title: "このパネルを表示できません",
+    },
     draft: {
       newAgent: "新しいエージェント",
       creatingAgent: "エージェントを作成中",

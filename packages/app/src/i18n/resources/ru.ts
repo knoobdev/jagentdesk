@@ -2253,6 +2253,9 @@ export const ru: TranslationResources = {
     archiveFinishedTooltip: "Архивировать завершенные",
   },
   panels: {
+    renderError: {
+      title: "Не удалось показать эту панель",
+    },
     draft: {
       newAgent: "Новый агент",
       creatingAgent: "Создание агента",

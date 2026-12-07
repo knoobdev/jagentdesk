@@ -2239,6 +2239,9 @@ export const fr: TranslationResources = {
     archiveFinishedTooltip: "Archiver les terminés",
   },
   panels: {
+    renderError: {
+      title: "Impossible d'afficher ce panneau",
+    },
     draft: {
       newAgent: "Nouvel agent",
       creatingAgent: "Cr\u00E9ation de l\u2019agent",

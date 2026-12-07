@@ -1330,6 +1330,9 @@ export const vi = {
     skillTag: "Skill",
   },
   panels: {
+    renderError: {
+      title: "Không thể hiển thị bảng này",
+    },
     file: { editor: { preview: "Xem trước", source: "Mã nguồn" } },
     files: { label: "Files", subtitle: "Workspace files", tooltip: "Browse workspace files" },
     pullRequest: {
