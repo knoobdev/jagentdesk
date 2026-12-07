@@ -256,7 +256,7 @@ export function createHostActions(
         origin.closeHostRoute(routeId);
         assertActive();
       }
-      const frameCodecs = origin.getAdvertisedFrameCodecs();
+      const frameCodecs = origin.getFrameCodecs();
       const client = new DaemonClient({
         url: "ws://routed-host/ws",
         clientId: scopeId,

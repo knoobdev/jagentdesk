@@ -676,6 +676,16 @@ function createDefaultDeps(
       const proxyAddress = tailscaleAdapter.getProxyAddress?.(connection.tailnetAddress) ?? null;
       return new DaemonClient({
         ...base,
+        // The Tailscale proxy listens on loopback but carries the bytes across the tailnet, so
+        // list the codecs explicitly: a loopback URL alone would turn compression off (Paseo #12134).
+        ...(proxyAddress
+          ? {
+              capabilities: {
+                ...appCapabilities,
+                frame_codecs: base.frameCodecs.map((codec) => codec.id),
+              },
+            }
+          : {}),
         url: `${buildDaemonWebSocketUrl(proxyAddress ?? connection.tailnetAddress, {
           useTls: connection.useTls ?? false,
         })}?paired=1`,

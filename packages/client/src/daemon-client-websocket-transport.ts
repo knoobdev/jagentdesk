@@ -3,6 +3,7 @@ import type {
   WebSocketFactory,
   WebSocketLike,
 } from "./daemon-client-transport-types.js";
+import { isLocalWebSocketUrl } from "@jagentdesk/protocol/daemon-endpoints";
 import { extractTransportMessage } from "./daemon-client-transport-utils.js";
 
 export function defaultWebSocketFactory(
@@ -51,6 +52,7 @@ export function createWebSocketTransportFactory(factory: WebSocketFactory): Daem
     }
     return {
       supportsDrain: factory.supportsDrain !== false,
+      local: isLocalWebSocketUrl(url),
       send: (data) => {
         if (typeof ws.readyState === "number" && ws.readyState !== 1) {
           throw new Error(`WebSocket not open (readyState=${ws.readyState})`);
