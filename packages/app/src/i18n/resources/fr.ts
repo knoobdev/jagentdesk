@@ -1447,6 +1447,7 @@ export const fr: TranslationResources = {
         select: "Sélectionner",
         archive: "Archiver",
         archiveWorkspace: "Archiver l’espace de travail",
+        markAsRead: "Marquer comme lu",
         hideFromSidebar: "Masquer de la barre latérale",
         archiving: "Archivage\u2026",
         hiding: "Masquage\u2026",

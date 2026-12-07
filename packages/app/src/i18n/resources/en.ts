@@ -1429,6 +1429,7 @@ export const en = {
         select: "Select",
         archive: "Archive",
         archiveWorkspace: "Archive workspace",
+        markAsRead: "Mark as read",
         hideFromSidebar: "Hide from sidebar",
         archiving: "Archiving...",
         hiding: "Hiding...",

@@ -322,6 +322,7 @@ export const vi = {
         pin: "Ghim lên đầu",
         unpin: "Bỏ ghim",
         archive: "Lưu trữ",
+        markAsRead: "Đánh dấu đã đọc",
         copyPath: "Sao chép đường dẫn",
         copyBranchName: "Sao chép tên nhánh",
       },

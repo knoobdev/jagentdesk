@@ -1481,6 +1481,7 @@ export const ru: TranslationResources = {
         select: "Выбрать",
         archive: "Архив",
         archiveWorkspace: "Архивировать рабочее пространство",
+        markAsRead: "Отметить как прочитанное",
         hideFromSidebar: "Скрыть с боковой панели",
         archiving: "Архивирование...",
         hiding: "Скрытие...",
