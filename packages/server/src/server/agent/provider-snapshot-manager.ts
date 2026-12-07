@@ -455,11 +455,11 @@ export class ProviderSnapshotManager {
     return this.providerRegistry[provider]?.label ?? provider;
   }
 
-  /** Enabled providers that configure their own env, for host usage discovery. */
+  /** Enabled providers that configure their own env or command, for host usage discovery. */
   listProviderEnvironments(): ProviderUsageEnvironment[] {
     return Object.entries(this.providerRegistry).flatMap(([provider, definition]) => {
       const runtimeSettings = definition.configuration?.runtimeSettings;
-      if (!definition.enabled || !runtimeSettings?.env) return [];
+      if (!definition.enabled || (!runtimeSettings?.env && !runtimeSettings?.command)) return [];
       const baseProvider = definition.derivedFromProviderId ?? provider;
       const env = createProviderEnv({ baseEnv: process.env, runtimeSettings });
       const { command, args } = buildProviderUsageLaunch(baseProvider, runtimeSettings, env);
@@ -468,7 +468,7 @@ export class ProviderSnapshotManager {
           provider: baseProvider,
           label: definition.label,
           env,
-          configuredEnvKeys: Object.keys(runtimeSettings.env),
+          configuredEnvKeys: Object.keys(runtimeSettings.env ?? {}),
           launch: { command, args },
         },
       ];

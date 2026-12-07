@@ -51,7 +51,9 @@ import { importSessionFromPersistence } from "../../provider-session-import.js";
 import { runProviderRefreshActivity } from "../../provider-refresh-deadline.js";
 import { runProviderTurn } from "../provider-runner.js";
 import {
+  buildProviderUsageLaunch,
   checkProviderLaunchAvailable,
+  createProviderEnv,
   resolveProviderLaunch,
   type ProviderRuntimeSettings,
   type ResolvedProviderLaunch,
@@ -225,6 +227,7 @@ interface StartTurnResult {
 interface OmpAgentSessionOptions {
   usageEnv?: Record<string, string>;
   runtimeSession: OmpRuntimeSession;
+  runtimeSettings?: ProviderRuntimeSettings;
   hostTools?: OmpHostToolRouter;
   restartRuntime: (
     sessionFile: string | null,
@@ -739,9 +742,12 @@ export class OmpAgentSession implements AgentSession {
       provider: "omp",
       model: modelToId(this.state.model) ?? undefined,
       env: this.usageEnvironment,
+      launch: buildProviderUsageLaunch("omp", this.runtimeSettings, this.usageEnvironment),
       sessionKey: this.usageSessionKey,
     };
   }
+
+  private readonly runtimeSettings?: ProviderRuntimeSettings;
   readonly provider: AgentProvider = OMP_PROVIDER;
 
   readonly capabilities: AgentCapabilityFlags = withOmpCapabilities();
@@ -836,6 +842,7 @@ export class OmpAgentSession implements AgentSession {
 
   constructor(options: OmpAgentSessionOptions) {
     this.runtimeSession = options.runtimeSession;
+    this.runtimeSettings = options.runtimeSettings;
     this.usageEnvironment = createExternalProcessEnv(process.env, options.usageEnv ?? {});
     this.hostTools = options.hostTools;
     this.canStopBackgroundJobs = options.canStopBackgroundJobs;
@@ -2708,6 +2715,14 @@ export class OmpAgentClient implements AgentClient {
     this.runtime = options.runtime;
   }
 
+  async resolveUsageLaunch() {
+    return buildProviderUsageLaunch(
+      "omp",
+      this.runtimeSettings,
+      createProviderEnv({ baseEnv: process.env, runtimeSettings: this.runtimeSettings }),
+    );
+  }
+
   private async configureNativeJAgentDeskTools(
     runtimeSession: OmpRuntimeSession,
     catalog: JAgentDeskToolCatalog | undefined,
@@ -2786,6 +2801,7 @@ export class OmpAgentClient implements AgentClient {
       );
       return new OmpAgentSession({
         runtimeSession,
+        runtimeSettings: this.runtimeSettings,
         hostTools,
         restartRuntime: this.buildRestartRuntime(startInput, config, launchContext),
         config,
@@ -2862,6 +2878,7 @@ export class OmpAgentClient implements AgentClient {
       const initialState = await this.restoreFastMode(runtimeSession, config, resumedState);
       return new OmpAgentSession({
         runtimeSession,
+        runtimeSettings: this.runtimeSettings,
         hostTools,
         restartRuntime: this.buildRestartRuntime(startInput, config, launchContext),
         config,
