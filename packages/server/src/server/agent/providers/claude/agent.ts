@@ -63,6 +63,7 @@ import {
 } from "./models.js";
 import {
   CLAUDE_DISABLED_THINKING_OPTION_ID,
+  CLAUDE_MCP_SERVERS_VIA_INITIALIZE_MIN_VERSION,
   CLAUDE_ULTRACODE_THINKING_OPTION_ID,
   parseClaudeCodeVersion,
   resolveClaudeDisabledThinkingForModel,
@@ -575,8 +576,6 @@ export function progressNudgeHooks(
   return [{ hooks: [hook] }];
 }
 
-type ClaudeMcpServersDelivery = NonNullable<ClaudeOptions["mcpServersDelivery"]>;
-
 interface ClaudeAgentSessionOptions {
   defaults?: { agents?: Record<string, AgentDefinition> };
   runtimeSettings?: ProviderRuntimeSettings;
@@ -592,9 +591,7 @@ interface ClaudeAgentSessionOptions {
   logger: Logger;
   queryFactory?: ClaudeQueryFactory;
   resolveBinary: () => Promise<string>;
-  resolveMcpServersDelivery: (
-    launch: ClaudeLaunchVersionProbe,
-  ) => Promise<ClaudeMcpServersDelivery>;
+  checkMcpServersLaunchVersion: (launch: ClaudeLaunchVersionProbe) => Promise<void>;
   rewindSdk?: ClaudeRewindSdk;
   spawnEnvOverlay?: () => Promise<Record<string, string> | null>;
   /** Spec 42 §3: PreCompact instruction and PostCompact summary. */
@@ -1899,8 +1896,6 @@ export class ClaudeAgentClient implements AgentClient {
     launch: ClaudeLaunchVersionProbe,
   ) => Promise<string | null>;
 
-  private warnedMcpServersOnArgv = false;
-
   private readonly lookupLatestRelease: LatestReleaseLookup;
 
   private readonly rewindSdk: ClaudeRewindSdk;
@@ -1966,7 +1961,7 @@ export class ClaudeAgentClient implements AgentClient {
       logger: this.logger,
       queryFactory: this.queryFactory,
       resolveBinary: this.resolveBinary,
-      resolveMcpServersDelivery: (launch) => this.resolveMcpServersDelivery(launch),
+      checkMcpServersLaunchVersion: (launch) => this.checkMcpServersLaunchVersion(launch),
       rewindSdk: this.rewindSdk,
       spawnEnvOverlay: this.spawnEnvOverlay,
     });
@@ -2002,7 +1997,7 @@ export class ClaudeAgentClient implements AgentClient {
       logger: this.logger,
       queryFactory: this.queryFactory,
       resolveBinary: this.resolveBinary,
-      resolveMcpServersDelivery: (launch) => this.resolveMcpServersDelivery(launch),
+      checkMcpServersLaunchVersion: (launch) => this.checkMcpServersLaunchVersion(launch),
       rewindSdk: this.rewindSdk,
     });
     // History is read when it is first needed: replaying it, a turn, a rewind. An agent whose
@@ -2010,23 +2005,14 @@ export class ClaudeAgentClient implements AgentClient {
     return session;
   }
 
-  private async resolveMcpServersDelivery(
-    launch: ClaudeLaunchVersionProbe,
-  ): Promise<ClaudeMcpServersDelivery> {
+  private async checkMcpServersLaunchVersion(launch: ClaudeLaunchVersionProbe): Promise<void> {
     // The installed version can change between SDK launches in the same session.
     const version = (await this.resolveLaunchVersion(launch).catch(() => null)) ?? undefined;
-    if (supportsClaudeMcpServersViaInitialize(version)) {
-      return "initialize";
+    if (!supportsClaudeMcpServersViaInitialize(version)) {
+      throw new Error(
+        `Update Claude Code to ${CLAUDE_MCP_SERVERS_VIA_INITIALIZE_MIN_VERSION} or later to use MCP servers with JAgentDesk (found ${version}).`,
+      );
     }
-    if (this.warnedMcpServersOnArgv) {
-      return "argv";
-    }
-    this.warnedMcpServersOnArgv = true;
-    this.logger.warn(
-      { claudeCodeVersion: version ?? null },
-      "Claude Code is too old or reports no version; MCP server headers go on its command line",
-    );
-    return "argv";
   }
 
   /**
@@ -2796,7 +2782,7 @@ class ClaudeAgentSession implements AgentSession {
 
   private readonly resolveBinary: () => Promise<string>;
 
-  private readonly resolveMcpServersDelivery: ClaudeAgentSessionOptions["resolveMcpServersDelivery"];
+  private readonly checkMcpServersLaunchVersion: ClaudeAgentSessionOptions["checkMcpServersLaunchVersion"];
 
   private query: Query | null = null;
 
@@ -3007,7 +2993,7 @@ class ClaudeAgentSession implements AgentSession {
     this.logger = options.logger.child({ agentId: this.agentId });
     this.queryFactory = options.queryFactory;
     this.resolveBinary = options.resolveBinary;
-    this.resolveMcpServersDelivery = options.resolveMcpServersDelivery;
+    this.checkMcpServersLaunchVersion = options.checkMcpServersLaunchVersion;
     this.rewindSdk = options.rewindSdk ?? realClaudeRewindSdk;
     this.spawnEnvOverlay = options.spawnEnvOverlay;
     this.compactionHooks = options.compactionHooks;
@@ -4584,13 +4570,14 @@ class ClaudeAgentSession implements AgentSession {
     if (this.config.mcpServers) {
       base.mcpServers = this.normalizeMcpServers(this.config.mcpServers);
       if (Object.keys(base.mcpServers).length > 0) {
-        base.mcpServersDelivery = await this.resolveMcpServersDelivery({
+        await this.checkMcpServersLaunchVersion({
           executable: claudeBinary,
           cwd: this.config.cwd,
           env: sdkEnv,
           runtimeSettings: this.runtimeSettings,
           launchEnv: this.launchEnv,
         });
+        base.mcpServersDelivery = "initialize";
       }
     }
 
