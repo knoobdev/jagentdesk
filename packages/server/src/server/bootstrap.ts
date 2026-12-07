@@ -329,6 +329,7 @@ import {
   isAgentMcpRequestAuthorized,
   type DaemonAuthConfig,
 } from "./auth.js";
+import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
 import { createWebUiMiddleware } from "./web-ui.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import { createGitMutationService } from "./session/git-mutation/git-mutation-service.js";
@@ -1046,8 +1047,24 @@ export async function createJAgentDeskDaemon(
   // remain protected.
   mountWebUi(app, config, logger);
 
+  // The password store is the live hash authority: HTTP bearer auth, WebSocket upgrades and the
+  // agent MCP endpoint read it on every request, so `daemon.auth.password.set` applies without a
+  // restart.
+  const passwordStore =
+    config.auth?.passwordStore ??
+    new DaemonPasswordStore({
+      initialHash: config.auth?.password,
+      managedByEnv: config.auth?.managedByEnv === true,
+      persistHash: (hash) => daemonConfigStore.persistAuthPasswordHash(hash),
+    });
+  const daemonAuth: DaemonAuthConfig = {
+    getPasswordHash: () => passwordStore.getPasswordHash(),
+    verifyPassword: (token) => passwordStore.verify(token),
+    managedByEnv: passwordStore.getStatus().managedByEnv,
+    passwordStore,
+  };
   app.use(
-    createRequireBearerMiddleware(config.auth, (context) => {
+    createRequireBearerMiddleware(daemonAuth, (context) => {
       logger.warn(context, "Rejected HTTP request with invalid daemon password");
     }),
   );
@@ -1064,6 +1081,7 @@ export async function createJAgentDeskDaemon(
 
   app.get("/api/status", (_req, res) => {
     const machineKind = getCachedHostMachineKind();
+    const passwordStatus = passwordStore.getStatus();
     res.json({
       status: "server_info",
       serverId,
@@ -1071,6 +1089,8 @@ export async function createJAgentDeskDaemon(
       version: daemonVersion,
       ...(machineKind ? { machineKind } : {}),
       listen: formatListenTarget(boundListenTarget ?? listenTarget),
+      passwordConfigured: passwordStatus.configured,
+      passwordManagedByEnv: passwordStatus.managedByEnv,
     });
   });
 
@@ -2428,7 +2448,8 @@ export async function createJAgentDeskDaemon(
       // wide open on its agent control plane.
       if (
         !(await isAgentMcpRequestAuthorized({
-          password: config.auth?.password,
+          password: passwordStore.getPasswordHash(),
+          verifyPassword: (token) => passwordStore.verify(token),
           capabilityToken: agentMcpAuthToken,
           authorizationHeader: req.header("authorization"),
         }))
@@ -2633,7 +2654,7 @@ export async function createJAgentDeskDaemon(
                 {
                   host: boundListenTarget.host,
                   port: boundListenTarget.port,
-                  authRequired: !!config.auth?.password,
+                  authRequired: passwordStore.getStatus().configured,
                   elapsed: elapsed(),
                 },
                 `Server listening on http://${boundListenTarget.host}:${boundListenTarget.port}`,
@@ -2642,13 +2663,13 @@ export async function createJAgentDeskDaemon(
               logger.info(
                 {
                   path: boundListenTarget.path,
-                  authRequired: !!config.auth?.password,
+                  authRequired: passwordStore.getStatus().configured,
                   elapsed: elapsed(),
                 },
                 `Server listening on ${boundListenTarget.path}`,
               );
             }
-            if (config.auth?.password) {
+            if (passwordStore.getStatus().configured) {
               logger.info("Daemon password authentication enabled");
             }
 
@@ -2669,7 +2690,7 @@ export async function createJAgentDeskDaemon(
               },
               workspaceAutoName,
               workspaceRuntimeStore,
-              config.auth,
+              daemonAuth,
               speechService,
               terminalManager,
               {

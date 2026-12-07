@@ -1970,6 +1970,61 @@ export const es: TranslationResources = {
       hostDisconnected: "Hostno está conectado",
     },
   },
+  daemonPassword: {
+    access: {
+      title: "Acceso",
+      passwordLabel: "Contraseña",
+      passwordNotSetSummary: "Sin configurar",
+      passwordNotSetHint: "Cualquiera que pueda llegar a este host directamente puede conectarse",
+      passwordSetSummary: "Configurada",
+      passwordSetHint: "Necesaria para las conexiones directas",
+      passwordEnvSummary: "Definida por el entorno",
+      passwordEnvHint: "Controlada por JAGENTDESK_PASSWORD en este host",
+    },
+    password: {
+      setTitle: "Establecer contraseña",
+      changeTitle: "Cambiar contraseña",
+      removeTitle: "Eliminar contraseña",
+      setAction: "Establecer contraseña",
+      setting: "Estableciendo...",
+      saveAction: "Guardar contraseña",
+      saving: "Guardando...",
+      removeAction: "Eliminar contraseña",
+      removing: "Eliminando...",
+      show: "Mostrar contraseña",
+      hide: "Ocultar contraseña",
+      setInfo:
+        "Las demás conexiones directas se cierran de inmediato y necesitarán esta contraseña. Los dispositivos vinculados y este dispositivo siguen conectados.",
+      changeInfo:
+        "Las demás conexiones directas se cierran de inmediato y necesitarán la nueva contraseña. Los dispositivos vinculados y este dispositivo siguen conectados.",
+      removeWarning:
+        "Cualquiera que pueda llegar a la dirección de este host podrá conectarse sin contraseña. Los dispositivos vinculados no se ven afectados.",
+      fields: {
+        current: "Contraseña actual",
+        new: "Nueva contraseña",
+        confirm: "Confirmar contraseña",
+        confirmNew: "Confirmar nueva contraseña",
+      },
+      errors: {
+        currentRequired: "Introduce la contraseña actual.",
+        currentIncorrect: "La contraseña actual es incorrecta.",
+        tooShort: "Usa al menos 8 caracteres.",
+        tooLong: "La contraseña debe tener 72 bytes o menos.",
+        mismatch: "Las contraseñas no coinciden.",
+      },
+      toast: {
+        set: "Contraseña establecida.",
+        setDisconnectedOne: "Contraseña establecida. Se desconectó otro dispositivo.",
+        setDisconnectedOther:
+          "Contraseña establecida. Se desconectaron otros {{count}} dispositivos.",
+        updated: "Contraseña actualizada.",
+        updatedDisconnectedOne: "Contraseña actualizada. Se desconectó otro dispositivo.",
+        updatedDisconnectedOther:
+          "Contraseña actualizada. Se desconectaron otros {{count}} dispositivos.",
+        removed: "Contraseña eliminada.",
+      },
+    },
+  },
   connectedClients: {
     title: "Clientes conectados",
     thisDevice: "Este dispositivo",

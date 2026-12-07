@@ -897,6 +897,11 @@ export interface SessionOptions {
   observeConnectedClients?: (listener: () => void) => () => void;
   /** The socket is on this machine (local IPC or loopback), not the tailnet or relay. */
   isLocalChannel?: boolean;
+  getPasswordStatus?: () => { configured: boolean; managedByEnv: boolean };
+  setDaemonPassword?: (input: {
+    password: string | null;
+    currentPassword?: string;
+  }) => Promise<{ passwordConfigured: boolean; disconnectedSessionCount: number }>;
 }
 
 export type SessionLifecycleIntent =
@@ -1446,6 +1451,8 @@ export class Session {
       listConnectedClients,
       observeConnectedClients,
       isLocalChannel,
+      getPasswordStatus,
+      setDaemonPassword,
     } = options;
     this.clientId = clientId;
     this.scopes = [...scopes];
@@ -1753,6 +1760,8 @@ export class Session {
       listConnectedClients,
       observeConnectedClients,
       isLocalChannel,
+      getPasswordStatus,
+      setDaemonPassword,
     });
     this.hubExecutionController = options.hubExecutionAgents
       ? new HubExecutionController({
@@ -3946,6 +3955,8 @@ export class Session {
         return this.daemonSession.handleGetPairingOfferRequest(msg);
       case "daemon.clients.list.request":
         return this.daemonSession.handleListClientsRequest(msg, this.delivery);
+      case "daemon.auth.password.set.request":
+        return this.daemonSession.handleSetPasswordRequest(msg);
       case "pairing.device.register.request":
         return this.daemonSession.handlePairingRegisterRequest(msg);
       case "pairing.device.cancel.request":

@@ -507,6 +507,9 @@ export interface DaemonServerInfo {
   version: string | null;
   machineKind?: string | null;
   desktopManaged?: boolean;
+  passwordConfigured?: boolean;
+  passwordManagedByEnv?: boolean;
+  permissions?: ServerInfoStatusPayload["permissions"];
   capabilities?: ServerCapabilities;
   features?: ServerInfoStatusPayload["features"];
   /** Spec 15.12: the host's embedded Tailscale node. */
@@ -522,6 +525,13 @@ export function toDaemonServerInfo(serverInfo: ServerInfoStatusPayload): DaemonS
     ...(serverInfo.desktopManaged !== undefined
       ? { desktopManaged: serverInfo.desktopManaged }
       : {}),
+    ...(serverInfo.passwordConfigured !== undefined
+      ? { passwordConfigured: serverInfo.passwordConfigured }
+      : {}),
+    ...(serverInfo.passwordManagedByEnv !== undefined
+      ? { passwordManagedByEnv: serverInfo.passwordManagedByEnv }
+      : {}),
+    ...(serverInfo.permissions ? { permissions: serverInfo.permissions } : {}),
     ...(serverInfo.capabilities ? { capabilities: serverInfo.capabilities } : {}),
     ...(serverInfo.features ? { features: serverInfo.features } : {}),
     ...(serverInfo.tailscale ? { tailscale: serverInfo.tailscale } : {}),
@@ -1088,30 +1098,53 @@ function isSessionServerInfoUnchanged(input: {
   nextVersion: string | null;
   nextMachineKind: string | null;
   nextDesktopManaged: boolean | undefined;
+  nextPasswordConfigured: boolean | undefined;
+  nextPasswordManagedByEnv: boolean | undefined;
+  nextPermissions: ServerInfoStatusPayload["permissions"] | undefined;
   nextCapabilities: ServerCapabilities | undefined;
   nextFeatures: ServerInfoStatusPayload["features"] | undefined;
   nextServerId: string;
 }): boolean {
-  const {
-    currentServerInfo,
-    nextHostname,
-    nextVersion,
-    nextMachineKind,
-    nextDesktopManaged,
-    nextCapabilities,
-    nextFeatures,
-  } = input;
-  const prevHostname = currentServerInfo?.hostname?.trim() || null;
-  const prevVersion = currentServerInfo?.version?.trim() || null;
-  const prevMachineKind = currentServerInfo?.machineKind?.trim() || null;
+  const { currentServerInfo } = input;
+  if (!currentServerInfo) {
+    return false;
+  }
+  const prevHostname = currentServerInfo.hostname?.trim() || null;
+  const prevVersion = currentServerInfo.version?.trim() || null;
+  const prevMachineKind = currentServerInfo.machineKind?.trim() || null;
   return (
-    currentServerInfo?.serverId === input.nextServerId &&
-    prevHostname === nextHostname &&
-    prevVersion === nextVersion &&
-    prevMachineKind === nextMachineKind &&
-    currentServerInfo?.desktopManaged === nextDesktopManaged &&
-    areServerCapabilitiesEqual(currentServerInfo?.capabilities, nextCapabilities) &&
-    areServerInfoFeaturesEqual(currentServerInfo?.features, nextFeatures)
+    currentServerInfo.serverId === input.nextServerId &&
+    prevHostname === input.nextHostname &&
+    prevVersion === input.nextVersion &&
+    prevMachineKind === input.nextMachineKind &&
+    currentServerInfo.desktopManaged === input.nextDesktopManaged &&
+    areServerInfoAuthFieldsEqual(currentServerInfo, input) &&
+    areServerCapabilitiesEqual(currentServerInfo.capabilities, input.nextCapabilities) &&
+    areServerInfoFeaturesEqual(currentServerInfo.features, input.nextFeatures)
+  );
+}
+
+function areServerInfoPermissionsEqual(
+  left: ServerInfoStatusPayload["permissions"] | undefined,
+  right: ServerInfoStatusPayload["permissions"] | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((permission, index) => permission === right[index]);
+}
+
+function areServerInfoAuthFieldsEqual(
+  current: NonNullable<SessionState["serverInfo"]>,
+  input: {
+    nextPasswordConfigured: boolean | undefined;
+    nextPasswordManagedByEnv: boolean | undefined;
+    nextPermissions: ServerInfoStatusPayload["permissions"] | undefined;
+  },
+): boolean {
+  return (
+    current.passwordConfigured === input.nextPasswordConfigured &&
+    current.passwordManagedByEnv === input.nextPasswordManagedByEnv &&
+    areServerInfoPermissionsEqual(current.permissions, input.nextPermissions)
   );
 }
 
@@ -1368,6 +1401,9 @@ export const useSessionStore = create<SessionStore>()(
           const nextVersion = info.version?.trim() || null;
           const nextMachineKind = info.machineKind?.trim() || null;
           const nextDesktopManaged = info.desktopManaged;
+          const nextPasswordConfigured = info.passwordConfigured;
+          const nextPasswordManagedByEnv = info.passwordManagedByEnv;
+          const nextPermissions = info.permissions;
           const nextCapabilities = info.capabilities;
           const nextFeatures = info.features;
           const nextTailscale = info.tailscale;
@@ -1379,6 +1415,9 @@ export const useSessionStore = create<SessionStore>()(
               nextVersion,
               nextMachineKind,
               nextDesktopManaged,
+              nextPasswordConfigured,
+              nextPasswordManagedByEnv,
+              nextPermissions,
               nextCapabilities,
               nextFeatures,
               nextServerId: info.serverId,
@@ -1402,6 +1441,13 @@ export const useSessionStore = create<SessionStore>()(
                   ...(nextDesktopManaged !== undefined
                     ? { desktopManaged: nextDesktopManaged }
                     : {}),
+                  ...(nextPasswordConfigured !== undefined
+                    ? { passwordConfigured: nextPasswordConfigured }
+                    : {}),
+                  ...(nextPasswordManagedByEnv !== undefined
+                    ? { passwordManagedByEnv: nextPasswordManagedByEnv }
+                    : {}),
+                  ...(nextPermissions ? { permissions: nextPermissions } : {}),
                   ...(nextCapabilities ? { capabilities: nextCapabilities } : {}),
                   ...(nextFeatures ? { features: nextFeatures } : {}),
                   ...(nextTailscale ? { tailscale: nextTailscale } : {}),

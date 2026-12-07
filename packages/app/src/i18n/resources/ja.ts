@@ -1962,6 +1962,60 @@ export const ja: TranslationResources = {
       hostDisconnected: "ホストが接続されていません",
     },
   },
+  daemonPassword: {
+    access: {
+      title: "アクセス",
+      passwordLabel: "パスワード",
+      passwordNotSetSummary: "未設定",
+      passwordNotSetHint: "このホストに直接到達できる人は誰でも接続できます",
+      passwordSetSummary: "設定済み",
+      passwordSetHint: "直接接続に必要です",
+      passwordEnvSummary: "環境変数で設定",
+      passwordEnvHint: "このホストの JAGENTDESK_PASSWORD で管理されています",
+    },
+    password: {
+      setTitle: "パスワードを設定",
+      changeTitle: "パスワードを変更",
+      removeTitle: "パスワードを削除",
+      setAction: "パスワードを設定",
+      setting: "設定中...",
+      saveAction: "パスワードを保存",
+      saving: "保存中...",
+      removeAction: "パスワードを削除",
+      removing: "削除中...",
+      show: "パスワードを表示",
+      hide: "パスワードを隠す",
+      setInfo:
+        "他の直接接続はすぐに切断され、このパスワードが必要になります。ペアリング済みのデバイスとこのデバイスは接続されたままです。",
+      changeInfo:
+        "他の直接接続はすぐに切断され、新しいパスワードが必要になります。ペアリング済みのデバイスとこのデバイスは接続されたままです。",
+      removeWarning:
+        "このホストのアドレスに到達できる人は誰でもパスワードなしで接続できるようになります。ペアリング済みのデバイスには影響しません。",
+      fields: {
+        current: "現在のパスワード",
+        new: "新しいパスワード",
+        confirm: "パスワードの確認",
+        confirmNew: "新しいパスワードの確認",
+      },
+      errors: {
+        currentRequired: "現在のパスワードを入力してください。",
+        currentIncorrect: "現在のパスワードが正しくありません。",
+        tooShort: "8文字以上入力してください。",
+        tooLong: "パスワードは72バイト以下にしてください。",
+        mismatch: "パスワードが一致しません。",
+      },
+      toast: {
+        set: "パスワードを設定しました。",
+        setDisconnectedOne: "パスワードを設定しました。他の1台のデバイスを切断しました。",
+        setDisconnectedOther: "パスワードを設定しました。他の{{count}}台のデバイスを切断しました。",
+        updated: "パスワードを更新しました。",
+        updatedDisconnectedOne: "パスワードを更新しました。他の1台のデバイスを切断しました。",
+        updatedDisconnectedOther:
+          "パスワードを更新しました。他の{{count}}台のデバイスを切断しました。",
+        removed: "パスワードを削除しました。",
+      },
+    },
+  },
   connectedClients: {
     title: "接続中のクライアント",
     thisDevice: "このデバイス",

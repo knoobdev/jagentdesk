@@ -1992,6 +1992,60 @@ export const fr: TranslationResources = {
       hostDisconnected: "L\u2019h\u00F4te n\u2019est pas connect\u00E9",
     },
   },
+  daemonPassword: {
+    access: {
+      title: "Accès",
+      passwordLabel: "Mot de passe",
+      passwordNotSetSummary: "Non défini",
+      passwordNotSetHint: "Toute personne pouvant joindre cet hôte directement peut se connecter",
+      passwordSetSummary: "Défini",
+      passwordSetHint: "Requis pour les connexions directes",
+      passwordEnvSummary: "Défini par l’environnement",
+      passwordEnvHint: "Contrôlé par JAGENTDESK_PASSWORD sur cet hôte",
+    },
+    password: {
+      setTitle: "Définir le mot de passe",
+      changeTitle: "Modifier le mot de passe",
+      removeTitle: "Supprimer le mot de passe",
+      setAction: "Définir le mot de passe",
+      setting: "Configuration...",
+      saveAction: "Enregistrer le mot de passe",
+      saving: "Enregistrement...",
+      removeAction: "Supprimer le mot de passe",
+      removing: "Suppression...",
+      show: "Afficher le mot de passe",
+      hide: "Masquer le mot de passe",
+      setInfo:
+        "Les autres connexions directes se ferment immédiatement et auront besoin de ce mot de passe. Les appareils associés et cet appareil restent connectés.",
+      changeInfo:
+        "Les autres connexions directes se ferment immédiatement et auront besoin du nouveau mot de passe. Les appareils associés et cet appareil restent connectés.",
+      removeWarning:
+        "Toute personne pouvant joindre l’adresse de cet hôte pourra se connecter sans mot de passe. Les appareils associés ne sont pas concernés.",
+      fields: {
+        current: "Mot de passe actuel",
+        new: "Nouveau mot de passe",
+        confirm: "Confirmer le mot de passe",
+        confirmNew: "Confirmer le nouveau mot de passe",
+      },
+      errors: {
+        currentRequired: "Saisissez le mot de passe actuel.",
+        currentIncorrect: "Le mot de passe actuel est incorrect.",
+        tooShort: "Utilisez au moins 8 caractères.",
+        tooLong: "Le mot de passe doit faire 72 octets ou moins.",
+        mismatch: "Les mots de passe ne correspondent pas.",
+      },
+      toast: {
+        set: "Mot de passe défini.",
+        setDisconnectedOne: "Mot de passe défini. 1 autre appareil déconnecté.",
+        setDisconnectedOther: "Mot de passe défini. {{count}} autres appareils déconnectés.",
+        updated: "Mot de passe mis à jour.",
+        updatedDisconnectedOne: "Mot de passe mis à jour. 1 autre appareil déconnecté.",
+        updatedDisconnectedOther:
+          "Mot de passe mis à jour. {{count}} autres appareils déconnectés.",
+        removed: "Mot de passe supprimé.",
+      },
+    },
+  },
   connectedClients: {
     title: "Clients connectés",
     thisDevice: "Cet appareil",

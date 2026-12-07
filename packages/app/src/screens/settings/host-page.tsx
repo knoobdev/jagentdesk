@@ -10,6 +10,7 @@ import {
 import { useBuiltinPlugins } from "@/plugins/builtin/hooks";
 import { useHostFeature } from "@/runtime/host-features";
 import { ConnectedClientsSection } from "@/devices/connected-clients-section";
+import { DaemonPasswordSection } from "@/devices/daemon-password-section";
 import { ContinuitySettingsCards } from "@/continuity/continuity-settings-cards";
 import { hostTransportLabelKey } from "@/types/host-connection";
 import {
@@ -250,6 +251,7 @@ export function HostPairDevicePage({ serverId }: { serverId: string }) {
       <SettingsSection title={t("settings.host.pairDevices.title")}>
         <PairDeviceRow serverId={serverId} />
       </SettingsSection>
+      <DaemonPasswordSection serverId={serverId} />
       <PairedDevicesSection serverId={serverId} hostName={host.label} />
       <ConnectedClientsSection serverId={serverId} />
     </View>

@@ -60,6 +60,7 @@ import { type JsonValue } from "@jagentdesk/protocol/agent-types";
 import type { ActiveTurnBehavior } from "@jagentdesk/protocol/messages";
 
 export { DaemonClient };
+export { DaemonRpcError } from "./daemon-client.js";
 export { AgentQueueCollection } from "@jagentdesk/protocol/sync/resources";
 export type {
   SyncCollectionDescriptor,

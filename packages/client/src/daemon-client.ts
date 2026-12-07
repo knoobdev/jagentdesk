@@ -2289,7 +2289,7 @@ export class DaemonConnectionError extends Error {
   }
 }
 
-class DaemonRpcError extends Error {
+export class DaemonRpcError extends Error {
   readonly requestId: string;
   readonly requestType?: string;
   readonly code?: string;
@@ -3356,6 +3356,29 @@ export class DaemonClient {
       responseType: "daemon.clients.list.response",
     });
     return { sessions: result.sessions };
+  }
+
+  /**
+   * Sets, changes (`password`) or removes (`null`) the daemon password live. Changing or removing
+   * an existing password needs `currentPassword`. The daemon closes every other Direct session.
+   */
+  async setDaemonPassword(input: {
+    password: string | null;
+    currentPassword?: string;
+  }): Promise<{ passwordConfigured: boolean; disconnectedSessionCount: number }> {
+    this.requireDaemonPasswordManagementSupport();
+    const result = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "daemon.auth.password.set.request",
+        password: input.password,
+        ...(input.currentPassword !== undefined ? { currentPassword: input.currentPassword } : {}),
+      },
+      responseType: "daemon.auth.password.set.response",
+    });
+    return {
+      passwordConfigured: result.passwordConfigured,
+      disconnectedSessionCount: result.disconnectedSessionCount,
+    };
   }
 
   observeConnectedClients(options?: {
@@ -13742,6 +13765,13 @@ export class DaemonClient {
 
   getLastServerInfoMessage(): ServerInfoStatusPayload | null {
     return this.lastServerInfoMessage;
+  }
+
+  private requireDaemonPasswordManagementSupport(): void {
+    // COMPAT(daemonPasswordManagement): added in v0.12.14 (Paseo v0.20.0), remove gate after 2027-06-15.
+    if (this.lastServerInfoMessage?.features?.daemonPasswordManagement !== true) {
+      throw new Error("Update the host to manage the daemon password.");
+    }
   }
 
   private requireHubRelationshipSupport(): void {

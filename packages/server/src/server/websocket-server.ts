@@ -129,12 +129,8 @@ import {
 } from "@jagentdesk/protocol/agent-attention-notification";
 import { createGitHubService } from "../services/github-service.js";
 import { type ForgeService } from "../services/forge-service.js";
-import {
-  extractWsBearerProtocol,
-  extractWsBearerToken,
-  isBearerTokenValid,
-  type DaemonAuthConfig,
-} from "./auth.js";
+import { extractWsBearerProtocol, extractWsBearerToken, type DaemonAuthConfig } from "./auth.js";
+import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
 import {
   WebSocketRuntimeMetricsWindow,
   type WebSocketRuntimeCounters,
@@ -186,6 +182,14 @@ import { configureDurableAgentMessages, getAgentMessageDelivery } from "./agent/
 type PluginRuntimePort = NonNullable<SessionOptions["pluginRuntime"]>;
 
 const WS_CLOSE_DAEMON_AUTH_FAILED = 4401;
+const WS_CLOSE_TRY_AGAIN_LATER = 1013;
+
+/**
+ * How a Direct WebSocket (the daemon's own /ws listener) passed the daemon password gate at
+ * upgrade. Relay, Tailscale, plugin, hub and routed-host sockets never pass that gate (pairing
+ * and host links authenticate them), so they carry no value and a password change leaves them.
+ */
+type DirectSocketAuth = "password" | "unprotected";
 // Give clients intermediate messages that count as progress during large transfers.
 const DIRECT_WEBSOCKET_FRAME_BYTES = 512 * 1024;
 
@@ -230,6 +234,8 @@ interface PendingConnection {
   connectionLogger: pino.Logger;
   helloTimeout: ReturnType<typeof setTimeout> | null;
   identity: WebSocketConnectionIdentity;
+  /** Set for sockets that arrived on the Direct /ws listener; see `DirectSocketAuth`. */
+  directAuth?: DirectSocketAuth;
   /** Challenge nonce issued to this socket when it attached over the tailnet. */
   challengeNonce?: string;
   pairingRequestId?: string;
@@ -582,6 +588,8 @@ interface TrustedSessionConnection {
   connectionLogger: pino.Logger;
   sockets: Set<WebSocketLike>;
   externalDisconnectCleanupTimeout: ReturnType<typeof setTimeout> | null;
+  /** The Direct password gate this session's latest socket passed; null off the Direct listener. */
+  directAuth: DirectSocketAuth | null;
 }
 
 interface HubConnection {
@@ -634,6 +642,8 @@ interface SocketSessionOptions {
   hubRelationships?: HubRelationshipManagement;
   /** The socket is on this machine (local IPC or loopback), not the tailnet or relay. */
   isLocalChannel?: boolean;
+  getPasswordStatus?: SessionOptions["getPasswordStatus"];
+  setDaemonPassword?: SessionOptions["setDaemonPassword"];
 }
 
 interface ClosePhysicalSocketParams {
@@ -718,6 +728,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly hostLinks = new Map<WebSocketLike, DaemonLinkEndpoint>();
   // ADR-0065: browser tabs of a workspace on this host reach its loopback through this tunnel.
   private readonly networkTunnel = new NetworkTunnelService();
+  private readonly passwordStore: DaemonPasswordStore;
   private readonly handedOffTunnelSockets = new WeakSet<WebSocketLike>();
   private readonly connectedHosts: ConnectedHosts;
   private readonly sasPairing: SasPairing | null;
@@ -1109,6 +1120,13 @@ export class VoiceAssistantWebSocketServer {
       this.logger,
     );
     this.daemonConfigStore = daemonConfigStore;
+    this.passwordStore =
+      auth?.passwordStore ??
+      new DaemonPasswordStore({
+        initialHash: auth?.password,
+        managedByEnv: auth?.managedByEnv === true,
+        persistHash: (hash) => daemonConfigStore.persistAuthPasswordHash(hash),
+      });
     this.mcpBaseUrl = mcpBaseUrl;
     this.assignOptionalServices({
       speech,
@@ -1248,22 +1266,22 @@ export class VoiceAssistantWebSocketServer {
   private createWebSocketServer(
     server: HTTPServer,
     wsConfig: WebSocketServerConfig,
-    auth: DaemonAuthConfig | undefined,
+    _auth: DaemonAuthConfig | undefined,
   ): WebSocketServer {
     const { allowedOrigins, hostnames } = wsConfig;
-    const password = auth?.password;
     const wss = new WebSocketServer({
       maxPayload: MAX_WEBSOCKET_MESSAGE_BYTES,
       server,
       path: "/ws",
-      handleProtocols: (protocols) => selectWebSocketProtocol(protocols, password),
+      handleProtocols: (protocols) =>
+        selectWebSocketProtocol(protocols, this.passwordStore.getPasswordHash()),
       verifyClient: ({ req }, callback) => {
         this.verifyWsUpgrade(req, allowedOrigins, hostnames, callback);
       },
     });
     wss.on("connection", (ws, request) => {
       const socket = Object.assign(ws, { maxFrameBytes: DIRECT_WEBSOCKET_FRAME_BYTES });
-      void this.attachAuthenticatedSocket(socket, request, password);
+      void this.attachAuthenticatedSocket(socket, request);
     });
     return wss;
   }
@@ -1340,28 +1358,60 @@ export class VoiceAssistantWebSocketServer {
     }
   }
 
-  private async attachAuthenticatedSocket(
-    ws: WebSocket,
-    request: IncomingMessage,
-    password: string | undefined,
-  ): Promise<void> {
-    if (password) {
+  private async attachAuthenticatedSocket(ws: WebSocket, request: IncomingMessage): Promise<void> {
+    const password = this.passwordStore.getPasswordHash();
+    if (!password) {
+      await this.attachSocket(ws, request, undefined, false, "unprotected");
+      return;
+    }
+    // Password verification is asynchronous (bcrypt through the attempt limiter). Buffer frames
+    // until the socket has a pending hello handler so an eager client cannot lose its hello.
+    ws.pause();
+    try {
       const requestMetadata = extractSocketRequestMetadata(request);
       const protocol = extractWsBearerProtocol(request.headers["sec-websocket-protocol"]);
       const token = extractWsBearerToken(protocol);
-      const isAuthorized = isBearerTokenValid({ password, token });
-      if (!isAuthorized) {
-        const reason = token === null ? "Password required" : "Incorrect password";
+      if (token === null) {
         this.logger.warn(
-          { ...requestMetadata, hasToken: token !== null },
+          { ...requestMetadata, hasToken: false },
           "Rejected WebSocket connection with invalid daemon password",
         );
-        ws.close(WS_CLOSE_DAEMON_AUTH_FAILED, reason);
+        ws.close(WS_CLOSE_DAEMON_AUTH_FAILED, "Password required");
         return;
       }
+      const versionBefore = this.passwordStore.getVersion();
+      const verification = await this.passwordStore.verify(token);
+      if (!verification.ok) {
+        if (verification.throttled) {
+          this.logger.warn(
+            { ...requestMetadata, hasToken: true },
+            "Throttled WebSocket connection due to password verification load",
+          );
+          ws.close(WS_CLOSE_TRY_AGAIN_LATER, "Too many password attempts");
+          return;
+        }
+        this.logger.warn(
+          { ...requestMetadata, hasToken: true },
+          "Rejected WebSocket connection with invalid daemon password",
+        );
+        ws.close(WS_CLOSE_DAEMON_AUTH_FAILED, "Incorrect password");
+        return;
+      }
+      if (
+        this.passwordStore.getVersion() !== versionBefore &&
+        this.passwordStore.getPasswordHash()
+      ) {
+        this.logger.warn(
+          { ...requestMetadata, hasToken: true },
+          "Rejected WebSocket connection after daemon password rotated during authentication",
+        );
+        ws.close(WS_CLOSE_DAEMON_AUTH_FAILED, "Incorrect password");
+        return;
+      }
+      await this.attachSocket(ws, request, undefined, false, "password");
+    } finally {
+      ws.resume();
     }
-
-    await this.attachSocket(ws, request);
   }
 
   public broadcast(message: WSOutboundMessage): void {
@@ -2195,6 +2245,7 @@ export class VoiceAssistantWebSocketServer {
     request?: unknown,
     metadata?: ExternalSocketMetadata,
     isPluginSocket = false,
+    directAuth?: DirectSocketAuth,
   ): Promise<void> {
     if (!this.acceptingConnections) {
       try {
@@ -2227,6 +2278,7 @@ export class VoiceAssistantWebSocketServer {
       connectionLogger,
       helloTimeout: null,
       identity,
+      ...(directAuth ? { directAuth } : {}),
     };
     const helloTimeoutMs = signedHelloRequired
       ? TAILNET_PAIRING_HELLO_TIMEOUT_MS
@@ -2386,6 +2438,7 @@ export class VoiceAssistantWebSocketServer {
       connectionLogger,
       sockets: new Set([ws]),
       externalDisconnectCleanupTimeout: null,
+      directAuth: null,
     };
     session.updateClientCapabilities(clientCapabilities, ws);
     this.connectedClientsNotifier.notify();
@@ -2537,6 +2590,7 @@ export class VoiceAssistantWebSocketServer {
         this.networkTunnel.createTicket({
           principalId: options.sourceId ?? "local",
           permissions,
+          sessionId: created?.getSessionId(),
         }),
       pushNotifications: this.pushNotifications,
       tunnelManager: this.tunnelManager,
@@ -2590,6 +2644,13 @@ export class VoiceAssistantWebSocketServer {
         this.listConnectedClientsForSession(created, listOptions),
       observeConnectedClients: (listener) => this.connectedClientsNotifier.observe(listener),
       isLocalChannel: options.isLocalChannel === true,
+      getPasswordStatus: () => this.passwordStore.getStatus(),
+      setDaemonPassword: (input) => {
+        if (!created) {
+          throw new Error("Session is not initialized");
+        }
+        return this.handleSessionSetDaemonPassword(created.getSessionId(), input);
+      },
       serviceProxy: this.serviceProxy ?? undefined,
       scriptRuntimeStore: this.scriptRuntimeStore ?? undefined,
       workspaceSetupSnapshots: this.workspaceSetupSnapshots,
@@ -2686,6 +2747,7 @@ export class VoiceAssistantWebSocketServer {
     this.frameSockets.delete(ws);
     this.networkTunnel.attachTunnelSocket(ws, {
       principalId: redeemed.principalId,
+      sessionId: redeemed.sessionId,
       logger: pending.connectionLogger,
     });
   }
@@ -2939,6 +3001,7 @@ export class VoiceAssistantWebSocketServer {
         (pending.identity.peer === "local_ipc" || pending.identity.peer === "loopback"),
     });
     connection.principalId = principalId;
+    connection.directAuth = pending.directAuth ?? null;
     connection.session.setRouted(ws instanceof VirtualHostSocket);
     this.sessions.set(ws, connection);
     this.externalSessionsByKey.set(`${principalId}:${clientId}`, connection);
@@ -3027,6 +3090,7 @@ export class VoiceAssistantWebSocketServer {
     this.sessions.set(ws, existing);
     existing.clientType = message.clientType;
     if (message.clientInfo) existing.clientInfo = message.clientInfo;
+    existing.directAuth = pending.directAuth ?? null;
     this.connectedClientsNotifier.notify();
     pending.identity.sessionId = existing.session.getSessionId();
     this.syncBrowserToolsClientRegistration(existing);
@@ -3052,6 +3116,8 @@ export class VoiceAssistantWebSocketServer {
       ...(machineKind ? { machineKind } : {}),
       // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.
       desktopManaged: this.daemonRuntimeConfig?.desktopManaged === true,
+      passwordConfigured: this.passwordStore.getStatus().configured,
+      passwordManagedByEnv: this.passwordStore.getStatus().managedByEnv,
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
       // Spec 07.8.6 / 15.12: this host's embedded Tailscale node.
       ...(() => {
@@ -3333,6 +3399,8 @@ export class VoiceAssistantWebSocketServer {
         backgroundWorkspaces: true,
         // COMPAT(connectedClients): added in v0.12.11, remove gate after 2027-06-04.
         connectedClients: true,
+        // COMPAT(daemonPasswordManagement): added in v0.12.14 (Paseo v0.20.0), remove gate after 2027-06-15.
+        daemonPasswordManagement: true,
         // COMPAT(pluginToolGroups): added in v0.12.11, remove gate after 2027-06-04.
         pluginToolGroups: true,
         // COMPAT(tailscaleHost): added in v0.12.14, remove gate after 2027-06-06.
@@ -3398,6 +3466,84 @@ export class VoiceAssistantWebSocketServer {
   /** Re-sends `server_info` to every client, e.g. when the Tailscale state changes (07.8.7). */
   public broadcastServerInfo(): void {
     this.broadcast(this.createServerInfoMessage());
+  }
+
+  private async handleSessionSetDaemonPassword(
+    callerSessionId: string,
+    input: { password: string | null; currentPassword?: string },
+  ): Promise<{ passwordConfigured: boolean; disconnectedSessionCount: number }> {
+    // JAgentDesk has no local credential: any caller changing or removing an existing password
+    // proves the current one.
+    const result = await this.passwordStore.setPassword({
+      password: input.password,
+      currentPassword: input.currentPassword,
+      isLocalCredential: false,
+    });
+    if (!result.changed) {
+      return { passwordConfigured: result.passwordConfigured, disconnectedSessionCount: 0 };
+    }
+    if (result.passwordConfigured) {
+      const disconnectedSessionCount = await this.evictSessionsAfterPasswordChange({
+        exceptSessionId: callerSessionId,
+        closeReason: result.previousConfigured ? "Incorrect password" : "Password required",
+      });
+      return { passwordConfigured: true, disconnectedSessionCount };
+    }
+    this.broadcastServerInfo();
+    return { passwordConfigured: false, disconnectedSessionCount: 0 };
+  }
+
+  /**
+   * Drops every Direct session (live, retained for reconnect, or mid-handshake) except the
+   * caller's, so a new or rotated password takes effect at once. Paired relay/Tailscale sessions,
+   * plugin and hub sessions, and routed host links did not pass the password gate and stay.
+   */
+  public async evictSessionsAfterPasswordChange(options: {
+    exceptSessionId?: string;
+    closeReason: "Password required" | "Incorrect password";
+  }): Promise<number> {
+    for (const [ws, pending] of Array.from(this.pendingConnections.entries())) {
+      if (!pending.directAuth) continue;
+      this.clearPendingConnection(ws);
+      this.socketIdentities.delete(ws);
+      this.applicationSocketLease.release(ws);
+      try {
+        ws.close(WS_CLOSE_DAEMON_AUTH_FAILED, options.closeReason);
+      } catch {
+        // ignore close errors on already-closing sockets
+      }
+    }
+
+    const connections = new Set<TrustedSessionConnection>();
+    for (const connection of this.sessions.values()) {
+      if (connection.kind === "trusted") connections.add(connection);
+    }
+    for (const connection of this.externalSessionsByKey.values()) connections.add(connection);
+    const evicted = [...connections].filter(
+      (connection) =>
+        connection.directAuth !== null &&
+        connection.session.getSessionId() !== options.exceptSessionId,
+    );
+    for (const connection of evicted) {
+      for (const socket of Array.from(connection.sockets)) {
+        this.hostLinks.get(socket)?.close("permission_denied");
+        this.hostLinks.delete(socket);
+        this.sessions.delete(socket);
+        this.socketIdentities.delete(socket);
+        this.applicationSocketLease.release(socket);
+        try {
+          socket.close(WS_CLOSE_DAEMON_AUTH_FAILED, options.closeReason);
+        } catch {
+          // ignore close errors
+        }
+      }
+      this.networkTunnel.revokeSession(connection.session.getSessionId());
+      await this.cleanupConnection(connection, "Session evicted after daemon password change");
+    }
+
+    this.broadcastServerInfo();
+    this.connectedClientsNotifier.notify();
+    return evicted.length;
   }
 
   private broadcastDaemonConfigChanged(config: MutableDaemonConfig): void {

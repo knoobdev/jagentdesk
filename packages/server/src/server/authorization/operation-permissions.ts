@@ -1,7 +1,11 @@
 import { type SessionInboundMessage, type SessionOutboundMessage } from "../messages.js";
 import { type DaemonPermission } from "./index.js";
 
-export type PermissionRequirement = DaemonPermission | readonly DaemonPermission[] | null;
+export type PermissionRequirement =
+  | DaemonPermission
+  | readonly DaemonPermission[]
+  | { readonly all: readonly DaemonPermission[] }
+  | null;
 
 type InboundOperation = SessionInboundMessage["type"];
 
@@ -358,6 +362,7 @@ const INBOUND_PERMISSION = {
   create_terminal_request: "workspace.write",
   "daemon.config.reload.request": "daemon.manage",
   "daemon.get_pairing_offer.request": "access.manage",
+  "daemon.auth.password.set.request": { all: ["daemon.manage", "access.manage"] },
   "daemon.clients.list.request": "access.manage",
   "host.tsnet.get_status.request": "daemon.read",
   "host.tsnet.login.request": "daemon.manage",
@@ -948,6 +953,7 @@ const INBOUND_PERMISSION = {
 } as const satisfies Record<InboundOperation, PermissionRequirement>;
 
 const OUTBOUND_PERMISSION = {
+  "daemon.auth.password.set.response": { all: ["daemon.manage", "access.manage"] },
   "daemon.clients.list.response": "access.manage",
   "host.tsnet.get_status.response": "daemon.read",
   "host.tsnet.login.response": "daemon.manage",
