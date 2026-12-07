@@ -196,6 +196,8 @@ import {
   PostRestoreRevealHoldsProvider,
 } from "@/screens/workspace/post-restore-reveal-holds";
 import { renderWorkspaceRouteGate } from "@/screens/workspace/workspace-route-state-views";
+import { useHostPasswordSheetStore } from "@/hosts/host-password-refusal";
+import { HostPasswordRefusalBanner } from "@/hosts/host-password-sheet";
 import { useWorkspaceRecovery } from "@/workspace-recovery/use-workspace-recovery";
 import type { WorkspaceRecoveryModel } from "@/workspace-recovery/model";
 import {
@@ -1678,6 +1680,7 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
   handleRetryHost: () => void;
   handleManageHost: () => void;
   handleRelogin: () => void;
+  handleEnterPassword: () => void;
   handleRemoveHost: () => void;
   handleRecreateLocalHost: () => void;
   handleDismissMissingWorkspace: () => void;
@@ -1710,6 +1713,10 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
   const handleRelogin = useCallback(() => {
     router.push("/tailscale-login" as Href);
   }, [router]);
+  const openHostPasswordSheet = useHostPasswordSheetStore((state) => state.open);
+  const handleEnterPassword = useCallback(() => {
+    if (normalizedServerId) openHostPasswordSheet(normalizedServerId);
+  }, [normalizedServerId, openHostPasswordSheet]);
   const handleRemoveHost = useCallback(() => {
     if (!normalizedServerId) {
       return;
@@ -1793,6 +1800,7 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
     handleRetryHost,
     handleManageHost,
     handleRelogin,
+    handleEnterPassword,
     handleRemoveHost,
     handleRecreateLocalHost,
     handleDismissMissingWorkspace,
@@ -2236,6 +2244,7 @@ function WorkspaceScreenContent({
     handleRetryHost,
     handleManageHost,
     handleRelogin,
+    handleEnterPassword,
     handleRemoveHost,
     handleRecreateLocalHost,
     handleDismissMissingWorkspace,
@@ -4075,6 +4084,7 @@ function WorkspaceScreenContent({
       onRetryHost: handleRetryHost,
       onManageHost: handleManageHost,
       onRelogin: handleRelogin,
+      onEnterPassword: handleEnterPassword,
       onRemoveHost: handleRemoveHost,
       onRecreateLocalHost: handleRecreateLocalHost,
       onDismissMissingWorkspace: handleDismissMissingWorkspace,
@@ -4617,6 +4627,7 @@ function WorkspaceScreenContent({
         />
       ) : null}
 
+      <HostPasswordRefusalBanner serverId={normalizedServerId} />
       <View style={styles.centerContent}>
         {isMobile ? (
           <View style={styles.content}>{content}</View>

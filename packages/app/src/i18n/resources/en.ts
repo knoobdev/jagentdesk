@@ -1988,6 +1988,20 @@ export const en = {
       hostDisconnected: "Host is not connected",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Password required",
+    incorrectTitle: "Incorrect password",
+    description:
+      "{{hostName}} asks for its daemon password on this Direct connection. Enter the current password to reconnect.",
+    enterAction: "Enter password",
+    fieldLabel: "Daemon password",
+    connectAction: "Connect",
+    connecting: "Connecting...",
+    errors: {
+      required: "Enter the daemon password.",
+      incorrect: "That password was not accepted.",
+    },
+  },
   daemonPassword: {
     access: {
       title: "Access",

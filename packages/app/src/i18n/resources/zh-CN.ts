@@ -1907,6 +1907,19 @@ export const zhCN: TranslationResources = {
       hostDisconnected: "Host 未连接",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "需要密码",
+    incorrectTitle: "密码错误",
+    description: "{{hostName}} 在此直接连接上要求守护进程密码。输入当前密码以重新连接。",
+    enterAction: "输入密码",
+    fieldLabel: "守护进程密码",
+    connectAction: "连接",
+    connecting: "正在连接...",
+    errors: {
+      required: "请输入守护进程密码。",
+      incorrect: "该密码未被接受。",
+    },
+  },
   daemonPassword: {
     access: {
       title: "访问",

@@ -1971,6 +1971,20 @@ export const ar: TranslationResources = {
       hostDisconnected: "Host غير متصل",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "كلمة المرور مطلوبة",
+    incorrectTitle: "كلمة المرور غير صحيحة",
+    description:
+      "يطلب {{hostName}} كلمة مرور الخدمة على هذا الاتصال المباشر. أدخل كلمة المرور الحالية لإعادة الاتصال.",
+    enterAction: "إدخال كلمة المرور",
+    fieldLabel: "كلمة مرور الخدمة",
+    connectAction: "اتصال",
+    connecting: "جارٍ الاتصال...",
+    errors: {
+      required: "أدخل كلمة مرور الخدمة.",
+      incorrect: "لم تُقبل كلمة المرور هذه.",
+    },
+  },
   daemonPassword: {
     access: {
       title: "الوصول",

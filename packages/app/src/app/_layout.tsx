@@ -119,6 +119,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { useOpenAgentListGesture } from "@/mobile-panels/gestures";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { PairDeviceModal } from "@/desktop/components/pair-device-modal";
+import { HostPasswordSheetHost } from "@/hosts/host-password-sheet";
 import {
   getTailnetMode,
   refreshTailscaleStatus,
@@ -573,6 +574,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       <AddProjectFlowHost />
       <PairDeviceRequestAutoOpener />
       <GlobalPairDeviceModal />
+      <HostPasswordSheetHost />
       <HostChooserModal />
       <ProviderSettingsHost />
       <WorkspaceSetupDialog />

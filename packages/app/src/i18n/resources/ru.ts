@@ -2011,6 +2011,20 @@ export const ru: TranslationResources = {
       hostDisconnected: "Host не подключен",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Требуется пароль",
+    incorrectTitle: "Неверный пароль",
+    description:
+      "{{hostName}} запрашивает пароль демона для этого прямого подключения. Введите текущий пароль, чтобы переподключиться.",
+    enterAction: "Ввести пароль",
+    fieldLabel: "Пароль демона",
+    connectAction: "Подключиться",
+    connecting: "Подключение...",
+    errors: {
+      required: "Введите пароль демона.",
+      incorrect: "Этот пароль не принят.",
+    },
+  },
   daemonPassword: {
     access: {
       title: "Доступ",

@@ -1962,6 +1962,20 @@ export const ja: TranslationResources = {
       hostDisconnected: "ホストが接続されていません",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "パスワードが必要です",
+    incorrectTitle: "パスワードが正しくありません",
+    description:
+      "{{hostName}} はこの直接接続でデーモンのパスワードを求めています。再接続するには現在のパスワードを入力してください。",
+    enterAction: "パスワードを入力",
+    fieldLabel: "デーモンのパスワード",
+    connectAction: "接続",
+    connecting: "接続中...",
+    errors: {
+      required: "デーモンのパスワードを入力してください。",
+      incorrect: "そのパスワードは受け付けられませんでした。",
+    },
+  },
   daemonPassword: {
     access: {
       title: "アクセス",

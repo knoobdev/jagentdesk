@@ -1992,6 +1992,20 @@ export const fr: TranslationResources = {
       hostDisconnected: "L\u2019h\u00F4te n\u2019est pas connect\u00E9",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Mot de passe requis",
+    incorrectTitle: "Mot de passe incorrect",
+    description:
+      "{{hostName}} demande le mot de passe du daemon pour cette connexion directe. Saisissez le mot de passe actuel pour vous reconnecter.",
+    enterAction: "Saisir le mot de passe",
+    fieldLabel: "Mot de passe du daemon",
+    connectAction: "Se connecter",
+    connecting: "Connexion...",
+    errors: {
+      required: "Saisissez le mot de passe du daemon.",
+      incorrect: "Ce mot de passe n’a pas été accepté.",
+    },
+  },
   daemonPassword: {
     access: {
       title: "Accès",

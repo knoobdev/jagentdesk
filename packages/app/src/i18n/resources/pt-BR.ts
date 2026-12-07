@@ -1954,6 +1954,20 @@ export const ptBR: TranslationResources = {
       hostDisconnected: "Host não está conectado",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Senha necessária",
+    incorrectTitle: "Senha incorreta",
+    description:
+      "{{hostName}} pede a senha do daemon nesta conexão direta. Digite a senha atual para reconectar.",
+    enterAction: "Digitar senha",
+    fieldLabel: "Senha do daemon",
+    connectAction: "Conectar",
+    connecting: "Conectando...",
+    errors: {
+      required: "Digite a senha do daemon.",
+      incorrect: "Essa senha não foi aceita.",
+    },
+  },
   daemonPassword: {
     access: {
       title: "Acesso",

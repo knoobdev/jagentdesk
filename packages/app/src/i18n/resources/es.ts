@@ -1970,6 +1970,20 @@ export const es: TranslationResources = {
       hostDisconnected: "Hostno está conectado",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Se requiere contraseña",
+    incorrectTitle: "Contraseña incorrecta",
+    description:
+      "{{hostName}} pide la contraseña del daemon en esta conexión directa. Introduce la contraseña actual para volver a conectarte.",
+    enterAction: "Introducir contraseña",
+    fieldLabel: "Contraseña del daemon",
+    connectAction: "Conectar",
+    connecting: "Conectando...",
+    errors: {
+      required: "Introduce la contraseña del daemon.",
+      incorrect: "No se aceptó esa contraseña.",
+    },
+  },
   daemonPassword: {
     access: {
       title: "Acceso",
