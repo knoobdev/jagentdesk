@@ -5,6 +5,7 @@ import { encodeSchema, type KiwiValue } from "../figma/live/kiwi.js";
 import { decodeFrame, encodeFrame, figWireFrame } from "../figma/live/wire.js";
 import { guidKey } from "../figma/live/session.js";
 import { fakeMultiplayerSchema } from "./fake-multiplayer-schema.js";
+import { FakePresence } from "./fake-presence.js";
 
 // A local stand-in for Figma's multiplayer server (spec A48.3d): checks the session cookie on the
 // upgrade, sends the Kiwi schema in a `fig-wire` first frame, JOIN_START with a session id, the
@@ -89,6 +90,8 @@ export interface FakeMultiplayer {
   lastCookie: string | null;
   /** `close`: drop every connection right after the upgrade; `reject`: answer 403. */
   mode: "normal" | "close" | "reject";
+  /** Other people on the file (spec A48.e1). */
+  presence: FakePresence;
   close(): Promise<void>;
 }
 
@@ -104,7 +107,9 @@ export async function startFakeMultiplayer(port = 0): Promise<FakeMultiplayer> {
     received: [],
     lastCookie: null,
     mode: "normal",
+    presence: new FakePresence(),
     close: async () => {
+      state.presence.stop();
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
@@ -136,6 +141,7 @@ export async function startFakeMultiplayer(port = 0): Promise<FakeMultiplayer> {
       nodeChanges: [...scene.values()],
     });
     send({ type: "JOIN_END" });
+    state.presence.join(ws, schema);
     ws.on("message", (data, isBinary) => {
       if (!isBinary) return;
       const message = decodeFrame(schema, new Uint8Array(data as Buffer));

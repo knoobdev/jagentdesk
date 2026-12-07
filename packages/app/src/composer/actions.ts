@@ -1,6 +1,6 @@
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import type { SelectedFile } from "@/attachments/selected-file";
-import { prepareImageAttachmentsForSend } from "@/attachments/service";
+import { prepareImageAttachmentsForSend, withRetainedAttachments } from "@/attachments/service";
 import { optimisticEnqueueAgentMessage } from "@/agent-queue";
 import type { SyncClient } from "@/sync";
 import type {
@@ -257,8 +257,10 @@ async function prepareImagePayload(
   input: Pick<DispatchComposerAgentMessageInput, "client" | "uploadImages">,
   images: AttachmentMetadata[],
 ) {
-  if (input.uploadImages) return { attachments: await input.uploadImages(images) };
-  return await prepareImageAttachmentsForSend({ client: input.client, images });
+  return await withRetainedAttachments(images, async () => {
+    if (input.uploadImages) return { attachments: await input.uploadImages(images) };
+    return await prepareImageAttachmentsForSend({ client: input.client, images });
+  });
 }
 
 /** Images the host already holds render as images, the way its timeline echo does. */

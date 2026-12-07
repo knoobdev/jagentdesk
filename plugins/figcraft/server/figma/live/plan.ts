@@ -1,5 +1,5 @@
 import type { FigcraftFigmaNotSaved } from "@jagentdesk/protocol/figcraft/rpc-schemas";
-import type { FigcraftDocumentJson, FigcraftDocumentNode } from "../../cli.js";
+import type { FigcraftDocumentJson, FigcraftDocumentNode } from "../../engine.js";
 import { treeOrder } from "../save-plan.js";
 import type { KiwiSchema, KiwiValue } from "./kiwi.js";
 import { parseGuid } from "./session.js";

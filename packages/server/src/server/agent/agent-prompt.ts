@@ -16,11 +16,12 @@ import {
   type AgentPromptSource,
 } from "./agent-messages/index.js";
 
-import type {
-  AgentPermissionRequest,
-  AgentPromptInput,
-  AgentRunOptions,
-  AgentStreamEvent,
+import {
+  getAgentStreamEventTurnId,
+  type AgentPermissionRequest,
+  type AgentPromptInput,
+  type AgentRunOptions,
+  type AgentStreamEvent,
 } from "./agent-sdk-types.js";
 import type { AgentManager, AgentManagerEvent, ManagedAgent } from "./agent-manager.js";
 import type { AgentStorage } from "./agent-storage.js";
@@ -864,12 +865,19 @@ const PENDING_WORK_DESCRIPTIONS: Record<PendingWork, string> = {
   "delegated agents": "agents it is waiting on",
 };
 
-/** The child's own work that will start its next turn by itself (Paseo #10864). */
+/**
+ * The child's own work that will start its next turn by itself (Paseo #10864). Queued finish
+ * notices and turns started only by them are not pending work (Paseo #11969): two agents that
+ * wait on each other would otherwise wake each other forever.
+ */
 function ownPendingWork(agentManager: AgentManager, agentId: string): PendingWork[] {
   const work: PendingWork[] = [];
-  if (agentManager.getAgent(agentId)?.lifecycle === "running") work.push("turn");
+  if (agentManager.hasPendingTurnWork(agentId)) work.push("turn");
   if (agentManager.hasPendingWakeup(agentId)) work.push("background work");
-  if (agentMessageDeliveries.get(agentManager)?.hasPending(agentId)) work.push("queued messages");
+  if (
+    agentMessageDeliveries.get(agentManager)?.hasPending(agentId, { includeNotifications: false })
+  )
+    work.push("queued messages");
   return work;
 }
 
@@ -1180,7 +1188,7 @@ export function setupFinishNotification(
    * child settling with nothing pending, even without another turn, sends the final `finished`.
    * `workChanged` is a recheck without a turn end: it reports only that final settle.
    */
-  function settleTurnEnd(workChanged = false): void {
+  function settleTurnEnd(workChanged = false, notificationOnly = false): void {
     if (stopped) return;
     // A turn can end while the message that started it is still being dispatched. Like the
     // observed outcome in Paseo, the turn end is judged once the child's admitted messages
@@ -1195,14 +1203,15 @@ export function setupFinishNotification(
         }
         const agent = agentManager.getAgent(childAgentId);
         if (agent?.lifecycle === "idle" && agent.pendingPermissions.size === 0)
-          decideTurnEnd(workChanged);
+          decideTurnEnd(workChanged, notificationOnly);
       })();
       return;
     }
-    decideTurnEnd(workChanged);
+    decideTurnEnd(workChanged, notificationOnly);
   }
 
-  function decideTurnEnd(workChanged: boolean): void {
+  /** `notificationOnly`: the ended turn was started only by finish notices (Paseo #11969). */
+  function decideTurnEnd(workChanged: boolean, notificationOnly: boolean): void {
     if (stopped) return;
     // Before the prompt's turn ends, a work change says nothing about its outcome.
     if (workChanged && !followingSince) return;
@@ -1220,8 +1229,9 @@ export function setupFinishNotification(
       notifySafely("finished");
       return;
     }
-    // Work that changed but is still pending brings no new reply.
-    if (workChanged) return;
+    // Work that changed but is still pending brings no new reply, and neither does a turn that
+    // finish notices alone started while the caller already follows the child (Paseo #11969).
+    if (workChanged || (followingSince && notificationOnly)) return;
     let beforeNotify: (() => Promise<void>) | undefined;
     if (!followingSince) {
       const since = new Date().toISOString();
@@ -1237,7 +1247,8 @@ export function setupFinishNotification(
 
   /** Decides a followed idle child's state again without an event from it. */
   function recheck(): void {
-    if (stopped || !followingSince) return;
+    // A turn in flight, including one still starting, decides at its own end (Paseo #11969).
+    if (stopped || !followingSince || agentManager.hasInFlightRun(childAgentId)) return;
     const agent = agentManager.getAgent(childAgentId);
     if (agent?.lifecycle !== "idle" || agent.pendingPermissions.size > 0) return;
     settleTurnEnd(true);
@@ -1270,6 +1281,12 @@ export function setupFinishNotification(
       return;
     }
     return;
+  }
+
+  /** The child's turn that just ended was started only by finish notices (Paseo #11969). */
+  function startedByNoticesOnly(event: AgentStreamEvent): boolean {
+    const turnId = getAgentStreamEventTurnId(event);
+    return turnId !== undefined && agentManager.wasTurnNotificationOnly(childAgentId, turnId);
   }
 
   /** The child's turns and tool calls decide whether its report to the caller still stands. */
@@ -1319,7 +1336,7 @@ export function setupFinishNotification(
         if (agentManager.getAgent(childAgentId)?.lifecycle !== "idle") return;
         if (event.event.type === "turn_completed" && hasSeenRunning) {
           reportTracker.onActivity({ type: "turn_completed" });
-          settleTurnEnd();
+          settleTurnEnd(false, startedByNoticesOnly(event.event));
         } else if (event.event.type === "turn_canceled" && hasSeenTurn) {
           notifySafely("was canceled");
         }

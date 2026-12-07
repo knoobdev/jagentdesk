@@ -304,6 +304,9 @@ export default function TailscaleLoginRoute() {
     if (params.returnTo === "host-overview" && typeof params.serverId === "string") {
       return buildSettingsHostSectionRoute(params.serverId, "daemon");
     }
+    if (params.returnTo === "host-tailscale" && typeof params.serverId === "string") {
+      return buildSettingsHostSectionRoute(params.serverId, "tailscale");
+    }
     return "/";
   }, [params.returnTo, params.serverId]);
   const canReturnToOverview =

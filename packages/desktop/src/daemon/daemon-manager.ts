@@ -17,12 +17,8 @@ import {
 import { resolveJAgentDeskHome } from "@jagentdesk/server/daemon-files";
 import { spawnProcess, stripAppImageRuntimeEnv } from "@jagentdesk/server/process";
 import {
-  copyAttachmentFileToManagedStorage,
-  deleteManagedAttachmentFile,
-  garbageCollectManagedAttachmentFiles,
-  readManagedFileBase64,
-  writeAttachmentBase64,
-  writeAttachmentBytes,
+  createDesktopAttachmentManager,
+  type DesktopAttachmentManager,
 } from "../features/attachments.js";
 import {
   getBundledCliShimPath,
@@ -1279,6 +1275,9 @@ function wipeTailscaleStateForFreshLogin(): void {
   const stateDir = path.join(getJAgentDeskHome(), "tailscale");
   try {
     rmSync(stateDir, { recursive: true, force: true });
+    // Settings → Host → Tailscale sign-out leaves this marker so a relaunch stays signed out
+    // (spec 15.12.3). An explicit sign-in is the one action that clears it.
+    rmSync(path.join(getJAgentDeskHome(), "tailscale-signed-out.json"), { force: true });
   } catch (error) {
     logDesktopDaemonLifecycle("failed to wipe Tailscale state for fresh login", {
       error: error instanceof Error ? error.message : String(error),
@@ -1290,7 +1289,10 @@ function wipeTailscaleStateForFreshLogin(): void {
 // IPC registration
 // ---------------------------------------------------------------------------
 
-export function createDaemonCommandHandlers(): Record<string, DesktopCommandHandler> {
+export function createDaemonCommandHandlers(options?: {
+  attachments?: DesktopAttachmentManager;
+}): Record<string, DesktopCommandHandler> {
+  const attachments = options?.attachments ?? createDesktopAttachmentManager();
   return {
     ...createDesktopSettingsCommandHandlers({ settingsStore: getDesktopSettingsStore() }),
     desktop_get_runtime_info: () => ({
@@ -1379,12 +1381,18 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     desktop_app_logs: () => getDesktopAppLogs(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,
     cli_daemon_status: () => getCliDaemonStatus(),
-    write_attachment_base64: (args) => writeAttachmentBase64(args ?? {}),
-    write_attachment_bytes: (args) => writeAttachmentBytes(args ?? {}),
-    copy_attachment_file: (args) => copyAttachmentFileToManagedStorage(args ?? {}),
-    read_file_base64: (args) => readManagedFileBase64(args ?? {}),
-    delete_attachment_file: (args) => deleteManagedAttachmentFile(args ?? {}),
-    garbage_collect_attachment_files: (args) => garbageCollectManagedAttachmentFiles(args ?? {}),
+    write_attachment_base64: (args, context) =>
+      attachments.writeAttachmentBase64(args ?? {}, context?.senderWebContentsId),
+    write_attachment_bytes: (args, context) =>
+      attachments.writeAttachmentBytes(args ?? {}, context?.senderWebContentsId),
+    copy_attachment_file: (args, context) =>
+      attachments.copyAttachmentFileToManagedStorage(args ?? {}, context?.senderWebContentsId),
+    read_file_base64: (args, context) =>
+      attachments.readManagedFileBase64(args ?? {}, context?.senderWebContentsId),
+    delete_attachment_file: (args, context) =>
+      attachments.deleteManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
+    garbage_collect_attachment_files: (args, context) =>
+      attachments.garbageCollectManagedAttachmentFiles(args ?? {}, context?.senderWebContentsId),
     // The renderer names the session ({ sessionId, target }); readiness arrives as an `open` event.
     open_local_daemon_transport: async (args) => openLocalTransportSession(args),
     send_local_daemon_transport_message: async (args) => {
@@ -1406,17 +1414,17 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
   };
 }
 
-export function registerDaemonManager(): void {
-  const handlers = createDaemonCommandHandlers();
+export function registerDaemonManager(options?: { attachments?: DesktopAttachmentManager }): void {
+  const handlers = createDaemonCommandHandlers(options);
 
   ipcMain.handle(
     "jagentdesk:invoke",
-    async (_event, command: string, args?: Record<string, unknown>) => {
+    async (event, command: string, args?: Record<string, unknown>) => {
       const handler = handlers[command];
       if (!handler) {
         throw new Error(`Unknown desktop command: ${command}`);
       }
-      return await handler(args);
+      return await handler(args, { senderWebContentsId: event.sender.id });
     },
   );
 }

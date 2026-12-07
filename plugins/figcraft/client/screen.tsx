@@ -4,7 +4,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
   type PressableStateCallbackType,
 } from "react-native";
@@ -12,7 +11,6 @@ import { StyleSheet, UnistylesRuntime, withUnistyles } from "react-native-unisty
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Download, Figma, MessageSquare, PenTool, Upload } from "lucide-react-native";
 import type {
-  FigcraftFigmaComment,
   FigcraftFigmaNotSaved,
   FigcraftFile,
   FigcraftPage,
@@ -43,6 +41,13 @@ import {
   useFigcraftViewStore,
 } from "./data";
 import { FigcraftEditorFrame } from "./editor-frame";
+import {
+  CommentsTab,
+  FollowBanner,
+  PresenceAvatars,
+  useFigmaLive,
+  type FigmaLive,
+} from "./figma-live";
 import { FigmaBrowserModal } from "./figma-browser";
 import { FigcraftPanel } from "./panel";
 import { pngSize, TILE_LOADING, tileLayout } from "./view-model";
@@ -111,7 +116,8 @@ const previewCache = new Map<string, Preview>();
 
 function usePagePreview(serverId: string, file: FigcraftFile, page: FigcraftPage) {
   const client = useHostRuntimeClient(serverId);
-  const key = `${file.path}\u0000${file.mtime_ms}\u0000${page.name}`;
+  const part = page.part?.n ?? null;
+  const key = `${file.path}\u0000${file.mtime_ms}\u0000${page.name}\u0000${part ?? ""}`;
   const [preview, setPreview] = useState<Preview | undefined>(previewCache.get(key));
   useEffect(() => {
     if (!client || previewCache.has(key)) {
@@ -123,7 +129,7 @@ function usePagePreview(serverId: string, file: FigcraftFile, page: FigcraftPage
     client
       .figcraft(
         "figcraft.render.request",
-        { path: file.path, page: page.name, scale: 0.5 },
+        { path: file.path, page: page.name, part, scale: 0.5 },
         { timeout: 120_000 },
       )
       .then((payload) => {
@@ -145,7 +151,7 @@ function usePagePreview(serverId: string, file: FigcraftFile, page: FigcraftPage
     return () => {
       cancelled = true;
     };
-  }, [client, file.path, key, page.name]);
+  }, [client, file.path, key, page.name, part]);
   return preview;
 }
 
@@ -159,10 +165,11 @@ function PagePreview({
   serverId: string;
   file: FigcraftFile;
   page: FigcraftPage;
-  onOpen: ((page: string) => void) | null;
+  onOpen: ((page: string, part: number | null) => void) | null;
 }) {
   const { t } = useTranslation();
   const preview = usePagePreview(serverId, file, page);
+  const part = page.part ?? null;
   const layout = useMemo(
     () =>
       preview?.kind === "image"
@@ -183,7 +190,14 @@ function PagePreview({
     ],
     [box.width, onOpen],
   );
-  const pressTile = useCallback(() => onOpen?.(page.name), [onOpen, page.name]);
+  const pressTile = useCallback(
+    () => onOpen?.(page.name, part?.n ?? null),
+    [onOpen, page.name, part?.n],
+  );
+  // Spec 48.2a: a page too heavy to open whole shows one tile per part.
+  const partLabel = part
+    ? t("figcraft.grid.part", { n: part.n, m: part.m, frames: part.frames.join(", ") })
+    : null;
   let placeholder = t("figcraft.grid.rendering");
   if (preview?.kind === "empty") placeholder = t("figcraft.grid.emptyPage");
   else if (preview?.kind === "failed") placeholder = t("figcraft.grid.renderFailed");
@@ -192,9 +206,9 @@ function PagePreview({
       onPress={pressTile}
       disabled={!onOpen}
       accessibilityRole="button"
-      accessibilityLabel={page.name}
+      accessibilityLabel={partLabel ? `${page.name}, ${partLabel}` : page.name}
       style={tileStyle}
-      testID={`figcraft-page-${page.name}`}
+      testID={part ? `figcraft-page-${page.name}-part-${part.n}` : `figcraft-page-${page.name}`}
     >
       <View style={[styles.thumb, box]}>
         {source ? (
@@ -206,6 +220,11 @@ function PagePreview({
       <Text style={styles.tileLabel} numberOfLines={1}>
         {page.name}
       </Text>
+      {partLabel ? (
+        <Text style={styles.tilePart} numberOfLines={1}>
+          {partLabel}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -219,7 +238,7 @@ function PreviewGrid({
   serverId: string;
   file: FigcraftFile;
   canEdit: boolean;
-  onOpen: (page: string | null) => void;
+  onOpen: (page: string | null, part?: number | null) => void;
 }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
@@ -231,7 +250,8 @@ function PreviewGrid({
     if (!client) return undefined;
     let cancelled = false;
     client
-      .figcraft("figcraft.files.inspect.request", { path: file.path })
+      // A large design takes the daemon seconds to read the first time.
+      .figcraft("figcraft.files.inspect.request", { path: file.path }, { timeout: 120_000 })
       .then((payload) => {
         if (!cancelled) {
           setPages(payload.pages);
@@ -293,7 +313,7 @@ function PreviewGrid({
       <View style={styles.grid}>
         {pages.map((page) => (
           <PagePreview
-            key={page.id}
+            key={`${page.id}.${page.part?.n ?? 0}`}
             serverId={serverId}
             file={file}
             page={page}
@@ -398,73 +418,6 @@ function NotSavedList({ items }: { items: FigcraftFigmaNotSaved[] }) {
   );
 }
 
-function CommentsPanel({
-  serverId,
-  file,
-  onClose,
-}: {
-  serverId: string;
-  file: FigcraftFile;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
-  const [comments, setComments] = useState<FigcraftFigmaComment[]>([]);
-  const [draft, setDraft] = useState("");
-  const load = useCallback(() => {
-    if (!client) return;
-    void client
-      .figcraft("figcraft.figma.comments.list.request", { path: file.path })
-      .then((payload) => {
-        setComments(payload.comments);
-        return payload;
-      });
-  }, [client, file.path]);
-  useEffect(load, [load]);
-  const send = useCallback(async () => {
-    if (!client || !draft.trim()) return;
-    await client.figcraft("figcraft.figma.comments.add.request", {
-      path: file.path,
-      message: draft.trim(),
-    });
-    setDraft("");
-    load();
-  }, [client, draft, file.path, load]);
-  const pressSend = useCallback(() => void send(), [send]);
-  return (
-    <View style={styles.comments} testID="figcraft-comments">
-      <View style={styles.commentsHeader}>
-        <Text style={styles.fileTitle}>{t("figcraft.figma.commentsTitle")}</Text>
-        <Button size="sm" variant="ghost" onPress={onClose}>
-          {t("figcraft.chat.close")}
-        </Button>
-      </View>
-      <ScrollView contentContainerStyle={styles.commentList}>
-        {comments.length === 0 ? (
-          <Text style={styles.muted}>{t("figcraft.figma.noComments")}</Text>
-        ) : null}
-        {comments.map((comment) => (
-          <View key={comment.id} style={styles.comment}>
-            <Text style={styles.commentAuthor}>{comment.author}</Text>
-            <Text style={styles.commentText}>{comment.message}</Text>
-          </View>
-        ))}
-      </ScrollView>
-      <View style={styles.row}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder={t("figcraft.figma.commentPlaceholder")}
-          style={styles.input}
-        />
-        <Button size="sm" variant="default" onPress={pressSend} disabled={!draft.trim()}>
-          {t("figcraft.figma.send")}
-        </Button>
-      </View>
-    </View>
-  );
-}
-
 function downloadBytes(name: string, base64: string): void {
   if (!isWeb) return;
   const url = URL.createObjectURL(new Blob([base64ToBytes(base64) as BlobPart]));
@@ -538,6 +491,8 @@ function EditorBar({
   file,
   dirty,
   commentCount,
+  unread,
+  live,
   saveState,
   onBack,
   onExport,
@@ -547,6 +502,10 @@ function EditorBar({
   file: FigcraftFile;
   dirty: boolean;
   commentCount: number | null;
+  /** New comments since the Comments tab was last open (spec 48.2e badge). */
+  unread: number;
+  /** Who is viewing (spec 48.2e); null for designs not from Figma or older hosts. */
+  live: FigmaLive | null;
   saveState: FigmaSaveState;
   onBack: () => void;
   onExport: () => void;
@@ -579,6 +538,14 @@ function EditorBar({
         </View>
       ) : null}
       <View style={styles.flex} />
+      {live ? (
+        <PresenceAvatars
+          viewers={live.viewers}
+          openPage={live.editor?.page ?? null}
+          following={live.following?.id ?? null}
+          onFollow={live.follow}
+        />
+      ) : null}
       <Button
         size="sm"
         variant="outline"
@@ -599,6 +566,11 @@ function EditorBar({
           >
             {t("figcraft.editor.comments", { count: commentCount ?? 0 })}
           </Button>
+          {unread > 0 ? (
+            <View style={styles.badge} testID="figcraft-comments-badge">
+              <Text style={styles.badgeText}>{unread > 99 ? "99+" : unread}</Text>
+            </View>
+          ) : null}
           <Button
             size="sm"
             variant="default"
@@ -628,16 +600,24 @@ function EditorView({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const openPage = useFigcraftView(serverId).openPage;
+  const { openPage, openPart } = useFigcraftView(serverId);
   const client = useHostRuntimeClient(serverId);
   const [dirty, setDirty] = useState(false);
   const [changedOnDisk, setChangedOnDisk] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [commentCount, setCommentCount] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const figmaSave = useFigmaSave(serverId, file);
   const isFigma = file.source === "figma";
+  // COMPAT(figmaPresence): added in v0.12.13, remove after 2027-06-01.
+  const presenceSupported = useHostFeature(serverId, "figmaPresence");
+  const live = useFigmaLive({
+    serverId,
+    path: file.path,
+    enabled: isFigma && presenceSupported,
+    commentsOpen,
+  });
+  const commentCount = isFigma && presenceSupported ? live.openCount : null;
   const dark = UnistylesRuntime.getTheme().colorScheme === "dark";
 
   // An agent or another app wrote the file (spec 48.2).
@@ -647,15 +627,6 @@ function EditorView({
       if (message.payload.path === file.path) setChangedOnDisk(true);
     });
   }, [client, file.path]);
-  useEffect(() => {
-    if (!client || !isFigma) return;
-    void client
-      .figcraft("figcraft.figma.comments.list.request", { path: file.path })
-      .then((payload) => {
-        setCommentCount(payload.error ? null : payload.comments.length);
-        return payload;
-      });
-  }, [client, file.path, isFigma, commentsOpen]);
 
   const exportFig = useCallback(async () => {
     if (!client) return;
@@ -696,6 +667,8 @@ function EditorView({
         file={file}
         dirty={dirty}
         commentCount={commentCount}
+        unread={isFigma && presenceSupported && !commentsOpen ? live.unread : 0}
+        live={isFigma && presenceSupported ? live : null}
         saveState={figmaSave.state}
         onBack={onBack}
         onExport={pressExport}
@@ -709,6 +682,7 @@ function EditorView({
         </View>
       ) : null}
       <SaveOutcome state={figmaSave.state} onRetry={saveToFigma} />
+      {live.following ? <FollowBanner viewer={live.following} onStop={live.stopFollowing} /> : null}
       <View style={styles.editorBody}>
         <View style={styles.flex}>
           <FigcraftEditorFrame
@@ -718,14 +692,28 @@ function EditorView({
             version={status.version}
             dark={dark}
             page={openPage}
+            part={openPart}
             reloadToken={reloadToken}
             onDirty={setDirty}
             onSaved={saved}
             onSaveFailed={saveFailed}
+            onEditor={live.setEditor}
           />
         </View>
-        {commentsOpen && isFigma ? (
-          <CommentsPanel serverId={serverId} file={file} onClose={closeComments} />
+        {commentsOpen && isFigma && presenceSupported ? (
+          <CommentsTab
+            comments={live.comments}
+            error={live.commentsError}
+            showResolved={live.showResolved}
+            onShowResolved={live.setShowResolved}
+            activeThread={live.activeThread}
+            onOpenThread={live.openThread}
+            onReply={live.reply}
+            onResolve={live.resolve}
+            onCreate={live.create}
+            newCommentWhere={live.newCommentWhere}
+            onClose={closeComments}
+          />
         ) : null}
       </View>
     </View>
@@ -755,7 +743,8 @@ function ScreenBody({
   const update = useFigcraftViewStore((state) => state.update);
   const toGrid = useCallback(() => update(serverId, { mode: "grid" }), [serverId, update]);
   const toEditor = useCallback(
-    (page: string | null) => update(serverId, { mode: "editor", openPage: page }),
+    (page: string | null, part?: number | null) =>
+      update(serverId, { mode: "editor", openPage: page, openPart: part ?? null }),
     [serverId, update],
   );
   if (!supported) return <Text style={styles.muted}>{t("figcraft.updateHost")}</Text>;
@@ -943,6 +932,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     overflow: "hidden",
   },
   tileLabel: { fontSize: 14, color: theme.colors.foreground },
+  tilePart: { fontSize: 12, color: theme.colors.foregroundMuted },
   editor: { flex: 1, minHeight: 0 },
   editorBar: {
     flexDirection: "row",
@@ -974,14 +964,16 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
   },
   commentText: { fontSize: 13, color: theme.colors.foreground },
-  input: {
-    flex: 1,
-    height: 32,
-    paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    color: theme.colors.foreground,
-    fontSize: 13,
+  badge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    marginLeft: -14,
+    marginTop: -16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.destructive,
   },
+  badgeText: { fontSize: 10, fontWeight: theme.fontWeight.semibold, color: "#ffffff" },
 }));

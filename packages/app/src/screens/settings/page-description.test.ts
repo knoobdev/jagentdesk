@@ -28,6 +28,7 @@ const HOST_SECTIONS = [
   "voice",
   "usage",
   "terminals",
+  "tailscale",
   "plugins",
   "pair-device",
   "daemon",

@@ -30,11 +30,13 @@
     "packages/relay",
     "packages/client",
     "packages/plugin",
+    "packages/figcraft-native",
     "packages/server",
     "packages/app",
     "packages/website",
     "packages/desktop",
-    "packages/cli"
+    "packages/cli",
+    "packages/figcraft-web"
   ],
   "scripts": {
     "dev": "npm run dev:server",

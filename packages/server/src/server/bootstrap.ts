@@ -51,6 +51,7 @@ import {
   FinishSubscriptionStore,
   restoreFinishSubscriptions,
   hasOutstandingFinishSubscriptions,
+  recheckFinishFollowers,
   setRemoteDelegationProbe,
   suspendFinishNotifications,
 } from "./agent/finish-subscriptions/index.js";
@@ -563,6 +564,8 @@ export interface JAgentDeskDaemonConfig {
   webUi?: {
     enabled: boolean;
     distDir: string | null;
+    /** COOP/COEP on the app document while FigCraft is on (default true). */
+    crossOriginIsolation?: boolean;
   };
   appBaseUrl?: string;
   auth?: DaemonAuthConfig;
@@ -660,6 +663,7 @@ function mountWebUi(
   app: express.Application,
   config: JAgentDeskDaemonConfig,
   logger: Logger,
+  isFigcraftEnabled: () => boolean,
 ): void {
   app.use(
     createWebUiMiddleware({
@@ -667,6 +671,10 @@ function mountWebUi(
       distDir: config.webUi?.distDir ?? null,
       label: getHostName(),
       logger,
+      // FigCraft's threaded editor needs SharedArrayBuffer; isolation costs cross-origin iframes
+      // in artifacts, so only while FigCraft is on (ADR-0088, docs/figcraft.md).
+      crossOriginIsolation: () =>
+        (config.webUi?.crossOriginIsolation ?? true) && isFigcraftEnabled(),
     }),
   );
 }
@@ -1042,7 +1050,7 @@ export async function createJAgentDeskDaemon(
   // classification and host/CORS handling, but before daemon bearer auth, so
   // static app files load without the daemon password while API/WebSocket calls
   // remain protected.
-  mountWebUi(app, config, logger);
+  mountWebUi(app, config, logger, () => pluginRuntime.builtin.isEnabled("figcraft"));
 
   app.use(
     createRequireBearerMiddleware(config.auth, (context) => {
@@ -2692,6 +2700,7 @@ export async function createJAgentDeskDaemon(
                 appBaseUrl: config.appBaseUrl,
                 desktopManaged: config.desktopManaged === true,
                 getTailnetAddress: () => tsnetListener?.getDirectAddress() ?? null,
+                getTailscaleControl: () => tsnetListener,
                 getRelayConfig: () =>
                   relayRuntime?.getConfig() ?? {
                     enabled: config.relayEnabled ?? true,
@@ -2742,6 +2751,7 @@ export async function createJAgentDeskDaemon(
               store: createRemoteFinishStore(config.jagentdeskHome),
               messages: () => getAgentMessageDelivery({ agentManager, agentStorage, logger }),
               callerIsActive: async (agentId) => !(await agentStorage.get(agentId))?.archivedAt,
+              onWatchEnded: (callerAgentId) => recheckFinishFollowers(agentManager, callerAgentId),
               serverId,
               logger,
             });
@@ -2781,6 +2791,7 @@ export async function createJAgentDeskDaemon(
               // health/status IPC observes the same node that was logged in.
               stateDir: config.tailnetStateDir ?? path.join(config.jagentdeskHome, "tailscale"),
               statusFile: path.join(config.jagentdeskHome, "tailscale-status.json"),
+              signedOutMarkerFile: path.join(config.jagentdeskHome, "tailscale-signed-out.json"),
               daemonPublicKeyB64: daemonKeyPair.publicKeyB64,
               authKey: process.env.JAGENTDESK_TAILSCALE_AUTH_KEY,
               hostname: config.tailnetHostname,
@@ -2789,6 +2800,7 @@ export async function createJAgentDeskDaemon(
                 await wsServer.attachExternalSocket(ws, metadata);
               },
             });
+            tsnetListener.onStatusChange(() => wsServer?.broadcastServerInfo());
             await tsnetListener.start();
             // Relay second path (spec 35 / ADR-0048): dials the Worker alongside
             // the tailnet and feeds the same auth path. Data sockets run the

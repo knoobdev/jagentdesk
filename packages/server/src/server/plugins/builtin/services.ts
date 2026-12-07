@@ -29,6 +29,20 @@ export interface RemoteDevicesHost {
   };
 }
 
+/**
+ * One-time tokens for the daemon's streamed HTTP download route (`/api/files/download`): a feature
+ * hands a client a large file without base64 over the session socket (FigCraft's editor, 48.2c).
+ */
+export interface BuiltinDownloads {
+  issue(input: {
+    path: string;
+    absolutePath: string;
+    fileName: string;
+    mimeType: string;
+    size: number;
+  }): { token: string };
+}
+
 /** Daemon-wide registries shared with core consumers (SSH remote access, agent tools). */
 export interface BuiltinSharedRegistries {
   clusters: ClusterRegistry;
@@ -61,6 +75,8 @@ export interface BuiltinPlatformServices {
   broadcastToTrustedSessions?: (message: SessionOutboundMessage) => void;
   /** Device agent sockets and pairing-offer facts (Remote devices, spec 45). */
   remoteDevices?: RemoteDevicesHost;
+  /** The download route's tokens; supplied for client sessions. */
+  downloads?: BuiltinDownloads;
 }
 
 const secretStores = new WeakMap<DaemonConfigStore, FileSecretStore>();

@@ -16,6 +16,7 @@ log.initialize({
 
 import { inheritLoginShellEnvAsync } from "./login-shell-env.js";
 import { resolvePathOverride } from "./startup-paths.js";
+import { electronSwitches } from "./electron-flags.js";
 
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -39,6 +40,7 @@ import {
   webContents,
 } from "electron";
 import { registerDaemonManager } from "./daemon/daemon-manager.js";
+import { createDesktopAttachmentManager } from "./features/attachments.js";
 import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
 import { closeAllTransportSessions } from "./daemon/local-transport.js";
 import {
@@ -199,6 +201,7 @@ const DISABLE_SINGLE_INSTANCE_LOCK = process.env.JAGENTDESK_DISABLE_SINGLE_INSTA
 const APP_NAME = process.env.JAGENTDESK_TEST_APP_NAME?.trim() || "JAgentDesk";
 const pendingBrowserWindowOpenRequests = new PendingBrowserWindowOpenRequests();
 const agentNavigationInbox = new AgentNavigationInbox();
+const desktopAttachments = createDesktopAttachmentManager();
 
 async function refuseRosettaBuild(): Promise<boolean> {
   if (process.platform !== "darwin" || !isRunningUnderARM64Translation()) {
@@ -529,15 +532,13 @@ if (process.platform === "linux" && process.env.APPIMAGE) {
   app.commandLine.appendSwitch("no-sandbox");
 }
 
-// Allow users to pass Chromium flags via JAGENTDESK_ELECTRON_FLAGS for debugging
-// rendering issues (e.g. "--disable-gpu --ozone-platform=x11").
-// Must run before app.whenReady().
+// SharedArrayBuffer for FigCraft's threaded editor, plus JAGENTDESK_ELECTRON_FLAGS (see
+// electron-flags.ts). Must run before app.whenReady().
 const electronFlags = process.env.JAGENTDESK_ELECTRON_FLAGS?.trim();
+for (const [key, value] of electronSwitches(electronFlags)) {
+  app.commandLine.appendSwitch(key, value);
+}
 if (electronFlags) {
-  for (const token of electronFlags.split(/\s+/)) {
-    const [key, ...rest] = token.replace(/^--/, "").split("=");
-    app.commandLine.appendSwitch(key, rest.join("=") || undefined);
-  }
   log.info("[electron-flags]", electronFlags);
 }
 
@@ -1319,16 +1320,22 @@ async function createWindow(
   const windowShowFallback = setTimeout(showWindow, 5_000);
 
   const webContentsId = mainWindow.webContents.id;
+  desktopAttachments.registerWindow(webContentsId);
   pendingOpenProjectStore.set(webContentsId, options.pendingOpenProjectPath);
   mainWindow.webContents.on("did-start-navigation", (_event, _url, isSameDocument, isMainFrame) => {
     if (isMainFrame && !isSameDocument) {
       agentNavigationInbox.windowLoading(webContentsId);
+      desktopAttachments.windowLoading(webContentsId);
     }
+  });
+  mainWindow.webContents.once("destroyed", () => {
+    desktopAttachments.unregisterWindow(webContentsId);
   });
   mainWindow.on("closed", () => {
     clearTimeout(windowShowFallback);
     pendingOpenProjectStore.delete(webContentsId);
     agentNavigationInbox.removeWindow(webContentsId);
+    desktopAttachments.unregisterWindow(webContentsId);
     unregisterJAgentDeskBrowserHost(webContentsId);
     browserKeyboard.detachHost(webContentsId);
   });
@@ -1685,7 +1692,7 @@ async function bootstrap(): Promise<void> {
       });
     },
   });
-  registerDaemonManager();
+  registerDaemonManager({ attachments: desktopAttachments });
   registerWindowManager();
   registerDialogHandlers();
   registerArgoCdSsoHandlers();

@@ -19,6 +19,8 @@ export interface FigcraftView {
   generation: number;
   /** The page the editor opens on (a page tile was clicked); null: the file's own page. */
   openPage: string | null;
+  /** The part of `openPage`, for a Figma page kept in parts (spec 48.2a); null: its first. */
+  openPart: number | null;
   /** Pages a Figma open could not load (spec 48.2c), shown above that file's previews. */
   pageErrors: { path: string; lines: string[] } | null;
 }
@@ -35,6 +37,7 @@ const EMPTY_VIEW: FigcraftView = {
   query: "",
   generation: 0,
   openPage: null,
+  openPart: null,
   pageErrors: null,
 };
 

@@ -73,7 +73,7 @@ afterEach(async () => {
   for (const service of services.splice(0)) await service.close();
   await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
 });
-async function scenario(directory?: string, removalFailures = 0) {
+async function scenario(directory?: string, removalFailures = 0, endedWatches: string[] = []) {
   const home = directory ?? (await mkdtemp(join(tmpdir(), "finish-recovery-")));
   if (!directory) homes.push(home);
   const durableStore = createJsonFinishSubscriptionStore(home);
@@ -95,6 +95,7 @@ async function scenario(directory?: string, removalFailures = 0) {
     messages: () => delivery,
     open: observation.open.bind(observation),
     callerIsActive: async () => active,
+    onWatchEnded: (callerAgentId) => endedWatches.push(callerAgentId),
     serverId: "origin",
     logger: createTestLogger(),
     retryDelayMs: 1,
@@ -186,6 +187,24 @@ test("retains intent until parent dispatch acknowledgment, then restart sends no
   await first.service.close();
   const restarted = await scenario(first.home);
   expect(restarted.observation.waits).toHaveLength(0);
+});
+
+// Paseo #11969: a finish notice alone is no longer the caller's pending work, so a local watch that
+// follows the caller must decide again once its last remote delegation ends.
+test("a delivered remote watch tells the daemon its caller has one delegation fewer", async () => {
+  const endedWatches: string[] = [];
+  const { observation, delivery, service, store } = await scenario(undefined, 0, endedWatches);
+  await service.register(intent);
+  await until(() => observation.waits.length === 1);
+  expect(service.hasPendingForCaller("parent")).toBe(true);
+  observation.waits[0]!.result.resolve(outcome("idle"));
+  await until(() => delivery.acknowledgments.length === 1);
+  expect(endedWatches).toEqual([]);
+  delivery.acknowledgments[0]!.resolve("steered");
+  await expect.poll(async () => (await store.list()).length).toBe(0);
+  await until(() => endedWatches.length === 1);
+  expect(endedWatches).toEqual(["parent"]);
+  expect(service.hasPendingForCaller("parent")).toBe(false);
 });
 
 test("restart coalesces predecessor and queued candidate into one settled notification", async () => {

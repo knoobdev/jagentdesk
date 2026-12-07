@@ -16,6 +16,7 @@ import type { PersistedProjectRecord, PersistedWorkspaceRecord } from "../../wor
 import type { HubRelationshipManagement } from "../../hub/relationship-controller.js";
 import type { PairedDeviceStore } from "../../pairing/paired-devices.js";
 import type { PairingCodeManager } from "../../pairing/pairing-code.js";
+import type { TailscaleHostStatus } from "@jagentdesk/protocol/host-tsnet";
 
 const PROVIDER_AVAILABILITY_CACHE_TTL_MS = 5_000;
 
@@ -27,6 +28,15 @@ export interface DaemonRuntimeConfig {
   getTailnetAddress(): { host: string; port: number; useTls?: boolean } | null;
   /** Live relay runtime state (spec 35.3); read per request so a toggle applies at once. */
   getRelayConfig?(): { enabled: boolean; endpoint: string; useTls: boolean } | null;
+  /** The host's embedded Tailscale node (spec 15.12); null before the listener exists. */
+  getTailscaleControl?(): TailscaleHostControl | null;
+}
+
+/** What Settings → Host → Tailscale drives on the daemon (`host.tsnet.*`, spec 07.8.7). */
+export interface TailscaleHostControl {
+  getStatus(): TailscaleHostStatus;
+  login(): Promise<TailscaleHostStatus>;
+  logout(): Promise<TailscaleHostStatus>;
 }
 
 export interface DaemonSessionHost {
@@ -73,6 +83,11 @@ export interface DaemonSessionOptions {
   /** ADR-0087 "Connected clients": the host's live and retained sessions. */
   listConnectedClients?: (options?: { includeInternal?: boolean }) => DaemonClientsSnapshot;
   observeConnectedClients?: (listener: () => void) => () => void;
+  /**
+   * The session's socket is on this machine (unix socket, named pipe or loopback TCP, not the
+   * tailnet or relay). `host.tsnet.login`/`logout` run only then (07.8.7).
+   */
+  isLocalChannel?: boolean;
 }
 
 /**
@@ -116,6 +131,7 @@ export class DaemonSession {
   private readonly listConnectedDeviceIds: (() => ReadonlySet<string>) | null;
   private readonly listConnectedClients: DaemonSessionOptions["listConnectedClients"];
   private readonly observeConnectedClients: DaemonSessionOptions["observeConnectedClients"];
+  private readonly isLocalChannel: boolean;
 
   constructor(options: DaemonSessionOptions) {
     this.host = options.host;
@@ -140,6 +156,7 @@ export class DaemonSession {
     this.listConnectedDeviceIds = options.listConnectedDeviceIds ?? null;
     this.listConnectedClients = options.listConnectedClients;
     this.observeConnectedClients = options.observeConnectedClients;
+    this.isLocalChannel = options.isLocalChannel === true;
     this.selfUpdate = new DaemonSelfUpdateSessionController({
       clientId: this.clientId,
       daemonVersion: this.daemonVersion ?? null,
@@ -328,6 +345,64 @@ export class DaemonSession {
     } catch (error) {
       await owner.release();
       throw error;
+    }
+  }
+
+  async handleTsnetRequest(
+    msg: Extract<
+      SessionInboundMessage,
+      {
+        type:
+          | "host.tsnet.get_status.request"
+          | "host.tsnet.login.request"
+          | "host.tsnet.logout.request";
+      }
+    >,
+  ): Promise<void> {
+    const control = this.daemonRuntimeConfig?.getTailscaleControl?.() ?? null;
+    const fail = (code: string, error: string) =>
+      this.host.emit({
+        type: "rpc_error",
+        payload: { requestId: msg.requestId, requestType: msg.type, error, code },
+      });
+    if (!control) {
+      fail("tsnet_unavailable", "This daemon has no Tailscale listener.");
+      return;
+    }
+    if (msg.type === "host.tsnet.get_status.request") {
+      this.host.emit({
+        type: "host.tsnet.get_status.response",
+        payload: { requestId: msg.requestId, tailscale: control.getStatus() },
+      });
+      return;
+    }
+    // Signing a host out from another device cuts the way back to it; signing it in moves its
+    // node into a tailnet. Both belong to whoever sits at the machine (07.8.7).
+    if (!this.isLocalChannel) {
+      fail("local_channel_required", "Sign in and sign out of Tailscale on the host itself.");
+      return;
+    }
+    try {
+      if (msg.type === "host.tsnet.login.request") {
+        const tailscale = await control.login();
+        this.host.emit({
+          type: "host.tsnet.login.response",
+          payload: { requestId: msg.requestId, tailscale },
+        });
+        return;
+      }
+      const tailscale = await control.logout();
+      this.host.emit({
+        type: "host.tsnet.logout.response",
+        payload: { requestId: msg.requestId, tailscale },
+      });
+    } catch (error) {
+      this.logger.error({ err: error, requestType: msg.type }, "Tailscale host request failed");
+      const code =
+        error && typeof error === "object" && "code" in error && typeof error.code === "string"
+          ? error.code
+          : "tsnet_failed";
+      fail(code, error instanceof Error ? error.message : String(error));
     }
   }
 

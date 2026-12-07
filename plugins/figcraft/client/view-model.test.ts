@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountNeedsSignIn,
+  accountStateKey,
+  browseErrorKey,
   figmaFileKeyFromLink,
   figmaTeamIdFromLink,
+  formatElapsed,
+  importElapsedMs,
   importErrorKey,
   importFraction,
-  liveSyncNeedsSignIn,
-  liveSyncStatusKey,
+  importProgressLine,
   pageErrorReasonKey,
   pngSize,
+  signInNeedsRisk,
   tileLayout,
 } from "./view-model";
 
@@ -45,14 +50,20 @@ describe("page tiles (spec 48.2)", () => {
   });
 });
 
-describe("Live sync status line (spec 48.2b, A48.3f)", () => {
-  it("says not signed in when the switch was just turned on, sign in again only after a refusal", () => {
-    expect(liveSyncStatusKey("not_signed_in")).toBe("figcraft.live.notSignedIn");
-    expect(liveSyncStatusKey("sign_in_again")).toBe("figcraft.live.signInAgain");
-    expect(liveSyncStatusKey("on")).toBe("figcraft.live.on");
-    expect(liveSyncStatusKey("off")).toBeNull();
-    expect(liveSyncNeedsSignIn("not_signed_in")).toBe(true);
-    expect(liveSyncNeedsSignIn("on")).toBe(false);
+describe("Figma accounts (spec 48.2b, ADR-0089)", () => {
+  it("offers Sign in to Figma again only after Figma refused the stored sign-in", () => {
+    expect(accountStateKey("connected")).toBe("figcraft.settings.signedIn");
+    expect(accountStateKey("sign_in_again")).toBe("figcraft.settings.signedOut");
+    expect(accountNeedsSignIn("sign_in_again")).toBe(true);
+    // Older daemons said needs_reauth.
+    expect(accountNeedsSignIn("needs_reauth")).toBe(true);
+    expect(accountNeedsSignIn("connected")).toBe(false);
+  });
+
+  it("shows the risk dialog until the host has an account signed in with the window", () => {
+    expect(signInNeedsRisk([])).toBe(true);
+    expect(signInNeedsRisk([{ method: "token" }, { method: "oauth" }])).toBe(true);
+    expect(signInNeedsRisk([{ method: "figma_web" }])).toBe(false);
   });
 });
 
@@ -80,6 +91,60 @@ describe("Import from Figma dialog (spec 48.2c, A48.3g)", () => {
     expect(importErrorKey("cancelled")).toBeNull();
     expect(importErrorKey("something_new")).toBe("figcraft.importDialog.errors.generic");
     expect(pageErrorReasonKey("too_large")).toBe("figcraft.importDialog.pageReasons.tooLarge");
+  });
+
+  it("says to sign in again or retry for the sign-in and sync server errors", () => {
+    expect(importErrorKey("sign_in_again")).toBe("figcraft.importDialog.errors.signedOut");
+    expect(importErrorKey("unavailable")).toBe("figcraft.importDialog.errors.unavailable");
+    expect(importErrorKey("network")).toBe("figcraft.importDialog.errors.network");
+    expect(importErrorKey("invalid_input")).toBe("figcraft.importDialog.errors.notAFileLink");
+    expect(importErrorKey("figma_error")).toBe("figcraft.importDialog.errors.generic");
+  });
+
+  it("keeps the daemon's sentence for browse errors it has no words for", () => {
+    expect(browseErrorKey("sign_in_again")).toBe("figcraft.importDialog.errors.signedOut");
+    expect(browseErrorKey("forbidden")).toBe("figcraft.importDialog.errors.noTeamAccess");
+    expect(browseErrorKey("unavailable")).toBe("figcraft.importDialog.errors.unavailable");
+    expect(browseErrorKey("figma_error")).toBeNull();
+    expect(browseErrorKey(null)).toBeNull();
+  });
+
+  it("names each stage of the import, counting pages from 1", () => {
+    expect(importProgressLine(null)).toEqual({ key: "figcraft.importDialog.starting", values: {} });
+    expect(importProgressLine({ phase: "loading", page: "Cover", done: 0, total: 21 })).toEqual({
+      key: "figcraft.importDialog.loadingPage",
+      values: { done: 1, total: 21, page: "Cover" },
+    });
+    expect(importProgressLine({ phase: "loading", page: "", done: 3, total: 21 }).key).toBe(
+      "figcraft.importDialog.loadingPageCount",
+    );
+    // All pages in: the daemon converts next.
+    expect(importProgressLine({ phase: "loading", page: "", done: 21, total: 21 }).key).toBe(
+      "figcraft.importDialog.converting",
+    );
+    expect(importProgressLine({ phase: "converting", page: "", done: 0, total: 1 }).key).toBe(
+      "figcraft.importDialog.converting",
+    );
+    expect(importProgressLine({ phase: "rendering", page: "Flows", done: 4, total: 21 })).toEqual({
+      key: "figcraft.importDialog.renderingCount",
+      values: { done: 4, total: 21 },
+    });
+    expect(importProgressLine({ phase: "rendering", page: "", done: 0, total: 0 }).key).toBe(
+      "figcraft.importDialog.rendering",
+    );
+  });
+
+  it("shows the elapsed time as m:ss, running on between the daemon's pushes", () => {
+    expect(formatElapsed(0)).toBe("0:00");
+    expect(formatElapsed(65_400)).toBe("1:05");
+    expect(formatElapsed(4_500_000)).toBe("75:00");
+    const progress = { phase: "converting", page: "", done: 0, total: 1 };
+    expect(importElapsedMs({ ...progress, elapsed_ms: 30_000, receivedAt: 1_000 }, 0, 6_000)).toBe(
+      35_000,
+    );
+    // An older daemon sends no elapsed_ms: count from the press of Import.
+    expect(importElapsedMs(progress, 1_000, 13_000)).toBe(12_000);
+    expect(importElapsedMs(null, 1_000, 3_000)).toBe(2_000);
   });
 
   it("fills the progress bar through pages, converting and previews", () => {

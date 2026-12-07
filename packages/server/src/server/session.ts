@@ -895,6 +895,8 @@ export interface SessionOptions {
     includeInternal?: boolean;
   }) => import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot;
   observeConnectedClients?: (listener: () => void) => () => void;
+  /** The socket is on this machine (local IPC or loopback), not the tailnet or relay. */
+  isLocalChannel?: boolean;
 }
 
 export type SessionLifecycleIntent =
@@ -1185,6 +1187,7 @@ export class Session {
   private readonly speechModelsSession: SpeechModelsSession;
 
   private readonly sessionLogger: pino.Logger;
+  private readonly downloadTokenStore: DownloadTokenStore;
 
   private readonly jagentdeskHome: string;
 
@@ -1443,6 +1446,7 @@ export class Session {
       listConnectedDeviceIds,
       listConnectedClients,
       observeConnectedClients,
+      isLocalChannel,
     } = options;
     this.clientId = clientId;
     this.scopes = [...scopes];
@@ -1502,6 +1506,7 @@ export class Session {
       clientId: this.clientId,
       sessionId: this.sessionId,
     });
+    this.downloadTokenStore = downloadTokenStore;
     this.workspaceFilesSession = new WorkspaceFilesSession({
       host: {
         emit: (msg, source) => this.emitForSource(msg, source),
@@ -1749,6 +1754,7 @@ export class Session {
       listConnectedDeviceIds,
       listConnectedClients,
       observeConnectedClients,
+      isLocalChannel,
     });
     this.hubExecutionController = options.hubExecutionAgents
       ? new HubExecutionController({
@@ -1939,6 +1945,7 @@ export class Session {
         {
           ssh: this.sshService,
           ...(this.customProvidersService ? { customProviders: this.customProvidersService } : {}),
+          downloads: { issue: (input) => this.downloadTokenStore.issueToken(input) },
         },
       ),
       service: builtinServerRegistry.lookup(this.jagentdeskHome),
@@ -3269,6 +3276,7 @@ export class Session {
       () => this.dispatchAgentQueueMessage(msg, source),
       () => this.dispatchAgentDetachedMessage(msg),
       () => this.dispatchHubExecutionMessage(msg),
+      () => this.dispatchTsnetMessage(msg),
       () => this.dispatchCreationMessage(msg, source),
       () => this.dispatchMetadataMessage(msg),
       () => this.dispatchAgentLifecycleMessage(msg),
@@ -3816,6 +3824,18 @@ export class Session {
         return this.handleAgentForkRequest(msg);
       case "agent.fork_context.request":
         return this.handleAgentForkContextRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  /** Settings → Host → Tailscale (spec 07.8.7). */
+  private dispatchTsnetMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "host.tsnet.get_status.request":
+      case "host.tsnet.login.request":
+      case "host.tsnet.logout.request":
+        return this.daemonSession.handleTsnetRequest(msg);
       default:
         return undefined;
     }

@@ -1,0 +1,53 @@
+# @jagentdesk/figcraft-native (ADR-0088): FigCraft's engine as a Node-API addon the daemon loads
+# in-process. Its own workspace so the vendored FigCraft tree stays untouched; Cargo.lock starts
+# from vendor/figcraft/Cargo.lock so every shared crate builds at FigCraft's pinned version.
+[package]
+name = "figcraft-native"
+version = "0.19.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+figcraft-engine = { path = "../../vendor/figcraft/crates/engine" }
+figcraft-doc = { path = "../../vendor/figcraft/crates/doc" }
+figcraft-format = { path = "../../vendor/figcraft/crates/format" }
+figcraft-render = { path = "../../vendor/figcraft/crates/render" }
+figcraft-mcp = { path = "../../vendor/figcraft/crates/mcp" }
+# FigCraft's own pin (vendor/figcraft/Cargo.toml): `writeCopy` builds the archive itself.
+craft-figcraft-format = { git = "https://github.com/storytold/craft-libs", rev = "d00725a7ad5f9aeecf32686d600ea4ba376b83ed" }
+napi = { version = "3", default-features = false, features = ["napi8"] }
+napi-derive = "3"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# The module's allocator (src/lib.rs). Importing a large .fig is millions of small allocations and
+# frees; with the system allocator they were a third of the import's CPU time, and the XL import's
+# previews took 174 s against 100 s (docs/figcraft-native.md). `extended` gives mi_collect.
+mimalloc = { version = "0.1", default-features = false }
+libmimalloc-sys = { version = "0.1", features = ["extended"] }
+# Engine CPU and memory budget (spec 48 §48.2a, src/budget.rs): thread priority and the size of
+# FigCraft's rayon pools. Already in the engine's graph.
+libc = "0.2"
+rayon = "1"
+
+[build-dependencies]
+napi-build = "2"
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+
+[patch.crates-io]
+# The only one of FigCraft's [patch.crates-io] entries in the engine's graph (the egui/winit forks
+# are UI-only; listing them here would make an offline build look for them in the vendor dir).
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "d00725a7ad5f9aeecf32686d600ea4ba376b83ed" }
+
+# craft-libs crates carried as source with JAgentDesk patches (vendor/craft-libs/README.md).
+[patch."https://github.com/storytold/craft-libs"]
+craft-figcraft-format = { path = "../../vendor/craft-libs/crates/figcraft-format" }

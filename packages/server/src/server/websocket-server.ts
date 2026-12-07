@@ -624,6 +624,8 @@ interface SocketSessionOptions {
   onLifecycleIntent?: (intent: SessionLifecycleIntent) => void;
   hubExecutionAgents?: HubExecutionAgents;
   hubRelationships?: HubRelationshipManagement;
+  /** The socket is on this machine (local IPC or loopback), not the tailnet or relay. */
+  isLocalChannel?: boolean;
 }
 
 interface ClosePhysicalSocketParams {
@@ -2282,6 +2284,7 @@ export class VoiceAssistantWebSocketServer {
     guestAgentId?: string | null;
     guestWorkspaceCwd?: string | null;
     onGuestActivity?: (text: string) => void;
+    isLocalChannel?: boolean;
   }): TrustedSessionConnection {
     const { ws, clientId, appVersion, clientCapabilities, connectionLogger } = params;
     let connection: TrustedSessionConnection | null = null;
@@ -2296,6 +2299,7 @@ export class VoiceAssistantWebSocketServer {
       guestAgentId: params.guestAgentId ?? null,
       guestWorkspaceCwd: params.guestWorkspaceCwd ?? null,
       onGuestActivity: params.onGuestActivity,
+      isLocalChannel: params.isLocalChannel,
       connectionLogger,
       onMessage: (msg) => {
         if (!connection) {
@@ -2561,6 +2565,7 @@ export class VoiceAssistantWebSocketServer {
       listConnectedClients: (listOptions) =>
         this.listConnectedClientsForSession(created, listOptions),
       observeConnectedClients: (listener) => this.connectedClientsNotifier.observe(listener),
+      isLocalChannel: options.isLocalChannel === true,
       serviceProxy: this.serviceProxy ?? undefined,
       scriptRuntimeStore: this.scriptRuntimeStore ?? undefined,
       workspaceSetupSnapshots: this.workspaceSetupSnapshots,
@@ -2904,6 +2909,10 @@ export class VoiceAssistantWebSocketServer {
       guestAgentId: pending.guestGrant?.agentId ?? null,
       guestWorkspaceCwd: pending.guestGrant?.workspaceCwd ?? null,
       onGuestActivity: pending.guestGrant?.onGuestActivity,
+      // A session routed through another host arrives on a virtual socket; it is never local.
+      isLocalChannel:
+        !(ws instanceof VirtualHostSocket) &&
+        (pending.identity.peer === "local_ipc" || pending.identity.peer === "loopback"),
     });
     connection.principalId = principalId;
     connection.session.setRouted(ws instanceof VirtualHostSocket);
@@ -3020,6 +3029,11 @@ export class VoiceAssistantWebSocketServer {
       // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.
       desktopManaged: this.daemonRuntimeConfig?.desktopManaged === true,
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
+      // Spec 07.8.6 / 15.12: this host's embedded Tailscale node.
+      ...(() => {
+        const tailscale = this.daemonRuntimeConfig?.getTailscaleControl?.() ?? null;
+        return tailscale ? { tailscale: tailscale.getStatus() } : {};
+      })(),
       // Spec 35.4: hosts paired before relay existed learn the second path from
       // here. `daemonPublicKeyB64` is the Noise static key the app pins.
       ...(() => {
@@ -3246,6 +3260,12 @@ export class VoiceAssistantWebSocketServer {
         sentry: true,
         // FigCraft (spec 48 / ADR-0086): the built-in plugin state masks this (default off).
         figcraft: true,
+        // Figma sign-in only (ADR-0089): token/OAuth accounts and the REST/Codex path are gone.
+        figmaSignIn: true,
+        // Figma presence and comment writes (spec 48.2e).
+        figmaPresence: true,
+        // Recents over figma.com's LiveGraph (spec 48.2d).
+        figmaRecents: true,
         // MCP Manager (spec 46 / ADR-0078): the built-in plugin state masks this (default on).
         mcpManager: true,
         // Remote devices (spec 45 / ADR-0072): the built-in plugin state masks this (default on).
@@ -3296,6 +3316,8 @@ export class VoiceAssistantWebSocketServer {
         connectedClients: true,
         // COMPAT(pluginToolGroups): added in v0.12.11, remove gate after 2027-06-04.
         pluginToolGroups: true,
+        // COMPAT(tailscaleHost): added in v0.12.14, remove gate after 2027-06-06.
+        ...(this.daemonRuntimeConfig?.getTailscaleControl ? { tailscaleHost: true } : {}),
       },
     };
   }
@@ -3351,6 +3373,11 @@ export class VoiceAssistantWebSocketServer {
   }
 
   private broadcastCapabilitiesUpdate(): void {
+    this.broadcast(this.createServerInfoMessage());
+  }
+
+  /** Re-sends `server_info` to every client, e.g. when the Tailscale state changes (07.8.7). */
+  public broadcastServerInfo(): void {
     this.broadcast(this.createServerInfoMessage());
   }
 

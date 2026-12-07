@@ -173,6 +173,8 @@ const FeatureWebUiSchema = z
   .object({
     enabled: z.boolean().optional(),
     distDir: z.string().min(1).optional(),
+    /** COOP/COEP on the app document while FigCraft is on (default true); see docs/figcraft.md. */
+    crossOriginIsolation: z.boolean().optional(),
   })
   .strict();
 

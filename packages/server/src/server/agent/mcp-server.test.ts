@@ -273,6 +273,8 @@ function buildAgentManagerSpies() {
     getPluginTools: () => [],
     reloadStalePluginSession: async () => {},
     hasInFlightRun: vi.fn().mockReturnValue(false),
+    hasPendingTurnWork: vi.fn().mockReturnValue(false),
+    wasTurnNotificationOnly: vi.fn().mockReturnValue(false),
     hasPendingPermissions: vi.fn().mockReturnValue(false),
     canSteer: vi.fn().mockReturnValue(false),
     onStop: vi.fn().mockReturnValue(() => {}),

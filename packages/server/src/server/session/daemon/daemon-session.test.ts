@@ -49,6 +49,7 @@ function makeSubsystem(overrides: {
   pairedDevices?: PairedDeviceStore;
   daemonPublicKeyB64?: string;
   pairingCodeManager?: PairingCodeManager;
+  isLocalChannel?: boolean;
 }) {
   const emitted: SessionOutboundMessage[] = [];
   const restartIntents: Parameters<DaemonSessionHost["emitLifecycleIntent"]>[0][] = [];
@@ -73,6 +74,7 @@ function makeSubsystem(overrides: {
     pairedDevices: overrides.pairedDevices,
     daemonPublicKeyB64: overrides.daemonPublicKeyB64,
     pairingCodeManager: overrides.pairingCodeManager,
+    isLocalChannel: overrides.isLocalChannel,
     logger: pino({ level: "silent" }),
   });
   return { subsystem, emitted, jagentdeskHome, restartIntents };
@@ -600,4 +602,79 @@ test("legacy registration cannot enroll a new key even on an authenticated sessi
     },
   });
   expect(devices.list()).toEqual([]);
+});
+
+describe("host.tsnet (spec 07.8.7)", () => {
+  function tailscaleRuntime(calls: string[]): DaemonRuntimeConfig {
+    let state = "running";
+    return {
+      listen: "127.0.0.1:6768",
+      getTailnetAddress: () => null,
+      getTailscaleControl: () => ({
+        getStatus: () => ({ state }),
+        login: async () => {
+          calls.push("login");
+          state = "needs_login";
+          return { state };
+        },
+        logout: async () => {
+          calls.push("logout");
+          state = "signed_out";
+          return { state };
+        },
+      }),
+    };
+  }
+
+  test("logout over the tailnet or relay is refused and changes nothing", async () => {
+    const calls: string[] = [];
+    const { subsystem, emitted } = makeSubsystem({
+      daemonRuntimeConfig: tailscaleRuntime(calls),
+      isLocalChannel: false,
+    });
+    await subsystem.handleTsnetRequest({ type: "host.tsnet.logout.request", requestId: "r1" });
+    await subsystem.handleTsnetRequest({ type: "host.tsnet.login.request", requestId: "r2" });
+    await subsystem.handleTsnetRequest({ type: "host.tsnet.get_status.request", requestId: "r3" });
+    expect(calls).toEqual([]);
+    expect(emitted).toEqual([
+      {
+        type: "rpc_error",
+        payload: {
+          requestId: "r1",
+          requestType: "host.tsnet.logout.request",
+          error: "Sign in and sign out of Tailscale on the host itself.",
+          code: "local_channel_required",
+        },
+      },
+      {
+        type: "rpc_error",
+        payload: {
+          requestId: "r2",
+          requestType: "host.tsnet.login.request",
+          error: "Sign in and sign out of Tailscale on the host itself.",
+          code: "local_channel_required",
+        },
+      },
+      {
+        type: "host.tsnet.get_status.response",
+        payload: { requestId: "r3", tailscale: { state: "running" } },
+      },
+    ]);
+  });
+
+  test("logout on the local channel signs out", async () => {
+    const calls: string[] = [];
+    const { subsystem, emitted } = makeSubsystem({
+      daemonRuntimeConfig: tailscaleRuntime(calls),
+      isLocalChannel: true,
+    });
+    await subsystem.handleTsnetRequest({ type: "host.tsnet.logout.request", requestId: "r1" });
+    expect(calls).toEqual(["logout"]);
+    expect(emitted).toEqual([
+      {
+        type: "host.tsnet.logout.response",
+        payload: { requestId: "r1", tailscale: { state: "signed_out" } },
+      },
+    ]);
+  });
 });

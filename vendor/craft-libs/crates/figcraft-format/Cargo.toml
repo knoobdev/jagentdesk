@@ -1,0 +1,22 @@
+# JAgentDesk (ADR-0088): storytold/craft-libs `crates/figcraft-format` at rev
+# d00725a7ad5f9aeecf32686d600ea4ba376b83ed, used through `[patch]` in vendor/figcraft/Cargo.toml and
+# packages/figcraft-native/Cargo.toml. Workspace-inherited keys are written out; the code changes
+# are marked "JAgentDesk (ADR-0088)" (see vendor/craft-libs/README.md).
+[package]
+name = "craft-figcraft-format"
+description = "The native FigCraft document JSON and archive contract."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+repository = "https://github.com/storytold/craft-libs"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "d00725a7ad5f9aeecf32686d600ea4ba376b83ed" }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+thiserror = "2"

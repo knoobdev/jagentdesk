@@ -278,14 +278,15 @@ export class OpenCodeV2Session implements AgentSession {
     await this.children.reconcile(this.id);
   }
 
+  // The listener goes with the lease: releasing the connection drops it, so a closed session is
+  // not kept alive by a shared server that outlives it.
   private watchExit(connection: V2Connection) {
-    void connection.exited.then((error) => {
-      if (this.closed || this.connection !== connection) return undefined;
+    connection.onExit((error) => {
+      if (this.closed || this.connection !== connection) return;
       this.exited = true;
       this.background.disconnect(true);
       this.streamAbort.abort(error);
       this.turns.fail(error);
-      return undefined;
     });
   }
 

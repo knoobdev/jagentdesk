@@ -26,9 +26,9 @@
     "test:e2e:real": "cross-env E2E_FORK_JAGENTDESK_HOME_FROM=../../.dev/jagentdesk-home playwright test --project=real-provider",
     "test:e2e:ui": "playwright test --ui",
     "build": "npm run build:web",
-    "build:web": "npm --prefix ../.. run build:app-deps && expo export --platform web",
+    "build:web": "npm --prefix ../.. run build:app-deps && expo export --platform web && node ../../scripts/copy-figcraft-web.mjs",
     "profile:workspace-tabs": "node ./scripts/profile-workspace-tabs.mjs",
-    "deploy:web": "npm run build:web && wrangler pages deploy dist --project-name jagentdesk-app --branch main",
+    "deploy:web": "cross-env JAGENTDESK_WEB_SKIP_FIGCRAFT=1 npm run build:web && wrangler pages deploy dist --project-name jagentdesk-app --branch main",
     "build:tailscale": "node modules/jagentdesk-tailscale/build.mjs",
     "build:mermaid-runtime": "node ./src/components/markdown/fence/mermaid/build-runtime.mjs"
   },

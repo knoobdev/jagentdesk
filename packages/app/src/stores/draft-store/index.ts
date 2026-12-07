@@ -21,7 +21,9 @@ import {
   isAttachmentMetadata,
   isCanonicalDraftInput,
   isLegacyDraftImage,
+  mergeDraftStoreStates,
   normalizeComposerAttachment,
+  parseDraftStoreState,
   pruneFinalizedDraftRecords,
   toDraftInputIfReady,
   type DraftInput,
@@ -36,6 +38,7 @@ import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { type JsonValue } from "@jagentdesk/protocol/agent-types";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
 import { hasDraftContent } from "@/composer/draft/input-draft-core";
+import { isWeb } from "@/constants/platform";
 
 export type { DraftInput, DraftLifecycleState } from "./state";
 
@@ -116,6 +119,8 @@ function cancelStagedDraftText(draftKey: string): void {
   stagedDraftText.get(draftKey)?.cancel();
   stagedDraftText.delete(draftKey);
 }
+
+const DRAFT_STORE_STORAGE_KEY = "jagentdesk-drafts";
 
 let gcScheduled = false;
 
@@ -454,12 +459,29 @@ export const useDraftStore = create<DraftStore>()(
 
       discardOrphanedWorkspaceDrafts: (openDraftKeys) => {
         const { drafts } = get();
-        const retained = Object.entries(drafts).filter(
-          ([key, record]) =>
-            record.lifecycle !== "active" || !isWorkspaceTabDraftKey(key) || openDraftKeys.has(key),
-        );
-        if (retained.length === Object.keys(drafts).length) return false;
-        set({ drafts: Object.fromEntries(retained) });
+        const nowMs = Date.now();
+        let changed = false;
+        const nextDrafts: Record<string, DraftRecord> = { ...drafts };
+        for (const [key, record] of Object.entries(drafts)) {
+          if (
+            record.lifecycle !== "active" ||
+            !isWorkspaceTabDraftKey(key) ||
+            openDraftKeys.has(key)
+          ) {
+            continue;
+          }
+          const tombstone = applyClearDraftRecord({
+            record,
+            lifecycle: "abandoned",
+            nowMs,
+          });
+          if (tombstone) {
+            nextDrafts[key] = tombstone;
+            changed = true;
+          }
+        }
+        if (!changed) return false;
+        set({ drafts: nextDrafts });
         scheduleAttachmentGc();
         return true;
       },
@@ -550,7 +572,7 @@ export const useDraftStore = create<DraftStore>()(
       },
     }),
     {
-      name: "jagentdesk-drafts",
+      name: DRAFT_STORE_STORAGE_KEY,
       version: DRAFT_STORE_VERSION,
       storage: draftPersistStorage,
       partialize: ({ drafts, createModalDraft }) => ({ drafts, createModalDraft }),
@@ -562,10 +584,104 @@ export const useDraftStore = create<DraftStore>()(
       },
       onRehydrateStorage: () => {
         return () => {
-          void migrateAllLegacyDrafts();
-          scheduleAttachmentGc();
+          void migrateAllLegacyDrafts().finally(() => {
+            scheduleAttachmentGc();
+          });
         };
       },
     },
   ),
 );
+
+function parsePersistedDraftEnvelope(rawValue: string | null): DraftStoreState | null {
+  if (!rawValue) {
+    return null;
+  }
+  let parsedEnvelope: unknown;
+  try {
+    parsedEnvelope = JSON.parse(rawValue);
+  } catch {
+    return null;
+  }
+  if (
+    typeof parsedEnvelope !== "object" ||
+    parsedEnvelope === null ||
+    !("version" in parsedEnvelope) ||
+    parsedEnvelope.version !== DRAFT_STORE_VERSION ||
+    !("state" in parsedEnvelope)
+  ) {
+    return null;
+  }
+  return parseDraftStoreState(parsedEnvelope.state);
+}
+
+/**
+ * Merges a serialized `jagentdesk-drafts` payload written by another window/tab into
+ * this window's draft store so drafts and their active attachment references stay
+ * intact even if the originating window closes.
+ */
+export function applyPersistedDraftStorageUpdate(rawValue: string | null): boolean {
+  const incoming = parsePersistedDraftEnvelope(rawValue);
+  if (!incoming) {
+    return false;
+  }
+
+  // Flush any locally staged keystrokes for keys present in the incoming update so
+  // recent typing is compared at its current timestamp instead of being overwritten.
+  for (const draftKey of Object.keys(incoming.drafts)) {
+    if (stagedDraftText.has(draftKey)) {
+      useDraftStore.getState().flushDraftText(draftKey);
+    }
+  }
+
+  const state = useDraftStore.getState();
+  const current: DraftStoreState = {
+    drafts: state.drafts,
+    createModalDraft: state.createModalDraft,
+  };
+  const merged = mergeDraftStoreStates(current, incoming);
+  if (merged === current) {
+    return false;
+  }
+
+  let nextTextReplacementRequests = state.textReplacementRequestByDraftKey;
+  let textReplacementChanged = false;
+  for (const [draftKey, nextRecord] of Object.entries(merged.drafts)) {
+    const previousRecord = current.drafts[draftKey];
+    if (previousRecord === nextRecord) {
+      continue;
+    }
+    const previousText = previousRecord?.lifecycle === "active" ? previousRecord.input.text : "";
+    const nextText = nextRecord.lifecycle === "active" ? nextRecord.input.text : "";
+    if (previousText !== nextText) {
+      cancelStagedDraftText(draftKey);
+      if (!textReplacementChanged) {
+        nextTextReplacementRequests = { ...state.textReplacementRequestByDraftKey };
+        textReplacementChanged = true;
+      }
+      nextTextReplacementRequests[draftKey] = (nextTextReplacementRequests[draftKey] ?? 0) + 1;
+    }
+  }
+
+  useDraftStore.setState({
+    drafts: merged.drafts,
+    createModalDraft: merged.createModalDraft,
+    ...(textReplacementChanged
+      ? { textReplacementRequestByDraftKey: nextTextReplacementRequests }
+      : {}),
+  });
+  scheduleAttachmentGc();
+  return true;
+}
+
+if (isWeb && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== DRAFT_STORE_STORAGE_KEY) {
+      return;
+    }
+    applyPersistedDraftStorageUpdate(event.newValue);
+  });
+  window.addEventListener("pagehide", () => {
+    void flushDraftPersistStorage();
+  });
+}

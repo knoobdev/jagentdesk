@@ -1,13 +1,21 @@
 import type { Logger } from "pino";
-import type { FigcraftRequest } from "@jagentdesk/protocol/figcraft/rpc-schemas";
-import type { SessionOutboundMessage } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import { FigcraftCliError } from "./cli.js";
-import type { PageProgress } from "./figma/page-loader.js";
-import { cancelledError, FigmaError } from "./figma/rest.js";
+import type {
+  FigcraftFigmaPresence,
+  FigcraftRequest,
+} from "@jagentdesk/protocol/figcraft/rpc-schemas";
+import type {
+  BuiltinDownloads,
+  SessionOutboundMessage,
+} from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { FigcraftEngineError } from "./engine.js";
+import { FigmaError } from "./figma/errors.js";
+import type { PageProgress } from "./figma/workspace.js";
 import { FigcraftError, type FigcraftService } from "./service.js";
 
 /** The page-tile render scale; the app's grid asks for the same, so the cache answers it. */
 const PREVIEW_SCALE = 0.5;
+/** A presence watch the app stopped renewing (it renews every 30 s) ends this long after. */
+export const PRESENCE_LEASE_MS = 90_000;
 
 // One client session's `figcraft.*` requests (spec 48.5; contract in docs/figcraft.md). Reading a
 // design watches it for this session, so the editor learns "This file changed on disk." when an
@@ -54,6 +62,9 @@ const EMPTY: Record<string, Record<string, unknown>> = {
   },
   "figcraft.figma.comments.list.request": { comments: [] },
   "figcraft.figma.comments.add.request": { comment: null },
+  "figcraft.figma.comments.resolve.request": { comment: null },
+  "figcraft.figma.presence.watch.request": { presence: null },
+  "figcraft.figma.presence.unwatch.request": {},
   "figcraft.figma.write_access.get_status.request": { access: null },
   "figcraft.figma.write_access.begin.request": { access: null, authorizationUrl: null },
   "figcraft.figma.live.set_enabled.request": { account: null },
@@ -64,7 +75,7 @@ function errorPayload(error: unknown): { error: string; errorCode: string } {
   if (
     error instanceof FigcraftError ||
     error instanceof FigmaError ||
-    error instanceof FigcraftCliError
+    error instanceof FigcraftEngineError
   )
     return { error: error.message, errorCode: error.code };
   return {
@@ -76,12 +87,19 @@ function errorPayload(error: unknown): { error: string; errorCode: string } {
 export class FigcraftSession {
   private readonly unsubscribers: (() => void)[] = [];
   private readonly watches = new Map<string, () => void>();
+  /** Figma presence watched by this session (spec 48.2e): by file, the stop and the lease timer. */
+  private readonly presence = new Map<
+    string,
+    { stop: Promise<() => void>; lease: NodeJS.Timeout }
+  >();
   private stopped = false;
 
   constructor(
     private readonly service: FigcraftService,
     private readonly push: Push,
     private readonly logger: Logger,
+    /** The daemon's one-time download tokens (`/api/files/download`); absent in some tests. */
+    private readonly downloads?: BuiltinDownloads,
   ) {}
 
   // The host keeps one contribution per session and calls stop() / start() again when the plugin
@@ -107,10 +125,47 @@ export class FigcraftSession {
     this.unsubscribers.length = 0;
     for (const unwatch of this.watches.values()) unwatch();
     this.watches.clear();
+    for (const file of this.presence.keys()) this.unwatchPresence(file);
   }
 
   private send(message: SessionOutboundMessage): void {
     if (!this.stopped) this.push(message);
+  }
+
+  /**
+   * Starts or renews this session's presence watch on `file` (spec 48.2e); pushes follow as
+   * `figcraft.figma.presence`, with the path the app asked with. Answers with the latest state.
+   */
+  private async watchPresence(file: string, asked: string): Promise<FigcraftFigmaPresence | null> {
+    const held = this.presence.get(file);
+    if (held) {
+      held.lease.refresh();
+      return null;
+    }
+    let latest: FigcraftFigmaPresence | null = null;
+    const stop = this.service.figma.presence.watch(file, (presence) => {
+      latest = { ...presence, path: asked };
+      this.send({ type: "figcraft.figma.presence", payload: latest });
+    });
+    const lease = setTimeout(() => this.unwatchPresence(file), PRESENCE_LEASE_MS);
+    lease.unref();
+    this.presence.set(file, { stop, lease });
+    try {
+      await stop;
+    } catch (error) {
+      clearTimeout(lease);
+      this.presence.delete(file);
+      throw error;
+    }
+    return latest;
+  }
+
+  private unwatchPresence(file: string): void {
+    const held = this.presence.get(file);
+    if (!held) return;
+    this.presence.delete(file);
+    clearTimeout(held.lease);
+    void held.stop.then((stop) => stop()).catch(() => undefined);
   }
 
   async handle(message: FigcraftRequest): Promise<void> {
@@ -129,7 +184,7 @@ export class FigcraftSession {
         !(
           error instanceof FigcraftError ||
           error instanceof FigmaError ||
-          error instanceof FigcraftCliError
+          error instanceof FigcraftEngineError
         )
       )
         this.logger.warn({ err: error, type: message.type }, "FigCraft request failed");
@@ -155,23 +210,19 @@ export class FigcraftSession {
     );
   }
 
-  private async writeAccess() {
-    const status = await this.service.remote.status();
-    return {
-      state: status.state,
-      client: status.client,
-      host: this.service.hostName(),
-      message:
-        status.state === "unavailable"
-          ? `Unavailable: ${status.message ?? ""}`.trim()
-          : status.message,
-    };
+  /** ADR-0089: requests of v0.12.11–12 clients for ways in that no longer exist. */
+  private static signInOnly(): never {
+    throw new FigmaError(
+      "unsupported",
+      "Sign in to Figma in Settings → FigCraft on the desktop app; tokens, OAuth apps and Codex are no longer used.",
+    );
   }
 
   /**
-   * Import from Figma (spec 48.2c): page by page, then figcraft-cli, then the preview renders the
-   * grid will ask for (same scale as the app's tiles), each step pushed as progress. Cancel aborts
-   * the Figma requests and rolls the import back.
+   * Import from Figma (spec 48.2c): every page over the sync channel, then each page merged into
+   * its own `.fig`, each step pushed as progress; then the answer, while the previews the grid
+   * will ask for (same scale as the app's tiles) are drawn page by page, smallest first, each
+   * cached as it lands. Cancel aborts the Figma requests and rolls the import back.
    */
   private async openFigma(
     message: Extract<FigcraftRequest, { type: "figcraft.figma.open.request" }>,
@@ -181,32 +232,37 @@ export class FigcraftSession {
     const controller = new AbortController();
     const openId = message.openId ?? null;
     if (openId) service.figmaOpens.set(openId, controller);
+    const started = Date.now();
     const progress = (step: PageProgress) =>
       this.send({
         type: "figcraft.figma.open.progress",
-        payload: { fileKey: message.fileKey, ...(openId ? { openId } : {}), ...step },
+        payload: {
+          fileKey: message.fileKey,
+          ...(openId ? { openId } : {}),
+          ...step,
+          elapsed_ms: Date.now() - started,
+        },
       });
     try {
       const opened = await service.figma.open({
         accountId: message.accountId,
         fileKey: message.fileKey,
-        pageIds: message.pageIds,
         teamName: account.teams[0]?.name ?? null,
         onProgress: progress,
         signal: controller.signal,
-        afterImport: async (working) => {
-          const pages = (await service.inspect(working)).pages;
-          for (const [index, page] of pages.entries()) {
-            if (controller.signal.aborted) break;
-            progress({ phase: "rendering", page: page.name, done: index, total: pages.length });
-            await service
-              .render({ path: working, page: page.name, scale: PREVIEW_SCALE })
-              .catch(() => undefined);
-          }
-          if (controller.signal.aborted) throw cancelledError();
-        },
       });
       service.touched();
+      // The grid shows each tile as it lands; nothing here waits for the previews.
+      void service
+        .renderAllPages(opened.path, PREVIEW_SCALE, (page, done, total) =>
+          progress({ phase: "rendering", page, done, total }),
+        )
+        .catch((error: unknown) =>
+          this.logger.warn(
+            { err: error instanceof Error ? error.message : String(error) },
+            "figcraft previews failed",
+          ),
+        );
       const file =
         (await service.listFiles({})).find((entry) => entry.path === opened.path) ?? null;
       return {
@@ -236,12 +292,40 @@ export class FigcraftSession {
           }),
         };
       case "figcraft.files.read.request": {
-        const read = await service.readFile(message.path, message.page);
-        this.watch(await service.resolveDesignPath(message.path));
+        // `stream` (spec 48.2c): the bytes come from the daemon's HTTP download route, read
+        // straight from disk, with a one-time token. A paged Figma copy streams the page's own
+        // document; any other design streams whole and the app picks the page itself.
+        const paged = await service.figma.pagedCopy(await service.resolveDesignPath(message.path));
+        if (message.stream && this.downloads) {
+          const file = await service.describeForStream(message.path, message.page, message.part);
+          if (!paged) this.watch(file.absolutePath);
+          const { token } = this.downloads.issue({
+            path: file.absolutePath,
+            absolutePath: file.absolutePath,
+            fileName: file.name,
+            mimeType: "application/octet-stream",
+            size: file.size,
+          });
+          return {
+            name: file.name,
+            bytesBase64: null,
+            mtime_ms: file.mtime_ms,
+            downloadToken: token,
+            size: file.size,
+            page: file.page,
+            part: file.part,
+            pages: paged ? paged.meta.pages.map((page) => page.name) : null,
+          };
+        }
+        const read = await service.readFile(message.path, message.page, message.part);
+        if (!paged) this.watch(await service.resolveDesignPath(message.path));
         return {
           name: read.name,
           bytesBase64: read.bytes.toString("base64"),
           mtime_ms: read.mtime_ms,
+          page: read.page,
+          part: read.part,
+          pages: paged ? paged.meta.pages.map((page) => page.name) : null,
         };
       }
       case "figcraft.files.write.request":
@@ -249,6 +333,8 @@ export class FigcraftSession {
           path: message.path,
           bytes: Buffer.from(message.bytesBase64, "base64"),
           expectedMtime_ms: message.expectedMtime_ms,
+          page: message.page,
+          part: message.part,
         });
       case "figcraft.files.create.request":
         return {
@@ -268,6 +354,7 @@ export class FigcraftSession {
         const rendered = await service.render({
           path: message.path,
           page: message.page,
+          part: message.part,
           scale: message.scale,
         });
         return {
@@ -277,7 +364,12 @@ export class FigcraftSession {
         };
       }
       case "figcraft.export.request": {
-        const exported = await service.export(message.path, message.format);
+        const exported = await service.export(
+          message.path,
+          message.format,
+          message.page,
+          message.part,
+        );
         return { name: exported.name, bytesBase64: exported.bytes.toString("base64") };
       }
       case "figcraft.web.get_asset.request": {
@@ -293,7 +385,7 @@ export class FigcraftSession {
       case "figcraft.figma.accounts.list.request":
         return { accounts: service.accounts.list() };
       case "figcraft.figma.accounts.connect.request":
-        return this.connect(message);
+        return FigcraftSession.signInOnly();
       case "figcraft.figma.accounts.remove.request":
         await service.accounts.remove(message.accountId);
         return {};
@@ -350,60 +442,41 @@ export class FigcraftSession {
         return {
           comment: await service.figma.addComment(
             await service.resolveDesignPath(message.path),
-            message.message,
-            message.nodeId,
+            message,
           ),
         };
-      case "figcraft.figma.write_access.get_status.request":
-        return { access: await this.writeAccess() };
-      case "figcraft.figma.live.set_enabled.request":
-        await service.live.setEnabled(
-          message.accountId,
-          message.enabled,
-          message.acceptRisk === true,
-        );
-        return { account: service.accounts.get(message.accountId) };
-      case "figcraft.figma.live.sign_in.request":
-        await service.live.signIn(message.accountId, {
-          cookies: message.cookies,
-          multiplayerUrl: message.multiplayerUrl,
-          userAgent: message.userAgent,
-        });
-        return { account: service.accounts.get(message.accountId) };
-      case "figcraft.figma.write_access.begin.request": {
-        const begun = await service.remote.begin();
-        return { access: await this.writeAccess(), authorizationUrl: begun.authorizationUrl };
-      }
-    }
-  }
-
-  private async connect(
-    message: Extract<FigcraftRequest, { type: "figcraft.figma.accounts.connect.request" }>,
-  ) {
-    const accounts = this.service.accounts;
-    const none = { account: null, attemptId: null, authorizeUrl: null, redirectUri: null };
-    switch (message.method) {
-      case "token":
-        return { ...none, account: await accounts.connectToken(message.token ?? "") };
-      case "oauth_begin": {
-        const begun = accounts.beginOAuth({
-          clientId: message.clientId ?? "",
-          clientSecret: message.clientSecret ?? "",
-        });
-        return { ...none, ...begun };
-      }
-      case "oauth_complete":
+      case "figcraft.figma.comments.resolve.request":
         return {
-          ...none,
-          account: await accounts.completeOAuth({
-            attemptId: message.attemptId ?? "",
-            code: message.code,
-            state: message.state,
-            pastedUrl: message.pastedUrl,
+          comment: await service.figma.resolveComment(
+            await service.resolveDesignPath(message.path),
+            message.commentId,
+            message.resolved,
+          ),
+        };
+      case "figcraft.figma.presence.watch.request":
+        return {
+          presence: await this.watchPresence(
+            await service.resolveDesignPath(message.path),
+            message.path,
+          ),
+        };
+      case "figcraft.figma.presence.unwatch.request":
+        this.unwatchPresence(await service.resolveDesignPath(message.path));
+        return {};
+      case "figcraft.figma.write_access.get_status.request":
+      case "figcraft.figma.write_access.begin.request":
+      case "figcraft.figma.live.set_enabled.request":
+        return FigcraftSession.signInOnly();
+      case "figcraft.figma.live.sign_in.request":
+        return {
+          account: await service.accounts.signIn({
+            accountId: message.accountId,
+            acceptRisk: message.acceptRisk,
+            cookies: message.cookies,
+            multiplayerUrl: message.multiplayerUrl,
+            userAgent: message.userAgent,
           }),
         };
-      default:
-        throw new FigcraftError("invalid_input", `Unknown connect method ${message.method}.`);
     }
   }
 }
