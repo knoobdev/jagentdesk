@@ -9017,6 +9017,22 @@ export class DaemonClient {
     });
   }
 
+  /**
+   * The host page's "Enable Tailscale" switch (spec 15.12). `false` stops the node and keeps its
+   * login across restarts; `true` starts it. Local channel only. Needs `features.tailscaleSwitch`.
+   */
+  async setTailscaleHostEnabled(enabled: boolean, requestId?: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "host.tsnet.set_enabled.response",
+      HostTsnetStatusPayload
+    >({
+      requestId,
+      message: { type: "host.tsnet.set_enabled.request", enabled },
+      selectPayload: (payload) => payload.tailscale,
+      timeout: 30_000,
+    });
+  }
+
   async pairingDeviceRegister(input: {
     daemonPublicKeyB64: string;
     devicePublicKeyB64: string;
