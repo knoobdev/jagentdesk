@@ -1,7 +1,11 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import type { AgentPermissionRequest } from "./agent-sdk-types.js";
+import {
+  AGENT_MODE_PERMISSION_TIERS,
+  type AgentPermissionRequest,
+  type AgentProvider,
+} from "./agent-sdk-types.js";
 import type { AgentManager, ManagedAgent, WaitForAgentResult } from "./agent-manager.js";
 import { curateAgentActivity } from "./activity-curator.js";
 import { selectItemsByProjectedLimit } from "./timeline-projection.js";
@@ -9,7 +13,6 @@ import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
 import { serializeAgentSnapshot } from "../messages.js";
 import { waitForAgentMessageDispatch } from "./agent-prompt.js";
 import { StoredScheduleSchema } from "@jagentdesk/protocol/schedule/types";
-import type { AgentProvider } from "./agent-sdk-types.js";
 
 export const AgentProviderEnum = z.string();
 
@@ -22,6 +25,8 @@ export const ProviderModeSchema = z
     description: z.string().nullish(),
     icon: z.string().nullish(),
     colorTier: z.string().nullish(),
+    permissionTier: z.enum(AGENT_MODE_PERMISSION_TIERS).nullish(),
+    isUnattended: z.boolean().nullish(),
   })
   .passthrough();
 
