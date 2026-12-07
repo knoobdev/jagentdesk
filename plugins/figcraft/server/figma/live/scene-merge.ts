@@ -22,7 +22,9 @@ import { LiveSyncError } from "./session.js";
 // frames on disk: the first picks the nodes and blobs and counts them (Kiwi arrays are
 // count-prefixed), the second streams them into the message chunk (stored, see
 // MessageCompression; the blobs go to a side file and follow the nodes, Kiwi fields being
-// tagged). Per node the merge keeps ~60 bytes in typed arrays plus its name and position bytes.
+// tagged). Per node the merge keeps ~80 bytes in typed arrays plus its name and position bytes,
+// and where its copy and its blob references sit: the frames are walked once (spec 48.2a F1: the
+// walk is most of the import's CPU), and pass 2 and every part of a split page copy byte ranges.
 
 /** FigCraft 0.19 refuses a `.fig` whose decompressed message is larger (craft-fig MAX_CHUNK). */
 export const FIGCRAFT_MAX_MESSAGE_BYTES = 512 * 1024 * 1024;
@@ -140,6 +142,14 @@ class NodeRecords {
   nameLen = new Uint32Array(0);
   posOff = new Uint32Array(0);
   posLen = new Uint32Array(0);
+  /** Where the row's copy sits: its frame (in merge order) and byte offset in that frame. */
+  frame = new Uint32Array(0);
+  start = new Uint32Array(0);
+  /** The row's blob references: triples refs[refStart[r] * 3 ..] of (start, end, old index). */
+  refStart = new Uint32Array(0);
+  refLen = new Uint32Array(0);
+  refs = new Uint32Array(0);
+  refCount = 0;
   /** The components each node names: pairs symS/symL[symStart[r] .. + symLen[r]). */
   symStart = new Uint32Array(0);
   symLen = new Uint32Array(0);
@@ -164,6 +174,18 @@ class NodeRecords {
     this.symCount += n;
   }
 
+  /** Records the blob references of row `r` (walker triples: start, end, old index). */
+  setRefs(r: number, triples: number[]): void {
+    const n = triples.length / 3;
+    this.refStart[r] = this.refCount;
+    this.refLen[r] = n;
+    if (n === 0) return;
+    this.refs = grown(this.refs, (this.refCount + n) * 3);
+    const at = this.refCount * 3;
+    for (let k = 0; k < triples.length; k++) this.refs[at + k] = triples[k];
+    this.refCount += n;
+  }
+
   add(): number {
     const r = this.count++;
     const n = this.count;
@@ -182,6 +204,10 @@ class NodeRecords {
     this.posLen = grown(this.posLen, n);
     this.symStart = grown(this.symStart, n);
     this.symLen = grown(this.symLen, n);
+    this.frame = grown(this.frame, n);
+    this.start = grown(this.start, n);
+    this.refStart = grown(this.refStart, n);
+    this.refLen = grown(this.refLen, n);
     return r;
   }
 }
@@ -310,12 +336,18 @@ export interface MergeResult {
   parts?: MergedPart[];
 }
 
-/** Where each walked element of the current frame ends up. */
-interface FrameScan {
-  sizes: number[];
-  values: number[];
-  refs: number[];
+/** The blobs of one frame: where each sits in the decompressed frame, and its values. */
+interface FrameBlobs {
+  start: Uint32Array;
+  end: Uint32Array;
+  values: Uint32Array;
 }
+
+const NO_BLOBS: FrameBlobs = {
+  start: new Uint32Array(0),
+  end: new Uint32Array(0),
+  values: new Uint32Array(0),
+};
 
 class SceneMerger {
   private readonly schema: CompiledSchema;
@@ -336,7 +368,12 @@ class SceneMerger {
   private blobBytes = 0;
   private blobValues = 0;
   private refDelta = 0;
-  private readonly scan: FrameScan = { sizes: [], values: [], refs: [] };
+  /** Old blob indices the current frame's kept nodes name. */
+  private readonly frameRefs: number[] = [];
+  /** Per frame (merge order), its blobs; filled by the one walk (pickNodes). */
+  private readonly frameBlobs: FrameBlobs[] = [];
+  /** Rows not removed, by ordinal (so by frame): what pass 2 and `restrict` go through. */
+  private rowOrder: Int32Array | null = null;
 
   constructor(private readonly input: MergeInput) {
     this.schema = new CompiledSchema(decodeSchema(input.schemaBytes));
@@ -348,11 +385,14 @@ class SceneMerger {
     if (this.input.signal?.aborted) throw new FigmaError("cancelled", "Import cancelled.");
   }
 
-  private async *frames(): AsyncGenerator<Uint8Array> {
+  /** Each frame's Kiwi bytes in merge order; null for the frames `want` declines (not decompressed). */
+  private async *frames(want?: (frame: number) => boolean): AsyncGenerator<Uint8Array | null> {
+    let index = 0;
     for (const file of this.input.frameFiles)
       for await (const frame of readFrameFile(file)) {
         this.aborted();
-        yield frameBytes(frame);
+        yield !want || want(index) ? frameBytes(frame) : null;
+        index += 1;
       }
   }
 
@@ -378,35 +418,49 @@ class SceneMerger {
 
   // Pass 1 -------------------------------------------------------------------------------------
 
+  /**
+   * The only walk of the frames: picks the nodes, and keeps where each kept copy and each blob
+   * sits, so `restrict` and pass 2 copy bytes without walking them again.
+   */
   async pickNodes(): Promise<void> {
+    let frame = 0;
     for await (const raw of this.frames()) {
-      const { scan } = this;
-      scan.sizes.length = 0;
-      scan.values.length = 0;
-      scan.refs.length = 0;
+      if (!raw) continue;
+      this.frameRefs.length = 0;
+      let blobs = NO_BLOBS;
       this.walkMessage(
         raw,
         (n) => {
-          for (let i = 0; i < n; i++) this.pickNode(raw);
+          for (let i = 0; i < n; i++) this.pickNode(raw, frame);
         },
-        (n) => this.measureBlobs(n),
+        (n) => {
+          blobs = this.measureBlobs(n);
+        },
       );
-      this.mapBlobs();
+      this.frameBlobs.push(blobs);
+      this.mapBlobs(frame);
+      frame += 1;
     }
   }
 
-  private measureBlobs(n: number): void {
-    const { walker, scan } = this;
+  private measureBlobs(n: number): FrameBlobs {
+    const { walker } = this;
+    const blobs: FrameBlobs = {
+      start: new Uint32Array(n),
+      end: new Uint32Array(n),
+      values: new Uint32Array(n),
+    };
     for (let i = 0; i < n; i++) {
-      const start = walker.pos;
+      blobs.start[i] = walker.pos;
       walker.values = 0;
       walker.def(this.blobDef, 1);
-      scan.sizes.push(walker.pos - start);
-      scan.values.push(walker.values);
+      blobs.end[i] = walker.pos;
+      blobs.values[i] = walker.values;
     }
+    return blobs;
   }
 
-  private pickNode(raw: Uint8Array): void {
+  private pickNode(raw: Uint8Array, frame: number): void {
     const { walker, schema, rec, table } = this;
     const start = walker.pos;
     walker.node();
@@ -442,21 +496,45 @@ class SceneMerger {
       walker.posStart >= 0 ? rec.positions.push(raw, walker.posStart, walker.posEnd) : 0;
     rec.posLen[r] = walker.posStart >= 0 ? walker.posEnd - walker.posStart : 0;
     rec.setSymbols(r, walker.symbolRefs);
+    rec.frame[r] = frame;
+    rec.start[r] = start;
+    rec.setRefs(r, walker.refs);
+    this.rowOrder = null;
     this.kept += 1;
     this.nodeBytes += end - start;
     this.nodeValues += walker.values;
     const refs = walker.refs;
-    for (let k = 2; k < refs.length; k += 3) this.scan.refs.push(refs[k]);
+    for (let k = 2; k < refs.length; k += 3) this.frameRefs.push(refs[k]);
+  }
+
+  /** Rows not removed, in ordinal order (computed once after pass 1). */
+  private order(): Int32Array {
+    if (this.rowOrder) return this.rowOrder;
+    const { rec } = this;
+    let live = 0;
+    for (let r = 0; r < rec.count; r++) if (!(rec.flags[r] & F_REMOVED)) live += 1;
+    const order = new Int32Array(live);
+    let at = 0;
+    let sorted = true;
+    for (let r = 0; r < rec.count; r++) {
+      if (rec.flags[r] & F_REMOVED) continue;
+      if (at > 0 && rec.ordinal[order[at - 1]] > rec.ordinal[r]) sorted = false;
+      order[at++] = r;
+    }
+    // Rows are added in ordinal order; only a node removed and sent again moves.
+    if (!sorted) order.sort((a, b) => rec.ordinal[a] - rec.ordinal[b]);
+    this.rowOrder = order;
+    return order;
   }
 
   /**
    * Narrows what is written to the rows `keep` marks (one part of a split page): counts and blob
-   * numbering are made again from the frames for those rows only, so a part carries only its blobs.
+   * numbering are made again, from what pass 1 noted, for those rows only, so a part carries only
+   * its blobs.
    */
   async restrict(keep: Uint8Array): Promise<void> {
     this.keep = keep;
     this.maps = [];
-    this.ordinal = 0;
     this.kept = 0;
     this.nodeBytes = 0;
     this.nodeValues = 0;
@@ -464,31 +542,22 @@ class SceneMerger {
     this.blobBytes = 0;
     this.blobValues = 0;
     this.refDelta = 0;
-    const { walker, rec, table, scan } = this;
-    for await (const raw of this.frames()) {
-      scan.sizes.length = 0;
-      scan.values.length = 0;
-      scan.refs.length = 0;
-      this.walkMessage(
-        raw,
-        (n) => {
-          for (let i = 0; i < n; i++) {
-            const start = walker.pos;
-            walker.node();
-            const ord = this.ordinal++;
-            if (!walker.hasGuid) continue;
-            const r = table.get(walker.guidS, walker.guidL);
-            if (r < 0 || rec.flags[r] & F_REMOVED || rec.ordinal[r] !== ord || !keep[r]) continue;
-            this.kept += 1;
-            this.nodeBytes += walker.pos - start;
-            this.nodeValues += walker.values;
-            const refs = walker.refs;
-            for (let k = 2; k < refs.length; k += 3) scan.refs.push(refs[k]);
-          }
-        },
-        (n) => this.measureBlobs(n),
-      );
-      this.mapBlobs();
+    const { rec, frameRefs } = this;
+    const order = this.order();
+    let i = 0;
+    for (let frame = 0; frame < this.frameBlobs.length; frame++) {
+      this.aborted();
+      frameRefs.length = 0;
+      for (; i < order.length && rec.frame[order[i]] === frame; i++) {
+        const r = order[i];
+        if (!keep[r]) continue;
+        this.kept += 1;
+        this.nodeBytes += rec.bytes[r];
+        this.nodeValues += rec.values[r];
+        for (let k = rec.refStart[r] * 3, end = k + rec.refLen[r] * 3; k < end; k += 3)
+          frameRefs.push(rec.refs[k + 2]);
+      }
+      this.mapBlobs(frame);
     }
   }
 
@@ -604,21 +673,23 @@ class SceneMerger {
   private drop(r: number): void {
     const { rec } = this;
     rec.flags[r] |= F_REMOVED;
+    this.rowOrder = null;
     this.kept -= 1;
     this.nodeBytes -= rec.bytes[r];
     this.nodeValues -= rec.values[r];
   }
 
   /** Numbers the frame's blobs that kept nodes name, in order, after the earlier frames'. */
-  private mapBlobs(): void {
-    const { sizes, values, refs } = this.scan;
-    const map = new Int32Array(sizes.length).fill(-1);
+  private mapBlobs(frame: number): void {
+    const refs = this.frameRefs;
+    const blobs = this.frameBlobs[frame];
+    const map = new Int32Array(blobs.start.length).fill(-1);
     for (const old of refs) if (old < map.length) map[old] = -2;
     for (let b = 0; b < map.length; b++) {
       if (map[b] !== -2) continue;
       map[b] = this.usedBlobs++;
-      this.blobBytes += sizes[b];
-      this.blobValues += values[b];
+      this.blobBytes += blobs.end[b] - blobs.start[b];
+      this.blobValues += blobs.values[b];
     }
     for (const old of refs)
       this.refDelta += varUintLength(old < map.length ? map[old] : NO_BLOB) - varUintLength(old);
@@ -648,60 +719,57 @@ class SceneMerger {
 
   // Pass 2 -------------------------------------------------------------------------------------
 
-  /** Streams the kept nodes into `sink` and their blobs into `blobOut`. */
+  /**
+   * Streams the kept nodes into `sink` and their blobs into `blobOut`: byte ranges pass 1 noted,
+   * blob indices renumbered; a frame nothing is taken from is not decompressed.
+   */
   async writeNodes(sink: CompressedSink, blobOut: WriteStream): Promise<void> {
-    this.ordinal = 0;
+    const { rec, keep } = this;
+    const order = this.order();
+    // Each frame's first row in `order`.
+    const firstRow = new Int32Array(this.frameBlobs.length + 1);
+    for (let i = 0, frame = 0; frame <= this.frameBlobs.length; frame++) {
+      while (i < order.length && rec.frame[order[i]] < frame) i++;
+      firstRow[frame] = i;
+    }
+    const want = (frame: number) => {
+      if (this.maps[frame].some((b) => b >= 0)) return true;
+      for (let i = firstRow[frame]; i < firstRow[frame + 1]; i++)
+        if (!keep || keep[order[i]]) return true;
+      return false;
+    };
     let frame = 0;
     let written = 0;
-    for await (const raw of this.frames()) {
-      const map = this.maps[frame++];
+    for await (const raw of this.frames(want)) {
+      const f = frame++;
+      if (!raw) continue;
+      const map = this.maps[f];
       const out = new Parts(raw);
+      for (let i = firstRow[f]; i < firstRow[f + 1]; i++) {
+        const r = order[i];
+        if (keep && !keep[r]) continue;
+        const end = rec.start[r] + rec.bytes[r];
+        if (end > raw.length) throw new KiwiError("the frames changed between the two passes");
+        let at = rec.start[r];
+        for (let k = rec.refStart[r] * 3, last = k + rec.refLen[r] * 3; k < last; k += 3) {
+          const old = rec.refs[k + 2];
+          const next = old < map.length ? map[old] : NO_BLOB;
+          if (next === old) continue;
+          out.copy(at, rec.refs[k]);
+          out.bytes(varUintBytes(next));
+          at = rec.refs[k + 1];
+        }
+        out.copy(at, end);
+        written += 1;
+      }
       const blobs = new Parts(raw);
-      this.walkMessage(
-        raw,
-        (n) => {
-          for (let i = 0; i < n; i++) if (this.copyNode(out, map)) written += 1;
-        },
-        (n) => this.copyBlobs(n, blobs, map),
-      );
+      const { start, end } = this.frameBlobs[f];
+      for (let b = 0; b < map.length; b++) if (map[b] >= 0) blobs.copy(start[b], end[b]);
       await sink.write(out.finish());
       const blobBytes = blobs.finish();
       if (blobBytes.length && !blobOut.write(blobBytes)) await once(blobOut, "drain");
     }
     if (written !== this.kept) throw new KiwiError("the frames changed between the two passes");
-  }
-
-  private copyNode(out: Parts, map: Int32Array): boolean {
-    const { walker, rec } = this;
-    const start = walker.pos;
-    walker.node();
-    const end = walker.pos;
-    const ord = this.ordinal++;
-    if (!walker.hasGuid) return false;
-    const r = this.table.get(walker.guidS, walker.guidL);
-    if (r < 0 || rec.flags[r] & F_REMOVED || rec.ordinal[r] !== ord) return false;
-    if (this.keep && !this.keep[r]) return false;
-    const refs = walker.refs;
-    let at = start;
-    for (let k = 0; k < refs.length; k += 3) {
-      const old = refs[k + 2];
-      const next = old < map.length ? map[old] : NO_BLOB;
-      if (next === old) continue;
-      out.copy(at, refs[k]);
-      out.bytes(varUintBytes(next));
-      at = refs[k + 1];
-    }
-    out.copy(at, end);
-    return true;
-  }
-
-  private copyBlobs(n: number, blobs: Parts, map: Int32Array): void {
-    const { walker } = this;
-    for (let b = 0; b < n; b++) {
-      const start = walker.pos;
-      walker.def(this.blobDef, 1);
-      if (map[b] >= 0) blobs.copy(start, walker.pos);
-    }
   }
 
   tree(treePath = this.input.treePath): Promise<{ lines: number; pageNodes: Map<string, number> }> {
