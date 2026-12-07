@@ -5,6 +5,17 @@ own release line (now `0.12.13`); the many `v0.1.x`–`v1.0.x` tags in history a
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
 
+## Unreleased
+
+- Removed: FigCraft (ADR-0091) — the built-in, its editor, engine, Figma sign-in window, agent MCP
+  servers, `figcraft.*` RPCs and the `figcraft`/`figma*` server_info flags. The desktop app no
+  longer turns on SharedArrayBuffer and the daemon's web UI no longer sends COOP/COEP. On its first
+  start the daemon deletes FigCraft's stored Figma sign-ins and its caches once and logs one line.
+  Your designs and imported Figma copies stay in `$JAGENTDESK_HOME/builtin-plugins/figcraft/`
+  (`~/.jagentdesk/builtin-plugins/figcraft/` by default: `Designs/` and `figma/files/`); delete that
+  folder when you no longer need them. `builtinPlugins.figcraft` and
+  `features.webUi.crossOriginIsolation` in `config.json` are ignored.
+
 ## v0.12.13 — 2026-12-07
 
 The host daemon's memory stays flat (closed OpenCode sessions no longer stay alive, about 70 MB an hour); OpenCode

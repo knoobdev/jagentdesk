@@ -85,12 +85,14 @@ Older clients calling the removed RPCs receive the normal `rpc_error` with `code
 and `server_info.features` stops advertising the feature, so older apps hide it.
 
 - Keep accepting ids an older daemon still sends inside shared lists, so the whole list parses, and
-  drop them after parsing. Tag the shim, as `COMPAT(adr0055)` does in
+  drop them after parsing. Tag the shim, as `COMPAT(adr0055)` and `COMPAT(adr0091)` do in
   `packages/protocol/src/builtin-plugins.ts`.
-- Ignore stale `builtinPlugins` keys in `config.json`.
-- Leave the feature's ordinary data on disk, unread. Delete stored credentials once at daemon start
-  (`packages/server/src/server/retired-figma-data.ts`): credentials must not outlive the code that
-  used them.
+- Ignore stale `builtinPlugins` keys in `config.json`. A removed key of a strict config object stays
+  in the schema, described as ignored (`features.webUi.crossOriginIsolation`, ADR-0091), or the
+  daemon refuses a config.json that still sets it.
+- Leave the feature's ordinary data on disk, unread. Delete stored credentials and caches once at
+  daemon start (`packages/server/src/server/retired-figma-data.ts` for Figma,
+  `retired-figcraft-data.ts` for FigCraft): credentials must not outlive the code that used them.
 
 ## Recent additive changes
 
