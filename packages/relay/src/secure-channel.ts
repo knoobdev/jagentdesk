@@ -720,7 +720,7 @@ class ProtectedChannel implements InnerChannel {
       this.fail(this.role.failureCloseCode, err.message);
       throw err;
     }
-    if (this.params.binaryCiphertext && kind === "binary") {
+    if (this.params.binaryCiphertext) {
       await this.transport.send(toArrayBuffer(wire));
       return;
     }
@@ -730,7 +730,7 @@ class ProtectedChannel implements InnerChannel {
   outboundWireByteLength(data: string | ArrayBuffer): number {
     const plaintextBytes = typeof data === "string" ? utf8ByteLength(data) : data.byteLength;
     const wireBytes = protectedRecordByteLength(plaintextBytes);
-    if (this.params.binaryCiphertext && typeof data !== "string") return wireBytes;
+    if (this.params.binaryCiphertext) return wireBytes;
     return 4 * Math.ceil(wireBytes / 3);
   }
 

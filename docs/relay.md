@@ -44,6 +44,12 @@ with replay protection). Apps older than v0.12.11 offer only the legacy box
 channel and are refused with `protected endpoint security required`; set
 `daemon.relay.requireProtectedSecurity` to `false` in `config.json` to admit
 them while they update. Device agents always require protected mode.
+Once `binaryCiphertext` is negotiated, a protected channel sends every record,
+text or binary, as a WebSocket binary frame; the authenticated `kind` byte inside
+the record says which it is. Receivers still accept base64 text records, so older
+apps, daemons and device agents keep working. Large frames inside the channel are
+also deflate-compressed when both ends negotiate it
+([protocol-compatibility.md](protocol-compatibility.md#large-transport-messages)).
 Noise authenticates the daemon to the client. Inside Noise, the client
 still completes device pairing and signs the daemon challenge. Revoke closes
 that device's connections across relay, tailnet, and direct transports. Admission
