@@ -75,9 +75,11 @@ Users can also detach an existing subagent from the subagents track. Detach is d
 A turn end is not always a settled child. A child can end its turn with work that will start its
 next turn by itself: a running turn, queued messages, a pending provider wake-up
 (`AgentSession.hasPendingWakeup`: Claude background tasks, task notifications and one-shot
-wake-ups), or the child's own outstanding finish subscriptions. Heartbeats, recurring crons and
-other daemon background items never count: they are external triggers, not work the caller waits
-for.
+wake-ups), or the child's own outstanding finish subscriptions. Queued finish notices
+(`agent-notification`) and turns that finish notices alone started do not count unless a real prompt
+is batched or steered into the turn (Paseo #11969); otherwise two agents that wait on each other wake
+each other forever. Heartbeats, recurring crons and other daemon background items never count: they
+are external triggers, not work the caller waits for.
 
 Every turn end reports `finished` at once (ADR-0081, Paseo #11175), unless the child already sent an
 agent message to its caller during that turn and started no tool work after it (Paseo #11583): that
@@ -86,9 +88,11 @@ following silently. A later turn or tool call clears the mark; errors, permissio
 cancellations and closes are never suppressed. Children on another host are not covered yet. With
 work still pending the
 notice says so ("It still has background work that will wake it. You will be notified again…") and
-the subscription follows the child: each later turn end reports `finished` again, and the child
-settling with nothing pending sends a final `finished` and removes the subscription, also when the
-work drains without another turn. A work change that leaves work pending sends nothing. Reporting at
+the subscription follows the child: each later turn end reports `finished` again, except a turn that
+finish notices alone started, and the child settling with nothing pending sends a final `finished`
+and removes the subscription, also when the work drains without another turn. A followed child is
+decided again when one of its own watches ends, local or on another host (`onWatchEnded` in
+`remote-finish-subscriptions`), and not while it has a turn in flight. A work change that leaves work pending sends nothing. Reporting at
 once keeps a dev server or any task that never ends from leaving the caller without the child's
 reply. `followingSince` is saved in `finish-subscriptions.json` when following starts, so a restart
 keeps following instead of reporting that turn end again. After 24 hours of following the caller

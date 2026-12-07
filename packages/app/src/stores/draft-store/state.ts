@@ -272,3 +272,96 @@ export function editDraftRecordText(
     version: (record?.version ?? 0) + 1,
   };
 }
+
+const DRAFT_LIFECYCLES: ReadonlySet<string> = new Set(["active", "abandoned", "sent"]);
+
+function isDraftRecord(value: unknown): value is DraftRecord {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    isCanonicalDraftInput(record.input) &&
+    typeof record.lifecycle === "string" &&
+    DRAFT_LIFECYCLES.has(record.lifecycle) &&
+    typeof record.updatedAt === "number" &&
+    typeof record.version === "number"
+  );
+}
+
+/**
+ * Reads persisted draft state written by another window. Paseo validates it with a zod schema;
+ * JAgentDesk's draft store has none, so this checks the same shape by hand. Null when malformed.
+ */
+export function parseDraftStoreState(value: unknown): DraftStoreState | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const state = value as Record<string, unknown>;
+  const drafts = state.drafts;
+  if (!drafts || typeof drafts !== "object" || Array.isArray(drafts)) {
+    return null;
+  }
+  if (!Object.values(drafts).every(isDraftRecord)) {
+    return null;
+  }
+  const createModalDraft = state.createModalDraft ?? null;
+  if (createModalDraft !== null && !isDraftRecord(createModalDraft)) {
+    return null;
+  }
+  return { drafts: drafts as Record<string, DraftRecord>, createModalDraft };
+}
+
+function isIncomingDraftRecordNewer(
+  local: DraftRecord | null | undefined,
+  incoming: DraftRecord,
+): boolean {
+  if (!local) {
+    return true;
+  }
+  if (incoming.updatedAt !== local.updatedAt) {
+    return incoming.updatedAt > local.updatedAt;
+  }
+  return incoming.version > local.version;
+}
+
+/**
+ * Joins persisted draft state from another window with local state by taking the
+ * newest record per draft key (including `"sent"` / `"abandoned"` tombstones).
+ * Preserves local references when nothing newer arrived.
+ */
+export function mergeDraftStoreStates(
+  local: DraftStoreState,
+  incoming: DraftStoreState,
+): DraftStoreState {
+  let nextDrafts = local.drafts;
+  let draftsChanged = false;
+  for (const [draftKey, incomingRecord] of Object.entries(incoming.drafts)) {
+    if (!isIncomingDraftRecordNewer(local.drafts[draftKey], incomingRecord)) {
+      continue;
+    }
+    if (!draftsChanged) {
+      nextDrafts = { ...local.drafts };
+      draftsChanged = true;
+    }
+    nextDrafts[draftKey] = incomingRecord;
+  }
+
+  let nextCreateModalDraft = local.createModalDraft;
+  let createModalChanged = false;
+  if (
+    incoming.createModalDraft &&
+    isIncomingDraftRecordNewer(local.createModalDraft, incoming.createModalDraft)
+  ) {
+    nextCreateModalDraft = incoming.createModalDraft;
+    createModalChanged = true;
+  }
+
+  if (!draftsChanged && !createModalChanged) {
+    return local;
+  }
+  return {
+    drafts: nextDrafts,
+    createModalDraft: nextCreateModalDraft,
+  };
+}

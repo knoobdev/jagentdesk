@@ -41,6 +41,12 @@ interface Dependencies extends FinishObservation {
   logger: Logger;
   retryDelayMs?: number;
   hostLabel?(serverId: string): Promise<string | undefined>;
+  /**
+   * A watch of `callerAgentId` ended, so the caller may have nothing left to wait on. A local
+   * watch that follows the caller decides again (Paseo #11969: a finish notice alone no longer
+   * counts as the caller's pending work, so nothing else would wake that watch).
+   */
+  onWatchEnded?(callerAgentId: string): void;
 }
 export interface FinishRegistration {
   /** The prompt was accepted. Replaces preceding registrations for this pair. */
@@ -260,6 +266,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           if (await suppressed(record)) {
             await remove(watch);
             stop(watch, group);
+            deps.onWatchEnded?.(record.callerAgentId);
             return;
           }
           if (!pending) pending = await observeNext();
@@ -273,6 +280,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           if (await suppressed(record, pending)) {
             await remove(watch);
             stop(watch, group);
+            deps.onWatchEnded?.(record.callerAgentId);
             return;
           }
           if (!acknowledged) acknowledged = await deliver(record, pending, permissions, signal);
@@ -280,6 +288,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
             // A removal failure retries only the commit, never the already accepted callback.
             await remove(watch);
             stop(watch, group);
+            deps.onWatchEnded?.(record.callerAgentId);
             return;
           }
           pending = undefined;

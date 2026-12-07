@@ -39,6 +39,7 @@ import {
   webContents,
 } from "electron";
 import { registerDaemonManager } from "./daemon/daemon-manager.js";
+import { createDesktopAttachmentManager } from "./features/attachments.js";
 import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
 import { closeAllTransportSessions } from "./daemon/local-transport.js";
 import {
@@ -199,6 +200,7 @@ const DISABLE_SINGLE_INSTANCE_LOCK = process.env.JAGENTDESK_DISABLE_SINGLE_INSTA
 const APP_NAME = process.env.JAGENTDESK_TEST_APP_NAME?.trim() || "JAgentDesk";
 const pendingBrowserWindowOpenRequests = new PendingBrowserWindowOpenRequests();
 const agentNavigationInbox = new AgentNavigationInbox();
+const desktopAttachments = createDesktopAttachmentManager();
 
 async function refuseRosettaBuild(): Promise<boolean> {
   if (process.platform !== "darwin" || !isRunningUnderARM64Translation()) {
@@ -1319,16 +1321,22 @@ async function createWindow(
   const windowShowFallback = setTimeout(showWindow, 5_000);
 
   const webContentsId = mainWindow.webContents.id;
+  desktopAttachments.registerWindow(webContentsId);
   pendingOpenProjectStore.set(webContentsId, options.pendingOpenProjectPath);
   mainWindow.webContents.on("did-start-navigation", (_event, _url, isSameDocument, isMainFrame) => {
     if (isMainFrame && !isSameDocument) {
       agentNavigationInbox.windowLoading(webContentsId);
+      desktopAttachments.windowLoading(webContentsId);
     }
+  });
+  mainWindow.webContents.once("destroyed", () => {
+    desktopAttachments.unregisterWindow(webContentsId);
   });
   mainWindow.on("closed", () => {
     clearTimeout(windowShowFallback);
     pendingOpenProjectStore.delete(webContentsId);
     agentNavigationInbox.removeWindow(webContentsId);
+    desktopAttachments.unregisterWindow(webContentsId);
     unregisterJAgentDeskBrowserHost(webContentsId);
     browserKeyboard.detachHost(webContentsId);
   });
@@ -1685,7 +1693,7 @@ async function bootstrap(): Promise<void> {
       });
     },
   });
-  registerDaemonManager();
+  registerDaemonManager({ attachments: desktopAttachments });
   registerWindowManager();
   registerDialogHandlers();
   registerArgoCdSsoHandlers();

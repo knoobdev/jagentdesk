@@ -51,6 +51,7 @@ import {
   FinishSubscriptionStore,
   restoreFinishSubscriptions,
   hasOutstandingFinishSubscriptions,
+  recheckFinishFollowers,
   setRemoteDelegationProbe,
   suspendFinishNotifications,
 } from "./agent/finish-subscriptions/index.js";
@@ -2743,6 +2744,7 @@ export async function createJAgentDeskDaemon(
               store: createRemoteFinishStore(config.jagentdeskHome),
               messages: () => getAgentMessageDelivery({ agentManager, agentStorage, logger }),
               callerIsActive: async (agentId) => !(await agentStorage.get(agentId))?.archivedAt,
+              onWatchEnded: (callerAgentId) => recheckFinishFollowers(agentManager, callerAgentId),
               serverId,
               logger,
             });

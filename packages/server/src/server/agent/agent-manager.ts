@@ -154,7 +154,7 @@ import {
   type PendingForegroundRun,
 } from "./agent-run-state.js";
 import { invokeRewindCapability, type RewindMode } from "./rewind/rewind.js";
-import { projectAgentMessages } from "./agent-messages/index.js";
+import { isNotificationOnlyPrompt, projectAgentMessages } from "./agent-messages/index.js";
 import {
   JAGENTDESK_MCP_SERVER_NAME,
   stripInternalJAgentDeskMcpServer,
@@ -1923,6 +1923,22 @@ export class AgentManager {
    */
   canSteer(agentId: string): boolean {
     return Boolean(this.agents.get(agentId)?.session?.steerActiveTurn);
+  }
+
+  /**
+   * A running turn counts as pending work unless it was started only by finish notices
+   * (`agent-notification`) and no real prompt was steered into it (Paseo #11969).
+   */
+  hasPendingTurnWork(agentId: string): boolean {
+    const agent = this.agents.get(agentId);
+    if (!agent || agent.lifecycle !== "running") {
+      return false;
+    }
+    return !this.runs.isNotificationOnlyRun(agentId);
+  }
+
+  wasTurnNotificationOnly(agentId: string, turnId: string): boolean {
+    return this.runs.wasTurnNotificationOnly(agentId, turnId);
   }
 
   hasInFlightRun(agentId: string): boolean {
@@ -5085,7 +5101,9 @@ export class AgentManager {
     const isReplacement = agent.pendingReplacement;
     agent.lastError = undefined;
 
-    const pendingRun = this.runs.createPendingRun(agentId);
+    const pendingRun = this.runs.createPendingRun(agentId, {
+      notificationOnly: isNotificationOnlyPrompt(prompt),
+    });
     promptStart?.bind(pendingRun);
 
     const streamForwarder = async function* streamForwarder(this: AgentManager) {
@@ -5284,6 +5302,9 @@ export class AgentManager {
         expectedTurnId,
       });
       if (admission.status === "accepted") {
+        if (!isNotificationOnlyPrompt(prompt)) {
+          this.runs.markHasRealWork(agent.id);
+        }
         await this.recordAcceptedSteer(
           agent,
           prompt,
@@ -5325,6 +5346,9 @@ export class AgentManager {
             expectedTurnId,
           });
           if (admission.status === "accepted") {
+            if (!isNotificationOnlyPrompt(prompt)) {
+              this.runs.markHasRealWork(agent.id);
+            }
             await this.recordAcceptedSteer(
               agent,
               prompt,
@@ -6122,6 +6146,7 @@ export class AgentManager {
   }
 
   notifyAgentRemoved(agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal">): void {
+    this.runs.discardAgentHistory(agent.id);
     this.dispatch({
       type: "agent_removed",
       agentId: agent.id,
@@ -6787,6 +6812,7 @@ export class AgentManager {
     this.backgroundWork.forget(agentId);
     this.progress.forget(agentId);
     this.detached.forget(agentId);
+    this.runs.discardAgentHistory(agentId);
   }
 
   private emitClosedAgent(
