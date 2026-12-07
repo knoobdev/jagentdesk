@@ -648,6 +648,9 @@ export const fr: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "Impossible d'ouvrir le lien",
+    },
     route: {
       loading: "Chargement de l\u2019espace de travail\u2026",
       connecting: "Connexion\u2026",
@@ -2598,6 +2601,15 @@ export const fr: TranslationResources = {
           "Tout hôte connecté peut exécuter du code de plugin dans JAgentDesk et accéder à vos autres hôtes connectés. Activez cette option uniquement si vous faites confiance à chaque hôte auquel vous vous connectez.",
         confirmAction: "Activer",
       },
+      externalAppLinks: {
+        label: "Liens vers des applications externes",
+        empty: "Demander avant d'ouvrir des liens d'applications personnalisées",
+        allowed: "Toujours autorisés : {{schemes}}",
+        reset: "Réinitialiser",
+        resetSuccess: "Autorisations des liens vers des applications externes réinitialisées",
+        loadFailed: "Impossible de charger les liens d'applications externes autorisés",
+        resetFailed: "Impossible de réinitialiser les liens d'applications externes autorisés",
+      },
       browserData: {
         title: "Données du navigateur",
         siteData: "Cookies et données des sites",
@@ -4093,5 +4105,12 @@ export const fr: TranslationResources = {
       minutesAgo: "il y a {{value}} min",
       updated: "Mis à jour {{relativeTime}}",
     },
+  },
+  externalProtocolPrompt: {
+    title: "Ouvrir un lien externe",
+    message: "Ouvrir le lien « {{protocol}} » dans une autre application ?",
+    destinationLabel: "Lien",
+    alwaysAllow: "Toujours autoriser les liens {{protocol}}",
+    open: "Ouvrir",
   },
 };

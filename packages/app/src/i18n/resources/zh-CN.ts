@@ -640,6 +640,9 @@ export const zhCN: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "无法打开链接",
+    },
     route: {
       loading: "正在加载 workspace",
       connecting: "正在连接",
@@ -2497,6 +2500,15 @@ export const zhCN: TranslationResources = {
           "任何已连接的主机都可以在 JAgentDesk 内运行插件代码，并访问您连接的其他主机。仅在信任您连接的每个主机时开启此选项。",
         confirmAction: "开启",
       },
+      externalAppLinks: {
+        label: "外部应用链接",
+        empty: "打开自定义应用链接前先询问",
+        allowed: "始终允许：{{schemes}}",
+        reset: "重置",
+        resetSuccess: "已重置外部应用链接授权",
+        loadFailed: "无法加载已允许的外部应用链接",
+        resetFailed: "无法重置已允许的外部应用链接",
+      },
       browserData: {
         title: "浏览器数据",
         siteData: "Cookie 和网站数据",
@@ -3951,5 +3963,12 @@ export const zhCN: TranslationResources = {
       minutesAgo: "{{value}}分钟前",
       updated: "更新于 {{relativeTime}}",
     },
+  },
+  externalProtocolPrompt: {
+    title: "打开外部链接",
+    message: "要在其他应用中打开“{{protocol}}”链接吗？",
+    destinationLabel: "链接",
+    alwaysAllow: "始终允许 {{protocol}} 链接",
+    open: "打开",
   },
 };

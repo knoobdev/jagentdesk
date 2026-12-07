@@ -117,7 +117,13 @@ export declare function getJAgentDeskClient(
   serverId: string,
 ): import("@jagentdesk/client").JAgentDeskApi;
 
-/** Open an absolute HTTP(S) URL using the client platform’s external opener. */
+/**
+ * Open a URL using JAgentDesk's unified link policy:
+ * - HTTP(S) URLs open in the system browser
+ * - custom app schemes (such as `vscode://` or `mailto:`) go through platform consent
+ * - navigable `jagentdesk://` links route inside JAgentDesk
+ * - blocked or malformed URLs are ignored
+ */
 export declare function openExternalUrl(url: string): Promise<void>;
 
 export * from "./file.js";

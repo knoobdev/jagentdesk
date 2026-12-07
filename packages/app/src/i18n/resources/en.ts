@@ -634,6 +634,9 @@ export const en = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "Couldn't open link",
+    },
     route: {
       loading: "Loading workspace",
       connecting: "Connecting",
@@ -2578,6 +2581,15 @@ export const en = {
           "Any connected host can run plugin code inside JAgentDesk and reach your other connected hosts. Only turn this on if you trust every host you connect to.",
         confirmAction: "Turn on",
       },
+      externalAppLinks: {
+        label: "External app links",
+        empty: "Ask before opening custom app links",
+        allowed: "Always allowed: {{schemes}}",
+        reset: "Reset",
+        resetSuccess: "External app link approvals reset",
+        loadFailed: "Unable to load approved external app links",
+        resetFailed: "Unable to reset approved external app links",
+      },
       browserData: {
         title: "Browser data",
         siteData: "Cookies and site data",
@@ -4041,6 +4053,13 @@ export const en = {
       minutesAgo: "{{value}}m ago",
       updated: "Updated {{relativeTime}}",
     },
+  },
+  externalProtocolPrompt: {
+    title: "Open external link",
+    message: 'Open "{{protocol}}" link in another app?',
+    destinationLabel: "Link",
+    alwaysAllow: "Always allow {{protocol}} links",
+    open: "Open",
   },
 } as const;
 

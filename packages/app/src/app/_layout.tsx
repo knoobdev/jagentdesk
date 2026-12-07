@@ -66,6 +66,7 @@ import { ArchiveCaptureLessonsHost } from "@/continuity/agent-durable-actions";
 import { ProviderSettingsHost } from "@/components/provider-settings-host";
 import { WorkspaceSetupDialog } from "@/components/workspace-setup-dialog";
 import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-shortcut-targets-subscriber";
+import { ExternalProtocolPromptSheet } from "@/external-protocol";
 import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
@@ -807,6 +808,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
           <DesktopWindowControlsSync enabled={!settingsLoading} />
           <OfferLinkListener />
           <HostConfirmationSheet />
+          <ExternalProtocolPromptSheet />
           <PluginExecutionApprovalSheet />
           <HostSessionManager />
           <ConnectionNotifications />

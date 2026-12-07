@@ -643,6 +643,9 @@ export const ptBR: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "Não foi possível abrir o link",
+    },
     route: {
       loading: "Carregando workspace",
       connecting: "Conectando",
@@ -2553,6 +2556,15 @@ export const ptBR: TranslationResources = {
           "Qualquer host conectado pode executar código de plugin no JAgentDesk e acessar seus outros hosts conectados. Ative esta opção apenas se você confia em todos os hosts aos quais se conecta.",
         confirmAction: "Ativar",
       },
+      externalAppLinks: {
+        label: "Links de aplicativos externos",
+        empty: "Perguntar antes de abrir links de aplicativos personalizados",
+        allowed: "Sempre permitidos: {{schemes}}",
+        reset: "Redefinir",
+        resetSuccess: "Aprovações de links de aplicativos externos redefinidas",
+        loadFailed: "Não foi possível carregar os links de aplicativos externos aprovados",
+        resetFailed: "Não foi possível redefinir os links de aplicativos externos aprovados",
+      },
       browserData: {
         title: "Dados do navegador",
         siteData: "Cookies e dados de sites",
@@ -4027,5 +4039,12 @@ export const ptBR: TranslationResources = {
       minutesAgo: "há {{value}} min",
       updated: "Atualizado {{relativeTime}}",
     },
+  },
+  externalProtocolPrompt: {
+    title: "Abrir link externo",
+    message: 'Abrir o link "{{protocol}}" em outro aplicativo?',
+    destinationLabel: "Link",
+    alwaysAllow: "Sempre permitir links {{protocol}}",
+    open: "Abrir",
   },
 };

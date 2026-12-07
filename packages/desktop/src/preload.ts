@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { BrowserKeyboardPolicy } from "./features/browser-keyboard/index.js";
+import type { JAgentDeskInternalLinkTarget } from "@jagentdesk/protocol/internal-link";
 import type {
   BrowserProxyStatusSnapshot,
   BrowserProxyTarget,
@@ -41,10 +42,9 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
     ipcRenderer.invoke("jagentdesk:get-pending-open-project") as Promise<string | null>,
   agentNavigation: {
     ready: () =>
-      ipcRenderer.invoke("jagentdesk:agent-navigation:ready") as Promise<{
-        serverId: string;
-        agentId: string;
-      } | null>,
+      ipcRenderer.invoke(
+        "jagentdesk:agent-navigation:ready",
+      ) as Promise<JAgentDeskInternalLinkTarget | null>,
   },
   events: {
     on: (event: string, handler: EventHandler): Promise<() => void> => {
@@ -113,6 +113,10 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
   },
   opener: {
     openUrl: (url: string) => ipcRenderer.invoke("jagentdesk:opener:openUrl", url),
+    listAllowedProtocols: () =>
+      ipcRenderer.invoke("jagentdesk:opener:listAllowedProtocols") as Promise<string[]>,
+    resetAllowedProtocols: () =>
+      ipcRenderer.invoke("jagentdesk:opener:resetAllowedProtocols") as Promise<void>,
   },
   editor: {
     listTargets: (input?: { workspacePath?: string }) =>
