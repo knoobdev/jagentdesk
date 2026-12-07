@@ -61,7 +61,7 @@ import { registerDialogHandlers } from "./features/dialogs.js";
 import { registerArgoCdSsoHandlers } from "./features/argocd-sso.js";
 import { registerSignozSignInHandlers } from "./features/signoz-sign-in.js";
 import { registerNotificationHandlers } from "./features/notifications.js";
-import { registerOpenerHandlers } from "./features/opener.js";
+import { externalUrlOpener, registerOpenerHandlers } from "./features/opener.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
 import { setupApplicationMenu } from "./features/menu.js";
 import {
@@ -1371,6 +1371,11 @@ async function createWindow(
   }
   setupDefaultContextMenu(mainWindow);
   setupDragDropPrevention(mainWindow);
+  mainWindow.webContents.setWindowOpenHandler((details) =>
+    externalUrlOpener.handleWindowOpen(details, (error) => {
+      log.warn("[window] failed to open external link", error);
+    }),
+  );
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     if (
       !isJAgentDeskBrowserWebviewAttach({

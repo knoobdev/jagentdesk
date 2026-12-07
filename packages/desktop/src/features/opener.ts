@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { shell, ipcMain } from "electron";
+import type { HandlerDetails, WindowOpenHandlerResponse } from "electron";
 
 const ALLOWED_EXTERNAL_URL_PROTOCOLS = new Set(["http:", "https:"]);
 
@@ -40,19 +41,39 @@ export async function openExternalUrl(url: string): Promise<void> {
 }
 
 /** Validates a URL before handing it to `open` (the system browser or the test opener). */
-export function createExternalUrlOpener(owner: {
-  open: (url: string) => Promise<void>;
-}): (url: unknown) => Promise<void> {
-  return async (url) => {
-    if (!isAllowedExternalUrl(url)) throw new Error("Only HTTP(S) URLs can open externally.");
-    await owner.open(url);
+export function createExternalUrlOpener(owner: { open: (url: string) => Promise<void> }) {
+  return {
+    async open(url: unknown): Promise<void> {
+      if (!isAllowedExternalUrl(url)) throw new Error("Only HTTP(S) URLs can open externally.");
+      await owner.open(url);
+    },
+
+    /**
+     * The main renderer's `window.open` / `Linking.openURL` (plugin links among them): HTTP(S)
+     * goes to the system browser instead of a bare Electron popup.
+     */
+    handleWindowOpen(
+      { url, postBody }: Pick<HandlerDetails, "url" | "postBody">,
+      onError: (error: unknown) => void,
+    ): WindowOpenHandlerResponse {
+      if (!isAllowedExternalUrl(url) || postBody) {
+        return { action: "allow" };
+      }
+      void owner.open(url).catch(onError);
+      return { action: "deny" };
+    },
   };
 }
 
+export const externalUrlOpener = createExternalUrlOpener({ open: openExternalUrl });
+
 export function registerOpenerHandlers(): void {
-  const open = createExternalUrlOpener({ open: openExternalUrl });
-  ipcMain.handle("jagentdesk:opener:openUrl", (_event, url: unknown) => open(url));
+  ipcMain.handle("jagentdesk:opener:openUrl", (_event, url: unknown) =>
+    externalUrlOpener.open(url),
+  );
   // Sentry "Sign in with browser" (spec 44.1): the daemon starts the OAuth flow and returns the
   // Sentry page to open; the system browser shows it.
-  ipcMain.handle("jagentdesk:sentry:open-sign-in", (_event, url: unknown) => open(url));
+  ipcMain.handle("jagentdesk:sentry:open-sign-in", (_event, url: unknown) =>
+    externalUrlOpener.open(url),
+  );
 }
