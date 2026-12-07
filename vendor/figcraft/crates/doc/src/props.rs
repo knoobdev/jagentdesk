@@ -161,20 +161,26 @@ impl Brush {
 
 impl Default for StrokeProps {
     fn default() -> Self {
-        Self {
-            weight: 1.0,
-            align: StrokeAlign::Inside,
-            sides: None,
-            cap_start: StrokeCap::None,
-            cap_end: StrokeCap::None,
-            join: StrokeJoin::Miter,
-            miter_limit: 4.0,
-            dashes: Vec::new(),
-            dash_cap: None,
-            width_profile: None,
-            brush: None,
-        }
+        Self::DEFAULT
     }
+}
+
+impl StrokeProps {
+    /// JAgentDesk (ADR-0088): the default as a constant, so an unset `Rare<StrokeProps>` reads a
+    /// plain static (no lazy-init check on every read; the renderer reads strokes many times a layer).
+    pub const DEFAULT: Self = Self {
+        weight: 1.0,
+        align: StrokeAlign::Inside,
+        sides: None,
+        cap_start: StrokeCap::None,
+        cap_end: StrokeCap::None,
+        join: StrokeJoin::Miter,
+        miter_limit: 4.0,
+        dashes: Vec::new(),
+        dash_cap: None,
+        width_profile: None,
+        brush: None,
+    };
 }
 
 impl StrokeProps {
