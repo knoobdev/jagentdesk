@@ -2,8 +2,10 @@
 // A stand-in for go/tsnet-bridge in daemon tests: speaks the bridge's stdout and stdin lines and
 // never contacts Tailscale. The backend state comes from the file named by
 // FAKE_TSNET_STATE_FILE (default "Running"), re-read every 200 ms, so a test can walk the node
-// through its states. LOGOUT answers TSNET_LOGGED_OUT and exits.
-import { readFileSync } from "node:fs";
+// through its states. LOGOUT answers TSNET_LOGGED_OUT and exits. With FAKE_TSNET_INFO_FILE set it
+// writes its pid and the daemon's ingress token there, so a test can tell whether a bridge runs and
+// dial the ingress the way the real bridge forwards a tailnet peer.
+import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const stateFile = process.env.FAKE_TSNET_STATE_FILE ?? "";
@@ -41,6 +43,13 @@ function report() {
     ready = true;
     process.stdout.write(`TSNET_READY ${RUNNING_FIELDS.dnsName}\n`);
   }
+}
+
+if (process.env.FAKE_TSNET_INFO_FILE) {
+  writeFileSync(
+    process.env.FAKE_TSNET_INFO_FILE,
+    JSON.stringify({ pid: process.pid, token: process.env.JAGENTDESK_TSNET_INGRESS_TOKEN ?? "" }),
+  );
 }
 
 report();

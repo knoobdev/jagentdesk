@@ -195,6 +195,11 @@ export interface ExternalSocketMetadata {
   relayConnectionId?: string;
   /** Negotiated endpoint security for relay-carried sockets. */
   securityMode?: "legacy" | "protected";
+  /**
+   * The socket reached the loopback tailnet ingress straight from this machine (no bridge
+   * token): the host's own desktop dialing its Tailscale route, not a tailnet peer.
+   */
+  localDial?: boolean;
 }
 
 /**
@@ -249,6 +254,11 @@ interface WebSocketConnectionIdentity {
   connectionId: string;
   transport: "direct" | "tailnet" | "relay";
   peer: "loopback" | "local_ipc" | "external";
+  /**
+   * The socket is on this machine (local IPC, loopback, or a direct dial of the loopback
+   * tailnet ingress). Decides who may sign the host in or out of Tailscale (spec 15.12).
+   */
+  localChannel: boolean;
   browserOrigin: boolean;
   host?: string;
   origin?: string;
@@ -624,8 +634,11 @@ interface SocketSessionOptions {
   onLifecycleIntent?: (intent: SessionLifecycleIntent) => void;
   hubExecutionAgents?: HubExecutionAgents;
   hubRelationships?: HubRelationshipManagement;
-  /** The socket is on this machine (local IPC or loopback), not the tailnet or relay. */
-  isLocalChannel?: boolean;
+  /**
+   * Whether the socket a request arrived on is on this machine. Asked per request, not fixed
+   * per session: one session can hold a relay socket and a loopback socket at once (spec 15.12).
+   */
+  isLocalSource?: (source: object | undefined) => boolean;
 }
 
 interface ClosePhysicalSocketParams {
@@ -2284,7 +2297,6 @@ export class VoiceAssistantWebSocketServer {
     guestAgentId?: string | null;
     guestWorkspaceCwd?: string | null;
     onGuestActivity?: (text: string) => void;
-    isLocalChannel?: boolean;
   }): TrustedSessionConnection {
     const { ws, clientId, appVersion, clientCapabilities, connectionLogger } = params;
     let connection: TrustedSessionConnection | null = null;
@@ -2299,7 +2311,7 @@ export class VoiceAssistantWebSocketServer {
       guestAgentId: params.guestAgentId ?? null,
       guestWorkspaceCwd: params.guestWorkspaceCwd ?? null,
       onGuestActivity: params.onGuestActivity,
-      isLocalChannel: params.isLocalChannel,
+      isLocalSource: (source) => this.isLocalSource(source),
       connectionLogger,
       onMessage: (msg) => {
         if (!connection) {
@@ -2392,10 +2404,11 @@ export class VoiceAssistantWebSocketServer {
       }
       return;
     }
-    const identity = createWebSocketConnectionIdentity(
-      extractSocketRequestMetadata(undefined),
-      undefined,
-    );
+    const identity: WebSocketConnectionIdentity = {
+      ...createWebSocketConnectionIdentity(extractSocketRequestMetadata(undefined), undefined),
+      // A share guest arrives through a public tunnel, never from this machine.
+      localChannel: false,
+    };
     this.socketIdentities.set(ws, identity);
     const connectionLogger = this.logger.child({ guest: true, agentId: params.agentId });
     const pending: PendingConnection = {
@@ -2565,7 +2578,7 @@ export class VoiceAssistantWebSocketServer {
       listConnectedClients: (listOptions) =>
         this.listConnectedClientsForSession(created, listOptions),
       observeConnectedClients: (listener) => this.connectedClientsNotifier.observe(listener),
-      isLocalChannel: options.isLocalChannel === true,
+      isLocalSource: options.isLocalSource,
       serviceProxy: this.serviceProxy ?? undefined,
       scriptRuntimeStore: this.scriptRuntimeStore ?? undefined,
       workspaceSetupSnapshots: this.workspaceSetupSnapshots,
@@ -2909,10 +2922,6 @@ export class VoiceAssistantWebSocketServer {
       guestAgentId: pending.guestGrant?.agentId ?? null,
       guestWorkspaceCwd: pending.guestGrant?.workspaceCwd ?? null,
       onGuestActivity: pending.guestGrant?.onGuestActivity,
-      // A session routed through another host arrives on a virtual socket; it is never local.
-      isLocalChannel:
-        !(ws instanceof VirtualHostSocket) &&
-        (pending.identity.peer === "local_ipc" || pending.identity.peer === "loopback"),
     });
     connection.principalId = principalId;
     connection.session.setRouted(ws instanceof VirtualHostSocket);
@@ -2961,6 +2970,17 @@ export class VoiceAssistantWebSocketServer {
       // ignore close errors
     }
     return true;
+  }
+
+  /**
+   * True when `source` is a socket on this machine. A routed socket (another host's session) and
+   * an in-process plugin socket never are, whatever their transport looks like.
+   */
+  private isLocalSource(source: object | undefined): boolean {
+    if (!source) return false;
+    const ws = source as WebSocketLike;
+    if (ws instanceof VirtualHostSocket || this.pluginSocketIds.has(ws)) return false;
+    return this.socketIdentities.get(ws)?.localChannel === true;
   }
 
   private resumeExistingExternalSession(params: {
@@ -3317,7 +3337,13 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(pluginToolGroups): added in v0.12.11, remove gate after 2027-06-04.
         pluginToolGroups: true,
         // COMPAT(tailscaleHost): added in v0.12.14, remove gate after 2027-06-06.
-        ...(this.daemonRuntimeConfig?.getTailscaleControl ? { tailscaleHost: true } : {}),
+        ...(this.daemonRuntimeConfig?.getTailscaleControl
+          ? {
+              tailscaleHost: true,
+              // COMPAT(tailscaleSwitch): added in v0.12.14, remove gate after 2027-06-07.
+              tailscaleSwitch: true,
+            }
+          : {}),
       },
     };
   }
@@ -4951,10 +4977,15 @@ function createWebSocketConnectionIdentity(
   requestMetadata: SocketRequestMetadata,
   metadata: ExternalSocketMetadata | undefined,
 ): WebSocketConnectionIdentity {
+  const peer = resolveConnectionPeer(requestMetadata, metadata);
   return {
     connectionId: `conn_${randomUUID().replaceAll("-", "")}`,
     transport: metadata?.transport ?? "direct",
-    peer: resolveConnectionPeer(requestMetadata, metadata),
+    peer,
+    localChannel:
+      peer === "local_ipc" ||
+      peer === "loopback" ||
+      (metadata?.transport === "tailnet" && metadata.localDial === true),
     browserOrigin: requestMetadata.origin !== undefined,
     ...(requestMetadata.host ? { host: requestMetadata.host } : {}),
     ...(requestMetadata.origin ? { origin: requestMetadata.origin } : {}),

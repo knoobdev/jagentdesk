@@ -2792,6 +2792,7 @@ export async function createJAgentDeskDaemon(
               stateDir: config.tailnetStateDir ?? path.join(config.jagentdeskHome, "tailscale"),
               statusFile: path.join(config.jagentdeskHome, "tailscale-status.json"),
               signedOutMarkerFile: path.join(config.jagentdeskHome, "tailscale-signed-out.json"),
+              disabledMarkerFile: path.join(config.jagentdeskHome, "tailscale-disabled.json"),
               daemonPublicKeyB64: daemonKeyPair.publicKeyB64,
               authKey: process.env.JAGENTDESK_TAILSCALE_AUTH_KEY,
               hostname: config.tailnetHostname,
