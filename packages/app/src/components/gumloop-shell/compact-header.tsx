@@ -29,6 +29,7 @@ import {
 import { formatCompactWorkspaceTitle } from "@/screens/workspace/workspace-header-source";
 import { useCompactPageAction, type CompactPageAction } from "./compact-page-action";
 import { GUMLOOP_COMPACT_ACTIONS_HOST } from "./sidebar-state";
+import { CompactHeaderTitleSlot } from "./compact-title-slot";
 import type { Theme } from "@/styles/theme";
 import {
   PhoneBotsHeaderAction,
@@ -44,8 +45,8 @@ const foreground = (theme: Theme) => ({ color: theme.colors.foreground });
 const muted = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const NO_KEYS: [] = [];
 
-// In a workspace the title is the workspace, not the agent: the tab switcher row
-// right below already names the active agent (spec 38 §5).
+// In a workspace the title is the workspace, not the agent. The focused workspace replaces it
+// with its tab switcher, which names the active tab under the title (spec 38 §5).
 function resolveHeaderTitle(
   pathname: string,
   workspace: boolean,
@@ -138,6 +139,14 @@ export function GumloopCompactHeader({ enabled }: { enabled: boolean }) {
   let action = <PageActionOrDefault pathname={pathname}>{defaultAction}</PageActionOrDefault>;
   if (pathname.includes("/settings")) action = <View style={styles.button} />;
   else if (notificationsPage) action = settingsGear;
+  const titleText = useMemo(
+    () => (
+      <Text style={styles.title} numberOfLines={1} testID="compact-header-title">
+        {title}
+      </Text>
+    ),
+    [title],
+  );
   if (!enabled || !compact) return null;
   return (
     <View style={rootStyle} testID="gumloop-compact-header">
@@ -153,11 +162,11 @@ export function GumloopCompactHeader({ enabled }: { enabled: boolean }) {
         >
           <ThemedMenu size={22} uniProps={foreground} />
         </HeaderToggleButton>
-        <PhoneBotsHeaderTitle target={botsRoute}>
-          <Text style={styles.title} numberOfLines={1} testID="compact-header-title">
-            {title}
-          </Text>
-        </PhoneBotsHeaderTitle>
+        {route ? (
+          <CompactHeaderTitleSlot fallback={titleText} />
+        ) : (
+          <PhoneBotsHeaderTitle target={botsRoute}>{titleText}</PhoneBotsHeaderTitle>
+        )}
         {route ? <PortalHost name={GUMLOOP_COMPACT_ACTIONS_HOST} /> : null}
         {verticalActions ? (
           <View style={styles.button} />

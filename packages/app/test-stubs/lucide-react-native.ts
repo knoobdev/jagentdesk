@@ -323,3 +323,4 @@ export const BatteryMedium = StubIcon;
 export const Cable = StubIcon;
 export const Signal = StubIcon;
 export const Wifi = StubIcon;
+export const ArrowRightLeft = StubIcon;
