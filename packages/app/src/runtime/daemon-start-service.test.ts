@@ -20,6 +20,7 @@ interface RecordedTailnetUpsert {
   useTls: boolean;
   daemonPublicKeyB64: string;
   label?: string;
+  automatic?: boolean;
 }
 
 function createFakeStore(): {
@@ -456,6 +457,7 @@ describe("upsertDesktopDaemonConnection", () => {
         useTls: false,
         daemonPublicKeyB64: "daemon-public-key",
         label: "desktop",
+        automatic: true,
       },
     ]);
   });

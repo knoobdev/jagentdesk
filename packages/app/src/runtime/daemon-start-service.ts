@@ -67,6 +67,8 @@ export async function upsertDesktopDaemonConnection(
     useTls: false,
     daemonPublicKeyB64,
     label: daemon.hostname ?? undefined,
+    // The user's Remove of this route sticks until they add it back (spec 15.12).
+    automatic: true,
   });
   return { ok: true };
 }
