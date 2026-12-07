@@ -19,6 +19,14 @@ const SURFACE_STATE_STEPS = {
   light: { hover: 1.15, selected: 1.35 },
 } as const;
 
+// Light `surface0` sits at max luminance (`#ffffff`) and `surface3` sits at 1.27:1 (`#e4e4e7`).
+// Stepping `surfaceSelected` to 1.35 would cross past `surface3` and invert match highlights and
+// keycaps inside active rows; 1.11 / 1.21 keeps `surface0 < surfaceHover < surfaceSelected < surface3`.
+const PAGE_SURFACE_STATE_STEPS = {
+  dark: SURFACE_STATE_STEPS.dark,
+  light: { hover: 1.11, selected: 1.21 },
+} as const;
+
 // Fills for chips, bubbles, tracks and secondary buttons, as `surface3` and `surface4`.
 const NEUTRAL_FILL_STEPS = {
   dark: { surface3: 1.8, surface4: 2.5 },
@@ -40,17 +48,41 @@ const NEUTRAL_FILL_MIN_STEP = 1.25;
 const TERTIARY_TEXT_FADE = 0.35;
 const TERTIARY_TEXT_FLOOR = 2.55;
 
-/** Hover and selected fills for a row that sits on `surface`. */
+function deriveStates({
+  surface,
+  foreground,
+  steps,
+}: {
+  surface: string;
+  foreground: string;
+  steps: { hover: number; selected: number };
+}): { hover: string; selected: string } {
+  return {
+    hover: stepContrast(surface, foreground, steps.hover),
+    selected: stepContrast(surface, foreground, steps.selected),
+  };
+}
+
+/** Hover and selected fills for a row that sits on `surfaceSidebar`. */
 export function deriveSurfaceStates(
   surface: string,
   foreground: string,
   scheme: ColorScheme,
 ): { hover: string; selected: string } {
-  const steps = SURFACE_STATE_STEPS[scheme];
-  return {
-    hover: stepContrast(surface, foreground, steps.hover),
-    selected: stepContrast(surface, foreground, steps.selected),
-  };
+  return deriveStates({ surface, foreground, steps: SURFACE_STATE_STEPS[scheme] });
+}
+
+/** Hover and selected fills for a row or chip that sits on `surface0` (Paseo #12095). */
+export function derivePageSurfaceStates({
+  surface,
+  foreground,
+  scheme,
+}: {
+  surface: string;
+  foreground: string;
+  scheme: ColorScheme;
+}): { hover: string; selected: string } {
+  return deriveStates({ surface, foreground, steps: PAGE_SURFACE_STATE_STEPS[scheme] });
 }
 
 /** The neutral fills that sit on the page background. */

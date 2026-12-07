@@ -1,6 +1,7 @@
 import { isWeb } from "@/constants/platform";
 import { Platform, type ViewStyle } from "react-native";
 import { darkHighlightColors, lightHighlightColors } from "@jagentdesk/highlight/colors";
+import { derivePageSurfaceStates } from "./derive-colors";
 
 export const baseColors = {
   // Base colors
@@ -158,6 +159,13 @@ const darkStatusColors = {
 };
 
 // Semantic color tokens - Layer-based system
+// Paseo #12095 / #12094: the default Light palette's page-surface states and focus border.
+const LIGHT_PAGE_SURFACE_STATES = derivePageSurfaceStates({
+  surface: "#ffffff",
+  foreground: "#1a1a1e",
+  scheme: "light",
+});
+
 const lightSemanticColors = {
   interactionHighlight: "rgba(0, 0, 0, 0.06)",
   // Shell tokens mapped from this palette (PASEO_SHELL_TOKEN_SOURCES): surface3 and accent.
@@ -178,6 +186,9 @@ const lightSemanticColors = {
   surfaceSidebar: "#f4f4f5", // Sidebar background (darker than main)
   surfaceSidebarHover: "#e9e9ec", // Sidebar hover (darker in light mode)
   surfaceWorkspace: "#ffffff", // Workspace main background
+  // Hover and selected fills for rows and chips on surface0 (Paseo #12095).
+  surfaceHover: LIGHT_PAGE_SURFACE_STATES.hover,
+  surfaceSelected: LIGHT_PAGE_SURFACE_STATES.selected,
 
   // Text
   foreground: "#1a1a1e",
@@ -281,6 +292,10 @@ export interface DarkThemeConfig {
   surfaceSidebar: string;
   /** Defaults to surface2. */
   surfaceSidebarHover?: string;
+  /** Hover fill on surface0; derived from surface0 toward foreground unless set. */
+  surfaceHover?: string;
+  /** Selected fill on surface0; derived from surface0 toward foreground unless set. */
+  surfaceSelected?: string;
   /** Defaults to near-white (#fafafa). */
   foreground?: string;
   foregroundMuted: string;
@@ -318,6 +333,11 @@ const darkTerminalAnsi = {
 
 export function buildDarkSemanticColors(tint: DarkThemeConfig) {
   const foreground = tint.foreground ?? "#fafafa";
+  const pageSurfaceStates = derivePageSurfaceStates({
+    surface: tint.surface0,
+    foreground,
+    scheme: "dark",
+  });
   return {
     surface0: tint.surface0,
     surface1: tint.surface1,
@@ -328,6 +348,8 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     surfaceSidebar: tint.surfaceSidebar,
     surfaceSidebarHover: tint.surfaceSidebarHover ?? tint.surface2,
     surfaceWorkspace: tint.surface1,
+    surfaceHover: tint.surfaceHover ?? pageSurfaceStates.hover,
+    surfaceSelected: tint.surfaceSelected ?? pageSurfaceStates.selected,
     interactionHighlight: "rgba(255, 255, 255, 0.08)",
     selectedRow: tint[PASEO_SHELL_TOKEN_SOURCES.selectedRow],
     surfaceSidebarSelected: tint[PASEO_SHELL_TOKEN_SOURCES.surfaceSidebarSelected],
@@ -506,8 +528,10 @@ const pureBlackDarkColors = buildDarkSemanticColors({
   surface0: "#000000",
   surface1: "#0a0a0a",
   surface2: "#111111",
-  surface3: "#202020",
-  surface4: "#2d2d2d",
+  // Paseo #12095: lifted from #202020/#2d2d2d, which sat below borderAccent and barely stepped off
+  // active rows.
+  surface3: "#303030",
+  surface4: "#454545",
   surfaceDiffEmpty: "#0c0c0c",
   surfaceSidebar: "#000000",
   surfaceSidebarHover: "#0d0d0d",
@@ -899,6 +923,11 @@ export interface LightThemeConfig {
 }
 
 export function buildLightSemanticColors(tint: LightThemeConfig): LightSemanticColors {
+  const pageSurfaceStates = derivePageSurfaceStates({
+    surface: tint.surface0,
+    foreground: tint.foreground,
+    scheme: "light",
+  });
   return {
     ...lightSemanticColors,
     surface0: tint.surface0,
@@ -910,6 +939,8 @@ export function buildLightSemanticColors(tint: LightThemeConfig): LightSemanticC
     surfaceSidebar: tint.surfaceSidebar,
     surfaceSidebarHover: tint.surface1,
     surfaceWorkspace: tint.surface0,
+    surfaceHover: pageSurfaceStates.hover,
+    surfaceSelected: pageSurfaceStates.selected,
     selectedRow: tint[PASEO_SHELL_TOKEN_SOURCES.selectedRow],
     surfaceSidebarSelected: tint[PASEO_SHELL_TOKEN_SOURCES.surfaceSidebarSelected],
     accentPink: tint[PASEO_SHELL_TOKEN_SOURCES.accentPink],
@@ -1025,6 +1056,10 @@ const gumloopLightColors = {
   surfaceSidebar: "#FAFAFA",
   surfaceSidebarHover: "#F5F5F5",
   surfaceWorkspace: "#FCFCFC",
+  // Paseo #12095, Gumloop variant: Gumloop keeps its own scale. surface1 (#FFFFFF) is invisible on
+  // surface0 (#FCFCFC), so page hover/selected take surface2/surface3 (a contrast fix, no new hue).
+  surfaceHover: "#F4F5F7",
+  surfaceSelected: "#EDEDED",
   foreground: "#000000",
   foregroundMuted: "#757575",
   foregroundExtraMuted: "#A3A3A3",
@@ -1126,6 +1161,10 @@ const gumloopDarkColors = {
   surfaceSidebar: "#171717",
   surfaceSidebarHover: "#262626",
   surfaceWorkspace: "#1F1F1F",
+  // Paseo #12095, Gumloop variant: the dark scale already steps visibly, so page hover/selected
+  // stay on Gumloop's own surface1/surface2.
+  surfaceHover: "#262626",
+  surfaceSelected: "#2E2E2E",
   foreground: "#F5F5F5",
   foregroundMuted: "#98999D",
   foregroundExtraMuted: "#6B6B6F",
