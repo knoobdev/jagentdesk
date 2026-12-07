@@ -202,9 +202,11 @@ import {
   type BuiltinPluginListItem,
 } from "@jagentdesk/protocol/builtin-plugins";
 import {
-  ChunkedTransport,
-  ChunkedTransportProtocolError,
-} from "@jagentdesk/protocol/chunked-transport";
+  FrameTransport,
+  FrameTransportProtocolError,
+  selectFrameCodec,
+  type FrameCodec,
+} from "@jagentdesk/protocol/frame-transport";
 import { OwnedSubscriptions, type OwnedSubscription } from "./connection/owned.js";
 import {
   HOST_ROUTE_OPCODE,
@@ -694,6 +696,8 @@ export interface DaemonClientConfig {
   runtimeMetricsIntervalMs?: number;
   runtimeMetricsWindowMs?: number;
   capabilities?: Partial<Record<ClientCapability, unknown>>;
+  /** Host-supplied stateless per-frame codecs (e.g. Node zlib, Web CompressionStream, native libz). */
+  frameCodecs?: readonly FrameCodec[];
   /**
    * Ping the daemon every 10 s and reconnect after missed replies (default true). Turn it off
    * only where the transport reports its own loss (a plugin's IPC channel, an in-process
@@ -2656,7 +2660,7 @@ export class DaemonClient {
 
   private transport: DaemonTransport | null = null;
 
-  private chunkedTransport: ChunkedTransport | null = null;
+  private frameTransport: FrameTransport | null = null;
 
   private transportCleanup: Array<() => void> = [];
 
@@ -2953,7 +2957,7 @@ export class DaemonClient {
         ...(protocols ? { protocols } : {}),
       });
       this.transport = transport;
-      this.chunkedTransport = new ChunkedTransport({
+      this.frameTransport = new FrameTransport({
         get supportsDrain() {
           return transport.supportsDrain;
         },
@@ -2963,6 +2967,10 @@ export class DaemonClient {
         },
         send: (frame) => transport.send(frame),
         onFailure: () => transport.close(4003, "Transport send failed"),
+        onProtocolError: (error) => {
+          this.noteInboundProblem(`The host sent an invalid frame: ${error.message}`);
+          transport.close(4003, "Invalid frame transport");
+        },
         deliver: (frame) => this.handleTransportMessage(frame),
         onActivity: () => this.recordTransportActivity(),
       });
@@ -3100,11 +3108,12 @@ export class DaemonClient {
           this.messagesSinceOpen += 1;
           const bytes = asUint8Array(data);
           try {
-            if (typeof data === "string" || bytes)
-              this.chunkedTransport!.receive(typeof data === "string" ? data : bytes!);
-            else this.handleTransportMessage(data);
+            if (typeof data === "string" || bytes) {
+              return this.frameTransport!.receive(typeof data === "string" ? data : bytes!);
+            }
+            this.handleTransportMessage(data);
           } catch (error) {
-            if (!(error instanceof ChunkedTransportProtocolError)) {
+            if (!(error instanceof FrameTransportProtocolError)) {
               // Transports swallow listener errors; keep the reason for the caller.
               this.lastErrorValue = `Failed to handle a message from the host: ${
                 error instanceof Error ? error.message : String(error)
@@ -3114,9 +3123,9 @@ export class DaemonClient {
               throw error;
             }
             this.noteInboundProblem(
-              `The host sent an invalid chunked frame: ${error instanceof Error ? error.message : String(error)}`,
+              `The host sent an invalid frame: ${error instanceof Error ? error.message : String(error)}`,
             );
-            transport.close(4003, "Invalid chunked transport");
+            transport.close(4003, "Invalid frame transport");
           }
         }),
       ];
@@ -3613,7 +3622,7 @@ export class DaemonClient {
   private sendTransportFrame(frame: string | Uint8Array | ArrayBuffer): Promise<void> {
     if (!this.transport) throw new DaemonConnectionError("Transport not connected");
     assertTransportFrameFits(frame);
-    const completion = this.chunkedTransport!.send(
+    const completion = this.frameTransport!.send(
       typeof frame === "string" ? frame : asUint8Array(frame)!,
     );
     // Fire-and-forget control messages still report asynchronous write failures.
@@ -13770,6 +13779,34 @@ export class DaemonClient {
     }
 
     try {
+      const capabilities: Record<string, unknown> = {
+        [CLIENT_CAPS.binaryChunkingV1]: true,
+        [CLIENT_CAPS.backgroundAgents]: true,
+        [CLIENT_CAPS.customModeIcons]: true,
+        [CLIENT_CAPS.reasoningMergeEnum]: true,
+        [CLIENT_CAPS.pluginTimelineItems]: true,
+        [CLIENT_CAPS.pluginBinaryPayloads]: true,
+        [CLIENT_CAPS.explicitEventSubscriptions]: true,
+        [CLIENT_CAPS.timelineNotifications]: true,
+        [CLIENT_CAPS.agentActiveTurnBehaviors]: true,
+        [CLIENT_CAPS.terminalChunkedReplay]: true,
+        [CLIENT_CAPS.providerSubagents]: true,
+        [CLIENT_CAPS.projectedSubagentTimeline]: true,
+        [CLIENT_CAPS.projectUpdates]: true,
+        [CLIENT_CAPS.binaryScreenFrames]: true,
+        ...this.config.capabilities,
+      };
+      const advertised = this.advertisedFrameCodecs();
+      if (this.config.capabilities?.[CLIENT_CAPS.frameCodecs] === false) {
+        delete capabilities[CLIENT_CAPS.frameCodecs];
+      } else if (
+        Array.isArray(this.config.capabilities?.[CLIENT_CAPS.frameCodecs]) ||
+        advertised.length > 0
+      ) {
+        capabilities[CLIENT_CAPS.frameCodecs] = Array.from(
+          new Set(advertised.map((codec) => codec.id)),
+        );
+      }
       this.sendTransportFrame(
         JSON.stringify({
           type: "hello",
@@ -13780,23 +13817,7 @@ export class DaemonClient {
           ...(this.config.sessionPermissions
             ? { sessionPermissions: this.config.sessionPermissions }
             : {}),
-          capabilities: {
-            [CLIENT_CAPS.binaryChunkingV1]: true,
-            [CLIENT_CAPS.backgroundAgents]: true,
-            [CLIENT_CAPS.customModeIcons]: true,
-            [CLIENT_CAPS.reasoningMergeEnum]: true,
-            [CLIENT_CAPS.pluginTimelineItems]: true,
-            [CLIENT_CAPS.pluginBinaryPayloads]: true,
-            [CLIENT_CAPS.explicitEventSubscriptions]: true,
-            [CLIENT_CAPS.timelineNotifications]: true,
-            [CLIENT_CAPS.agentActiveTurnBehaviors]: true,
-            [CLIENT_CAPS.terminalChunkedReplay]: true,
-            [CLIENT_CAPS.providerSubagents]: true,
-            [CLIENT_CAPS.projectedSubagentTimeline]: true,
-            [CLIENT_CAPS.projectUpdates]: true,
-            [CLIENT_CAPS.binaryScreenFrames]: true,
-            ...this.config.capabilities,
-          },
+          capabilities,
           ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
           ...(extra?.nonce ? { nonce: extra.nonce } : {}),
           ...(extra?.signature ? { signature: extra.signature } : {}),
@@ -14077,8 +14098,8 @@ export class DaemonClient {
   }
 
   private disposeTransport(code = 1001, reason = "Reconnecting"): void {
-    this.chunkedTransport?.close();
-    this.chunkedTransport = null;
+    this.frameTransport?.close();
+    this.frameTransport = null;
     this.stopLivenessHeartbeat();
     this.cleanupTransport();
     if (this.transport) {
@@ -14619,11 +14640,32 @@ export class DaemonClient {
     return false;
   }
 
-  private updateChunkedTransport(serverInfo: ServerInfoStatusPayload): void {
-    if (this.chunkedTransport)
-      this.chunkedTransport.enabled =
-        serverInfo.features?.binaryChunkingV1 === true &&
-        this.config.capabilities?.[CLIENT_CAPS.binaryChunkingV1] !== false;
+  getAdvertisedFrameCodecs(): readonly FrameCodec[] {
+    return this.advertisedFrameCodecs();
+  }
+
+  private advertisedFrameCodecs(): readonly FrameCodec[] {
+    const installed = this.config.frameCodecs;
+    if (!installed?.length) return [];
+    const override = this.config.capabilities?.[CLIENT_CAPS.frameCodecs];
+    if (override === false) return [];
+    if (Array.isArray(override)) {
+      const allowed = new Set(override.filter((id): id is string => typeof id === "string"));
+      return installed.filter((codec) => allowed.has(codec.id));
+    }
+    return installed;
+  }
+
+  private applyServerFrameNegotiation(serverInfo: ServerInfoStatusPayload): void {
+    if (!this.frameTransport) return;
+    this.frameTransport.enabled =
+      serverInfo.features?.binaryChunkingV1 === true &&
+      this.config.capabilities?.[CLIENT_CAPS.binaryChunkingV1] !== false;
+    // COMPAT(frameCodecs): added in v0.12.14 (Paseo v0.20.0); older daemons omit features.frameCodecs and stay uncompressed.
+    this.frameTransport.codec = selectFrameCodec(
+      serverInfo.features?.frameCodecs,
+      this.advertisedFrameCodecs(),
+    );
   }
 
   private receiveCreationProgress(message: SessionOutboundMessage): void {
@@ -14643,7 +14685,7 @@ export class DaemonClient {
     if (consumerMessage.type === "status") {
       const serverInfo = parseServerInfoStatusPayload(consumerMessage.payload);
       if (serverInfo) {
-        this.updateChunkedTransport(serverInfo);
+        this.applyServerFrameNegotiation(serverInfo);
         this.lastServerInfoMessage = serverInfo;
         this.destinationServerId = serverInfo.serverId;
         this.connectionFailure = undefined;

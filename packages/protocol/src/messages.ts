@@ -5639,6 +5639,8 @@ export const ServerInfoStatusPayloadSchema = z
         // Bot automations are core schedules carrying `bot` (spec 37.2.6), listed by `schedule/list`.
         botsSchedules: z.boolean().optional(),
         binaryChunkingV1: z.boolean().optional(),
+        // COMPAT(frameCodecs): added in v0.12.14 (Paseo v0.20.0), keep optional while older daemons omit frame codecs.
+        frameCodecs: z.array(z.string().min(1)).optional(),
         backgroundAgents: z.boolean().optional(),
         // COMPAT(agentRequestReceipts): added in v0.8.0; remove gate after 2027-03-05.
         agentRequestReceipts: z.boolean().optional(),
@@ -11912,6 +11914,8 @@ export const WSHelloMessageSchema = z.object({
       [CLIENT_CAPS.binaryScreenFrames]: z.boolean().optional(),
       [CLIENT_CAPS.backgroundAgents]: z.boolean().optional(),
       [CLIENT_CAPS.browserHost]: BrowserAutomationHostCapabilitySchema.optional(),
+      // COMPAT(frameCodecs): added in v0.12.14 (Paseo v0.20.0), keep optional while older clients omit frame codecs.
+      [CLIENT_CAPS.frameCodecs]: z.array(z.string().min(1)).optional(),
     })
     .passthrough()
     .optional(),

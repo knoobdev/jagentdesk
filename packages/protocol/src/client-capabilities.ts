@@ -1,6 +1,9 @@
 export const CLIENT_CAPS = {
   terminalChunkedReplay: "terminal_chunked_replay",
   binaryChunkingV1: "binary_chunking_v1",
+  // COMPAT(frameCodecs): added in v0.12.14 (Paseo v0.20.0), keep negotiation for codec evolvability; remove
+  // uncompressed-only peer assumptions only after client/daemon floor >= v0.12.14 (2027-06-05).
+  frameCodecs: "frame_codecs",
   pluginBinaryPayloads: "plugin_binary_payloads",
   explicitEventSubscriptions: "explicit_event_subscriptions",
   // COMPAT(pluginTimelineItems): added in v0.9.59; remove after 2027-05-23 once the client floor supports plugin items.

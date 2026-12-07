@@ -1,5 +1,6 @@
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { createHostLogger } from "@/runtime/host-logger";
+import { createAppFrameCodecs } from "@/runtime/frame-codecs";
 import {
   nativeWebSocketFactory,
   defaultWebSocketFactory,
@@ -64,6 +65,7 @@ const defaultDaemonConnectionDependencies: DaemonConnectionDependencies<DaemonCl
   createClient: (config) =>
     new DaemonClient({
       ...config,
+      frameCodecs: createAppFrameCodecs(),
       createPluginClientBundleStore: createHostPluginClientBundleStore,
     }),
 };

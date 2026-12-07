@@ -2,6 +2,7 @@ import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { resolveAppClientInfo } from "@/devices/client-info";
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { createHostLogger } from "./host-logger";
+import { createAppFrameCodecs } from "./frame-codecs";
 import {
   nativeWebSocketFactory,
   defaultWebSocketFactory,
@@ -628,6 +629,7 @@ function createDefaultDeps(
         appVersion: resolveAppVersion() ?? undefined,
         runtimeGeneration,
         capabilities: appCapabilities,
+        frameCodecs: createAppFrameCodecs(),
         logger: createHostLogger(() => host.serverId),
       };
       if (connection.type === "routed") {
@@ -700,6 +702,7 @@ function createDefaultDeps(
           ),
           reconnect: { enabled: false },
           appVersion: resolveAppVersion() ?? undefined,
+          frameCodecs: createAppFrameCodecs(),
         });
         try {
           await client.connect();

@@ -127,6 +127,9 @@ export type ConnectionState =
   | { status: "disconnected"; reason?: string }
   | { status: "disposed" };
 
+import type { FrameCodec } from "@jagentdesk/protocol/frame-transport";
+export type { FrameCodec } from "@jagentdesk/protocol/frame-transport";
+
 export interface JAgentDeskLogger {
   debug(obj: object, msg?: string): void;
   info(obj: object, msg?: string): void;
@@ -135,6 +138,7 @@ export interface JAgentDeskLogger {
 }
 
 export interface JAgentDeskClientConfig {
+  frameCodecs?: readonly FrameCodec[];
   url: string;
   clientId?: string;
   appVersion?: string;

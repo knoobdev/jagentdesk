@@ -1,3 +1,4 @@
+import { createNodeDeflateRawCodec } from "@jagentdesk/protocol/node-frame-codec";
 import { existsSync, readFileSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { loadConfig } from "@jagentdesk/server/configuration";
@@ -359,6 +360,7 @@ async function tryConnectHost(
     appVersion: resolveCliVersion(),
     password,
     connectTimeoutMs: timeout,
+    frameCodecs: [createNodeDeflateRawCodec()],
     ...(capabilities ? { capabilities: capabilities as DaemonClientConfig["capabilities"] } : {}),
     webSocketFactory: (
       url: string,
@@ -427,6 +429,7 @@ async function connectViaTailnetOffer(
     clientType: "cli",
     appVersion: resolveCliVersion(),
     connectTimeoutMs: timeout,
+    frameCodecs: [createNodeDeflateRawCodec()],
     webSocketFactory: (
       target: string,
       config?: { headers?: Record<string, string>; protocols?: string[] },
