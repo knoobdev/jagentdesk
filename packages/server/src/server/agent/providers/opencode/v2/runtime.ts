@@ -55,13 +55,24 @@ export interface V2Connection {
   sessionToolsStatus(sessionId: string, cwd: string): Promise<OpenCodeSessionToolsStatus | null>;
   /** Spec 33.7: how this server runs an agent's own MCP servers, decided once per server. */
   mcpPath(cwd: string): Promise<OpenCodeMcpPath>;
+  /**
+   * Settles when the server exits. It lives as long as the server, which outlives every session
+   * on a shared one: a session must not attach its own reaction here, or nothing frees the session
+   * until the server stops. Sessions use `onExit`.
+   */
   readonly exited: Promise<Error>;
+  /**
+   * Calls `listener` once when the server exits. Unsubscribing, or releasing this lease, drops the
+   * listener and whatever it captures.
+   */
+  onExit(listener: (error: Error) => void): () => void;
 }
 interface Generation {
   client: V2Api;
   users: number;
   stop(): Promise<void>;
   exited: Promise<Error>;
+  onExit(listener: (error: Error) => void): () => void;
   bindSession(sessionId: string, cwd: string): Promise<void>;
   unbindSession(sessionId: string, cwd: string): Promise<void>;
   refreshLocation(cwd: string, signal?: AbortSignal): Promise<void>;
@@ -200,9 +211,12 @@ export class V2Runtime {
       throw new Error("OpenCode helper server is no longer running");
     generation.users += 1;
     let released = false;
+    const exitSubscriptions = new Set<() => void>();
     const release = async () => {
       if (released) return;
       released = true;
+      for (const unsubscribe of exitSubscriptions) unsubscribe();
+      exitSubscriptions.clear();
       generation.users -= 1;
       if (generation.users !== 0) return;
       if (this.current === pending) return;
@@ -220,6 +234,15 @@ export class V2Runtime {
       sessionToolsStatus: generation.sessionToolsStatus,
       mcpPath: generation.mcpPath,
       exited: generation.exited,
+      onExit: (listener) => {
+        if (released) return () => undefined;
+        const unsubscribe = generation.onExit(listener);
+        exitSubscriptions.add(unsubscribe);
+        return () => {
+          exitSubscriptions.delete(unsubscribe);
+          unsubscribe();
+        };
+      },
     };
   }
 
@@ -276,9 +299,11 @@ export class V2Runtime {
     wrap?: LaunchWrap,
   ): Promise<Generation> {
     if (selection.kind !== "owned") {
+      const shared = await connectSharedService(selection, this.options);
       const generation: Generation = {
-        ...(await connectSharedService(selection, this.options)),
+        ...shared,
         users: 0,
+        onExit: exitListeners(shared.exited),
       };
       this.generations.add(generation);
       return generation;
@@ -424,6 +449,7 @@ export class V2Runtime {
         users: 0,
         stop,
         exited,
+        onExit: exitListeners(exited),
         ...bridgeBindings(client, bridge, undefined, undefined, {
           logger,
           version: info.version,
@@ -443,6 +469,40 @@ export class V2Runtime {
       throw error;
     }
   }
+}
+
+/**
+ * One reaction on `exited` for the whole server, fanning out to listeners that can be removed. A
+ * reaction per session would keep every closed session reachable from the server's promise.
+ */
+export function exitListeners(
+  exited: Promise<Error>,
+): (listener: (error: Error) => void) => () => void {
+  const listeners = new Set<(error: Error) => void>();
+  let exitError: Error | undefined;
+  void exited.then((error) => {
+    exitError = error;
+    const notified = [...listeners];
+    listeners.clear();
+    for (const listener of notified) listener(error);
+    return undefined;
+  });
+  return (listener) => {
+    if (exitError) {
+      const error = exitError;
+      let subscribed = true;
+      queueMicrotask(() => {
+        if (subscribed) listener(error);
+      });
+      return () => {
+        subscribed = false;
+      };
+    }
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
 }
 
 function assertWrappable(

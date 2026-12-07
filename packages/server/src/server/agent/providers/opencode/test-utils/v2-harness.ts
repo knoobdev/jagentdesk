@@ -294,6 +294,7 @@ export class V2Harness {
     retain: () => this.connection,
     releaseStopsServer: () => this.releaseStopsServer,
     exited: new Promise<Error>(() => undefined),
+    onExit: () => () => undefined,
   };
   readonly runtime = { acquire: async () => this.connection, shutdown: async () => undefined };
 

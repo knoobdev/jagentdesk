@@ -19,7 +19,7 @@ import { OpenCodeV2AgentClient } from "./agent.js";
 import { OpenCodeV2Session } from "./session.js";
 import { V2Harness } from "../test-utils/v2-harness.js";
 import type { V2Api } from "./api.js";
-import { V2Runtime, type V2RuntimeAcquireOptions } from "./runtime.js";
+import { exitListeners, V2Runtime, type V2RuntimeAcquireOptions } from "./runtime.js";
 import { OpenCodeBridge } from "../bridge.js";
 import { OpenCodeHttpError } from "../http-error.js";
 import { validateOpenCodeResponse } from "./http-response.js";
@@ -888,7 +888,9 @@ describe("OpenCode v2 session lifecycle", () => {
       runtime: {
         acquire: async () => {
           acquisitions += 1;
-          return acquisitions === 1 ? { ...first.connection, exited } : second.connection;
+          return acquisitions === 1
+            ? { ...first.connection, exited, onExit: exitListeners(exited) }
+            : second.connection;
         },
         shutdown: async () => undefined,
       },
