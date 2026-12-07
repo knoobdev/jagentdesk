@@ -2878,7 +2878,7 @@ function createToolCatalog(
         );
       }
       return {
-        cwd: workspace.cwd,
+        cwd: resolveScopedCwd(workspace.cwd),
         workspaceId: callerAgent.workspaceId,
         worktree: undefined,
       };
