@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contrastRatio } from "@/utils/color";
+import { contrastRatio, paintHexOver } from "@/utils/color";
 import {
   darkClaudeTheme,
   darkGhosttyTheme,
@@ -12,11 +12,12 @@ import {
   lightTheme,
 } from "./theme";
 
-// Paseo #12095 on JAgentDesk's Paseo palettes. The thresholds are Paseo's
+// Paseo #12095 / #12094 on JAgentDesk's Paseo palettes. The thresholds are Paseo's
 // theme-contrast.test.ts values.
 const HOVER_STEP = 1.05;
 const SELECTED_STEP = 1.15;
 const SELECTED_OVER_HOVER_STEP = 1.05;
+const FOCUS_OVER_ACCENT_STEP = 1.2;
 
 const paseoThemes = {
   light: lightTheme,
@@ -59,5 +60,17 @@ describe("page-surface hover and selected fills (Paseo #12095)", () => {
     expect(gumloopLightTheme.colors.surfaceSelected).toBe(gumloopLightTheme.colors.surface3);
     expect(gumloopDarkTheme.colors.surfaceHover).toBe(gumloopDarkTheme.colors.surface1);
     expect(gumloopDarkTheme.colors.surfaceSelected).toBe(gumloopDarkTheme.colors.surface2);
+  });
+});
+
+describe("focused input border (Paseo #12094)", () => {
+  it.each(
+    Object.entries({ ...paseoThemes, gumloop: gumloopLightTheme, gumloopDark: gumloopDarkTheme }),
+  )("%s steps borderFocus off the resting border", (_name, theme) => {
+    const colors = theme.colors;
+    const surface1 = paintHexOver(colors.surface0, colors.surface1);
+    const accent = paintHexOver(surface1, colors.borderAccent);
+    const focus = paintHexOver(surface1, colors.borderFocus);
+    expect(contrastRatio(accent, focus)).toBeGreaterThanOrEqual(FOCUS_OVER_ACCENT_STEP);
   });
 });

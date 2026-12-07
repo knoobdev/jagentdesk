@@ -10,7 +10,14 @@
  * A ratio keeps the step equally visible on every base; a lightness delta disappears near black.
  * The numbers come from the default themes: JAgentDesk dark and Light.
  */
-import { contrastRatio, mixHexColors, stepContrast } from "@/utils/color";
+import {
+  contrastRatio,
+  isTranslucentHexColor,
+  mixHexColors,
+  paintHexOver,
+  stepContrast,
+  translucentStep,
+} from "@/utils/color";
 
 export type ColorScheme = "light" | "dark";
 
@@ -26,6 +33,10 @@ const PAGE_SURFACE_STATE_STEPS = {
   dark: SURFACE_STATE_STEPS.dark,
   light: { hover: 1.11, selected: 1.21 },
 } as const;
+
+// Focused input borders step from the resting accent border toward the foreground so focus
+// stays equally legible across dark and light palettes without borrowing `surface4`.
+const BORDER_FOCUS_STEP = 1.3;
 
 // Fills for chips, bubbles, tracks and secondary buttons, as `surface3` and `surface4`.
 const NEUTRAL_FILL_STEPS = {
@@ -83,6 +94,35 @@ export function derivePageSurfaceStates({
   scheme: ColorScheme;
 }): { hover: string; selected: string } {
   return deriveStates({ surface, foreground, steps: PAGE_SURFACE_STATE_STEPS[scheme] });
+}
+
+function closestToForeground(candidates: readonly string[], foreground: string): string {
+  return candidates.reduce((best, candidate) =>
+    contrastRatio(candidate, foreground) < contrastRatio(best, foreground) ? candidate : best,
+  );
+}
+
+/**
+ * Neutral focus border stepped from `borderAccent` toward `foreground` (Paseo #12094).
+ *
+ * When `borderAccent` is translucent, the focus border stays translucent (calibrated against
+ * `surface1`) so it scales cleanly over both `surface1` and `surface2`. When `borderAccent` is
+ * opaque, stepping starts from whichever of `[borderAccent, surface1, surface2]` already sits
+ * closest to `foreground` so focus never lands on `surface2`.
+ */
+export function deriveBorderFocus(
+  borderAccent: string,
+  foreground: string,
+  surface1: string,
+  surface2: string,
+): string {
+  if (isTranslucentHexColor(borderAccent)) {
+    const painted = paintHexOver(surface1, borderAccent);
+    const target = stepContrast(painted, foreground, BORDER_FOCUS_STEP);
+    return translucentStep(surface1, foreground, contrastRatio(surface1, target));
+  }
+  const base = closestToForeground([borderAccent, surface1, surface2], foreground);
+  return stepContrast(base, foreground, BORDER_FOCUS_STEP);
 }
 
 /** The neutral fills that sit on the page background. */

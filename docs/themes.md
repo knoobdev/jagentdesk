@@ -109,6 +109,13 @@ Paseo palette without its own value for one takes it from the token listed in
 `PASEO_SHELL_TOKEN_SOURCES` (`selectedRow` from `surface3`, `accentPink` from `accent`);
 `theme-shell-tokens.test.ts` checks every Paseo theme against that table.
 
+Rows and chips that sit on `surface0` use `surfaceHover` and `surfaceSelected`, not `surface1` or
+`surface2`; inputs step to `borderFocus` on focus. Paseo palettes derive all three from contrast
+steps (`derivePageSurfaceStates`, `deriveBorderFocus` in `derive-colors.ts`). Gumloop themes keep
+their own scale: Gumloop Light takes `surface2`/`surface3`, because its `surface1` (`#FFFFFF`) does
+not show on its `surface0` (`#FCFCFC`); Gumloop Dark takes `surface1`/`surface2`, which it already
+used. Only `borderFocus` is derived for Gumloop. `theme-page-states.test.ts` pins both.
+
 `ShellChrome` still declares rail, top bar, tab bar, search, and hero-glow tokens that nothing reads.
 They are left over from the removed shell. Do not build on them.
 

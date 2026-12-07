@@ -143,7 +143,7 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: "100%",
   },
   fieldFocused: {
-    borderColor: theme.colors.borderAccent,
+    borderColor: theme.colors.borderFocus,
     backgroundColor: theme.colors.surface2,
   },
   input: {

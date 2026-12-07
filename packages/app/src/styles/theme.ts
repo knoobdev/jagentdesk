@@ -1,7 +1,8 @@
 import { isWeb } from "@/constants/platform";
 import { Platform, type ViewStyle } from "react-native";
 import { darkHighlightColors, lightHighlightColors } from "@jagentdesk/highlight/colors";
-import { derivePageSurfaceStates } from "./derive-colors";
+import { paintHexOver } from "@/utils/color";
+import { deriveBorderFocus, derivePageSurfaceStates } from "./derive-colors";
 
 export const baseColors = {
   // Base colors
@@ -201,6 +202,8 @@ const lightSemanticColors = {
   // Borders - shifted one step lighter
   border: "#e4e4e7", // (was zinc-200, now zinc-200 - keep for contrast)
   borderAccent: "#ececf1", // Softer accent border for low-emphasis outlines
+  // Focused input border (Paseo #12094), stepped from borderAccent toward foreground.
+  borderFocus: deriveBorderFocus("#ececf1", "#1a1a1e", "#fafafa", "#f4f4f5"),
 
   // Brand
   accent: "#20744A",
@@ -367,6 +370,12 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
 
     border: tint.border,
     borderAccent: tint.borderAccent,
+    borderFocus: deriveBorderFocus(
+      tint.borderAccent,
+      foreground,
+      paintHexOver(tint.surface0, tint.surface1),
+      paintHexOver(tint.surface0, tint.surface2),
+    ),
 
     accent: tint.accent,
     accentBright: tint.accentBright,
@@ -949,6 +958,12 @@ export function buildLightSemanticColors(tint: LightThemeConfig): LightSemanticC
     foregroundExtraMuted: tint.foregroundExtraMuted,
     border: tint.border,
     borderAccent: tint.borderAccent,
+    borderFocus: deriveBorderFocus(
+      tint.borderAccent,
+      tint.foreground,
+      paintHexOver(tint.surface0, tint.surface1),
+      paintHexOver(tint.surface0, tint.surface2),
+    ),
     accent: tint.accent,
     accentBright: tint.accentBright,
     accentForeground: tint.accentForeground ?? tint.surface0,
@@ -1066,6 +1081,8 @@ const gumloopLightColors = {
   scrollbarHandle: "#A3A3A3",
   border: "#E9E9E9",
   borderAccent: "#E9E9E9",
+  // Paseo #12094 focus border (a focus fix; Gumloop's borderAccent equals its border).
+  borderFocus: deriveBorderFocus("#E9E9E9", "#000000", "#FFFFFF", "#F4F5F7"),
   accent: "#019EFF",
   accentBright: "#019EFF",
   accentForeground: "#FFFFFF",
@@ -1171,6 +1188,8 @@ const gumloopDarkColors = {
   scrollbarHandle: "#6B6B6F",
   border: "#2E2E2E",
   borderAccent: "#2E2E2E",
+  // Paseo #12094 focus border (a focus fix; Gumloop's borderAccent equals its border).
+  borderFocus: deriveBorderFocus("#2E2E2E", "#F5F5F5", "#262626", "#2E2E2E"),
   accent: "#019EFF",
   accentBright: "#019EFF",
   accentForeground: "#FFFFFF",
