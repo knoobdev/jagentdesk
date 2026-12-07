@@ -5,7 +5,7 @@ import { ArrowDownUp, Cpu, HardDrive, MemoryStick } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { useAppVisible } from "@/hooks/use-app-visible";
+import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import type { Theme } from "@/styles/theme";
 import { describeHostStats, type HostStatCell, type HostStatDetail } from "./format";
 import { useHostStatsSample } from "./use-host-stats";
@@ -29,7 +29,8 @@ export function HostStatsSidebarRow({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const active = useRetainedPanelActive();
   const appVisible = useAppVisible();
-  const sample = useHostStatsSample(serverId, active && appVisible);
+  const appActive = useAppActivelyVisible();
+  const sample = useHostStatsSample(serverId, active && appVisible, appActive);
   const cells = useMemo(() => describeHostStats(sample), [sample]);
   const labels = cells.map((cell) => tooltipText(cell, t));
   return (

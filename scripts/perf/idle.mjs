@@ -67,6 +67,8 @@ const { values: args } = parseArgs({
     profile: { type: "boolean", default: false },
     // Daemon heap spike (two 5,000-row tool turns), then 3 min of daemon footprint samples.
     spike: { type: "boolean", default: false },
+    // Renderer CPU profile over the stream window (perturbs that window's numbers).
+    "stream-profile": { type: "boolean", default: false },
   },
 });
 
@@ -702,7 +704,15 @@ async function scenario({ result, env, run, cliProcessEnv, port, setRunning }) {
     },
   );
   await delay(2_000);
+  if (args["stream-profile"]) await startCpuProfile(cdp, { intervalUs: 500 });
   result.windows.push(await measure("stream", 55_000));
+  if (args["stream-profile"]) {
+    const appDistDir = path.join(appPath, "Contents", "Resources", "app-dist");
+    const mapper = (await createSourceMapper(appDistDir).catch(() => null)) ?? (() => null);
+    const file = path.join(outDir, `${product.id}-${args.label ?? stamp}-stream.cpuprofile`);
+    result.streamProfile = await stopCpuProfile(cdp, mapper, file);
+    log(`stream profile busy ${result.streamProfile.busyMs} ms`);
+  }
   await delay(10_000);
   result.windows.push(await measure("after-stream", windowMs));
   if (args.spike) result.spike = await daemonSpike({ run, idleAgentId, port });

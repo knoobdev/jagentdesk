@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -17,25 +17,67 @@ export function useHostStatsAvailable(serverId: string): boolean {
 }
 
 /**
+ * Spec 47.1: each new sample repaints the row and makes the GPU process draw a frame. While the
+ * window is on screen but not focused the row moves at most this often; focusing it shows the
+ * newest sample at once.
+ */
+export const HOST_STATS_UNFOCUSED_REFRESH_MS = 10_000;
+
+/**
  * The host's latest machine stats while `visible` (ADR-0066). The subscription lives only while
  * the row is on screen: the daemon samples only for subscribed clients, so a hidden sidebar or a
- * closed drawer costs the host nothing.
+ * closed drawer costs the host nothing. While `focused` is false a new sample is shown at most
+ * every HOST_STATS_UNFOCUSED_REFRESH_MS.
  */
-export function useHostStatsSample(serverId: string, visible: boolean): HostStatsSample | null {
+export function useHostStatsSample(
+  serverId: string,
+  visible: boolean,
+  focused = true,
+): HostStatsSample | null {
   const client = useHostRuntimeClient(serverId);
   const available = useHostStatsAvailable(serverId);
   const [state, setState] = useState<HostStatsState | null>(null);
+  const focusedRef = useRef(focused);
+  const pending = useRef<{ serverId: string; sample: HostStatsSample } | null>(null);
+  const shownAt = useRef(0);
   useEffect(() => {
     if (!visible || !available || !client) return;
-    return client.subscribeHostStats((sample) =>
+    const show = (sample: HostStatsSample) => {
+      pending.current = null;
+      shownAt.current = Date.now();
       setState((previous) => ({
         serverId,
         sample: mergeHostStatsSample(
           previous?.serverId === serverId ? previous.sample : null,
           sample,
         ),
-      })),
-    );
+      }));
+    };
+    return client.subscribeHostStats((sample) => {
+      const quiet =
+        !focusedRef.current && Date.now() - shownAt.current < HOST_STATS_UNFOCUSED_REFRESH_MS;
+      if (quiet) {
+        // Folded into what is waiting, so a sample that only carries some parts is not lost.
+        const waiting = pending.current?.serverId === serverId ? pending.current.sample : null;
+        pending.current = { serverId, sample: mergeHostStatsSample(waiting, sample) };
+        return;
+      }
+      show(sample);
+    });
   }, [available, client, serverId, visible]);
+  useEffect(() => {
+    focusedRef.current = focused;
+    const waiting = pending.current;
+    if (!focused || !waiting || waiting.serverId !== serverId) return;
+    pending.current = null;
+    shownAt.current = Date.now();
+    setState((previous) => ({
+      serverId,
+      sample: mergeHostStatsSample(
+        previous?.serverId === serverId ? previous.sample : null,
+        waiting.sample,
+      ),
+    }));
+  }, [focused, serverId]);
   return state?.serverId === serverId ? state.sample : null;
 }
