@@ -1,6 +1,6 @@
 {
   "name": "@jagentdesk/figcraft-web",
-  "version": "0.12.12",
+  "version": "0.12.13",
   "private": true,
   "description": "FigCraft's editor (vendor/figcraft) built to WebAssembly, threaded and single-thread (ADR-0088)",
   "license": "MIT OR Apache-2.0",
