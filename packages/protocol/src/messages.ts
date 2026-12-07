@@ -10,6 +10,12 @@ import {
   HostPairingResponseSchemas,
   DeviceKindSchema,
 } from "./host-pairing.js";
+import {
+  HostTsnetRequestSchemas,
+  HostTsnetResponseSchemas,
+  TailscaleHostStatusSchema,
+} from "./host-tsnet.js";
+export * from "./host-tsnet.js";
 import { BotsRequestSchemas, BotsResponseSchemas, BotsPushSchemas } from "./bots/rpc-schemas.js";
 import { ProviderJAgentDeskToolsPolicySchema } from "./provider-config.js";
 import {
@@ -5052,6 +5058,7 @@ export const SubscriptionReleaseResponseSchema = z.object({
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonClientsListRequestSchema,
   ...HostPairingRequestSchemas,
+  ...HostTsnetRequestSchemas,
   TunnelProvidersListRequestSchema,
   TunnelExposuresListRequestSchema,
   TunnelExposureOpenRequestSchema,
@@ -5620,6 +5627,8 @@ export const ServerInfoStatusPayloadSchema = z
         daemonPublicKeyB64: z.string().min(1),
       })
       .optional(),
+    // Spec 07.8.6 / 15.12: this host's embedded Tailscale node. Sent with `features.tailscaleHost`.
+    tailscale: TailscaleHostStatusSchema.optional(),
     features: z
       .object({
         bots: z.boolean().optional(),
@@ -5962,6 +5971,9 @@ export const ServerInfoStatusPayloadSchema = z
         connectedClients: z.boolean().optional(),
         // COMPAT(pluginToolGroups): added in v0.12.11, remove gate after 2027-06-04.
         pluginToolGroups: z.boolean().optional(),
+        // Settings → Host → Tailscale (spec 15.12): `server_info.tailscale` and host.tsnet.*.
+        // COMPAT(tailscaleHost): added in v0.12.14, remove gate after 2027-06-06.
+        tailscaleHost: z.boolean().optional(),
       })
       .optional(),
   })
@@ -10637,6 +10649,7 @@ const SessionOutboundCoreOptions = [
 ] as const;
 
 const SessionOutboundPluginOptions = [
+  ...HostTsnetResponseSchemas,
   TunnelProvidersListResponseSchema,
   TunnelExposuresListResponseSchema,
   TunnelExposureChangedSchema,

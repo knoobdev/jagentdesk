@@ -182,7 +182,9 @@ import type {
   UsageReportEntry,
   UsageListReportsResponseMessage,
 } from "@jagentdesk/protocol/messages";
+import type { TailscaleHostStatus } from "@jagentdesk/protocol/host-tsnet";
 type UsageListReportsPayload = UsageListReportsResponseMessage["payload"];
+type HostTsnetStatusPayload = TailscaleHostStatus;
 export function supportsUsageReports(features: { usageSources?: boolean } | undefined): boolean {
   return features?.usageSources === true;
 }
@@ -8974,6 +8976,44 @@ export class DaemonClient {
       },
       responseType: "daemon.get_pairing_offer.response",
       timeout: options?.timeout,
+    });
+  }
+
+  /** Settings → Host → Tailscale (spec 07.8.7). Needs `server_info.features.tailscaleHost`. */
+  async getTailscaleHostStatus(requestId?: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "host.tsnet.get_status.response",
+      HostTsnetStatusPayload
+    >({
+      requestId,
+      message: { type: "host.tsnet.get_status.request" },
+      selectPayload: (payload) => payload.tailscale,
+    });
+  }
+
+  /** Starts the host's Tailscale node. Local channel only: other channels reject with
+   * `local_channel_required`; a running node rejects with `tsnet_already_running`. */
+  async loginTailscaleHost(requestId?: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "host.tsnet.login.response",
+      HostTsnetStatusPayload
+    >({
+      requestId,
+      message: { type: "host.tsnet.login.request" },
+      selectPayload: (payload) => payload.tailscale,
+    });
+  }
+
+  /** Signs the host out of Tailscale (15.12.3). Local channel only. Paired devices stay. */
+  async logoutTailscaleHost(requestId?: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "host.tsnet.logout.response",
+      HostTsnetStatusPayload
+    >({
+      requestId,
+      message: { type: "host.tsnet.logout.request" },
+      selectPayload: (payload) => payload.tailscale,
+      timeout: 30_000,
     });
   }
 

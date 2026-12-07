@@ -1279,6 +1279,9 @@ function wipeTailscaleStateForFreshLogin(): void {
   const stateDir = path.join(getJAgentDeskHome(), "tailscale");
   try {
     rmSync(stateDir, { recursive: true, force: true });
+    // Settings → Host → Tailscale sign-out leaves this marker so a relaunch stays signed out
+    // (spec 15.12.3). An explicit sign-in is the one action that clears it.
+    rmSync(path.join(getJAgentDeskHome(), "tailscale-signed-out.json"), { force: true });
   } catch (error) {
     logDesktopDaemonLifecycle("failed to wipe Tailscale state for fresh login", {
       error: error instanceof Error ? error.message : String(error),

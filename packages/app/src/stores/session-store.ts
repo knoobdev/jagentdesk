@@ -509,6 +509,8 @@ export interface DaemonServerInfo {
   desktopManaged?: boolean;
   capabilities?: ServerCapabilities;
   features?: ServerInfoStatusPayload["features"];
+  /** Spec 15.12: the host's embedded Tailscale node. */
+  tailscale?: ServerInfoStatusPayload["tailscale"];
 }
 
 export function toDaemonServerInfo(serverInfo: ServerInfoStatusPayload): DaemonServerInfo {
@@ -522,6 +524,7 @@ export function toDaemonServerInfo(serverInfo: ServerInfoStatusPayload): DaemonS
       : {}),
     ...(serverInfo.capabilities ? { capabilities: serverInfo.capabilities } : {}),
     ...(serverInfo.features ? { features: serverInfo.features } : {}),
+    ...(serverInfo.tailscale ? { tailscale: serverInfo.tailscale } : {}),
   };
 }
 
@@ -1112,6 +1115,19 @@ function isSessionServerInfoUnchanged(input: {
   );
 }
 
+/** The poll timestamp alone is not a change worth a render. */
+function isSameTailscaleStatus(
+  current: ServerInfoStatusPayload["tailscale"] | undefined,
+  next: ServerInfoStatusPayload["tailscale"] | undefined,
+): boolean {
+  const strip = (status: ServerInfoStatusPayload["tailscale"] | undefined) => {
+    if (!status) return null;
+    const { checkedAt_ms: _checkedAt, ...rest } = status;
+    return rest;
+  };
+  return JSON.stringify(strip(current)) === JSON.stringify(strip(next));
+}
+
 export const useSessionStore = create<SessionStore>()(
   subscribeWithSelector((set, get) => {
     let nextCancellationRequestId = 0;
@@ -1354,6 +1370,7 @@ export const useSessionStore = create<SessionStore>()(
           const nextDesktopManaged = info.desktopManaged;
           const nextCapabilities = info.capabilities;
           const nextFeatures = info.features;
+          const nextTailscale = info.tailscale;
 
           if (
             isSessionServerInfoUnchanged({
@@ -1365,7 +1382,8 @@ export const useSessionStore = create<SessionStore>()(
               nextCapabilities,
               nextFeatures,
               nextServerId: info.serverId,
-            })
+            }) &&
+            isSameTailscaleStatus(session.serverInfo?.tailscale, nextTailscale)
           ) {
             return prev;
           }
@@ -1386,6 +1404,7 @@ export const useSessionStore = create<SessionStore>()(
                     : {}),
                   ...(nextCapabilities ? { capabilities: nextCapabilities } : {}),
                   ...(nextFeatures ? { features: nextFeatures } : {}),
+                  ...(nextTailscale ? { tailscale: nextTailscale } : {}),
                 },
               },
             },
