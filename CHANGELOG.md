@@ -5,12 +5,14 @@ own release line (now `0.12.13`); the many `v0.1.x`–`v1.0.x` tags in history a
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
 
-## v0.12.13 — 2026-12-06
+## v0.12.13 — 2026-12-07
 
-Fix: an OpenCode agent whose subagent session OpenCode no longer serves showed "Couldn't refresh agent history" and
-retried forever (also "Failed to list commands"). Such a subagent is now marked ended and the parent resumes, and a
-chat's history loads from what the host stored when the provider cannot reopen the session.
-Full notes: [docs/releases/v0.12.13.md](docs/releases/v0.12.13.md).
+The host daemon's memory stays flat (closed OpenCode sessions no longer stay alive, about 70 MB an hour); OpenCode
+agents with subagents load their history again; FigCraft is built into JAgentDesk and opens heavy Figma files page by
+page, with Figma account sign-in only, team switcher, Recents, All folders, who is viewing and comments; Settings →
+Host → Tailscale shows the host's node and signs it out; Paseo 0.19.2 and 0.19.3 (inline skills for OpenCode and
+Codex, no finish-notice wake loops, Desktop attachments across windows). Breaking: Figma personal access tokens and
+OAuth are removed. Full notes: [docs/releases/v0.12.13.md](docs/releases/v0.12.13.md).
 
 ## v0.12.12 — 2026-12-05
 
