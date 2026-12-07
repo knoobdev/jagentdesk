@@ -1,0 +1,49 @@
+[package]
+name = "figcraft-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "FigCraft engine: sessions, undo history, the command registry every surface (UI, CLI, control channel, MCP) dispatches through, pointer tools, components and the Figma menu catalog"
+
+[lints]
+workspace = true
+
+[dependencies]
+figcraft-geom = { workspace = true }
+figcraft-color = { workspace = true }
+figcraft-doc = { workspace = true }
+figcraft-collab = { workspace = true }
+figcraft-layout = { workspace = true }
+figcraft-text = { workspace = true }
+figcraft-pathops = { workspace = true }
+figcraft-render = { workspace = true }
+figcraft-format = { workspace = true }
+figcraft-svg = { workspace = true }
+figcraft-pdf = { workspace = true }
+figcraft-vectordrawable = { workspace = true }
+craft-docpath = { workspace = true }
+figcraft-plugin = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# `clock`: the local UTC offset handed to plugins (craft-i18n already enables it, wasmbind too).
+chrono = { workspace = true, features = ["clock"] }
+thiserror = { workspace = true }
+log = { workspace = true }
+base64 = { workspace = true }
+regex = { workspace = true }
+deunicode = { workspace = true }
+same-file = { workspace = true }
+web-time = "1.1.0"
+
+# Downloading a missing font (desktop only; the web keeps its built-in fonts). The bundled index
+# (~620 KB) lets the Missing fonts window tell which fonts can be downloaded without a request.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+craft-font-store = { workspace = true, features = ["bundled-index"] }
+craft-font-catalog = { workspace = true }
+
+[dev-dependencies]
+zip = { workspace = true }
+wat = { workspace = true }
+image = { workspace = true }
+# Writes the DNG files the camera raw tests open.
+craft-raw = { workspace = true }

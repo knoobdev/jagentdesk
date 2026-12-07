@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FigCraft (JAgentDesk threaded build)</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #f5f5f5;
+      }
+      #figcraft_canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- data-host="page": this document is the host (craft-web-host page mode), as JAgentDesk's frame is. -->
+    <canvas id="figcraft_canvas" data-host="page"></canvas>
+    <script type="module">
+      const canvas = document.getElementById("figcraft_canvas");
+      canvas.addEventListener("figcraft:ready", () => {
+        window.__figcraftReady = true;
+      });
+      import init, * as bindings from "./figcraft-web.js";
+      await init({ module_or_path: "./figcraft-web_bg.wasm" });
+      // Threads: only where a shared memory can reach a worker (crossOriginIsolated, or Electron's
+      // SharedArrayBuffer switch). The single-thread build is the fallback elsewhere.
+      const asked = Number(
+        new URLSearchParams(location.search).get("threads") ?? navigator.hardwareConcurrency,
+      );
+      if (asked > 0 && typeof SharedArrayBuffer === "function" && bindings.initThreadPool) {
+        await bindings.initThreadPool(asked);
+        bindings.figcraftThreadsReady(asked);
+        window.__figcraftThreads = asked;
+      }
+      window.__figcraftLoaded = true;
+    </script>
+  </body>
+</html>

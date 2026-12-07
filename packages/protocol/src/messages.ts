@@ -5927,6 +5927,17 @@ export const ServerInfoStatusPayloadSchema = z
         // FigCraft screen and settings on it.
         // COMPAT(figcraft): added in v0.12.11, remove gate after 2027-06-01.
         figcraft: z.boolean().optional(),
+        // Figma accounts by "Sign in to Figma" only, open and save over the sync channel
+        // (ADR-0089). The app shows token/OAuth hosts an "Update the host" note instead.
+        // COMPAT(figmaSignIn): added in v0.12.13, remove gate after 2027-06-01.
+        figmaSignIn: z.boolean().optional(),
+        // Who is viewing a Figma file, follow, and Figma comment threads written back (spec 48.2e).
+        // COMPAT(figmaPresence): added in v0.12.13, remove gate after 2027-06-01.
+        figmaPresence: z.boolean().optional(),
+        // The account's Recents in the Figma file browser, read over figma.com's LiveGraph (spec
+        // 48.2d). Older hosts ignore `recents` on browse and list teams.
+        // COMPAT(figmaRecents): added in v0.12.13, remove gate after 2027-06-01.
+        figmaRecents: z.boolean().optional(),
         // MCP Manager built-in (spec 46 / ADR-0078); follows the plugin switch. The app gates the
         // MCP pill, the install/Connect cards and Settings → MCP servers on it.
         // COMPAT(mcpManager): added in v0.12.8, remove gate after 2027-06-01.

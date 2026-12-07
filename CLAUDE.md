@@ -96,6 +96,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/paseo-port/0.19.0.md](docs/paseo-port/0.19.0.md)                 | Paseo port ledgers (0.19.0; 0.19.1 and 0.19.3 next to it): every upstream PR, its status and the JAgentDesk commit                     |
 | [SECURITY.md](SECURITY.md)                                             | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                                          |
 | [public-docs/security.md](public-docs/security.md)                     | Public security guide — architecture, connection methods, relay encryption, best practices                                             |
+| [docs/figcraft-native.md](docs/figcraft-native.md)                     | FigCraft engine module — napi addon, thread per document, no network, prebuilds, CI, upgrades                                          |
 
 ### Writing docs
 

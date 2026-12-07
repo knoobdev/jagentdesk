@@ -1,0 +1,33 @@
+{
+  "name": "@jagentdesk/figcraft-native",
+  "version": "0.19.0",
+  "private": true,
+  "description": "FigCraft's engine as a Node-API module for the JAgentDesk daemon (ADR-0088)",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "locate.js",
+    "locate.d.ts",
+    "prebuilds/*/*.node"
+  ],
+  "type": "commonjs",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./locate": {
+      "types": "./locate.d.ts",
+      "default": "./locate.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:debug": "node scripts/build.mjs --debug",
+    "notices": "node scripts/notices.mjs"
+  }
+}

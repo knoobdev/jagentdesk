@@ -28,7 +28,6 @@ import {
   useFigcraftStatus,
   useFigcraftView,
   useFigcraftViewStore,
-  useFigmaAccounts,
 } from "./data";
 import { useFigmaBrowserStore } from "./figma-browser";
 
@@ -86,8 +85,8 @@ function FileRow({
 }
 
 /**
- * `Import ▾` (spec 48.2): "Import file…" (`.figcraft`, `.fig`, `.json`, `.svg`) and, with a
- * connected Figma account, "Import from Figma". Looks like an outline `Button size="sm"`.
+ * `Import ▾` (spec 48.2): "Import file…" (`.figcraft`, `.fig`, `.json`, `.svg`) and "Import
+ * from Figma" (its dialog asks to sign in to Figma when no account is). Looks like an outline `Button size="sm"`.
  */
 function ImportMenu({
   disabled,
@@ -163,7 +162,6 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
   const update = useFigcraftViewStore((state) => state.update);
   const bump = useFigcraftViewStore((state) => state.bump);
   const { files } = useFigcraftFiles(serverId, ready);
-  const { accounts } = useFigmaAccounts(serverId);
   const openBrowser = useFigmaBrowserStore((state) => state.open);
   const { pickFiles } = useFilePicker();
   const compact = useIsCompactFormFactor();
@@ -177,6 +175,7 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
         selectedPath: file.path,
         mode: canEdit ? "editor" : "grid",
         openPage: null,
+        openPart: null,
       }),
     [canEdit, serverId, update],
   );
@@ -192,7 +191,12 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
       if (payload.error || !payload.file) throw new Error(payload.error ?? "");
       bump(serverId);
       // A new design opens straight in the editor (spec A48.2).
-      update(serverId, { selectedPath: payload.file.path, mode: "editor", openPage: null });
+      update(serverId, {
+        selectedPath: payload.file.path,
+        mode: "editor",
+        openPage: null,
+        openPart: null,
+      });
     } catch (error) {
       toast.error(errorText(error));
     } finally {
@@ -251,7 +255,7 @@ export function FigcraftPanel({ serverId }: { serverId: string }) {
         </Button>
         <ImportMenu
           disabled={!ready || busy}
-          canImportFromFigma={accounts.length > 0}
+          canImportFromFigma
           onImportFile={pressImport}
           onImportFromFigma={openBrowser}
         />

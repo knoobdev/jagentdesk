@@ -28,6 +28,10 @@ files:
   - "!node_modules/@jagentdesk/*/.tasks/**"
   - "!node_modules/@jagentdesk/*/conversations/**"
   - "!node_modules/@jagentdesk/*/test-results/**"
+  # FigCraft's engine (ADR-0088): never the Rust sources or a local cargo target dir. The .node is
+  # unpacked by "**/*.node" below; scripts/after-pack.js keeps only this installer's prebuild.
+  - "!node_modules/@jagentdesk/figcraft-native/{target,scripts}/**"
+  - "!node_modules/@jagentdesk/figcraft-native/{Cargo.toml,Cargo.lock,build.rs,rust-toolchain.toml}"
   # Dev-only native toolchains that must never ship (huge, unused at runtime).
   - "!node_modules/@img/**"
   - "!node_modules/sharp/**"

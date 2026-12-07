@@ -11,7 +11,7 @@ import {
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
-import { ChevronDown, ChevronRight, Figma, Folder, Users } from "lucide-react-native";
+import { ChevronDown, ChevronRight, Clock, Figma, Folder, Users } from "lucide-react-native";
 import type {
   FigcraftFigmaAccount,
   FigcraftFigmaBrowseEntry,
@@ -24,25 +24,34 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Skeleton,
+  useHostFeature,
   useHostRuntimeClient,
   useSkeletonPulse,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import { useFigcraftViewStore, useFigmaAccounts } from "./data";
+import { useFigmaSignIn, useHostLabel } from "./settings-section";
 import {
+  accountNeedsSignIn,
+  browseErrorKey,
   figmaFileKeyFromLink,
   figmaTeamIdFromLink,
+  formatElapsed,
+  importElapsedMs,
   importErrorKey,
   importFraction,
+  importProgressLine,
   pageErrorReasonKey,
+  signInNeedsRisk,
   type ImportProgress,
 } from "./view-model";
 
-// "Import from Figma" (spec 48.2c): one Figma file link, or a file picked from the account's
-// teams → projects → files. Importing locks the dialog and shows a spinner, a progress bar and
-// "Loading page N of M · <page>" / "Converting…" / "Rendering previews…"; Cancel stops the
-// daemon (`figcraft.figma.open.cancel`), which leaves nothing half-made. Errors are sentences,
-// never Figma's own text, each with "Try again".
+// "Import from Figma" (spec 48.2c, ADR-0089): one Figma file link, or a file picked from the
+// signed-in account's teams → projects → files. Importing locks the dialog and shows a spinner,
+// a progress bar and the stage with the time so far ("Fetching page N of M · <page> · 0:42",
+// "Converting…", "Rendering previews N of M"); Cancel stops the daemon
+// (`figcraft.figma.open.cancel`), which leaves nothing half-made. Errors are sentences, never
+// Figma's own text, each with "Try again".
 
 interface BrowserState {
   visible: boolean;
@@ -59,19 +68,26 @@ export const useFigmaBrowserStore = create<BrowserState>((set) => ({
 interface Level {
   teamId: string | null;
   projectId: string | null;
+  /** The account's Recents (spec 48.2d). */
+  recents?: boolean;
   label: string;
 }
+
+/** The root's Recents row; `kind` "recents" is the dialog's own, never the daemon's. */
+const RECENTS_ENTRY_ID = "recents";
 
 interface Importing {
   openId: string;
   fileKey: string;
   progress: ImportProgress | null;
+  startedAt: number;
 }
 
 const ThemedFigma = withUnistyles(Figma);
 // Web: the 40 px box draws the focus state, so the input itself has no outline.
 const NO_OUTLINE = { outlineStyle: "none" } as unknown as TextStyle;
 const ThemedUsers = withUnistyles(Users);
+const ThemedClock = withUnistyles(Clock);
 const ThemedFolder = withUnistyles(Folder);
 const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedChevronDown = withUnistyles(ChevronDown);
@@ -94,6 +110,16 @@ function relativeTime(ms: number | null): string {
   if (days < 1) return "today";
   if (days < 30) return `${days}d ago`;
   return new Date(ms).toLocaleDateString();
+}
+
+/** Browse and Add team: a known code's sentence, else the daemon's own readable sentence. */
+function browseErrorText(
+  t: ReturnType<typeof useTranslation>["t"],
+  payload: { error: string | null; errorCode: string | null },
+): string {
+  const key = browseErrorKey(payload.errorCode);
+  if (key) return t(key);
+  return payload.error || t("figcraft.importDialog.errors.browseGeneric");
 }
 
 function newOpenId(): string {
@@ -207,6 +233,7 @@ function EntryRow({
   );
   let secondLine = t("figcraft.importDialog.kind.team");
   if (entry.kind === "project") secondLine = t("figcraft.importDialog.kind.project");
+  if (entry.kind === "recents") secondLine = t("figcraft.importDialog.kind.recents");
   if (entry.kind === "file")
     secondLine = entry.lastModified_ms
       ? t("figcraft.importDialog.edited", { when: relativeTime(entry.lastModified_ms) })
@@ -226,6 +253,9 @@ function EntryRow({
         ) : null}
         {!thumbnail && entry.kind === "team" ? (
           <ThemedUsers size={16} uniProps={mutedTint} />
+        ) : null}
+        {!thumbnail && entry.kind === "recents" ? (
+          <ThemedClock size={16} uniProps={mutedTint} />
         ) : null}
         {!thumbnail && entry.kind === "project" ? (
           <ThemedFolder size={16} uniProps={mutedTint} />
@@ -289,6 +319,18 @@ function BrowseSection({
     [teamFocused],
   );
   const level = path.at(-1) ?? null;
+  // COMPAT(figmaRecents): added in v0.12.13, remove after 2027-06-01.
+  const recentsSupported = useHostFeature(serverId, "figmaRecents");
+  const recentsEntry = useMemo<FigcraftFigmaBrowseEntry>(
+    () => ({
+      id: RECENTS_ENTRY_ID,
+      name: t("figcraft.importDialog.recents"),
+      kind: "recents",
+      lastModified_ms: null,
+      thumbnailUrl: null,
+    }),
+    [t],
+  );
 
   useEffect(() => {
     if (!client) return undefined;
@@ -302,14 +344,14 @@ function BrowseSection({
           accountId: account.id,
           teamId: level?.teamId ?? null,
           projectId: level?.projectId ?? null,
+          ...(level?.recents ? { recents: true } : {}),
         },
         { timeout: 60_000 },
       )
       .then((payload) => {
         if (cancelled) return payload;
         setEntries(payload.entries);
-        const key = payload.error ? importErrorKey(payload.errorCode) : null;
-        setError(key ? t(key) : null);
+        setError(payload.error ? browseErrorText(t, payload) : null);
         return payload;
       })
       .catch(() => {
@@ -327,6 +369,10 @@ function BrowseSection({
     (entry: FigcraftFigmaBrowseEntry) => {
       if (entry.kind === "file") {
         onImport(entry.id);
+        return;
+      }
+      if (entry.kind === "recents") {
+        setPath([{ teamId: null, projectId: null, recents: true, label: entry.name }]);
         return;
       }
       setPath((current) => [
@@ -363,16 +409,14 @@ function BrowseSection({
         team: team.trim(),
       });
       if (payload.error) {
-        setTeamError(
-          payload.errorCode === "forbidden" || payload.errorCode === "not_found"
-            ? t("figcraft.importDialog.errors.noTeamAccess")
-            : t(importErrorKey(payload.errorCode) ?? "figcraft.importDialog.errors.generic"),
-        );
+        setTeamError(browseErrorText(t, payload));
         return;
       }
       stopAdding();
       setPath([]);
       setAttempt((value) => value + 1);
+    } catch {
+      setTeamError(t("figcraft.importDialog.errors.network"));
     } finally {
       setSavingTeam(false);
     }
@@ -449,9 +493,10 @@ function BrowseSection({
         </View>
       ) : null}
       {!loading && !error && entries.length === 0 ? (
-        <Text style={styles.muted}>
-          {level ? t("figcraft.importDialog.nothingHere") : t("figcraft.importDialog.noTeams")}
-        </Text>
+        <Text style={styles.muted}>{t(emptyKey(level))}</Text>
+      ) : null}
+      {!loading && !level && recentsSupported ? (
+        <EntryRow entry={recentsEntry} disabled={locked} onEnter={enter} />
       ) : null}
       {loading
         ? null
@@ -467,6 +512,24 @@ function BrowseSection({
   );
 }
 
+/** What an empty level says. */
+function emptyKey(level: Level | null): string {
+  if (level?.recents) return "figcraft.importDialog.noRecents";
+  return level ? "figcraft.importDialog.nothingHere" : "figcraft.importDialog.noTeams";
+}
+
+/** `Date.now()`, refreshed every second while `running`, for the elapsed time. */
+function useSecondTick(running: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return now;
+}
+
 function ImportFooter({
   importing,
   canImport,
@@ -480,16 +543,14 @@ function ImportFooter({
 }) {
   const { t } = useTranslation();
   const progress = importing?.progress ?? null;
-  let line = t("figcraft.importDialog.starting");
-  if (progress?.phase === "loading" && progress.total > 0 && progress.done < progress.total)
-    line = t("figcraft.importDialog.loadingPage", {
-      done: progress.done + 1,
-      total: progress.total,
-      page: progress.page,
-    });
-  else if (progress?.phase === "loading") line = t("figcraft.importDialog.converting");
-  else if (progress?.phase === "converting") line = t("figcraft.importDialog.converting");
-  else if (progress?.phase === "rendering") line = t("figcraft.importDialog.rendering");
+  const now = useSecondTick(importing !== null);
+  const stage = importProgressLine(progress);
+  const line = importing
+    ? t("figcraft.importDialog.withElapsed", {
+        line: t(stage.key, stage.values),
+        elapsed: formatElapsed(importElapsedMs(progress, importing.startedAt, now)),
+      })
+    : "";
   const fill = useMemo(
     () => ({ width: `${Math.round(importFraction(progress) * 100)}%` as const }),
     [progress],
@@ -524,12 +585,63 @@ function ImportFooter({
   );
 }
 
+/**
+ * No account signed in (ADR-0089): "Sign in to Figma" on the desktop app, where to do it
+ * elsewhere, or "Update the host" on a host that only knows token/OAuth accounts.
+ */
+function NoAccount({
+  serverId,
+  accounts,
+  loading,
+}: {
+  serverId: string;
+  accounts: FigcraftFigmaAccount[];
+  loading: boolean;
+}) {
+  const { t } = useTranslation();
+  // COMPAT(figmaSignIn): added in v0.12.13, remove after 2027-06-01.
+  const signInSupported = useHostFeature(serverId, "figmaSignIn");
+  const hostLabel = useHostLabel(serverId);
+  const { available, busy, error, signIn } = useFigmaSignIn(serverId);
+  const needsRisk = signInNeedsRisk(accounts);
+  const press = useCallback(() => void signIn({ accountId: null, needsRisk }), [needsRisk, signIn]);
+  if (loading) return <SkeletonRows />;
+  if (!signInSupported)
+    return (
+      <Text style={styles.muted} testID="figcraft-import-update-host">
+        {t("figcraft.signIn.updateHost", { host: hostLabel })}
+      </Text>
+    );
+  return (
+    <View style={styles.section} testID="figcraft-import-no-account">
+      <Text style={styles.muted}>{t("figcraft.importDialog.noAccount")}</Text>
+      {available ? (
+        <View style={styles.inlineRow}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={press}
+            loading={busy}
+            disabled={busy}
+            testID="figcraft-import-sign-in"
+          >
+            {t("figcraft.signIn.button")}
+          </Button>
+        </View>
+      ) : (
+        <Text style={styles.muted}>{t("figcraft.signIn.onDesktop", { host: hostLabel })}</Text>
+      )}
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </View>
+  );
+}
+
 export function FigmaBrowserModal({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const visible = useFigmaBrowserStore((state) => state.visible);
   const close = useFigmaBrowserStore((state) => state.close);
-  const { accounts } = useFigmaAccounts(serverId);
+  const { accounts, loading: accountsLoading } = useFigmaAccounts(serverId);
   const update = useFigcraftViewStore((state) => state.update);
   const bump = useFigcraftViewStore((state) => state.bump);
   const [accountId, setAccountId] = useState<string | null>(null);
@@ -539,7 +651,12 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
   const [importError, setImportError] = useState<{ message: string; fileKey: string } | null>(null);
   const importingRef = useRef<Importing | null>(null);
   importingRef.current = importing;
-  const account = accounts.find((entry) => entry.id === accountId) ?? accounts[0] ?? null;
+  // The picked account, else the first one Figma has not signed out.
+  const account =
+    accounts.find((entry) => entry.id === accountId) ??
+    accounts.find((entry) => !accountNeedsSignIn(entry.authState)) ??
+    accounts[0] ??
+    null;
   const fileKey = figmaFileKeyFromLink(link);
   const invalid = link.trim().length > 0 && fileKey === null;
 
@@ -556,12 +673,15 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
     const openId = runningId;
     return client.on("figcraft.figma.open.progress", (message) => {
       if (message.payload.openId !== openId) return;
-      const { phase, page, done, total } = message.payload;
-      setImporting((current) =>
-        current?.openId === openId
-          ? { ...current, progress: { phase: phase ?? "loading", page, done, total } }
-          : current,
-      );
+      const { phase, page, done, total, elapsed_ms } = message.payload;
+      const progress: ImportProgress = {
+        phase: phase ?? "loading",
+        page,
+        done,
+        total,
+        ...(elapsed_ms === undefined ? {} : { elapsed_ms, receivedAt: Date.now() }),
+      };
+      setImporting((current) => (current?.openId === openId ? { ...current, progress } : current));
     });
   }, [client, runningId]);
 
@@ -570,7 +690,7 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
       if (!client || !account || importingRef.current) return;
       const openId = newOpenId();
       setImportError(null);
-      setImporting({ openId, fileKey: key, progress: null });
+      setImporting({ openId, fileKey: key, progress: null, startedAt: Date.now() });
       try {
         const payload = await client.figcraft(
           "figcraft.figma.open.request",
@@ -593,6 +713,7 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
           selectedPath: payload.file.path,
           mode: "grid",
           openPage: null,
+          openPart: null,
           pageErrors: failed.length > 0 ? { path: payload.file.path, lines: failed } : null,
         });
         close();
@@ -646,12 +767,12 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
     () => (
       <ImportFooter
         importing={importing}
-        canImport={fileKey !== null}
+        canImport={fileKey !== null && account !== null}
         onCancel={pressCancel}
         onImport={pressImport}
       />
     ),
-    [fileKey, importing, pressCancel, pressImport],
+    [account, fileKey, importing, pressCancel, pressImport],
   );
   const locked = importing !== null;
   return (
@@ -713,7 +834,9 @@ export function FigmaBrowserModal({ serverId }: { serverId: string }) {
             locked={locked}
             onImport={runImport}
           />
-        ) : null}
+        ) : (
+          <NoAccount serverId={serverId} accounts={accounts} loading={accountsLoading} />
+        )}
       </View>
     </AdaptiveModalSheet>
   );

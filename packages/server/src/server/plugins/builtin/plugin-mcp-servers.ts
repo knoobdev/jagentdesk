@@ -4,8 +4,6 @@
 // owns the processes: it decides how many run (FigCraft: one per agent, confined to the agent's
 // workspace, stopped after five idle minutes). Features never import each other, so this
 // registry is the core-declared meeting point. One registry per daemon, keyed by its config.
-// FigCraft also registers `figma` (ADR-0086 §2b): Figma's Remote MCP proxied through its own
-// Codex transport, so agents of every provider get the same Figma tools.
 
 export interface PluginMcpTool {
   name: string;
@@ -39,8 +37,8 @@ export interface PluginMcpServer {
   useWhen: string;
   /**
    * Risky tools (not read-only by their annotations or name) go through MCP Manager's permission
-   * card first, as installed servers' do (spec 46.5). FigCraft's `figma` proxy sets it: its tools
-   * change real Figma files.
+   * card first, as installed servers' do (spec 46.5), for a server whose tools change data
+   * outside the host.
    */
   askBeforeRiskyCalls?: boolean;
   tools(): PluginMcpTool[];

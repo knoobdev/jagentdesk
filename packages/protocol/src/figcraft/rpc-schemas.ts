@@ -102,11 +102,29 @@ export const FigcraftFilesReadRequestSchema = request("figcraft.files.read.reque
   path: z.string(),
   /** A page name: the bytes open on that page in the editor (spec 48.2, a page tile). */
   page: z.string().nullable().optional(),
+  /** A page kept in parts (spec 48.2a): the part to open, from 1 (the first when omitted). */
+  part: z.number().nullable().optional(),
+  /**
+   * Spec 48.2c: answer with `downloadToken` for the daemon's HTTP download route instead of
+   * `bytesBase64` (clients on a direct connection; the page is then chosen in the editor).
+   */
+  stream: z.boolean().optional(),
 });
 export const FigcraftFilesReadResponseSchema = response("figcraft.files.read.response", {
   name: z.string(),
   bytesBase64: z.string().nullable(),
   mtime_ms: z.number().nullable(),
+  /** One-time token for `GET /api/files/download?token=` (a `stream` request). */
+  downloadToken: z.string().nullable().optional(),
+  size: z.number().nullable().optional(),
+  /**
+   * A Figma file kept page by page (spec 48.2c): the page these bytes are (a document of that
+   * page only), and every page's name. Null for any other design.
+   */
+  page: z.string().nullable().optional(),
+  pages: z.array(z.string()).nullable().optional(),
+  /** The part of `page` these bytes are, for a page kept in parts (spec 48.2a). */
+  part: z.number().nullable().optional(),
 });
 
 export const FigcraftFilesWriteRequestSchema = request("figcraft.files.write.request", {
@@ -114,6 +132,10 @@ export const FigcraftFilesWriteRequestSchema = request("figcraft.files.write.req
   bytesBase64: z.string(),
   /** The mtime the editor opened; a newer file on disk answers `conflict` unless omitted. */
   expectedMtime_ms: z.number().nullable().optional(),
+  /** A Figma file kept page by page: the page these bytes are (`files.read`'s `page`). */
+  page: z.string().nullable().optional(),
+  /** Its part (`files.read`'s `part`). */
+  part: z.number().nullable().optional(),
 });
 export const FigcraftFilesWriteResponseSchema = response("figcraft.files.write.response", {
   mtime_ms: z.number().nullable(),
@@ -142,6 +164,14 @@ export const FigcraftPageSchema = z.object({
   id: z.number(),
   name: z.string(),
   nodes: z.number(),
+  /**
+   * Spec 48.2a: a page too heavy to open whole is listed once per part, split by top-level
+   * frame (`Part n of m · frames`); `nodes` is the part's.
+   */
+  part: z
+    .object({ n: z.number(), m: z.number(), frames: z.array(z.string()) })
+    .nullable()
+    .optional(),
 });
 export type FigcraftPage = z.infer<typeof FigcraftPageSchema>;
 
@@ -158,6 +188,8 @@ export const FigcraftRenderRequestSchema = request("figcraft.render.request", {
   path: z.string(),
   /** Page name; omitted: the first page. */
   page: z.string().nullable().optional(),
+  /** A page kept in parts: the part (the first when omitted). */
+  part: z.number().nullable().optional(),
   scale: z.number(),
 });
 export const FigcraftRenderResponseSchema = response("figcraft.render.response", {
@@ -171,6 +203,10 @@ export const FigcraftExportRequestSchema = request("figcraft.export.request", {
   path: z.string(),
   /** `fig` | `png` | `svg` | `pdf`. */
   format: z.string(),
+  /** A Figma file kept page by page: the page to export (the first page when omitted). */
+  page: z.string().nullable().optional(),
+  /** A page kept in parts: the part (the first when omitted). */
+  part: z.number().nullable().optional(),
 });
 export const FigcraftExportResponseSchema = response("figcraft.export.response", {
   name: z.string(),
@@ -197,11 +233,14 @@ export const FigcraftWebGetAssetResponseSchema = response("figcraft.web.get_asse
 
 export const FigcraftFigmaAccountSchema = z.object({
   id: z.string(),
-  /** `token` | `oauth`. */
+  /**
+   * `figma_web`: signed in with the desktop "Sign in to Figma" window (ADR-0089, the only way
+   * from v0.12.13). `token` | `oauth` come only from older daemons.
+   */
   method: z.string(),
   handle: z.string(),
   email: z.string().nullable(),
-  /** `connected` | `needs_reauth`. */
+  /** `connected` | `sign_in_again` (Figma refused the stored sign-in) | `needs_reauth` (older). */
   authState: z.string(),
   teams: z.array(z.object({ id: z.string(), name: z.string() })),
   lastError: z.string().nullable(),
@@ -286,6 +325,8 @@ export const FigcraftFigmaBrowseRequestSchema = request("figcraft.figma.browse.r
   accountId: z.string(),
   teamId: z.string().nullable().optional(),
   projectId: z.string().nullable().optional(),
+  /** The account's recent files, newest first (gate: `features.figmaRecents`). */
+  recents: z.boolean().optional(),
 });
 export const FigcraftFigmaBrowseResponseSchema = response("figcraft.figma.browse.response", {
   entries: z.array(FigcraftFigmaBrowseEntrySchema),
@@ -358,6 +399,24 @@ export const FigcraftFigmaCommentSchema = z.object({
   nodeId: z.string().nullable(),
   createdAt_ms: z.number(),
   resolved: z.boolean(),
+  // Spec 48.2e (threads, pins). All optional: older daemons send none of them.
+  /** The thread a reply belongs to; null for a thread's first comment. */
+  parentId: z.string().nullable().optional(),
+  /** The thread's number as Figma shows it. */
+  orderId: z.string().nullable().optional(),
+  /** The Figma page the pin is on. */
+  pageId: z.string().nullable().optional(),
+  pageName: z.string().nullable().optional(),
+  /** A pin at a point of the page (page coordinates). */
+  x: z.number().nullable().optional(),
+  y: z.number().nullable().optional(),
+  /** A pin on a layer: its path in FigCraft's copy of the page (`[name, nth]` steps) + offset. */
+  nodePath: z
+    .array(z.tuple([z.string(), z.number()]))
+    .nullable()
+    .optional(),
+  offsetX: z.number().nullable().optional(),
+  offsetY: z.number().nullable().optional(),
 });
 export type FigcraftFigmaComment = z.infer<typeof FigcraftFigmaCommentSchema>;
 
@@ -372,11 +431,90 @@ export const FigcraftFigmaCommentsListResponseSchema = response(
 
 export const FigcraftFigmaCommentsAddRequestSchema = request(
   "figcraft.figma.comments.add.request",
-  { path: z.string(), message: z.string(), nodeId: z.string().nullable().optional() },
+  {
+    path: z.string(),
+    message: z.string(),
+    nodeId: z.string().nullable().optional(),
+    // Spec 48.2e: a reply (`parentId`), or a new thread pinned to a point of a page (`pageId`,
+    // `x`, `y`) or to a layer of the open page (`nodePath` + `offsetX`/`offsetY`).
+    parentId: z.string().nullable().optional(),
+    pageId: z.string().nullable().optional(),
+    x: z.number().nullable().optional(),
+    y: z.number().nullable().optional(),
+    nodePath: z
+      .array(z.tuple([z.string(), z.number()]))
+      .nullable()
+      .optional(),
+    offsetX: z.number().nullable().optional(),
+    offsetY: z.number().nullable().optional(),
+  },
 );
 export const FigcraftFigmaCommentsAddResponseSchema = response(
   "figcraft.figma.comments.add.response",
   { comment: FigcraftFigmaCommentSchema.nullable() },
+);
+
+/** Marks a thread resolved or open again (spec 48.2e), written to Figma with the web sign-in. */
+export const FigcraftFigmaCommentsResolveRequestSchema = request(
+  "figcraft.figma.comments.resolve.request",
+  { path: z.string(), commentId: z.string(), resolved: z.boolean() },
+);
+export const FigcraftFigmaCommentsResolveResponseSchema = response(
+  "figcraft.figma.comments.resolve.response",
+  { comment: FigcraftFigmaCommentSchema.nullable() },
+);
+
+// ── presence (spec 48.2e) ───────────────────────────────────────────────
+
+export const FigcraftFigmaViewerSchema = z.object({
+  /** The viewer's sync session (one per tab they have open). */
+  id: z.string(),
+  name: z.string(),
+  initials: z.string(),
+  /** `#rrggbb`. */
+  color: z.string(),
+  pageId: z.string().nullable(),
+  pageName: z.string().nullable(),
+  /** Page coordinates. */
+  cursor: z.object({ x: z.number(), y: z.number() }).nullable(),
+  viewport: z
+    .object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
+    .nullable(),
+  /** Their selected layers as paths in FigCraft's copy of their page (`[name, nth]` steps). */
+  selectionPaths: z.array(z.array(z.tuple([z.string(), z.number()]))),
+});
+export type FigcraftFigmaViewer = z.infer<typeof FigcraftFigmaViewerSchema>;
+
+export const FigcraftFigmaPresenceSchema = z.object({
+  path: z.string(),
+  /** `connecting` | `live` | `unavailable` | `sign_in_again`. */
+  state: z.string(),
+  viewers: z.array(FigcraftFigmaViewerSchema),
+  error: z.string().nullable(),
+  /** The file's Figma pages (id and name), for pinning a new comment on the open page. */
+  pages: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+});
+export type FigcraftFigmaPresence = z.infer<typeof FigcraftFigmaPresenceSchema>;
+
+/**
+ * Keeps the file's presence coming while its editor is open: the app sends it again every 30 s
+ * (a lease; the daemon stops listening 90 s after the last one) and `unwatch` when it closes.
+ */
+export const FigcraftFigmaPresenceWatchRequestSchema = request(
+  "figcraft.figma.presence.watch.request",
+  { path: z.string() },
+);
+export const FigcraftFigmaPresenceWatchResponseSchema = response(
+  "figcraft.figma.presence.watch.response",
+  { presence: FigcraftFigmaPresenceSchema.nullable() },
+);
+export const FigcraftFigmaPresenceUnwatchRequestSchema = request(
+  "figcraft.figma.presence.unwatch.request",
+  { path: z.string() },
+);
+export const FigcraftFigmaPresenceUnwatchResponseSchema = response(
+  "figcraft.figma.presence.unwatch.response",
+  {},
 );
 
 export const FigcraftWriteAccessSchema = z.object({
@@ -433,9 +571,13 @@ export const FigcraftFigmaLiveSetEnabledResponseSchema = response(
 /**
  * The desktop "Sign in to Figma" window's result. Inbound only: the cookies and the multiplayer
  * URL go to the daemon's secret store and never come back on any response or push.
+ * ADR-0089: without `accountId` (or null) the sign-in adds an account (the same Figma user signs
+ * in again into its existing account). The first sign-in on a host needs `acceptRisk: true`,
+ * sent after the risk dialog; without it the daemon answers `errorCode: "risk_not_accepted"`.
  */
 export const FigcraftFigmaLiveSignInRequestSchema = request("figcraft.figma.live.sign_in.request", {
-  accountId: z.string(),
+  accountId: z.string().nullable().optional(),
+  acceptRisk: z.boolean().optional(),
   cookies: z.array(z.object({ name: z.string(), value: z.string() })),
   multiplayerUrl: z.string(),
   userAgent: z.string(),
@@ -475,7 +617,15 @@ export const FigcraftFigmaOpenProgressSchema = z.object({
     openId: z.string().optional(),
     /** `loading` (pages from Figma) | `converting` | `rendering` (previews). */
     phase: z.string().optional(),
+    /** Since the import started (spec 48.2c). */
+    elapsed_ms: z.number().optional(),
   }),
+});
+
+/** Who is viewing a watched Figma file (spec 48.2e), at most 20 a second, only on change. */
+export const FigcraftFigmaPresencePushSchema = z.object({
+  type: z.literal("figcraft.figma.presence"),
+  payload: FigcraftFigmaPresenceSchema,
 });
 
 export const FigcraftFigmaAccountsChangedSchema = z.object({
@@ -507,6 +657,9 @@ export const FigcraftRequestSchemas = [
   FigcraftFigmaSaveRequestSchema,
   FigcraftFigmaCommentsListRequestSchema,
   FigcraftFigmaCommentsAddRequestSchema,
+  FigcraftFigmaCommentsResolveRequestSchema,
+  FigcraftFigmaPresenceWatchRequestSchema,
+  FigcraftFigmaPresenceUnwatchRequestSchema,
   FigcraftFigmaWriteAccessGetStatusRequestSchema,
   FigcraftFigmaWriteAccessBeginRequestSchema,
   FigcraftFigmaLiveSetEnabledRequestSchema,
@@ -535,6 +688,9 @@ export const FigcraftResponseSchemas = [
   FigcraftFigmaSaveResponseSchema,
   FigcraftFigmaCommentsListResponseSchema,
   FigcraftFigmaCommentsAddResponseSchema,
+  FigcraftFigmaCommentsResolveResponseSchema,
+  FigcraftFigmaPresenceWatchResponseSchema,
+  FigcraftFigmaPresenceUnwatchResponseSchema,
   FigcraftFigmaWriteAccessGetStatusResponseSchema,
   FigcraftFigmaWriteAccessBeginResponseSchema,
   FigcraftFigmaLiveSetEnabledResponseSchema,
@@ -547,6 +703,7 @@ export const FigcraftPushSchemas = [
   FigcraftFigmaSaveProgressSchema,
   FigcraftFigmaOpenProgressSchema,
   FigcraftFigmaAccountsChangedSchema,
+  FigcraftFigmaPresencePushSchema,
 ] as const;
 
 export type FigcraftRequest = z.infer<(typeof FigcraftRequestSchemas)[number]>;
@@ -565,6 +722,7 @@ export const FIGCRAFT_MANAGE_REQUEST_TYPES = [
   "figcraft.figma.teams.add.request",
   "figcraft.figma.save.request",
   "figcraft.figma.comments.add.request",
+  "figcraft.figma.comments.resolve.request",
   "figcraft.figma.write_access.begin.request",
   "figcraft.figma.live.set_enabled.request",
   "figcraft.figma.live.sign_in.request",

@@ -40,6 +40,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".otf": "font/otf",
   ".eot": "application/vnd.ms-fontobject",
   ".map": "application/json",
+  ".wasm": "application/wasm",
 };
 
 function getContentType(filePath: string): string {
@@ -161,10 +162,15 @@ export interface WebUiMiddlewareOptions {
   distDir: string | null;
   label: string;
   logger: Logger;
+  /**
+   * Whether the app document is cross-origin isolated (asked per request): FigCraft's threaded
+   * editor needs SharedArrayBuffer. See docs/figcraft.md for what isolation turns off.
+   */
+  crossOriginIsolation?: () => boolean;
 }
 
 export function createWebUiMiddleware(options: WebUiMiddlewareOptions): RequestHandler {
-  const { enabled, distDir, label, logger } = options;
+  const { enabled, distDir, label, logger, crossOriginIsolation } = options;
   const childLogger = logger.child({ module: "web-ui" });
 
   if (!enabled || !distDir) {
@@ -192,7 +198,14 @@ export function createWebUiMiddleware(options: WebUiMiddlewareOptions): RequestH
       return;
     }
 
-    serveWebUiFile({ distDir, requestPath: req.path, label, req, res });
+    serveWebUiFile({
+      distDir,
+      requestPath: req.path,
+      label,
+      req,
+      res,
+      isolate: crossOriginIsolation?.() ?? false,
+    });
   };
 }
 
@@ -202,10 +215,11 @@ interface ServeWebUiFileOptions {
   label: string;
   req: Parameters<RequestHandler>[0];
   res: Parameters<RequestHandler>[1];
+  isolate: boolean;
 }
 
 function serveWebUiFile(options: ServeWebUiFileOptions): void {
-  const { distDir, requestPath, label, req, res } = options;
+  const { distDir, requestPath, label, req, res, isolate } = options;
 
   const wellKnown = isWellKnownPath(requestPath);
   const target = resolveTargetFile({ distDir, requestPath, spaFallback: !wellKnown });
@@ -228,6 +242,12 @@ function serveWebUiFile(options: ServeWebUiFileOptions): void {
     res.setHeader("Vary", "Accept-Encoding");
   }
   setResponseCacheHeaders(res, isIndexHtml, resolvedFile);
+  if (isIndexHtml && isolate) {
+    // The app document only: its blob Workers and srcdoc frames inherit it. `credentialless`
+    // keeps remote images loading; only secure contexts (https, localhost) become isolated.
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    res.setHeader("Cross-Origin-Embedder-Policy", "credentialless");
+  }
 
   if (req.method === "HEAD") {
     res.status(200).end();

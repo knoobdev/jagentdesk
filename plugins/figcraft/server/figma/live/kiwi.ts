@@ -561,3 +561,28 @@ export function encodeMessage(schema: KiwiSchema, root: string, value: KiwiValue
   encodeDef(schema, findDef(schema, root), value, w, 0);
   return w.finish();
 }
+
+/**
+ * The value of enum field `field` when it is the first field of message `root` in `data` (Figma
+ * writes `Message.type` first), else null: lets a reader skip a message without decoding it.
+ */
+export function peekFirstEnum(
+  schema: KiwiSchema,
+  root: string,
+  data: Uint8Array,
+  field: string,
+): string | number | null {
+  const def = schema.defs[findDef(schema, root)];
+  const entry = def.fields.find((candidate) => candidate.name === field);
+  if (!entry || typeof entry.type !== "number" || entry.array) return null;
+  const enumDef = schema.defs[entry.type];
+  if (enumDef?.kind !== "enum") return null;
+  try {
+    const reader = new Reader(data);
+    if (reader.varUint() !== entry.value) return null;
+    const value = reader.varUint();
+    return enumDef.fields.find((candidate) => candidate.value === value)?.name ?? value;
+  } catch {
+    return null;
+  }
+}

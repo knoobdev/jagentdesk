@@ -13,7 +13,7 @@ export type {
   JAgentDeskToolExecutionContext,
   JAgentDeskToolResult,
 } from "../../agent/tools/types.js";
-export type { BuiltinCoreServices, BuiltinPlatformServices } from "./services.js";
+export type { BuiltinCoreServices, BuiltinDownloads, BuiltinPlatformServices } from "./services.js";
 export { createDaemonSlot } from "./host.js";
 export { FileSecretStore, type SecretStore } from "../../database/secret-store.js";
 export { ensurePrivateDirectory, writePrivateFileAtomicSync } from "../../private-files.js";
@@ -192,10 +192,3 @@ export {
   type PluginMcpTool,
   type PluginMcpCallResult,
 } from "./plugin-mcp-servers.js";
-// A private Codex app-server as a model-free MCP client (ADR-0040): FigCraft's Save to Figma.
-export {
-  isNativeMcpUnknownMethod,
-  nativeMcpEnv,
-  spawnCodexNativeMcpClient,
-  type NativeMcpRpcClient,
-} from "./codex-native-mcp.js";

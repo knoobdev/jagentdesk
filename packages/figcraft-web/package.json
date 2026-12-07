@@ -1,0 +1,20 @@
+{
+  "name": "@jagentdesk/figcraft-web",
+  "version": "0.12.12",
+  "private": true,
+  "description": "FigCraft's editor (vendor/figcraft) built to WebAssembly, threaded and single-thread (ADR-0088)",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    "./dist/*": "./dist/*"
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build.mjs",
+    "build:wasm:threaded": "node scripts/build.mjs threaded",
+    "build:wasm:single": "node scripts/build.mjs single"
+  }
+}

@@ -276,12 +276,13 @@ function findMostRecentDownloadId(downloads: Map<string, Download>): string | nu
   return mostRecent?.id ?? null;
 }
 
-interface DownloadTarget {
+export interface DownloadTarget {
   baseUrl: string | null;
   authHeader: string | null;
 }
 
-function resolveDaemonDownloadTarget(
+/** The host's HTTP origin and auth on a direct TCP connection; null over relay, SSH, sockets. */
+export function resolveDaemonDownloadTarget(
   daemon: HostProfile | undefined,
   activeConnectionId: string | null,
 ): DownloadTarget | null {

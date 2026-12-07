@@ -44,25 +44,23 @@ export function tileLayout(width: number, height: number): TileLayout {
   };
 }
 
-/** The status line under the Live sync switch; null while off. */
-export function liveSyncStatusKey(state: string): string | null {
-  switch (state) {
-    case "on":
-      return "figcraft.live.on";
-    case "not_signed_in":
-      return "figcraft.live.notSignedIn";
-    case "sign_in_again":
-      return "figcraft.live.signInAgain";
-    case "unavailable":
-      return "figcraft.live.unavailable";
-    default:
-      return null;
-  }
+/** Account state line in Settings (ADR-0089): `needs_reauth` comes from older daemons. */
+export function accountNeedsSignIn(authState: string): boolean {
+  return authState === "sign_in_again" || authState === "needs_reauth";
 }
 
-/** Live sync is on without a usable sign-in: offer "Sign in to Figma". */
-export function liveSyncNeedsSignIn(state: string): boolean {
-  return state === "not_signed_in" || state === "sign_in_again" || state === "unavailable";
+export function accountStateKey(authState: string): string {
+  return accountNeedsSignIn(authState)
+    ? "figcraft.settings.signedOut"
+    : "figcraft.settings.signedIn";
+}
+
+/**
+ * The first sign-in on a host shows the risk dialog (spec 48.2b): the host has no account
+ * signed in with the desktop window yet. Token/OAuth accounts of older daemons do not count.
+ */
+export function signInNeedsRisk(accounts: readonly { method: string }[]): boolean {
+  return !accounts.some((account) => account.method === "figma_web");
 }
 
 /** A file key from a key or a figma.com file link (`/file/`, `/design/`, branch links). */
@@ -103,19 +101,41 @@ export function importErrorKey(code: string | null | undefined): string | null {
     case "forbidden":
     case "not_found":
       return "figcraft.importDialog.errors.noAccess";
+    case "invalid_input":
+      return "figcraft.importDialog.errors.notAFileLink";
     case "too_large":
       return "figcraft.importDialog.errors.tooLarge";
+    default:
+      return accountErrorKey(code) ?? "figcraft.importDialog.errors.generic";
+  }
+}
+
+/** Errors about the account or the connection, the same for import, browse and Add team. */
+function accountErrorKey(code: string | null | undefined): string | null {
+  switch (code) {
+    case "sign_in_again":
+    case "auth_failed":
+    case "needs_reauth":
+      return "figcraft.importDialog.errors.signedOut";
+    case "unavailable":
+      return "figcraft.importDialog.errors.unavailable";
     case "network":
       return "figcraft.importDialog.errors.network";
     case "rate_limited":
       return "figcraft.importDialog.errors.rateLimited";
-    case "auth_failed":
-      return "figcraft.importDialog.errors.signedOut";
-    case "invalid_input":
-      return "figcraft.importDialog.errors.notAFileLink";
     default:
-      return "figcraft.importDialog.errors.generic";
+      return null;
   }
+}
+
+/**
+ * Browse and Add team: a known code's sentence; null means show the daemon's own sentence
+ * (the web-session listing answers in readable words, never Figma's raw text).
+ */
+export function browseErrorKey(code: string | null | undefined): string | null {
+  if (code === "forbidden" || code === "not_found")
+    return "figcraft.importDialog.errors.noTeamAccess";
+  return accountErrorKey(code);
 }
 
 /** Why one page did not load, in words (the page still opens, empty). */
@@ -131,6 +151,9 @@ export interface ImportProgress {
   page: string;
   done: number;
   total: number;
+  /** The daemon's time since the import started, as of `receivedAt` (app clock). */
+  elapsed_ms?: number;
+  receivedAt?: number;
 }
 
 /** The bar's fill (0–1): pages up to 80 %, converting to 85 %, previews to 100 %. */
@@ -140,4 +163,44 @@ export function importFraction(progress: ImportProgress | null): number {
   if (progress.phase === "converting") return 0.85;
   if (progress.phase === "rendering") return 0.85 + 0.15 * part;
   return Math.max(0.02, 0.8 * part);
+}
+
+/**
+ * The progress line's key and values (spec 48.2c): `loading` sends the index of the page being
+ * fetched (`done` pages finished), so the line counts from 1; all pages in → converting.
+ */
+export function importProgressLine(progress: ImportProgress | null): {
+  key: string;
+  values: Record<string, string | number>;
+} {
+  if (!progress) return { key: "figcraft.importDialog.starting", values: {} };
+  const { phase, page, done, total } = progress;
+  if (phase === "loading" && total > 0 && done < total) {
+    const values = { done: done + 1, total, page };
+    return {
+      key: page ? "figcraft.importDialog.loadingPage" : "figcraft.importDialog.loadingPageCount",
+      values,
+    };
+  }
+  if (phase === "rendering" && total > 0)
+    return { key: "figcraft.importDialog.renderingCount", values: { done, total } };
+  if (phase === "rendering") return { key: "figcraft.importDialog.rendering", values: {} };
+  return { key: "figcraft.importDialog.converting", values: {} };
+}
+
+/** Time since the import started: the daemon's `elapsed_ms` plus what passed since it came. */
+export function importElapsedMs(
+  progress: ImportProgress | null,
+  startedAt: number,
+  now: number,
+): number {
+  if (progress?.elapsed_ms !== undefined)
+    return progress.elapsed_ms + Math.max(0, now - (progress.receivedAt ?? now));
+  return Math.max(0, now - startedAt);
+}
+
+/** `m:ss` (`1:05`); hours stay in minutes (`75:00`). */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
