@@ -252,13 +252,16 @@ describe("HostStatsSampler on a loaded host", () => {
 
   it("a reading that throws outside a part still schedules the next one", async () => {
     const source = steppingSource();
-    let clockCalls = 0;
+    // The first tick's reading throws once (the clock fails while it stamps the sample).
+    let thrown = false;
     const sampler = new HostStatsSampler({
       source,
       intervalMs: 2000,
       now: () => {
-        clockCalls += 1;
-        if (clockCalls === 2) throw new Error("clock failed");
+        if (!thrown && nowMs >= 1_002_000) {
+          thrown = true;
+          throw new Error("clock failed");
+        }
         return nowMs;
       },
     });
@@ -290,7 +293,8 @@ describe("HostStatsSampler on a loaded host", () => {
     await advance(2500);
     const late: HostStatsSample[] = [];
     const second = await sampler.subscribe((sample) => late.push(sample));
-    await advance(10_000);
+    // Move the clock with the timers so each reading carries its own time (listeners are paced).
+    for (let i = 0; i < 5; i += 1) await advance(2000);
     expect(late.length).toBeGreaterThanOrEqual(2);
     expect(late.at(-1)?.disk).not.toBeNull();
     first.unsubscribe();
