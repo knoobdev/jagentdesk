@@ -639,6 +639,8 @@ const SLOW_REQUEST_THRESHOLD_MS = 500;
 const EXTERNAL_SESSION_DISCONNECT_GRACE_MS = 90_000;
 
 const HELLO_TIMEOUT_MS = 15_000;
+// Leave time for the rest of daemon cleanup before the worker's shutdown deadline.
+const SHUTDOWN_SOCKET_CLOSE_GRACE_MS = 1_000;
 
 // A new tailnet device intentionally pauses before hello while its owner
 // reads the code from the desktop and enters it on mobile. Keep that socket
@@ -1912,31 +1914,12 @@ export class VoiceAssistantWebSocketServer {
       cleanupPromises.push(Promise.resolve(connection.session.cleanup()));
       const sockets = connection.kind === "trusted" ? connection.sockets : [connection.socket];
       for (const ws of sockets) {
-        cleanupPromises.push(
-          new Promise<void>((resolve) => {
-            // WebSocket.CLOSED = 3
-            if (ws.readyState === 3) {
-              resolve();
-              return;
-            }
-            ws.once("close", () => resolve());
-            ws.close();
-          }),
-        );
+        cleanupPromises.push(this.closeSocketForShutdown(ws));
       }
     }
 
     for (const ws of pendingSockets) {
-      cleanupPromises.push(
-        new Promise<void>((resolve) => {
-          if (ws.readyState === 3) {
-            resolve();
-            return;
-          }
-          ws.once("close", () => resolve());
-          ws.close();
-        }),
-      );
+      cleanupPromises.push(this.closeSocketForShutdown(ws));
     }
 
     await Promise.all(cleanupPromises);
@@ -1954,6 +1937,28 @@ export class VoiceAssistantWebSocketServer {
       this.unregisterBrowserToolsClient(clientId);
     }
     this.wss.close();
+  }
+
+  private async closeSocketForShutdown(ws: WebSocketLike): Promise<void> {
+    if (ws.readyState === 3) return; // WebSocket.CLOSED
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        timer = setTimeout(() => {
+          try {
+            ws.terminate?.();
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        }, SHUTDOWN_SOCKET_CLOSE_GRACE_MS);
+        ws.once("close", () => resolve());
+        ws.close();
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private sendToClient(ws: WebSocketLike, message: WSOutboundMessage): void {
