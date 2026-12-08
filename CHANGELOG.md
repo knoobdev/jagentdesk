@@ -1,9 +1,17 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.14`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.15`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.15 — 2026-12-08
+
+Hotfix: the phone app no longer crashes with "Invariant failed" when opening a workspace. The v0.12.14 phone
+tab switcher was the only component that registered the workspace panels and only renders while its workspace
+is focused, so a retained but unfocused workspace crashed while rendering its mounted tabs. Panel registration
+now happens when the pane content model is built. Full notes:
+[docs/releases/v0.12.15.md](docs/releases/v0.12.15.md).
 
 ## v0.12.14 — 2026-12-08
 
