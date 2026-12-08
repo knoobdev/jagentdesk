@@ -1,0 +1,5 @@
+{
+  "id": "shortcuts",
+  "name": "Shortcut examples",
+  "requirements": { "jagentdesk": ">=0.12.14" }
+}

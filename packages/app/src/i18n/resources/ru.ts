@@ -2883,6 +2883,9 @@ export const ru: TranslationResources = {
       unavailableOnMobile: "Сочетания клавиш доступны только на рабочем столе.",
       capturePrompt: "Нажмите ярлык...",
       captureIndexPrompt: "Завершите цифрой от 1 до 9.",
+      captureRefused:
+        "Это сочетание работает во время ввода текста, поэтому нужны Ctrl, Cmd или Alt.",
+      collidesWith: "Также используется для: {{actions}}",
       unassigned: "Не задано",
       actions: {
         done: "Сделанный",

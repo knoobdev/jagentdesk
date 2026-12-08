@@ -27,6 +27,8 @@ function installed(serverId: string, contributionId = "main"): InstalledPlugin {
       },
     ],
     workspacePanels: [],
+    actions: [],
+    keybindings: [],
     commandCenterItems: [],
     clientSlashCommands: [],
     attachmentSources: [],

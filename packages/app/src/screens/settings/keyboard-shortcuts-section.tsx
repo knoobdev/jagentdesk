@@ -1,37 +1,109 @@
-import {
-  usesDesktopBindings,
-  useHardwareKeyboardPresent,
-  useOverlayRegistration,
-} from "@/keyboard";
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { View, Text } from "react-native";
+import { View, Text, type PressableStateCallbackType } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
-import { StyleSheet } from "react-native-unistyles";
+import { Ellipsis as MoreHorizontal } from "lucide-react-native";
+import { Pencil } from "lucide-react-native";
+import { Undo2 } from "lucide-react-native";
+import { X } from "lucide-react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import type { Theme } from "@/styles/theme";
 import { settingsStyles } from "@/styles/settings";
-import { SettingsSection } from "@/screens/settings/settings-section";
+import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
+import { usePluginShortcutSections } from "@/plugins/shortcuts";
+import { useInstalledPlugins } from "@/plugins/registry";
 import {
-  buildKeyboardShortcutHelpSections,
-  getBindingIdForAction,
-  normalizeCapturedShortcutCombo,
-  isShortcutCaptureComplete,
-  type KeyboardShortcutHelpRow,
-} from "@/keyboard/keyboard-shortcuts";
+  buildShortcutSections,
+  type ShortcutRow as ShortcutRowModel,
+  type ShortcutSection,
+} from "@/core-actions";
 import {
-  chordStringToShortcutKeys,
+  getDisplayPlatform,
+  isCaptureComplete,
+  normalizeCapturedCombo,
+  useHardwareKeyboardPresent,
+  useKeybindingRegistry,
+  useKeybindings,
+  useOverlayRegistration,
+  type EffectiveKeybinding,
+} from "@/keyboard";
+import {
   comboStringToShortcutKeys,
   heldModifiersFromEvent,
   keyboardEventToComboString,
 } from "@/keyboard/shortcut-string";
+import type { ShortcutKey } from "@/utils/format-shortcut";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
-import { getShortcutOs } from "@/utils/shortcut-platform";
 import { getDesktopHost } from "@/desktop/host";
+import { useActionRegistry } from "@/actions";
+import { getShortcutOs } from "@/utils/shortcut-platform";
+import { menuNamesByRow } from "./shortcut-row-name";
+import {
+  actionLabeler,
+  captureNoticeFor,
+  collisionNoticesFor,
+  type ShortcutNotice,
+} from "./shortcut-notices";
 
 const EMPTY_CAPTURED_COMBOS: string[] = [];
+
+function conflictQueryOptions() {
+  const platform = getDisplayPlatform();
+  return { mac: platform.isMac, desktop: platform.usesDesktopBindings };
+}
+
+function ShortcutNoticeText({ rowId, notice }: { rowId: string; notice: ShortcutNotice }) {
+  const { t } = useTranslation();
+  if (notice.kind === "refused") {
+    return (
+      <Text
+        style={styles.refusedText}
+        accessibilityRole="alert"
+        testID={`shortcut-notice-${rowId}`}
+      >
+        {t("settings.shortcuts.captureRefused")}
+      </Text>
+    );
+  }
+  return (
+    <Text style={styles.collisionText} testID={`shortcut-notice-${rowId}`}>
+      {t("settings.shortcuts.collidesWith", { actions: notice.actionLabels.join(", ") })}
+    </Text>
+  );
+}
+
+function rowsOfSection(section: ShortcutSection): ShortcutRowModel[] {
+  return section.rows;
+}
+
+function findBinding(
+  bindings: readonly EffectiveKeybinding[],
+  bindingId: string | null,
+): EffectiveKeybinding | null {
+  if (bindingId === null) return null;
+  return bindings.find((binding) => binding.id === bindingId) ?? null;
+}
+
+const ThemedMoreHorizontal = withUnistyles(MoreHorizontal);
+const ThemedPencil = withUnistyles(Pencil);
+const ThemedUndo2 = withUnistyles(Undo2);
+const ThemedX = withUnistyles(X);
+
+const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
+const foregroundMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+
+const bindLeadingIcon = <ThemedPencil size={14} uniProps={foregroundMutedColorMapping} />;
+const clearLeadingIcon = <ThemedX size={14} uniProps={foregroundMutedColorMapping} />;
+const resetLeadingIcon = <ThemedUndo2 size={14} uniProps={foregroundMutedColorMapping} />;
 
 function ShortcutSequence({
   chord,
@@ -57,142 +129,255 @@ function ShortcutSequence({
 }
 
 interface ShortcutRowContainerProps {
-  row: KeyboardShortcutHelpRow;
-  bindingId: string | null;
-  overrideCombo: string | null | undefined;
+  row: ShortcutRowModel;
+  /** What the row's menu button is called to a screen reader. */
+  menuName: string;
+  hasOverride: boolean;
   isCapturing: boolean;
   capturedCombos: string[];
   heldModifiers: string | null;
+  notice: ShortcutNotice | null;
+  /** Whether the captured keys can be saved. */
+  canSave: boolean;
   onStartCapture: (bindingId: string) => void;
   onSaveCapture: () => void;
   onCancelCapture: () => void;
-  onRemoveOverride: (bindingId: string) => void;
   onClearOverride: (bindingId: string) => void;
+  onRemoveOverride: (bindingId: string) => void;
 }
 
 function ShortcutRowContainer({
   row,
-  bindingId,
-  overrideCombo,
+  menuName,
+  hasOverride,
   isCapturing,
   capturedCombos,
   heldModifiers,
+  notice,
+  canSave,
   onStartCapture,
   onSaveCapture,
   onCancelCapture,
-  onRemoveOverride,
   onClearOverride,
+  onRemoveOverride,
 }: ShortcutRowContainerProps) {
-  const handleRebind = useCallback(() => {
-    if (bindingId) onStartCapture(bindingId);
-  }, [bindingId, onStartCapture]);
-
-  const handleReset = useCallback(() => {
-    if (bindingId) onRemoveOverride(bindingId);
-  }, [bindingId, onRemoveOverride]);
-
-  const handleClear = useCallback(() => {
-    if (bindingId) onClearOverride(bindingId);
-  }, [bindingId, onClearOverride]);
+  const bindingId = row.binding.id;
+  const handleRebind = useCallback(() => onStartCapture(bindingId), [bindingId, onStartCapture]);
+  const handleClear = useCallback(() => onClearOverride(bindingId), [bindingId, onClearOverride]);
+  const handleReset = useCallback(() => onRemoveOverride(bindingId), [bindingId, onRemoveOverride]);
 
   return (
     <ShortcutRow
       row={row}
-      bindingId={bindingId}
-      overrideCombo={overrideCombo}
+      menuName={menuName}
+      hasOverride={hasOverride}
       isCapturing={isCapturing}
       capturedCombos={capturedCombos}
       heldModifiers={heldModifiers}
+      notice={notice}
+      canSave={canSave}
       onRebind={handleRebind}
       onDone={onSaveCapture}
       onCancel={onCancelCapture}
-      onReset={handleReset}
       onClear={handleClear}
+      onReset={handleReset}
     />
+  );
+}
+
+function ShortcutRowKeys({
+  displayChord,
+  isCapturing,
+  capturedCombos,
+  heldModifiers,
+}: {
+  displayChord: ShortcutKey[][] | null;
+  isCapturing: boolean;
+  capturedCombos: string[];
+  heldModifiers: string | null;
+}) {
+  const { t } = useTranslation();
+
+  if (isCapturing) {
+    return <ShortcutSequence chord={capturedCombos} heldModifiers={heldModifiers} />;
+  }
+  if (displayChord === null) {
+    return <Text style={styles.unassignedText}>{t("settings.shortcuts.unassigned")}</Text>;
+  }
+  return <Shortcut chord={displayChord} />;
+}
+
+function ShortcutActionsMenu({
+  row,
+  menuName,
+  bindLabel,
+  showClear,
+  showReset,
+  onRebind,
+  onClear,
+  onReset,
+}: {
+  row: ShortcutRowModel;
+  menuName: string;
+  bindLabel: "bind" | "rebind";
+  showClear: boolean;
+  showReset: boolean;
+  onRebind: () => void;
+  onClear: () => void;
+  onReset: () => void;
+}) {
+  const { t } = useTranslation();
+  const triggerStyle = useCallback(
+    ({
+      pressed,
+      hovered,
+      open,
+    }: PressableStateCallbackType & { hovered?: boolean; open?: boolean }) => [
+      styles.menuButton,
+      (hovered || open) && styles.menuButtonHovered,
+      pressed && styles.menuButtonPressed,
+    ],
+    [],
+  );
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        hitSlop={8}
+        style={triggerStyle}
+        accessibilityRole="button"
+        accessibilityLabel={t("settings.shortcuts.actions.menu", { name: menuName })}
+        testID={`shortcut-actions-${row.id}`}
+      >
+        {({ hovered, open }) => (
+          <ThemedMoreHorizontal
+            size={14}
+            uniProps={hovered || open ? foregroundColorMapping : foregroundMutedColorMapping}
+          />
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" width={220}>
+        <DropdownMenuItem
+          leading={bindLeadingIcon}
+          onSelect={onRebind}
+          testID={`shortcut-bind-${row.id}`}
+        >
+          {t(`settings.shortcuts.actions.${bindLabel}`)}
+        </DropdownMenuItem>
+        {showClear && (
+          <DropdownMenuItem
+            leading={clearLeadingIcon}
+            onSelect={onClear}
+            testID={`shortcut-clear-${row.id}`}
+          >
+            {t("settings.shortcuts.actions.clear")}
+          </DropdownMenuItem>
+        )}
+        {showReset && (
+          <DropdownMenuItem
+            leading={resetLeadingIcon}
+            onSelect={onReset}
+            testID={`shortcut-reset-${row.id}`}
+          >
+            {t("settings.shortcuts.actions.reset")}
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
 function ShortcutRow({
   row,
-  bindingId,
-  overrideCombo,
+  menuName,
+  hasOverride,
   isCapturing,
   capturedCombos,
   heldModifiers,
+  notice,
+  canSave,
   onRebind,
   onDone,
   onCancel,
-  onReset,
   onClear,
+  onReset,
 }: {
-  row: KeyboardShortcutHelpRow;
-  bindingId: string | null;
-  overrideCombo: string | null | undefined;
+  row: ShortcutRowModel;
+  menuName: string;
+  hasOverride: boolean;
   isCapturing: boolean;
   capturedCombos: string[];
   heldModifiers: string | null;
+  notice: ShortcutNotice | null;
+  canSave: boolean;
   onRebind: () => void;
   onDone: () => void;
   onCancel: () => void;
-  onReset: () => void;
   onClear: () => void;
+  onReset: () => void;
 }) {
   const { t } = useTranslation();
-  // Paseo #2510: `null` is a shortcut the user unassigned, so it shows no keys.
-  // `row.chord` derives from the combo that fires (Paseo #2985); an override replaces it.
-  const displayChord = useMemo(
-    () => (overrideCombo ? chordStringToShortcutKeys(overrideCombo) : row.chord),
-    [overrideCombo, row.chord],
-  );
-  const isUnassigned = overrideCombo === null || displayChord === null;
   const rowStyle = useMemo(() => [styles.row, isCapturing && styles.rowCapturing], [isCapturing]);
+
+  const displayChord = row.chord;
   const showDone = isCapturing && capturedCombos.length > 0;
-  const captureComplete =
-    bindingId !== null && isShortcutCaptureComplete(bindingId, capturedCombos);
+  const captureComplete = isCaptureComplete(row.binding, capturedCombos);
+  const showClear = displayChord !== null;
+  // A binding authored with `combo: ""` has nothing to reset to.
+  const hasDefault = row.binding.defaultCombo !== "";
+  // Reset restores the default, so it is only meaningful when there is a
+  // default to restore. A binding that ships without one would otherwise show a
+  // Reset that lands on the same "Not set" state Clear already produced.
+  const showReset = hasOverride && hasDefault;
+  // Nothing is bound in the unassigned state, so there is nothing to *re*-bind.
+  const bindLabel = displayChord === null ? "bind" : "rebind";
 
   return (
-    <View style={rowStyle}>
-      <Text style={styles.rowLabel}>{t(row.labelKey)}</Text>
-      <View style={styles.rowActions}>
-        {isCapturing ? (
-          <ShortcutSequence chord={capturedCombos} heldModifiers={heldModifiers} />
-        ) : null}
-        {!isCapturing && isUnassigned ? (
-          <Text style={styles.capturingText} testID="shortcut-unassigned">
-            {t("settings.shortcuts.unassigned")}
-          </Text>
-        ) : null}
-        {!isCapturing && displayChord !== null && !isUnassigned ? (
-          <Shortcut chord={displayChord} />
-        ) : null}
-        {showDone && !captureComplete ? (
-          <Text style={styles.capturingText}>{t("settings.shortcuts.captureIndexPrompt")}</Text>
-        ) : null}
-        {bindingId !== null && (
-          <>
-            {showDone ? (
-              <Button variant="ghost" size="sm" disabled={!captureComplete} onPress={onDone}>
-                {t("settings.shortcuts.actions.done")}
+    <View style={rowStyle} testID={`shortcut-row-${row.id}`}>
+      <View style={styles.rowMain}>
+        <Text style={styles.rowLabel}>{row.label}</Text>
+        <View style={styles.rowActions}>
+          <View style={styles.rowKeys}>
+            <ShortcutRowKeys
+              displayChord={displayChord}
+              isCapturing={isCapturing}
+              capturedCombos={capturedCombos}
+              heldModifiers={heldModifiers}
+            />
+            {showDone && !captureComplete && (
+              <Text style={styles.capturingText}>{t("settings.shortcuts.captureIndexPrompt")}</Text>
+            )}
+          </View>
+          {isCapturing ? (
+            <>
+              {showDone && (
+                <Button variant="ghost" disabled={!captureComplete || !canSave} onPress={onDone}>
+                  {t("settings.shortcuts.actions.done")}
+                </Button>
+              )}
+              <Button variant="ghost" onPress={onCancel}>
+                {t("settings.shortcuts.actions.cancel")}
               </Button>
-            ) : null}
-            <Button variant="ghost" size="sm" onPress={isCapturing ? onCancel : onRebind}>
-              {isCapturing
-                ? t("settings.shortcuts.actions.cancel")
-                : t("settings.shortcuts.actions.rebind")}
-            </Button>
-            {!isCapturing && !isUnassigned ? (
-              <Button variant="ghost" size="sm" onPress={onClear}>
-                {t("settings.shortcuts.actions.clear")}
-              </Button>
-            ) : null}
-          </>
-        )}
-        {overrideCombo !== undefined && !isCapturing && (
-          <Button variant="ghost" size="sm" onPress={onReset}>
-            <Text style={styles.resetText}>{t("settings.shortcuts.actions.reset")}</Text>
-          </Button>
-        )}
+            </>
+          ) : (
+            // Fixed slot, occupied or not, so the keys column keeps one rail on
+            // every row instead of sliding with whatever actions the row offers.
+            <View style={styles.menuSlot}>
+              <ShortcutActionsMenu
+                row={row}
+                menuName={menuName}
+                bindLabel={bindLabel}
+                showClear={showClear}
+                showReset={showReset}
+                onRebind={onRebind}
+                onClear={onClear}
+                onReset={onReset}
+              />
+            </View>
+          )}
+        </View>
       </View>
+      {notice !== null && <ShortcutNoticeText rowId={row.id} notice={notice} />}
     </View>
   );
 }
@@ -203,14 +388,48 @@ export function KeyboardShortcutsSection() {
   const [capturingBindingId, setCapturingBindingId] = useState<string | null>(null);
   const [capturedCombos, setCapturedCombos] = useState<string[]>([]);
   const [heldModifiers, setHeldModifiers] = useState<string | null>(null);
-  const { overrides, hasOverrides, setOverride, removeOverride, clearOverride, resetAll } =
+  const { overrides, hasOverrides, setOverride, clearOverride, removeOverride, resetAll } =
     useKeyboardShortcutOverrides();
   const setCapturingShortcut = useKeyboardShortcutsStore((s) => s.setCapturingShortcut);
   const capturing = useKeyboardShortcutsStore((s) => s.capturingShortcut);
 
   const isFocused = useIsFocused();
-  const isMac = getShortcutOs() === "mac";
-  const sections = buildKeyboardShortcutHelpSections({ isMac, usesDesktopBindings });
+  const registry = useKeybindingRegistry();
+  const actions = useActionRegistry();
+  const bindings = useKeybindings();
+  const pluginSections = usePluginShortcutSections(useInstalledPlugins());
+  const sections = useMemo(
+    () =>
+      buildShortcutSections({
+        bindings,
+        platform: getDisplayPlatform(),
+        translate: t,
+        sections: pluginSections,
+      }),
+    [bindings, pluginSections, t],
+  );
+  const menuNames = useMemo(
+    () => menuNamesByRow(sections.flatMap(rowsOfSection), getShortcutOs()),
+    [sections],
+  );
+  const capturingBinding = findBinding(bindings, capturingBindingId);
+  const labelForAction = useMemo(() => actionLabeler(sections, actions), [sections, actions]);
+  const collisionNotices = useMemo(
+    () => collisionNoticesFor(registry, conflictQueryOptions(), labelForAction),
+    // Rebuilt with `sections`, which follow `bindings`, so it tracks the registry's conflicts.
+    [registry, labelForAction],
+  );
+  const captureCheck = useMemo(
+    () =>
+      capturingBinding !== null && capturedCombos.length > 0
+        ? registry.checkCapture(
+            capturingBinding.id,
+            capturedCombos.join(" "),
+            conflictQueryOptions(),
+          )
+        : null,
+    [registry, capturingBinding, capturedCombos],
+  );
 
   const cancelCapture = useCallback(() => {
     setCapturedCombos([]);
@@ -231,14 +450,15 @@ export function KeyboardShortcutsSection() {
 
   const saveCapture = useCallback(() => {
     if (
-      capturingBindingId === null ||
-      !isShortcutCaptureComplete(capturingBindingId, capturedCombos)
+      capturingBinding === null ||
+      !isCaptureComplete(capturingBinding, capturedCombos) ||
+      captureCheck?.canFire !== true
     ) {
       return;
     }
-    void setOverride(capturingBindingId, capturedCombos.join(" "));
+    void setOverride(capturingBinding.id, capturedCombos.join(" "));
     cancelCapture();
-  }, [capturingBindingId, capturedCombos, setOverride, cancelCapture]);
+  }, [capturingBinding, capturedCombos, captureCheck, setOverride, cancelCapture]);
 
   useEffect(() => {
     if (!isFocused && capturingBindingId !== null) {
@@ -252,7 +472,7 @@ export function KeyboardShortcutsSection() {
     keys: [],
     manageFocus: false,
     onKeyDown(event) {
-      if (capturingBindingId === null) return false;
+      if (capturingBinding === null) return false;
       event.preventDefault();
       if (event.code === "Backspace" && heldModifiersFromEvent(event) === null) {
         setCapturedCombos((current) => current.slice(0, -1));
@@ -264,7 +484,7 @@ export function KeyboardShortcutsSection() {
         return true;
       }
       setHeldModifiers(null);
-      const capturedCombo = normalizeCapturedShortcutCombo(capturingBindingId, comboString);
+      const capturedCombo = normalizeCapturedCombo(capturingBinding, comboString);
       setCapturedCombos((current) => [...current, capturedCombo]);
       return true;
     },
@@ -300,7 +520,7 @@ export function KeyboardShortcutsSection() {
   if (!hardwareKeyboardPresent) return null;
 
   const resetAllButton = hasOverrides ? (
-    <Button variant="ghost" size="sm" onPress={handleResetAll}>
+    <Button variant="ghost" onPress={handleResetAll}>
       {t("settings.shortcuts.actions.resetAll")}
     </Button>
   ) : undefined;
@@ -311,33 +531,42 @@ export function KeyboardShortcutsSection() {
         return (
           <SettingsSection
             key={section.id}
-            title={t(section.titleKey)}
+            title={section.title}
             trailing={sectionIndex === 0 ? resetAllButton : undefined}
           >
             <View style={settingsStyles.card}>
               {section.rows.map(function (row, index) {
-                const bindingId = getBindingIdForAction(row.id, {
-                  isMac,
-                  usesDesktopBindings,
-                });
-                const overrideCombo = bindingId ? overrides[bindingId] : undefined;
+                const bindingId = row.binding.id;
+                // `in`, not a truthiness check: an unassigned shortcut stores
+                // null, and Reset has to stay available to undo it.
+                const hasOverride = bindingId in overrides;
+                const captureNotice =
+                  captureCheck === null
+                    ? null
+                    : captureNoticeFor(captureCheck, row.binding.actionId, labelForAction);
 
                 return (
                   <View key={row.id}>
                     <ShortcutRowContainer
                       row={row}
-                      bindingId={bindingId}
-                      overrideCombo={overrideCombo}
+                      menuName={menuNames.get(row.id) ?? row.label}
+                      hasOverride={hasOverride}
                       isCapturing={capturingBindingId === bindingId}
                       capturedCombos={
                         capturingBindingId === bindingId ? capturedCombos : EMPTY_CAPTURED_COMBOS
                       }
                       heldModifiers={capturingBindingId === bindingId ? heldModifiers : null}
+                      notice={
+                        capturingBindingId === bindingId
+                          ? captureNotice
+                          : (collisionNotices.get(bindingId) ?? null)
+                      }
+                      canSave={capturingBindingId !== bindingId || captureCheck?.canFire === true}
                       onStartCapture={startCapture}
                       onSaveCapture={saveCapture}
                       onCancelCapture={cancelCapture}
-                      onRemoveOverride={handleRemoveOverride}
                       onClearOverride={handleClearOverride}
+                      onRemoveOverride={handleRemoveOverride}
                     />
                     {index < section.rows.length - 1 && <View style={styles.separator} />}
                   </View>
@@ -353,17 +582,19 @@ export function KeyboardShortcutsSection() {
 
 const styles = StyleSheet.create((theme) => ({
   row: {
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[3],
+  },
+  rowMain: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[3],
   },
   rowCapturing: {
     backgroundColor: theme.colors.surface2,
   },
   rowLabel: {
-    fontSize: theme.fontSize.sm,
+    fontSize: theme.fontSize.base,
     color: theme.colors.foreground,
     flexShrink: 1,
   },
@@ -372,22 +603,46 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
+  rowKeys: {
+    alignItems: "flex-end",
+  },
+  menuSlot: {
+    width: 32,
+    height: 32,
+  },
+  menuButton: {
+    width: 32,
+    height: 32,
+    borderRadius: theme.borderRadius.lg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuButtonHovered: {
+    backgroundColor: theme.colors.surface2,
+  },
+  menuButtonPressed: {
+    backgroundColor: theme.colors.surface3,
+  },
   capturingText: {
-    fontSize: theme.fontSize.sm,
+    fontSize: theme.fontSize.base,
     color: theme.colors.foregroundMuted,
   },
-  resetText: {
+  unassignedText: {
+    fontSize: theme.fontSize.base,
     color: theme.colors.foregroundMuted,
+  },
+  refusedText: {
+    marginTop: theme.spacing[1],
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.palette.red[300],
+  },
+  collisionText: {
+    marginTop: theme.spacing[1],
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.statusWarning,
   },
   separator: {
     height: 1,
     backgroundColor: theme.colors.border,
-  },
-  mobileCard: {
-    padding: theme.spacing[4],
-  },
-  mobileText: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.foregroundMuted,
   },
 }));

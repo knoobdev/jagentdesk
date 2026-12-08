@@ -50,6 +50,8 @@ import { WorkspaceSwitcherHud } from "@/workspace-switcher";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
+import { PluginShortcuts, pluginActionOwnerOrder } from "@/plugins/shortcuts";
+import { pluginRegistry } from "@/plugins/registry";
 import { AddProjectFlowHost } from "@/components/add-project-flow-host";
 import { WorktreeSetupCalloutSource } from "@/components/worktree-setup-callout-source";
 import { DownloadToast } from "@/components/download-toast";
@@ -105,12 +107,10 @@ import { updateDesktopWindowControls } from "@/desktop/electron/window";
 import { getDesktopHost } from "@/desktop/host";
 import { loadDesktopSettings } from "@/desktop/settings/desktop-settings";
 import { RosettaCalloutSource } from "@/desktop/rosetta-callout-source";
-import { useActiveWorktreeNewAction } from "@/hooks/use-active-worktree-new-action";
 import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-action";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
-import { useKeyboardShortcuts } from "@/keyboard/use-shortcuts";
 import { reportNativeUserActivity } from "@/hooks/native-user-activity";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { useCompactWebViewportZoomLock } from "@/hooks/use-compact-web-viewport-zoom-lock";
@@ -126,7 +126,8 @@ import {
   reviveTailnetHosts,
   useTailnetMode,
 } from "@/tailscale";
-import { keyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher";
+import { CoreActionsProvider, useAppShellActions, useCoreKeyboardShortcuts } from "@/core-actions";
+import { useActionRegistry } from "@/actions";
 import { polyfillCrypto } from "@/polyfills/crypto";
 import { createSourceHostReconnectHandler } from "@/runtime/migration/reverse-migration-handler";
 import {
@@ -459,6 +460,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   }, [applyPanelLayout, isCompactLayout, settingsSidebar.presentation]);
   const hasMountedDesktopSidebar = useLatchedBoolean(sidebarEnabled);
   const toggleAgentList = isCompactLayout ? toggleMobileAgentList : toggleDesktopAgentList;
+  const actionRegistry = useActionRegistry();
   const toggleDesktopSidebars = useCallback(() => {
     const { desktop } = usePanelStore.getState();
     toggleDesktopSidebarsWithCheckoutIntent({
@@ -467,30 +469,27 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       openAgentList: openDesktopAgentList,
       closeAgentList: closeDesktopAgentList,
       closeFileExplorer: closeDesktopFileExplorer,
-      toggleFocusedFileExplorer: () =>
-        keyboardActionDispatcher.dispatch({
-          id: "sidebar.toggle.right",
-          scope: "sidebar",
-        }),
+      toggleFocusedFileExplorer: () => actionRegistry.dispatch("jagentdesk/sidebar.toggle.right"),
     });
-  }, [closeDesktopAgentList, closeDesktopFileExplorer, openDesktopAgentList]);
+  }, [actionRegistry, closeDesktopAgentList, closeDesktopFileExplorer, openDesktopAgentList]);
   // TODO: stop matching pathname here as a branch. `chromeEnabled` should not
   // conflate workspace/project-specific chrome (sidebar, mobile gesture) with
   // global concerns like keyboard shortcuts. Split those out so settings (and
   // other non-workspace routes) don't need a special-case to keep shortcuts alive.
   const keyboardShortcutsEnabled = chromeEnabled || pathname.startsWith("/settings");
 
-  useKeyboardShortcuts({
+  useAppShellActions({
+    isMobile: isCompactLayout,
+    toggleAgentList,
+    toggleBothSidebars: toggleDesktopSidebars,
+    cycleTheme,
+  });
+  useCoreKeyboardShortcuts({
     enabled: keyboardShortcutsEnabled,
     isMobile: isCompactLayout,
     isWorkspaceFocusModeEnabled,
-    toggleAgentList,
-    toggleBothSidebars: toggleDesktopSidebars,
     exitFocusMode,
-    cycleTheme,
   });
-
-  useActiveWorktreeNewAction();
   useGlobalNewWorkspaceAction();
 
   const appContentMinimumWidth = resolveDesktopAppContentMinimum({
@@ -566,6 +565,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       <CommandCenterRootActions />
       <CommandCenterWorkspaceActions />
       <PluginCommandCenterActions />
+      <PluginShortcuts plugins={pluginRegistry} />
       <WorkspacePinShortcutHandler />
       <WorkspaceArchiveUndoShortcutHost />
       <ArchiveCaptureLessonsHost />
@@ -1225,13 +1225,15 @@ function TailscaleHealthMonitor() {
 
 function RootProviders({ children }: { children: ReactNode }) {
   return (
-    <WindowLayoutProvider>
-      <WindowChromeProvider>
-        <KeyboardProvider>
-          <KeyboardShiftProvider>{children}</KeyboardShiftProvider>
-        </KeyboardProvider>
-      </WindowChromeProvider>
-    </WindowLayoutProvider>
+    <CoreActionsProvider orderOwners={pluginActionOwnerOrder}>
+      <WindowLayoutProvider>
+        <WindowChromeProvider>
+          <KeyboardProvider>
+            <KeyboardShiftProvider>{children}</KeyboardShiftProvider>
+          </KeyboardProvider>
+        </WindowChromeProvider>
+      </WindowLayoutProvider>
+    </CoreActionsProvider>
   );
 }
 

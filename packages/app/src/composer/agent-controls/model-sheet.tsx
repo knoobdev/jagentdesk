@@ -32,6 +32,8 @@ import {
 import { ComposerControls } from "./composer-control";
 import { AgentSettingsDrawer } from "./agent-settings-drawer";
 import { AgentModeControl } from "./mode-control";
+import { useModelPickerShortcut } from "./shortcuts";
+import { KeyboardToggleClose } from "@/hooks/use-keyboard-toggle";
 import type { AgentSheetControls } from "./sheet-home";
 
 const SNAP_POINTS = ["80%", "90%"];
@@ -173,6 +175,7 @@ export function CompactModelSheet({
 }: CompactModelSheetProps) {
   const { t } = useTranslation();
   const usesBottomSheet = useIsCompactFormFactor();
+  const toggleActionId = useModelPickerShortcut(disabled).action?.id;
   const [isOpen, setIsOpen] = useState(false);
   const availableProviders = useMemo(() => {
     if (canSwitchProvider) return providers;
@@ -233,6 +236,7 @@ export function CompactModelSheet({
         <AgentSettingsDrawer
           visible={isOpen}
           onClose={close}
+          toggleActionId={toggleActionId}
           contextBridge={contextBridge}
           providers={availableProviders}
           selectedProvider={selectedProvider}
@@ -256,6 +260,7 @@ export function CompactModelSheet({
         <NarrowPaneModelDialog
           visible={isOpen}
           onClose={close}
+          toggleActionId={toggleActionId}
           contextBridge={contextBridge}
           browser={rootBrowser}
           canSwitchProvider={canSwitchProvider}
@@ -284,6 +289,7 @@ export function CompactModelSheet({
 function NarrowPaneModelDialog({
   visible,
   onClose,
+  toggleActionId,
   contextBridge,
   browser,
   canSwitchProvider,
@@ -302,6 +308,8 @@ function NarrowPaneModelDialog({
 }: {
   visible: boolean;
   onClose: () => void;
+  /** The keyboard action that opened the dialog; it closes it too. */
+  toggleActionId: string | undefined;
   contextBridge: ContextBridge | null;
   browser: ReturnType<typeof useModelBrowser>;
   canSwitchProvider: boolean;
@@ -370,6 +378,7 @@ function NarrowPaneModelDialog({
       contextBridge={contextBridge}
       testID="agent-controls-model-sheet"
     >
+      <KeyboardToggleClose actionId={toggleActionId} onClose={onClose} />
       <View
         style={[styles.modelViewport, styles.fixedModelViewport]}
         testID="agent-controls-model-viewport"

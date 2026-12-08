@@ -29,10 +29,12 @@ import { resolvePluginIcon } from "./icons";
 import { toPluginTheme } from "./theme";
 import { useInstalledPlugin, usePluginInstallations, usePluginCatalogStatus } from "./registry";
 import { buildPluginSurfaceRoute } from "./routes";
-import { rememberPluginContributionHost } from "./contribution-host";
+import { pluginScreensHostKey, rememberPluginContributionHost } from "./contribution-host";
 import { SurfaceErrorBoundary } from "./surface-error-boundary";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import { PluginRuntimeBoundary } from "./runtime-boundary";
+import { PluginSurfaceScope } from "./shortcuts";
+import { useIsFocused } from "expo-router/react-navigation";
 import {
   getPluginSurfaceContributionServerIds,
   resolvePluginSurfaceContribution,
@@ -102,9 +104,19 @@ function SurfaceRenderer({
   params: Record<string, string>;
 }) {
   const navigation = usePluginHostNavigation(host.id);
+  const focused = useIsFocused();
   return (
     <PluginRuntimeBoundary plugin={plugin} client={client}>
-      <Surface theme={theme} host={host} layout={layout} navigation={navigation} params={params} />
+      {/* Paseo #12122: the screen's action scopes take the keys only while it is in front. */}
+      <PluginSurfaceScope active={focused}>
+        <Surface
+          theme={theme}
+          host={host}
+          layout={layout}
+          navigation={navigation}
+          params={params}
+        />
+      </PluginSurfaceScope>
     </PluginRuntimeBoundary>
   );
 }
@@ -139,6 +151,7 @@ function PluginHostSwitcher({
   const selectHost = useCallback(
     (nextServerId: string) => {
       rememberPluginContributionHost(`${pluginId}/${identity.kind}/${identity.id}`, nextServerId);
+      rememberPluginContributionHost(pluginScreensHostKey(pluginId), nextServerId);
       router.replace(buildPluginSurfaceRoute(nextServerId, pluginId, identity));
     },
     [identity, pluginId],

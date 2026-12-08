@@ -2871,6 +2871,8 @@ export const fr: TranslationResources = {
         "Les raccourcis clavier ne sont disponibles que sur l\u2019app de bureau",
       capturePrompt: "Appuyez sur le raccourci\u2026",
       captureIndexPrompt: "Terminez par un chiffre de 1 à 9.",
+      captureRefused: "Ce raccourci fonctionne pendant la saisie, il faut donc Ctrl, Cmd ou Alt.",
+      collidesWith: "Également utilisé par {{actions}}",
       unassigned: "Non attribu\u00E9",
       actions: {
         done: "Termin\u00E9",

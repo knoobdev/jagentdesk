@@ -77,7 +77,7 @@ function MermaidFullscreenContent({ source, colorScheme, onClose }: MermaidFulls
     },
     [onClose],
   );
-  const setOverlayScope = useOverlayRegistration({
+  const { ref: setOverlayScope } = useOverlayRegistration({
     keys: ["Escape"],
     active: true,
     layer: modalLayer,

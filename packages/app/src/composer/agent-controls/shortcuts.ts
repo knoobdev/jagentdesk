@@ -1,18 +1,23 @@
-import { useId } from "react";
+import { useActionHandler } from "@/actions";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
+import { useShortcutKeys } from "@/keyboard";
 import { resolveNextChoiceId } from "./mode";
 
+/** The model picker's keyboard toggle and its keys (Paseo #12122). */
 export function useModelPickerShortcut(disabled: boolean) {
   const { isActiveComposer, isInputFocused } = useComposerKeyboardScope();
-  return isActiveComposer && !disabled
-    ? {
-        id: "message-input.model-toggle" as const,
-        canOpen: () => Boolean(isInputFocused),
-      }
-    : undefined;
+  const action =
+    isActiveComposer && !disabled
+      ? {
+          id: "jagentdesk/message-input.model-toggle",
+          canOpen: () => Boolean(isInputFocused),
+        }
+      : undefined;
+  const keys = useShortcutKeys(action ? "jagentdesk/message-input.model-toggle" : null);
+  return { action, keys };
 }
 
+/** Cycles the thinking effort from the focused composer; returns the keys to show. */
 export function useEffortCycleShortcut(
   options: readonly { id: string }[],
   selectedId: string | undefined,
@@ -20,18 +25,15 @@ export function useEffortCycleShortcut(
   disabled: boolean,
 ) {
   const { isActiveComposer, isInputFocused } = useComposerKeyboardScope();
-  const handlerId = useId();
   const nextId = resolveNextChoiceId(options, selectedId);
-  useKeyboardActionHandler({
-    handlerId,
-    actions: ["message-input.effort-cycle"],
-    enabled: isActiveComposer && !disabled && nextId !== null && !!onSelect,
-    isActive: () => Boolean(isInputFocused),
-    priority: 200,
-    handle: () => {
-      if (!onSelect || nextId === null) return false;
+  const canCycle = isActiveComposer && !disabled && nextId !== null && Boolean(onSelect);
+  useActionHandler(
+    "jagentdesk/message-input.effort-cycle",
+    () => {
+      if (!onSelect || nextId === null) return { handled: false };
       onSelect(nextId);
-      return true;
     },
-  });
+    { enabled: () => canCycle && Boolean(isInputFocused) },
+  );
+  return useShortcutKeys(canCycle ? "jagentdesk/message-input.effort-cycle" : null);
 }
