@@ -44,7 +44,7 @@ import type {
   CreateJAgentDeskWorktreeResult,
 } from "./jagentdesk-worktree-service.js";
 import type { ArchiveDependencies } from "./workspace-archive-service.js";
-import { toWorktreeWireError } from "./worktree-errors.js";
+import { toWireError } from "./wire-error.js";
 import {
   archiveCommand,
   createJAgentDeskWorktreeCommand,
@@ -575,7 +575,7 @@ export async function handleCreateJAgentDeskWorktreeRequest(
       },
     });
   } catch (error) {
-    const wireError = toWorktreeWireError(error);
+    const wireError = toWireError(error);
     dependencies.sessionLogger.error(
       { err: error, cwd: request.cwd, worktreeSlug: request.worktreeSlug },
       "Failed to create worktree",

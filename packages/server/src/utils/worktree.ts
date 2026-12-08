@@ -330,6 +330,7 @@ interface ResolveExistingWorktreeForSlugOptions {
 }
 
 export class BranchAlreadyCheckedOutError extends Error {
+  readonly code = "branch_already_checked_out";
   readonly branchName: string;
 
   constructor(branchName: string) {
@@ -340,6 +341,7 @@ export class BranchAlreadyCheckedOutError extends Error {
 }
 
 export class UnknownBranchError extends Error {
+  readonly code = "unknown_branch";
   readonly branchName: string;
   readonly cwd: string;
 
