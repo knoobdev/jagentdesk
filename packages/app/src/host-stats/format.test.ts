@@ -99,4 +99,16 @@ describe("host stats row", () => {
     expect(merged.network).toEqual(SAMPLE.network);
     expect(merged.memory).toEqual({ usedBytes: 1, totalBytes: 2 });
   });
+
+  it("a part the host gave up on reads as a dash for that reading and the next push restores it", () => {
+    const timedOut = mergeHostStatsSample(SAMPLE, { ...SAMPLE, sampledAtMs: 2, memory: null });
+    expect(describeHostStats(timedOut).map((cell) => cell.text)).toEqual([
+      "2.1%",
+      "–",
+      "74%",
+      "32K / 45K",
+    ]);
+    const next = mergeHostStatsSample(timedOut, { ...SAMPLE, sampledAtMs: 3 });
+    expect(describeHostStats(next)[1]?.text).toBe("42%");
+  });
 });

@@ -68,4 +68,25 @@ describe("useClientActivity on native", () => {
 
     expect(heartbeats).toHaveLength(sentBeforeActivity);
   });
+
+  it("sends heartbeats on the client the host swapped to, not the closed one", () => {
+    // The host runtime replaces its DaemonClient on a connection switch (same client id, so the
+    // daemon resumes the session) while this hook stays mounted. Heartbeats sent to the closed
+    // client were dropped, so the daemon kept the last "hidden" and the stats row stayed at "–".
+    const first = createConnectedClient();
+    const { rerender } = renderHook(
+      ({ client }: { client: DaemonClient }) =>
+        useClientActivity({ client, focusedAgentId: "agent-1", focusedTerminalId: null }),
+      { initialProps: { client: first.client } },
+    );
+    (first.client as unknown as { isConnected: boolean }).isConnected = false;
+    const second = createConnectedClient();
+    rerender({ client: second.client });
+
+    expect(second.heartbeats.length).toBeGreaterThan(0);
+    const afterSwap = second.heartbeats.length;
+    vi.advanceTimersByTime(15_000);
+    expect(second.heartbeats.length).toBeGreaterThan(afterSwap);
+    expect(second.heartbeats.at(-1)).toMatchObject({ appVisible: true, focusedAgentId: "agent-1" });
+  });
 });

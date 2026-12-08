@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { reuseFor } from "./readers.js";
 
 test("reuses a reading until it is the given age, sharing a read in flight (spec 47.1)", async () => {
@@ -30,4 +30,27 @@ test("does not keep a failed reading", async () => {
   await expect(read()).rejects.toThrow("vm_stat failed");
   fail = false;
   expect(await read()).toBe("ok");
+});
+
+test("a read that never settles is dropped at the deadline and the next call reads again", async () => {
+  vi.useFakeTimers();
+  try {
+    let reads = 0;
+    const read = reuseFor(
+      10_000,
+      () => {
+        reads += 1;
+        return reads === 1 ? new Promise<number>(() => {}) : Promise.resolve(reads);
+      },
+      Date.now,
+      { deadlineMs: 1000 },
+    );
+    const first = read();
+    const firstRejects = expect(first).rejects.toThrow("did not settle");
+    await vi.advanceTimersByTimeAsync(1000);
+    await firstRejects;
+    expect(await read()).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

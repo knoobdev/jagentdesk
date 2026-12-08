@@ -130,6 +130,123 @@ describe("HostStatsSampler", () => {
   });
 });
 
+describe("HostStatsSampler on a loaded host", () => {
+  let nowMs = 0;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    nowMs = 1_000_000;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function advance(ms: number): Promise<void> {
+    nowMs += ms;
+    await vi.advanceTimersByTimeAsync(ms);
+  }
+
+  const never = <T>() => new Promise<T>(() => {});
+
+  it("a part that never settles reads as null and later readings keep coming", async () => {
+    const source = steppingSource();
+    const network = source.network;
+    let calls = 0;
+    source.network = () => {
+      calls += 1;
+      return calls === 2 ? never() : network();
+    };
+    const sampler = new HostStatsSampler({
+      source,
+      intervalMs: 2000,
+      partDeadlineMs: 3000,
+      now: () => nowMs,
+    });
+    const samples: HostStatsSample[] = [];
+    const subscription = await sampler.subscribe((sample) => samples.push(sample));
+
+    await advance(2000 + 3000);
+    expect(samples).toHaveLength(1);
+    expect(samples[0]?.network).toBeNull();
+    expect(samples[0]?.memory).toEqual({ usedBytes: 42, totalBytes: 100 });
+
+    for (let i = 0; i < 3; i += 1) await advance(2000);
+    expect(samples.length).toBeGreaterThanOrEqual(3);
+    expect(samples.at(-1)?.network).not.toBeNull();
+    expect(sampler.sampling).toBe(true);
+    subscription.unsubscribe();
+  });
+
+  it("a reading that throws outside a part still schedules the next one", async () => {
+    const source = steppingSource();
+    let clockCalls = 0;
+    const sampler = new HostStatsSampler({
+      source,
+      intervalMs: 2000,
+      now: () => {
+        clockCalls += 1;
+        if (clockCalls === 2) throw new Error("clock failed");
+        return nowMs;
+      },
+    });
+    const samples: HostStatsSample[] = [];
+    const subscription = await sampler.subscribe((sample) => samples.push(sample));
+    await advance(2000);
+    expect(samples).toHaveLength(0);
+    await advance(2000);
+    expect(samples).toHaveLength(1);
+    expect(sampler.sampling).toBe(true);
+    subscription.unsubscribe();
+  });
+
+  it("a subscriber that arrives while a reading hangs gets live readings", async () => {
+    const source = steppingSource();
+    const disk = source.disk;
+    let calls = 0;
+    source.disk = () => {
+      calls += 1;
+      return calls === 2 ? never() : disk();
+    };
+    const sampler = new HostStatsSampler({
+      source,
+      intervalMs: 2000,
+      partDeadlineMs: 3000,
+      now: () => nowMs,
+    });
+    const first = await sampler.subscribe(() => {});
+    await advance(2500);
+    const late: HostStatsSample[] = [];
+    const second = await sampler.subscribe((sample) => late.push(sample));
+    await advance(10_000);
+    expect(late.length).toBeGreaterThanOrEqual(2);
+    expect(late.at(-1)?.disk).not.toBeNull();
+    first.unsubscribe();
+    second.unsubscribe();
+  });
+
+  it("a first reading that hangs still answers the subscriber after the deadline", async () => {
+    const source = steppingSource();
+    source.memory = () => never();
+    const sampler = new HostStatsSampler({
+      source,
+      intervalMs: 2000,
+      partDeadlineMs: 3000,
+      now: () => nowMs,
+    });
+    let subscription: Awaited<ReturnType<HostStatsSampler["subscribe"]>> | null = null;
+    void sampler
+      .subscribe(() => {})
+      .then((value) => {
+        subscription = value;
+        return value;
+      });
+    await advance(3000);
+    expect(subscription).not.toBeNull();
+    expect(subscription!.sample?.memory).toBeNull();
+    expect(subscription!.sample?.disk).not.toBeNull();
+    subscription!.unsubscribe();
+  });
+});
+
 describe("platform source", () => {
   let home: string;
   beforeEach(() => {

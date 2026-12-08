@@ -409,6 +409,11 @@ const MAX_BACKGROUND_WORK_OUTPUTS_PER_SESSION = 8;
 /** ADR-0068: each one samples a process tree every 2 s, so a session keeps few open. */
 const MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION = 4;
 const MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION = 8;
+/**
+ * A client sends `client_heartbeat` every 15 s while connected, hidden or not. A hidden flag no
+ * heartbeat has confirmed for three intervals is not trusted over a client asking for host stats.
+ */
+const HIDDEN_FLAG_TRUST_MS = 45_000;
 
 /** A viewer's subscription to an agent's sampled state; `paused` while its client is hidden. */
 interface ViewStream {
@@ -1295,6 +1300,8 @@ export class Session {
    * feed its screen stay registered but stop sampling until it shows again.
    */
   private viewStreamsHidden = false;
+  /** When the last `client_heartbeat` arrived; `viewStreamsHidden` is only as fresh as this. */
+  private lastHeartbeatAtMs: number | null = null;
   private readonly pausedHostStats = new Set<string>();
 
   private viewedTimelineAgentIds = new Set<string>();
@@ -4614,6 +4621,16 @@ export class Session {
     if (!this.hostStats) throw new Error("Host stats are not available on this host");
     const { subscriptionId } = msg;
     let sample: HostStatsSample | null = null;
+    // The app subscribes only while its row is on screen. A hidden flag that heartbeats stopped
+    // confirming is stale: a client that swapped its connection (same client id, so this session
+    // was resumed) can lose its heartbeats, and trusting the flag left the row at "–" for good.
+    if (this.viewStreamsHidden && this.isHiddenFlagStale()) {
+      this.sessionLogger.info(
+        { subscriptionId, lastHeartbeatAtMs: this.lastHeartbeatAtMs },
+        "Host stats subscribe after heartbeats stopped; treating the client as visible",
+      );
+      this.setViewStreamsHidden(false);
+    }
     if (this.viewStreamsHidden) {
       // Hidden client: keep the id; sampling starts when it shows again (spec 47.1).
       this.stopHostStats(subscriptionId);
@@ -4646,6 +4663,12 @@ export class Session {
     }
     this.hostStatsSubscriptions.set(subscriptionId, subscription.unsubscribe);
     return subscription.sample;
+  }
+
+  private isHiddenFlagStale(): boolean {
+    return (
+      this.lastHeartbeatAtMs === null || Date.now() - this.lastHeartbeatAtMs > HIDDEN_FLAG_TRUST_MS
+    );
   }
 
   private stopHostStats(subscriptionId: string): void {
@@ -6628,6 +6651,7 @@ export class Session {
       appVisible: msg.appVisible,
       appVisibilityChangedAt,
     };
+    this.lastHeartbeatAtMs = Date.now();
     this.setViewStreamsHidden(!msg.appVisible);
     if (msg.appVisible && focusedTerminalId) {
       void this.clearFocusedTerminalAttention(focusedTerminalId);
