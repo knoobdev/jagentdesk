@@ -44,7 +44,7 @@ import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, UnistylesRuntime, useUnistyles } from "react-native-unistyles";
-import { PluginCatalogSync, PluginCommandCenterActions } from "@/plugins";
+import { PluginCommandCenterActions } from "@/plugins";
 import { deliverOfflineQueuedMessage } from "@/composer/queue/offline-delivery";
 import { OfflineOutboxFlusher } from "@/composer/queue/offline-flusher";
 import { CommandCenter } from "@/command-center/command-center";
@@ -201,7 +201,6 @@ function ManagedDaemonSession({ daemon }: { daemon: HostProfile }) {
 
   return (
     <SessionProvider key={daemon.serverId} serverId={daemon.serverId} client={client}>
-      <PluginCatalogSync serverId={daemon.serverId} client={client} />
       <OfflineOutboxFlusher
         serverId={daemon.serverId}
         client={client}
