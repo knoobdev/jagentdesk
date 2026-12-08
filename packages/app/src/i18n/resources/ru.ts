@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -28,7 +27,6 @@ export const ru: TranslationResources = {
   sentry: sentryStrings.ru,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -119,7 +117,7 @@ export const ru: TranslationResources = {
     },
     commandCenter: {
       placeholder:
-        "\u041F\u043E\u0438\u0441\u043A \u0440\u0430\u0431\u043E\u0447\u0438\u0445 \u043F\u0440\u043E\u0441\u0442\u0440\u0430\u043D\u0441\u0442\u0432, \u0444\u0430\u0439\u043B\u043E\u0432 \u0438 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0439...",
+        "\u041F\u043E\u0438\u0441\u043A \u0440\u0430\u0431\u043E\u0447\u0438\u0445 \u043F\u0440\u043E\u0441\u0442\u0440\u0430\u043D\u0441\u0442\u0432 \u0438 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0439...",
       noMatches: "\u041D\u0435\u0442 \u0441\u043E\u0432\u043F\u0430\u0434\u0435\u043D\u0438\u0439",
       actions: "\u0414\u0435\u0439\u0441\u0442\u0432\u0438\u044F",
       workspaces:
@@ -151,6 +149,15 @@ export const ru: TranslationResources = {
       settingOn: "\u0412\u043A\u043B",
       settingOff: "\u0412\u044B\u043A\u043B",
       filePlaceholder: "\u041F\u043E\u0438\u0441\u043A \u0444\u0430\u0439\u043B\u043E\u0432...",
+      modelPlaceholder: "Поиск моделей...",
+      profilePlaceholder: "Поиск профилей...",
+      agent: "Агент",
+      searchFiles: "Поиск файлов",
+      switchModel: "Сменить модель",
+      applyProfile: "Применить профиль",
+      themePlaceholder: "Поиск тем...",
+      changeTheme: "Сменить тему",
+      themeSearchKeywords: "тема сменить тему оформление цвет",
       searchingFiles: "\u041F\u043E\u0438\u0441\u043A \u0444\u0430\u0439\u043B\u043E\u0432...",
       files: "\u0424\u0430\u0439\u043B\u044B",
       open: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C {{name}}",
@@ -162,8 +169,6 @@ export const ru: TranslationResources = {
         "\u0413\u0440\u0443\u043F\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u043F\u043E \u043F\u0440\u043E\u0435\u043A\u0442\u0443",
       groupByStatus:
         "\u0413\u0440\u0443\u043F\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u043F\u043E \u0441\u0442\u0430\u0442\u0443\u0441\u0443",
-      placeholderWithoutFiles:
-        "\u041F\u043E\u0438\u0441\u043A \u0440\u0430\u0431\u043E\u0447\u0438\u0445 \u043F\u0440\u043E\u0441\u0442\u0440\u0430\u043D\u0441\u0442\u0432 \u0438 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0439...",
       workspacePlaceholder:
         "\u041F\u043E\u0438\u0441\u043A \u0440\u0430\u0431\u043E\u0447\u0438\u0445 \u043F\u0440\u043E\u0441\u0442\u0440\u0430\u043D\u0441\u0442\u0432...",
       actionPlaceholder:
@@ -174,7 +179,6 @@ export const ru: TranslationResources = {
         all: "\u0412\u0441\u0435",
         workspaces:
           "\u0420\u0430\u0431\u043E\u0447\u0438\u0435 \u043F\u0440\u043E\u0441\u0442\u0440\u0430\u043D\u0441\u0442\u0432\u0430",
-        files: "\u0424\u0430\u0439\u043B\u044B",
         actions: "\u0414\u0435\u0439\u0441\u0442\u0432\u0438\u044F",
       },
     },
@@ -1483,6 +1487,7 @@ export const ru: TranslationResources = {
         select: "Выбрать",
         archive: "Архив",
         archiveWorkspace: "Архивировать рабочее пространство",
+        markAsRead: "Отметить как прочитанное",
         hideFromSidebar: "Скрыть с боковой панели",
         archiving: "Архивирование...",
         hiding: "Скрытие...",
@@ -2012,6 +2017,73 @@ export const ru: TranslationResources = {
       hostDisconnected: "Host не подключен",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Требуется пароль",
+    incorrectTitle: "Неверный пароль",
+    description:
+      "{{hostName}} запрашивает пароль демона для этого прямого подключения. Введите текущий пароль, чтобы переподключиться.",
+    enterAction: "Ввести пароль",
+    fieldLabel: "Пароль демона",
+    connectAction: "Подключиться",
+    connecting: "Подключение...",
+    errors: {
+      required: "Введите пароль демона.",
+      incorrect: "Этот пароль не принят.",
+    },
+  },
+  daemonPassword: {
+    access: {
+      title: "Доступ",
+      passwordLabel: "Пароль",
+      passwordNotSetSummary: "Не задан",
+      passwordNotSetHint: "Любой, кто может напрямую связаться с этим хостом, может подключиться",
+      passwordSetSummary: "Задан",
+      passwordSetHint: "Требуется для прямых подключений",
+      passwordEnvSummary: "Задан через окружение",
+      passwordEnvHint: "Управляется переменной JAGENTDESK_PASSWORD на этом хосте",
+    },
+    password: {
+      setTitle: "Задать пароль",
+      changeTitle: "Изменить пароль",
+      removeTitle: "Удалить пароль",
+      setAction: "Задать пароль",
+      setting: "Сохранение...",
+      saveAction: "Сохранить пароль",
+      saving: "Сохранение...",
+      removeAction: "Удалить пароль",
+      removing: "Удаление...",
+      show: "Показать пароль",
+      hide: "Скрыть пароль",
+      setInfo:
+        "Другие прямые подключения сразу закроются, и им понадобится этот пароль. Сопряжённые устройства и это устройство останутся подключены.",
+      changeInfo:
+        "Другие прямые подключения сразу закроются, и им понадобится новый пароль. Сопряжённые устройства и это устройство останутся подключены.",
+      removeWarning:
+        "Любой, кто может связаться с адресом этого хоста, сможет подключиться без пароля. Сопряжённые устройства это не затронет.",
+      fields: {
+        current: "Текущий пароль",
+        new: "Новый пароль",
+        confirm: "Подтвердите пароль",
+        confirmNew: "Подтвердите новый пароль",
+      },
+      errors: {
+        currentRequired: "Введите текущий пароль.",
+        currentIncorrect: "Неверный текущий пароль.",
+        tooShort: "Используйте не менее 8 символов.",
+        tooLong: "Пароль должен быть не длиннее 72 байт.",
+        mismatch: "Пароли не совпадают.",
+      },
+      toast: {
+        set: "Пароль задан.",
+        setDisconnectedOne: "Пароль задан. Отключено 1 другое устройство.",
+        setDisconnectedOther: "Пароль задан. Отключено других устройств: {{count}}.",
+        updated: "Пароль обновлён.",
+        updatedDisconnectedOne: "Пароль обновлён. Отключено 1 другое устройство.",
+        updatedDisconnectedOther: "Пароль обновлён. Отключено других устройств: {{count}}.",
+        removed: "Пароль удалён.",
+      },
+    },
+  },
   connectedClients: {
     title: "Подключённые клиенты",
     thisDevice: "Это устройство",
@@ -2254,6 +2326,9 @@ export const ru: TranslationResources = {
     archiveFinishedTooltip: "Архивировать завершенные",
   },
   panels: {
+    renderError: {
+      title: "Не удалось показать эту панель",
+    },
     draft: {
       newAgent: "Новый агент",
       creatingAgent: "Создание агента",
@@ -2400,6 +2475,7 @@ export const ru: TranslationResources = {
     },
     backToWorkspace: "Назад",
     addHost: "Добавить хост",
+    manageHosts: "Управление хостами",
     enableBuiltInDaemon: "Включить встроенный демон",
     projects: "Проекты",
     projectList: {
@@ -2807,11 +2883,15 @@ export const ru: TranslationResources = {
       unavailableOnMobile: "Сочетания клавиш доступны только на рабочем столе.",
       capturePrompt: "Нажмите ярлык...",
       captureIndexPrompt: "Завершите цифрой от 1 до 9.",
+      captureRefused:
+        "Это сочетание работает во время ввода текста, поэтому нужны Ctrl, Cmd или Alt.",
+      collidesWith: "Также используется для: {{actions}}",
       unassigned: "Не задано",
       actions: {
         done: "Сделанный",
         cancel: "Отмена",
         rebind: "Перепривязка",
+        clear: "Очистить",
         reset: "Перезагрузить",
         resetAll: "Сбросить все",
       },
@@ -2834,6 +2914,8 @@ export const ru: TranslationResources = {
         newTab: "Новая вкладка",
         closeCurrentTab: "Закрыть текущую вкладку",
         jumpToWorkspace: "Перейти в рабочую область",
+        switchRecentWorkspace: "Переключить недавнее рабочее пространство",
+        switchRecentWorkspaceReverse: "Переключить недавнее рабочее пространство (назад)",
         jumpToTab: "Перейти на вкладку",
         previousWorkspace: "Предыдущая рабочая область",
         nextWorkspace: "Следующая рабочая область",
@@ -2867,7 +2949,7 @@ export const ru: TranslationResources = {
         sendMessage: "Отправить сообщение",
         queueMessage: "Сообщение в очереди",
         muteUnmuteVoiceMode: "Отключить голосовой режим /unmute",
-        switchProject: "Сменить проект",
+        searchFiles: "Поиск файлов",
       },
       helpNotes: {
         showKeyboardShortcuts: "Доступно, когда фокус находится не в текстовом поле или терминале.",
@@ -4100,6 +4182,18 @@ export const ru: TranslationResources = {
       hoursAgo: "{{value}} ч назад",
       minutesAgo: "{{value}} мин назад",
       updated: "Обновлено {{relativeTime}}",
+    },
+  },
+  workspaceSwitcher: {
+    title: "Недавние рабочие пространства",
+    empty: "Нет недавних рабочих пространств",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "выбор",
+      jump: "переход",
+      releaseKey: "Отпустите {{modifier}}",
+      switch: "открыть",
+      cancel: "отмена",
     },
   },
 };

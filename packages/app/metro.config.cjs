@@ -17,6 +17,9 @@ const customWebPlatform = (process.env.JAGENTDESK_WEB_PLATFORM ?? "")
   .toLowerCase();
 
 const config = getDefaultConfig(projectRoot);
+if (!config.resolver.assetExts.includes("woff2")) {
+  config.resolver.assetExts.push("woff2");
+}
 const defaultResolveRequest = config.resolver.resolveRequest ?? resolve;
 
 // Keep app exports deterministic across dev machines and CI. Metro's Watchman

@@ -453,7 +453,7 @@
                   "additionalProperties": {
                     "type": "boolean"
                   },
-                  "description": "MCP servers that built-in plugins ship, by id (figcraft, figma). False keeps them away from agents."
+                  "description": "MCP servers that built-in plugins ship, by id. False keeps them away from agents."
                 }
               },
               "additionalProperties": false
@@ -1885,6 +1885,10 @@
             "distDir": {
               "type": "string",
               "minLength": 1
+            },
+            "crossOriginIsolation": {
+              "type": "boolean",
+              "description": "Ignored. It isolated the app page for FigCraft, which was removed."
             }
           },
           "additionalProperties": false

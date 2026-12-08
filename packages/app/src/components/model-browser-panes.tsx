@@ -70,6 +70,7 @@ import {
   useRevealActiveItem,
 } from "@/components/ui/scroll-reveal";
 import type { KeyboardInputEvent } from "@/keyboard";
+import { KeyboardToggleClose } from "@/hooks/use-keyboard-toggle";
 import { useCurrentOverlayLayer } from "@/lib/overlay-root";
 import type { ModelFoldKind } from "@/provider-selection/model-curation";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
@@ -115,6 +116,8 @@ export interface DesktopModelPickerProps extends ModelPickerActions {
   selectedModel: string;
   profiles: AgentProfilePicker | null;
   serverId: string | null;
+  /** The keyboard action that opened the picker; it closes it too. */
+  toggleActionId?: string;
 }
 
 /**
@@ -132,6 +135,7 @@ export function DesktopModelPicker({
   selectedModel,
   profiles,
   serverId,
+  toggleActionId,
   ...actions
 }: DesktopModelPickerProps) {
   const input = useMemo<ModelPickerInput<AgentProfilePickerRow>>(
@@ -146,6 +150,7 @@ export function DesktopModelPicker({
   );
   const layout = resolveModelPickerLayout(input);
   const height = useMemo(() => resolveModelPickerHeight(input), [input]);
+  const close = useCallback(() => onOpenChange(false), [onOpenChange]);
   const keyboardHandlerRef = useRef<KeyboardHandler | null>(null);
   const keyboard = useMemo<SheetKeyboard>(
     () => ({
@@ -170,6 +175,7 @@ export function DesktopModelPicker({
       desktopChildrenScrollEnabled={false}
       keyboard={keyboard}
     >
+      <KeyboardToggleClose actionId={toggleActionId} onClose={close} />
       <ModelPickerBody
         input={input}
         pickerHeight={height}

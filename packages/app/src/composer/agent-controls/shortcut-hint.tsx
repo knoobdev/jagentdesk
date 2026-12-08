@@ -1,7 +1,7 @@
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Shortcut } from "@/components/ui/shortcut";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 
 export function AgentControlShortcutHint({ label, actionId }: { label: string; actionId: string }) {
   const keys = useShortcutKeys(actionId);

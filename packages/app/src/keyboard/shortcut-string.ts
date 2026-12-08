@@ -74,6 +74,13 @@ for (let i = 1; i <= 12; i++) {
   KEY_MAP[`F${i}`] = { code: `F${i}` };
 }
 
+/**
+ * Every key name a combo string can carry. Exported so the display path can be
+ * driven over the whole vocabulary instead of a hand-copied sample that goes
+ * stale the moment `KEY_MAP` gains an entry.
+ */
+export const SHORTCUT_KEY_NAMES: readonly string[] = Object.keys(KEY_MAP);
+
 const CODE_TO_KEY: Record<string, string> = {};
 for (const [humanKey, mapping] of Object.entries(KEY_MAP)) {
   if (!CODE_TO_KEY[mapping.code]) {
@@ -178,19 +185,44 @@ const MODIFIER_CODES = new Set([
 ]);
 
 /**
- * Combo strings spell the workspace-index wildcard as `Digit`; the settings UI
- * shows it as the `1-9` token its default help rows already use.
+ * Key names as combo strings spell them, mapped to the names `KEY_DISPLAY` in
+ * `format-shortcut` is keyed on. The two vocabularies were never reconciled:
+ * `keyboardEventToComboString` emits `ArrowLeft` and `Escape` (from `KEY_MAP`),
+ * while the display table only knows `Left` and `Esc`. Without this bridge an
+ * override on a named key renders as a raw code — `ARROWLEFT`, not `←`.
  */
 const DISPLAY_KEY_ALIASES: Record<string, string> = {
   Digit: "1-9",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  Escape: "Esc",
 };
+
+/** Keys that are themselves a shifted character, so their Shift goes without saying. */
+const SHIFTED_CHARACTERS: ReadonlySet<string> = new Set(
+  Object.entries(KEY_MAP).flatMap(([name, mapping]) =>
+    mapping.key !== undefined &&
+    Object.values(KEY_MAP).some((other) => other.shiftedKey === mapping.key)
+      ? [name]
+      : [],
+  ),
+);
 
 export function comboStringToShortcutKeys(comboString: string): ShortcutKey[] {
   const parts = comboString.split("+");
+  const impliesShift = SHIFTED_CHARACTERS.has(parts.at(-1) ?? "");
   const keys: ShortcutKey[] = [];
   for (const part of parts) {
+    if (part === "Shift" && impliesShift) continue;
     switch (part) {
       case "Cmd":
+        keys.push("mod");
+        break;
+      // `parseShortcutString` accepts `Mod`, so the display path has to as well
+      // or a combo it can match would render the literal word.
+      case "Mod":
         keys.push("mod");
         break;
       case "Ctrl":
@@ -203,7 +235,10 @@ export function comboStringToShortcutKeys(comboString: string): ShortcutKey[] {
         keys.push("shift");
         break;
       default:
-        keys.push((DISPLAY_KEY_ALIASES[part] ?? part).toUpperCase());
+        // Pass the key through unchanged. `normalizeKey` already uppercases
+        // single characters, and uppercasing here is what used to push
+        // multi-character names past `KEY_DISPLAY` into raw output.
+        keys.push(DISPLAY_KEY_ALIASES[part] ?? part);
         break;
     }
   }
@@ -232,6 +267,22 @@ export function heldModifiersFromEvent(
  */
 export function isModifierKeyCode(code: string): boolean {
   return MODIFIER_CODES.has(code);
+}
+
+/**
+ * Unmodified or Shift-only combos on character/digit/space keys would type
+ * into a focused text control, so bindings using them require `editable: false`.
+ * Non-printable keys (`Enter`, `Tab`, `Escape`, `Backspace`, arrows, `F1`-`F12`)
+ * and modified combos (`Cmd`, `Ctrl`, `Alt`, `Mod`) are excluded.
+ */
+export function isPrintableKeyCombo(combo: KeyCombo): boolean {
+  if (combo.mod || combo.meta || combo.ctrl || combo.alt) {
+    return false;
+  }
+  if (combo.code === "Digit") {
+    return true;
+  }
+  return combo.key !== undefined && combo.key.length === 1;
 }
 
 export function keyboardEventToComboString(

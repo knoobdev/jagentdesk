@@ -11,7 +11,7 @@ import { Platform, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import invariant from "tiny-invariant";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { usePaneContext } from "@/panels/pane-context";
+import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import type { PanelDescriptor, PanelRegistration } from "@/panels/panel-registry";
 import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
@@ -24,6 +24,7 @@ import { toPluginTheme } from "../theme";
 import { resolvePluginIcon } from "../icons";
 import { useInstalledPlugin } from "../registry";
 import { PluginRuntimeBoundary } from "../runtime-boundary";
+import { PluginSurfaceScope } from "../shortcuts";
 import { SurfaceErrorBoundary } from "../surface-error-boundary";
 import { resolvePluginWorkspacePanel } from "./resolution";
 
@@ -40,6 +41,7 @@ function resolvePlatform(): PluginHostProps["layout"]["platform"] {
 function PluginPanelBody({ theme }: { theme: PluginTheme }) {
   const { serverId, workspaceId, target } = usePaneContext();
   const { tab, revision } = usePluginPanelTab();
+  const { isInteractive } = usePaneFocus();
   invariant(target.kind === "plugin", "PluginPanel requires plugin target");
   const plugin = useInstalledPlugin(serverId, target.pluginId);
   const contribution = resolvePluginWorkspacePanel(plugin, target);
@@ -113,7 +115,7 @@ function PluginPanelBody({ theme }: { theme: PluginTheme }) {
       key={`${serverId}/${target.pluginId}/${target.panelId}/${target.context}`}
     >
       <PluginRuntimeBoundary plugin={plugin} client={client} stateSource={stateSource}>
-        {panel}
+        <PluginSurfaceScope active={isInteractive}>{panel}</PluginSurfaceScope>
       </PluginRuntimeBoundary>
     </SurfaceErrorBoundary>
   );

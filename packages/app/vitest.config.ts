@@ -185,6 +185,9 @@ export default defineConfig({
       "react/jsx-dev-runtime",
       "react-native-gesture-handler > hoist-non-react-statics",
       "react-native-gesture-handler > invariant",
+      // Dynamically imported by the excluded react-native-enriched-markdown package;
+      // pre-optimizing avoids mid-suite Vite re-optimization invalidating browser imports.
+      "katex",
     ],
     exclude: [
       "react-native-enriched-markdown",

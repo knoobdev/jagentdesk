@@ -1,3 +1,4 @@
+import { ActionCover } from "@/actions";
 import type { PointerEvent } from "react-native";
 import { isHoverPointer } from "./menu-pointer";
 import {
@@ -41,7 +42,7 @@ import { currentPageId, isSubPageOpen } from "./menu-navigation";
 import { AnchoredSurface, MenuOverlay, type AnchoredSurfaceBoundary } from "./menu-overlay";
 import { getMenuSheetBottomPadding } from "./menu-sheet-layout";
 import type { Alignment, Placement } from "./menu-anchor";
-import type { KeyboardFocusScope } from "@/keyboard/actions";
+import type { KeyboardFocusScope } from "@/keyboard";
 
 const ThemedChevronLeft = withUnistyles(ChevronLeft);
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -418,7 +419,9 @@ function MenuSheetSurface({
   const contextBridge = useCallback<ContextBridge>(
     (content) => (
       <MenuContextProvider value={menu}>
-        <MenuSurfaceContext.Provider value={surfaceValue}>{content}</MenuSurfaceContext.Provider>
+        <MenuSurfaceContext.Provider value={surfaceValue}>
+          <ActionCover name="jagentdesk/menu">{content}</ActionCover>
+        </MenuSurfaceContext.Provider>
       </MenuContextProvider>
     ),
     [menu, surfaceValue],

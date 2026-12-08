@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  createRequireBearerMiddleware,
   extractHttpBearerToken,
   extractWsBearerProtocol,
   extractWsBearerToken,
@@ -68,6 +69,38 @@ describe("daemon bearer validator", () => {
     // Everything else stays behind the daemon password.
     expect(shouldBypassBearerAuth("GET", "/api/status")).toBe(false);
     expect(shouldBypassBearerAuth("POST", "/api/files/upload")).toBe(false);
+  });
+
+  test("returns 429 from HTTP bearer middleware when password verification is throttled", async () => {
+    const middleware = createRequireBearerMiddleware({
+      getPasswordHash: () => CORRECT_PASSWORD_HASH,
+      verifyPassword: async () => ({ ok: false, throttled: true }),
+    });
+    const req = {
+      method: "GET",
+      path: "/api/status",
+      header: (name: string) =>
+        name.toLowerCase() === "authorization" ? "Bearer guess" : undefined,
+    } as Parameters<typeof middleware>[0];
+    let statusCode: number | undefined;
+    let body: unknown;
+    const settled = new Promise<void>((resolve) => {
+      const res = {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(payload: unknown) {
+          body = payload;
+          resolve();
+          return this;
+        },
+      } as unknown as Parameters<typeof middleware>[1];
+      middleware(req, res, () => resolve());
+    });
+    await settled;
+    expect(statusCode).toBe(429);
+    expect(body).toEqual({ error: "Too many authentication attempts" });
   });
 });
 

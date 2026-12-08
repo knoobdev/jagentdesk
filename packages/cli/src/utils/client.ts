@@ -1,3 +1,4 @@
+import { createNodeDeflateRawCodec } from "@jagentdesk/protocol/node-frame-codec";
 import { existsSync, readFileSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { loadConfig } from "@jagentdesk/server/configuration";
@@ -20,8 +21,39 @@ import {
   type WebSocketLike,
 } from "@jagentdesk/client/internal/daemon-client";
 import path from "node:path";
+import { hostname } from "node:os";
+import type { HelloClientInfo, HelloClientPlatform } from "@jagentdesk/protocol/daemon-clients";
 import { WebSocket } from "ws";
 import { getOrCreateCliClientId } from "./client-id.js";
+
+function mapNodePlatform(platform: NodeJS.Platform): HelloClientPlatform {
+  if (platform === "darwin") return "macos";
+  if (platform === "linux") return "linux";
+  if (platform === "win32") return "windows";
+  return "unknown";
+}
+
+function mapNodeOsName(platform: NodeJS.Platform): string | undefined {
+  if (platform === "darwin") return "macOS";
+  if (platform === "linux") return "Linux";
+  if (platform === "win32") return "Windows";
+  return undefined;
+}
+
+/** How this CLI appears in a host's Connected clients list (Paseo #11902). */
+function resolveCliClientInfo(): HelloClientInfo {
+  const name = hostname()
+    .replace(/\.local$/i, "")
+    .trim()
+    .slice(0, 128);
+  const osName = mapNodeOsName(process.platform);
+  return {
+    appKind: "cli",
+    platform: mapNodePlatform(process.platform),
+    ...(name ? { name } : {}),
+    ...(osName ? { osName } : {}),
+  };
+}
 import { resolveCliVersion } from "../version.js";
 
 export interface ConnectOptions {
@@ -356,9 +388,11 @@ async function tryConnectHost(
     url: target.url,
     clientId,
     clientType: "cli",
+    clientInfo: resolveCliClientInfo(),
     appVersion: resolveCliVersion(),
     password,
     connectTimeoutMs: timeout,
+    frameCodecs: [createNodeDeflateRawCodec()],
     ...(capabilities ? { capabilities: capabilities as DaemonClientConfig["capabilities"] } : {}),
     webSocketFactory: (
       url: string,
@@ -425,8 +459,10 @@ async function connectViaTailnetOffer(
     url,
     clientId,
     clientType: "cli",
+    clientInfo: resolveCliClientInfo(),
     appVersion: resolveCliVersion(),
     connectTimeoutMs: timeout,
+    frameCodecs: [createNodeDeflateRawCodec()],
     webSocketFactory: (
       target: string,
       config?: { headers?: Record<string, string>; protocols?: string[] },

@@ -97,8 +97,12 @@ function ConnectedClientRow({
   t: TFunction;
 }) {
   const kind = clientKindLabel(session, t);
+  // OS and the address the daemon saw are additive fields from newer daemons (Paseo #11902).
+  const os = [session.osName, session.osVersion].filter(Boolean).join(" ") || null;
   const details = [
     transportLabel(session, t),
+    os,
+    session.remoteIp ?? null,
     session.appVersion ? `v${session.appVersion}` : null,
     formatTimeAgo(new Date(session.connectedAt)),
   ].filter((part): part is string => part !== null);
@@ -124,7 +128,9 @@ function ConnectedClientRow({
 
 function clientKindLabel(session: DaemonSessionSummary, t: TFunction): string {
   if (session.clientType === "hub") return t("connectedClients.kind.hub");
-  if (session.platform === "web") return t("connectedClients.kind.web");
+  if (session.appKind === "desktop") return t("connectedClients.kind.desktop");
+  if (session.appKind === "web" || session.platform === "web")
+    return t("connectedClients.kind.web");
   if (session.platform === "ios" || session.platform === "android")
     return t("connectedClients.kind.mobile");
   if (

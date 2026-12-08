@@ -16,6 +16,13 @@ export interface PaneContextValue {
    * device page sends its device context this way, ADR-0074 §3).
    */
   composerHiddenAttachments?: AgentAttachment[];
+  /**
+   * How an embedded pane shows its composer (plugin `AgentChat`, Paseo #9602): `hidden` drops it,
+   * `message` is a text box and Send. Unset is the agent tab's own composer.
+   */
+  composerMode?: "chat" | "message" | "hidden";
+  /** Replaces the composer's default placeholder. */
+  composerPlaceholder?: string;
   fileNavigationRevision?: number;
   openTab: (target: WorkspaceTabTarget) => void;
   closeCurrentTab: () => void;
@@ -84,4 +91,9 @@ export function usePaneFocus(): PaneFocusContextValue {
   const value = useContext(PaneFocusContext);
   invariant(value, "PaneFocusContext is required");
   return value;
+}
+
+/** The focus of the pane around this component, or null on a screen with no panes. */
+export function useEnclosingPaneFocus(): PaneFocusContextValue | null {
+  return useContext(PaneFocusContext);
 }

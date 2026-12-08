@@ -246,7 +246,6 @@ function resolveServiceProxyConfig(
 interface ResolvedWebUi {
   enabled: boolean;
   distDir: string | null;
-  crossOriginIsolation: boolean;
 }
 
 function resolveWebUiConfig(
@@ -268,14 +267,9 @@ function resolveWebUiConfig(
         trimmedDistDir,
       )
     : BUNDLED_WEB_UI_DIST_DIR;
-  const crossOriginIsolation =
-    parseBooleanEnv(env.JAGENTDESK_WEB_UI_CROSS_ORIGIN_ISOLATION) ??
-    persisted.features?.webUi?.crossOriginIsolation ??
-    true;
   return {
     enabled,
     distDir,
-    crossOriginIsolation,
   };
 }
 
@@ -362,10 +356,10 @@ function resolveAuthConfig(
 ): JAgentDeskDaemonConfig["auth"] {
   const envPassword = env.JAGENTDESK_PASSWORD?.trim();
   if (envPassword) {
-    return { password: hashDaemonPassword(envPassword) };
+    return { password: hashDaemonPassword(envPassword), managedByEnv: true };
   }
   return persisted.daemon?.auth?.password
-    ? { password: persisted.daemon.auth.password }
+    ? { password: persisted.daemon.auth.password, managedByEnv: false }
     : undefined;
 }
 

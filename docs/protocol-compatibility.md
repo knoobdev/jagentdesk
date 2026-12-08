@@ -43,14 +43,42 @@ Existing functionality keeps working across versions because of the protocol con
 
 ## Large transport messages
 
-Chunked transport is negotiated per physical connection: the client advertises
-`binary_chunking_v1` in hello, and the daemon advertises optional
-`features.binaryChunkingV1` in the ordinary server-info response. Both sides must
-advertise support before sending chunks. Older peers keep ordinary frames and
-their existing size limits. Framing sits outside serialization and inside relay
-encryption, so each encrypted relay frame fits the Worker's 32 MiB limit while
-the logical message remains bounded at 100 MiB. React Native sockets cannot report
-write drain; their outbound messages retain the physical frame limit.
+Framing is negotiated per physical connection. `binary_chunking_v1` in hello and
+optional `server_info.features.binaryChunkingV1` turn on chunking. Optional
+`frame_codecs` in hello and `server_info.features.frameCodecs` pick a stateless
+per-frame codec (`"deflate-raw"` today): both sides take the first codec the daemon
+lists that the client also has, so the choice does not depend on client list order.
+Older peers omit these fields and keep ordinary, uncompressed frames with their
+existing size limits.
+
+Framing sits outside serialization and inside relay encryption, so each encrypted
+relay frame fits the Worker's 32 MiB limit while the logical message stays bounded at
+100 MiB. The same limit caps decompression, which blocks decompression bombs.
+`hello`, `server_info`, frames under 1024 bytes and incompressible frames stay as they
+are. The daemon sends `server_info` before the codec applies, because the client picks
+its codec from it; a routed host frame whose enclosed frame is already compressed is
+not compressed again.
+
+The reserved binary opcode `0x31` is followed by version `1`, the original kind (`0`
+text, `1` binary) and flag bits START (`0x01`), END (`0x02`) and ENCODED (`0x04`).
+Compression runs once per logical frame, before chunking. A single encoded frame
+(`0x07`) works without `binary_chunking_v1`; unencoded and multi-chunk sequences need
+it. An ENCODED frame without a negotiated codec, or a sequence whose ENCODED flag
+changes, closes the connection.
+
+A client leaves `frame_codecs` out when its transport reports `local` (loopback TCP,
+Unix socket, named pipe, desktop socket), unless `capabilities` lists codecs
+explicitly: compression costs CPU and saves nothing on this machine. The app lists
+them explicitly for the Tailscale proxy, which listens on loopback but crosses the
+tailnet. Hosts routed through a local origin still compress end to end.
+
+Codecs are host-supplied (`DaemonClientConfig.frameCodecs`): `node:zlib` for the
+daemon, CLI and SDK (synchronous up to 256 KiB, libuv past it),
+`CompressionStream("deflate-raw")` on web and Electron, and the
+`jagentdesk-compression` Expo module on iOS and Android. Async codecs keep strict FIFO
+order. When a peer disconnects, the daemon awaits `flushInbound()` before `close()`,
+so a request sent just before the drop still applies. React Native sockets cannot
+report write drain; their outbound messages keep the physical frame limit.
 
 ## Terminal ANSI replay
 
@@ -85,12 +113,14 @@ Older clients calling the removed RPCs receive the normal `rpc_error` with `code
 and `server_info.features` stops advertising the feature, so older apps hide it.
 
 - Keep accepting ids an older daemon still sends inside shared lists, so the whole list parses, and
-  drop them after parsing. Tag the shim, as `COMPAT(adr0055)` does in
+  drop them after parsing. Tag the shim, as `COMPAT(adr0055)` and `COMPAT(adr0091)` do in
   `packages/protocol/src/builtin-plugins.ts`.
-- Ignore stale `builtinPlugins` keys in `config.json`.
-- Leave the feature's ordinary data on disk, unread. Delete stored credentials once at daemon start
-  (`packages/server/src/server/retired-figma-data.ts`): credentials must not outlive the code that
-  used them.
+- Ignore stale `builtinPlugins` keys in `config.json`. A removed key of a strict config object stays
+  in the schema, described as ignored (`features.webUi.crossOriginIsolation`, ADR-0091), or the
+  daemon refuses a config.json that still sets it.
+- Leave the feature's ordinary data on disk, unread. Delete stored credentials and caches once at
+  daemon start (`packages/server/src/server/retired-figma-data.ts` for Figma,
+  `retired-figcraft-data.ts` for FigCraft): credentials must not outlive the code that used them.
 
 ## Recent additive changes
 

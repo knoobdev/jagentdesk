@@ -10,6 +10,7 @@ import {
 import { useBuiltinPlugins } from "@/plugins/builtin/hooks";
 import { useHostFeature } from "@/runtime/host-features";
 import { ConnectedClientsSection } from "@/devices/connected-clients-section";
+import { DaemonPasswordSection } from "@/devices/daemon-password-section";
 import { ContinuitySettingsCards } from "@/continuity/continuity-settings-cards";
 import { hostTransportLabelKey } from "@/types/host-connection";
 import {
@@ -250,6 +251,7 @@ export function HostPairDevicePage({ serverId }: { serverId: string }) {
       <SettingsSection title={t("settings.host.pairDevices.title")}>
         <PairDeviceRow serverId={serverId} />
       </SettingsSection>
+      <DaemonPasswordSection serverId={serverId} />
       <PairedDevicesSection serverId={serverId} hostName={host.label} />
       <ConnectedClientsSection serverId={serverId} />
     </View>
@@ -1187,8 +1189,8 @@ interface PluginToolGroupRowModel {
 }
 
 /**
- * ADR-0087: each built-in that gives agents tools, and each MCP server a built-in ships (FigCraft,
- * Figma), is a tool group under "Enable tools" while the built-in is on.
+ * ADR-0087: each built-in that gives agents tools, and each MCP server a built-in ships, is a tool
+ * group under "Enable tools" while the built-in is on.
  */
 function PluginToolGroupRows({ serverId }: { serverId: string }) {
   const { t } = useTranslation();

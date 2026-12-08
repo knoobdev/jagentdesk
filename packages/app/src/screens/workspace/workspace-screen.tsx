@@ -124,8 +124,7 @@ import {
   type WorkspaceTab,
   type WorkspaceTabTarget,
 } from "@/workspace-tabs/model";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
+import { type ActionDeclined, type ActionInvocation, useActionHandler } from "@/actions";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import {
   buildDeterministicWorkspaceTabId,
@@ -196,6 +195,8 @@ import {
   PostRestoreRevealHoldsProvider,
 } from "@/screens/workspace/post-restore-reveal-holds";
 import { renderWorkspaceRouteGate } from "@/screens/workspace/workspace-route-state-views";
+import { useHostPasswordSheetStore } from "@/hosts/host-password-refusal";
+import { HostPasswordRefusalBanner } from "@/hosts/host-password-sheet";
 import { useWorkspaceRecovery } from "@/workspace-recovery/use-workspace-recovery";
 import type { WorkspaceRecoveryModel } from "@/workspace-recovery/model";
 import {
@@ -267,6 +268,8 @@ const EMPTY_UI_TABS: WorkspaceTab[] = [];
 const EMPTY_WORKSPACE_SCRIPTS: WorkspaceDescriptor["scripts"] = [];
 const EMPTY_PINNED_AGENT_IDS = new Set<string>();
 const EMPTY_SET = new Set<string>();
+
+const WORKSPACE_ACTION_DECLINED: ActionDeclined = { handled: false };
 
 function getWorkspaceScripts(
   workspaceDescriptor: WorkspaceDescriptor | null | undefined,
@@ -1678,6 +1681,7 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
   handleRetryHost: () => void;
   handleManageHost: () => void;
   handleRelogin: () => void;
+  handleEnterPassword: () => void;
   handleRemoveHost: () => void;
   handleRecreateLocalHost: () => void;
   handleDismissMissingWorkspace: () => void;
@@ -1710,6 +1714,10 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
   const handleRelogin = useCallback(() => {
     router.push("/tailscale-login" as Href);
   }, [router]);
+  const openHostPasswordSheet = useHostPasswordSheetStore((state) => state.open);
+  const handleEnterPassword = useCallback(() => {
+    if (normalizedServerId) openHostPasswordSheet(normalizedServerId);
+  }, [normalizedServerId, openHostPasswordSheet]);
   const handleRemoveHost = useCallback(() => {
     if (!normalizedServerId) {
       return;
@@ -1793,6 +1801,7 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
     handleRetryHost,
     handleManageHost,
     handleRelogin,
+    handleEnterPassword,
     handleRemoveHost,
     handleRecreateLocalHost,
     handleDismissMissingWorkspace,
@@ -2236,6 +2245,7 @@ function WorkspaceScreenContent({
     handleRetryHost,
     handleManageHost,
     handleRelogin,
+    handleEnterPassword,
     handleRemoveHost,
     handleRecreateLocalHost,
     handleDismissMissingWorkspace,
@@ -3637,44 +3647,48 @@ function WorkspaceScreenContent({
     [handleCloseOtherTabsInPane, tabs],
   );
 
+  // Paseo #12122: the workspace's keyboard actions run through the action registry. Handlers
+  // return `DECLINED` to pass an action on; returning nothing means handled.
   const handleWorkspaceTabAction = useCallback(
-    (action: KeyboardActionDefinition): boolean => {
-      switch (action.id) {
-        case "workspace.tab.new":
+    (invocation: ActionInvocation): ActionDeclined | void => {
+      switch (invocation.actionId) {
+        case "jagentdesk/workspace.tab.new":
           handleCreateDraftTab();
-          return true;
-        case "workspace.terminal.new":
+          return;
+        case "jagentdesk/workspace.terminal.new":
           handleCreateTerminal();
-          return true;
-        case "workspace.browser.new":
+          return;
+        case "jagentdesk/workspace.browser.new":
           handleCreateBrowserTab();
-          return true;
-        case "workspace.tab.close-current":
+          return;
+        case "jagentdesk/workspace.tab.close-current":
           if (activeTabId) {
             void handleCloseTabById(activeTabId);
           }
-          return true;
-        case "workspace.tab.navigate-index": {
-          const next = tabs[action.index - 1] ?? null;
+          return;
+        case "jagentdesk/workspace.tab.navigate.index": {
+          const next = invocation.index === undefined ? null : (tabs[invocation.index - 1] ?? null);
           if (next?.tabId) {
             navigateToTabId(next.tabId);
           }
-          return true;
+          return;
         }
-        case "workspace.tab.navigate-relative": {
+        case "jagentdesk/workspace.tab.previous":
+        case "jagentdesk/workspace.tab.next": {
+          const delta = invocation.actionId === "jagentdesk/workspace.tab.next" ? 1 : -1;
           if (tabs.length > 0) {
             const currentIndex = tabs.findIndex((tab) => tab.tabId === activeTabId);
             const fromIndex = currentIndex >= 0 ? currentIndex : 0;
-            const nextIndex = (fromIndex + action.delta + tabs.length) % tabs.length;
+            const nextIndex = (fromIndex + delta + tabs.length) % tabs.length;
             const next = tabs[nextIndex] ?? null;
             if (next?.tabId) {
               navigateToTabId(next.tabId);
             }
           }
-          return true;
+          return;
         }
         default:
-          return false;
+          return WORKSPACE_ACTION_DECLINED;
       }
     },
     [
@@ -3689,38 +3703,39 @@ function WorkspaceScreenContent({
   );
 
   const handleWorkspaceSidebarAction = useCallback(
-    (action: KeyboardActionDefinition): boolean => {
-      if (action.id !== "sidebar.toggle.right") {
-        return false;
+    (invocation: ActionInvocation): ActionDeclined | void => {
+      if (invocation.actionId !== "jagentdesk/sidebar.toggle.right") {
+        return WORKSPACE_ACTION_DECLINED;
       }
       handleToggleExplorer();
-      return true;
     },
     [handleToggleExplorer],
   );
 
   const handleWorkspacePaneAction = useCallback(
-    (action: KeyboardActionDefinition): boolean => {
-      if (action.id === "workspace.focus.toggle") {
+    (invocation: ActionInvocation): ActionDeclined | void => {
+      const actionId = invocation.actionId.slice("jagentdesk/".length);
+      if (actionId === "workspace.focus.toggle") {
         toggleFocusMode();
-        return true;
+        return;
       }
 
       if (!persistenceKey || !workspaceLayout) {
-        return true;
+        return;
       }
 
       const focusedPane = focusedPaneTabState.pane;
       if (!focusedPane) {
-        return true;
+        return;
       }
+      const action = { id: actionId };
 
       if (action.id === "workspace.pane.split.right") {
         handleCreateDraftSplit({
           targetPaneId: focusedPane.id,
           position: "right",
         });
-        return true;
+        return;
       }
 
       if (action.id === "workspace.pane.split.down") {
@@ -3728,7 +3743,7 @@ function WorkspaceScreenContent({
           targetPaneId: focusedPane.id,
           position: "bottom",
         });
-        return true;
+        return;
       }
 
       if (action.id.startsWith("workspace.pane.focus.")) {
@@ -3739,7 +3754,7 @@ function WorkspaceScreenContent({
             focusWorkspacePane(persistenceKey, adjacentPaneId);
           }
         }
-        return true;
+        return;
       }
 
       if (action.id.startsWith("workspace.pane.move-tab.")) {
@@ -3755,7 +3770,7 @@ function WorkspaceScreenContent({
             });
           }
         }
-        return true;
+        return;
       }
 
       if (action.id === "workspace.pane.close") {
@@ -3768,10 +3783,10 @@ function WorkspaceScreenContent({
           title: t("workspace.tabs.confirmations.closePaneTitle"),
           logLabel: "from pane close",
         });
-        return true;
+        return;
       }
 
-      return false;
+      return WORKSPACE_ACTION_DECLINED;
     },
     [
       allTabDescriptorsById,
@@ -3788,52 +3803,47 @@ function WorkspaceScreenContent({
     ],
   );
 
-  useKeyboardActionHandler({
-    handlerId: `workspace-tab-actions:${normalizedServerId}:${normalizedWorkspaceId}`,
-    actions: [
-      "workspace.tab.new",
-      "workspace.tab.close-current",
-      "workspace.tab.navigate-index",
-      "workspace.tab.navigate-relative",
-      "workspace.terminal.new",
-      "workspace.browser.new",
-    ] as const,
-    enabled: Boolean(isRouteFocused && normalizedServerId && normalizedWorkspaceId),
-    priority: 100,
-    isActive: () => true,
-    handle: handleWorkspaceTabAction,
-  });
-
-  useKeyboardActionHandler({
-    handlerId: `workspace-pane-actions:${normalizedServerId}:${normalizedWorkspaceId}`,
-    actions: [
-      "workspace.pane.split.right",
-      "workspace.pane.split.down",
-      "workspace.pane.focus.left",
-      "workspace.pane.focus.right",
-      "workspace.pane.focus.up",
-      "workspace.pane.focus.down",
-      "workspace.pane.move-tab.left",
-      "workspace.pane.move-tab.right",
-      "workspace.pane.move-tab.up",
-      "workspace.pane.move-tab.down",
-      "workspace.pane.close",
-      "workspace.focus.toggle",
-    ] as const,
-    enabled: Boolean(isRouteFocused && normalizedServerId && normalizedWorkspaceId),
-    priority: 100,
-    isActive: () => true,
-    handle: handleWorkspacePaneAction,
-  });
-
-  useKeyboardActionHandler({
-    handlerId: `workspace-sidebar-actions:${normalizedServerId}:${normalizedWorkspaceId}`,
-    actions: ["sidebar.toggle.right"] as const,
-    enabled: Boolean(isRouteFocused && normalizedServerId && normalizedWorkspaceId),
-    priority: 100,
-    isActive: () => true,
-    handle: handleWorkspaceSidebarAction,
-  });
+  const workspaceHandlerOptions = useMemo(
+    () => ({ enabled: Boolean(isRouteFocused && normalizedServerId && normalizedWorkspaceId) }),
+    [isRouteFocused, normalizedServerId, normalizedWorkspaceId],
+  );
+  useActionHandler(
+    [
+      "jagentdesk/workspace.tab.new",
+      "jagentdesk/workspace.tab.close-current",
+      "jagentdesk/workspace.tab.navigate.index",
+      "jagentdesk/workspace.tab.previous",
+      "jagentdesk/workspace.tab.next",
+      "jagentdesk/workspace.terminal.new",
+      "jagentdesk/workspace.browser.new",
+    ],
+    handleWorkspaceTabAction,
+    workspaceHandlerOptions,
+  );
+  useActionHandler(
+    [
+      "jagentdesk/workspace.pane.split.right",
+      "jagentdesk/workspace.pane.split.down",
+      "jagentdesk/workspace.pane.focus.left",
+      "jagentdesk/workspace.pane.focus.right",
+      "jagentdesk/workspace.pane.focus.up",
+      "jagentdesk/workspace.pane.focus.down",
+      "jagentdesk/workspace.pane.move-tab.left",
+      "jagentdesk/workspace.pane.move-tab.right",
+      "jagentdesk/workspace.pane.move-tab.up",
+      "jagentdesk/workspace.pane.move-tab.down",
+      "jagentdesk/workspace.pane.close",
+      "jagentdesk/workspace.focus.toggle",
+    ],
+    handleWorkspacePaneAction,
+    workspaceHandlerOptions,
+  );
+  // JAgentDesk keeps Cmd/Ctrl+Shift+B (both sidebars) at the app shell, with its checkout intent.
+  useActionHandler(
+    "jagentdesk/sidebar.toggle.right",
+    handleWorkspaceSidebarAction,
+    workspaceHandlerOptions,
+  );
 
   const activeTabDescriptor = useMemo(() => activeTab?.descriptor ?? null, [activeTab]);
   const activeFileFields = getWorkspaceFileLocationFields(activeTabDescriptor);
@@ -4075,6 +4085,7 @@ function WorkspaceScreenContent({
       onRetryHost: handleRetryHost,
       onManageHost: handleManageHost,
       onRelogin: handleRelogin,
+      onEnterPassword: handleEnterPassword,
       onRemoveHost: handleRemoveHost,
       onRecreateLocalHost: handleRecreateLocalHost,
       onDismissMissingWorkspace: handleDismissMissingWorkspace,
@@ -4617,6 +4628,7 @@ function WorkspaceScreenContent({
         />
       ) : null}
 
+      <HostPasswordRefusalBanner serverId={normalizedServerId} />
       <View style={styles.centerContent}>
         {isMobile ? (
           <View style={styles.content}>{content}</View>

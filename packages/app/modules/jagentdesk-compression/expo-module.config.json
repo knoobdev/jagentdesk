@@ -1,0 +1,5 @@
+{
+  "platforms": ["android", "ios"],
+  "android": { "modules": ["sh.jagentdesk.compression.JAgentDeskCompressionModule"] },
+  "ios": { "modules": ["JAgentDeskCompressionModule"] }
+}

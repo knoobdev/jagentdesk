@@ -316,11 +316,6 @@ import {
   RemoteDevicesPushSchemas,
 } from "./remote-devices/rpc-schemas.js";
 import {
-  FigcraftRequestSchemas,
-  FigcraftResponseSchemas,
-  FigcraftPushSchemas,
-} from "./figcraft/rpc-schemas.js";
-import {
   SentryRequestSchemas,
   SentryResponseSchemas,
   SentryPushSchemas,
@@ -4896,6 +4891,13 @@ export const DaemonConfigReloadRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const DaemonAuthPasswordSetRequestSchema = z.object({
+  type: z.literal("daemon.auth.password.set.request"),
+  requestId: z.string(),
+  password: z.string().nullable(),
+  currentPassword: z.string().optional(),
+});
+
 export const HubManagementDaemonPermissionsUpdateRequestSchema = z.object({
   type: z.literal("hub.management.daemon.permissions.update.request"),
   requestId: z.string(),
@@ -5082,7 +5084,6 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ...SignozRequestSchemas,
   ...RemoteDevicesRequestSchemas,
   ...SentryRequestSchemas,
-  ...FigcraftRequestSchemas,
   ...McpManagerRequestSchemas,
   ...BotsRequestSchemas,
   ...JiraRequestSchemas,
@@ -5428,6 +5429,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentSkillsImportLegacySelectionRequestSchema,
   CheckoutDiscardChangesRequestSchema,
   DaemonConfigReloadRequestSchema,
+  DaemonAuthPasswordSetRequestSchema,
   FileEntryCreateRequestSchema,
   FileEntryRenameRequestSchema,
   FileEntryDuplicateRequestSchema,
@@ -5616,6 +5618,8 @@ export const ServerInfoStatusPayloadSchema = z
     permissions: z.array(DaemonPermissionSchema).optional(),
     // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.
     desktopManaged: z.boolean().optional(),
+    passwordConfigured: z.boolean().optional(),
+    passwordManagedByEnv: z.boolean().optional(),
     capabilities: ServerCapabilitiesFromUnknownSchema.optional(),
     // COMPAT(providersSnapshot): added in v0.1.48, remove gating when all clients use snapshot
     // Relay second path (spec 35 / ADR-0048): sent after auth so hosts paired
@@ -5645,6 +5649,8 @@ export const ServerInfoStatusPayloadSchema = z
         // Bot automations are core schedules carrying `bot` (spec 37.2.6), listed by `schedule/list`.
         botsSchedules: z.boolean().optional(),
         binaryChunkingV1: z.boolean().optional(),
+        // COMPAT(frameCodecs): added in v0.12.14 (Paseo v0.20.0), keep optional while older daemons omit frame codecs.
+        frameCodecs: z.array(z.string().min(1)).optional(),
         backgroundAgents: z.boolean().optional(),
         // COMPAT(agentRequestReceipts): added in v0.8.0; remove gate after 2027-03-05.
         agentRequestReceipts: z.boolean().optional(),
@@ -5923,21 +5929,6 @@ export const ServerInfoStatusPayloadSchema = z
         // Sentry settings and cockpit on it.
         // COMPAT(sentry): added in v0.12.5, remove gate after 2027-06-01.
         sentry: z.boolean().optional(),
-        // FigCraft built-in (spec 48 / ADR-0086); follows the plugin switch. The app gates the
-        // FigCraft screen and settings on it.
-        // COMPAT(figcraft): added in v0.12.11, remove gate after 2027-06-01.
-        figcraft: z.boolean().optional(),
-        // Figma accounts by "Sign in to Figma" only, open and save over the sync channel
-        // (ADR-0089). The app shows token/OAuth hosts an "Update the host" note instead.
-        // COMPAT(figmaSignIn): added in v0.12.13, remove gate after 2027-06-01.
-        figmaSignIn: z.boolean().optional(),
-        // Who is viewing a Figma file, follow, and Figma comment threads written back (spec 48.2e).
-        // COMPAT(figmaPresence): added in v0.12.13, remove gate after 2027-06-01.
-        figmaPresence: z.boolean().optional(),
-        // The account's Recents in the Figma file browser, read over figma.com's LiveGraph (spec
-        // 48.2d). Older hosts ignore `recents` on browse and list teams.
-        // COMPAT(figmaRecents): added in v0.12.13, remove gate after 2027-06-01.
-        figmaRecents: z.boolean().optional(),
         // MCP Manager built-in (spec 46 / ADR-0078); follows the plugin switch. The app gates the
         // MCP pill, the install/Connect cards and Settings → MCP servers on it.
         // COMPAT(mcpManager): added in v0.12.8, remove gate after 2027-06-01.
@@ -5980,6 +5971,8 @@ export const ServerInfoStatusPayloadSchema = z
         backgroundWorkspaces: z.boolean().optional(),
         // COMPAT(connectedClients): added in v0.12.11, remove gate after 2027-06-04.
         connectedClients: z.boolean().optional(),
+        // COMPAT(daemonPasswordManagement): added in v0.12.14 (Paseo v0.20.0), remove gate after 2027-06-15.
+        daemonPasswordManagement: z.boolean().optional(),
         // COMPAT(pluginToolGroups): added in v0.12.11, remove gate after 2027-06-04.
         pluginToolGroups: z.boolean().optional(),
         // Settings → Host → Tailscale (spec 15.12): `server_info.tailscale` and host.tsnet.*.
@@ -7476,8 +7469,19 @@ export const DaemonGetStatusResponseSchema = z.object({
       // Set when this host's terminals are held by a terminal worker from a newer JAgentDesk, which
       // this daemon leaves running but cannot drive: why, and what the user can do.
       terminalsUnavailable: z.string().optional(),
+      passwordConfigured: z.boolean().optional(),
+      passwordManagedByEnv: z.boolean().optional(),
     })
     .passthrough(),
+});
+
+export const DaemonAuthPasswordSetResponseSchema = z.object({
+  type: z.literal("daemon.auth.password.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    passwordConfigured: z.boolean(),
+    disconnectedSessionCount: z.number().int().nonnegative(),
+  }),
 });
 
 export const HubRelationshipStatusSchema = z.object({
@@ -10640,6 +10644,7 @@ const SessionOutboundCoreOptions = [
   AgentSkillsImportLegacySelectionResponseSchema,
   CheckoutDiscardChangesResponseSchema,
   DaemonConfigReloadResponseSchema,
+  DaemonAuthPasswordSetResponseSchema,
   FileEntryCreateResponseSchema,
   FileEntryRenameResponseSchema,
   FileEntryDuplicateResponseSchema,
@@ -10668,8 +10673,6 @@ const SessionOutboundPluginOptions = [
   TunnelExposureCloseResponseSchema,
   ...SentryResponseSchemas,
   ...SentryPushSchemas,
-  ...FigcraftResponseSchemas,
-  ...FigcraftPushSchemas,
   ...McpManagerResponseSchemas,
   ...McpManagerPushSchemas,
   ...SpecModeResponseSchemas,
@@ -11935,6 +11938,8 @@ export const WSHelloMessageSchema = z.object({
       [CLIENT_CAPS.binaryScreenFrames]: z.boolean().optional(),
       [CLIENT_CAPS.backgroundAgents]: z.boolean().optional(),
       [CLIENT_CAPS.browserHost]: BrowserAutomationHostCapabilitySchema.optional(),
+      // COMPAT(frameCodecs): added in v0.12.14 (Paseo v0.20.0), keep optional while older clients omit frame codecs.
+      [CLIENT_CAPS.frameCodecs]: z.array(z.string().min(1)).optional(),
     })
     .passthrough()
     .optional(),
@@ -12075,6 +12080,8 @@ export type CheckoutDiscardChangesRequest = z.infer<typeof CheckoutDiscardChange
 export type CheckoutDiscardChangesResponse = z.infer<typeof CheckoutDiscardChangesResponseSchema>;
 
 export type DaemonConfigReloadResponse = z.infer<typeof DaemonConfigReloadResponseSchema>;
+export type DaemonAuthPasswordSetRequest = z.infer<typeof DaemonAuthPasswordSetRequestSchema>;
+export type DaemonAuthPasswordSetResponse = z.infer<typeof DaemonAuthPasswordSetResponseSchema>;
 
 export type FileEntryCreateRequest = z.infer<typeof FileEntryCreateRequestSchema>;
 

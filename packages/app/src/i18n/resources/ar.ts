@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -28,7 +27,6 @@ export const ar: TranslationResources = {
   sentry: sentryStrings.ar,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -118,7 +116,7 @@ export const ar: TranslationResources = {
     },
     commandCenter: {
       placeholder:
-        "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644 \u0648\u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0648\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A...",
+        "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644 \u0648\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A...",
       noMatches: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u0628\u0627\u0631\u064A\u0627\u062A",
       actions: "\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A",
       workspaces: "\u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644",
@@ -148,6 +146,15 @@ export const ar: TranslationResources = {
       settingOff: "\u0625\u064A\u0642\u0627\u0641",
       filePlaceholder:
         "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0627\u0644\u0645\u0644\u0641\u0627\u062A...",
+      modelPlaceholder: "البحث في النماذج...",
+      profilePlaceholder: "البحث في الملفات الشخصية...",
+      agent: "الوكيل",
+      searchFiles: "البحث في الملفات",
+      switchModel: "تبديل النموذج",
+      applyProfile: "تطبيق ملف شخصي",
+      themePlaceholder: "البحث في السمات...",
+      changeTheme: "تغيير السمة",
+      themeSearchKeywords: "سمة تغيير السمة تبديل السمة المظهر اللون",
       searchingFiles:
         "\u062C\u0627\u0631\u064D \u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0627\u0644\u0645\u0644\u0641\u0627\u062A...",
       files: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A",
@@ -160,8 +167,6 @@ export const ar: TranslationResources = {
         "\u062A\u062C\u0645\u064A\u0639 \u062D\u0633\u0628 \u0627\u0644\u0645\u0634\u0631\u0648\u0639",
       groupByStatus:
         "\u062A\u062C\u0645\u064A\u0639 \u062D\u0633\u0628 \u0627\u0644\u062D\u0627\u0644\u0629",
-      placeholderWithoutFiles:
-        "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644 \u0648\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A...",
       workspacePlaceholder:
         "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644...",
       actionPlaceholder:
@@ -171,7 +176,6 @@ export const ar: TranslationResources = {
       tabs: {
         all: "\u0627\u0644\u0643\u0644",
         workspaces: "\u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644",
-        files: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A",
         actions: "\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A",
       },
     },
@@ -1451,6 +1455,7 @@ export const ar: TranslationResources = {
         select: "تحديد",
         archive: "أرشيف",
         archiveWorkspace: "أرشفة مساحة العمل",
+        markAsRead: "وضع علامة كمقروء",
         hideFromSidebar: "إخفاء من الشريط الجانبي",
         archiving: "أرشفة...",
         hiding: "إخفاء...",
@@ -1972,6 +1977,73 @@ export const ar: TranslationResources = {
       hostDisconnected: "Host غير متصل",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "كلمة المرور مطلوبة",
+    incorrectTitle: "كلمة المرور غير صحيحة",
+    description:
+      "يطلب {{hostName}} كلمة مرور الخدمة على هذا الاتصال المباشر. أدخل كلمة المرور الحالية لإعادة الاتصال.",
+    enterAction: "إدخال كلمة المرور",
+    fieldLabel: "كلمة مرور الخدمة",
+    connectAction: "اتصال",
+    connecting: "جارٍ الاتصال...",
+    errors: {
+      required: "أدخل كلمة مرور الخدمة.",
+      incorrect: "لم تُقبل كلمة المرور هذه.",
+    },
+  },
+  daemonPassword: {
+    access: {
+      title: "الوصول",
+      passwordLabel: "كلمة المرور",
+      passwordNotSetSummary: "غير مضبوطة",
+      passwordNotSetHint: "يمكن لأي شخص يصل إلى هذا المضيف مباشرةً الاتصال",
+      passwordSetSummary: "مضبوطة",
+      passwordSetHint: "مطلوبة للاتصالات المباشرة",
+      passwordEnvSummary: "مضبوطة عبر البيئة",
+      passwordEnvHint: "يتم التحكم بها عبر JAGENTDESK_PASSWORD على هذا المضيف",
+    },
+    password: {
+      setTitle: "تعيين كلمة المرور",
+      changeTitle: "تغيير كلمة المرور",
+      removeTitle: "إزالة كلمة المرور",
+      setAction: "تعيين كلمة المرور",
+      setting: "جارٍ التعيين...",
+      saveAction: "حفظ كلمة المرور",
+      saving: "جارٍ الحفظ...",
+      removeAction: "إزالة كلمة المرور",
+      removing: "جارٍ الإزالة...",
+      show: "إظهار كلمة المرور",
+      hide: "إخفاء كلمة المرور",
+      setInfo:
+        "تُغلق الاتصالات المباشرة الأخرى فورًا وستحتاج إلى كلمة المرور هذه. تبقى الأجهزة المقترنة وهذا الجهاز متصلة.",
+      changeInfo:
+        "تُغلق الاتصالات المباشرة الأخرى فورًا وستحتاج إلى كلمة المرور الجديدة. تبقى الأجهزة المقترنة وهذا الجهاز متصلة.",
+      removeWarning:
+        "سيتمكن أي شخص يصل إلى عنوان هذا المضيف من الاتصال دون كلمة مرور. لا تتأثر الأجهزة المقترنة.",
+      fields: {
+        current: "كلمة المرور الحالية",
+        new: "كلمة المرور الجديدة",
+        confirm: "تأكيد كلمة المرور",
+        confirmNew: "تأكيد كلمة المرور الجديدة",
+      },
+      errors: {
+        currentRequired: "أدخل كلمة المرور الحالية.",
+        currentIncorrect: "كلمة المرور الحالية غير صحيحة.",
+        tooShort: "استخدم 8 أحرف على الأقل.",
+        tooLong: "يجب أن تكون كلمة المرور 72 بايت أو أقل.",
+        mismatch: "كلمتا المرور غير متطابقتين.",
+      },
+      toast: {
+        set: "تم تعيين كلمة المرور.",
+        setDisconnectedOne: "تم تعيين كلمة المرور. تم قطع اتصال جهاز آخر واحد.",
+        setDisconnectedOther: "تم تعيين كلمة المرور. تم قطع اتصال {{count}} أجهزة أخرى.",
+        updated: "تم تحديث كلمة المرور.",
+        updatedDisconnectedOne: "تم تحديث كلمة المرور. تم قطع اتصال جهاز آخر واحد.",
+        updatedDisconnectedOther: "تم تحديث كلمة المرور. تم قطع اتصال {{count}} أجهزة أخرى.",
+        removed: "تمت إزالة كلمة المرور.",
+      },
+    },
+  },
   connectedClients: {
     title: "العملاء المتصلون",
     thisDevice: "هذا الجهاز",
@@ -2212,6 +2284,9 @@ export const ar: TranslationResources = {
     archiveFinishedTooltip: "أرشفة المكتملين",
   },
   panels: {
+    renderError: {
+      title: "تعذّر عرض هذه اللوحة",
+    },
     draft: {
       newAgent: "وكيل جديد",
       creatingAgent: "وكيل الخلق",
@@ -2357,6 +2432,7 @@ export const ar: TranslationResources = {
     },
     backToWorkspace: "خلف",
     addHost: "أضف مضيفًا",
+    manageHosts: "إدارة المضيفين",
     enableBuiltInDaemon: "تفعيل البرنامج الخفي المدمج",
     projects: "المشاريع",
     projectList: {
@@ -2755,11 +2831,14 @@ export const ar: TranslationResources = {
       unavailableOnMobile: "اختصارات لوحة المفاتيح متاحة فقط على سطح المكتب",
       capturePrompt: "اضغط على الاختصار...",
       captureIndexPrompt: "اختم برقم من 1 إلى 9.",
+      captureRefused: "يعمل هذا الاختصار أثناء الكتابة، لذا يتطلب Ctrl أو Cmd أو Alt.",
+      collidesWith: "يُستخدم أيضًا في: {{actions}}",
       unassigned: "غير معين",
       actions: {
         done: "منتهي",
         cancel: "يلغي",
         rebind: "إعادة ربط",
+        clear: "مسح",
         reset: "إعادة ضبط",
         resetAll: "إعادة ضبط الكل",
       },
@@ -2778,6 +2857,8 @@ export const ar: TranslationResources = {
         newTab: "علامة تبويب جديدة",
         closeCurrentTab: "إغلاق علامة التبويب الحالية",
         jumpToWorkspace: "انتقل إلى مساحة العمل",
+        switchRecentWorkspace: "التبديل إلى مساحة عمل حديثة",
+        switchRecentWorkspaceReverse: "التبديل إلى مساحة عمل حديثة (عكسي)",
         jumpToTab: "انتقل إلى علامة التبويب",
         previousWorkspace: "مساحة العمل السابقة",
         nextWorkspace: "مساحة العمل التالية",
@@ -2813,7 +2894,7 @@ export const ar: TranslationResources = {
         sendMessage: "أرسل رسالة",
         queueMessage: "رسالة قائمة الانتظار",
         muteUnmuteVoiceMode: "كتم وضع الصوت /unmute",
-        switchProject: "تبديل المشروع",
+        searchFiles: "البحث في الملفات",
       },
       helpNotes: {
         showKeyboardShortcuts: "متاح عندما لا يكون التركيز في حقل نص أو محطة طرفية.",
@@ -4072,6 +4153,18 @@ export const ar: TranslationResources = {
       minutesAgo_many: "قبل {{value}} دقيقة",
       minutesAgo_other: "قبل {{value}} دقيقة",
       updated: "تم التحديث {{relativeTime}}",
+    },
+  },
+  workspaceSwitcher: {
+    title: "مساحات العمل الأخيرة",
+    empty: "لا توجد مساحات عمل حديثة",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "تنقل",
+      jump: "انتقال",
+      releaseKey: "اترك {{modifier}}",
+      switch: "تبديل",
+      cancel: "إلغاء",
     },
   },
 };

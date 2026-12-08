@@ -247,7 +247,7 @@ export function HostChooserModal() {
     },
     [activeOptionIndex, chooseHost, close, options],
   );
-  const setOverlayScope = useOverlayRegistration({
+  const overlayHandle = useOverlayRegistration({
     keys: ["Escape", "Enter", "ArrowUp", "ArrowDown"],
     active: request != null,
     layer: modalLayer,
@@ -260,7 +260,7 @@ export function HostChooserModal() {
     <Modal visible transparent animationType="fade" onRequestClose={close} testID="host-chooser">
       <View style={styles.overlay}>
         <Pressable style={styles.backdrop} onPress={close} />
-        <View ref={setOverlayScope} style={styles.panel}>
+        <View ref={overlayHandle.ref} style={styles.panel}>
           <View style={styles.header}>
             <Text style={styles.title}>{request.title}</Text>
             <TextInput
@@ -354,7 +354,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[3],
   },
   rowActive: {
-    backgroundColor: theme.colors.surface1,
+    backgroundColor: theme.colors.surfaceSelected,
   },
   rowTrailing: {
     flexDirection: "row",

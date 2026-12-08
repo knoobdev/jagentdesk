@@ -1,4 +1,4 @@
-import { discoverOmp, piAuthPath, readHarness, type StoreLookup } from "./stores.js";
+import { piAuthPath, readHarness, type StoreLookup } from "./stores.js";
 import type { UsageInput } from "../shared/input.js";
 import {
   assertNotRateLimited,
@@ -423,9 +423,7 @@ export async function discover(
   for (const input of candidates) {
     const credentials = await resolveClaudeCredentials(input, lookup);
     if (!credentials) continue;
-    const harness = { pi: "Pi", omp: "OMP", claude: "Claude", keychain: "Claude" }[
-      input.route.store
-    ];
+    const harness = { pi: "Pi", claude: "Claude", keychain: "Claude" }[input.route.store];
     const provider = input.route.store === "keychain" ? "claude" : input.route.store;
     const fallback = { key: hashAccountKey(JSON.stringify(input.route)), harness, provider, input };
     if (credentials.expires !== undefined && credentials.expires <= (lookup.now ?? Date.now)()) {
@@ -506,10 +504,7 @@ async function globalRoutes(
   if (!shouldSuppressLocalClaudeAuth(claudeEnv, scope.launch)) {
     routes.push(await claudeRoute(claudeLookup));
   }
-  routes.push(
-    { route: { store: "pi", path: piAuthPath(lookup) } },
-    ...discoverOmp(lookup).map((route) => ({ route })),
-  );
+  routes.push({ route: { store: "pi", path: piAuthPath(lookup) } });
   return routes;
 }
 
@@ -523,7 +518,6 @@ async function sessionRoutes(
   }
   if (!scope.model?.startsWith("anthropic/")) return [];
   if (scope.provider === "pi") return [{ route: { store: "pi", path: piAuthPath(lookup) } }];
-  if (scope.provider === "omp") return discoverOmp(lookup).map((route) => ({ route }));
   return [];
 }
 
@@ -589,7 +583,7 @@ export async function resolveClaudeCredentials(
       service: route.service ?? CLAUDE_KEYCHAIN_SERVICE,
       account: route.account ?? claudeKeychainAccount(),
     });
-  const oauth = await readHarness(route, lookup);
+  const oauth = await readHarness(route);
   return oauth ? { oauth: { accessToken: oauth.access }, expires: oauth.expires } : null;
 }
 

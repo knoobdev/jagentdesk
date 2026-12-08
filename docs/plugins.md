@@ -247,6 +247,40 @@ A sheet or popover can mount in a separate React tree. Carry the installation's 
 through `usePluginRuntimeContextBridge`; the composer and New workspace contexts belong to the
 surface that opened it. Creating a second runtime loses that surface's draft and translation state.
 
+## HtmlFrame
+
+`HtmlFrame` (`packages/app/src/html-frame`, exported from `@jagentdesk/plugin/client/ui`) runs HTML
+in a sandboxed frame for plugins. It reuses the file preview hardening:
+`file-pane/html-preview-csp.ts` builds the policy and `html-preview-navigation.ts` guards the
+native WebView. Web uses a `sandbox="allow-scripts"` `srcdoc` iframe verified with a per-mount
+bootstrap token before flushing queued host messages; native wraps the WebView in a sized `View`
+so inline auto-height frames work inside scrolling lists; one bootstrap script (`bootstrap.ts`)
+gives the page the same `window.parent.postMessage` contract on both. A `srcdoc` iframe inherits
+its embedder's CSP. Neither the daemon's web UI, the desktop `jagentdesk://` protocol handler, nor
+`index.html` sets one, so allowed CDN scripts load; a reverse proxy that adds a
+`Content-Security-Policy` header to the app page also binds the frame and blocks them.
+
+## AgentChat
+
+`AgentChat` (`@jagentdesk/plugin/client/ui`, Paseo #9602) shows an agent's conversation inside a
+plugin screen, panel or modal. It renders `AgentConversationPanel` inside
+`EmbeddedAgentPaneProvider` (`packages/app/src/agent-embed`), the same embedding the built-in chat
+docks use, so it does not take Paseo's agent-panel refactor. The pane context carries the composer
+choice: `controls: "none"` is the composer's `message` input mode, `composer={false}` hides it. The
+embed registers as a viewer with `useViewedAgent`, so a tab and every embed of one agent share one
+timeline observation. Key focus follows the pane rule: the embed the user last pressed owns Escape
+and send while its pane or screen is in front. Example: `plugin-examples/agent-chat`.
+
+## Actions and keyboard shortcuts
+
+`addAction`, `addKeybinding`, `useActionScope`, `useActionHandler`, `Shortcut` and `action` on a
+Command Center item (Paseo #12122) put a plugin's actions and keys on the app's action and
+keybinding registries. Namespacing, which host runs an action, the per-run runtime and the Settings
+sections are in [Plugin actions](keyboard-shortcuts.md#plugin-actions). Where JAgentDesk differs:
+titles are localized at registration, and the host a plugin's screens last used is remembered under
+`pluginScreensHostKey(pluginId)` by both the sidebar and the screen's host picker. Example:
+`plugin-examples/shortcuts`.
+
 ## Workspace layout
 
 `useWorkspaceLayout(workspaceId)`, `client.workspaceLayout(workspaceId)` and the command contexts'

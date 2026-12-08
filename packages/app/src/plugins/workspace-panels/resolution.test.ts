@@ -29,6 +29,8 @@ function installed(): InstalledPlugin {
         Component: () => null,
       },
     ],
+    actions: [],
+    keybindings: [],
     commandCenterItems: [],
     clientSlashCommands: [],
     attachmentSources: [],

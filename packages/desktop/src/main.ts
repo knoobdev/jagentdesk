@@ -16,13 +16,12 @@ log.initialize({
 
 import { inheritLoginShellEnvAsync } from "./login-shell-env.js";
 import { resolvePathOverride } from "./startup-paths.js";
-import { electronSwitches } from "./electron-flags.js";
 
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { pathToFileURL } from "node:url";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
   app,
@@ -61,7 +60,6 @@ import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { registerDialogHandlers } from "./features/dialogs.js";
 import { registerArgoCdSsoHandlers } from "./features/argocd-sso.js";
 import { registerSignozSignInHandlers } from "./features/signoz-sign-in.js";
-import { registerFigmaLiveSignInHandlers } from "./features/figma-live-sign-in.js";
 import { registerNotificationHandlers } from "./features/notifications.js";
 import { registerOpenerHandlers } from "./features/opener.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
@@ -532,13 +530,15 @@ if (process.platform === "linux" && process.env.APPIMAGE) {
   app.commandLine.appendSwitch("no-sandbox");
 }
 
-// SharedArrayBuffer for FigCraft's threaded editor, plus JAGENTDESK_ELECTRON_FLAGS (see
-// electron-flags.ts). Must run before app.whenReady().
+// Allow users to pass Chromium flags via JAGENTDESK_ELECTRON_FLAGS for debugging
+// rendering issues (e.g. "--disable-gpu --ozone-platform=x11").
+// Must run before app.whenReady().
 const electronFlags = process.env.JAGENTDESK_ELECTRON_FLAGS?.trim();
-for (const [key, value] of electronSwitches(electronFlags)) {
-  app.commandLine.appendSwitch(key, value);
-}
 if (electronFlags) {
+  for (const token of electronFlags.split(/\s+/)) {
+    const [key, ...rest] = token.replace(/^--/, "").split("=");
+    app.commandLine.appendSwitch(key, rest.join("=") || undefined);
+  }
   log.info("[electron-flags]", electronFlags);
 }
 
@@ -1259,6 +1259,27 @@ const browserHostComputerName =
     .trim()
     .slice(0, 120) || "Desktop";
 const browserHostSessionCode = randomBytes(3).toString("hex").toUpperCase();
+
+/** The OS version a host's Connected clients list shows for this desktop (Paseo #11902). */
+function resolveDesktopOsVersion(): string | undefined {
+  if (process.platform === "linux") {
+    try {
+      const content = readFileSync("/etc/os-release", "utf8");
+      const match = content.match(/^PRETTY_NAME=(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))$/m);
+      const prettyName = (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
+      if (prettyName) {
+        return prettyName.slice(0, 48);
+      }
+    } catch {
+      // Fall through to Electron's process.getSystemVersion() when /etc/os-release is unavailable.
+    }
+  }
+  const systemVersion =
+    typeof process.getSystemVersion === "function" ? process.getSystemVersion().trim() : "";
+  return systemVersion ? systemVersion.slice(0, 48) : undefined;
+}
+
+const desktopOsVersion = resolveDesktopOsVersion();
 let browserHostWindowNumber = 0;
 
 async function createWindow(
@@ -1301,6 +1322,8 @@ async function createWindow(
       additionalArguments: [
         `--jagentdesk-browser-host-label=${browserHostLabel}`,
         `--jagentdesk-browser-host-instance-id=${randomUUID()}`,
+        `--jagentdesk-device-name=${browserHostComputerName}`,
+        ...(desktopOsVersion ? [`--jagentdesk-os-version=${desktopOsVersion}`] : []),
       ],
       contextIsolation: true,
       nodeIntegration: false,
@@ -1697,7 +1720,6 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerArgoCdSsoHandlers();
   registerSignozSignInHandlers();
-  registerFigmaLiveSignInHandlers();
   registerNotificationHandlers();
   registerOpenerHandlers();
   registerEditorTargetHandlers();

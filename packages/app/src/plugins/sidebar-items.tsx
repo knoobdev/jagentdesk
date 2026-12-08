@@ -5,6 +5,7 @@ import { resolvePluginIcon } from "./icons";
 import { buildPluginSurfaceRoute, hostIdFromPathname } from "./routes";
 import {
   getPreferredPluginContributionHost,
+  pluginScreensHostKey,
   rememberPluginContributionHost,
 } from "./contribution-host";
 import {
@@ -46,9 +47,10 @@ export function usePluginSidebarNavigation(
   );
   const navigate = useCallback(() => {
     rememberPluginContributionHost(group.key, target.plugin.serverId);
+    rememberPluginContributionHost(pluginScreensHostKey(group.pluginId), target.plugin.serverId);
     onBeforeNavigate?.();
     router.push(route);
-  }, [group.key, onBeforeNavigate, route, target.plugin.serverId]);
+  }, [group.key, group.pluginId, onBeforeNavigate, route, target.plugin.serverId]);
   return { navigate, isActive };
 }
 

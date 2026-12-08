@@ -41,6 +41,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/hover.md](docs/hover.md)                                         | Hover — the canonical pattern (plain View + onPointerEnter/Leave, separate inner Pressable) and the three ways agents break it         |
 | [docs/unistyles.md](docs/unistyles.md)                                 | Unistyles gotchas — `useUnistyles()` is forbidden, alternatives in order                                                               |
 | [docs/floating-panels.md](docs/floating-panels.md)                     | Anchored popovers — Portal/Modal escape for Android, lifecycle gates, keyboard-shared-value, status-bar offset, the flash              |
+| [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md)               | Action and keybinding registries, action scopes, overlay covers, the `destructive` guard, plugin actions, key sources                  |
 | [docs/menus.md](docs/menus.md)                                         | The menu engine — popover vs sheet, submenu pages, hover intent, when a decision earns a submenu                                       |
 | [docs/drag-reorder.md](docs/drag-reorder.md)                           | Drag to reorder — `DraggableList` and its handle, the scroll view that must host the drag, grip placement, phone testing               |
 | [docs/mobile-panels.md](docs/mobile-panels.md)                         | Compact left/center/right panel ownership, worklet motion, gesture revisions, and Fabric constraints                                   |
@@ -56,7 +57,6 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/skills.md](docs/skills.md)                                       | Native skills hub — sources, install scopes, composer use, training                                                                    |
 | [docs/memory.md](docs/memory.md)                                       | Memory built-in — project/global SQLite FTS5 store, auto-inject threshold and caps, tools, "Used N memories"                           |
 | [docs/mcp-manager.md](docs/mcp-manager.md)                             | MCP Manager built-in — install/sign-in/use any MCP server, `mcp_manager.*` protocol, cards, redirects, tool injection, secrets         |
-| [docs/figcraft.md](docs/figcraft.md)                                   | FigCraft built-in — pinned install, srcdoc editor in page-host mode, per-agent MCP, Figma accounts, Save to Figma via Codex native MCP |
 | [docs/kubernetes.md](docs/kubernetes.md)                               | Clusters built-in — resource browser, actions, Helm, per-cluster agent chat                                                            |
 | [docs/signoz.md](docs/signoz.md)                                       | SigNoz built-in — connections, browser sign-in and token refresh, roles, `signoz_*` tools, the cockpit RPC contract, SigNoz endpoints  |
 | [docs/databases.md](docs/databases.md)                                 | Databases built-in — engines, schema browser, data grid, SQL console, agent chat, secret storage                                       |
@@ -96,7 +96,6 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/paseo-port/0.19.0.md](docs/paseo-port/0.19.0.md)                 | Paseo port ledgers (0.19.0; 0.19.1 and 0.19.3 next to it): every upstream PR, its status and the JAgentDesk commit                     |
 | [SECURITY.md](SECURITY.md)                                             | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                                          |
 | [public-docs/security.md](public-docs/security.md)                     | Public security guide — architecture, connection methods, relay encryption, best practices                                             |
-| [docs/figcraft-native.md](docs/figcraft-native.md)                     | FigCraft engine module — napi addon, thread per document, no network, prebuilds, CI, upgrades                                          |
 
 ### Writing docs
 

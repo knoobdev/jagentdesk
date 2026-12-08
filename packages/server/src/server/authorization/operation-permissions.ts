@@ -1,7 +1,11 @@
 import { type SessionInboundMessage, type SessionOutboundMessage } from "../messages.js";
 import { type DaemonPermission } from "./index.js";
 
-export type PermissionRequirement = DaemonPermission | readonly DaemonPermission[] | null;
+export type PermissionRequirement =
+  | DaemonPermission
+  | readonly DaemonPermission[]
+  | { readonly all: readonly DaemonPermission[] }
+  | null;
 
 type InboundOperation = SessionInboundMessage["type"];
 
@@ -137,36 +141,6 @@ const INBOUND_PERMISSION = {
   "argocd.app.confirm_pruning.request": "daemon.manage",
   "argocd.app.resource_action.request": "daemon.manage",
   "argocd.cluster_links.set.request": "daemon.manage",
-  // FigCraft (spec 48 / ADR-0086): reads need daemon.read; design file writes workspace.write;
-  // install, Figma accounts and Save to Figma daemon.manage.
-  "figcraft.get_status.request": "daemon.read",
-  "figcraft.install.retry.request": "daemon.manage",
-  "figcraft.files.list.request": "daemon.read",
-  "figcraft.files.read.request": "daemon.read",
-  "figcraft.files.write.request": "workspace.write",
-  "figcraft.files.create.request": "workspace.write",
-  "figcraft.files.import.request": "workspace.write",
-  "figcraft.files.inspect.request": "daemon.read",
-  "figcraft.render.request": "daemon.read",
-  "figcraft.export.request": "daemon.read",
-  "figcraft.web.get_asset.request": "daemon.read",
-  "figcraft.figma.teams.add.request": "daemon.manage",
-  "figcraft.figma.browse.request": "daemon.read",
-  "figcraft.figma.open.request": "workspace.write",
-  "figcraft.figma.open.cancel.request": "workspace.write",
-  "figcraft.figma.save.request": "daemon.manage",
-  "figcraft.figma.accounts.list.request": "daemon.read",
-  "figcraft.figma.accounts.connect.request": "daemon.manage",
-  "figcraft.figma.accounts.remove.request": "daemon.manage",
-  "figcraft.figma.comments.list.request": "daemon.read",
-  "figcraft.figma.comments.add.request": "daemon.manage",
-  "figcraft.figma.comments.resolve.request": "daemon.manage",
-  "figcraft.figma.presence.watch.request": "daemon.read",
-  "figcraft.figma.presence.unwatch.request": "daemon.read",
-  "figcraft.figma.write_access.get_status.request": "daemon.read",
-  "figcraft.figma.write_access.begin.request": "daemon.manage",
-  "figcraft.figma.live.set_enabled.request": "daemon.manage",
-  "figcraft.figma.live.sign_in.request": "daemon.manage",
   // MCP Manager (spec 46 / ADR-0078): reads need daemon.read; installs, sign-in and removal
   // daemon.manage; an agent's "using" list is the agent's workspace state.
   "mcp_manager.servers.list.request": "daemon.read",
@@ -388,6 +362,7 @@ const INBOUND_PERMISSION = {
   create_terminal_request: "workspace.write",
   "daemon.config.reload.request": "daemon.manage",
   "daemon.get_pairing_offer.request": "access.manage",
+  "daemon.auth.password.set.request": { all: ["daemon.manage", "access.manage"] },
   "daemon.clients.list.request": "access.manage",
   "host.tsnet.get_status.request": "daemon.read",
   "host.tsnet.login.request": "daemon.manage",
@@ -978,6 +953,7 @@ const INBOUND_PERMISSION = {
 } as const satisfies Record<InboundOperation, PermissionRequirement>;
 
 const OUTBOUND_PERMISSION = {
+  "daemon.auth.password.set.response": { all: ["daemon.manage", "access.manage"] },
   "daemon.clients.list.response": "access.manage",
   "host.tsnet.get_status.response": "daemon.read",
   "host.tsnet.login.response": "daemon.manage",
@@ -1125,41 +1101,6 @@ const OUTBOUND_PERMISSION = {
   "argocd.instances.changed": "daemon.read",
   "argocd.sso.delegate_requested": "daemon.manage",
   // Sentry (spec 44 / ADR-0070).
-  // FigCraft (spec 48 / ADR-0086).
-  "figcraft.get_status.response": "daemon.read",
-  "figcraft.install.retry.response": "daemon.manage",
-  "figcraft.files.list.response": "daemon.read",
-  "figcraft.files.read.response": "daemon.read",
-  "figcraft.files.write.response": "workspace.write",
-  "figcraft.files.create.response": "workspace.write",
-  "figcraft.files.import.response": "workspace.write",
-  "figcraft.files.inspect.response": "daemon.read",
-  "figcraft.render.response": "daemon.read",
-  "figcraft.export.response": "daemon.read",
-  "figcraft.web.get_asset.response": "daemon.read",
-  "figcraft.figma.teams.add.response": "daemon.manage",
-  "figcraft.figma.browse.response": "daemon.read",
-  "figcraft.figma.open.response": "workspace.write",
-  "figcraft.figma.open.cancel.response": "workspace.write",
-  "figcraft.figma.save.response": "daemon.manage",
-  "figcraft.status.changed": "daemon.read",
-  "figcraft.file.changed": "daemon.read",
-  "figcraft.figma.save.progress": "daemon.read",
-  "figcraft.figma.open.progress": "daemon.read",
-  "figcraft.figma.accounts.changed": "daemon.read",
-  "figcraft.figma.accounts.list.response": "daemon.read",
-  "figcraft.figma.accounts.connect.response": "daemon.manage",
-  "figcraft.figma.accounts.remove.response": "daemon.manage",
-  "figcraft.figma.comments.list.response": "daemon.read",
-  "figcraft.figma.comments.add.response": "daemon.manage",
-  "figcraft.figma.comments.resolve.response": "daemon.manage",
-  "figcraft.figma.presence.watch.response": "daemon.read",
-  "figcraft.figma.presence.unwatch.response": "daemon.read",
-  "figcraft.figma.presence": "daemon.read",
-  "figcraft.figma.write_access.get_status.response": "daemon.read",
-  "figcraft.figma.write_access.begin.response": "daemon.manage",
-  "figcraft.figma.live.set_enabled.response": "daemon.manage",
-  "figcraft.figma.live.sign_in.response": "daemon.manage",
   // MCP Manager (spec 46 / ADR-0078).
   "mcp_manager.servers.list.response": "daemon.read",
   "mcp_manager.servers.get.response": "daemon.read",

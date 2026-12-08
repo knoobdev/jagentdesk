@@ -66,6 +66,8 @@ function installed(serverId: string, themes: PluginThemeContribution[]): Install
     composerItems: [],
     newWorkspaceItems: [],
     workspacePanels: [],
+    actions: [],
+    keybindings: [],
     commandCenterItems: [],
     clientSlashCommands: [],
     attachmentSources: [],

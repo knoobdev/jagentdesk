@@ -67,9 +67,11 @@ export function createDaemonCommand(): Command {
   addJsonOption(
     daemon
       .command("set-password")
-      .description("Prompt for and save a hashed daemon password to config.json"),
+      .description("Set, change, or remove the daemon password (applies live when running)"),
   )
     .option("--home <path>", "JAgentDesk home directory (default: ~/.jagentdesk)")
+    .option("--host <host>", "Change the password of a running daemon at this address")
+    .option("--remove", "Remove the daemon password")
     .action(withOutput(runSetPasswordCommand));
 
   return daemon;

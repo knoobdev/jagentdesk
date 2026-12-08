@@ -1,11 +1,12 @@
 import { Text, View } from "react-native";
-import { ArrowLeftToLine, LogIn, RotateCw, Settings, Trash2 } from "lucide-react-native";
+import { ArrowLeftToLine, KeyRound, LogIn, RotateCw, Settings, Trash2 } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatConnectionStatus } from "@/utils/daemons";
+import { resolveHostPasswordRefusal } from "@/hosts/host-password-refusal";
 import type {
   WorkspaceLoadingSource,
   WorkspaceRouteState,
@@ -21,6 +22,7 @@ interface WorkspaceRouteStateActions {
   onRetryHost: () => void;
   onManageHost: () => void;
   onRelogin: () => void;
+  onEnterPassword: () => void;
   onRemoveHost: () => void;
   onRecreateLocalHost: () => void;
   onDismissMissingWorkspace: () => void;
@@ -67,6 +69,7 @@ export function renderWorkspaceRouteGate(input: {
           onRetry={input.actions.onRetryHost}
           onManageHost={input.actions.onManageHost}
           onRelogin={input.actions.onRelogin}
+          onEnterPassword={input.actions.onEnterPassword}
           onRemoveHost={input.actions.onRemoveHost}
         />
       );
@@ -243,15 +246,19 @@ function WorkspaceUnreachable({
   onRetry,
   onManageHost,
   onRelogin,
+  onEnterPassword,
   onRemoveHost,
 }: {
   state: Extract<WorkspaceRouteState, { kind: "unreachable" }>;
   onRetry: () => void;
   onManageHost: () => void;
   onRelogin: () => void;
+  onEnterPassword: () => void;
   onRemoveHost: () => void;
 }) {
   const { t } = useTranslation();
+  // Paseo #11895: a Direct password refusal is recovered here, without leaving the route.
+  const passwordRefusal = resolveHostPasswordRefusal(state);
   const canRetry = state.connectionStatus === "offline" || state.connectionStatus === "error";
   const isConnecting = state.connectionStatus === "connecting" || state.connectionStatus === "idle";
 
@@ -287,7 +294,23 @@ function WorkspaceUnreachable({
       </View>
       {canRetry ? (
         <View style={styles.actions}>
-          <Button size="sm" variant="default" leftIcon={RotateCw} onPress={onRetry}>
+          {passwordRefusal ? (
+            <Button
+              size="sm"
+              variant="default"
+              leftIcon={KeyRound}
+              onPress={onEnterPassword}
+              testID="workspace-enter-password"
+            >
+              {t("hostPasswordRefusal.enterAction")}
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant={passwordRefusal ? "outline" : "default"}
+            leftIcon={RotateCw}
+            onPress={onRetry}
+          >
             {t("common.actions.retry")}
           </Button>
           {state.isTailnet ? (

@@ -1,6 +1,7 @@
 import { useProviderIcons } from "@/components/provider-icons";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { Bot, Sparkles } from "lucide-react-native";
 import {
   type AgentMode,
   type AgentProvider,
@@ -123,6 +124,8 @@ export function useAgentControlCommandCenterActions(input: {
         provider: controls.provider ?? null,
         labels: buildAgentControlContributionLabels(t),
         icons: {
+          model: getCommandCenterIcon(Bot),
+          profiles: getCommandCenterIcon(Sparkles),
           profile: getProfileCommandCenterIcon,
           provider: (provider) => getCommandCenterIcon(getProviderIcon(provider)),
           thinking: getCommandCenterIcon(ThinkingIcon),

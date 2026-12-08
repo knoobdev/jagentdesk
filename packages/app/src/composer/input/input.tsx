@@ -54,11 +54,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { useIosHardwareKeyboardSubmit } from "@/hooks/use-ios-hardware-keyboard-submit";
 import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
-import { type MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
 import { getIsElectron, isWeb, isNative } from "@/constants/platform";
 import { isRasterImageFile } from "@/attachments/file-types";
@@ -96,6 +95,7 @@ import {
   resolvePresentedActionKind,
   resolvePrimaryActionKind,
   type PrimaryActionKind,
+  type MessageInputKeyboardActionKind,
 } from "./state";
 import { useHardwareKeyboardPresent, useKeyboardFocusSurface } from "@/keyboard";
 import { type SendShortcut } from "@/hooks/use-settings";
@@ -1376,9 +1376,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const discGlyphSize = TOOLBAR_DISC_GLYPH_SIZES[controlSizing];
     const toast = useToast();
     const voice = useVoiceOptional();
-    const voiceMuteToggleKeys = useShortcutKeys("voice-mute-toggle");
-    const dictationToggleKeys = useShortcutKeys("dictation-toggle");
-    const focusInputKeys = useShortcutKeys("focus-message-input");
+    const voiceMuteToggleKeys = useShortcutKeys("jagentdesk/message-input.voice-mute-toggle");
+    const dictationToggleKeys = useShortcutKeys("jagentdesk/message-input.dictation-toggle");
+    const focusInputKeys = useShortcutKeys("jagentdesk/message-input.focus");
     const [isInputFocused, setIsInputFocused] = useState(false);
     useKeyboardFocusSurface("message-input", isInputFocused && isPaneFocused);
     // Web text is DOM-owned between deferred draft publications. The action button only needs

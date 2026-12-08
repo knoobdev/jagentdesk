@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  comboStringToShortcutKeys,
   keyComboToString,
   keyboardEventToComboString,
   parseShortcutString,
@@ -105,5 +106,13 @@ describe("parseShortcutString round-trips punctuation keys", () => {
     expect(combo.meta).toBe(true);
     expect(combo.code).toBe("Minus");
     expect(keyComboToString(combo)).toBe("Cmd+-");
+  });
+});
+
+describe("comboStringToShortcutKeys", () => {
+  it("drops the Shift that a shifted character already implies (Paseo #12122)", () => {
+    expect(comboStringToShortcutKeys("Shift+?")).toEqual(["?"]);
+    expect(comboStringToShortcutKeys("Cmd+Shift+?")).toEqual(["mod", "?"]);
+    expect(comboStringToShortcutKeys("Shift+/")).toEqual(["shift", "/"]);
   });
 });

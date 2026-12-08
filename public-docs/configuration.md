@@ -136,15 +136,17 @@ Legacy fields `log.level` and `log.format` are still supported and map to the ne
 
 ## Password authentication
 
-You can require a password to connect to the daemon. When set, all HTTP and WebSocket clients must authenticate. Only the `/api/health` liveness endpoint is exempt, so that process supervisors and load balancers can probe without credentials.
+You can require a password for Direct connections to the daemon. When set, all HTTP and Direct WebSocket clients must authenticate. Only the `/api/health` liveness endpoint is exempt, so that process supervisors and load balancers can probe without credentials. Devices paired over Tailscale or the relay keep their own device authentication and do not use the password.
 
-The easiest way to set a password is with the CLI:
+Set, change or remove the password while the daemon runs, from the app (Settings → host → Pair device → Access → Password) or the CLI:
 
 ```bash
-jagentdesk daemon set-password
+jagentdesk daemon set-password            # set or change
+jagentdesk daemon set-password --remove   # remove
+jagentdesk daemon set-password --host 192.168.1.10:6767   # a daemon on another machine
 ```
 
-This prompts for a password, writes the bcrypt hash to `config.json`, and tells you to restart the daemon.
+A running daemon applies the change at once and closes every other Direct session; they reconnect with the new password. Changing or removing an existing password needs the current one: the CLI sends `JAGENTDESK_PASSWORD` (or the host URI's `password=`). When the daemon is stopped, the command writes the bcrypt hash to `config.json` for the next start. An app connected to a host whose password changed shows **Enter password** where the connection failed, so you can enter the new one without leaving the workspace.
 
 Alternatively, set the `JAGENTDESK_PASSWORD` environment variable (plaintext, hashed automatically at startup):
 
@@ -164,7 +166,7 @@ Or write the hash directly in `config.json`:
 }
 ```
 
-After setting a password, restart the daemon for the change to take effect.
+A password from `JAGENTDESK_PASSWORD` cannot be changed from the app or CLI; change the variable and restart. An edit to `config.json` takes effect on restart.
 
 ### Connecting with a password
 

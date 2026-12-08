@@ -514,6 +514,20 @@ export class DaemonConfigStore {
     };
   }
 
+  /**
+   * Writes the daemon password hash (or removes it with `null`) without touching the rest of
+   * config.json. The live `DaemonPasswordStore` owns the in-memory hash; this only persists it.
+   */
+  public persistAuthPasswordHash(hash: string | null): Promise<void> {
+    const persisted = loadPersistedConfig(this.jagentdeskHome, this.logger);
+    savePersistedConfig(
+      this.jagentdeskHome,
+      applyAuthPasswordHashToPersisted(persisted, hash),
+      this.logger,
+    );
+    return Promise.resolve();
+  }
+
   private persistConfig(
     config: MutableDaemonConfig,
     removeProviders: readonly string[],
@@ -529,6 +543,27 @@ export class DaemonConfigStore {
     savePersistedConfig(this.jagentdeskHome, nextPersisted, this.logger);
     return persisted;
   }
+}
+
+function applyAuthPasswordHashToPersisted(
+  persisted: PersistedConfig,
+  hash: string | null,
+): PersistedConfig {
+  const nextDaemon: NonNullable<PersistedConfig["daemon"]> = { ...persisted.daemon };
+  if (hash !== null) {
+    nextDaemon.auth = { ...nextDaemon.auth, password: hash };
+  } else if (nextDaemon.auth) {
+    const { password: _removed, ...restAuth } = nextDaemon.auth;
+    if (Object.keys(restAuth).length > 0) {
+      nextDaemon.auth = restAuth;
+    } else {
+      delete nextDaemon.auth;
+    }
+  }
+  const { daemon: _prevDaemon, ...restPersisted } = persisted;
+  return Object.keys(nextDaemon).length > 0
+    ? { ...restPersisted, daemon: nextDaemon }
+    : restPersisted;
 }
 
 type PluginSources = NonNullable<MutableDaemonConfig["plugins"]>;

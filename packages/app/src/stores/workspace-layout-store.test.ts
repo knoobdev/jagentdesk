@@ -1489,6 +1489,26 @@ describe("workspace-layout-store actions", () => {
     expect(findPaneContainingTab(layout.root, "agent_agent-1")?.id).toBe(splitPaneId);
   });
 
+  it("opens auto-opened agent tabs in the order the snapshot lists them", () => {
+    const workspaceKey = createWorkspaceKey();
+
+    workspaceLayoutStore.getState().reconcileTabs(workspaceKey, {
+      agentsHydrated: true,
+      terminalsHydrated: true,
+      activeAgentIds: ["agent-z", "agent-a", "agent-m"],
+      autoOpenAgentIds: ["agent-z", "agent-a", "agent-m"],
+      knownAgentIds: ["agent-z", "agent-a", "agent-m"],
+      standaloneTerminalIds: [],
+      hasActivePendingDraftCreate: false,
+    });
+
+    const layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+    const agentTabIds = collectAllTabs(layout.root)
+      .filter((tab) => tab.target.kind === "agent")
+      .map((tab) => tab.tabId);
+    expect(agentTabIds).toEqual(["agent_agent-z", "agent_agent-a", "agent_agent-m"]);
+  });
+
   it("reconcileTabs canonicalizes duplicates and prunes stale entity tabs from hydrated snapshots", () => {
     const workspaceKey = createWorkspaceKey();
 

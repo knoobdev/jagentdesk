@@ -60,6 +60,7 @@ import { type JsonValue } from "@jagentdesk/protocol/agent-types";
 import type { ActiveTurnBehavior } from "@jagentdesk/protocol/messages";
 
 export { DaemonClient };
+export { DaemonRpcError } from "./daemon-client.js";
 export { AgentQueueCollection } from "@jagentdesk/protocol/sync/resources";
 export type {
   SyncCollectionDescriptor,
@@ -127,6 +128,9 @@ export type ConnectionState =
   | { status: "disconnected"; reason?: string }
   | { status: "disposed" };
 
+import type { FrameCodec } from "@jagentdesk/protocol/frame-transport";
+export type { FrameCodec } from "@jagentdesk/protocol/frame-transport";
+
 export interface JAgentDeskLogger {
   debug(obj: object, msg?: string): void;
   info(obj: object, msg?: string): void;
@@ -135,6 +139,7 @@ export interface JAgentDeskLogger {
 }
 
 export interface JAgentDeskClientConfig {
+  frameCodecs?: readonly FrameCodec[];
   url: string;
   clientId?: string;
   appVersion?: string;

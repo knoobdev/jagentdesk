@@ -54,4 +54,12 @@ export function markInlineImages(node) {
   }
   node.children?.forEach(markInlineImages);
 }
+
+/** Returns true when the parsed AST contains at least one LaTeX math node. */
+export function hasMathNode(node) {
+  if (node.type === 'LatexMathInline' || node.type === 'LatexMathDisplay') {
+    return true;
+  }
+  return node.children?.some(hasMathNode) ?? false;
+}
 //# sourceMappingURL=utils.js.map

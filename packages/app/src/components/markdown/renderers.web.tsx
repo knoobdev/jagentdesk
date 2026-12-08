@@ -1,10 +1,11 @@
 import { MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE } from "@/assistant-selection-copy/markup";
 import { Text } from "react-native";
 import { forwardRef, useContext, useMemo, type ComponentProps } from "react";
-import type {
-  CodeBlockRendererProps,
-  LinkRendererProps,
-  MarkdownRenderers,
+import {
+  registerKaTeXStyleLoader,
+  type CodeBlockRendererProps,
+  type LinkRendererProps,
+  type MarkdownRenderers,
 } from "react-native-enriched-markdown";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useFileLink } from "@/assistant-file-links";
@@ -109,6 +110,11 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.normal,
   },
 }));
+
+registerKaTeXStyleLoader(async () => {
+  const mod = await import("./katex-styles.web");
+  mod.ensureKaTeXStyles();
+});
 
 export const WEB_RENDERERS: MarkdownRenderers = {
   codeBlock: WebCodeBlock,

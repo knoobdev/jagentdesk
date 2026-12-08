@@ -1,7 +1,47 @@
 import { actionsWithoutPrimary, type GitAction, type GitActions } from "@/git/policy";
-import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import type { CommandCenterContribution, CommandCenterIcon } from "./contributions";
+import { COMMAND_CENTER_FILES_SUBLIST_ID } from "./sublist";
+
+export interface WorkspaceFileSearchContributionInput {
+  sectionTitle: string;
+  title: string;
+  placeholder: string;
+  icon?: CommandCenterIcon;
+  shortcutKeys?: ShortcutKey[][];
+}
+
+/**
+ * Single owner of the `Search files` Command Center action and sub-list definition. Registered
+ * whenever a workspace route is active (even while the workspace directory is still loading).
+ * JAgentDesk replaces the old Files tab with this sub-list (Paseo #12115).
+ */
+export function buildWorkspaceFileSearchContribution(
+  input: WorkspaceFileSearchContributionInput,
+): CommandCenterContribution {
+  return {
+    id: "search-files",
+    group: "workspace",
+    groupRank: -1,
+    rank: 0.5,
+    keywords: ["search", "files", "find", "open", "quick", "path"],
+    visibility: "always",
+    presentation: {
+      kind: "action",
+      title: input.title,
+      sectionTitle: input.sectionTitle,
+      icon: input.icon,
+      shortcutKeys: input.shortcutKeys,
+      testId: "command-center-search-files",
+    },
+    sublist: {
+      kind: "workspace-files",
+      id: COMMAND_CENTER_FILES_SUBLIST_ID,
+      title: input.title,
+      placeholder: input.placeholder,
+    },
+  };
+}
 
 export interface WorkspaceCommandCenterLabels {
   section: string;
@@ -25,6 +65,7 @@ export interface WorkspaceCommandCenterIcons {
 
 export interface WorkspaceCommandCenterShortcuts {
   newAgent?: ShortcutKey[][];
+  searchFiles?: ShortcutKey[][];
   newTerminal?: ShortcutKey[][];
   splitRight?: ShortcutKey[][];
   splitDown?: ShortcutKey[][];
@@ -41,7 +82,8 @@ export interface WorkspaceCommandCenterSource {
     canSplitPanes: boolean;
     canOpenBrowserTabs: boolean;
   };
-  dispatch(action: KeyboardActionDefinition): void;
+  /** Runs a core action by id (Paseo #12122): the workspace screen mounts its handler. */
+  dispatch(actionId: string): void;
   runGitAction(action: GitAction): void;
   archiveWorkspace: (() => void) | null;
 }
@@ -79,7 +121,7 @@ function buildWorkspaceAction(input: {
   keywords: readonly string[];
   icon?: CommandCenterIcon;
   shortcutKeys?: ShortcutKey[][];
-  action: KeyboardActionDefinition;
+  actionId: string;
   visibility: "always" | "query";
 }): CommandCenterContribution {
   return {
@@ -89,7 +131,7 @@ function buildWorkspaceAction(input: {
     rank: input.rank,
     keywords: input.keywords,
     visibility: input.visibility,
-    run: () => input.source.dispatch(input.action),
+    run: () => input.source.dispatch(input.actionId),
     presentation: {
       kind: "action",
       title: input.title,
@@ -141,7 +183,7 @@ export function buildWorkspaceCommandCenterContributions(
       keywords: ["tab", "new", "agent", "chat"],
       icon: source.icons.newAgent,
       shortcutKeys: source.shortcuts.newAgent,
-      action: { id: "workspace.tab.new", scope: "workspace" },
+      actionId: "jagentdesk/workspace.tab.new",
       visibility: "always",
     }),
   ];
@@ -156,7 +198,7 @@ export function buildWorkspaceCommandCenterContributions(
       keywords: ["terminal", "shell", "console"],
       icon: source.icons.newTerminal,
       shortcutKeys: source.shortcuts.newTerminal,
-      action: { id: "workspace.terminal.new", scope: "workspace" },
+      actionId: "jagentdesk/workspace.terminal.new",
       visibility: "query",
     }),
   );
@@ -169,7 +211,7 @@ export function buildWorkspaceCommandCenterContributions(
         title: source.labels.newBrowser,
         keywords: ["browser", "web", "preview"],
         icon: source.icons.newBrowser,
-        action: { id: "workspace.browser.new", scope: "workspace" },
+        actionId: "jagentdesk/workspace.browser.new",
         visibility: "query",
       }),
     );
@@ -184,7 +226,7 @@ export function buildWorkspaceCommandCenterContributions(
         keywords: ["split", "pane", "vertical"],
         icon: source.icons.splitRight,
         shortcutKeys: source.shortcuts.splitRight,
-        action: { id: "workspace.pane.split.right", scope: "workspace" },
+        actionId: "jagentdesk/workspace.pane.split.right",
         visibility: "query",
       }),
       buildWorkspaceAction({
@@ -195,7 +237,7 @@ export function buildWorkspaceCommandCenterContributions(
         keywords: ["split", "pane", "horizontal"],
         icon: source.icons.splitDown,
         shortcutKeys: source.shortcuts.splitDown,
-        action: { id: "workspace.pane.split.down", scope: "workspace" },
+        actionId: "jagentdesk/workspace.pane.split.down",
         visibility: "query",
       }),
     );

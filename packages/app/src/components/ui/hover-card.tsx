@@ -164,7 +164,7 @@ function WebHoverCard({
     [clearGraceTimer, focusInside, open, openNow],
   );
 
-  const setOverlayScope = useOverlayRegistration({
+  const { ref: setOverlayScope } = useOverlayRegistration({
     keys: ["Escape", "ArrowDown", "Enter", " "],
     active: !disabled && open,
     layer,

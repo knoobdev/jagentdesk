@@ -146,7 +146,7 @@ describe("McpManagerService", () => {
     const fake = (id: string, name: string): PluginMcpServer => ({
       id,
       name,
-      pluginId: "figcraft",
+      pluginId: "test-builtin",
       description: name,
       command: `${id} mcp`,
       useWhen: `${name} work`,
@@ -155,15 +155,15 @@ describe("McpManagerService", () => {
       callTool: async () => ({ content: [] }),
     });
     const pluginServers = new PluginMcpServers();
-    pluginServers.register(fake("figcraft", "FigCraft"));
-    pluginServers.register(fake("figma", "Figma"));
-    const off = new Set(["figma"]);
+    pluginServers.register(fake("sketchpad", "Sketchpad"));
+    pluginServers.register(fake("whiteboard", "Whiteboard"));
+    const off = new Set(["whiteboard"]);
     const service = create({ pluginServers, pluginServerToolGroupEnabled: (id) => !off.has(id) });
-    expect(service.list().map((server) => server.id)).toEqual(["figcraft", "figma"]);
-    expect(service.agentPluginServers().map((server) => server.id)).toEqual(["figcraft"]);
+    expect(service.list().map((server) => server.id)).toEqual(["sketchpad", "whiteboard"]);
+    expect(service.agentPluginServers().map((server) => server.id)).toEqual(["sketchpad"]);
     const instruction = mcpManagerInstruction(service, "agent-1");
-    expect(instruction).toContain("mcp__figcraft__*");
-    expect(instruction).not.toContain("mcp__figma__*");
+    expect(instruction).toContain("mcp__sketchpad__*");
+    expect(instruction).not.toContain("mcp__whiteboard__*");
     const before = service.toolsVersion("agent-1");
     off.clear();
     expect(service.toolsVersion("agent-1")).not.toBe(before);

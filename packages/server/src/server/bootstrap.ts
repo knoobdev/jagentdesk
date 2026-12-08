@@ -280,6 +280,7 @@ import { withTerminalCreateHook } from "../terminal/terminal-create-hook.js";
 import { createSshTerminalManager } from "../terminal/ssh-terminal-manager.js";
 import { SshService } from "./ssh/ssh-service.js";
 import { removeRetiredFigmaData } from "./retired-figma-data.js";
+import { removeRetiredFigcraftData } from "./retired-figcraft-data.js";
 import { SshModules } from "./ssh/ssh-modules.js";
 import { SshModules as SshServerModules } from "./ssh/modules.js";
 import { applyTerminalAgentHookSetting } from "../terminal/agent-hooks/terminal-agent-hook-setting.js";
@@ -328,6 +329,7 @@ import {
   isAgentMcpRequestAuthorized,
   type DaemonAuthConfig,
 } from "./auth.js";
+import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
 import { createWebUiMiddleware } from "./web-ui.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import { createGitMutationService } from "./session/git-mutation/git-mutation-service.js";
@@ -564,8 +566,6 @@ export interface JAgentDeskDaemonConfig {
   webUi?: {
     enabled: boolean;
     distDir: string | null;
-    /** COOP/COEP on the app document while FigCraft is on (default true). */
-    crossOriginIsolation?: boolean;
   };
   appBaseUrl?: string;
   auth?: DaemonAuthConfig;
@@ -663,7 +663,6 @@ function mountWebUi(
   app: express.Application,
   config: JAgentDeskDaemonConfig,
   logger: Logger,
-  isFigcraftEnabled: () => boolean,
 ): void {
   app.use(
     createWebUiMiddleware({
@@ -671,10 +670,6 @@ function mountWebUi(
       distDir: config.webUi?.distDir ?? null,
       label: getHostName(),
       logger,
-      // FigCraft's threaded editor needs SharedArrayBuffer; isolation costs cross-origin iframes
-      // in artifacts, so only while FigCraft is on (ADR-0088, docs/figcraft.md).
-      crossOriginIsolation: () =>
-        (config.webUi?.crossOriginIsolation ?? true) && isFigcraftEnabled(),
     }),
   );
 }
@@ -1050,10 +1045,26 @@ export async function createJAgentDeskDaemon(
   // classification and host/CORS handling, but before daemon bearer auth, so
   // static app files load without the daemon password while API/WebSocket calls
   // remain protected.
-  mountWebUi(app, config, logger, () => pluginRuntime.builtin.isEnabled("figcraft"));
+  mountWebUi(app, config, logger);
 
+  // The password store is the live hash authority: HTTP bearer auth, WebSocket upgrades and the
+  // agent MCP endpoint read it on every request, so `daemon.auth.password.set` applies without a
+  // restart.
+  const passwordStore =
+    config.auth?.passwordStore ??
+    new DaemonPasswordStore({
+      initialHash: config.auth?.password,
+      managedByEnv: config.auth?.managedByEnv === true,
+      persistHash: (hash) => daemonConfigStore.persistAuthPasswordHash(hash),
+    });
+  const daemonAuth: DaemonAuthConfig = {
+    getPasswordHash: () => passwordStore.getPasswordHash(),
+    verifyPassword: (token) => passwordStore.verify(token),
+    managedByEnv: passwordStore.getStatus().managedByEnv,
+    passwordStore,
+  };
   app.use(
-    createRequireBearerMiddleware(config.auth, (context) => {
+    createRequireBearerMiddleware(daemonAuth, (context) => {
       logger.warn(context, "Rejected HTTP request with invalid daemon password");
     }),
   );
@@ -1070,6 +1081,7 @@ export async function createJAgentDeskDaemon(
 
   app.get("/api/status", (_req, res) => {
     const machineKind = getCachedHostMachineKind();
+    const passwordStatus = passwordStore.getStatus();
     res.json({
       status: "server_info",
       serverId,
@@ -1077,6 +1089,8 @@ export async function createJAgentDeskDaemon(
       version: daemonVersion,
       ...(machineKind ? { machineKind } : {}),
       listen: formatListenTarget(boundListenTarget ?? listenTarget),
+      passwordConfigured: passwordStatus.configured,
+      passwordManagedByEnv: passwordStatus.managedByEnv,
     });
   });
 
@@ -1799,6 +1813,8 @@ export async function createJAgentDeskDaemon(
   sshService.sessionModules = sshModules;
   logger.info("SSH service initialized");
   await removeRetiredFigmaData({ jagentdeskHome: config.jagentdeskHome, logger });
+  // Before the built-in services open the shared built-in secret store.
+  await removeRetiredFigcraftData({ jagentdeskHome: config.jagentdeskHome, logger });
   const createScheduleLocalWorkspaceExternal = async (input: {
     cwd: string;
     firstAgentContext: FirstAgentContext;
@@ -2217,6 +2233,16 @@ export async function createJAgentDeskDaemon(
     getDaemonTcpPort: () => (boundListenTarget?.type === "tcp" ? boundListenTarget.port : null),
     scheduleService,
     providerSnapshotManager,
+    resolveTargetUsageReports: async (targets) => {
+      if (daemonConfigStore.get().usage?.enabled === false) return targets.map(() => []);
+      const scopes = targets.map((target) =>
+        providerSnapshotManager.resolveTargetUsageScope(target).catch((err) => {
+          logger.warn({ err, provider: target.provider }, "Failed to resolve target usage scope");
+          return null;
+        }),
+      );
+      return pluginRuntime.resolveTargetUsageReports(scopes, { maxWaitMs: 1500 });
+    },
     github,
     workspaceGitService,
     worktreeManagers: pluginRuntime,
@@ -2422,7 +2448,8 @@ export async function createJAgentDeskDaemon(
       // wide open on its agent control plane.
       if (
         !(await isAgentMcpRequestAuthorized({
-          password: config.auth?.password,
+          password: passwordStore.getPasswordHash(),
+          verifyPassword: (token) => passwordStore.verify(token),
           capabilityToken: agentMcpAuthToken,
           authorizationHeader: req.header("authorization"),
         }))
@@ -2627,7 +2654,7 @@ export async function createJAgentDeskDaemon(
                 {
                   host: boundListenTarget.host,
                   port: boundListenTarget.port,
-                  authRequired: !!config.auth?.password,
+                  authRequired: passwordStore.getStatus().configured,
                   elapsed: elapsed(),
                 },
                 `Server listening on http://${boundListenTarget.host}:${boundListenTarget.port}`,
@@ -2636,13 +2663,13 @@ export async function createJAgentDeskDaemon(
               logger.info(
                 {
                   path: boundListenTarget.path,
-                  authRequired: !!config.auth?.password,
+                  authRequired: passwordStore.getStatus().configured,
                   elapsed: elapsed(),
                 },
                 `Server listening on ${boundListenTarget.path}`,
               );
             }
-            if (config.auth?.password) {
+            if (passwordStore.getStatus().configured) {
               logger.info("Daemon password authentication enabled");
             }
 
@@ -2663,7 +2690,7 @@ export async function createJAgentDeskDaemon(
               },
               workspaceAutoName,
               workspaceRuntimeStore,
-              config.auth,
+              daemonAuth,
               speechService,
               terminalManager,
               {

@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -28,7 +27,6 @@ export const ja: TranslationResources = {
   sentry: sentryStrings.ja,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -118,7 +116,7 @@ export const ja: TranslationResources = {
     },
     commandCenter: {
       placeholder:
-        "\u30EF\u30FC\u30AF\u30B9\u30DA\u30FC\u30B9\u3001\u30D5\u30A1\u30A4\u30EB\u3001\u30A2\u30AF\u30B7\u30E7\u30F3\u3092\u691C\u7D22...",
+        "\u30EF\u30FC\u30AF\u30B9\u30DA\u30FC\u30B9\u3068\u30A2\u30AF\u30B7\u30E7\u30F3\u3092\u691C\u7D22...",
       noMatches: "\u4E00\u81F4\u306A\u3057",
       actions: "\u30A2\u30AF\u30B7\u30E7\u30F3",
       workspaces: "\u30EF\u30FC\u30AF\u30B9\u30DA\u30FC\u30B9",
@@ -144,6 +142,15 @@ export const ja: TranslationResources = {
       settingOn: "\u30AA\u30F3",
       settingOff: "\u30AA\u30D5",
       filePlaceholder: "\u30D5\u30A1\u30A4\u30EB\u3092\u691C\u7D22...",
+      modelPlaceholder: "モデルを検索...",
+      profilePlaceholder: "プロファイルを検索...",
+      agent: "エージェント",
+      searchFiles: "ファイルを検索",
+      switchModel: "モデルを切り替え",
+      applyProfile: "プロファイルを適用",
+      themePlaceholder: "テーマを検索...",
+      changeTheme: "テーマを変更",
+      themeSearchKeywords: "テーマ テーマを変更 テーマを切り替え 外観 カラー",
       searchingFiles: "\u30D5\u30A1\u30A4\u30EB\u3092\u691C\u7D22\u4E2D...",
       files: "\u30D5\u30A1\u30A4\u30EB",
       open: "{{name}}\u3092\u958B\u304F",
@@ -152,15 +159,12 @@ export const ja: TranslationResources = {
         "{{name}}\u3092\u30D5\u30A9\u30FC\u30AB\u30B9\u4E2D\u306E\u30DA\u30A4\u30F3\u3067\u958B\u304F",
       groupByProject: "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3067\u30B0\u30EB\u30FC\u30D7\u5316",
       groupByStatus: "\u30B9\u30C6\u30FC\u30BF\u30B9\u3067\u30B0\u30EB\u30FC\u30D7\u5316",
-      placeholderWithoutFiles:
-        "\u30EF\u30FC\u30AF\u30B9\u30DA\u30FC\u30B9\u3068\u30A2\u30AF\u30B7\u30E7\u30F3\u3092\u691C\u7D22...",
       workspacePlaceholder: "\u30EF\u30FC\u30AF\u30B9\u30DA\u30FC\u30B9\u3092\u691C\u7D22...",
       actionPlaceholder: "\u30A2\u30AF\u30B7\u30E7\u30F3\u3092\u691C\u7D22...",
       recentWorkspaces: "\u6700\u8FD1\u306E\u30EF\u30FC\u30AF\u30B9\u30DA\u30FC\u30B9",
       tabs: {
         all: "\u3059\u3079\u3066",
         workspaces: "\u30EF\u30FC\u30AF\u30B9\u30DA\u30FC\u30B9",
-        files: "\u30D5\u30A1\u30A4\u30EB",
         actions: "\u30A2\u30AF\u30B7\u30E7\u30F3",
       },
     },
@@ -1440,6 +1444,7 @@ export const ja: TranslationResources = {
         select: "選択",
         archive: "アーカイブ",
         archiveWorkspace: "ワークスペースをアーカイブ",
+        markAsRead: "既読にする",
         hideFromSidebar: "サイドバーから非表示",
         archiving: "アーカイブ中...",
         hiding: "非表示にしています...",
@@ -1963,6 +1968,74 @@ export const ja: TranslationResources = {
       hostDisconnected: "ホストが接続されていません",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "パスワードが必要です",
+    incorrectTitle: "パスワードが正しくありません",
+    description:
+      "{{hostName}} はこの直接接続でデーモンのパスワードを求めています。再接続するには現在のパスワードを入力してください。",
+    enterAction: "パスワードを入力",
+    fieldLabel: "デーモンのパスワード",
+    connectAction: "接続",
+    connecting: "接続中...",
+    errors: {
+      required: "デーモンのパスワードを入力してください。",
+      incorrect: "そのパスワードは受け付けられませんでした。",
+    },
+  },
+  daemonPassword: {
+    access: {
+      title: "アクセス",
+      passwordLabel: "パスワード",
+      passwordNotSetSummary: "未設定",
+      passwordNotSetHint: "このホストに直接到達できる人は誰でも接続できます",
+      passwordSetSummary: "設定済み",
+      passwordSetHint: "直接接続に必要です",
+      passwordEnvSummary: "環境変数で設定",
+      passwordEnvHint: "このホストの JAGENTDESK_PASSWORD で管理されています",
+    },
+    password: {
+      setTitle: "パスワードを設定",
+      changeTitle: "パスワードを変更",
+      removeTitle: "パスワードを削除",
+      setAction: "パスワードを設定",
+      setting: "設定中...",
+      saveAction: "パスワードを保存",
+      saving: "保存中...",
+      removeAction: "パスワードを削除",
+      removing: "削除中...",
+      show: "パスワードを表示",
+      hide: "パスワードを隠す",
+      setInfo:
+        "他の直接接続はすぐに切断され、このパスワードが必要になります。ペアリング済みのデバイスとこのデバイスは接続されたままです。",
+      changeInfo:
+        "他の直接接続はすぐに切断され、新しいパスワードが必要になります。ペアリング済みのデバイスとこのデバイスは接続されたままです。",
+      removeWarning:
+        "このホストのアドレスに到達できる人は誰でもパスワードなしで接続できるようになります。ペアリング済みのデバイスには影響しません。",
+      fields: {
+        current: "現在のパスワード",
+        new: "新しいパスワード",
+        confirm: "パスワードの確認",
+        confirmNew: "新しいパスワードの確認",
+      },
+      errors: {
+        currentRequired: "現在のパスワードを入力してください。",
+        currentIncorrect: "現在のパスワードが正しくありません。",
+        tooShort: "8文字以上入力してください。",
+        tooLong: "パスワードは72バイト以下にしてください。",
+        mismatch: "パスワードが一致しません。",
+      },
+      toast: {
+        set: "パスワードを設定しました。",
+        setDisconnectedOne: "パスワードを設定しました。他の1台のデバイスを切断しました。",
+        setDisconnectedOther: "パスワードを設定しました。他の{{count}}台のデバイスを切断しました。",
+        updated: "パスワードを更新しました。",
+        updatedDisconnectedOne: "パスワードを更新しました。他の1台のデバイスを切断しました。",
+        updatedDisconnectedOther:
+          "パスワードを更新しました。他の{{count}}台のデバイスを切断しました。",
+        removed: "パスワードを削除しました。",
+      },
+    },
+  },
   connectedClients: {
     title: "接続中のクライアント",
     thisDevice: "このデバイス",
@@ -2204,6 +2277,9 @@ export const ja: TranslationResources = {
     archiveFinishedTooltip: "完了した項目をアーカイブ",
   },
   panels: {
+    renderError: {
+      title: "このパネルを表示できません",
+    },
     draft: {
       newAgent: "新しいエージェント",
       creatingAgent: "エージェントを作成中",
@@ -2347,6 +2423,7 @@ export const ja: TranslationResources = {
     },
     backToWorkspace: "戻る",
     addHost: "ホストを追加",
+    manageHosts: "ホストを管理",
     enableBuiltInDaemon: "組み込みデーモンを有効にする",
     projects: "プロジェクト",
     projectList: {
@@ -2747,11 +2824,14 @@ export const ja: TranslationResources = {
       unavailableOnMobile: "キーボードショートカットはデスクトップでのみ利用できます",
       capturePrompt: "ショートカットを押してください...",
       captureIndexPrompt: "最後に1〜9の数字を入力してください。",
+      captureRefused: "このショートカットは入力中に使うため、Ctrl、Cmd、Altのいずれかが必要です。",
+      collidesWith: "{{actions}} でも使われています",
       unassigned: "未設定",
       actions: {
         done: "完了",
         cancel: "キャンセル",
         rebind: "再割り当て",
+        clear: "クリア",
         reset: "リセット",
         resetAll: "すべてリセット",
       },
@@ -2770,6 +2850,8 @@ export const ja: TranslationResources = {
         newTab: "新しいタブ",
         closeCurrentTab: "現在のタブを閉じる",
         jumpToWorkspace: "ワークスペースにジャンプ",
+        switchRecentWorkspace: "最近のワークスペースを切り替え",
+        switchRecentWorkspaceReverse: "最近のワークスペースを切り替え（逆順）",
         jumpToTab: "タブにジャンプ",
         previousWorkspace: "前のワークスペース",
         nextWorkspace: "次のワークスペース",
@@ -2805,7 +2887,7 @@ export const ja: TranslationResources = {
         sendMessage: "メッセージを送信",
         queueMessage: "メッセージをキューに追加",
         muteUnmuteVoiceMode: "音声モードのミュートを切り替え",
-        switchProject: "プロジェクトを切り替え",
+        searchFiles: "ファイルを検索",
       },
       helpNotes: {
         showKeyboardShortcuts:
@@ -4033,6 +4115,18 @@ export const ja: TranslationResources = {
       hoursAgo: "{{value}}時間前",
       minutesAgo: "{{value}}分前",
       updated: "更新: {{relativeTime}}",
+    },
+  },
+  workspaceSwitcher: {
+    title: "最近のワークスペース",
+    empty: "最近のワークスペースはありません",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "移動",
+      jump: "ジャンプ",
+      releaseKey: "{{modifier}}を離す",
+      switch: "切り替え",
+      cancel: "キャンセル",
     },
   },
 } as const;

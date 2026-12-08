@@ -1,3 +1,4 @@
+import { ActionScope } from "@/actions";
 import { type KeyboardInputEvent, useOverlayRegistration } from "@/keyboard";
 import {
   forwardRef,
@@ -738,7 +739,8 @@ export function AdaptiveModalSheet({
     () => ["Escape", ...(keyboard?.keys ?? []).filter((key) => key !== "Escape")],
     [keyboard?.keys],
   );
-  const setOverlayScope = useOverlayRegistration({
+  const overlayHandle = useOverlayRegistration({
+    name: "jagentdesk/dialog",
     keys: overlayKeys,
     active: visible,
     layer: modalLayer,
@@ -813,11 +815,13 @@ export function AdaptiveModalSheet({
         presentation={presentation}
         contextBridge={contextBridge}
       >
-        {sizeContentToCurrentSnapPoint ? (
-          <BottomSheetVisibleContent>{sheetContent}</BottomSheetVisibleContent>
-        ) : (
-          sheetContent
-        )}
+        <ActionScope activation={overlayHandle.actionScope}>
+          {sizeContentToCurrentSnapPoint ? (
+            <BottomSheetVisibleContent>{sheetContent}</BottomSheetVisibleContent>
+          ) : (
+            sheetContent
+          )}
+        </ActionScope>
       </IsolatedBottomSheetModal>
     );
   }
@@ -852,8 +856,8 @@ export function AdaptiveModalSheet({
         style={ABSOLUTE_FILL_STYLE}
         onPress={onClose}
       />
-      <View ref={setOverlayScope} style={desktopCardStyle} role="dialog" aria-modal tabIndex={-1}>
-        {cardInner}
+      <View ref={overlayHandle.ref} style={desktopCardStyle} role="dialog" aria-modal tabIndex={-1}>
+        <ActionScope activation={overlayHandle.actionScope}>{cardInner}</ActionScope>
       </View>
     </View>
   );

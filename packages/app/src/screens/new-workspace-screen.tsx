@@ -70,8 +70,7 @@ import {
   useWorkspaceDraftSubmissionStore,
   type PendingWorkspaceDraftSetup,
 } from "@/stores/workspace-draft-submission-store";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import { type KeyboardActionId } from "@/keyboard/keyboard-action-dispatcher";
+import { useActionHandler, useActionScope } from "@/actions";
 import { useFormPreferences } from "@/hooks/use-form-preferences";
 import { type CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -222,8 +221,7 @@ function noopChangeAttachments() {}
 function noopClearDraft() {}
 const getTerminalDraftRevision = () => 0;
 
-// Stable reference so the keyboard-action handler doesn't re-register each render.
-const PROJECT_PICK_ACTIONS: readonly KeyboardActionId[] = ["workspace.project.pick"];
+const PROJECT_PICK_ACTIONS = ["jagentdesk/workspace.project.pick"] as const;
 
 interface WorkspaceIsolationState {
   isolation: "local" | "worktree";
@@ -1294,17 +1292,11 @@ export function NewWorkspaceScreen({
   // Cmd/Ctrl+P opens the project picker with its search focused so the user can
   // switch projects from the keyboard. Registered only while this screen is
   // mounted, so the shortcut doesn't swallow the browser's native print
-  // elsewhere; gated on having projects to pick.
-  const handleProjectPick = useCallback(() => {
-    openProjectPicker();
-    return true;
-  }, [openProjectPicker]);
-  useKeyboardActionHandler({
-    handlerId: "new-workspace-project-pick",
-    actions: PROJECT_PICK_ACTIONS,
+  // elsewhere; gated on having projects to pick. The screen's scope takes it.
+  const actionScope = useActionScope("jagentdesk/new-workspace", { active: true });
+  useActionHandler(PROJECT_PICK_ACTIONS, openProjectPicker, {
+    scope: actionScope,
     enabled: projectPickerOptions.length > 0,
-    priority: 0,
-    handle: handleProjectPick,
   });
 
   const openIsolationPicker = useCallback(() => {

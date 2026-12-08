@@ -2,6 +2,7 @@ import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { resolveAppClientInfo } from "@/devices/client-info";
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { createHostLogger } from "./host-logger";
+import { createAppFrameCodecs } from "./frame-codecs";
 import {
   nativeWebSocketFactory,
   defaultWebSocketFactory,
@@ -628,6 +629,7 @@ function createDefaultDeps(
         appVersion: resolveAppVersion() ?? undefined,
         runtimeGeneration,
         capabilities: appCapabilities,
+        frameCodecs: createAppFrameCodecs(),
         logger: createHostLogger(() => host.serverId),
       };
       if (connection.type === "routed") {
@@ -674,6 +676,16 @@ function createDefaultDeps(
       const proxyAddress = tailscaleAdapter.getProxyAddress?.(connection.tailnetAddress) ?? null;
       return new DaemonClient({
         ...base,
+        // The Tailscale proxy listens on loopback but carries the bytes across the tailnet, so
+        // list the codecs explicitly: a loopback URL alone would turn compression off (Paseo #12134).
+        ...(proxyAddress
+          ? {
+              capabilities: {
+                ...appCapabilities,
+                frame_codecs: base.frameCodecs.map((codec) => codec.id),
+              },
+            }
+          : {}),
         url: `${buildDaemonWebSocketUrl(proxyAddress ?? connection.tailnetAddress, {
           useTls: connection.useTls ?? false,
         })}?paired=1`,
@@ -700,6 +712,7 @@ function createDefaultDeps(
           ),
           reconnect: { enabled: false },
           appVersion: resolveAppVersion() ?? undefined,
+          frameCodecs: createAppFrameCodecs(),
         });
         try {
           await client.connect();
@@ -2458,6 +2471,22 @@ export class HostRuntimeStore {
     await this.updateHost(serverId, (host) => ({ ...host, label }));
   }
 
+  /**
+   * Stores a daemon password change (Paseo #11892) on this host's Direct TCP routes, which then
+   * reconnect with it. Relay, Tailscale and local socket/pipe routes never carry the password.
+   * `null` or an empty password removes it.
+   */
+  async setHostDirectPassword(serverId: string, password: string | null): Promise<void> {
+    await this.updateHost(serverId, (host) => ({
+      ...host,
+      connections: host.connections.map((connection) => {
+        if (connection.type !== "directTcp") return connection;
+        const { password: _previous, ...rest } = connection;
+        return password ? { ...rest, password } : rest;
+      }),
+    }));
+  }
+
   async setHostColor(serverId: string, color: HostColor): Promise<void> {
     await this.updateHostAppearance(serverId, (host) => ({
       ...host,
@@ -3349,6 +3378,7 @@ export interface HostMutations {
     pairingCode?: string,
   ) => Promise<HostProfile | null>;
   renameHost: (serverId: string, label: string) => Promise<void>;
+  setHostDirectPassword: (serverId: string, password: string | null) => Promise<void>;
   setHostColor: (serverId: string, color: HostColor) => Promise<void>;
   setHostIcon: (serverId: string, icon: HostIcon | null) => Promise<void>;
   setHostBadgeDisplay: (serverId: string, badgeDisplay: HostBadgeDisplay) => Promise<void>;
@@ -3369,6 +3399,8 @@ export function useHostMutations(): HostMutations {
       upsertConnectionFromOfferUrl: (url, label, code) =>
         store.upsertConnectionFromOfferUrl(url, label, code),
       renameHost: (serverId, label) => store.renameHost(serverId, label),
+      setHostDirectPassword: (serverId, password) =>
+        store.setHostDirectPassword(serverId, password),
       setHostColor: (serverId, color) => store.setHostColor(serverId, color),
       setHostIcon: (serverId, icon) => store.setHostIcon(serverId, icon),
       setHostBadgeDisplay: (serverId, badgeDisplay) =>
