@@ -20,6 +20,7 @@ import { ActiveTurnBehaviorSchema } from "@jagentdesk/protocol/messages";
 import {
   createHostResolver,
   HostOperationRejectedError,
+  type HostOperationContext,
   type HostOperations,
   type ToolHosts,
 } from "../host-operations/index.js";
@@ -298,6 +299,19 @@ interface ProviderSummary {
   modes: AgentMode[];
   status: string;
   error?: string;
+}
+
+const FULL_AGENT_UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+const AGENT_ID_INPUT_SCHEMA = z
+  .string()
+  .describe(
+    "Full agent UUID or a unique ID prefix (for example, shortId from list_agents or jagentdesk ls).",
+  );
+
+function formatAmbiguousAgentMatches(ids: readonly string[]): string {
+  const preview = ids.slice(0, 5).join(", ");
+  return ids.length > 5 ? `${preview}, …` : preview;
 }
 
 const WorkspaceAutomationSummarySchema = z.object({
@@ -1010,6 +1024,59 @@ function createToolCatalog(
     logger,
   } = options;
   const childLogger = logger.child({ module: "agent", component: "jagentdesk-tool-catalog" });
+  async function resolveToolAgentId(requestedId: string): Promise<string> {
+    const trimmed = requestedId.trim();
+    if (!trimmed) {
+      throw new JAgentDeskToolInputError("Agent ID cannot be empty");
+    }
+
+    const liveAgents = agentManager.listAgents();
+    const liveExact = liveAgents.find((agent) => !agent.internal && agent.id === trimmed);
+    if (liveExact) {
+      return liveExact.id;
+    }
+
+    const storedRecords = await agentStorage.list();
+    const knownIds = new Set<string>();
+    for (const agent of liveAgents) {
+      if (!agent.internal) {
+        knownIds.add(agent.id);
+      }
+    }
+    for (const record of storedRecords) {
+      if (!record.internal) {
+        knownIds.add(record.id);
+      }
+    }
+
+    if (knownIds.has(trimmed)) {
+      return trimmed;
+    }
+
+    const normalized = trimmed.toLowerCase();
+    if (FULL_AGENT_UUID_PATTERN.test(trimmed)) {
+      for (const id of knownIds) {
+        if (id.toLowerCase() === normalized) {
+          return id;
+        }
+      }
+      return trimmed;
+    }
+
+    const prefixMatches = Array.from(knownIds).filter((id) =>
+      id.toLowerCase().startsWith(normalized),
+    );
+    if (prefixMatches.length === 1 && prefixMatches[0]) {
+      return prefixMatches[0];
+    }
+    if (prefixMatches.length > 1) {
+      throw new JAgentDeskToolInputError(
+        `Agent ID prefix "${trimmed}" is ambiguous (${formatAmbiguousAgentMatches(prefixMatches)}). Pass a longer prefix or the full agent UUID.`,
+      );
+    }
+
+    return trimmed;
+  }
   const callerContext = callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
   const callerPolicy = createAgentCallerPolicy({
     callerAgentId,
@@ -1170,14 +1237,21 @@ function createToolCatalog(
       handler = async ({ serverId, ...input }, context) => {
         if (!serverId || serverId === options.serverId) return localHandler(input, context);
         let registration: Awaited<ReturnType<FinishSubscriptions["register"]>> | undefined;
+        // The destination resolves a short agent ID; the finish watch follows the full ID it found.
+        const operationContext: HostOperationContext =
+          name === "send_agent_prompt" && callerAgentId && input.notifyOnFinish !== false
+            ? {
+                ...context,
+                beforeRemotePromptSend: async (resolvedAgentId: string) => {
+                  registration = await options
+                    .remoteFinishSubscriptions?.()
+                    .register({ callerAgentId, childAgentId: resolvedAgentId, serverId }, true);
+                },
+              }
+            : context;
         try {
-          if (name === "send_agent_prompt" && callerAgentId && input.notifyOnFinish !== false) {
-            registration = await options
-              .remoteFinishSubscriptions?.()
-              .register({ callerAgentId, childAgentId: input.agentId, serverId }, true);
-          }
           const response = await hostResolver.use(serverId, (host) =>
-            host[operation](input, context),
+            host[operation](input, operationContext),
           );
           if (name === "create_agent" && callerAgentId && input.notifyOnFinish !== false) {
             await options.remoteFinishSubscriptions?.().register({
@@ -1810,7 +1884,7 @@ function createToolCatalog(
     .object(legacyTopLevelCreateAgentInputSchema)
     .strict();
   const commonSendAgentPromptInputSchema = {
-    agentId: z.string(),
+    agentId: AGENT_ID_INPUT_SCHEMA,
     prompt: z.string(),
     sessionMode: z.string().optional().describe("Optional mode to set before running the prompt."),
     skillIds: z
@@ -3082,7 +3156,7 @@ function createToolCatalog(
       },
     },
     async ({
-      agentId,
+      agentId: requestedAgentId,
       prompt,
       sessionMode,
       skillIds,
@@ -3090,6 +3164,7 @@ function createToolCatalog(
       notifyOnFinish = Boolean(callerAgentId),
       activeTurnBehavior,
     }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       validateBotPromptCaller(agentId, sessionMode);
       validateSendPromptCaller(callerOrchestrationContext, orchestrationRuntime, agentId);
       await assertSessionModeWithinCallerPolicy(agentId, sessionMode);
@@ -3237,14 +3312,15 @@ function createToolCatalog(
       description:
         "Return the latest snapshot for an agent, including lifecycle state, capabilities, and pending permissions.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
       },
       outputSchema: {
         status: AgentStatusEnum,
         snapshot: AgentSnapshotPayloadSchema,
       },
     },
-    async ({ agentId }) => {
+    async ({ agentId: requestedAgentId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       const snapshot = agentManager.getAgent(agentId);
       if (snapshot) {
         const structuredSnapshot = await projectLiveAgent(snapshot);
@@ -3351,13 +3427,14 @@ function createToolCatalog(
       title: "Cancel agent run",
       description: "Abort the agent's current run but keep the agent alive for future tasks.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
       },
       outputSchema: {
         success: z.boolean(),
       },
     },
-    async ({ agentId }) => {
+    async ({ agentId: requestedAgentId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       const { cancelled } = await cancelAgentRunCommand(
         { agentManager, logger: childLogger },
         agentId,
@@ -3376,13 +3453,14 @@ function createToolCatalog(
       description:
         "Archive an agent (soft-delete). The agent is interrupted if running and removed from the active list.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
       },
       outputSchema: {
         success: z.boolean(),
       },
     },
-    async ({ agentId }) => {
+    async ({ agentId: requestedAgentId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       await archiveAgentCommand(
         {
           agentManager,
@@ -3404,13 +3482,14 @@ function createToolCatalog(
       title: "Kill agent",
       description: "Terminate an agent session permanently.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
       },
       outputSchema: {
         success: z.boolean(),
       },
     },
-    async ({ agentId }) => {
+    async ({ agentId: requestedAgentId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       await closeAgentCommand({ agentManager }, agentId);
       return {
         content: [],
@@ -3425,7 +3504,7 @@ function createToolCatalog(
       title: "Update agent",
       description: "Update an agent name, labels, and/or runtime settings.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
         name: z.string().optional(),
         labels: z.record(z.string(), z.string()).optional().describe("Labels to set on the agent"),
         settings: UpdateAgentSettingsInputSchema.optional().describe(
@@ -3436,7 +3515,8 @@ function createToolCatalog(
         success: z.boolean(),
       },
     },
-    async ({ agentId, name, labels, settings }) => {
+    async ({ agentId: requestedAgentId, name, labels, settings }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       callerPolicy.assertMutableLabels(labels);
       await callerPolicy.assertLineage({ agentId }, "self-or-descendant", "update");
       await callerPolicy.assertWithinCeiling({
@@ -4555,7 +4635,7 @@ function createToolCatalog(
         "agent did; never search provider session folders such as ~/.claude or ~/.codex for it. " +
         "Pages backwards: pass limit, then the returned nextBeforeSeq as beforeSeq for older entries.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
         limit: z
           .number()
           .optional()
@@ -4581,7 +4661,11 @@ function createToolCatalog(
         nextBeforeSeq: z.number().nullable().optional(),
       },
     },
-    async ({ agentId, limit, beforeSeq }) => {
+    async ({ agentId: requestedAgentId, limit, beforeSeq }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
+      if (!(await agentStorage.get(agentId)) && !agentManager.getAgent(agentId)) {
+        throw new JAgentDeskToolInputError(`Agent ${agentId} not found`);
+      }
       const rows = await readAgentActivityRows(agentId);
       const record = await agentStorage.get(agentId);
       const snapshot = agentManager.getAgent(agentId);
@@ -4613,7 +4697,7 @@ function createToolCatalog(
       description:
         "Switch the agent's session mode (plan, bypassPermissions, read-only, auto, etc.).",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
         modeId: z.string(),
       },
       outputSchema: {
@@ -4621,7 +4705,8 @@ function createToolCatalog(
         newMode: z.string(),
       },
     },
-    async ({ agentId, modeId }) => {
+    async ({ agentId: requestedAgentId, modeId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       await callerPolicy.assertLineage({ agentId }, "self-or-descendant", "change the mode of");
       await callerPolicy.assertWithinCeiling({ agentId, modeId });
       const result = await setAgentModeCommand({ agentManager }, { agentId, modeId });
@@ -4679,7 +4764,7 @@ function createToolCatalog(
       description:
         "Approve or deny a pending permission request with an AgentManager-compatible response payload.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
         requestId: z.string(),
         response: AgentPermissionResponseSchema,
       },
@@ -4687,7 +4772,8 @@ function createToolCatalog(
         success: z.boolean(),
       },
     },
-    async ({ agentId, requestId, response }) => {
+    async ({ agentId: requestedAgentId, requestId, response }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       await callerPolicy.assertLineage({ agentId }, "descendant", "respond to permissions for");
       await respondToAgentPermission({
         agentManager,
