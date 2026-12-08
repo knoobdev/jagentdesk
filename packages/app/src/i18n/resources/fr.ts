@@ -168,7 +168,12 @@ export const fr: TranslationResources = {
     },
   },
   composer: {
-    sendsWhenHostBack: "Envoi au retour de l’hôte.",
+    connection: {
+      reconnectingTo: "Reconnexion à {{hostName}}…",
+      offlineReconnecting: "{{hostName}} est hors ligne · Reconnexion…",
+      cantReach: "Impossible de joindre {{hostName}}",
+      retry: "Réessayer",
+    },
     placeholders: {
       desktop:
         "\u00C9crivez \u00E0 l\u2019agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
@@ -213,6 +218,9 @@ export const fr: TranslationResources = {
     },
     queue: {
       title: "Messages en attente",
+      waitingForHost: "En file · envoi à la reconnexion",
+      offlineFull: "Trop de messages attendent l’hôte. Envoyez-en d’autres à son retour.",
+      sendFailed: "Échec de l’envoi : {{error}}",
       edit: "Modifier le message en attente",
       sendNow: "Envoyer maintenant le message en attente",
       cancel: "Annuler le message en attente",
@@ -331,7 +339,6 @@ export const fr: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Hôte hors ligne · Reconnexion…",
       historyWhenHostBack: "Les messages apparaîtront au retour de l’hôte.",
       notFound: "Agent introuvable",
       failedToLoad: "Impossible de charger l\u2019agent",

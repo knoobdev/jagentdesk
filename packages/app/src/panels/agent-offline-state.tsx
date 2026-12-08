@@ -1,6 +1,7 @@
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
+import { useHostConnectionNotice } from "@/hosts/connection-notice";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import type { AgentLoadingWait } from "@/stores/session-store";
 
@@ -22,18 +23,34 @@ export function resolveAgentLoadingView(input: {
   return isHostOffline(input.connectionStatus) ? "offline" : "spinner";
 }
 
-/** The strip above an agent's chat while its host is not connected. */
-export function AgentOfflineStrip() {
-  const { t } = useTranslation();
+/**
+ * The strip above an agent's chat while its host is not connected. Its state and words are the
+ * composer bar's (`@/hosts/connection-notice`): a host the app stopped retrying is never called
+ * "Reconnecting…" here either.
+ */
+export function AgentOfflineStrip({ serverId }: { serverId: string }) {
+  const notice = useHostConnectionNotice(serverId);
+  if (notice.state === "hidden") return null;
   return (
-    <View style={styles.strip} testID="agent-offline-strip" accessibilityRole="alert">
-      <View style={styles.dot} />
+    <View
+      style={styles.strip}
+      testID="agent-offline-strip"
+      dataSet={STRIP_DATASET[notice.state]}
+      accessibilityRole="alert"
+    >
+      <View style={notice.state === "reconnecting" ? styles.dot : styles.dotDanger} />
       <Text style={styles.stripText} numberOfLines={1}>
-        {t("agentPanel.states.hostOfflineReconnecting")}
+        {notice.label}
       </Text>
     </View>
   );
 }
+
+const STRIP_DATASET = {
+  reconnecting: { state: "reconnecting" },
+  offline: { state: "offline" },
+  stopped: { state: "stopped" },
+} as const;
 
 const PLACEHOLDER_ROWS = [
   { id: "prompt", align: "flex-end", width: "62%" },
@@ -45,11 +62,11 @@ const PLACEHOLDER_ROWS = [
  * An agent whose history this device never loaded, while its host is offline: the strip, rows the
  * size of messages, and when they will fill in.
  */
-export function AgentOfflinePlaceholder() {
+export function AgentOfflinePlaceholder({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   return (
     <View style={styles.placeholder} testID="agent-offline-placeholder">
-      <AgentOfflineStrip />
+      <AgentOfflineStrip serverId={serverId} />
       <View style={styles.rows}>
         {PLACEHOLDER_ROWS.map((row) => (
           <View key={row.id} style={[styles.row, { alignSelf: row.align, width: row.width }]} />
@@ -77,6 +94,12 @@ const styles = StyleSheet.create((theme) => ({
     height: 8,
     borderRadius: 4,
     backgroundColor: theme.colors.palette.amber[500],
+  },
+  dotDanger: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.colors.statusDanger,
   },
   stripText: {
     flexShrink: 1,

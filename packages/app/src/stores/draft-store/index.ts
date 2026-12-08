@@ -33,6 +33,7 @@ import {
 } from "./state";
 import { migrateDraftInput, migratePersistedState, type MigrateLegacyImages } from "./migration";
 import { createDraftPersistStorage } from "./persistence";
+import { offlineOutbox } from "@/composer/queue/offline-outbox";
 import { remapDraftKeys } from "@/stores/draft-keys";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { type JsonValue } from "@jagentdesk/protocol/agent-types";
@@ -189,6 +190,9 @@ const migrateLegacyImages: MigrateLegacyImages = async (images) => {
 
 async function runAttachmentGc(): Promise<void> {
   gcScheduled = false;
+  // Messages queued while a host was away keep their attachment files across a restart; their
+  // store loads from disk on its own schedule, so wait for it before deciding what is unused.
+  await offlineOutbox.whenHydrated();
   const nowMs = Date.now();
 
   useDraftStore.setState((state) => {
@@ -207,6 +211,9 @@ async function runAttachmentGc(): Promise<void> {
     referencedIds.add(id);
   }
   for (const id of collectRetainedAttachmentIds()) {
+    referencedIds.add(id);
+  }
+  for (const id of offlineOutbox.collectAttachmentIds()) {
     referencedIds.add(id);
   }
 

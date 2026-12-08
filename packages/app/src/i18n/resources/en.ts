@@ -161,7 +161,12 @@ export const en = {
     },
   },
   composer: {
-    sendsWhenHostBack: "Sends when the host is back.",
+    connection: {
+      reconnectingTo: "Reconnecting to {{hostName}}…",
+      offlineReconnecting: "{{hostName}} is offline · Reconnecting…",
+      cantReach: "Can't reach {{hostName}}",
+      retry: "Retry",
+    },
     placeholders: {
       desktop: "Message the agent, tag @files, or use /commands and /skills",
       mobile: "Message, @files, /commands",
@@ -205,6 +210,9 @@ export const en = {
     },
     queue: {
       title: "Queued messages",
+      waitingForHost: "Queued · sends when reconnected",
+      offlineFull: "Too many messages are waiting for the host. Send more once it is back.",
+      sendFailed: "Couldn't send: {{error}}",
       edit: "Edit queued message",
       sendNow: "Send queued message now",
       cancel: "Cancel queued message",
@@ -322,7 +330,6 @@ export const en = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Host offline · Reconnecting…",
       historyWhenHostBack: "Messages appear when the host is back.",
       notFound: "Agent not found",
       failedToLoad: "Failed to load agent",

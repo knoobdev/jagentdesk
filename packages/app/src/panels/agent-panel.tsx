@@ -296,7 +296,7 @@ function AgentLoadingView({
     useShallow((state) => selectAgentLoadingWait(state.sessions[serverId], agentId ?? "")),
   );
   if (resolveAgentLoadingView({ connectionStatus, wait }) === "offline") {
-    return <AgentOfflinePlaceholder />;
+    return <AgentOfflinePlaceholder serverId={serverId} />;
   }
   return (
     <View style={styles.container} testID="agent-loading">
@@ -1314,7 +1314,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     <AgentChatSurface serverId={serverId} disabled={isArchivingCurrentAgent}>
       {sharingHeader}
       {isSheet && facts ? <PaneSubtitle text={facts} testID="agent-pane-subtitle" /> : null}
-      {hostOffline ? <AgentOfflineStrip /> : null}
+      {hostOffline ? <AgentOfflineStrip serverId={serverId} /> : null}
       {dock}
     </AgentChatSurface>
   );
