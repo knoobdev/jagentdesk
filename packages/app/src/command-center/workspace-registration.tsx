@@ -2,7 +2,7 @@ import { usesDesktopBindings } from "@/keyboard";
 
 import { useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Columns2, Globe, Rows2, SquarePen, SquareTerminal } from "lucide-react-native";
+import { Columns2, FileSearch, Globe, Rows2, SquarePen, SquareTerminal } from "lucide-react-native";
 import { getIsElectron } from "@/constants/platform";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import { GIT_ACTION_ICONS } from "@/git/action-icons";
@@ -19,11 +19,13 @@ import type { CommandCenterIcon } from "./contributions";
 import { useCommandCenterActions } from "./provider";
 import {
   buildWorkspaceCommandCenterContributions,
+  buildWorkspaceFileSearchContribution,
   type WorkspaceCommandCenterShortcuts,
 } from "./workspace-contributions";
 
 const WORKSPACE_COMMAND_CENTER_ICONS = {
   newAgent: getCommandCenterIcon(SquarePen),
+  searchFiles: getCommandCenterIcon(FileSearch),
   newTerminal: getCommandCenterIcon(SquareTerminal),
   newBrowser: getCommandCenterIcon(Globe),
   splitRight: getCommandCenterIcon(Columns2),
@@ -55,6 +57,31 @@ function resolveWorkspaceShortcuts(
   };
 }
 
+/**
+ * The `Search files` action opens the files sub-list (Paseo #12115). It is registered while a
+ * workspace route is active, even before its directory loads. JAgentDesk has no `Search files`
+ * keyboard binding, so the row shows no shortcut.
+ */
+function useWorkspaceFileSearchAction(serverId: string | null, workspaceId: string | null) {
+  const { t } = useTranslation();
+  const actions = useMemo(
+    () => [
+      buildWorkspaceFileSearchContribution({
+        sectionTitle: t("workspace.header.actions.workspaceActions"),
+        title: t("shell.commandCenter.searchFiles"),
+        placeholder: t("shell.commandCenter.filePlaceholder"),
+        icon: WORKSPACE_COMMAND_CENTER_ICONS.searchFiles,
+      }),
+    ],
+    [t],
+  );
+  useCommandCenterActions({
+    sourceId: "workspace-files",
+    enabled: Boolean(serverId && workspaceId),
+    actions,
+  });
+}
+
 export function useWorkspaceCommandCenterActions(): void {
   const { t } = useTranslation();
   const selection = useActiveWorkspaceSelection();
@@ -70,6 +97,7 @@ export function useWorkspaceCommandCenterActions(): void {
     icons: GIT_ACTION_ICONS,
   });
   const runGitAction = useGitActionRunner();
+  useWorkspaceFileSearchAction(serverId, workspaceId);
 
   const actions = useMemo(
     () =>

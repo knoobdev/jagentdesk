@@ -3,6 +3,7 @@ import type { GitAction, GitActions } from "@/git/policy";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import {
   buildWorkspaceCommandCenterContributions,
+  buildWorkspaceFileSearchContribution,
   type WorkspaceCommandCenterSource,
 } from "./workspace-contributions";
 
@@ -71,7 +72,7 @@ describe("workspace command center contributions", () => {
 
     expect(archive?.visibility).toBe("query");
     expect(archive?.presentation).toMatchObject({ title: "Archive workspace" });
-    archive?.run();
+    archive?.run?.();
     expect(fixture.archivedWorkspaces).toBe(1);
     expect(fixture.dispatched).toEqual([]);
   });
@@ -110,7 +111,7 @@ describe("workspace command center contributions", () => {
     const defaultGitContributions = gitContributions.filter((item) => item.visibility === "always");
 
     expect(defaultGitContributions.map((item) => item.id)).toEqual(["git:commit"]);
-    defaultGitContributions[0].run();
+    defaultGitContributions[0].run?.();
     expect(fixture.runGitActions).toEqual([primary]);
   });
 
@@ -163,7 +164,7 @@ describe("workspace command center contributions", () => {
     const fixture = source({ primary: null, secondary: [], menu: [] });
     const contributions = buildWorkspaceCommandCenterContributions(fixture.value);
 
-    for (const contribution of contributions) contribution.run();
+    for (const contribution of contributions) contribution.run?.();
 
     expect(fixture.dispatched).toEqual([
       { id: "workspace.tab.new", scope: "workspace" },
@@ -188,5 +189,37 @@ describe("workspace command center contributions", () => {
       "workspace:archive",
     ]);
     expect(contributions.some((item) => item.id.startsWith("git:"))).toBe(false);
+  });
+});
+
+describe("workspace Search files sub-list (Paseo #12115)", () => {
+  it("offers Search files as an always-visible sub-list action", () => {
+    const searchFiles = buildWorkspaceFileSearchContribution({
+      sectionTitle: "Workspace actions",
+      title: "Search files",
+      placeholder: "Search files...",
+      shortcutKeys: [["mod", "P"]],
+    });
+
+    expect(searchFiles).toMatchObject({
+      id: "search-files",
+      group: "workspace",
+      groupRank: -1,
+      rank: 0.5,
+      visibility: "always",
+      presentation: {
+        kind: "action",
+        title: "Search files",
+        sectionTitle: "Workspace actions",
+        shortcutKeys: [["mod", "P"]],
+        testId: "command-center-search-files",
+      },
+      sublist: {
+        kind: "workspace-files",
+        id: "files",
+        title: "Search files",
+        placeholder: "Search files...",
+      },
+    });
   });
 });

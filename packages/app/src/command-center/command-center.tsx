@@ -27,7 +27,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight } from "lucide-react-native";
+import { ArrowLeft, Check, ChevronRight } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { BottomSheetFlatList, type BottomSheetFlatListMethods } from "@gorhom/bottom-sheet";
 import { resolveAgentLabel } from "@/agent-presentation";
@@ -43,6 +43,8 @@ import { findHighlightRanges } from "@/components/ui/highlighted-text-segments";
 import { MaterialFileIcon } from "@/components/material-file-icon";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { Button } from "@/components/ui/button";
+import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
 import {
   EditingTextInput as TextInput,
   type EditingTextInputHandle,
@@ -96,6 +98,8 @@ import {
   type CommandCenterWorkspaceResult,
 } from "./results";
 import { buildCommandCenterSections } from "./sections";
+import type { CommandCenterSublist } from "./contributions";
+import { resolveCommandCenterSublist } from "./sublist";
 import {
   availableCommandCenterTabs,
   resolveCommandCenterTab,
@@ -344,19 +348,23 @@ function useWorkspacesArriving(open: boolean, hosts: readonly { serverId: string
 
 interface CommandCenterState {
   open: boolean;
-  /** The tabs on offer, in the order Tab walks them. */
+  /** Active drill-down sub-list, or null when viewing the root tabs. */
+  activeSublist: CommandCenterSublist | null;
+  exitSublist(): void;
+  /** The tabs on offer at root, in the order Tab walks them. */
   tabs: readonly CommandCenterTab[];
   tab: CommandCenterTab;
   selectTab(tab: CommandCenterTab): void;
   query: string;
   setQuery(query: string): void;
   activeId: string | null;
+  pointerHoverEnabled: boolean;
   rows: readonly CommandCenterListRow[];
   offsets: readonly number[];
-  inputRef: React.RefObject<EditingTextInputHandle | null>;
   fileSearchLoading: boolean;
   fileSearchError: string | null;
   close(): void;
+  requestClose(): void;
   select(result: CommandCenterResult): void;
   key(event: { key: string; shiftKey?: boolean }): boolean;
 }
@@ -364,22 +372,36 @@ interface CommandCenterState {
 function useCommandCenterState(
   listMetrics: CommandCenterListMetrics,
   interaction: CommandCenterInteraction,
+  getInputHandle: () => EditingTextInputHandle | null,
 ): CommandCenterState {
   const { t } = useTranslation();
   const open = useKeyboardShortcutsStore((state) => state.commandCenterOpen);
   const requestedTab = useKeyboardShortcutsStore((state) => state.commandCenterTab);
+  const requestedSublist = useKeyboardShortcutsStore((state) => state.commandCenterSublist);
   const setOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
   const setTab = useKeyboardShortcutsStore((state) => state.setCommandCenterTab);
+  const setSublist = useKeyboardShortcutsStore((state) => state.setCommandCenterSublist);
   const snapshot = useCommandCenterContributions();
-  const inputRef = useRef<EditingTextInputHandle>(null);
   const previousOpenRef = useRef(open);
-  const { query, activeId } = useSyncExternalStore(interaction.subscribe, interaction.getSnapshot);
+  const { query, activeId, pointerHoverEnabled } = useSyncExternalStore(
+    interaction.subscribe,
+    interaction.getSnapshot,
+  );
   const activeWorkspace = useActiveWorkspaceSelection();
   const hasWorkspace = activeWorkspace !== null;
-  const tabs = useMemo(() => availableCommandCenterTabs({ hasWorkspace }), [hasWorkspace]);
+  const tabs = availableCommandCenterTabs();
   const tab = resolveCommandCenterTab(requestedTab, tabs);
+  const activeSublist = useMemo(
+    () =>
+      resolveCommandCenterSublist({
+        activeSublist: requestedSublist,
+        contributions: snapshot.contributions,
+      }),
+    [requestedSublist, snapshot.contributions],
+  );
   const showBackground = useSidebarViewStore((state) => state.showBackground);
-  const listsWorkspaces = tab === "all" || tab === "workspaces";
+  const listsWorkspaces = !activeSublist && (tab === "all" || tab === "workspaces");
+  const isFileSublist = activeSublist?.kind === "workspace-files";
   const archivedSearch = useArchivedWorkspaceSearch(query, {
     enabled: open && listsWorkspaces,
   });
@@ -394,10 +416,7 @@ function useCommandCenterState(
     error: fileSearchError,
     openFile,
   } = useWorkspaceFileSearch({
-    enabled:
-      open &&
-      tabs.includes("files") &&
-      (tab === "files" || (tab === "all" && Boolean(query.trim()))),
+    enabled: open && hasWorkspace && isFileSublist,
     query,
   });
   const files = useMemo(
@@ -417,6 +436,7 @@ function useCommandCenterState(
       open
         ? buildCommandCenterSections({
             tab,
+            sublist: activeSublist,
             query,
             rankWorkspaces,
             workspaces: workspaceRows.active,
@@ -434,6 +454,7 @@ function useCommandCenterState(
           })
         : [],
     [
+      activeSublist,
       archivedSearch.matchedByHost,
       currentWorkspaceId,
       files,
@@ -451,73 +472,128 @@ function useCommandCenterState(
     () => projectCommandCenterRows(sections, listMetrics),
     [listMetrics, sections],
   );
-  const loading =
-    fileSearchLoading || (listsWorkspaces && (archivedSearch.pending || workspaceRows.loading));
-  useLayoutEffect(() => {
-    interaction.update({ open, tab, query, projection, loading });
-  }, [interaction, open, tab, query, projection, loading]);
+  const clearQueryAndFocus = useCallback(() => {
+    interaction.setQuery("");
+    const input = getInputHandle();
+    input?.replaceText("");
+    input?.focus();
+  }, [getInputHandle, interaction]);
 
-  const close = useCallback(() => setOpen(false), [setOpen]);
+  const enterSublist = useCallback(
+    (sublistId: string) => {
+      setSublist({ id: sublistId, openedDirectly: false });
+      clearQueryAndFocus();
+    },
+    [clearQueryAndFocus, setSublist],
+  );
+
+  const exitSublist = useCallback(() => {
+    interaction.cancelConfirm();
+    setSublist(null);
+    clearQueryAndFocus();
+  }, [clearQueryAndFocus, interaction, setSublist]);
+
+  const close = useCallback(() => {
+    interaction.cancelConfirm();
+    setOpen(false);
+  }, [interaction, setOpen]);
+  const requestClose = useCallback(() => {
+    if (activeSublist && !requestedSublist?.openedDirectly) {
+      exitSublist();
+      return;
+    }
+    close();
+  }, [activeSublist, close, exitSublist, requestedSublist?.openedDirectly]);
   const select = useCallback(
     (result: CommandCenterResult) => {
+      if (result.kind === "contribution" && result.contribution.sublist) {
+        enterSublist(result.contribution.sublist.id);
+        return;
+      }
       setOpen(false);
-      void result.run();
+      void result.run?.();
     },
-    [setOpen],
+    [enterSublist, setOpen],
   );
+  const loading =
+    fileSearchLoading || (listsWorkspaces && (archivedSearch.pending || workspaceRows.loading));
+  const scopeKey = activeSublist ? `sublist:${activeSublist.id}` : `tab:${tab}`;
+  useLayoutEffect(() => {
+    interaction.update({
+      open,
+      scopeKey,
+      deferSelectionWhileLoading: isFileSublist,
+      followWhileLoading: listsWorkspaces && workspaceRows.loading,
+      query,
+      projection,
+      loading,
+      onConfirm: select,
+    });
+  }, [
+    interaction,
+    open,
+    scopeKey,
+    isFileSublist,
+    listsWorkspaces,
+    workspaceRows.loading,
+    query,
+    projection,
+    loading,
+    select,
+  ]);
+
+  // If the contributor that owned an open sub-list unmounts, prune the store back to root.
+  useEffect(() => {
+    if (open && requestedSublist && !activeSublist) {
+      setSublist(null);
+    }
+  }, [activeSublist, open, requestedSublist, setSublist]);
+
   const selectTab = useCallback(
     (next: CommandCenterTab) => {
       setTab(next);
       // A tab click must not take typing away from the search field.
-      inputRef.current?.focus();
+      getInputHandle()?.focus();
     },
-    [setTab],
+    [getInputHandle, setTab],
   );
   const key = useCallback(
     (event: { key: string; shiftKey?: boolean }): boolean => {
       if (!open) return false;
       const pressed = event.key;
-      const results = projection.selectableResults;
       if (pressed === "Escape") {
-        close();
+        requestClose();
         return true;
       }
       if (pressed === "Tab") {
+        if (activeSublist) return false;
         setTab(rotateCommandCenterTab(tab, event.shiftKey ? "previous" : "next", tabs));
         return true;
       }
-      if (pressed === "Backspace" && !query.trim() && tab !== "all") {
-        setTab("all");
-        return true;
+      if (pressed === "Backspace" && !query) {
+        if (activeSublist) {
+          exitSublist();
+          return true;
+        }
+        if (tab !== "all") {
+          setTab("all");
+          return true;
+        }
       }
       if (pressed === "Enter") {
-        const selected = results.find((result) => result.id === activeId);
-        if (!selected) return false;
-        select(selected);
-        return true;
+        return interaction.confirm(select);
       }
       if (pressed !== "ArrowDown" && pressed !== "ArrowUp") return false;
       return interaction.move(pressed === "ArrowDown" ? "next" : "previous");
     },
-    [
-      close,
-      open,
-      projection.selectableResults,
-      query,
-      activeId,
-      tab,
-      tabs,
-      select,
-      setTab,
-      interaction,
-    ],
+    [activeSublist, exitSublist, open, query, requestClose, tab, tabs, select, setTab, interaction],
   );
 
   useEffect(() => {
     const wasOpen = previousOpenRef.current;
     previousOpenRef.current = open;
     if (open) {
-      const timer = setTimeout(() => inputRef.current?.focus(), 0);
+      const timer = setTimeout(() => getInputHandle()?.focus(), 0);
       return () => clearTimeout(timer);
     }
     if (!wasOpen) return;
@@ -530,22 +606,25 @@ function useCommandCenterState(
         keyboardActionDispatcher.dispatch({ id: "message-input.focus", scope: "message-input" }),
     });
     return cancel;
-  }, [open]);
+  }, [getInputHandle, open]);
 
   return {
     open,
+    activeSublist,
+    exitSublist,
     tabs,
     tab,
     selectTab,
     query,
     setQuery: interaction.setQuery,
     activeId,
+    pointerHoverEnabled,
     rows: projection.rows,
     offsets: projection.offsets,
-    inputRef,
     fileSearchLoading,
     fileSearchError,
     close,
+    requestClose,
     select,
     key,
   };
@@ -556,6 +635,7 @@ interface ResultRowProps {
   height: number;
   query: string;
   active: boolean;
+  pointerHoverEnabled: boolean;
   onSelect(result: CommandCenterResult): void;
 }
 
@@ -564,14 +644,13 @@ const ResultRow = memo(function ResultRow({
   height,
   query,
   active,
+  pointerHoverEnabled,
   onSelect,
 }: ResultRowProps) {
   recordRenderProfileReasons(`CommandCenterResultRow:${result.id}`, ["render"]);
   const press = useCallback(() => onSelect(result), [onSelect, result]);
-  const choice =
-    result.kind === "contribution" && result.contribution.presentation.kind === "choice"
-      ? result.contribution.presentation
-      : null;
+  const presentation = result.kind === "contribution" ? result.contribution.presentation : null;
+  const choice = presentation?.kind === "choice" ? presentation : null;
   const accessibilityLabel =
     result.kind === "file"
       ? [result.title, result.subtitle].filter(Boolean).join(" ")
@@ -581,12 +660,17 @@ const ResultRow = memo(function ResultRow({
     [choice],
   );
   const style = useCallback(
-    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
-      styles.row,
-      { height },
-      (Boolean(hovered) || pressed || active) && styles.activeRow,
-    ],
-    [active, height],
+    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => {
+      const showHover = pointerHoverEnabled && Boolean(hovered);
+      let stateStyle = null;
+      if (active || pressed) {
+        stateStyle = styles.activeRow;
+      } else if (showHover) {
+        stateStyle = styles.hoveredRow;
+      }
+      return [styles.row, { height }, stateStyle];
+    },
+    [active, height, pointerHoverEnabled],
   );
   return (
     <Pressable
@@ -596,23 +680,23 @@ const ResultRow = memo(function ResultRow({
       accessibilityLabel={accessibilityLabel}
       accessibilityState={accessibilityState}
       aria-pressed={isWeb ? choice?.selected : undefined}
+      tabIndex={isWeb ? -1 : undefined}
       testID={
-        result.kind === "file" ? `command-center-file-row-${result.filePath}` : choice?.testId
+        result.kind === "file" ? `command-center-file-row-${result.filePath}` : presentation?.testId
       }
     >
-      {(state) => (
-        <ResultContent
-          result={result}
-          query={query}
-          backdrop={
-            active ||
-            state.pressed ||
-            Boolean((state as PressableStateCallbackType & { hovered?: boolean }).hovered)
-              ? "surfaceSelected"
-              : "surface0"
-          }
-        />
-      )}
+      {(state) => {
+        const showHover =
+          pointerHoverEnabled &&
+          Boolean((state as PressableStateCallbackType & { hovered?: boolean }).hovered);
+        let backdrop: "surfaceSelected" | "surfaceHover" | "surface0" = "surface0";
+        if (active || state.pressed) {
+          backdrop = "surfaceSelected";
+        } else if (showHover) {
+          backdrop = "surfaceHover";
+        }
+        return <ResultContent result={result} query={query} backdrop={backdrop} />;
+      }}
     </Pressable>
   );
 });
@@ -806,6 +890,8 @@ function ResultContent({
   const presentation = result.contribution.presentation;
   const Icon = presentation.icon;
   if (presentation.kind === "action") {
+    const hasSublist = Boolean(result.contribution.sublist);
+    const hasTrailing = Boolean(presentation.value || presentation.shortcutKeys || hasSublist);
     return (
       <View style={styles.rowContent}>
         <View style={styles.rowMain}>
@@ -831,8 +917,18 @@ function ResultContent({
             ) : null}
           </View>
         </View>
-        {presentation.shortcutKeys ? (
-          <Shortcut chord={presentation.shortcutKeys} style={styles.rowShortcut} />
+        {hasTrailing ? (
+          <View style={styles.rowTrailing}>
+            {presentation.value ? (
+              <Text style={styles.rowValue} numberOfLines={1}>
+                {presentation.value}
+              </Text>
+            ) : null}
+            {presentation.shortcutKeys ? (
+              <Shortcut chord={presentation.shortcutKeys} style={styles.rowShortcut} />
+            ) : null}
+            {hasSublist ? <ThemedChevronRight size={14} strokeWidth={2} /> : null}
+          </View>
         ) : null}
       </View>
     );
@@ -886,27 +982,27 @@ function SectionRow({ row }: { row: Extract<CommandCenterListRow, { kind: "secti
 // Escape arrives without asking; it is registered for `agent.interrupt` anyway.
 // Backspace stays off deliberately — the palette pops its scope with it on web,
 // but a registered command would stop the search field deleting text.
+const ROOT_OVERLAY_KEYS = ["Escape", "Enter", "ArrowUp", "ArrowDown", "Tab"] as const;
+const SUBLIST_OVERLAY_KEYS = ["Escape", "Enter", "ArrowUp", "ArrowDown"] as const;
+
 const TAB_PLACEHOLDER_KEYS = {
   all: "shell.commandCenter.placeholder",
   workspaces: "shell.commandCenter.workspacePlaceholder",
-  files: "shell.commandCenter.filePlaceholder",
   actions: "shell.commandCenter.actionPlaceholder",
 } as const satisfies Record<CommandCenterTab, string>;
-
-/** The search field names what the tab searches; All names only the kinds on offer. */
-function placeholderKey(tab: CommandCenterTab, tabs: readonly CommandCenterTab[]) {
-  if (tab === "all" && !tabs.includes("files")) {
-    return "shell.commandCenter.placeholderWithoutFiles";
-  }
-  return TAB_PLACEHOLDER_KEYS[tab];
-}
 
 export function CommandCenter() {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const listRef = useRef<FlatList<CommandCenterListRow>>(null);
   const bottomSheetListRef = useRef<BottomSheetFlatListMethods>(null);
+  const inputRef = useRef<EditingTextInputHandle>(null);
   const bottomSheetInputRef = useRef<EditingTextInputHandle>(null);
+  const showBottomSheet = isCompact && isNative;
+  const getInputHandle = useCallback(
+    () => (showBottomSheet ? bottomSheetInputRef.current : inputRef.current),
+    [showBottomSheet],
+  );
   const [interaction] = useState(() =>
     createCommandCenterInteraction((offset) => {
       const list = listRef.current ?? bottomSheetListRef.current;
@@ -916,8 +1012,8 @@ export function CommandCenter() {
   const state = useCommandCenterState(
     isCompact ? COMMAND_CENTER_LIST_METRICS.compact : COMMAND_CENTER_LIST_METRICS.desktop,
     interaction,
+    getInputHandle,
   );
-  const showBottomSheet = isCompact && isNative;
   const modalLayer = useGlobalOverlayLayer("modal", isWeb && state.open && !showBottomSheet);
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
     visible: state.open,
@@ -953,10 +1049,11 @@ export function CommandCenter() {
           height={item.height}
           query={state.query}
           active={item.result.id === state.activeId}
+          pointerHoverEnabled={state.pointerHoverEnabled}
           onSelect={state.select}
         />
       ),
-    [state.activeId, state.query, state.select],
+    [state.activeId, state.pointerHoverEnabled, state.query, state.select],
   );
   const getItemLayout = useCallback(
     (_data: ArrayLike<CommandCenterListRow> | null | undefined, index: number) => ({
@@ -1021,6 +1118,16 @@ export function CommandCenter() {
   const submit = useCallback(() => state.key({ key: "Enter" }), [state]);
   const handleOverlayKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
+      // Only let the sub-list Back button handle Enter natively when reached via Tab; result rows
+      // also use role="button", and Enter must always confirm the highlighted activeId row.
+      if (
+        isWeb &&
+        event.key === "Enter" &&
+        typeof document !== "undefined" &&
+        document.activeElement?.getAttribute("data-testid") === "command-center-sublist-back"
+      ) {
+        return false;
+      }
       if (!state.key(event)) return false;
       event.preventDefault();
       return true;
@@ -1028,7 +1135,7 @@ export function CommandCenter() {
     [state],
   );
   const setOverlayScope = useOverlayRegistration({
-    keys: ["Escape", "Enter", "ArrowUp", "ArrowDown", "Tab"],
+    keys: state.activeSublist ? SUBLIST_OVERLAY_KEYS : ROOT_OVERLAY_KEYS,
     active: state.open,
     layer: modalLayer,
     onKeyDown: handleOverlayKeyDown,
@@ -1044,7 +1151,22 @@ export function CommandCenter() {
       })),
     [state.tabs, t],
   );
-  const tabs = (
+  const scopeBar = state.activeSublist ? (
+    <View style={styles.sublistBar} testID="command-center-sublist-header">
+      <Button
+        variant="ghost"
+        size="sm"
+        leftIcon={ArrowLeft}
+        onPress={state.exitSublist}
+        accessibilityHint={t("common.actions.back")}
+        testID="command-center-sublist-back"
+        style={styles.sublistBackButton}
+        textStyle={styles.sublistTitle}
+      >
+        {state.activeSublist.title}
+      </Button>
+    </View>
+  ) : (
     <SegmentedControl
       options={tabOptions}
       value={state.tab}
@@ -1053,6 +1175,7 @@ export function CommandCenter() {
       testID="command-center-tabs"
     />
   );
+  const placeholder = state.activeSublist?.placeholder ?? t(TAB_PLACEHOLDER_KEYS[state.tab]);
   if (showBottomSheet) {
     return (
       <IsolatedBottomSheetModal
@@ -1079,7 +1202,7 @@ export function CommandCenter() {
             onChangeText={state.setQuery}
             onKeyPress={handleInputKeyPress}
             onSubmitEditing={submit}
-            placeholder={t(placeholderKey(state.tab, state.tabs))}
+            placeholder={placeholder}
             style={[styles.input, styles.growingInput]}
             autoCapitalize="none"
             autoCorrect={false}
@@ -1090,7 +1213,7 @@ export function CommandCenter() {
             label={t("shell.commandCenter.searchingFiles")}
           />
         </View>
-        <View style={styles.tabBar}>{tabs}</View>
+        <View style={styles.tabBar}>{scopeBar}</View>
         {fileSearchError}
         <BottomSheetFlatList ref={bottomSheetListRef} {...commonListProps} />
       </IsolatedBottomSheetModal>
@@ -1099,18 +1222,30 @@ export function CommandCenter() {
   if (!state.open) return null;
   return (
     <OverlayLayerProvider layer={modalLayer}>
-      <Modal visible transparent animationType="fade" onRequestClose={state.close}>
+      {/* On web, useOverlayRegistration owns Escape on keydown; React Native Web's Modal listens
+          for Escape on keyup and would close right after a sub-list pops back to root. */}
+      <Modal
+        visible
+        transparent
+        animationType="fade"
+        onRequestClose={isNative ? state.requestClose : undefined}
+      >
         <View style={styles.overlay}>
           <Pressable style={styles.backdrop} onPress={state.close} />
-          <View ref={setOverlayScope} testID="command-center-panel" style={styles.panel}>
+          <View
+            ref={setOverlayScope}
+            testID="command-center-panel"
+            style={styles.panel}
+            onPointerMove={isWeb ? interaction.pointerMoved : undefined}
+          >
             <View style={[styles.header, styles.searchRow]} testID="command-center-header">
               <ThemedTextInput
                 testID="command-center-input"
-                ref={state.inputRef}
+                ref={inputRef}
                 initialValue={state.query}
                 onChangeText={state.setQuery}
                 onKeyPress={handleInputKeyPress}
-                placeholder={t(placeholderKey(state.tab, state.tabs))}
+                placeholder={placeholder}
                 style={[styles.input, styles.growingInput]}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -1121,7 +1256,7 @@ export function CommandCenter() {
                 label={t("shell.commandCenter.searchingFiles")}
               />
             </View>
-            <View style={styles.tabBar}>{tabs}</View>
+            <View style={styles.tabBar}>{scopeBar}</View>
             {fileSearchError}
             <FlatList ref={listRef} {...commonListProps} />
           </View>
@@ -1176,9 +1311,22 @@ const styles = StyleSheet.create((theme) => ({
   // Below the divider, above the list. The first section label brings its own top gap, so the
   // pills sit with equal space above and below. A fixed bar, so switching tabs never moves the
   // field or the list.
+  // Holds either the root tabs or the active sub-list's Back header.
   tabBar: {
     paddingHorizontal: theme.spacing[4],
     paddingTop: COMMAND_CENTER_SECTION_GAP,
+  },
+  sublistBar: {
+    minHeight: CONTROL_HEIGHTS.sm,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  // Overhang into the bar's padding so the back arrow's ink lands on the content rail.
+  sublistBackButton: {
+    marginLeft: -(theme.spacing[3] + theme.borderWidth[1]),
+  },
+  sublistTitle: {
+    color: theme.colors.foreground,
   },
   input: {
     fontSize: theme.fontSize.base,
@@ -1208,6 +1356,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.border,
   },
   row: { paddingHorizontal: theme.spacing[4], justifyContent: "center" },
+  hoveredRow: { backgroundColor: theme.colors.surfaceHover },
   activeRow: { backgroundColor: theme.colors.surfaceSelected },
   rowContent: {
     flexDirection: "row",
@@ -1266,6 +1415,19 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
   },
   projectIconFallbackText: { fontSize: 9 },
+  rowTrailing: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    flexShrink: 0,
+    maxWidth: "45%",
+  },
+  rowValue: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    lineHeight: COMMAND_CENTER_LINE_HEIGHT.singleLine,
+    flexShrink: 1,
+  },
   rowShortcut: { flexShrink: 0 },
   breadcrumb: {
     flex: 1,

@@ -2,6 +2,47 @@ import { actionsWithoutPrimary, type GitAction, type GitActions } from "@/git/po
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import type { CommandCenterContribution, CommandCenterIcon } from "./contributions";
+import { COMMAND_CENTER_FILES_SUBLIST_ID } from "./sublist";
+
+export interface WorkspaceFileSearchContributionInput {
+  sectionTitle: string;
+  title: string;
+  placeholder: string;
+  icon?: CommandCenterIcon;
+  shortcutKeys?: ShortcutKey[][];
+}
+
+/**
+ * Single owner of the `Search files` Command Center action and sub-list definition. Registered
+ * whenever a workspace route is active (even while the workspace directory is still loading).
+ * JAgentDesk replaces the old Files tab with this sub-list (Paseo #12115).
+ */
+export function buildWorkspaceFileSearchContribution(
+  input: WorkspaceFileSearchContributionInput,
+): CommandCenterContribution {
+  return {
+    id: "search-files",
+    group: "workspace",
+    groupRank: -1,
+    rank: 0.5,
+    keywords: ["search", "files", "find", "open", "quick", "path"],
+    visibility: "always",
+    presentation: {
+      kind: "action",
+      title: input.title,
+      sectionTitle: input.sectionTitle,
+      icon: input.icon,
+      shortcutKeys: input.shortcutKeys,
+      testId: "command-center-search-files",
+    },
+    sublist: {
+      kind: "workspace-files",
+      id: COMMAND_CENTER_FILES_SUBLIST_ID,
+      title: input.title,
+      placeholder: input.placeholder,
+    },
+  };
+}
 
 export interface WorkspaceCommandCenterLabels {
   section: string;
@@ -25,6 +66,7 @@ export interface WorkspaceCommandCenterIcons {
 
 export interface WorkspaceCommandCenterShortcuts {
   newAgent?: ShortcutKey[][];
+  searchFiles?: ShortcutKey[][];
   newTerminal?: ShortcutKey[][];
   splitRight?: ShortcutKey[][];
   splitDown?: ShortcutKey[][];

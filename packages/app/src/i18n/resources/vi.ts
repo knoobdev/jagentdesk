@@ -150,7 +150,7 @@ export const vi = {
       close: "Đóng menu",
     },
     commandCenter: {
-      placeholder: "Search workspaces, files, and actions...",
+      placeholder: "Search workspaces and actions...",
       noMatches: "No matches",
       actions: "Actions",
       workspaces: "Workspaces",
@@ -178,11 +178,10 @@ export const vi = {
       openInFocusedPane: "Open {{name}} in focused pane",
       groupByProject: "Group by project",
       groupByStatus: "Group by status",
-      placeholderWithoutFiles: "Search workspaces and actions...",
       workspacePlaceholder: "Search workspaces...",
       actionPlaceholder: "Search actions...",
       recentWorkspaces: "Recent workspaces",
-      tabs: { all: "All", workspaces: "Workspaces", files: "Files", actions: "Actions" },
+      tabs: { all: "All", workspaces: "Workspaces", actions: "Actions" },
     },
   },
   composer: {

@@ -116,7 +116,7 @@ export const ar: TranslationResources = {
     },
     commandCenter: {
       placeholder:
-        "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644 \u0648\u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0648\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A...",
+        "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644 \u0648\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A...",
       noMatches: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u0628\u0627\u0631\u064A\u0627\u062A",
       actions: "\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A",
       workspaces: "\u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644",
@@ -146,6 +146,12 @@ export const ar: TranslationResources = {
       settingOff: "\u0625\u064A\u0642\u0627\u0641",
       filePlaceholder:
         "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0627\u0644\u0645\u0644\u0641\u0627\u062A...",
+      modelPlaceholder: "البحث في النماذج...",
+      profilePlaceholder: "البحث في الملفات الشخصية...",
+      agent: "الوكيل",
+      searchFiles: "البحث في الملفات",
+      switchModel: "تبديل النموذج",
+      applyProfile: "تطبيق ملف شخصي",
       searchingFiles:
         "\u062C\u0627\u0631\u064D \u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0627\u0644\u0645\u0644\u0641\u0627\u062A...",
       files: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A",
@@ -158,8 +164,6 @@ export const ar: TranslationResources = {
         "\u062A\u062C\u0645\u064A\u0639 \u062D\u0633\u0628 \u0627\u0644\u0645\u0634\u0631\u0648\u0639",
       groupByStatus:
         "\u062A\u062C\u0645\u064A\u0639 \u062D\u0633\u0628 \u0627\u0644\u062D\u0627\u0644\u0629",
-      placeholderWithoutFiles:
-        "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644 \u0648\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A...",
       workspacePlaceholder:
         "\u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644...",
       actionPlaceholder:
@@ -169,7 +173,6 @@ export const ar: TranslationResources = {
       tabs: {
         all: "\u0627\u0644\u0643\u0644",
         workspaces: "\u0645\u0633\u0627\u062D\u0627\u062A \u0627\u0644\u0639\u0645\u0644",
-        files: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A",
         actions: "\u0627\u0644\u0625\u062C\u0631\u0627\u0621\u0627\u062A",
       },
     },

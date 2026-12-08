@@ -231,7 +231,7 @@ describe("plugin Command Center contributions", () => {
       },
     });
 
-    await actions.find((action) => action.id === "review:agent")?.run();
+    await actions.find((action) => action.id === "review:agent")?.run?.();
 
     expect(rpcValue).toBe(5);
     expect(receivedJAgentDesk).toBe(runtime.jagentdesk);
