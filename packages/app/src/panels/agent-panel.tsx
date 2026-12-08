@@ -1752,6 +1752,8 @@ function ActiveAgentComposer({
       onMessageSent={onMessageSent}
       onClientSlashCommand={handleClientSlashCommand}
       hiddenAttachments={paneContext.composerHiddenAttachments}
+      inputMode={paneContext.composerMode === "message" ? "message" : "chat"}
+      placeholder={paneContext.composerPlaceholder}
       isCompactLayout={isCompactComposerLayout}
       topContent={specModeDock}
     />
@@ -1761,7 +1763,7 @@ function ActiveAgentComposer({
       {isSupervisorThread ? (
         <OrchestrationLeadPlanCard serverId={serverId} workspaceId={workspaceId} />
       ) : null}
-      {hideComposer ? null : composerContent}
+      {hideComposer || paneContext.composerMode === "hidden" ? null : composerContent}
     </View>
   );
 }

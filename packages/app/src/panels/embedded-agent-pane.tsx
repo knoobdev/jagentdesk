@@ -20,6 +20,15 @@ export interface EmbeddedAgentPaneProps {
   onClose: () => void;
   /** Context the pane's composer sends with every message without showing it (device page). */
   composerHiddenAttachments?: AgentAttachment[];
+  /** Composer presentation for plugin `AgentChat`; see `PaneContextValue.composerMode`. */
+  composerMode?: PaneContextValue["composerMode"];
+  composerPlaceholder?: string;
+  /**
+   * Whether this embedding owns the composer keys. Defaults to true; several `AgentChat`s on one
+   * screen pass the one the user last pressed.
+   */
+  isPaneFocused?: boolean;
+  isWorkspaceFocused?: boolean;
   children: ReactNode;
 }
 
@@ -38,6 +47,10 @@ export function EmbeddedAgentPaneProvider({
   tabId,
   onClose,
   composerHiddenAttachments,
+  composerMode,
+  composerPlaceholder,
+  isPaneFocused = true,
+  isWorkspaceFocused = true,
   children,
 }: EmbeddedAgentPaneProps) {
   const pane = useMemo<PaneContextValue>(
@@ -52,12 +65,23 @@ export function EmbeddedAgentPaneProvider({
       openFileInWorkspace: noop,
       openImportSheet: noop,
       ...(composerHiddenAttachments ? { composerHiddenAttachments } : {}),
+      ...(composerMode ? { composerMode } : {}),
+      ...(composerPlaceholder ? { composerPlaceholder } : {}),
     }),
-    [serverId, workspaceId, tabId, agentId, onClose, composerHiddenAttachments],
+    [
+      serverId,
+      workspaceId,
+      tabId,
+      agentId,
+      onClose,
+      composerHiddenAttachments,
+      composerMode,
+      composerPlaceholder,
+    ],
   );
   const focus = useMemo(
-    () => createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true }),
-    [],
+    () => createPaneFocusContextValue({ isWorkspaceFocused, isPaneFocused }),
+    [isPaneFocused, isWorkspaceFocused],
   );
   return (
     <SheetPaneHostProvider value={null}>

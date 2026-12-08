@@ -37,5 +37,6 @@ export { StreamedText } from "./streamed-text";
 export { FilePanelLoading as Loading } from "@/file-panels/loading";
 
 export { Markdown } from "./markdown";
+export { AgentChat } from "./agent-chat";
 
 export { WorkspaceRowBadge } from "../workspace-row-badge-items/kit";

@@ -260,6 +260,17 @@ its embedder's CSP. Neither the daemon's web UI, the desktop `jagentdesk://` pro
 `index.html` sets one, so allowed CDN scripts load; a reverse proxy that adds a
 `Content-Security-Policy` header to the app page also binds the frame and blocks them.
 
+## AgentChat
+
+`AgentChat` (`@jagentdesk/plugin/client/ui`, Paseo #9602) shows an agent's conversation inside a
+plugin screen, panel or modal. It renders `AgentConversationPanel` inside
+`EmbeddedAgentPaneProvider` (`packages/app/src/agent-embed`), the same embedding the built-in chat
+docks use, so it does not take Paseo's agent-panel refactor. The pane context carries the composer
+choice: `controls: "none"` is the composer's `message` input mode, `composer={false}` hides it. The
+embed registers as a viewer with `useViewedAgent`, so a tab and every embed of one agent share one
+timeline observation. Key focus follows the pane rule: the embed the user last pressed owns Escape
+and send while its pane or screen is in front. Example: `plugin-examples/agent-chat`.
+
 ## Workspace layout
 
 `useWorkspaceLayout(workspaceId)`, `client.workspaceLayout(workspaceId)` and the command contexts'
