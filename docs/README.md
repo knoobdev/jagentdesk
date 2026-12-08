@@ -11,6 +11,7 @@ release notes live in [`releases/`](releases/v0.12.15.md).
 - [paseo-port/0.19.1.md](paseo-port/0.19.1.md) — Paseo 0.19.1 port ledger (ADR-0087).
 - [paseo-port/0.19.3.md](paseo-port/0.19.3.md) — Paseo 0.19.2 and 0.19.3 port ledger (ADR-0087).
 - [paseo-port/0.20.0.md](paseo-port/0.20.0.md) — Paseo 0.20.0 port ledger (ADR-0092).
+- [paseo-port/0.20.1-0.20.2-and-main.md](paseo-port/0.20.1-0.20.2-and-main.md) — Paseo 0.20.1/0.20.2 + main port ledger (ADR-0092).
 - [releases/v0.12.15.md](releases/v0.12.15.md) — release notes for v0.12.15.
 - [releases/v0.12.5.md](releases/v0.12.5.md) — release notes for v0.12.5.
 - [releases/v0.12.4.md](releases/v0.12.4.md) — release notes for v0.12.4.
