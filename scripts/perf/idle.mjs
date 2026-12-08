@@ -561,15 +561,48 @@ async function startDaemonProfile(port) {
   await daemonCdp.send("Profiler.enable");
   await daemonCdp.send("Profiler.setSamplingInterval", { interval: 1000 });
   await daemonCdp.send("Profiler.start");
+  // Where the daemon allocates (sampled every 32 KB), to compare GC pressure.
+  await daemonCdp.send("HeapProfiler.enable");
+  await daemonCdp.send("HeapProfiler.startSampling", { samplingInterval: 32_768 });
   return daemonCdp;
+}
+
+/** Bytes allocated per function (self), from a sampling heap profile. */
+function summarizeAllocations(profile, top = 40) {
+  const sites = new Map();
+  let total = 0;
+  const walk = (node, stack) => {
+    const f = node.callFrame;
+    const name = `${f.functionName || "(anonymous)"} @ ${(f.url || "").split("/").slice(-2).join("/")}:${f.lineNumber + 1}`;
+    if (node.selfSize > 0) {
+      total += node.selfSize;
+      const caller = stack.at(-1) ?? "";
+      const key = `${name} < ${caller}`;
+      sites.set(key, (sites.get(key) ?? 0) + node.selfSize);
+    }
+    for (const child of node.children ?? []) walk(child, [...stack.slice(-3), name]);
+  };
+  walk(profile.head, []);
+  return {
+    totalMb: total / 1048576,
+    top: [...sites]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, top)
+      .map(([site, bytes]) => ({ site, mb: bytes / 1048576 })),
+  };
 }
 
 async function stopDaemonProfile(daemonCdp, file) {
   if (!daemonCdp) return null;
   const { profile } = await daemonCdp.send("Profiler.stop");
   writeFileSync(file, JSON.stringify(profile));
+  const { profile: heap } = await daemonCdp.send("HeapProfiler.stopSampling");
+  writeFileSync(file.replace(/\.cpuprofile$/, ".heapprofile"), JSON.stringify(heap));
   daemonCdp.detach();
-  return summarizeCpuProfile(profile, () => null, { top: 60 });
+  return {
+    ...summarizeCpuProfile(profile, () => null, { top: 60 }),
+    allocations: summarizeAllocations(heap),
+  };
 }
 
 /** 60 s CPU profiles of the renderer and the daemon. */
