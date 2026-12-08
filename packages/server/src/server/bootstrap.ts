@@ -1888,6 +1888,10 @@ export async function createJAgentDeskDaemon(
       return record ? !record.archivedAt : Boolean(agentManager.getAgent(agentId));
     },
     messages: () => getAgentMessageDelivery({ agentManager, agentStorage, logger }),
+    receipts: () => {
+      if (!wsServer) throw new Error("Daemon is not accepting agent messages");
+      return wsServer.messageReceipts;
+    },
   });
 
   agentManager.setAgentArchivedCallback(async (agentId) => {

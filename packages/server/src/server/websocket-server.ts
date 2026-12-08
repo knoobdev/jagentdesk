@@ -749,7 +749,7 @@ export class VoiceAssistantWebSocketServer {
 
   private readonly agentStorage: AgentStorage;
 
-  private readonly messageReceipts: MessageReceipts;
+  public readonly messageReceipts: MessageReceipts;
   /** Synced agent queues. Callers evict an agent's partition when it is archived or deleted. */
   readonly agentQueue: AgentQueueBackend;
 
