@@ -78,6 +78,54 @@ describe.skipIf(process.platform === "win32")("LineCommandHelper (spec 47.1)", (
   });
 });
 
+describe.skipIf(process.platform === "win32")("LineCommandHelper on a loaded host", () => {
+  const helpers: LineCommandHelper[] = [];
+  function createHelper(commands: Record<string, string>, timeoutMs = 300): LineCommandHelper {
+    const helper = new LineCommandHelper({ commands, timeoutMs });
+    helpers.push(helper);
+    return helper;
+  }
+  afterEach(() => {
+    for (const helper of helpers.splice(0)) helper.close();
+  });
+
+  test("a late answer from a helper it gave up on never answers a later request", async () => {
+    // `trap '' TERM` makes this helper outlive the kill and print its late answer at ~1.5 s,
+    // while the next request (answered at ~1.8 s by a new helper) is waiting.
+    const helper = createHelper(
+      { slow: "trap '' TERM; sleep 1.5; echo stale", next: "sleep 0.8; echo fresh" },
+      1000,
+    );
+    await expect(helper.run("slow")).rejects.toThrow("did not answer");
+    expect(await helper.run("next")).toBe("fresh\n");
+  });
+
+  test("a helper that ignores the kill is force-stopped, so only one stays up", async () => {
+    const helper = createHelper({ slow: "trap '' TERM; sleep 5; echo late", fast: "echo ok" });
+    const running = helper.run("slow");
+    await waitUntil(() => helper.pid !== null);
+    const pid = helper.pid;
+    if (pid === null) throw new Error("helper did not start");
+    await expect(running).rejects.toThrow("did not answer");
+    await waitUntil(() => !isAlive(pid), 4000);
+  });
+
+  test("a helper that dies mid-request fails that request and the next one starts fresh", async () => {
+    const helper = createHelper({ die: "kill -9 $$", fast: "echo ok" }, 2000);
+    const startedAt = Date.now();
+    await expect(helper.run("die")).rejects.toThrow();
+    expect(Date.now() - startedAt).toBeLessThan(1500);
+    expect(await helper.run("fast")).toBe("ok\n");
+  });
+
+  test("a request queued behind one that times out is rejected, not left pending", async () => {
+    const helper = createHelper({ slow: "sleep 2", fast: "echo ok" });
+    const results = await Promise.allSettled([helper.run("slow"), helper.run("fast")]);
+    expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect(await helper.run("fast")).toBe("ok\n");
+  });
+});
+
 describe.skipIf(process.platform !== "darwin")("macOS host stats source", () => {
   test("reads network and memory through the helper and releases it on close", async () => {
     const source = createPlatformHostStatsSource({ diskPath: tmpdir() });
