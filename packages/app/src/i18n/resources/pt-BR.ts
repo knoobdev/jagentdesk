@@ -2880,7 +2880,7 @@ export const ptBR: TranslationResources = {
         sendMessage: "Enviar mensagem",
         queueMessage: "Enfileirar mensagem",
         muteUnmuteVoiceMode: "Silenciar/ativar modo de voz",
-        switchProject: "Trocar projeto",
+        searchFiles: "Pesquisar arquivos",
       },
       helpNotes: {
         showKeyboardShortcuts:

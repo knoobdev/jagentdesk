@@ -353,6 +353,31 @@ describe("routeKeyboardShortcut — callbacks and pickers", () => {
 });
 
 describe("routeKeyboardShortcut — toggle dialogs", () => {
+  it("opens the command center directly into the files sub-list from a workspace (Paseo #3059)", () => {
+    expect(
+      routeKeyboardShortcut(
+        { action: "command-center.files", payload: null },
+        makeCtx({ pathname: "/h/server-1/workspace/ws-1" }),
+      ),
+    ).toEqual<ShortcutAction>({
+      kind: "command-center-toggle",
+      nextOpen: true,
+      sublistId: "files",
+    });
+  });
+
+  it("leaves the file-search shortcut to the project picker outside a workspace", () => {
+    expect(
+      routeKeyboardShortcut(
+        { action: "command-center.files", payload: null },
+        makeCtx({ pathname: "/new" }),
+      ),
+    ).toEqual<ShortcutAction>({
+      kind: "dispatch",
+      action: { id: "workspace.project.pick", scope: "workspace" },
+    });
+  });
+
   it("opens the command center when closed", () => {
     expect(
       routeKeyboardShortcut(

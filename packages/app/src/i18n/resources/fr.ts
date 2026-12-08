@@ -2934,7 +2934,7 @@ export const fr: TranslationResources = {
         sendMessage: "Envoyer le message",
         queueMessage: "Mettre le message en file d\u2019attente",
         muteUnmuteVoiceMode: "Couper/r\u00E9activer le micro en mode vocal",
-        switchProject: "Changer de projet",
+        searchFiles: "Rechercher des fichiers",
       },
       helpNotes: {
         showKeyboardShortcuts:

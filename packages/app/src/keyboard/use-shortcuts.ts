@@ -176,7 +176,12 @@ export function useKeyboardShortcuts({
         if (action.nextOpen) {
           captureFocusRestore();
         }
-        useKeyboardShortcutsStore.getState().setCommandCenterOpen(action.nextOpen);
+        useKeyboardShortcutsStore
+          .getState()
+          .setCommandCenterOpen(
+            action.nextOpen,
+            action.sublistId ? { sublistId: action.sublistId } : undefined,
+          );
         return true;
       }
       case "shortcuts-dialog-toggle":

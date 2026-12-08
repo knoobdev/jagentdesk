@@ -47,6 +47,7 @@ function resolveWorkspaceShortcuts(overrides: ShortcutOverrides): WorkspaceComma
   const platform = { isMac: getShortcutOs() === "mac", usesDesktopBindings };
   return {
     newAgent: resolveShortcutKeysForAction("workspace-tab-new", overrides, platform) ?? undefined,
+    searchFiles: resolveShortcutKeysForAction("search-files", overrides, platform) ?? undefined,
     newTerminal:
       resolveShortcutKeysForAction("workspace-terminal-new", overrides, platform) ?? undefined,
     splitRight:
@@ -60,10 +61,14 @@ function resolveWorkspaceShortcuts(overrides: ShortcutOverrides): WorkspaceComma
 
 /**
  * The `Search files` action opens the files sub-list (Paseo #12115). It is registered while a
- * workspace route is active, even before its directory loads. JAgentDesk has no `Search files`
- * keyboard binding, so the row shows no shortcut.
+ * workspace route is active, even before its directory loads. Its shortcut is the Search files
+ * binding (Paseo #3059).
  */
-function useWorkspaceFileSearchAction(serverId: string | null, workspaceId: string | null) {
+function useWorkspaceFileSearchAction(
+  serverId: string | null,
+  workspaceId: string | null,
+  shortcutKeys: WorkspaceCommandCenterShortcuts["searchFiles"],
+) {
   const { t } = useTranslation();
   const actions = useMemo(
     () => [
@@ -72,9 +77,10 @@ function useWorkspaceFileSearchAction(serverId: string | null, workspaceId: stri
         title: t("shell.commandCenter.searchFiles"),
         placeholder: t("shell.commandCenter.filePlaceholder"),
         icon: WORKSPACE_COMMAND_CENTER_ICONS.searchFiles,
+        shortcutKeys,
       }),
     ],
-    [t],
+    [shortcutKeys, t],
   );
   useCommandCenterActions({
     sourceId: "workspace-files",
@@ -98,7 +104,8 @@ export function useWorkspaceCommandCenterActions(): void {
     icons: GIT_ACTION_ICONS,
   });
   const runGitAction = useGitActionRunner();
-  useWorkspaceFileSearchAction(serverId, workspaceId);
+  const shortcuts = useMemo(() => resolveWorkspaceShortcuts(overrides), [overrides]);
+  useWorkspaceFileSearchAction(serverId, workspaceId, shortcuts.searchFiles);
 
   const actions = useMemo(
     () =>
@@ -118,7 +125,7 @@ export function useWorkspaceCommandCenterActions(): void {
           archiveWorkspace: staticIcon(GIT_ACTION_ICONS.archive),
           git: (action) => staticIcon(action.icon),
         },
-        shortcuts: resolveWorkspaceShortcuts(overrides),
+        shortcuts,
         capabilities: {
           isGit,
           canSplitPanes: supportsDesktopPaneSplits() && !isCompact,
@@ -131,7 +138,7 @@ export function useWorkspaceCommandCenterActions(): void {
         runGitAction,
         archiveWorkspace,
       }),
-    [gitActions, isCompact, overrides, runGitAction, t, archiveWorkspace, isGit],
+    [gitActions, isCompact, shortcuts, runGitAction, t, archiveWorkspace, isGit],
   );
 
   useCommandCenterActions({

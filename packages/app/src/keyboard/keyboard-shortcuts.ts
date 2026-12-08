@@ -146,7 +146,7 @@ const SHORTCUT_HELP_SECTION_LABEL_KEYS: Record<ShortcutSectionId, string> = {
 const SHORTCUT_HELP_LABEL_KEYS: Record<string, string> = {
   "new-agent": "settings.shortcuts.help.openProject",
   "new-workspace": "settings.shortcuts.help.newWorkspace",
-  "switch-project": "settings.shortcuts.help.switchProject",
+  "search-files": "settings.shortcuts.help.searchFiles",
   "archive-workspace": "settings.shortcuts.help.archiveWorkspace",
   "workspace-tab-new": "settings.shortcuts.help.newTab",
   "workspace-tab-close-current": "settings.shortcuts.help.closeCurrentTab",
@@ -249,27 +249,28 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     },
   },
 
-  // --- Switch project (New Workspace screen) ---
+  // --- Search files (switch project on the New Workspace screen), Paseo #3059 ---
+  // The binding ids keep their original names: stored overrides are keyed by id.
   {
     id: "workspace-project-pick-cmd-p-mac",
-    action: "workspace.project.pick",
+    action: "command-center.files",
     combo: "Cmd+P",
     when: { mac: true, commandCenter: false },
     help: {
-      id: "switch-project",
-      section: "projects",
-      label: "Switch project",
+      id: "search-files",
+      section: "navigation",
+      label: "Search files",
     },
   },
   {
     id: "workspace-project-pick-ctrl-p-non-mac",
-    action: "workspace.project.pick",
+    action: "command-center.files",
     combo: "Ctrl+P",
     when: { mac: false, commandCenter: false, terminal: false },
     help: {
-      id: "switch-project",
-      section: "projects",
-      label: "Switch project",
+      id: "search-files",
+      section: "navigation",
+      label: "Search files",
     },
   },
 

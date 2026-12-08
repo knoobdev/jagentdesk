@@ -44,6 +44,7 @@ export type KeyboardActionId =
   | "sidebar.toggle.both"
   | "settings.toggle"
   | "command-center.toggle"
+  | "command-center.files"
   | "shortcuts.dialog.toggle"
   | "workspace.terminal.new"
   | "workspace.new"

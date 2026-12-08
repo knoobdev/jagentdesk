@@ -1,3 +1,4 @@
+import { COMMAND_CENTER_FILES_SUBLIST_ID } from "@/command-center/sublist";
 import type { KeyboardShortcutPayload, MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import { buildSettingsRoute, parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
@@ -33,7 +34,7 @@ export type ShortcutAction =
   | { kind: "router-push"; route: string }
   | { kind: "open-project-picker" }
   | { kind: "callback"; name: ShortcutCallbackName }
-  | { kind: "command-center-toggle"; nextOpen: boolean }
+  | { kind: "command-center-toggle"; nextOpen: boolean; sublistId?: string }
   | { kind: "shortcuts-dialog-toggle"; nextOpen: boolean };
 
 const NONE: ShortcutAction = { kind: "none" };
@@ -206,6 +207,17 @@ export function routeKeyboardShortcut(
       return routeSettingsToggle(ctx);
     case "command-center.toggle":
       return { kind: "command-center-toggle", nextOpen: !ctx.commandCenterOpen };
+    // Paseo #3059: Search files opens the files sub-list in a workspace; elsewhere (the New
+    // Workspace screen) the same keys pick a project, as Switch project did.
+    case "command-center.files":
+      if (parseHostWorkspaceRouteFromPathname(ctx.pathname)) {
+        return {
+          kind: "command-center-toggle",
+          nextOpen: true,
+          sublistId: COMMAND_CENTER_FILES_SUBLIST_ID,
+        };
+      }
+      return dispatch({ id: "workspace.project.pick", scope: "workspace" });
     case "shortcuts.dialog.toggle":
       return { kind: "shortcuts-dialog-toggle", nextOpen: !ctx.shortcutsDialogOpen };
     default:
