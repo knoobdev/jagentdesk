@@ -2815,7 +2815,12 @@ export class AgentManager {
       ...options,
       // The caller read its metadata before this turn in the lane; a setMetadata queued ahead of
       // it has saved a newer record, the one the open hooks saw.
-      ...(record ? { metadata: record.metadata } : {}),
+      ...(record
+        ? {
+            metadata: record.metadata,
+            storedRuntimeInfo: record.runtimeInfo,
+          }
+        : {}),
       restoring: true,
       sessionMetrics: readSessionMetrics(record),
       launchEnv,
@@ -6470,6 +6475,7 @@ export class AgentManager {
       persistence?: AgentPersistenceHandle;
       historyPrimed?: boolean;
       lastUsage?: AgentUsage;
+      storedRuntimeInfo?: AgentRuntimeInfo;
       usageTotals?: AgentUsageTotals;
       sessionMetrics?: AgentMetric[];
       lastError?: string;
@@ -6734,6 +6740,7 @@ export class AgentManager {
           metadata?: AgentMetadata;
           historyPrimed?: boolean;
           lastUsage?: AgentUsage;
+          storedRuntimeInfo?: AgentRuntimeInfo;
           usageTotals?: AgentUsageTotals;
           sessionMetrics?: AgentMetric[];
           lastError?: string;
@@ -6758,7 +6765,7 @@ export class AgentManager {
       config,
       // What the session opened with. Provider defaults edited later reach it when it next opens.
       effectiveOptions,
-      runtimeInfo: undefined,
+      runtimeInfo: this.historySessions.has(session) ? options?.storedRuntimeInfo : undefined,
       lifecycle: "initializing",
       createdAt: options?.createdAt ?? now,
       updatedAt: options?.updatedAt ?? now,
@@ -7132,6 +7139,8 @@ export class AgentManager {
     agent: ActiveManagedAgent,
     options?: { emit?: boolean },
   ): Promise<void> {
+    // A history reader has no new runtime settings to replace the saved snapshot.
+    if (this.historySessions.has(agent.session) && agent.runtimeInfo) return;
     try {
       const newInfo = await agent.session.getRuntimeInfo();
       const changed =
