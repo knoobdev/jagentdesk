@@ -9,6 +9,15 @@ import { ComposerConnectionBar } from "./index";
 // App sources compile against the classic JSX runtime, which expects React on the global.
 beforeEach(() => vi.stubGlobal("React", React));
 
+/** Indicators move only in a focused window (spec 47.1); the test page may not have focus. */
+function setWindowFocused(focused: boolean): void {
+  vi.spyOn(document, "hasFocus").mockReturnValue(focused);
+  act(() => {
+    window.dispatchEvent(new Event(focused ? "focus" : "blur"));
+  });
+}
+beforeEach(() => setWindowFocused(true));
+
 const runtime = vi.hoisted(() => ({
   status: "connecting" as HostRuntimeConnectionStatus,
   listeners: new Set<() => void>(),
@@ -76,6 +85,8 @@ afterEach(() => {
   }
   runtime.status = "connecting";
   runtime.reducedMotion = false;
+  vi.restoreAllMocks();
+  window.dispatchEvent(new Event("focus"));
 });
 
 describe("composer connection bar in a browser", () => {
@@ -93,6 +104,16 @@ describe("composer connection bar in a browser", () => {
     setStatus("online");
     expect(container.textContent).toBe("");
     expect(runningAnimations()).toBe(0);
+  });
+
+  it("holds its spinner while the window is not focused", () => {
+    const container = mount();
+    expect(runningAnimations()).toBe(1);
+    setWindowFocused(false);
+    expect(container.textContent).toBe("Reconnecting to Studio Mac…");
+    expect(runningAnimations()).toBe(0);
+    setWindowFocused(true);
+    expect(runningAnimations()).toBe(1);
   });
 
   it("draws the spinner still under reduced motion", () => {
