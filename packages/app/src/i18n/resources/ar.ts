@@ -2836,6 +2836,7 @@ export const ar: TranslationResources = {
         done: "منتهي",
         cancel: "يلغي",
         rebind: "إعادة ربط",
+        clear: "مسح",
         reset: "إعادة ضبط",
         resetAll: "إعادة ضبط الكل",
       },

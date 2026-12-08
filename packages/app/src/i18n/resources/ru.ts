@@ -2888,6 +2888,7 @@ export const ru: TranslationResources = {
         done: "Сделанный",
         cancel: "Отмена",
         rebind: "Перепривязка",
+        clear: "Очистить",
         reset: "Перезагрузить",
         resetAll: "Сбросить все",
       },

@@ -2847,6 +2847,7 @@ export const en = {
         done: "Done",
         cancel: "Cancel",
         rebind: "Rebind",
+        clear: "Clear",
         reset: "Reset",
         resetAll: "Reset all",
       },

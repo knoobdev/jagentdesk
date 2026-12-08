@@ -2844,6 +2844,7 @@ export const es: TranslationResources = {
         done: "Hecho",
         cancel: "Cancelar",
         rebind: "Reencuadernar",
+        clear: "Borrar",
         reset: "Reiniciar",
         resetAll: "Restablecer todo",
       },

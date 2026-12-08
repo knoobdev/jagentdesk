@@ -17,6 +17,9 @@ import {
   type KeyboardShortcutContext,
   type KeyboardShortcutInput,
   type ParsedShortcutBinding,
+  parseBindingChord,
+  type ShortcutOverrides,
+  UNASSIGNED_COMBO,
 } from "./keyboard-shortcuts";
 
 function keyboardInput(overrides: Partial<KeyboardShortcutInput>): KeyboardShortcutInput {
@@ -1171,5 +1174,32 @@ describe("fast workspace switcher shortcuts", () => {
         }),
       }),
     ).toBe("J");
+  });
+});
+
+describe("unassigned shortcuts (Paseo #2510)", () => {
+  const platform = { isMac: true, usesDesktopBindings: true };
+
+  it("an unassigned binding has an empty chord and shows no keys", () => {
+    const bindingId = getBindingIdForAction("toggle-command-center", platform);
+    expect(bindingId).not.toBeNull();
+    const overrides: ShortcutOverrides = { [bindingId!]: UNASSIGNED_COMBO };
+    const effective = buildEffectiveBindings(overrides).find((binding) => binding.id === bindingId);
+    expect(effective?.parsedChord).toEqual([]);
+    expect(resolveShortcutKeysForAction("toggle-command-center", overrides, platform)).toBeNull();
+  });
+
+  it("falls back to the default for a missing or corrupt override", () => {
+    const bindingId = getBindingIdForAction("toggle-command-center", platform)!;
+    const fallback = resolveShortcutKeysForAction("toggle-command-center", {}, platform);
+    expect(fallback).not.toBeNull();
+    const corrupt = { [bindingId]: 42 } as unknown as ShortcutOverrides;
+    expect(resolveShortcutKeysForAction("toggle-command-center", corrupt, platform)).toEqual(
+      fallback,
+    );
+  });
+
+  it("parses an empty combo as an empty chord", () => {
+    expect(parseBindingChord("")).toEqual([]);
   });
 });

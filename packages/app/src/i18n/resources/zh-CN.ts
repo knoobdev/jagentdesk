@@ -2758,6 +2758,7 @@ export const zhCN: TranslationResources = {
         done: "完成",
         cancel: "取消",
         rebind: "重新绑定",
+        clear: "清除",
         reset: "重置",
         resetAll: "全部重置",
       },

@@ -59,7 +59,7 @@ function ShortcutSequence({
 interface ShortcutRowContainerProps {
   row: KeyboardShortcutHelpRow;
   bindingId: string | null;
-  overrideCombo: string | undefined;
+  overrideCombo: string | null | undefined;
   isCapturing: boolean;
   capturedCombos: string[];
   heldModifiers: string | null;
@@ -67,6 +67,7 @@ interface ShortcutRowContainerProps {
   onSaveCapture: () => void;
   onCancelCapture: () => void;
   onRemoveOverride: (bindingId: string) => void;
+  onClearOverride: (bindingId: string) => void;
 }
 
 function ShortcutRowContainer({
@@ -80,6 +81,7 @@ function ShortcutRowContainer({
   onSaveCapture,
   onCancelCapture,
   onRemoveOverride,
+  onClearOverride,
 }: ShortcutRowContainerProps) {
   const handleRebind = useCallback(() => {
     if (bindingId) onStartCapture(bindingId);
@@ -88,6 +90,10 @@ function ShortcutRowContainer({
   const handleReset = useCallback(() => {
     if (bindingId) onRemoveOverride(bindingId);
   }, [bindingId, onRemoveOverride]);
+
+  const handleClear = useCallback(() => {
+    if (bindingId) onClearOverride(bindingId);
+  }, [bindingId, onClearOverride]);
 
   return (
     <ShortcutRow
@@ -101,6 +107,7 @@ function ShortcutRowContainer({
       onDone={onSaveCapture}
       onCancel={onCancelCapture}
       onReset={handleReset}
+      onClear={handleClear}
     />
   );
 }
@@ -116,10 +123,11 @@ function ShortcutRow({
   onDone,
   onCancel,
   onReset,
+  onClear,
 }: {
   row: KeyboardShortcutHelpRow;
   bindingId: string | null;
-  overrideCombo: string | undefined;
+  overrideCombo: string | null | undefined;
   isCapturing: boolean;
   capturedCombos: string[];
   heldModifiers: string | null;
@@ -127,8 +135,12 @@ function ShortcutRow({
   onDone: () => void;
   onCancel: () => void;
   onReset: () => void;
+  onClear: () => void;
 }) {
   const { t } = useTranslation();
+  // Paseo #2510: `null` is a shortcut the user unassigned, so it shows no keys.
+  const isUnassigned =
+    overrideCombo === null || (overrideCombo === undefined && row.keys.length === 0);
   const displayChord = useMemo(
     () => (overrideCombo ? chordStringToShortcutKeys(overrideCombo) : [row.keys]),
     [overrideCombo, row.keys],
@@ -144,9 +156,13 @@ function ShortcutRow({
       <View style={styles.rowActions}>
         {isCapturing ? (
           <ShortcutSequence chord={capturedCombos} heldModifiers={heldModifiers} />
-        ) : (
-          <Shortcut chord={displayChord} />
-        )}
+        ) : null}
+        {!isCapturing && isUnassigned ? (
+          <Text style={styles.capturingText} testID="shortcut-unassigned">
+            {t("settings.shortcuts.unassigned")}
+          </Text>
+        ) : null}
+        {!isCapturing && !isUnassigned ? <Shortcut chord={displayChord} /> : null}
         {showDone && !captureComplete ? (
           <Text style={styles.capturingText}>{t("settings.shortcuts.captureIndexPrompt")}</Text>
         ) : null}
@@ -162,6 +178,11 @@ function ShortcutRow({
                 ? t("settings.shortcuts.actions.cancel")
                 : t("settings.shortcuts.actions.rebind")}
             </Button>
+            {!isCapturing && !isUnassigned ? (
+              <Button variant="ghost" size="sm" onPress={onClear}>
+                {t("settings.shortcuts.actions.clear")}
+              </Button>
+            ) : null}
           </>
         )}
         {overrideCombo !== undefined && !isCapturing && (
@@ -180,7 +201,7 @@ export function KeyboardShortcutsSection() {
   const [capturingBindingId, setCapturingBindingId] = useState<string | null>(null);
   const [capturedCombos, setCapturedCombos] = useState<string[]>([]);
   const [heldModifiers, setHeldModifiers] = useState<string | null>(null);
-  const { overrides, hasOverrides, setOverride, removeOverride, resetAll } =
+  const { overrides, hasOverrides, setOverride, removeOverride, clearOverride, resetAll } =
     useKeyboardShortcutOverrides();
   const setCapturingShortcut = useKeyboardShortcutsStore((s) => s.setCapturingShortcut);
   const capturing = useKeyboardShortcutsStore((s) => s.capturingShortcut);
@@ -265,6 +286,10 @@ export function KeyboardShortcutsSection() {
   }, [capturing]);
 
   const handleResetAll = useCallback(() => void resetAll(), [resetAll]);
+  const handleClearOverride = useCallback(
+    (bindingId: string) => void clearOverride(bindingId),
+    [clearOverride],
+  );
   const handleRemoveOverride = useCallback(
     (bindingId: string) => void removeOverride(bindingId),
     [removeOverride],
@@ -310,6 +335,7 @@ export function KeyboardShortcutsSection() {
                       onSaveCapture={saveCapture}
                       onCancelCapture={cancelCapture}
                       onRemoveOverride={handleRemoveOverride}
+                      onClearOverride={handleClearOverride}
                     />
                     {index < section.rows.length - 1 && <View style={styles.separator} />}
                   </View>

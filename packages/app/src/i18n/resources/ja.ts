@@ -2829,6 +2829,7 @@ export const ja: TranslationResources = {
         done: "完了",
         cancel: "キャンセル",
         rebind: "再割り当て",
+        clear: "クリア",
         reset: "リセット",
         resetAll: "すべてリセット",
       },

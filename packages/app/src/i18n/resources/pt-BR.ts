@@ -2824,6 +2824,7 @@ export const ptBR: TranslationResources = {
         done: "Concluído",
         cancel: "Cancelar",
         rebind: "Reatribuir",
+        clear: "Limpar",
         reset: "Redefinir",
         resetAll: "Redefinir tudo",
       },
