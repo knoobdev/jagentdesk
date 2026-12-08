@@ -2,6 +2,7 @@ import type { Route } from "@playwright/test";
 import { expect, type Page } from "../fixtures";
 import { buildCreateAgentPreferences, buildSeededHost } from "./daemon-registry";
 import { wsRoutePatternForPort } from "./daemon-port";
+import { readEvaluatedModules, recordModuleEvaluation } from "./module-evaluation";
 
 const DISABLE_DEFAULT_SEED_ONCE_KEY = "@jagentdesk:e2e-disable-default-seed-once";
 const SEED_NONCE_KEY = "@jagentdesk:e2e-seed-nonce";
@@ -25,6 +26,8 @@ class StartupScenario {
   private desktopBridge = false;
   private blockedEndpointPorts = new Set<string>();
   private viewport: { width: number; height: number } | null = null;
+  private newUser = false;
+  private recordsModuleEvaluation = false;
 
   constructor(page: Page) {
     this.page = page;
@@ -41,6 +44,18 @@ class StartupScenario {
     if (port) {
       this.blockedEndpointPorts.add(port);
     }
+    return this;
+  }
+
+  /** No saved hosts, and the developer's local daemon is unreachable: the app lands on Welcome. */
+  asNewUser(): this {
+    this.newUser = true;
+    return this;
+  }
+
+  /** Records which modules the app evaluates, so assertions can budget the first screen. */
+  withModuleEvaluationRecording(): this {
+    this.recordsModuleEvaluation = true;
     return this;
   }
 
@@ -80,6 +95,14 @@ class StartupScenario {
       await installPendingDesktopBridge(this.page);
     }
 
+    if (this.newUser) {
+      await blockDeveloperDaemon(this.page);
+    }
+
+    if (this.recordsModuleEvaluation) {
+      await recordModuleEvaluation(this.page);
+    }
+
     for (const port of this.blockedEndpointPorts) {
       await this.page.routeWebSocket(wsRoutePatternForPort(port), async (ws) => {
         await ws.close({ code: 1008, reason: "Blocked unreachable startup test host." });
@@ -117,7 +140,10 @@ class StartupScenario {
 
         localStorage.setItem(keys.e2e, "1");
         localStorage.setItem(keys.registry, JSON.stringify(storedRegistry));
-        localStorage.setItem("@jagentdesk:create-agent-preferences", JSON.stringify(storedPreferences));
+        localStorage.setItem(
+          "@jagentdesk:create-agent-preferences",
+          JSON.stringify(storedPreferences),
+        );
         localStorage.setItem(keys.disableDefaultSeedOnce, nonce);
       },
       {
@@ -183,6 +209,34 @@ class StartupAssertions {
     return this;
   }
 
+  async expectsWelcomeScreen(): Promise<this> {
+    await expect(this.page.getByTestId("welcome-screen")).toBeVisible({ timeout: 30_000 });
+    return this;
+  }
+
+  async expectsRestoredChat(message: string): Promise<this> {
+    await expect(this.page).toHaveURL(/\/workspace\//, { timeout: 30_000 });
+    await expect(this.page.getByText(message, { exact: true })).toBeVisible({ timeout: 30_000 });
+    return this;
+  }
+
+  /** Call right after the first screen is visible: counts modules evaluated since navigation. */
+  async expectsFirstScreenEvaluatedAtMost(budget: number): Promise<this> {
+    const evaluated = await readEvaluatedModules(this.page);
+    expect(
+      evaluated.length,
+      `First screen evaluated ${evaluated.length} modules; the startup budget is ${budget}.`,
+    ).toBeLessThanOrEqual(budget);
+    return this;
+  }
+
+  async expectsFirstScreenSkipped(modules: readonly RegExp[]): Promise<this> {
+    const evaluated = await readEvaluatedModules(this.page);
+    const loaded = evaluated.filter((path) => modules.some((pattern) => pattern.test(path)));
+    expect(loaded, "Modules the first screen does not use were evaluated at startup.").toEqual([]);
+    return this;
+  }
+
   async expectsDesktopDaemonStartup(): Promise<this> {
     await expect(this.page.getByTestId("startup-splash")).toBeVisible({
       timeout: 15_000,
@@ -200,6 +254,13 @@ class StartupAssertions {
     await expect(this.page).not.toHaveURL(/\/h\/undefined\/workspace\/undefined/);
     return this;
   }
+}
+
+async function blockDeveloperDaemon(page: Page): Promise<void> {
+  await page.route(/:6767\b/, (route) => route.abort());
+  await page.routeWebSocket(/:6767\b/, async (ws) => {
+    await ws.close({ code: 1008, reason: "Blocked developer daemon during e2e." });
+  });
 }
 
 async function installPendingDesktopBridge(page: Page): Promise<void> {
