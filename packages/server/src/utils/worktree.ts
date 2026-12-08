@@ -1,7 +1,7 @@
 import { promisify } from "util";
 import { type Dirent, realpath, rmSync } from "fs";
 import pLimit from "p-limit";
-import { copyFile, mkdir, readdir, rm, stat } from "fs/promises";
+import { copyFile, mkdir, readdir, rm, rmdir, stat } from "fs/promises";
 import { join, basename, dirname, isAbsolute, resolve, sep } from "path";
 import net from "node:net";
 import { createHash } from "node:crypto";
@@ -1683,7 +1683,16 @@ async function removeCleanWorktree(cwd: string | null, worktreePath: string): Pr
         "\nfatal: working trees containing submodules cannot be moved or removed",
       )
     ) {
-      throw error;
+      // Git can unregister the checkout even when removal fails. Only finish
+      // removing an empty directory so files left behind stay recoverable.
+      const registeredPaths = await listExactGitWorktreePaths(cwd).catch(() => null);
+      if (!registeredPaths || registeredPaths.has(normalizePathForIdentity(worktreePath))) {
+        throw error;
+      }
+      await removeDirectoryWithRetries(worktreePath, rmdir).catch(() => {
+        throw error;
+      });
+      return;
     }
     // Git refuses even a clean initialized submodule. Recheck the contents
     // before using Git's submodule removal path, without a recursive fallback.
@@ -1845,7 +1854,10 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-async function removeDirectoryWithRetries(path: string): Promise<void> {
+async function removeDirectoryWithRetries(
+  path: string,
+  remove = (directory: string) => rm(directory, { recursive: true, force: true }),
+): Promise<void> {
   if (!(await pathExists(path))) {
     return;
   }
@@ -1857,11 +1869,11 @@ async function removeDirectoryWithRetries(path: string): Promise<void> {
       await new Promise((resolvePromise) => setTimeout(resolvePromise, delay));
     }
     try {
-      await rm(path, { recursive: true, force: true });
+      await remove(path);
       if (!(await pathExists(path))) {
         return;
       }
-      lastError = new Error(`Directory still present after rm: ${path}`);
+      lastError = new Error(`Directory still present after removal: ${path}`);
     } catch (error) {
       lastError = error;
     }

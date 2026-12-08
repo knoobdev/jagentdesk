@@ -43,6 +43,7 @@ import {
   writeFileSync,
   readFileSync,
   chmodSync,
+  watch,
 } from "fs";
 import { delimiter, dirname, join } from "path";
 import { tmpdir } from "os";
@@ -1390,6 +1391,43 @@ describe.skipIf(isPlatform("win32"))("worktree POSIX-only", () => {
       });
       expect(localBranches.trim()).toBe("");
     });
+
+    it.skipIf(process.getuid?.() === 0)(
+      "finishes removing a clean worktree when Git leaves its empty directory behind",
+      async () => {
+        const slug = "partial-remove";
+        const { worktreePath } = await createLegacyWorktreeForTest({
+          branchName: slug,
+          cwd: repoDir,
+          baseBranch: "main",
+          worktreeSlug: slug,
+          jagentdeskHome,
+        });
+        const parent = dirname(worktreePath);
+        const registrations = join(repoDir, ".git", "worktrees");
+        const registration = join(registrations, slug);
+
+        // Git removes the checkout contents and the registration even when it cannot
+        // remove the checkout directory. Release the restriction after that attempt.
+        chmodSync(parent, 0o555);
+        const watcher = watch(registrations, () => {
+          if (!existsSync(registration)) chmodSync(parent, 0o755);
+        });
+        try {
+          await deleteJAgentDeskWorktree({
+            cwd: repoDir,
+            worktreePath,
+            jagentdeskHome,
+            force: false,
+          });
+          expect(existsSync(registration)).toBe(false);
+          expect(existsSync(worktreePath)).toBe(false);
+        } finally {
+          watcher.close();
+          chmodSync(parent, 0o755);
+        }
+      },
+    );
 
     it("deletes only the registered destination nested beneath the legacy root", async () => {
       const parent = join(jagentdeskHome, "worktrees", "acme", "widgets");
