@@ -2746,7 +2746,10 @@ export class DaemonClient {
   >();
 
   /** Local `host.stats` listeners; they share one daemon subscription (ADR-0066). */
-  private hostStatsListeners = new Set<(sample: HostStatsSample) => void>();
+  /** Each listener with the interval it asked for; null is the daemon's default. */
+  private hostStatsListeners = new Map<(sample: HostStatsSample) => void, number | null>();
+  /** The interval the open subscription asked the daemon for. */
+  private hostStatsIntervalMs: number | null = null;
   private hostStatsSubscriptionId: string | null = null;
 
   private logSubscriptions = new Map<
@@ -3203,6 +3206,7 @@ export class DaemonClient {
     this.fileSubscriptions.clear();
     this.hostStatsListeners.clear();
     this.hostStatsSubscriptionId = null;
+    this.hostStatsIntervalMs = null;
     this.logSubscriptions.clear();
     this.lastServerInfoMessage = null;
     this.owned.disconnected();
@@ -9834,13 +9838,19 @@ export class DaemonClient {
    * while some client is subscribed, so call the returned stop as soon as the stats leave the
    * screen. Every listener on this client shares one daemon subscription.
    */
-  subscribeHostStats(listener: (sample: HostStatsSample) => void): () => void {
+  subscribeHostStats(
+    listener: (sample: HostStatsSample) => void,
+    options?: { intervalMs?: number | null },
+  ): () => void {
     if (this.lastServerInfoMessage?.features?.hostStats !== true)
       throw new Error("Update the host to see its machine stats");
-    this.hostStatsListeners.add(listener);
+    this.hostStatsListeners.set(listener, options?.intervalMs ?? null);
     if (this.hostStatsSubscriptionId === null) {
       this.hostStatsSubscriptionId = this.createRequestId();
+      this.hostStatsIntervalMs = this.wantedHostStatsIntervalMs();
       this.sendHostStatsSubscribe(this.hostStatsSubscriptionId);
+    } else {
+      this.updateHostStatsInterval();
     }
     let subscribed = true;
     return () => {
@@ -9848,17 +9858,58 @@ export class DaemonClient {
       subscribed = false;
       this.hostStatsListeners.delete(listener);
       const subscriptionId = this.hostStatsSubscriptionId;
-      if (this.hostStatsListeners.size > 0 || subscriptionId === null) return;
+      if (subscriptionId === null) return;
+      if (this.hostStatsListeners.size > 0) {
+        this.updateHostStatsInterval();
+        return;
+      }
       this.hostStatsSubscriptionId = null;
+      this.hostStatsIntervalMs = null;
       void this.sendNamespacedCorrelatedSessionRequest<"host.stats.unsubscribe.response">({
         message: { type: "host.stats.unsubscribe.request", subscriptionId },
       }).catch(() => undefined);
     };
   }
 
+  /**
+   * How often `listener` wants a reading; null is the daemon's default. The subscription asks
+   * the daemon for the shortest interval among its listeners. Older daemons push at their default.
+   */
+  setHostStatsInterval(
+    listener: (sample: HostStatsSample) => void,
+    intervalMs: number | null,
+  ): void {
+    if (!this.hostStatsListeners.has(listener)) return;
+    this.hostStatsListeners.set(listener, intervalMs);
+    this.updateHostStatsInterval();
+  }
+
+  private wantedHostStatsIntervalMs(): number | null {
+    let shortest: number | null = null;
+    for (const intervalMs of this.hostStatsListeners.values()) {
+      // A listener on the default wants the fastest pace there is.
+      if (intervalMs === null) return null;
+      shortest = shortest === null ? intervalMs : Math.min(shortest, intervalMs);
+    }
+    return shortest;
+  }
+
+  private updateHostStatsInterval(): void {
+    const wanted = this.wantedHostStatsIntervalMs();
+    if (this.hostStatsSubscriptionId === null || wanted === this.hostStatsIntervalMs) return;
+    this.hostStatsIntervalMs = wanted;
+    // The daemon changes the interval of a subscription it holds under the same id.
+    this.sendHostStatsSubscribe(this.hostStatsSubscriptionId);
+  }
+
   private sendHostStatsSubscribe(subscriptionId: string): void {
+    const intervalMs = this.hostStatsIntervalMs;
     void this.sendNamespacedCorrelatedSessionRequest<"host.stats.subscribe.response">({
-      message: { type: "host.stats.subscribe.request", subscriptionId },
+      message: {
+        type: "host.stats.subscribe.request",
+        subscriptionId,
+        ...(intervalMs !== null ? { intervalMs } : {}),
+      },
     })
       .then((payload) => {
         if (payload.sample && payload.subscriptionId === this.hostStatsSubscriptionId)
@@ -9875,7 +9926,7 @@ export class DaemonClient {
   }
 
   private deliverHostStats(sample: HostStatsSample): void {
-    for (const listener of this.hostStatsListeners) {
+    for (const listener of this.hostStatsListeners.keys()) {
       try {
         listener(sample);
       } catch {

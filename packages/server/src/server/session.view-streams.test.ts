@@ -24,6 +24,7 @@ function createSessionForTest(options: {
     jagentdeskHome: "/tmp/jagentdesk-test",
     agentManager: createStub<SessionOptions["agentManager"]>({
       subscribe: () => () => {},
+      onStop: () => () => {},
       listAgents: () => [],
       listProviderSubagentActivity: () => [],
       getAgentBackgroundWorkSummary: () => undefined,
@@ -124,6 +125,55 @@ describe("view streams follow the client's visibility", () => {
     await session.handleMessage(heartbeat(true));
     await vi.waitFor(() => expect(sampler.subscriberCount).toBe(1));
     expect(reads()).toBeGreaterThan(readsWhileHidden);
+
+    await session.cleanup();
+    current = null;
+    expect(sampler.subscriberCount).toBe(0);
+  });
+
+  test("subscribing again under an open id changes its interval, not its baseline", async () => {
+    const messages: SessionOutboundMessage[] = [];
+    const { sampler, reads } = hostStatsSampler();
+    const session = createSessionForTest({ messages, hostStats: sampler });
+    current = session;
+
+    await session.handleMessage({
+      type: "host.stats.subscribe.request",
+      requestId: "r1",
+      subscriptionId: "sub-1",
+      intervalMs: 600_000,
+    });
+    expect(reads()).toBe(1);
+    await session.handleMessage({
+      type: "host.stats.subscribe.request",
+      requestId: "r2",
+      subscriptionId: "sub-1",
+    });
+    // Same sampler run: no second baseline read, and the latest reading comes back.
+    expect(reads()).toBe(1);
+    expect(sampler.subscriberCount).toBe(1);
+    expect(messages).toContainEqual({
+      type: "host.stats.subscribe.response",
+      payload: {
+        requestId: "r2",
+        subscriptionId: "sub-1",
+        sample: expect.objectContaining({ memory: { usedBytes: 42, totalBytes: 100 } }),
+      },
+    });
+
+    // The interval survives a hidden spell.
+    await session.handleMessage({
+      type: "host.stats.subscribe.request",
+      requestId: "r3",
+      subscriptionId: "sub-1",
+      intervalMs: 600_000,
+    });
+    await session.handleMessage(heartbeat(false));
+    expect(sampler.subscriberCount).toBe(0);
+    const subscribe = vi.spyOn(sampler, "subscribe");
+    await session.handleMessage(heartbeat(true));
+    await vi.waitFor(() => expect(sampler.subscriberCount).toBe(1));
+    expect(subscribe).toHaveBeenCalledWith(expect.any(Function), { intervalMs: 600_000 });
 
     await session.cleanup();
     current = null;

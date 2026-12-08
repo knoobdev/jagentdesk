@@ -47,6 +47,13 @@ export const HostStatsSubscribeRequestSchema = z.object({
   type: z.literal("host.stats.subscribe.request"),
   requestId: z.string(),
   subscriptionId: z.string(),
+  /**
+   * How often this subscription wants a reading; absent means `HOST_STATS_INTERVAL_MS`. The
+   * daemon reads at the shortest interval any subscription asks for, never below
+   * `HOST_STATS_INTERVAL_MS`. Subscribing again under an open id changes only its interval.
+   * Older daemons ignore it and push every `HOST_STATS_INTERVAL_MS`.
+   */
+  intervalMs: z.number().int().positive().optional(),
 });
 
 export const HostStatsSubscribeResponseSchema = z.object({

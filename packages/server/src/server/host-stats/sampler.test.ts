@@ -42,9 +42,13 @@ describe("HostStatsSampler", () => {
     return new HostStatsSampler({ source, intervalMs: 2000, now: () => nowMs });
   }
 
+  /** Moves the sampler's clock with the timers, so each reading carries its own time. */
   async function advance(ms: number): Promise<void> {
-    nowMs += ms;
-    await vi.advanceTimersByTimeAsync(ms);
+    for (let left = ms; left > 0; left -= 100) {
+      const step = Math.min(100, left);
+      nowMs += step;
+      await vi.advanceTimersByTimeAsync(step);
+    }
   }
 
   it("does not read the host while nobody is subscribed", async () => {
@@ -115,6 +119,76 @@ describe("HostStatsSampler", () => {
     await advance(2000);
     expect(samples).toHaveLength(1);
     second.unsubscribe();
+  });
+
+  it("a lone slow listener makes the host be read only at its interval", async () => {
+    const source = steppingSource();
+    const sampler = createSampler(source);
+    const samples: HostStatsSample[] = [];
+    const subscription = await sampler.subscribe((sample) => samples.push(sample), {
+      intervalMs: 10_000,
+    });
+    expect(source.reads()).toBe(1);
+    await advance(9_000);
+    expect(source.reads()).toBe(1);
+    expect(samples).toHaveLength(0);
+    await advance(1_000);
+    expect(source.reads()).toBe(2);
+    expect(samples).toHaveLength(1);
+    await advance(30_000);
+    expect(source.reads()).toBe(5);
+    expect(samples).toHaveLength(4);
+    subscription.unsubscribe();
+  });
+
+  it("reads at the shortest interval and gives each listener its own pace", async () => {
+    const source = steppingSource();
+    const sampler = createSampler(source);
+    const fast: HostStatsSample[] = [];
+    const slow: HostStatsSample[] = [];
+    const a = await sampler.subscribe((sample) => fast.push(sample));
+    const b = await sampler.subscribe((sample) => slow.push(sample), { intervalMs: 10_000 });
+    await advance(20_000);
+    expect(source.reads()).toBe(11);
+    expect(fast).toHaveLength(10);
+    expect(slow).toHaveLength(2);
+    a.unsubscribe();
+    b.unsubscribe();
+  });
+
+  it("asking for a shorter interval brings the next reading forward, keeping the baseline", async () => {
+    const source = steppingSource();
+    const sampler = createSampler(source);
+    const samples: HostStatsSample[] = [];
+    const subscription = await sampler.subscribe((sample) => samples.push(sample), {
+      intervalMs: 10_000,
+    });
+    await advance(1_000);
+    subscription.setIntervalMs(null);
+    await advance(2_000);
+    expect(source.reads()).toBe(2);
+    expect(samples).toHaveLength(1);
+    expect(samples[0]?.cpuPercent).toBeCloseTo(25, 5);
+    subscription.setIntervalMs(10_000);
+    await advance(2_000);
+    expect(source.reads()).toBe(3);
+    expect(samples).toHaveLength(1);
+    await advance(10_000);
+    expect(source.reads()).toBe(4);
+    expect(samples).toHaveLength(2);
+    expect(subscription.latest()).toBe(samples[1]);
+    subscription.unsubscribe();
+  });
+
+  it("an interval below the sampler's own is read at the sampler's interval", async () => {
+    const source = steppingSource();
+    const sampler = createSampler(source);
+    const subscription = await sampler.subscribe(() => {}, { intervalMs: 100 });
+    await advance(1_000);
+    expect(source.reads()).toBe(1);
+    await advance(1_000);
+    expect(source.reads()).toBe(2);
+    subscription.unsubscribe();
   });
 
   it("a part that fails reads as null and the rest still arrive", async () => {
