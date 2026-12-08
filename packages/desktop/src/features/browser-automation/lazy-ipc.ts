@@ -28,8 +28,11 @@ export function isBrowserScreencastRunning(browserId: string): boolean {
 }
 
 export function registerBrowserAutomationIpc(): void {
-  ipcMain.handle(BROWSER_AUTOMATION_COMMAND_CHANNEL, async (event, rawRequest: unknown) => {
-    const { handleBrowserAutomationCommand } = await loadRuntime();
-    return await handleBrowserAutomationCommand(event, rawRequest);
-  });
+  ipcMain.handle(
+    BROWSER_AUTOMATION_COMMAND_CHANNEL,
+    async (event, rawRequest: unknown, rawContext: unknown) => {
+      const { handleBrowserAutomationCommand } = await loadRuntime();
+      return await handleBrowserAutomationCommand(event, rawRequest, rawContext);
+    },
+  );
 }

@@ -358,6 +358,7 @@ function decodeSegment(value: string): string {
 function useSyncWorkspaceActiveBrowser(input: {
   workspaceLayout: WorkspaceLayout | null;
   isRouteFocused: boolean;
+  serverId: string;
   workspaceId: string;
 }) {
   const focusedBrowserId = useMemo(
@@ -366,14 +367,15 @@ function useSyncWorkspaceActiveBrowser(input: {
   );
 
   useEffect(() => {
-    if (!getIsElectron()) {
+    if (!getIsElectron() || !input.serverId || !input.workspaceId) {
       return;
     }
     void getDesktopHost()?.browser?.setWorkspaceActiveBrowser?.({
+      serverId: input.serverId,
       workspaceId: input.workspaceId,
       browserId: focusedBrowserId,
     });
-  }, [focusedBrowserId, input.workspaceId]);
+  }, [focusedBrowserId, input.serverId, input.workspaceId]);
 }
 
 function WorkspaceDocumentTitleEffect({
@@ -1913,6 +1915,7 @@ function WorkspaceScreenContent({
   useSyncWorkspaceActiveBrowser({
     workspaceLayout,
     isRouteFocused,
+    serverId: normalizedServerId,
     workspaceId: normalizedWorkspaceId,
   });
   const openWorkspaceTabInBackground = useWorkspaceLayoutStore(

@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
-import { Linking } from "react-native";
-import { isWeb } from "../../../../packages/app/src/plugins/builtin/host-api";
+import { openExternalUrl } from "../../../../packages/app/src/plugins/builtin/host-api";
 import { errorMessage } from "../api";
 
 // Small helpers shared by the issue detail parts.
@@ -38,12 +37,9 @@ export function useAsyncAction<A extends unknown[]>(
   return { run, pending, error, clearError };
 }
 
+/** Jira's own links go through the app's unified opener (web, consent for app schemes, blocks). */
 export function openExternal(url: string): void {
-  if (isWeb) {
-    window.open(url, "_blank", "noopener,noreferrer");
-    return;
-  }
-  void Linking.openURL(url);
+  void openExternalUrl(url);
 }
 
 /** Markdown link handler: mentions (`jira-mention:`) are not links. */

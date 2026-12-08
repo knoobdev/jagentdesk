@@ -120,5 +120,3 @@ export function useIsLastWorkspaceSelectionHydrated(): boolean {
     getIsLastWorkspaceSelectionHydrated,
   );
 }
-
-void hydrateLastWorkspaceSelection();

@@ -253,7 +253,12 @@ export function memoryHistoryAuthor(t: Translate, row: BotMemoryHistoryRow): str
   return row.undoable ? author : t("bots.settingsBots.memoryHistory.secret", { author });
 }
 
-/** A mode that runs tools without asking (spec 37.3.3): the provider marks it dangerous. */
-export function isBypassMode(mode: { colorTier?: string } | undefined): boolean {
+/** A mode that runs tools without asking (spec 37.3.3): the provider marks it unattended. */
+export function isBypassMode(
+  mode: { colorTier?: string; isUnattended?: boolean } | undefined,
+): boolean {
+  if (mode?.isUnattended !== undefined) return mode.isUnattended;
+  // COMPAT(modeIsUnattended): added in v0.12.14 (Paseo #12182), remove after 2027-06-06 once
+  // daemon floor >= v0.12.14 sends `AgentMode.isUnattended` over the wire.
   return mode?.colorTier === "dangerous";
 }

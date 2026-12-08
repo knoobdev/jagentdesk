@@ -24,6 +24,7 @@ import {
 } from "lucide-react-native";
 import type { PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
+import { openForgeUrl } from "@/git/open-forge-url";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -240,7 +241,7 @@ export function PullRequestPane({
   const [loadingCheckKeys, setLoadingCheckKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   const handleOpenPrUrl = useCallback(() => {
-    void openExternalUrl(data.url);
+    void openForgeUrl(data.url);
   }, [data.url]);
 
   const refreshSupported = useSessionStore(
@@ -685,7 +686,7 @@ function CheckRow({
   onAddLogsToChat: (check: PrPaneCheck) => void;
 }) {
   const handlePress = useCallback(() => {
-    void openExternalUrl(check.url);
+    void openForgeUrl(check.url);
   }, [check.url]);
   const handleAddLogsToChat = useCallback(
     (event: GestureResponderEvent) => {
@@ -789,7 +790,7 @@ function ActivityKebab({
     void writeMarkdownToRichClipboard(activity.body, getDefaultMarkdownClipboardEnvironment());
   }, [activity.body]);
   const handleOpen = useCallback(() => {
-    void openExternalUrl(activity.url);
+    void openForgeUrl(activity.url);
   }, [activity.url]);
 
   return (
@@ -923,7 +924,7 @@ function SingleActivityCard({
       onToggleCollapsed(entry.id, collapsed);
       return;
     }
-    void openExternalUrl(activity.url);
+    void openForgeUrl(activity.url);
   }, [activity.url, collapsed, entry.id, hasBody, onToggleCollapsed]);
 
   if (!hasBody) {
@@ -1149,7 +1150,7 @@ function ThreadBlock({
     [onAddThreadToChat, thread],
   );
   const handleOpenThread = useCallback(() => {
-    void openExternalUrl(thread.comments[0].url);
+    void openForgeUrl(thread.comments[0].url);
   }, [thread.comments]);
 
   const [root, ...replies] = thread.comments;

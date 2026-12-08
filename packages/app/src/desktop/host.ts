@@ -6,6 +6,7 @@ import type {
 import { Platform } from "react-native";
 import { getElectronHost } from "@/desktop/electron/host";
 import type { BrowserKeyboardPolicy } from "@/keyboard";
+import type { JAgentDeskInternalLinkTarget } from "@jagentdesk/protocol/internal-link";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@jagentdesk/protocol/messages";
 import type { BrowserFingerprintProfile } from "@jagentdesk/protocol/browser-automation/fingerprint-profile";
 import type { BrowserAutomationPendingDialog } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
@@ -68,6 +69,8 @@ export interface DesktopNotificationBridge {
 
 export interface DesktopOpenerBridge {
   openUrl?: (url: string) => Promise<void>;
+  listAllowedProtocols?: () => Promise<string[]>;
+  resetAllowedProtocols?: () => Promise<void>;
 }
 
 export interface DesktopEditorTargetDescriptor {
@@ -131,7 +134,9 @@ export interface DesktopEventsBridge {
 }
 
 export interface DesktopAgentNavigationBridge {
-  ready?: () => Promise<{ serverId: string; agentId: string } | null>;
+  ready?: () => Promise<
+    JAgentDeskInternalLinkTarget | { serverId: string; agentId: string } | null
+  >;
 }
 
 export type DesktopBrowserShortcutEvent =
@@ -150,8 +155,14 @@ export interface DesktopBrowserDialogEvent {
 
 export interface DesktopAttachedBrowserRegistration {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
+}
+
+export interface DesktopAutomationExecutionContext {
+  serverId: string;
+  uploadRoot: string | null;
 }
 
 // The browser proxy target is the shared transport contract (Paseo #11577).
@@ -212,6 +223,7 @@ export interface DesktopBrowserBridge {
     answer: { action: "accept" | "dismiss"; text?: string },
   ) => Promise<unknown>;
   setWorkspaceActiveBrowser?: (input: {
+    serverId: string;
     workspaceId: string;
     browserId: string | null;
   }) => Promise<void>;
@@ -241,6 +253,7 @@ export interface DesktopBrowserBridge {
   }) => Promise<void>;
   executeAutomationCommand?: (
     request: BrowserAutomationExecuteRequest,
+    context: DesktopAutomationExecutionContext,
   ) => Promise<BrowserAutomationExecuteResponse["payload"]>;
   acknowledgeFocusGuard?: (input: { token: string; composing: boolean }) => void;
   /** Capture a PNG screenshot of the guest viewport cropped to `rect`. */

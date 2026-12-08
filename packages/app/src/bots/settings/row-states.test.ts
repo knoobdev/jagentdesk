@@ -105,5 +105,8 @@ describe("bot settings row states", () => {
     expect(whoCanAskValue(1, t)).toBe("You and 1 other");
     expect(isBypassMode({ colorTier: "dangerous" })).toBe(true);
     expect(isBypassMode({ colorTier: "safe" })).toBe(false);
+    // Paseo #12182: isUnattended wins over the display colour.
+    expect(isBypassMode({ colorTier: "dangerous", isUnattended: false })).toBe(false);
+    expect(isBypassMode({ colorTier: "moderate", isUnattended: true })).toBe(true);
   });
 });

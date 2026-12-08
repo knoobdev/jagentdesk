@@ -8,7 +8,11 @@ import {
   type MarkdownRenderers,
 } from "react-native-enriched-markdown";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { buildInternalLinkRoute } from "@jagentdesk/protocol/internal-link";
+import { classifyLink } from "@jagentdesk/protocol/link-classification";
+import { parseFileProtocolUrl } from "@/assistant-file-links/parse";
 import { useFileLink } from "@/assistant-file-links";
+import { getIsElectron } from "@/constants/platform";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
 import type { Theme } from "@/styles/theme";
@@ -51,8 +55,29 @@ function WebLink(props: LinkRendererProps) {
   return <InteractiveWebLink {...props} />;
 }
 
+function resolveWebAnchorHref(rawHref: string | undefined): string | undefined {
+  if (!rawHref) return undefined;
+  if (parseFileProtocolUrl(rawHref) || /^[A-Za-z]:[\\/]/.test(rawHref)) {
+    return rawHref;
+  }
+  const classified = classifyLink(rawHref);
+  if (classified.kind === "block") {
+    // Blocked schemes and unroutable jagentdesk:// links become inert spans.
+    // Non-URL strings (reason === "invalid") stay intact for relative/workspace file paths.
+    return classified.reason === "invalid" ? rawHref : undefined;
+  }
+  if (classified.kind === "internal") {
+    // On plain browser Web, rewrite navigable jagentdesk:// links to their in-app route so
+    // middle-click opens a new JAgentDesk Web tab instead of launching Desktop. On Electron,
+    // keep jagentdesk:// so setWindowOpenHandler routes it through the desktop opener.
+    return getIsElectron() ? rawHref : buildInternalLinkRoute(classified.target);
+  }
+  return rawHref;
+}
+
 function InteractiveWebLink({ link, anchorProps, children }: LinkRendererProps) {
   const { tooltipPath, onHoverIn } = useFileLink(markdownLinkSource(link.url, link.sourceType));
+  const resolvedHref = resolveWebAnchorHref(anchorProps.href);
   const anchorStyle = useMemo(
     () => ({ ...anchorProps.style, overflowWrap: "anywhere" as const }),
     [anchorProps.style],
@@ -66,8 +91,11 @@ function InteractiveWebLink({ link, anchorProps, children }: LinkRendererProps) 
         : anchorProps,
     [anchorProps, recognized],
   );
+  if (resolvedHref === undefined) {
+    return <span style={anchorStyle}>{children}</span>;
+  }
   const anchor = (
-    <a {...copyAnchorProps} style={anchorStyle}>
+    <a {...copyAnchorProps} href={resolvedHref} style={anchorStyle}>
       {children}
     </a>
   );

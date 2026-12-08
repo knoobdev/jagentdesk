@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { BrowserKeyboardPolicy } from "./features/browser-keyboard/index.js";
+import type { JAgentDeskInternalLinkTarget } from "@jagentdesk/protocol/internal-link";
 import type {
   BrowserProxyStatusSnapshot,
   BrowserProxyTarget,
@@ -26,6 +27,7 @@ function readPositiveIntegerEnv(name: string): number | undefined {
 
 interface AttachedBrowserRegistration {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
 }
@@ -42,10 +44,9 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
     ipcRenderer.invoke("jagentdesk:get-pending-open-project") as Promise<string | null>,
   agentNavigation: {
     ready: () =>
-      ipcRenderer.invoke("jagentdesk:agent-navigation:ready") as Promise<{
-        serverId: string;
-        agentId: string;
-      } | null>,
+      ipcRenderer.invoke(
+        "jagentdesk:agent-navigation:ready",
+      ) as Promise<JAgentDeskInternalLinkTarget | null>,
   },
   events: {
     on: (event: string, handler: EventHandler): Promise<() => void> => {
@@ -114,6 +115,10 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
   },
   opener: {
     openUrl: (url: string) => ipcRenderer.invoke("jagentdesk:opener:openUrl", url),
+    listAllowedProtocols: () =>
+      ipcRenderer.invoke("jagentdesk:opener:listAllowedProtocols") as Promise<string[]>,
+    resetAllowedProtocols: () =>
+      ipcRenderer.invoke("jagentdesk:opener:resetAllowedProtocols") as Promise<void>,
   },
   editor: {
     listTargets: (input?: { workspacePath?: string }) =>
@@ -144,8 +149,11 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
     unregisterWorkspaceBrowser: (browserId: string) =>
       ipcRenderer.invoke("jagentdesk:browser:unregister-workspace-browser", browserId),
     listLiveTabs: () => ipcRenderer.invoke("jagentdesk:browser:list-live-tabs"),
-    setWorkspaceActiveBrowser: (input: { workspaceId: string; browserId: string | null }) =>
-      ipcRenderer.invoke("jagentdesk:browser:set-workspace-active-browser", input),
+    setWorkspaceActiveBrowser: (input: {
+      serverId: string;
+      workspaceId: string;
+      browserId: string | null;
+    }) => ipcRenderer.invoke("jagentdesk:browser:set-workspace-active-browser", input),
     focus: (browserId: string) => ipcRenderer.invoke("jagentdesk:browser:focus", browserId),
     resolveFavicon: (browserId: string, url: string) =>
       ipcRenderer.invoke("jagentdesk:browser:resolve-favicon", browserId, url),
@@ -173,8 +181,10 @@ contextBridge.exposeInMainWorld("jagentdeskDesktop", {
       ipcRenderer.invoke("jagentdesk:browser-proxy:release-host", serverId),
     deliverProxyTicket: (input: { requestId: string; ticket?: string; error?: string }) =>
       ipcRenderer.invoke("jagentdesk:browser-proxy:deliver-ticket", input),
-    executeAutomationCommand: (request: Record<string, unknown>) =>
-      ipcRenderer.invoke("jagentdesk:browser:execute-automation-command", request),
+    executeAutomationCommand: (
+      request: Record<string, unknown>,
+      context: { serverId: string; uploadRoot: string | null },
+    ) => ipcRenderer.invoke("jagentdesk:browser:execute-automation-command", request, context),
     acknowledgeFocusGuard: (input: { token: string; composing: boolean }) =>
       ipcRenderer.send("jagentdesk:browser:focus-guard-ready", input),
     captureElement: (

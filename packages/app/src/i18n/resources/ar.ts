@@ -668,6 +668,9 @@ export const ar: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "تعذر فتح الرابط",
+    },
     route: {
       loading: "جارٍ تحميل مساحة العمل",
       connecting: "الاتصال",
@@ -2654,6 +2657,15 @@ export const ar: TranslationResources = {
           "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل JAgentDesk والوصول إلى المضيفين المتصلين الآخرين. فعّل هذا الخيار فقط إذا كنت تثق بكل مضيف تتصل به.",
         confirmAction: "تفعيل",
       },
+      externalAppLinks: {
+        label: "روابط التطبيقات الخارجية",
+        empty: "السؤال قبل فتح روابط التطبيقات المخصصة",
+        allowed: "مسموح به دائمًا: {{schemes}}",
+        reset: "إعادة تعيين",
+        resetSuccess: "تمت إعادة تعيين موافقات روابط التطبيقات الخارجية",
+        loadFailed: "تعذر تحميل روابط التطبيقات الخارجية الموافق عليها",
+        resetFailed: "تعذرت إعادة تعيين روابط التطبيقات الخارجية الموافق عليها",
+      },
       browserData: {
         title: "بيانات المتصفح",
         siteData: "ملفات تعريف الارتباط وبيانات المواقع",
@@ -4173,5 +4185,12 @@ export const ar: TranslationResources = {
       switch: "تبديل",
       cancel: "إلغاء",
     },
+  },
+  externalProtocolPrompt: {
+    title: "فتح رابط خارجي",
+    message: 'هل تريد فتح رابط "{{protocol}}" في تطبيق آخر؟',
+    destinationLabel: "الرابط",
+    alwaysAllow: "السماح دائماً بروابط {{protocol}}",
+    open: "فتح",
   },
 };

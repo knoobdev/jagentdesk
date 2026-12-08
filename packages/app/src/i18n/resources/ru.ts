@@ -678,6 +678,9 @@ export const ru: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "Не удалось открыть ссылку",
+    },
     route: {
       loading: "Загрузка рабочей области",
       connecting: "Подключение",
@@ -2702,6 +2705,15 @@ export const ru: TranslationResources = {
           "Любой подключённый хост может выполнять код плагинов в JAgentDesk и обращаться к другим подключённым хостам. Включайте эту настройку, только если доверяете каждому хосту, к которому подключаетесь.",
         confirmAction: "Включить",
       },
+      externalAppLinks: {
+        label: "Ссылки на внешние приложения",
+        empty: "Спрашивать перед открытием ссылок пользовательских приложений",
+        allowed: "Всегда разрешены: {{schemes}}",
+        reset: "Сбросить",
+        resetSuccess: "Разрешения для ссылок на внешние приложения сброшены",
+        loadFailed: "Не удалось загрузить разрешённые ссылки на внешние приложения",
+        resetFailed: "Не удалось сбросить разрешённые ссылки на внешние приложения",
+      },
       browserData: {
         title: "Данные браузера",
         siteData: "Файлы cookie и данные сайтов",
@@ -4202,5 +4214,12 @@ export const ru: TranslationResources = {
       switch: "открыть",
       cancel: "отмена",
     },
+  },
+  externalProtocolPrompt: {
+    title: "Открыть внешнюю ссылку",
+    message: "Открыть ссылку «{{protocol}}» в другом приложении?",
+    destinationLabel: "Ссылка",
+    alwaysAllow: "Всегда разрешать ссылки {{protocol}}",
+    open: "Открыть",
   },
 };

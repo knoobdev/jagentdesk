@@ -28,7 +28,14 @@ export function MermaidIframeRuntime({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const driverRef = useRef<MermaidRuntimeRequestDriver | null>(null);
   driverRef.current ??= new MermaidRuntimeRequestDriver();
-  const runtimeHtml = useMermaidRuntimeHtml();
+  const runtime = useMermaidRuntimeHtml();
+
+  // Without the runtime nothing can render, so each revision fails and the host shows the source.
+  const revision = request?.revision;
+  const runtimeLoadFailed = runtime.status === "failed";
+  useEffect(() => {
+    if (runtimeLoadFailed && revision !== undefined) onRenderFailed(revision);
+  }, [onRenderFailed, revision, runtimeLoadFailed]);
 
   const sendRequest = useCallback((current: MermaidRenderRequest | null) => {
     const target = iframeRef.current?.contentWindow;
@@ -71,7 +78,7 @@ export function MermaidIframeRuntime({
   // `inert` (not just tabIndex) because the Modal focus trap focuses descendants
   // programmatically; a focused iframe swallows every keystroke, including Escape.
   // The frame announces `bridgeReady` once its page loads, so it mounts with the page.
-  if (runtimeHtml === null) return null;
+  if (runtime.status !== "loaded") return null;
   return (
     <iframe
       ref={iframeRef}
@@ -79,7 +86,7 @@ export function MermaidIframeRuntime({
       aria-hidden
       inert
       sandbox="allow-scripts"
-      srcDoc={runtimeHtml}
+      srcDoc={runtime.html}
       tabIndex={-1}
       style={iframeStyle}
     />

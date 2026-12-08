@@ -51,17 +51,21 @@ import {
   setupWindowResizeEvents,
   setupWindowStatePersistence,
   setupDefaultContextMenu,
-  setupDragDropPrevention,
   buildStandardContextMenuItems,
 } from "./window/window-manager.js";
 import { setupDarwinCompositorWatchdog } from "./window/compositor-watchdog/index.js";
 import { reloadWhenRendererExits } from "./window/renderer-recovery.js";
 import { showWindowWhenReady } from "./window/show-when-ready.js";
-import { registerDialogHandlers } from "./features/dialogs.js";
+import { registerDialogHandlers, showExternalProtocolPrompt } from "./features/dialogs.js";
+import { createExternalProtocolPolicy } from "./features/external-protocol-policy.js";
 import { registerArgoCdSsoHandlers } from "./features/argocd-sso.js";
 import { registerSignozSignInHandlers } from "./features/signoz-sign-in.js";
 import { registerNotificationHandlers } from "./features/notifications.js";
-import { registerOpenerHandlers } from "./features/opener.js";
+import {
+  createExternalUrlOpener,
+  openExternalUrl,
+  registerOpenerHandlers,
+} from "./features/opener.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
 import { setupApplicationMenu } from "./features/menu.js";
 import {
@@ -108,6 +112,7 @@ import {
 import {
   applyProxiedWebContentsPolicy,
   createElectronBrowserProxyController,
+  getHostBrowserProxyPartition,
 } from "./features/browser-proxy/index.js";
 import { parseOpenProjectPathFromArgv } from "./open-project-routing.js";
 import { PendingOpenProjectStore } from "./pending-open-project-store.js";
@@ -160,6 +165,7 @@ import {
   setStealthEnabled,
 } from "./features/browser-stealth.js";
 import {
+  extractOrigin,
   installAppSessionPermissions,
   resolveAppTrustedOrigin,
 } from "./features/session-permissions.js";
@@ -179,11 +185,11 @@ import {
 } from "./features/browser-vault.js";
 import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
 import {
-  buildAgentDeepLinkRoute,
-  parseAgentDeepLink,
-  type AgentDeepLinkTarget,
-} from "@jagentdesk/protocol/agent-deep-link";
-import { AgentNavigationInbox, parseAgentDeepLinkFromArgv } from "./agent-navigation.js";
+  buildInternalLinkRoute,
+  parseInternalLink,
+  type JAgentDeskInternalLinkTarget,
+} from "@jagentdesk/protocol/internal-link";
+import { InternalNavigationInbox, parseInternalLinkFromArgv } from "./agent-navigation.js";
 import {
   deliverMcpOAuthDeepLink,
   findMcpOAuthDeepLinkInArgv,
@@ -198,7 +204,7 @@ const JAGENTDESK_DEBUG = process.env.JAGENTDESK_DEBUG === "1";
 const DISABLE_SINGLE_INSTANCE_LOCK = process.env.JAGENTDESK_DISABLE_SINGLE_INSTANCE_LOCK === "1";
 const APP_NAME = process.env.JAGENTDESK_TEST_APP_NAME?.trim() || "JAgentDesk";
 const pendingBrowserWindowOpenRequests = new PendingBrowserWindowOpenRequests();
-const agentNavigationInbox = new AgentNavigationInbox();
+const internalNavigationInbox = new InternalNavigationInbox<JAgentDeskInternalLinkTarget>();
 const desktopAttachments = createDesktopAttachmentManager();
 
 async function refuseRosettaBuild(): Promise<boolean> {
@@ -286,6 +292,7 @@ function goIosUnixName(): string {
 
 interface AttachedBrowserInput {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
 }
@@ -296,6 +303,9 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   }
   const record = input as Record<string, unknown>;
   if (typeof record.browserId !== "string" || record.browserId.trim().length === 0) {
+    return null;
+  }
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
     return null;
   }
   if (typeof record.workspaceId !== "string" || record.workspaceId.trim().length === 0) {
@@ -310,6 +320,7 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   }
   return {
     browserId: record.browserId.trim(),
+    serverId: record.serverId.trim(),
     workspaceId: record.workspaceId.trim(),
     webContentsId: record.webContentsId,
   };
@@ -317,16 +328,23 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
 
 function readActiveBrowserInput(
   input: unknown,
-): { workspaceId: string; browserId: string | null } | null {
+): { serverId: string; workspaceId: string; browserId: string | null } | null {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return null;
   }
   const record = input as Record<string, unknown>;
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
+    return null;
+  }
   if (typeof record.workspaceId !== "string" || record.workspaceId.trim().length === 0) {
     return null;
   }
   const browserId = typeof record.browserId === "string" ? record.browserId.trim() : null;
-  return { workspaceId: record.workspaceId.trim(), browserId: browserId || null };
+  return {
+    serverId: record.serverId.trim(),
+    workspaceId: record.workspaceId.trim(),
+    browserId: browserId || null,
+  };
 }
 
 const browserKeyboard = new BrowserKeyboard(getJAgentDeskBrowserWebviewRegistry());
@@ -379,7 +397,14 @@ function showBrowserWebviewContextMenu(
   params: Electron.ContextMenuParams,
 ): void {
   const menu = Menu.buildFromTemplate([
-    ...buildStandardContextMenuItems(contents, params),
+    ...buildStandardContextMenuItems(contents, params, {
+      httpOnlyLinks: true,
+      onOpenLink: (url) => {
+        void externalUrlOpener.open(url, { parentWindow: win }).catch((error) => {
+          log.warn("[browser-webview] failed to open context menu link", error);
+        });
+      },
+    }),
     ...(app.isPackaged
       ? []
       : [
@@ -542,11 +567,32 @@ if (electronFlags) {
   log.info("[electron-flags]", electronFlags);
 }
 
+const APP_TRUSTED_ORIGIN = resolveAppTrustedOrigin({
+  isPackaged: app.isPackaged,
+  appScheme: APP_SCHEME,
+  devServerUrl: DEV_SERVER_URL,
+});
+const externalProtocolPolicy = createExternalProtocolPolicy({
+  userDataPath: app.getPath("userData"),
+  prompt: showExternalProtocolPrompt,
+  onStorageError: (error) => {
+    log.warn("[external-protocol] failed to read or persist allowed protocols", error);
+  },
+});
+const externalUrlOpener = createExternalUrlOpener({
+  openExternal: openExternalUrl,
+  openInternal: async (target, options) => {
+    focusExistingWindowOnNavigation(target, options?.parentWindow ?? null);
+  },
+  policy: externalProtocolPolicy,
+  trustedOrigin: APP_TRUSTED_ORIGIN,
+});
+
 let pendingOpenProjectPath = parseOpenProjectPathFromArgv({
   argv: process.argv,
   isDefaultApp: process.defaultApp,
 });
-let pendingAgentNavigation = parseAgentDeepLinkFromArgv(process.argv);
+let pendingInternalNavigation = parseInternalLinkFromArgv(process.argv);
 const launchMcpOAuthLink = findMcpOAuthDeepLinkInArgv(process.argv);
 
 // ADR-0075 §5: who opened the app. Logged on every start, debug or not.
@@ -595,7 +641,7 @@ ipcMain.handle("jagentdesk:get-pending-open-project", (event) => {
 });
 
 ipcMain.handle("jagentdesk:agent-navigation:ready", (event) => {
-  return agentNavigationInbox.windowReady(event.sender.id);
+  return internalNavigationInbox.windowReady(event.sender.id);
 });
 
 // The renderer measures the element in page CSS pixels, while capturePage
@@ -673,6 +719,8 @@ ipcMain.handle("jagentdesk:browser:register-attached", (event, rawInput: unknown
     sender: event.sender,
     profileSession: getJAgentDeskBrowserProfileSession(session),
     isAllowedSession: (candidate) => browserProxy.manager.isProxiedSession(candidate),
+    hostSessionForServer: (serverId) =>
+      session.fromPartition(getHostBrowserProxyPartition(serverId)),
     findWebContents: (webContentsId) => webContents.fromId(webContentsId) ?? null,
   });
   if (!registered) {
@@ -1345,9 +1393,14 @@ async function createWindow(
   const webContentsId = mainWindow.webContents.id;
   desktopAttachments.registerWindow(webContentsId);
   pendingOpenProjectStore.set(webContentsId, options.pendingOpenProjectPath);
-  mainWindow.webContents.on("did-start-navigation", (_event, _url, isSameDocument, isMainFrame) => {
-    if (isMainFrame && !isSameDocument) {
-      agentNavigationInbox.windowLoading(webContentsId);
+  mainWindow.webContents.on("did-start-navigation", (_event, url, isSameDocument, isMainFrame) => {
+    if (
+      isMainFrame &&
+      !isSameDocument &&
+      APP_TRUSTED_ORIGIN !== null &&
+      extractOrigin(url) === APP_TRUSTED_ORIGIN
+    ) {
+      internalNavigationInbox.windowLoading(webContentsId);
       desktopAttachments.windowLoading(webContentsId);
     }
   });
@@ -1357,7 +1410,7 @@ async function createWindow(
   mainWindow.on("closed", () => {
     clearTimeout(windowShowFallback);
     pendingOpenProjectStore.delete(webContentsId);
-    agentNavigationInbox.removeWindow(webContentsId);
+    internalNavigationInbox.removeWindow(webContentsId);
     desktopAttachments.unregisterWindow(webContentsId);
     unregisterJAgentDeskBrowserHost(webContentsId);
     browserKeyboard.detachHost(webContentsId);
@@ -1377,8 +1430,45 @@ async function createWindow(
   if (windowStateStore) {
     setupWindowStatePersistence(mainWindow, windowStateStore);
   }
-  setupDefaultContextMenu(mainWindow);
-  setupDragDropPrevention(mainWindow);
+  setupDefaultContextMenu(mainWindow, {
+    onOpenLink: (url) => {
+      void externalUrlOpener.open(url, { parentWindow: mainWindow }).catch((error) => {
+        log.warn("[window] failed to open context menu link", error);
+      });
+    },
+  });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    externalUrlOpener.handleWillNavigate(
+      event,
+      url,
+      (error) => {
+        log.warn("[window] failed to open navigation link", error);
+      },
+      { parentWindow: mainWindow },
+    );
+  });
+  mainWindow.webContents.on("will-frame-navigate", (event) => {
+    if (event.isMainFrame) {
+      return;
+    }
+    try {
+      const frameProtocol = new URL(event.url).protocol.toLowerCase();
+      if (frameProtocol === `${APP_SCHEME}:` || frameProtocol === "file:") {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler((details) =>
+    externalUrlOpener.handleWindowOpen(
+      details,
+      (error) => {
+        log.warn("[window] failed to open external link", error);
+      },
+      { parentWindow: mainWindow },
+    ),
+  );
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     if (
       !isJAgentDeskBrowserWebviewAttach({
@@ -1467,32 +1557,38 @@ async function createWindow(
 // App lifecycle
 // ---------------------------------------------------------------------------
 
-let agentNavigationWindowCreation: Promise<BrowserWindow> | null = null;
+let internalNavigationWindowCreation: Promise<BrowserWindow> | null = null;
 
-function focusExistingWindowOnAgent(target: AgentDeepLinkTarget): void {
+function focusExistingWindowOnNavigation(
+  target: JAgentDeskInternalLinkTarget,
+  preferredWindow: BrowserWindow | null = null,
+): void {
   const windows = BrowserWindow.getAllWindows();
   const mainWindow =
-    BrowserWindow.getFocusedWindow() ?? windows.find((window) => window.isVisible()) ?? windows[0];
+    (preferredWindow && !preferredWindow.isDestroyed() ? preferredWindow : null) ??
+    BrowserWindow.getFocusedWindow() ??
+    windows.find((window) => window.isVisible()) ??
+    windows[0];
   if (!mainWindow || mainWindow.isDestroyed()) {
-    if (!agentNavigationWindowCreation) {
+    if (!internalNavigationWindowCreation) {
       const creation = createWindow({
-        initialRoute: buildAgentDeepLinkRoute(target),
+        initialRoute: buildInternalLinkRoute(target),
         restoreWindowState: true,
       });
-      agentNavigationWindowCreation = creation;
+      internalNavigationWindowCreation = creation;
       void creation
-        .catch((error) => log.error("[window] failed to create window for agent link", error))
+        .catch((error) => log.error("[window] failed to create window for internal link", error))
         .finally(() => {
-          if (agentNavigationWindowCreation === creation) {
-            agentNavigationWindowCreation = null;
+          if (internalNavigationWindowCreation === creation) {
+            internalNavigationWindowCreation = null;
           }
         });
       return;
     }
 
-    void agentNavigationWindowCreation
-      .then(() => focusExistingWindowOnAgent(target))
-      .catch((error) => log.error("[window] failed to deliver queued agent link", error));
+    void internalNavigationWindowCreation
+      .then(() => focusExistingWindowOnNavigation(target))
+      .catch((error) => log.error("[window] failed to deliver queued internal link", error));
     return;
   }
 
@@ -1502,30 +1598,30 @@ function focusExistingWindowOnAgent(target: AgentDeepLinkTarget): void {
   mainWindow.show();
   mainWindow.focus();
 
-  const deliverable = agentNavigationInbox.deliverOrQueue(mainWindow.webContents.id, target);
+  const deliverable = internalNavigationInbox.deliverOrQueue(mainWindow.webContents.id, target);
   if (deliverable) {
     mainWindow.webContents.send("jagentdesk:event:open-agent", deliverable);
   }
 }
 
-function receiveAgentDeepLink(input: string): void {
-  const target = parseAgentDeepLink(input);
+function receiveInternalDeepLink(input: string): void {
+  const target = parseInternalLink(input);
   if (!target) {
     return;
   }
 
   if (bootstrapIsComplete) {
-    focusExistingWindowOnAgent(target);
+    focusExistingWindowOnNavigation(target);
     return;
   }
 
-  pendingAgentNavigation = target;
+  pendingInternalNavigation = target;
   void bootstrapComplete.then(() => {
-    if (pendingAgentNavigation !== target) {
+    if (pendingInternalNavigation !== target) {
       return undefined;
     }
-    pendingAgentNavigation = null;
-    focusExistingWindowOnAgent(target);
+    pendingInternalNavigation = null;
+    focusExistingWindowOnNavigation(target);
     return undefined;
   });
 }
@@ -1551,7 +1647,7 @@ app.on("open-url", (event, url) => {
     return;
   }
   log.info("[launch] open-url", { url });
-  receiveAgentDeepLink(url);
+  receiveInternalDeepLink(url);
 });
 
 function setupSingleInstanceLock(): boolean {
@@ -1572,9 +1668,9 @@ function setupSingleInstanceLock(): boolean {
       receiveMcpOAuthDeepLink(mcpOAuthLink);
       return;
     }
-    const agentTarget = parseAgentDeepLinkFromArgv(commandLine);
-    if (agentTarget) {
-      void bootstrapComplete.then(() => focusExistingWindowOnAgent(agentTarget));
+    const internalTarget = parseInternalLinkFromArgv(commandLine);
+    if (internalTarget) {
+      void bootstrapComplete.then(() => focusExistingWindowOnNavigation(internalTarget));
       return;
     }
 
@@ -1653,11 +1749,9 @@ async function bootstrap(): Promise<void> {
   // its top-level frame only. Agentic browser sessions keep their own guest policy
   // (installGuestPermissionPolicy, ADR-0026).
   installAppSessionPermissions(session.defaultSession, {
-    trustedOrigin: resolveAppTrustedOrigin({
-      isPackaged: app.isPackaged,
-      appScheme: APP_SCHEME,
-      devServerUrl: DEV_SERVER_URL,
-    }),
+    trustedOrigin: APP_TRUSTED_ORIGIN,
+    externalProtocolPolicy,
+    resolveParentWindow: (contents) => BrowserWindow.fromWebContents(contents),
   });
   startPerTabBrowserProfileCleanup();
   // A plain Chrome UA for the agentic browser until a fingerprint profile arrives, and the
@@ -1671,7 +1765,12 @@ async function bootstrap(): Promise<void> {
 
   const appDistDir = getAppDistDir();
   protocol.handle(APP_SCHEME, async (request) => {
-    const { pathname, search, hash } = new URL(request.url);
+    const { hostname: requestHost, pathname, search, hash } = new URL(request.url);
+    // Only the bundle origin (`jagentdesk://app/...`) serves files; other jagentdesk:// URLs are
+    // in-app links, routed by the opener, never fetched.
+    if (requestHost.toLowerCase() !== "app") {
+      return new Response("Not found", { status: 404 });
+    }
     const decodedPath = decodeURIComponent(pathname);
 
     // Chromium can occasionally request the exported entrypoint directly.
@@ -1721,7 +1820,7 @@ async function bootstrap(): Promise<void> {
   registerArgoCdSsoHandlers();
   registerSignozSignInHandlers();
   registerNotificationHandlers();
-  registerOpenerHandlers();
+  registerOpenerHandlers({ opener: externalUrlOpener, policy: externalProtocolPolicy });
   registerEditorTargetHandlers();
   registerBrowserAutomationIpc();
   browserProxy.registerIpc();
@@ -1739,10 +1838,12 @@ async function bootstrap(): Promise<void> {
   });
 
   // The first window of the session restores and persists saved geometry.
-  const initialAgentNavigation = pendingAgentNavigation;
-  pendingAgentNavigation = null;
+  const initialInternalNavigation = pendingInternalNavigation;
+  pendingInternalNavigation = null;
   await createWindow({
-    initialRoute: initialAgentNavigation ? buildAgentDeepLinkRoute(initialAgentNavigation) : null,
+    initialRoute: initialInternalNavigation
+      ? buildInternalLinkRoute(initialInternalNavigation)
+      : null,
     pendingOpenProjectPath,
     restoreWindowState: true,
   });
@@ -1753,10 +1854,10 @@ async function bootstrap(): Promise<void> {
   bootstrapIsComplete = true;
   resolveBootstrapComplete();
 
-  if (pendingAgentNavigation) {
-    const target = pendingAgentNavigation;
-    pendingAgentNavigation = null;
-    focusExistingWindowOnAgent(target);
+  if (pendingInternalNavigation) {
+    const target = pendingInternalNavigation;
+    pendingInternalNavigation = null;
+    focusExistingWindowOnNavigation(target);
   }
 
   startDesktopHandoff();
@@ -1770,7 +1871,7 @@ async function bootstrap(): Promise<void> {
 }
 
 void runDesktopStartup({
-  hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingAgentNavigation),
+  hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingInternalNavigation),
   runCliPassthroughIfRequested,
   inheritLoginShellEnv: inheritLoginShellEnvAsync,
   bootstrapGui: bootstrap,
@@ -1793,9 +1894,9 @@ async function handleDesktopHandoff(
 ): Promise<DesktopHandoffOutcome> {
   log.info("[launch] hand-off", request);
   if (request.kind === "agent") {
-    const target = parseAgentDeepLinkFromArgv([request.link]);
+    const target = parseInternalLinkFromArgv([request.link]);
     if (!target) return { ok: false, message: `Not a JAgentDesk agent link: ${request.link}` };
-    focusExistingWindowOnAgent(target);
+    focusExistingWindowOnNavigation(target);
     return { ok: true };
   }
   const projectPath = parseOpenProjectPathFromArgv({

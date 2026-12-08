@@ -10,7 +10,7 @@ import {
   type ClientForgeViewModule,
   type PaneChecksSlotContext,
 } from "@/git/client-forge-module";
-import { openExternalUrl } from "@/utils/open-external-url";
+import { openForgeUrl } from "@/git/open-forge-url";
 import { formatDuration } from "@/utils/time";
 import {
   CheckStatusIcon,
@@ -154,7 +154,7 @@ function GitLabPipelineSection({
 
   const handleOpenPipeline = useCallback(() => {
     if (summary.url) {
-      void openExternalUrl(summary.url);
+      void openForgeUrl(summary.url);
     }
   }, [summary.url]);
 
@@ -250,7 +250,7 @@ function PipelineJobRow({ job }: { job: CheckoutPipelineJob }) {
   const { t } = useTranslation();
   const handlePress = useCallback(() => {
     if (job.url) {
-      void openExternalUrl(job.url);
+      void openForgeUrl(job.url);
     }
   }, [job.url]);
   const duration = formatPipelineDuration(job.durationSeconds);

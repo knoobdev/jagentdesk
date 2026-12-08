@@ -663,6 +663,9 @@ export const ja: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "リンクを開けませんでした",
+    },
     route: {
       loading: "ワークスペースを読み込み中",
       connecting: "接続中",
@@ -2646,6 +2649,15 @@ export const ja: TranslationResources = {
           "接続中のどのホストも JAgentDesk 内でプラグインコードを実行し、接続中の他のホストにアクセスできます。接続するすべてのホストを信頼する場合にのみオンにしてください。",
         confirmAction: "オンにする",
       },
+      externalAppLinks: {
+        label: "外部アプリリンク",
+        empty: "カスタムアプリリンクを開く前に確認する",
+        allowed: "常に許可: {{schemes}}",
+        reset: "リセット",
+        resetSuccess: "外部アプリリンクの許可をリセットしました",
+        loadFailed: "許可された外部アプリリンクを読み込めませんでした",
+        resetFailed: "許可された外部アプリリンクをリセットできませんでした",
+      },
       browserData: {
         title: "ブラウザーデータ",
         siteData: "Cookie とサイトデータ",
@@ -4135,5 +4147,12 @@ export const ja: TranslationResources = {
       switch: "切り替え",
       cancel: "キャンセル",
     },
+  },
+  externalProtocolPrompt: {
+    title: "外部リンクを開く",
+    message: "「{{protocol}}」リンクを別のアプリで開きますか？",
+    destinationLabel: "リンク",
+    alwaysAllow: "{{protocol}} リンクを常に許可する",
+    open: "開く",
   },
 } as const;

@@ -1,6 +1,10 @@
-export interface BrowserWorkspaceRegistration {
-  browserId: string;
+export interface BrowserWorkspaceScope {
+  serverId: string;
   workspaceId: string;
+}
+
+export interface BrowserWorkspaceRegistration extends BrowserWorkspaceScope {
+  browserId: string;
 }
 
 export interface BrowserWebContentsRegistration {
@@ -11,7 +15,7 @@ export interface BrowserWebContentsRegistration {
 export class JAgentDeskBrowserWebviewRegistry {
   private readonly registrationsByWebContentsId = new Map<number, BrowserWebContentsRegistration>();
   private readonly webContentsIdsByHostAndBrowserId = new Map<string, number>();
-  private readonly workspaceIdsByBrowserId = new Map<string, string>();
+  private readonly scopesByBrowserId = new Map<string, BrowserWorkspaceScope>();
   private readonly activeBrowserIdsByHostWindow = new Map<number, Map<string, string>>();
   private readonly changeListeners = new Set<() => void>();
 
@@ -96,10 +100,14 @@ export class JAgentDeskBrowserWebviewRegistry {
   }
 
   public registerWorkspace(input: BrowserWorkspaceRegistration): void {
-    if (this.workspaceIdsByBrowserId.get(input.browserId) === input.workspaceId) {
+    const existing = this.scopesByBrowserId.get(input.browserId);
+    if (existing?.serverId === input.serverId && existing.workspaceId === input.workspaceId) {
       return;
     }
-    this.workspaceIdsByBrowserId.set(input.browserId, input.workspaceId);
+    this.scopesByBrowserId.set(input.browserId, {
+      serverId: input.serverId,
+      workspaceId: input.workspaceId,
+    });
     this.emitChange();
   }
 
@@ -112,7 +120,7 @@ export class JAgentDeskBrowserWebviewRegistry {
         );
       }
     }
-    this.workspaceIdsByBrowserId.delete(browserId);
+    this.scopesByBrowserId.delete(browserId);
     this.deleteActiveBrowserReferences(browserId);
     this.emitChange();
   }
@@ -124,8 +132,8 @@ export class JAgentDeskBrowserWebviewRegistry {
     }
   }
 
-  public getWorkspaceId(browserId: string): string | null {
-    return this.workspaceIdsByBrowserId.get(browserId) ?? null;
+  public getScope(browserId: string): BrowserWorkspaceScope | null {
+    return this.scopesByBrowserId.get(browserId) ?? null;
   }
 
   public hasBrowserInOtherHostWindow(hostWebContentsId: number, browserId: string): boolean {
@@ -149,43 +157,52 @@ export class JAgentDeskBrowserWebviewRegistry {
     this.activeBrowserIdsByHostWindow.delete(hostWebContentsId);
   }
 
-  public listBrowserIdsForWorkspace(workspaceId: string): string[] {
-    return this.listBrowserIds().filter(
-      (browserId) => this.workspaceIdsByBrowserId.get(browserId) === workspaceId,
-    );
+  public listBrowserIdsForWorkspace(scope: BrowserWorkspaceScope): string[] {
+    return this.listBrowserIds().filter((browserId) => {
+      const registered = this.scopesByBrowserId.get(browserId);
+      return (
+        registered !== undefined &&
+        registered.serverId === scope.serverId &&
+        registered.workspaceId === scope.workspaceId
+      );
+    });
   }
 
   public setWorkspaceActiveBrowser(input: {
     hostWebContentsId: number;
+    serverId: string;
     workspaceId: string;
     browserId: string | null;
   }): void {
+    const scopeKey = this.scopeKey(input);
     if (input.browserId === null) {
-      const activeBrowserIdsByWorkspace = this.activeBrowserIdsByHostWindow.get(
+      const activeBrowserIdsByScope = this.activeBrowserIdsByHostWindow.get(
         input.hostWebContentsId,
       );
-      if (!activeBrowserIdsByWorkspace) {
+      if (!activeBrowserIdsByScope) {
         return;
       }
-      activeBrowserIdsByWorkspace.delete(input.workspaceId);
-      if (activeBrowserIdsByWorkspace.size === 0) {
+      activeBrowserIdsByScope.delete(scopeKey);
+      if (activeBrowserIdsByScope.size === 0) {
         this.activeBrowserIdsByHostWindow.delete(input.hostWebContentsId);
       }
       return;
     }
+    // A tab belongs to the (server, workspace) it registered under; another workspace cannot
+    // claim it by marking it active.
+    const existingScope = this.scopesByBrowserId.get(input.browserId);
     if (
-      this.hasBrowser(input.browserId) &&
-      this.workspaceIdsByBrowserId.get(input.browserId) !== input.workspaceId
+      existingScope &&
+      (existingScope.serverId !== input.serverId || existingScope.workspaceId !== input.workspaceId)
     ) {
-      this.workspaceIdsByBrowserId.set(input.browserId, input.workspaceId);
-      this.emitChange();
+      return;
     }
-    const activeBrowserIdsByWorkspace =
+    const activeBrowserIdsByScope =
       this.activeBrowserIdsByHostWindow.get(input.hostWebContentsId) ?? new Map<string, string>();
-    activeBrowserIdsByWorkspace.delete(input.workspaceId);
-    activeBrowserIdsByWorkspace.set(input.workspaceId, input.browserId);
+    activeBrowserIdsByScope.delete(scopeKey);
+    activeBrowserIdsByScope.set(scopeKey, input.browserId);
     this.activeBrowserIdsByHostWindow.delete(input.hostWebContentsId);
-    this.activeBrowserIdsByHostWindow.set(input.hostWebContentsId, activeBrowserIdsByWorkspace);
+    this.activeBrowserIdsByHostWindow.set(input.hostWebContentsId, activeBrowserIdsByScope);
   }
 
   public getActiveBrowserIdForHostWindow(hostWebContentsId: number): string | null {
@@ -197,15 +214,18 @@ export class JAgentDeskBrowserWebviewRegistry {
 
   public getActiveBrowserIdForWorkspaceInHostWindow(
     hostWebContentsId: number,
-    workspaceId: string,
+    scope: BrowserWorkspaceScope,
   ): string | null {
-    return this.activeBrowserIdsByHostWindow.get(hostWebContentsId)?.get(workspaceId) ?? null;
+    return (
+      this.activeBrowserIdsByHostWindow.get(hostWebContentsId)?.get(this.scopeKey(scope)) ?? null
+    );
   }
 
-  public getMostRecentActiveBrowserIdForWorkspace(workspaceId: string): string | null {
+  public getMostRecentActiveBrowserIdForWorkspace(scope: BrowserWorkspaceScope): string | null {
+    const scopeKey = this.scopeKey(scope);
     const activeBrowserIdsByHostWindow = Array.from(this.activeBrowserIdsByHostWindow.values());
     for (let index = activeBrowserIdsByHostWindow.length - 1; index >= 0; index -= 1) {
-      const browserId = activeBrowserIdsByHostWindow[index].get(workspaceId);
+      const browserId = activeBrowserIdsByHostWindow[index].get(scopeKey);
       if (browserId) {
         return browserId;
       }
@@ -273,12 +293,6 @@ export class JAgentDeskBrowserWebviewRegistry {
     }
   }
 
-  private hasBrowser(browserId: string): boolean {
-    return Array.from(this.registrationsByWebContentsId.values()).some(
-      (registration) => registration.browserId === browserId,
-    );
-  }
-
   private hasBrowserInHostWindow(browserId: string, hostWebContentsId: number): boolean {
     return this.webContentsIdsByHostAndBrowserId.has(
       this.hostBrowserKey(hostWebContentsId, browserId),
@@ -287,5 +301,9 @@ export class JAgentDeskBrowserWebviewRegistry {
 
   private hostBrowserKey(hostWebContentsId: number, browserId: string): string {
     return `${hostWebContentsId}:${browserId}`;
+  }
+
+  private scopeKey(scope: BrowserWorkspaceScope): string {
+    return JSON.stringify([scope.serverId, scope.workspaceId]);
   }
 }

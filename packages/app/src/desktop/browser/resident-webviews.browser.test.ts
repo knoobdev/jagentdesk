@@ -20,8 +20,10 @@ import {
 } from "../../utils/command-center-focus-restore";
 
 const RESIDENT_HOST_ID = "jagentdesk-browser-resident-webviews";
+const TEST_SERVER_ID = "server-a";
 const attachedBrowsers: Array<{
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
 }> = [];
@@ -37,14 +39,14 @@ function ensureTestBrowser(input: {
   workspaceId: string;
   url: string;
 }): HTMLElement | null {
-  return ensureResidentBrowserWebview({ ...input, profileHost });
+  return ensureResidentBrowserWebview({ serverId: TEST_SERVER_ID, ...input, profileHost });
 }
 
 function prepareTestBrowser(
   webview: HTMLElement,
   input: { browserId: string; workspaceId: string; initialUrl?: string | null },
 ): void {
-  prepareBrowserWebview(webview, { ...input, profileHost });
+  prepareBrowserWebview(webview, { serverId: TEST_SERVER_ID, ...input, profileHost });
 }
 
 function residentHost(): HTMLElement {
@@ -249,8 +251,18 @@ describe("resident browser webviews", () => {
     expect(firstWebview.getAttribute("partition")).toBe("persist:jagentdesk-browser");
     expect(secondWebview.getAttribute("partition")).toBe("persist:jagentdesk-browser");
     expect(attachedBrowsers).toEqual([
-      { browserId: "browser-first", workspaceId: "workspace-a", webContentsId: 101 },
-      { browserId: "browser-second", workspaceId: "workspace-b", webContentsId: 202 },
+      {
+        browserId: "browser-first",
+        serverId: TEST_SERVER_ID,
+        workspaceId: "workspace-a",
+        webContentsId: 101,
+      },
+      {
+        browserId: "browser-second",
+        serverId: TEST_SERVER_ID,
+        workspaceId: "workspace-b",
+        webContentsId: 202,
+      },
     ]);
   });
 
