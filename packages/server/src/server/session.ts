@@ -330,6 +330,7 @@ import {
 import { type ForgeService } from "../services/forge-service.js";
 import { type ProviderUsageService } from "../services/quota-fetcher/service.js";
 import {
+  compareWorkspaceObservationPriority,
   summarizeFetchWorkspacesEntries,
   workspaceIdsOnCheckout,
   WorkspaceDirectory,
@@ -8244,7 +8245,11 @@ export class Session {
       }
 
       const payload = await this.listFetchWorkspacesEntries(request);
-      this.workspaceGitObserver.syncObservers(payload.entries);
+      // Visible, pinned, active and recently active workspaces register first, so their Git
+      // status and PR badges hydrate first after a cold start (Paseo #12339).
+      this.workspaceGitObserver.syncObservers(
+        [...payload.entries].sort(compareWorkspaceObservationPriority),
+      );
       this.sessionLogger.debug(
         {
           requestId: request.requestId,
