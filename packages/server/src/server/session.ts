@@ -118,7 +118,6 @@ import {
   type BinaryFrame,
   encodePluginEventFrame,
   encodePluginOutputFrame,
-  PluginFrameOpcode,
 } from "@jagentdesk/protocol/binary-frames/index";
 import { CursorError } from "./pagination/cursor.js";
 import { SortablePager, type SortSpec } from "./pagination/sortable-pager.js";
@@ -4673,27 +4672,15 @@ export class Session {
     return this.sessionId;
   }
 
-  public async handleBinaryFrame(binaryFrame: BinaryFrame, source?: object): Promise<void> {
+  public async handleBinaryFrame(
+    binaryFrame: Exclude<BinaryFrame, { kind: "plugin" }>,
+    source?: object,
+  ): Promise<void> {
     if (binaryFrame.kind === "host_route") {
       if (source) this.connectedHostSession?.binary(binaryFrame.frame, source);
       return;
     }
     if (!this.authorization.allowsPermission("workspace.write")) return;
-    if (binaryFrame.kind === "plugin") {
-      const frame = binaryFrame.frame;
-      if (frame.opcode !== PluginFrameOpcode.Input) return;
-      await this.handleMessage(
-        {
-          type: "plugin.rpc.invoke.request",
-          requestId: frame.requestId,
-          pluginId: frame.pluginId,
-          method: frame.method,
-          input: frame.payload,
-        },
-        source,
-      );
-      return;
-    }
     if (binaryFrame.kind === "file_transfer") {
       await this.workspaceFilesSession.handleFileTransferFrame(binaryFrame.frame);
       return;
