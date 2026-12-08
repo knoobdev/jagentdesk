@@ -11,6 +11,8 @@ import { CompactHeaderTitleSlot } from "@/components/gumloop-shell/compact-title
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { i18n } from "@/i18n/i18next";
+import { ActionRegistryProvider } from "@/actions";
+import { createCoreRegistries } from "@/core-actions";
 import { CompactWorkspaceHeaderTitle } from ".";
 void i18n;
 
@@ -110,32 +112,37 @@ async function renderHeader(input: {
   onSelect?: (key: string) => void;
   enabled?: boolean;
 }) {
+  // The app's root providers: the switcher's Combobox registers its overlay with the action
+  // registries, and the shell's portal host sits inside them.
+  const core = createCoreRegistries();
   const header: ReactNode = (
-    <PortalProvider>
-      <CompactHeaderTitleSlot fallback={SHELL_TITLE} />
-      <CompactWorkspaceHeaderTitle
-        enabled={input.enabled ?? true}
-        title="hdc · main"
-        tabs={input.tabs}
-        activeTabKey={input.activeTabKey}
-        normalizedServerId={SERVER_ID}
-        normalizedWorkspaceId={WORKSPACE_ID}
-        onSelectSwitcherTab={input.onSelect ?? noop}
-        createTerminalDisabled={false}
-        onCreateDraftTab={noop}
-        onCreateTerminal={noop}
-        onCopyResumeCommand={noop}
-        onCopyAgentId={noop}
-        onCopyTerminalId={noop}
-        onCopyFilePath={noop}
-        onReloadAgent={noop}
-        onRenameTab={noop}
-        onCloseTab={noop}
-        onCloseTabsAbove={noop}
-        onCloseTabsBelow={noop}
-        onCloseOtherTabs={noop}
-      />
-    </PortalProvider>
+    <ActionRegistryProvider actions={core.actions} scopes={core.scopes}>
+      <PortalProvider>
+        <CompactHeaderTitleSlot fallback={SHELL_TITLE} />
+        <CompactWorkspaceHeaderTitle
+          enabled={input.enabled ?? true}
+          title="hdc · main"
+          tabs={input.tabs}
+          activeTabKey={input.activeTabKey}
+          normalizedServerId={SERVER_ID}
+          normalizedWorkspaceId={WORKSPACE_ID}
+          onSelectSwitcherTab={input.onSelect ?? noop}
+          createTerminalDisabled={false}
+          onCreateDraftTab={noop}
+          onCreateTerminal={noop}
+          onCopyResumeCommand={noop}
+          onCopyAgentId={noop}
+          onCopyTerminalId={noop}
+          onCopyFilePath={noop}
+          onReloadAgent={noop}
+          onRenameTab={noop}
+          onCloseTab={noop}
+          onCloseTabsAbove={noop}
+          onCloseTabsBelow={noop}
+          onCloseOtherTabs={noop}
+        />
+      </PortalProvider>
+    </ActionRegistryProvider>
   );
   await act(async () => root.render(header));
 }
