@@ -77,6 +77,8 @@ const { values: args } = parseArgs({
     "stream-trace": { type: "boolean", default: false },
     // Idle states to measure, comma separated (unfocused,focused); empty skips idle windows.
     states: { type: "string", default: "unfocused,focused" },
+    // Before each measured window, wait until the 1-min load average is at most this (0 = off).
+    "max-load": { type: "string", default: "0" },
   },
 });
 
@@ -491,8 +493,22 @@ async function setFocus(cdp, page, focused) {
   return await page.evaluate(() => document.hasFocus());
 }
 
+/** Waits (polling every 30 s) until the 1-min load average is at most --max-load. */
+async function waitForQuiet(name) {
+  const maxLoad = Number(args["max-load"]);
+  if (!(maxLoad > 0)) return;
+  let logged = false;
+  while (os.loadavg()[0] > maxLoad) {
+    if (!logged) log(`${name}: load ${os.loadavg()[0].toFixed(1)} > ${maxLoad}, waiting`);
+    logged = true;
+    await delay(30_000);
+  }
+}
+
 function createWindowMeter({ cdp, ids }) {
-  return async (name, ms) => {
+  return async (name, ms, { wait = true } = {}) => {
+    if (wait) await waitForQuiet(name);
+    const loadBefore = os.loadavg()[0];
     const a = takeSample({ ids: await ids(), withFootprint: true });
     const ma = await cdpMetrics(cdp);
     await delay(ms);
@@ -502,6 +518,7 @@ function createWindowMeter({ cdp, ids }) {
     const entry = {
       name,
       seconds: (b.t - a.t) / 1000,
+      loadBefore,
       load: os.loadavg()[0],
       roles,
       renderer: metricRates(ma, mb),
@@ -673,12 +690,16 @@ async function streamPhase({
   const waitIdle = () => run(["wait", longAgentId, "--timeout", "120"]).catch(() => null);
   const streamWindows = Number(args["stream-windows"]);
   for (let i = 1; i <= streamWindows; i += 1) {
+    // The gate runs before the stream starts, or the stream would end while it waits.
+    await waitForQuiet(`stream-${i}`);
     log(`stream ${i}`);
     streamOnce();
     await delay(2_000);
     const profiling = args["stream-profile"] && i === 1;
     if (profiling) await startCpuProfile(cdp, { intervalUs: 500 });
-    result.windows.push(await measure(streamWindows === 1 ? "stream" : `stream-${i}`, 55_000));
+    result.windows.push(
+      await measure(streamWindows === 1 ? "stream" : `stream-${i}`, 55_000, { wait: false }),
+    );
     if (profiling) {
       const appDistDir = path.join(appPath, "Contents", "Resources", "app-dist");
       const mapper = (await createSourceMapper(appDistDir).catch(() => null)) ?? (() => null);
