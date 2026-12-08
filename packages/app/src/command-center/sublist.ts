@@ -36,3 +36,4 @@ export function resolveCommandCenterSublist(
   }
   return null;
 }
+export const COMMAND_CENTER_THEMES_SUBLIST_ID = "themes";

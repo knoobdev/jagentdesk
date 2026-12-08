@@ -16,6 +16,7 @@ import {
   Home,
   Import,
   Keyboard,
+  Palette,
   Plus,
   Settings,
 } from "lucide-react-native";
@@ -38,6 +39,11 @@ import {
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import type { CommandCenterContribution, CommandCenterIconProps } from "./contributions";
 import { useCommandCenterActions } from "./provider";
+import { useThemeOptions } from "@/appearance/theme-options";
+import { buildThemeSublistContribution } from "./root-contributions";
+import { getThemeCommandCenterIcon } from "./theme-icon";
+
+const ThemeIcon = getCommandCenterIcon(Palette);
 
 const ThemedPlus = withUnistyles(Plus, (theme) => ({ color: theme.colors.foregroundMuted }));
 const ThemedFolderPlus = withUnistyles(FolderPlus, (theme) => ({
@@ -336,6 +342,39 @@ export function CommandCenterRootActions() {
     ],
   );
 
+  // Paseo #12215: browse and switch themes from a Command Center sub-list.
+  const themeOptions = useThemeOptions();
+  const themeActions = useMemo<CommandCenterContribution[]>(
+    () => [
+      buildThemeSublistContribution({
+        labels: {
+          section: t("shell.commandCenter.actions"),
+          changeTheme: t("shell.commandCenter.changeTheme"),
+          placeholder: t("shell.commandCenter.themePlaceholder"),
+          themeKeyword: t("settings.appearance.theme.title"),
+          searchKeywords: t("shell.commandCenter.themeSearchKeywords"),
+        },
+        icon: ThemeIcon,
+        options: themeOptions.map((option) => ({
+          key: option.key,
+          id: option.id,
+          label: option.label,
+          keywords: [
+            option.id,
+            ...(option.colorScheme
+              ? [option.colorScheme, t(`settings.appearance.theme.options.${option.colorScheme}`)]
+              : []),
+          ],
+          icon: getThemeCommandCenterIcon(option.swatch),
+          selected: option.selected,
+          select: option.select,
+        })),
+      }),
+    ],
+    [t, themeOptions],
+  );
+
   useCommandCenterActions({ sourceId: "root", enabled: true, actions });
+  useCommandCenterActions({ sourceId: "root-themes", enabled: true, actions: themeActions });
   return importSessionSheet;
 }

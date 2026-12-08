@@ -152,6 +152,9 @@ export const ar: TranslationResources = {
       searchFiles: "البحث في الملفات",
       switchModel: "تبديل النموذج",
       applyProfile: "تطبيق ملف شخصي",
+      themePlaceholder: "البحث في السمات...",
+      changeTheme: "تغيير السمة",
+      themeSearchKeywords: "سمة تغيير السمة تبديل السمة المظهر اللون",
       searchingFiles:
         "\u062C\u0627\u0631\u064D \u0627\u0644\u0628\u062D\u062B \u0641\u064A \u0627\u0644\u0645\u0644\u0641\u0627\u062A...",
       files: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A",
