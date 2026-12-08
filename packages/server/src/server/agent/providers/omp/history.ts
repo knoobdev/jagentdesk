@@ -77,16 +77,21 @@ function buildOmpModelId(provider: unknown, model: unknown): string | null {
 /** What a replay learned that the live session reports from later. */
 export interface OmpHistoryReplay {
   lastReply: MeasuredStep | null;
+  lastTimelineTimestamp: string | null;
 }
 
-export async function* streamOmpHistory(input: {
+interface OmpHistoryStreamInput {
   sessionFile?: string;
   runtimeSession?: OmpRuntimeSession;
   provider: AgentProvider;
   bridgedTools?: ReadonlyMap<string, OmpBridgedToolIdentity>;
   visitedSessionFiles?: Set<string>;
-}): AsyncGenerator<AgentStreamEvent, OmpHistoryReplay> {
-  const replay: OmpHistoryReplay = { lastReply: null };
+}
+
+export async function* streamOmpHistory(
+  input: OmpHistoryStreamInput,
+): AsyncGenerator<AgentStreamEvent, OmpHistoryReplay> {
+  const replay: OmpHistoryReplay = { lastReply: null, lastTimelineTimestamp: null };
   if (!input.sessionFile) {
     return replay;
   }
@@ -146,13 +151,41 @@ export async function* streamOmpHistory(input: {
             ...mapper.mapMessages([replayEntry.message]),
           ];
     for (const event of events) {
-      yield timestamp && event.type === "timeline" ? { ...event, timestamp } : event;
+      if (timestamp && event.type === "timeline") {
+        replay.lastTimelineTimestamp = timestamp;
+        yield { ...event, timestamp };
+      } else {
+        yield event;
+      }
     }
   }
   yield* turnCompleted(turns.end());
   replay.lastReply = turns.lastReply;
   for (const transcript of readSubagentTranscripts(messages, input.sessionFile)) {
     yield* replaySubagentTranscript(transcript, input.provider, visitedSessionFiles);
+  }
+  return replay;
+}
+
+/**
+ * Replays the session, then the current todo snapshot. The snapshot has no session entry of
+ * its own, so it takes the last replayed timestamp: unstamped, the daemon records it at
+ * hydration time, and the last turn's footer then reads "now" and a duration spanning every
+ * day since the turn really ended.
+ */
+export async function* streamOmpHistoryWithTodos(
+  input: OmpHistoryStreamInput & {
+    readTodos: () => Promise<readonly AgentTimelineItem[]> | readonly AgentTimelineItem[];
+  },
+): AsyncGenerator<AgentStreamEvent, OmpHistoryReplay> {
+  const replay = yield* streamOmpHistory(input);
+  for (const item of await input.readTodos()) {
+    yield {
+      type: "timeline",
+      provider: input.provider,
+      item,
+      ...(replay.lastTimelineTimestamp ? { timestamp: replay.lastTimelineTimestamp } : {}),
+    };
   }
   return replay;
 }
