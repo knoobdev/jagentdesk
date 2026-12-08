@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-router/build/fork/createMemoryHistory.js b/node_modules/expo-router/build/fork/createMemoryHistory.js
-index c26fcb9..6ca41b8 100644
+index 96e066e..6ca41b8 100644
 --- a/node_modules/expo-router/build/fork/createMemoryHistory.js
 +++ b/node_modules/expo-router/build/fork/createMemoryHistory.js
 @@ -6,12 +6,19 @@ exports.createMemoryHistory = createMemoryHistory;
@@ -142,11 +142,14 @@ index c26fcb9..6ca41b8 100644
                  window.history.go(n);
              });
          },
-@@ -168,15 +220,12 @@ function createMemoryHistory() {
+@@ -168,18 +220,12 @@ function createMemoryHistory() {
          // If we call `history.go(n)` ourselves, we don't want it to trigger the listener
          // Here we normalize it so that only external changes (e.g. user pressing back/forward) trigger the listener
          listen(listener) {
 -            const onPopState = () => {
+-                // Fix createMemoryHistory.index variable's value
+-                // as it may go out of sync when navigating in the browser.
+-                index = this.index;
 -                if (pending.length) {
 -                    // This was triggered by `history.go(n)`, we shouldn't call the listener
 -                    return;
