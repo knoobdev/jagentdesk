@@ -8,6 +8,14 @@ import { join, relative } from "node:path";
 // workspace root live in their workspace's own node_modules, and patch-package resolves
 // the patch's node_modules/... paths relative to its working directory.
 const patchedPackages = [
+  // Wait 1000 ms (react-navigation#13217) instead of 100 ms for browser popstate after
+  // history.go(n), and track the target entry id + replacement path so a late popstate settles
+  // in place instead of triggering the user-Back resetRoot listener (#9189, expo/expo#50374).
+  // Remove when the installed expo-router includes this fix.
+  {
+    nodeModulesPath: "node_modules/expo-router",
+    patchPrefix: "expo-router+",
+  },
   { nodeModulesPath: "node_modules/mermaid", patchPrefix: "mermaid+" },
   // Portal state lives in a store that each host subscribes to. As the provider's context value it
   // changed on every portal add, update and remove, and React searched every fiber under the
