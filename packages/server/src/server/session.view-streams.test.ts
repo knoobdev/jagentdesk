@@ -29,6 +29,7 @@ function createSessionForTest(options: {
       getAgentBackgroundWorkSummary: () => undefined,
       warmAgentProgress: async () => {},
       getAgentProgressSummary: () => undefined,
+      onStop: () => () => {},
       ...options.agentManager,
     }),
     agentStorage: createStub<SessionOptions["agentStorage"]>({
@@ -181,6 +182,38 @@ describe("view streams follow the client's visibility", () => {
       subscriptionId: "sub-open",
     });
     expect(sampler.subscriberCount).toBe(0);
+  });
+
+  test("a hidden flag that heartbeats stopped confirming does not hold a new subscribe", async () => {
+    // Field wedge (v0.12.13): the app swapped its connection, the daemon resumed this session
+    // with the last heartbeat's "hidden", and no heartbeat came after. Every subscribe got
+    // `sample: null` and no push, so the row stayed at "–".
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const messages: SessionOutboundMessage[] = [];
+      const { sampler } = hostStatsSampler();
+      const session = createSessionForTest({ messages, hostStats: sampler });
+      current = session;
+
+      await session.handleMessage(heartbeat(false));
+      vi.setSystemTime(Date.now() + 46_000);
+      await session.handleMessage({
+        type: "host.stats.subscribe.request",
+        requestId: "r1",
+        subscriptionId: "sub-1",
+      });
+      expect(sampler.subscriberCount).toBe(1);
+      const response = messages.find((m) => m.type === "host.stats.subscribe.response");
+      if (response?.type !== "host.stats.subscribe.response") throw new Error("no response");
+      expect(response.payload.subscriptionId).toBe("sub-1");
+      expect(response.payload.sample).not.toBeNull();
+
+      // A fresh hidden heartbeat is trusted again.
+      await session.handleMessage(heartbeat(false));
+      expect(sampler.subscriberCount).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("an agent's progress sampling pauses while hidden and resumes with a fresh push", async () => {
