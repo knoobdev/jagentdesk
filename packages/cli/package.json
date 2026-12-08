@@ -1,6 +1,6 @@
 {
   "name": "@jagentdesk/cli",
-  "version": "0.12.15",
+  "version": "0.12.16",
   "description": "JAgentDesk CLI - control your AI coding agents from the command line",
   "bin": {
     "jagentdesk": "bin/jagentdesk"
@@ -28,9 +28,9 @@
   },
   "dependencies": {
     "@clack/prompts": "1.1.0",
-    "@jagentdesk/client": "0.12.15",
-    "@jagentdesk/protocol": "0.12.15",
-    "@jagentdesk/server": "0.12.15",
+    "@jagentdesk/client": "0.12.16",
+    "@jagentdesk/protocol": "0.12.16",
+    "@jagentdesk/server": "0.12.16",
     "chalk": "5.6.2",
     "commander": "12.1.0",
     "mime-types": "2.1.35",
