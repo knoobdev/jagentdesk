@@ -139,12 +139,12 @@ function ShortcutRow({
 }) {
   const { t } = useTranslation();
   // Paseo #2510: `null` is a shortcut the user unassigned, so it shows no keys.
-  const isUnassigned =
-    overrideCombo === null || (overrideCombo === undefined && row.keys.length === 0);
+  // `row.chord` derives from the combo that fires (Paseo #2985); an override replaces it.
   const displayChord = useMemo(
-    () => (overrideCombo ? chordStringToShortcutKeys(overrideCombo) : [row.keys]),
-    [overrideCombo, row.keys],
+    () => (overrideCombo ? chordStringToShortcutKeys(overrideCombo) : row.chord),
+    [overrideCombo, row.chord],
   );
+  const isUnassigned = overrideCombo === null || displayChord === null;
   const rowStyle = useMemo(() => [styles.row, isCapturing && styles.rowCapturing], [isCapturing]);
   const showDone = isCapturing && capturedCombos.length > 0;
   const captureComplete =
@@ -162,7 +162,9 @@ function ShortcutRow({
             {t("settings.shortcuts.unassigned")}
           </Text>
         ) : null}
-        {!isCapturing && !isUnassigned ? <Shortcut chord={displayChord} /> : null}
+        {!isCapturing && displayChord !== null && !isUnassigned ? (
+          <Shortcut chord={displayChord} />
+        ) : null}
         {showDone && !captureComplete ? (
           <Text style={styles.capturingText}>{t("settings.shortcuts.captureIndexPrompt")}</Text>
         ) : null}

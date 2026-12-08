@@ -917,7 +917,7 @@ describe("keyboard-shortcut help sections", () => {
         "workspace-tab-new": ["mod", "T"],
         "workspace-jump-index": ["mod", "1-9"],
         "workspace-tab-jump-index": ["mod", "alt", "1-9"],
-        "workspace-tab-close-current": ["meta", "W"],
+        "workspace-tab-close-current": ["mod", "W"],
         "workspace-pane-split-right": ["mod", "\\"],
         "workspace-pane-close": ["mod", "shift", "W"],
       },
@@ -931,11 +931,11 @@ describe("keyboard-shortcut help sections", () => {
       },
     },
     {
-      name: "uses mod+b for the left sidebar and mod+period for both sidebars on non-mac",
+      name: "uses ctrl+b for the left sidebar and ctrl+period for both sidebars on non-mac",
       context: { isMac: false, usesDesktopBindings: false },
       expectedKeys: {
-        "toggle-left-sidebar": ["mod", "B"],
-        "toggle-both-sidebars": ["mod", "."],
+        "toggle-left-sidebar": ["ctrl", "B"],
+        "toggle-both-sidebars": ["ctrl", "."],
       },
     },
   ];
@@ -944,7 +944,7 @@ describe("keyboard-shortcut help sections", () => {
     const sections = buildKeyboardShortcutHelpSections(context);
 
     for (const [id, keys] of Object.entries(expectedKeys)) {
-      expect(findRow(sections, id)?.keys).toEqual(keys);
+      expect(findRow(sections, id)?.chord).toEqual([keys]);
     }
   });
 
@@ -1064,8 +1064,12 @@ describe("shortcut capture completion", () => {
 
 it("advertises macOS desktop tab navigation", () => {
   const desktopMac = { isMac: true, usesDesktopBindings: true };
-  expect(getDefaultKeysForAction("workspace-tab-prev", desktopMac)).toEqual(["mod", "shift", "["]);
-  expect(getDefaultKeysForAction("workspace-tab-next", desktopMac)).toEqual(["mod", "shift", "]"]);
+  expect(getDefaultKeysForAction("workspace-tab-prev", desktopMac)).toEqual([
+    ["mod", "shift", "["],
+  ]);
+  expect(getDefaultKeysForAction("workspace-tab-next", desktopMac)).toEqual([
+    ["mod", "shift", "]"],
+  ]);
 });
 
 describe("fast workspace switcher shortcuts", () => {
