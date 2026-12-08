@@ -14,6 +14,7 @@ import {
 } from "@/desktop/browser/steps-column-store";
 import { clearResidentBrowserWebviewsForTests } from "@/desktop/browser/resident-webviews";
 import { BrowserPane } from "./index.electron";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 
 /**
  * The "Agentic browser" steps column opens and closes at every pane width from one toolbar
@@ -76,16 +77,18 @@ function renderPane(size: keyof typeof PANE_FRAMES) {
   const root = createRoot(container);
   act(() =>
     root.render(
-      <ToastApiProvider api={toast}>
-        <View style={PANE_FRAMES[size]}>
-          <BrowserPane
-            browserId={BROWSER_ID}
-            serverId="steps-column-server"
-            workspaceId="steps-column-workspace"
-            cwd={null}
-          />
-        </View>
-      </ToastApiProvider>,
+      <TestActionRegistries>
+        <ToastApiProvider api={toast}>
+          <View style={PANE_FRAMES[size]}>
+            <BrowserPane
+              browserId={BROWSER_ID}
+              serverId="steps-column-server"
+              workspaceId="steps-column-workspace"
+              cwd={null}
+            />
+          </View>
+        </ToastApiProvider>
+      </TestActionRegistries>,
     ),
   );
   mounted.push({ root, container });

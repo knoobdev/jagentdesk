@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { BackgroundWorkTrack } from "./index";
 import { requestBackgroundWorkTrackOpen } from "./shared";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 
 // App sources compile against the classic JSX runtime, which expects React on the global.
 beforeEach(() => vi.stubGlobal("React", React));
@@ -35,7 +36,7 @@ function mount(node: ReactNode): void {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  act(() => root.render(node));
+  act(() => root.render(<TestActionRegistries>{node}</TestActionRegistries>));
   mounted.push({ root, container });
 }
 

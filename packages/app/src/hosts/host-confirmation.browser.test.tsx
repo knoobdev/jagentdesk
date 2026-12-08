@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { HostConfirmationRequest } from "@/runtime/host-confirmation";
 import { i18n } from "@/i18n/i18next";
 import { HostConfirmationSheet } from "./host-confirmation-sheet";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 
 // Keep this browser test at the rendered store boundary. The real confirmation
 // model and its persistence gate are covered separately without native Expo APIs.
@@ -58,7 +59,11 @@ it("renders changed host details and forwards cancellation and approval", async 
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root!.render(<HostConfirmationSheet />);
+    root!.render(
+      <TestActionRegistries>
+        <HostConfirmationSheet />
+      </TestActionRegistries>,
+    );
     ask();
   });
   await expect

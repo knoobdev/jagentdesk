@@ -24,6 +24,7 @@ import { ToolCallSheetProvider } from "@/components/tool-call-sheet";
 import { SubagentLaunchMarker } from "@/subagents/launch-marker";
 import { BotHomeConversation, BotHomePane } from "./home-pane";
 import { useBotPanelStore } from "./panel-store";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 
 // App sources compile against the classic JSX runtime, which expects React on the global.
 beforeEach(() => {
@@ -141,15 +142,17 @@ class Boundary extends Component<{ children: ReactNode }, { error: Error | null 
 function AppRoot({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <WindowLayoutProvider>
-        <WindowChromeProvider>
-          <KeyboardProvider>
-            <KeyboardShiftProvider>
-              <AppRuntime>{children}</AppRuntime>
-            </KeyboardShiftProvider>
-          </KeyboardProvider>
-        </WindowChromeProvider>
-      </WindowLayoutProvider>
+      <TestActionRegistries>
+        <WindowLayoutProvider>
+          <WindowChromeProvider>
+            <KeyboardProvider>
+              <KeyboardShiftProvider>
+                <AppRuntime>{children}</AppRuntime>
+              </KeyboardShiftProvider>
+            </KeyboardProvider>
+          </WindowChromeProvider>
+        </WindowLayoutProvider>
+      </TestActionRegistries>
     </QueryClientProvider>
   );
 }

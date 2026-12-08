@@ -15,6 +15,7 @@ import {
   resolveLiveAgentSwitchFrom,
   type LiveAgentModelPickClient,
 } from "./provider-switch";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 
 // Guard for mid-session provider switching (spec 40 §3 and §6, ADR-0057), on the real composer
 // controls at a desktop and a phone width. An open agent's model menu lists every enabled
@@ -153,11 +154,13 @@ function mountLiveAgentControls() {
   const queryClient = new QueryClient();
   act(() =>
     root.render(
-      <QueryClientProvider client={queryClient}>
-        <ToastApiProvider api={toast}>
-          <LiveAgentControls client={client} />
-        </ToastApiProvider>
-      </QueryClientProvider>,
+      <TestActionRegistries>
+        <QueryClientProvider client={queryClient}>
+          <ToastApiProvider api={toast}>
+            <LiveAgentControls client={client} />
+          </ToastApiProvider>
+        </QueryClientProvider>
+      </TestActionRegistries>,
     ),
   );
   mounted.push({ root, container });
