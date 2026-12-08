@@ -1,6 +1,6 @@
 {
   "name": "react-native-enriched-markdown",
-  "version": "0.12.13",
+  "version": "0.12.14",
   "private": true,
   "description": "Markdown-based Rich Text solution for React Native",
   "main": "./lib/module/index",

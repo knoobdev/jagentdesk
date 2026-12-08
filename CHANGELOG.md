@@ -1,20 +1,18 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.13`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.14`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
 
-## Unreleased
+## v0.12.14 — 2026-12-08
 
-- Removed: FigCraft (ADR-0091) — the built-in, its editor, engine, Figma sign-in window, agent MCP
-  servers, `figcraft.*` RPCs and the `figcraft`/`figma*` server_info flags. The desktop app no
-  longer turns on SharedArrayBuffer and the daemon's web UI no longer sends COOP/COEP. On its first
-  start the daemon deletes FigCraft's stored Figma sign-ins and its caches once and logs one line.
-  Your designs and imported Figma copies stay in `$JAGENTDESK_HOME/builtin-plugins/figcraft/`
-  (`~/.jagentdesk/builtin-plugins/figcraft/` by default: `Designs/` and `figma/files/`); delete that
-  folder when you no longer need them. `builtinPlugins.figcraft` and
-  `features.webUi.crossOriginIsolation` in `config.json` are ignored.
+FigCraft removed (designs kept on disk); Tailscale on the host gets an Enable switch, sign-out from the host's own app and a
+Remove that sticks; the phone top bar switches between a workspace's agents; a Reconnecting bar above the composer with queued
+sends that survive a restart; host stats no longer stuck on "–"; lower idle CPU and memory; most of Paseo 0.20.0 (security,
+~40 fixes, faster startup, compressed connections, LaTeX, workspace switcher, Command Center sub-lists, plugin shortcuts,
+live daemon passwords). Breaking: Claude Code with MCP servers needs 2.1.326 or later. Full notes:
+[docs/releases/v0.12.14.md](docs/releases/v0.12.14.md).
 
 ## v0.12.13 — 2026-12-07
 
