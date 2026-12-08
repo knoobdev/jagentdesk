@@ -53,6 +53,8 @@ const patchedPackages = [
     nodeModulesPath: "node_modules/@gorhom/bottom-sheet",
     patchPrefix: "@gorhom+bottom-sheet+",
   },
+  // Adaptive themes: also keep setAdaptiveThemes(true) from leaving a `:root.<theme>` class that
+  // outranks the OS color scheme rules (#12536, jpudysz/react-native-unistyles#1411).
   {
     nodeModulesPath: "node_modules/react-native-unistyles",
     patchPrefix: "react-native-unistyles+",
