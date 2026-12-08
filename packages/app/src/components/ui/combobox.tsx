@@ -30,7 +30,6 @@ import {
 } from "react-native";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
@@ -69,6 +68,7 @@ import {
 } from "@/components/adaptive-modal-sheet";
 import { FloatingSurface } from "@/components/ui/floating";
 import { useDismissKeyboardOnOpen } from "@/components/ui/keyboard-dismiss";
+import { SheetVisibleFrame } from "./isolated-bottom-sheet-modal/visible-frame";
 import { getOverlayRoot, OverlayLayerProvider, useOverlayLayer } from "@/lib/overlay-root";
 import { buildDesktopFrameStyle } from "./combobox-frame-style";
 import { useDismissibleOverlay } from "@/components/ui/overlay-dismissal";
@@ -1126,7 +1126,6 @@ interface MobileBodyProps {
   handleSelect: (id: string) => void;
   renderOption: RenderOptionFn | undefined;
   children: ReactNode;
-  safeAreaBottom: number;
 }
 
 function MobileComboboxBody(props: MobileBodyProps): ReactElement | null {
@@ -1157,11 +1156,6 @@ function MobileComboboxSheet(props: MobileBodyProps): ReactElement {
     () => [styles.comboboxTitle, { color: props.titleColor }],
     [props.titleColor],
   );
-  const frameStyle = useMemo(
-    () => [styles.mobileSheetFrame, { paddingBottom: props.safeAreaBottom }],
-    [props.safeAreaBottom],
-  );
-
   const body = props.hasChildren ? (
     props.children
   ) : (
@@ -1191,7 +1185,7 @@ function MobileComboboxSheet(props: MobileBodyProps): ReactElement {
       keyboardBlurBehavior="none"
       presentation={props.presentation}
     >
-      <View style={frameStyle}>
+      <ComboboxSheetFrame footer={props.footer}>
         {props.header ? (
           <SheetHeaderView header={props.header} onClose={props.onClose} />
         ) : (
@@ -1230,13 +1224,30 @@ function MobileComboboxSheet(props: MobileBodyProps): ReactElement {
             {body}
           </BottomSheetScrollView>
         )}
-        {props.footer ? (
-          <View style={styles.footer} dataSet={FOOTER_DATASET}>
-            {props.footer}
-          </View>
-        ) : null}
-      </View>
+      </ComboboxSheetFrame>
     </IsolatedBottomSheetModal>
+  );
+}
+
+/**
+ * Rendered on the far side of the sheet's portal so `SheetVisibleFrame` clears the screen's
+ * bottom inset in lockstep with the keyboard, not the inset left where the combobox was opened.
+ * The frame is as tall as the visible sheet, so the footer stays on screen at the lowest snap.
+ */
+function ComboboxSheetFrame({ footer, children }: { footer?: ReactNode; children: ReactNode }) {
+  const footerView = useMemo(
+    () =>
+      footer ? (
+        <View style={styles.footer} dataSet={FOOTER_DATASET}>
+          {footer}
+        </View>
+      ) : undefined,
+    [footer],
+  );
+  return (
+    <SheetVisibleFrame footer={footerView} safeAreaInset="frame">
+      <View style={styles.mobileSheetFrame}>{children}</View>
+    </SheetVisibleFrame>
   );
 }
 
@@ -1528,7 +1539,6 @@ export function Combobox({
   const isMobile = useIsCompactFormFactor();
   const active = useRetainedPanelActive();
   const floatingLayer = useOverlayLayer("floating");
-  const safeAreaInsets = useSafeAreaInsets();
   const titleColor = theme.colors.foreground;
   const effectiveOptionsPosition = resolveEffectiveOptionsPosition(isMobile, optionsPosition);
   const isDesktopAboveSearch = resolveIsDesktopAboveSearch(isMobile, effectiveOptionsPosition);
@@ -1879,7 +1889,6 @@ export function Combobox({
         emptyText={resolvedEmptyText}
         handleSelect={handleSelect}
         renderOption={renderOption}
-        safeAreaBottom={safeAreaInsets.bottom}
       >
         {coveredChildren}
       </MobileComboboxBody>

@@ -84,7 +84,12 @@ There is no tab bar. The same `GumloopSidebar` opens as a drawer (`drawer.tsx`),
 the window wide. `compact-header.tsx` shows the menu button, a left-aligned title, and one action.
 That top bar is the page's only title row: under it `<PageHeader>` drops its own title and keeps the
 description, secondary actions and tabs. A page's `primaryAction` ("Add memory") becomes the top
-bar's right button in place of the generic `+`. Page bodies keep their own 16 px side padding,
+bar's right button in place of the generic `+`. In a workspace the focused workspace portals two
+things into the top bar: its `⋯` menu (`GUMLOOP_COMPACT_ACTIONS_HOST`) and its tab switcher as the
+title (`GUMLOOP_COMPACT_TITLE_HOST`, `screens/workspace/compact-workspace-header/`). The title keeps
+the workspace name, names the active tab under it, shows a chevron when there is more than one tab,
+and opens the list of the workspace's tabs with New agent and New terminal. Phones have no tab row
+under the top bar; only a compact desktop window with one pane keeps that row. Page bodies keep their own 16 px side padding,
 because `useGumloopPageGutterStyle()` is `null` on phones. Panes, files, and subagents open on the shared sheet stack; the explorer opens full screen through
 `GUMLOOP_INSPECTOR_HOST`. Motion and visibility belong to the mobile panel model in
 [mobile-panels.md](mobile-panels.md).
