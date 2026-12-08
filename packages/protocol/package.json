@@ -1,6 +1,6 @@
 {
   "name": "@jagentdesk/protocol",
-  "version": "0.12.15",
+  "version": "0.12.16",
   "description": "JAgentDesk shared protocol schemas and wire types",
   "files": [
     "dist",
@@ -43,8 +43,8 @@
     "pretest": "npm run generate:validators"
   },
   "dependencies": {
-    "semver": "^7.8.5",
-    "zod": "^4.4.3"
+    "semver": "7.8.5",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@types/node": "^20.9.0",

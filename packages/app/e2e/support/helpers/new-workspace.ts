@@ -21,9 +21,11 @@ type NewWorkspaceDaemonClient = Pick<
   | "getJAgentDeskWorktreeList"
   | "getDaemonConfig"
   | "inspectWorkspaceRecovery"
+  | "installDirectoryPlugin"
   | "listProjects"
   | "on"
   | "patchDaemonConfig"
+  | "removePlugin"
   | "removeProject"
 >;
 

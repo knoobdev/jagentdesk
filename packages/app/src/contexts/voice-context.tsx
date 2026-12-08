@@ -11,6 +11,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useSessionStore } from "@/stores/session-store";
 import { createAudioEngine } from "@/voice/audio-engine";
 import type { AudioEngine } from "@/voice/audio-engine-types";
+import { pluginAudioOutput } from "@/plugins/audio-output";
 import {
   createVoiceRuntime,
   type VoiceRuntime,
@@ -152,6 +153,8 @@ export function VoiceProvider({ children }: VoiceProviderProps) {
 
   const engine = engineRef.current;
   const runtime = runtimeRef.current!;
+
+  useEffect(() => pluginAudioOutput.attach(engine), [engine]);
 
   useEffect(() => {
     return () => {

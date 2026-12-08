@@ -12,7 +12,7 @@ import type {
   CreateJAgentDeskWorktreeInput,
   CreateJAgentDeskWorktreeResult,
 } from "../jagentdesk-worktree-service.js";
-import { toWorktreeWireError, type WorktreeWireError } from "../worktree-errors.js";
+import { toWireError, type WireError } from "../wire-error.js";
 import type { WorkspaceGitService, WorkspaceGitWorktreeInfo } from "../workspace-git-service.js";
 
 export interface ListJAgentDeskWorktreesCommandDependencies {
@@ -61,7 +61,7 @@ export type CreateJAgentDeskWorktreeCommandResult<Result extends CreateJAgentDes
     }
   | {
       ok: false;
-      error: WorktreeWireError;
+      error: WireError;
       cause: unknown;
     };
 
@@ -86,7 +86,7 @@ export async function createJAgentDeskWorktreeCommand<
   } catch (error) {
     return {
       ok: false,
-      error: toWorktreeWireError(error),
+      error: toWireError(error),
       cause: error,
     };
   }

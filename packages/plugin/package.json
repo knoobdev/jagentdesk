@@ -1,6 +1,6 @@
 {
   "name": "@jagentdesk/plugin",
-  "version": "0.12.15",
+  "version": "0.12.16",
   "description": "JAgentDesk plugin SDK package",
   "files": [
     "dist",
@@ -72,27 +72,27 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^1.4.0",
-    "i18next": "^26.3.0",
-    "use-sync-external-store": "^1.6.0"
+    "@agentclientprotocol/sdk": "1.4.0",
+    "i18next": "26.3.0",
+    "use-sync-external-store": "1.6.0"
   },
   "devDependencies": {
-    "@jagentdesk/client": "0.12.15",
-    "@jagentdesk/protocol": "0.12.15",
+    "@jagentdesk/client": "0.12.16",
+    "@jagentdesk/protocol": "0.12.16",
     "@types/node": "^20.9.0",
     "@types/react": "~19.2.0",
     "react": "19.2.3",
     "react-native": "0.86.3",
     "typescript": "^5.9.3",
     "vitest": "^4.1.6",
-    "zod": "^4.4.3"
+    "zod": "4.4.3"
   },
   "peerDependencies": {
-    "@jagentdesk/client": "0.12.15",
-    "@jagentdesk/protocol": "0.12.15",
+    "@jagentdesk/client": "0.12.16",
+    "@jagentdesk/protocol": "0.12.16",
     "react": ">=19.1.0 <20",
     "react-native": ">=0.81.5",
-    "zod": "^4.4.3"
+    "zod": "4.4.3"
   },
   "peerDependenciesMeta": {
     "react-native": {

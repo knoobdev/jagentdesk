@@ -76,6 +76,9 @@ rows; after a few clicks, closing the last tab seeded one blank "New Agent"
 draft per stacked deck. Open agents from inside a workspace with
 `navigateToAgent()` or `navigateToWorkspace()`, never `router.push`.
 
+Direct `window.history.replaceState` calls must pass `window.history.state`,
+because Expo Router keeps the entry id there.
+
 Hidden host routes may keep their local params while an app-wide route is
 foregrounded. Active-workspace observers must prefer the current pathname and
 only use local param fallback during cold mount (`/` or empty pathname), or a

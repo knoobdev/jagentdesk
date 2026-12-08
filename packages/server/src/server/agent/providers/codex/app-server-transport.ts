@@ -230,7 +230,11 @@ export class CodexAppServerClient {
   private unexpectedTerminationHandler: UnexpectedTerminationHandler | null = null;
   private nextId = 1;
   private disposed = false;
+  private exited = false;
+  private disposing: Promise<void> | null = null;
   private stderrBuffer = "";
+
+  private readonly ownsProcessGroup: boolean;
 
   /** ADR-0068: the app server's OS pid. */
   get processId(): number | undefined {
@@ -241,7 +245,9 @@ export class CodexAppServerClient {
     private readonly child: ChildProcessWithoutNullStreams,
     private readonly logger: Logger,
     private readonly getTraceContext: () => CodexAppServerTraceContext = () => ({}),
+    options: { ownsProcessGroup?: boolean } = {},
   ) {
+    this.ownsProcessGroup = options.ownsProcessGroup ?? false;
     // Split only on LF: U+2028/U+2029 are valid raw characters inside Codex JSON.
     const reader = new ProviderLineReader(
       CODEX_PROVIDER_LINE_BYTES,
@@ -291,6 +297,7 @@ export class CodexAppServerClient {
       );
     };
     child.on("exit", (code, signal) => {
+      this.exited = true;
       // Startup retries need complete diagnostics. Node drains the child's
       // stdio before close, but exit can precede the final stderr data.
       if (!isInitializing()) reportExit(code, signal);
@@ -351,19 +358,28 @@ export class CodexAppServerClient {
     this.child.stdin.write(`${JSON.stringify(payload)}\n`);
   }
 
-  async dispose(): Promise<void> {
-    if (this.disposed) return;
+  dispose(): Promise<void> {
+    this.disposing ??= this.disposeProcess().finally(() => {
+      this.disposing = null;
+    });
+    return this.disposing;
+  }
+
+  private async disposeProcess(): Promise<void> {
     this.disposed = true;
     this.unexpectedTerminationHandler = null;
     this.stdoutLineReader.close();
+    this.rejectPending(new Error("Codex app-server client is closed"));
     try {
       this.child.stdin.end();
     } catch {
       // ignore
     }
+    if (this.exited && !this.ownsProcessGroup) return;
     const result = await terminateWithTreeKill(this.child, {
       gracefulTimeoutMs: APP_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT_MS,
       forceTimeoutMs: APP_SERVER_FORCE_SHUTDOWN_TIMEOUT_MS,
+      ownsProcessGroup: this.ownsProcessGroup,
       onForceSignal: () => {
         this.logger.warn(
           { timeoutMs: APP_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT_MS },
@@ -372,10 +388,7 @@ export class CodexAppServerClient {
       },
     });
     if (result === "kill-timeout") {
-      this.logger.warn(
-        { timeoutMs: APP_SERVER_FORCE_SHUTDOWN_TIMEOUT_MS },
-        "Codex app-server did not report exit after SIGKILL",
-      );
+      throw new Error("Codex app-server did not report exit after SIGKILL");
     }
   }
 
@@ -411,11 +424,7 @@ export class CodexAppServerClient {
     }
     this.disposed = true;
     this.stdoutLineReader.close();
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
-      pending.reject(error);
-    }
-    this.pending.clear();
+    this.rejectPending(error);
     const handler = this.unexpectedTerminationHandler;
     this.unexpectedTerminationHandler = null;
     if (!handler) {
@@ -426,6 +435,14 @@ export class CodexAppServerClient {
     } catch (handlerError) {
       this.logger.warn({ err: handlerError }, "Codex app-server termination handler threw");
     }
+  }
+
+  private rejectPending(error: Error): void {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pending.clear();
   }
 
   private writeJsonRpcResponse(response: JsonRpcResponse): void {

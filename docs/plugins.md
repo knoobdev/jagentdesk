@@ -196,8 +196,14 @@ made the call. It is absent when OMP records no intent: OMP 19 and later record 
 `server.notifications.send(input)` reaches every connected app and the host's push tokens.
 `PluginNotificationDispatcher` (`packages/server/src/server/plugins/notifications.ts`) truncates
 `title` to 160 and `body` to 500 characters, caps `open` and `data` at 1,024 UTF-8 bytes each so
-APNs and FCM envelopes stay within 4 KiB, drops a repeated `(pluginId, key)` for 60 seconds and
-rate-limits each plugin (burst 10, one more every 6 seconds). Each device decides through its
+APNs and FCM envelopes stay within 4 KiB, drops a repeated key for 60 seconds and rate-limits each
+plugin (burst 10, one more every 6 seconds). Deduplication and the bucket are scoped to
+`(pluginId, agent)` when `open.type === "agent"` and to the plugin otherwise, so one agent cannot
+suppress or starve another's notifications. All agent sends from a plugin also draw on one ceiling
+(burst 60, refill 1 per second), because `agentId` is not checked against real agents. A send takes
+a token from both buckets or from neither. A scope with no send for 60 seconds is forgotten, which
+changes no result, and the ceiling keeps the number of tracked scopes small. Stopping a plugin
+clears all of this state. Each device decides through its
 notification preferences, including a per-plugin mute (Settings → This device → Notifications).
 Native apps do not subscribe to `plugin.notification`: an open phone would become the in-app
 recipient and suppress its own push without showing anything. A tap runs

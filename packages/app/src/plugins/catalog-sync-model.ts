@@ -8,7 +8,7 @@ import { pluginSettingsKey, pluginSettingsPrefix } from "./settings/query";
 interface CatalogSyncInput {
   serverId: string;
   client: DaemonClient;
-  audio: Pick<AudioEngine, "play"> | null;
+  audio: Pick<AudioEngine, "play">;
   connected: boolean;
   /** `null` while `server_info` has not yet arrived for this host. */
   supported: boolean | null;
@@ -48,7 +48,7 @@ export function syncPluginCatalog({
   }
   let cancelled = false;
   let refreshQueue = Promise.resolve();
-  if (!supported || !audio) {
+  if (!supported) {
     approvals?.clearHostPending(serverId);
     registry.removeHost(serverId);
     registry.setCatalogStatus(serverId, "ready");

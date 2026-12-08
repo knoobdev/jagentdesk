@@ -92,8 +92,8 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md)         | Isolated in-process daemon test harness                                                                                                |
 | [docs/browser-capture-harness.md](docs/browser-capture-harness.md)     | Real-Electron browser screenshot harness and compositor-surface gotcha                                                                 |
 | [docs/android.md](docs/android.md)                                     | App variants, local/cloud builds, EAS workflows, version codes, F-Droid source builds and store metadata                               |
-| [docs/releases/v0.12.15.md](docs/releases/v0.12.15.md)                 | Release notes for v0.12.15; older versions sit next to it in `docs/releases/`                                                          |
-| [docs/paseo-port/0.20.0.md](docs/paseo-port/0.20.0.md)                 | Paseo port ledgers (0.20.0; 0.19.0, 0.19.1 and 0.19.3 next to it): every upstream PR, its status and the JAgentDesk commit             |
+| [docs/releases/v0.12.16.md](docs/releases/v0.12.16.md)                 | Release notes for v0.12.16; older versions sit next to it in `docs/releases/`                                                          |
+| [docs/paseo-port/0.20.1-0.20.2-and-main.md](docs/paseo-port/0.20.1-0.20.2-and-main.md) | Paseo port ledgers (0.20.1/0.20.2 + main; 0.19.0–0.20.0 next to it): every upstream PR, its status and the JAgentDesk commit           |
 | [SECURITY.md](SECURITY.md)                                             | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                                          |
 | [public-docs/security.md](public-docs/security.md)                     | Public security guide — architecture, connection methods, relay encryption, best practices                                             |
 

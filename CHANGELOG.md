@@ -1,9 +1,19 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.15`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.16`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.16 — 2026-12-09
+
+Ports the Paseo 0.20.1 and 0.20.2 release fixes and the small valuable fixes on main since 0.20.0
+(24 ported, 1 partial, of 65 commits; ledger in [docs/paseo-port/0.20.1-0.20.2-and-main.md](docs/paseo-port/0.20.1-0.20.2-and-main.md)).
+A hung Codex app-server no longer wedges the agent: a second Stop escalates to killing and restarting
+it, with loud kill-failure and pending-request rejection folded in. Also: structured error codes for
+failed agent creation, the caller-policy simplification, importable-session and worktree-cleanup fixes,
+plugin notification isolation, and app fixes (math rendering, popstate, color scheme). Full notes:
+[docs/releases/v0.12.16.md](docs/releases/v0.12.16.md).
 
 ## v0.12.15 — 2026-12-08
 

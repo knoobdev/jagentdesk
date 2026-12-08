@@ -1,6 +1,6 @@
 {
   "name": "@jagentdesk/client",
-  "version": "0.12.15",
+  "version": "0.12.16",
   "description": "JAgentDesk client SDK package",
   "files": [
     "dist",
@@ -47,10 +47,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@jagentdesk/protocol": "0.12.15",
-    "@jagentdesk/relay": "0.12.15",
-    "ws": "^8.20.0",
-    "zod": "^4.4.3"
+    "@jagentdesk/protocol": "0.12.16",
+    "@jagentdesk/relay": "0.12.16",
+    "ws": "8.23.0",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@types/node": "^20.9.0",
