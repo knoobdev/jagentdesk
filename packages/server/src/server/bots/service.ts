@@ -2626,8 +2626,7 @@ export class BotsService {
     if (!this.options.triggers) return;
     try {
       const events = await this.options.triggers.poll(entry);
-      if (!this.enabled || !this.storage.listBots().some((b) => b.id === entry.id && !b.paused))
-        return;
+      if (!this.enabled || !this.storage.isBotActive(entry.id)) return;
       for (const event of events) this.wake(entry.id, event.text, event.source, event.key);
     } catch (err) {
       this.options.logger.warn({ err, botId: entry.id }, "Bot trigger polling failed");
