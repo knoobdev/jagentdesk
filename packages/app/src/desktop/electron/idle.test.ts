@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readDesktopSystemIdleTimeMs, type DesktopIpcInvoker } from "./idle";
 
 function fakeInvoker(result: () => Promise<unknown>): DesktopIpcInvoker {
@@ -51,5 +51,16 @@ describe("readDesktopSystemIdleTimeMs", () => {
     const idleTimeMs = await readDesktopSystemIdleTimeMs(fakeInvoker(async () => 0));
 
     expect(idleTimeMs).toBe(0);
+  });
+
+  it("returns null when the desktop IPC never answers, so the heartbeat still goes out", async () => {
+    vi.useFakeTimers();
+    try {
+      const reading = readDesktopSystemIdleTimeMs(fakeInvoker(() => new Promise(() => {})));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await reading).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
