@@ -6,26 +6,45 @@ let loaded: string | null = null;
 let loading: Promise<string> | null = null;
 
 export function loadMermaidRuntimeHtml(): Promise<string> {
-  loading ??= import("./html.gen").then((module) => {
-    loaded = module.mermaidRuntimeHtml;
-    return loaded;
-  });
+  // A failed load is forgotten, so the next diagram that mounts tries the chunk again.
+  loading ??= import("./html.gen").then(
+    (module) => {
+      loaded = module.mermaidRuntimeHtml;
+      return loaded;
+    },
+    (error: unknown) => {
+      loading = null;
+      throw error;
+    },
+  );
   return loading;
 }
 
-export function useMermaidRuntimeHtml(): string | null {
-  const [html, setHtml] = useState(loaded);
+export type MermaidRuntimeHtmlState =
+  | { status: "loading" }
+  | { status: "loaded"; html: string }
+  | { status: "failed" };
+
+export function useMermaidRuntimeHtml(): MermaidRuntimeHtmlState {
+  const [state, setState] = useState<MermaidRuntimeHtmlState>(() =>
+    loaded === null ? { status: "loading" } : { status: "loaded", html: loaded },
+  );
+  const settled = state.status !== "loading";
   useEffect(() => {
-    if (html !== null) return;
+    if (settled) return;
     let live = true;
     const apply = async () => {
-      const value = await loadMermaidRuntimeHtml();
-      if (live) setHtml(value);
+      try {
+        const html = await loadMermaidRuntimeHtml();
+        if (live) setState({ status: "loaded", html });
+      } catch {
+        if (live) setState({ status: "failed" });
+      }
     };
     void apply();
     return () => {
       live = false;
     };
-  }, [html]);
-  return html;
+  }, [settled]);
+  return state;
 }
