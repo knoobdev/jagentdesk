@@ -826,7 +826,7 @@ function ResultContent({
   if (result.kind === "file") {
     return (
       <View style={styles.rowContent}>
-        <View style={styles.rowMain}>
+        <View style={[styles.rowMain, styles.rowMainSingleLine]}>
           <View style={styles.iconSlot} testID="command-center-file-icon">
             <MaterialFileIcon fileName={result.title} size={16} />
           </View>
@@ -852,8 +852,8 @@ function ResultContent({
     const key = result.id.slice("workspace:".length);
     return (
       <View style={styles.rowContent} testID={`command-center-workspace-${key}`}>
-        <View style={styles.rowMain}>
-          <View style={styles.iconSlot}>
+        <View style={[styles.rowMain, styles.rowMainMultiLine]}>
+          <View style={[styles.iconSlot, styles.iconSlotMultiLine]}>
             {/* An archived workspace runs nothing, so it has no status to show. */}
             {result.archived ? (
               <WorkspaceProjectIcon project={result.project} />
@@ -890,23 +890,49 @@ function ResultContent({
   const presentation = result.contribution.presentation;
   const Icon = presentation.icon;
   if (presentation.kind === "action") {
+    // Paseo #12235: the drill-down chevron sits beside the title, so values and shortcuts share
+    // one right rail; single-line rows center their icon, multi-line rows align it to the title.
     const hasSublist = Boolean(result.contribution.sublist);
-    const hasTrailing = Boolean(presentation.value || presentation.shortcutKeys || hasSublist);
+    const hasSubtitle = Boolean(presentation.subtitle);
+    const hasTrailing = Boolean(presentation.value || presentation.shortcutKeys);
+    const titleStyle = hasSubtitle ? styles.title : styles.titleSingleLine;
     return (
       <View style={styles.rowContent}>
-        <View style={styles.rowMain}>
+        <View
+          style={[styles.rowMain, hasSubtitle ? styles.rowMainMultiLine : styles.rowMainSingleLine]}
+        >
           {Icon ? (
-            <View style={styles.iconSlot}>
+            <View style={[styles.iconSlot, hasSubtitle ? styles.iconSlotMultiLine : null]}>
               <Icon size={16} />
             </View>
           ) : null}
           <View style={styles.textContent}>
-            <QueryHighlightedText
-              query={query}
-              text={presentation.title}
-              style={styles.title}
-              numberOfLines={1}
-            />
+            {hasSublist ? (
+              <View style={styles.titleRow}>
+                <QueryHighlightedText
+                  query={query}
+                  text={presentation.title}
+                  style={titleStyle}
+                  numberOfLines={1}
+                />
+                <View
+                  style={styles.sublistChevron}
+                  testID="command-center-sublist-chevron"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  aria-hidden
+                >
+                  <ThemedChevronRight size={14} strokeWidth={2} />
+                </View>
+              </View>
+            ) : (
+              <QueryHighlightedText
+                query={query}
+                text={presentation.title}
+                style={titleStyle}
+                numberOfLines={1}
+              />
+            )}
             {presentation.subtitle ? (
               <QueryHighlightedText
                 query={query}
@@ -918,7 +944,7 @@ function ResultContent({
           </View>
         </View>
         {hasTrailing ? (
-          <View style={styles.rowTrailing}>
+          <View style={styles.rowTrailing} testID="command-center-row-trailing">
             {presentation.value ? (
               <Text style={styles.rowValue} numberOfLines={1}>
                 {presentation.value}
@@ -927,7 +953,6 @@ function ResultContent({
             {presentation.shortcutKeys ? (
               <Shortcut chord={presentation.shortcutKeys} style={styles.rowShortcut} />
             ) : null}
-            {hasSublist ? <ThemedChevronRight size={14} strokeWidth={2} /> : null}
           </View>
         ) : null}
       </View>
@@ -935,7 +960,7 @@ function ResultContent({
   }
   return (
     <View style={styles.rowContent}>
-      <View style={styles.rowMain}>
+      <View style={[styles.rowMain, styles.rowMainSingleLine]}>
         {Icon ? (
           <View style={styles.iconSlot}>
             <Icon size={16} />
@@ -1371,12 +1396,41 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "flex-start",
     gap: theme.spacing[3],
   },
+  rowMainSingleLine: {
+    alignItems: "center",
+  },
+  rowMainMultiLine: {
+    alignItems: "flex-start",
+  },
   textContent: { flex: 1, minWidth: 0 },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+    minWidth: 0,
+  },
+  // Optical nudge: center the chevron glyph on the title text's x-height.
+  sublistChevron: {
+    width: 14,
+    height: 14,
+    flexShrink: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 1,
+  },
   title: {
     color: theme.colors.foreground,
     fontSize: theme.chrome.menuItemFontSize,
     lineHeight: COMMAND_CENTER_LINE_HEIGHT.title,
     flexShrink: 1,
+    minWidth: 0,
+  },
+  titleSingleLine: {
+    color: theme.colors.foreground,
+    fontSize: theme.chrome.menuItemFontSize,
+    lineHeight: COMMAND_CENTER_LINE_HEIGHT.singleLine,
+    flexShrink: 1,
+    minWidth: 0,
   },
   fileLine: {
     flex: 1,
@@ -1406,6 +1460,9 @@ const styles = StyleSheet.create((theme) => ({
     height: COMMAND_CENTER_LINE_HEIGHT.singleLine,
     alignItems: "center",
     justifyContent: "center",
+  },
+  iconSlotMultiLine: {
+    height: COMMAND_CENTER_LINE_HEIGHT.title,
   },
   projectIcon: {
     width: 16,
