@@ -16,6 +16,7 @@ import {
   setupFinishNotification,
   waitForAgentRunStartWithTimeout,
 } from "../agent-prompt.js";
+import type { AgentMessage, AgentMessageDelivery } from "../agent-messages/index.js";
 import { ActiveTurnBehaviorSchema } from "@jagentdesk/protocol/messages";
 import {
   createHostResolver,
@@ -92,7 +93,6 @@ import { TerminalInputModeTracker } from "@jagentdesk/protocol/terminal-input-mo
 import { type CreateJAgentDeskWorktreeWorkflowFn } from "../../worktree-session.js";
 import { computeNextRunAt, validateScheduleCadence } from "../../schedule/cron.js";
 import {
-  applyNewAgentConfig,
   InvalidScheduleIdError,
   ScheduleNotFoundError,
   ScheduleStateConflictError,
@@ -177,6 +177,8 @@ export interface JAgentDeskToolHostDependencies {
   serverId?: string;
   hosts?: () => ToolHosts;
   remoteFinishSubscriptions?: () => FinishSubscriptions;
+  /** The agent-message delivery to enqueue through; unset in production, which resolves the delivery per agent manager. */
+  agentMessages?: () => AgentMessageDelivery;
   changeRequestWatches?: ChangeRequestWatches;
   builtinPlugins?: ReadonlySet<BuiltinPluginId>;
   /** The daemon's built-in feature services; tool installers read their instances from it. */
@@ -2507,14 +2509,6 @@ function createToolCatalog(
     inheritedProviderOptions: ProviderOptions | undefined;
   }): Promise<void> {
     callerPolicy.assertMutableLabels(input.labels);
-    await callerPolicy.assertWithinCeiling({
-      provider: resolveRequiredProviderModel(input.provider).provider,
-      cwd: input.cwd,
-      modeId: input.settings?.modeId,
-      inheritedProviderOptions: input.inheritedProviderOptions,
-      providerOptions: input.settings?.features,
-      inheritFromSameProvider: true,
-    });
   }
 
   async function assertSessionModeWithinCallerPolicy(
@@ -2524,8 +2518,7 @@ function createToolCatalog(
     if (sessionMode === undefined) return;
     // An unknown agent is reported by the send itself.
     if (!agentManager.getAgent(agentId) && !(await agentStorage.get(agentId))) return;
-    await callerPolicy.assertLineage({ agentId }, "self-or-descendant", "change the mode of");
-    await callerPolicy.assertWithinCeiling({ agentId, modeId: sessionMode });
+    await callerPolicy.assertSelfWithinCeiling({ agentId, modeId: sessionMode });
   }
 
   registerTool(
@@ -2533,7 +2526,7 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, set settings.modeId from inspect_provider within your mode ceiling; omitting modeId or targeting providers with no modes requires an unattended caller or user. Do not guess; call list_providers and list_models first if uncertain.",
+        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, set settings.modeId from inspect_provider; omission is accepted for targets with no modes and for unattended execution supported by the target. Do not guess; call list_providers and list_models first if uncertain.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -3080,28 +3073,28 @@ function createToolCatalog(
       throw new JAgentDeskToolInputError(`Agent ${agentId} not found`);
     }
     let notifying = false;
-    const receipt = await enqueueAgentMessage(
-      { agentManager, agentStorage, logger: childLogger },
-      {
-        recipientId: agentId,
-        text: prompt,
-        source: {
-          kind: "agent-message",
-          agentId: senderAgentId,
-          ...(resolveCallerAgent()?.config?.title
-            ? { title: resolveCallerAgent()!.config.title! }
-            : {}),
-        },
-        sessionMode,
-        activeTurnBehavior: activeTurnBehavior ?? "steer",
-        // The queue builds the invocation at dispatch, so the skills survive a restart.
-        ...(skillIds?.length ? { skillIds } : {}),
-        // Arm right before dispatch so the notification follows this task's turn.
-        beforeDispatch: async () => {
-          if (background) await armFinishNotification();
-        },
+    const message: AgentMessage = {
+      recipientId: agentId,
+      text: prompt,
+      source: {
+        kind: "agent-message",
+        agentId: senderAgentId,
+        ...(resolveCallerAgent()?.config?.title
+          ? { title: resolveCallerAgent()!.config.title! }
+          : {}),
       },
-    );
+      sessionMode,
+      activeTurnBehavior: activeTurnBehavior ?? "steer",
+      // The queue builds the invocation at dispatch, so the skills survive a restart.
+      ...(skillIds?.length ? { skillIds } : {}),
+      // Arm right before dispatch so the notification follows this task's turn.
+      beforeDispatch: async () => {
+        if (background) await armFinishNotification();
+      },
+    };
+    const receipt = options.agentMessages
+      ? await options.agentMessages().enqueue(message)
+      : await enqueueAgentMessage({ agentManager, agentStorage, logger: childLogger }, message);
     if (background) {
       notifying = Boolean(notifyOnFinish);
       return {
@@ -3523,8 +3516,7 @@ function createToolCatalog(
     async ({ agentId: requestedAgentId, name, labels, settings }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
       callerPolicy.assertMutableLabels(labels);
-      await callerPolicy.assertLineage({ agentId }, "self-or-descendant", "update");
-      await callerPolicy.assertWithinCeiling({
+      await callerPolicy.assertSelfWithinCeiling({
         agentId,
         modeId: settings?.modeId,
         featurePatch: settings?.features,
@@ -4038,24 +4030,13 @@ function createToolCatalog(
       }
 
       const expiresAt = buildScheduleExpiry(expiresIn);
-      const target = resolveNewAgentScheduleTarget({ provider, cwd, isolation, archiveOnFinish });
-      await callerPolicy.assertWithinCeiling({
-        provider: target.config.provider,
-        cwd: target.config.cwd,
-        modeId: target.config.modeId,
-        providerOptions:
-          "providerOptions" in target.config
-            ? (target.config.providerOptions as Record<string, unknown> | undefined)
-            : undefined,
-        resolveUnattended: true,
-      });
       const schedule = await scheduleService.createOrReplace({
         prompt: prompt.trim(),
         cadence: buildCronScheduleCadence({
           cron,
           ...(timezone !== undefined ? { timezone } : {}),
         }),
-        target,
+        target: resolveNewAgentScheduleTarget({ provider, cwd, isolation, archiveOnFinish }),
         ...(name?.trim() ? { name: name.trim() } : {}),
         ...(maxRuns === undefined ? {} : { maxRuns }),
         ...(expiresAt === undefined ? {} : { expiresAt }),
@@ -4404,19 +4385,6 @@ function createToolCatalog(
           "A bot's automation runs as the bot; provider, model, mode and cwd don't apply",
         );
       }
-      if (current.target.type === "new-agent") {
-        const effectiveTarget = update.newAgentConfig
-          ? applyNewAgentConfig(current.target, update.newAgentConfig)
-          : current.target;
-        await callerPolicy.assertWithinCeiling({
-          provider: effectiveTarget.config.provider,
-          cwd: effectiveTarget.config.cwd,
-          modeId: effectiveTarget.config.modeId,
-          providerOptions:
-            effectiveTarget.config.providerOptions ?? effectiveTarget.config.featureValues,
-          resolveUnattended: true,
-        });
-      }
       const schedule = await scheduleService.update(update);
 
       return {
@@ -4739,8 +4707,7 @@ function createToolCatalog(
     },
     async ({ agentId: requestedAgentId, modeId }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
-      await callerPolicy.assertLineage({ agentId }, "self-or-descendant", "change the mode of");
-      await callerPolicy.assertWithinCeiling({ agentId, modeId });
+      await callerPolicy.assertSelfWithinCeiling({ agentId, modeId });
       const result = await setAgentModeCommand({ agentManager }, { agentId, modeId });
       return {
         content: [],
@@ -4806,7 +4773,7 @@ function createToolCatalog(
     },
     async ({ agentId: requestedAgentId, requestId, response }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
-      await callerPolicy.assertLineage({ agentId }, "descendant", "respond to permissions for");
+      await callerPolicy.assertDescendant({ agentId }, "respond to permissions for");
       await respondToAgentPermission({
         agentManager,
         agentId,
