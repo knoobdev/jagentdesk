@@ -9,19 +9,28 @@ import {
   buildWorkspacePaneContentModel,
   WorkspacePaneContent,
 } from "@/screens/workspace/workspace-pane-content";
+import { ensurePanelsRegistered } from "@/panels/register-panels";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { usePaneContext, usePaneFocus, type PaneContextValue } from "@/panels/pane-context";
 
+const { registrations } = vi.hoisted(() => ({
+  registrations: new Map<string, { kind: string; component: unknown; useDescriptor: unknown }>(),
+}));
+
 vi.mock("@/panels/register-panels", () => ({
-  ensurePanelsRegistered: vi.fn(),
+  ensurePanelsRegistered: vi.fn(() => {
+    for (const kind of ["agent", "draft"] as const) {
+      registrations.set(kind, {
+        kind,
+        component: ProbePanel,
+        useDescriptor: vi.fn(),
+      });
+    }
+  }),
 }));
 
 vi.mock("@/panels/panel-registry", () => ({
-  getPanelRegistration: () => ({
-    kind: "agent",
-    component: ProbePanel,
-    useDescriptor: vi.fn(),
-  }),
+  getPanelRegistration: (kind: string) => registrations.get(kind),
 }));
 
 interface ProbeSnapshot {
@@ -81,9 +90,23 @@ describe("WorkspacePaneContent", () => {
     root = null;
     container?.remove();
     container = null;
+    registrations.clear();
     snapshots.length = 0;
     mountCount.mockClear();
     unmountCount.mockClear();
+  });
+
+  // The v0.12.14 mobile crash: the pane content model was built before any panel UI had
+  // mounted, and the tab switcher that registers panels is portal-gated to the focused route,
+  // so an unfocused retained workspace hit the invariant with an empty registry.
+  it("registers panels before resolving a tab kind when nothing has mounted yet", () => {
+    expect(registrations.size).toBe(0);
+
+    const content = buildContent();
+
+    expect(ensurePanelsRegistered).toHaveBeenCalledTimes(1);
+    expect(content.Component).toBe(ProbePanel);
+    expect(content.key).toBe("server-a:workspace-a:agent_agent-a");
   });
 
   it("updates focus without remounting panel content or replacing pane identity", () => {
