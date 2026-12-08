@@ -19,7 +19,6 @@ do not rename them.
 | `jira`             | Jira                                          | on      |               |
 | `argocd`           | Argo CD                                       | on      | `clusters`    |
 | `signoz`           | SigNoz ([guide](signoz.md))                   | off     |               |
-| `figcraft`         | FigCraft ([guide](figcraft.md))               | off     |               |
 | `mcp-manager`      | MCP servers ([guide](mcp-manager.md))         | on      |               |
 | `devices`          | Devices & simulators ([guide](simulators.md)) | on      |               |
 | `sideload`         | Sideload ([guide](simulators.md))             | on      |               |
@@ -86,8 +85,8 @@ While a built-in is off:
 
 To keep a built-in on but take its tools away from agents, use its tool group under Settings →
 host → Tools & prompts → Enable tools (ADR-0087). Every enabled built-in that gives agents tools has
-one, and so does each MCP server a built-in ships (FigCraft's `figcraft` and `figma`); browser tools
-keep their own card. The switches live in `daemon.tools.groups.plugins.<id>` and
+one, and so does each MCP server a built-in ships (`PLUGIN_MCP_SERVER_TOOL_GROUPS`, empty since
+FigCraft was removed); browser tools keep their own card. The switches live in `daemon.tools.groups.plugins.<id>` and
 `daemon.tools.groups.mcpServers.<id>` (absent means on). A change rebuilds the tool catalog at once,
 but it does not resume runtimes the way a built-in switch does: a provider that read its tool list
 at launch sees the change from its next launch. `BUILTIN_PLUGIN_TOOL_GROUPS` in

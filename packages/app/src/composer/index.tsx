@@ -79,7 +79,7 @@ import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { AutocompletePopover } from "@/components/ui/autocomplete-popover";
 import { useAgentAutocomplete } from "@/hooks/use-agent-autocomplete";
 import {
@@ -94,13 +94,17 @@ import {
   persistAttachmentFromFileUri,
 } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import { type KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
-import { type MessageInputKeyboardActionKind } from "@/keyboard/actions";
+import type { MessageInputKeyboardActionKind } from "./input/state";
+import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
-import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
+import {
+  ComposerKeyboardScopeProvider,
+  useComposerKeyboardActions,
+  useComposerKeyboardScope,
+} from "@/composer/keyboard-scope";
 import { useAppSettings } from "@/hooks/use-settings";
+import { useSettingsCoversWorkspace } from "@/navigation/settings-presentation/covers-workspace";
 import { isWeb, isNative } from "@/constants/platform";
 import type { AgentAttachment, ForgeSearchItem } from "@jagentdesk/protocol/messages";
 import type { AgentMetric } from "@jagentdesk/protocol/agent-types";
@@ -118,6 +122,14 @@ import { forgeItemKey } from "@/composer/attachments/forge-item-key";
 import { RestoredAttachmentPill } from "@/composer/attachments/restored-pill";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
+import { ComposerOfflineQueueTrack } from "@/composer/queue/offline-track";
+import {
+  OfflineOutboxFullError,
+  type OfflineQueuedMessage,
+  offlineOutbox,
+  resolveOfflineDelivery,
+} from "@/composer/queue/offline-outbox";
+import { ComposerConnectionBar } from "@/composer/connection-bar";
 import { ComposerInputCap } from "@/composer/dock";
 import { useHostFeature } from "@/runtime/host-features";
 import { resolveProviderDefinition } from "@/utils/provider-definitions";
@@ -226,10 +238,6 @@ function resolveIsVoiceModeForAgent(
   agentId: string,
 ): boolean {
   return voice?.isVoiceModeForAgent(serverId, agentId) ?? false;
-}
-
-function resolveKeyboardPriority(isMessageInputFocused: boolean): number {
-  return isMessageInputFocused ? 200 : 100;
 }
 
 function resolveIsDesktopWebBreakpoint(isMobile: boolean): boolean {
@@ -616,9 +624,18 @@ function focusMessageInputWithPlatformStrategy(messageInputRef: {
   });
 }
 
-interface DispatchComposerKeyboardActionArgs {
-  action: KeyboardActionDefinition;
-  isPaneFocused: boolean;
+const DECLINED: ActionDeclined = { handled: false };
+
+const COMPOSER_KEYBOARD_ACTIONS = [
+  "jagentdesk/agent.interrupt",
+  "jagentdesk/message-input.focus",
+  "jagentdesk/message-input.dictation-toggle",
+  "jagentdesk/message-input.dictation-confirm",
+  "jagentdesk/message-input.voice-toggle",
+  "jagentdesk/message-input.voice-mute-toggle",
+] as const;
+
+interface ComposerKeyboardActionArgs {
   messageInputRef: { current: MessageInputRef | null };
   isAgentRunning: boolean;
   isCancellingAgent: boolean;
@@ -627,10 +644,11 @@ interface DispatchComposerKeyboardActionArgs {
   focusMessageInputForKeyboardAction: () => void;
 }
 
-function dispatchComposerKeyboardAction(args: DispatchComposerKeyboardActionArgs): boolean {
+function runComposerKeyboardAction(
+  invocation: ActionInvocation,
+  args: ComposerKeyboardActionArgs,
+): void | ActionDeclined {
   const {
-    action,
-    isPaneFocused,
     messageInputRef,
     isAgentRunning,
     isCancellingAgent,
@@ -638,83 +656,30 @@ function dispatchComposerKeyboardAction(args: DispatchComposerKeyboardActionArgs
     handleCancelAgent,
     focusMessageInputForKeyboardAction,
   } = args;
-  if (!isPaneFocused) return false;
 
-  if (action.id === "agent.interrupt") {
-    if (messageInputRef.current?.runKeyboardAction("dictation-cancel")) return true;
-    if (!isAgentRunning || isCancellingAgent || !isConnected) return false;
+  if (invocation.actionId === "jagentdesk/agent.interrupt") {
+    if (messageInputRef.current?.runKeyboardAction("dictation-cancel")) return;
+    if (!isAgentRunning || isCancellingAgent || !isConnected) return DECLINED;
     handleCancelAgent();
-    return true;
+    return;
   }
 
-  if (action.id === "message-input.focus") {
+  if (invocation.actionId === "jagentdesk/message-input.focus") {
     focusMessageInputForKeyboardAction();
-    return true;
+    return;
   }
 
-  const passthroughAction = resolveMessageInputPassthroughAction(action.id);
-  if (!passthroughAction) return false;
+  const passthroughAction = resolveMessageInputPassthroughAction(invocation.actionId);
+  if (!passthroughAction) return DECLINED;
   const result = messageInputRef.current?.runKeyboardAction(passthroughAction);
-  if (passthroughAction === "send" || passthroughAction === "dictation-confirm") {
-    return result ?? false;
-  }
-  return true;
+  if (passthroughAction === "dictation-confirm" && result !== true) return DECLINED;
 }
 
-function ComposerKeyboardRegistration({
-  messageInputRef,
-  isAgentRunning,
-  isCancellingAgent,
-  isConnected,
-  handleCancelAgent,
-  focusMessageInputForKeyboardAction,
-  isMessageInputFocused,
-  handlerId,
-}: Omit<DispatchComposerKeyboardActionArgs, "action" | "isPaneFocused"> & {
-  isMessageInputFocused: boolean;
-  handlerId: string;
-}) {
-  const { isActiveComposer } = useComposerKeyboardScope();
-  const handleKeyboardAction = useCallback(
-    (action: KeyboardActionDefinition): boolean =>
-      dispatchComposerKeyboardAction({
-        action,
-        isPaneFocused: isActiveComposer,
-        messageInputRef,
-        isAgentRunning,
-        isCancellingAgent,
-        isConnected,
-        handleCancelAgent,
-        focusMessageInputForKeyboardAction,
-      }),
-    [
-      focusMessageInputForKeyboardAction,
-      handleCancelAgent,
-      isActiveComposer,
-      isAgentRunning,
-      isCancellingAgent,
-      isConnected,
-      messageInputRef,
-    ],
+/** Runs the composer's keyboard actions; it sits inside the composer's action scope. */
+function ComposerKeyboardRegistration(props: ComposerKeyboardActionArgs) {
+  useComposerKeyboardActions(COMPOSER_KEYBOARD_ACTIONS, (invocation) =>
+    runComposerKeyboardAction(invocation, props),
   );
-
-  useKeyboardActionHandler({
-    handlerId,
-    actions: [
-      "agent.interrupt",
-      "message-input.focus",
-      "message-input.send",
-      "message-input.dictation-toggle",
-      "message-input.dictation-cancel",
-      "message-input.dictation-confirm",
-      "message-input.voice-toggle",
-      "message-input.voice-mute-toggle",
-    ],
-    enabled: isActiveComposer,
-    priority: resolveKeyboardPriority(isMessageInputFocused),
-    isActive: () => isActiveComposer,
-    handle: handleKeyboardAction,
-  });
   return null;
 }
 
@@ -727,17 +692,13 @@ function resolveMessageInputPassthroughAction(
   actionId: string,
 ): MessageInputKeyboardActionKind | null {
   switch (actionId) {
-    case "message-input.send":
-      return "send";
-    case "message-input.dictation-confirm":
+    case "jagentdesk/message-input.dictation-confirm":
       return "dictation-confirm";
-    case "message-input.dictation-toggle":
+    case "jagentdesk/message-input.dictation-toggle":
       return "dictation-toggle";
-    case "message-input.dictation-cancel":
-      return "dictation-cancel";
-    case "message-input.voice-toggle":
+    case "jagentdesk/message-input.voice-toggle":
       return "voice-toggle";
-    case "message-input.voice-mute-toggle":
+    case "jagentdesk/message-input.voice-mute-toggle":
       return "voice-mute-toggle";
     default:
       return null;
@@ -1273,10 +1234,13 @@ export function Composer({ isPaneFocused, ...props }: ComposerProps) {
     isMobilePanelCoveringHost(state.mobilePanel.target, paneHost),
   );
   const coveredByOverlayPanel = isCompact && overlayPanelRequested;
+  // Desktop Settings covers the workspace, which stays mounted beneath it (Paseo #12122): its
+  // composers take no keys, so Escape reaches Settings and closes it.
+  const coveredBySettings = useSettingsCoversWorkspace();
   return (
     <ComposerKeyboardScopeProvider
       isPaneFocused={isPaneFocused}
-      isActiveComposer={isPaneFocused && !coveredByOverlayPanel}
+      isActiveComposer={isPaneFocused && !coveredByOverlayPanel && !coveredBySettings}
     >
       <OverlayDismissalScope>
         <RenderProfile id="ComposerContent">
@@ -1348,8 +1312,8 @@ function ComposerContentImpl({
   const toastErrorRef = useRef(toast.error);
   toastErrorRef.current = toast.error;
   const voice = useVoiceOptional();
-  const voiceToggleKeys = useShortcutKeys("voice-toggle");
-  const agentInterruptKeys = useShortcutKeys("agent-interrupt");
+  const voiceToggleKeys = useShortcutKeys("jagentdesk/message-input.voice-toggle");
+  const agentInterruptKeys = useShortcutKeys("jagentdesk/agent.interrupt");
   const isDictationReady = useIsDictationReady({
     serverId,
     isConnected,
@@ -1437,7 +1401,6 @@ function ComposerContentImpl({
   );
   const isFullscreen = useComposerFullscreen(editingSession);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [isMessageInputFocused, setIsMessageInputFocused] = useState(false);
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
@@ -1457,9 +1420,6 @@ function ComposerContentImpl({
     agentId,
   });
   const isComposerLocked = resolveIsComposerLocked(submitBehavior, isSubmitLoading);
-  const keyboardHandlerIdRef = useRef(
-    `message-input:${serverId}:${agentId}:${Math.random().toString(36).slice(2)}`,
-  );
 
   const replaceUserInput = useCallback(
     (text: string, selection?: { start: number; end: number }) => {
@@ -1486,7 +1446,7 @@ function ComposerContentImpl({
   );
   const isInputLive = useIsInputLive(messageInputRef);
   const isPanelActive = useRetainedPanelActive();
-  const { isActiveComposer } = useComposerKeyboardScope();
+  const { isActiveComposer, reportInputFocus } = useComposerKeyboardScope();
   const inputRevealed = isPanelActive && isActiveComposer;
   const isActiveComposerRef = useRef(isActiveComposer);
   isActiveComposerRef.current = isActiveComposer;
@@ -1779,6 +1739,11 @@ function ComposerContentImpl({
     supportsQueue,
   );
   const hasAgent = agentState.status !== null;
+  // While the host is away an agent's message waits on this device and goes once the host is back
+  // (spec 10 §18.4). A parent-managed submit, such as a new agent's first message, decides its own
+  // failure mode instead.
+  const holdsSendsUntilReconnect =
+    Boolean(serverId) && !isConnected && hasAgent && !onSubmitMessage;
 
   // The host's queue holds the message until the running turn ends (Paseo #11424).
   const enqueueMessage = useCallback(
@@ -1818,7 +1783,7 @@ function ComposerContentImpl({
         allowEmptySubmit,
         forceSend,
         submitBehavior,
-        isAgentRunning: isAgentRunning && supportsQueue,
+        isAgentRunning: !holdsSendsUntilReconnect && isAgentRunning && supportsQueue,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
@@ -1831,6 +1796,30 @@ function ComposerContentImpl({
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
+          }
+          if (holdsSendsUntilReconnect) {
+            try {
+              offlineOutbox.enqueue({
+                serverId,
+                agentId,
+                text: submitText,
+                attachments: submitAttachments,
+                hiddenAttachments: hiddenAttachmentsRef.current ?? [],
+                delivery: resolveOfflineDelivery({
+                  isAgentRunning,
+                  hostHasMessageQueue: supportsQueue,
+                  forceSend,
+                }),
+                activeTurnBehavior: appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
+              });
+            } catch (error) {
+              if (error instanceof OfflineOutboxFullError) {
+                throw new Error(t("composer.queue.offlineFull"), { cause: error });
+              }
+              throw error;
+            }
+            onMessageSent?.();
+            return;
           }
           await submitMessage(submitText, submitAttachments);
         },
@@ -1853,14 +1842,19 @@ function ComposerContentImpl({
       });
     },
     [
+      agentId,
       allowEmptySubmit,
+      appSettings.sendBehavior,
       beginSubmit,
       clearDraft,
       completeSubmit,
       enqueueMessage,
       getDraftRevision,
       hasExternalContent,
+      holdsSendsUntilReconnect,
       isAgentRunning,
+      onMessageSent,
+      serverId,
       supportsQueue,
       setSelectedAttachments,
       replaceUserInput,
@@ -2123,6 +2117,14 @@ function ComposerContentImpl({
     (message: RestoredQueuedMessage) => {
       replaceUserInput(message.text);
       setSelectedAttachments(message.attachments);
+      focusInput();
+    },
+    [focusInput, replaceUserInput, setSelectedAttachments],
+  );
+  const handleRestoreOfflineMessage = useCallback(
+    (message: OfflineQueuedMessage) => {
+      replaceUserInput(message.text);
+      setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(message.attachments));
       focusInput();
     },
     [focusInput, replaceUserInput, setSelectedAttachments],
@@ -2404,18 +2406,10 @@ function ComposerContentImpl({
       showAgentControls: mode.showAgentControls,
     });
     return controls ? (
-      <ComposerKeyboardScopeProvider
-        isPaneFocused={isActiveComposer}
-        isActiveComposer={isActiveComposer}
-        isInputFocused={isMessageInputFocused}
-      >
-        <ComposerInputProvider value={composerInput}>{controls}</ComposerInputProvider>
-      </ComposerKeyboardScopeProvider>
+      <ComposerInputProvider value={composerInput}>{controls}</ComposerInputProvider>
     ) : null;
   }, [
     agentControls,
-    isActiveComposer,
-    isMessageInputFocused,
     agentId,
     composerInput,
     focusInput,
@@ -2441,12 +2435,12 @@ function ComposerContentImpl({
 
   const handleFocusChange = useCallback(
     (focused: boolean) => {
-      setIsMessageInputFocused(focused);
+      reportInputFocus(focused);
       if (focused) {
         onAttentionInputFocus?.();
       }
     },
-    [onAttentionInputFocus],
+    [onAttentionInputFocus, reportInputFocus],
   );
 
   const handleLightboxClose = useCallback(() => {
@@ -2563,10 +2557,8 @@ function ComposerContentImpl({
 
   const isSubmitLoadingVisible =
     isProcessing || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
-  // The draft stays editable while the host is offline; sending waits until it is back.
-  const isHostOffline = Boolean(serverId) && !isConnected;
   const isSubmitDisabled =
-    isSubmitLoadingVisible || isHostOffline || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
+    isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
 
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the
@@ -2583,23 +2575,15 @@ function ComposerContentImpl({
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
-  const sendErrorNode = useMemo(() => {
-    if (sendError) {
-      return (
+  const sendErrorNode = useMemo(
+    () =>
+      sendError ? (
         <Text accessibilityRole="alert" style={styles.sendErrorText}>
           {sendError}
         </Text>
-      );
-    }
-    if (isHostOffline) {
-      return (
-        <Text style={styles.offlineHintText} testID="composer-offline-hint">
-          {t("composer.sendsWhenHostBack")}
-        </Text>
-      );
-    }
-    return null;
-  }, [isHostOffline, sendError, t]);
+      ) : null,
+    [sendError],
+  );
   const githubEmptyText = githubSearchResultsQuery.isFetching
     ? t("composer.github.searching")
     : t("composer.github.noResults");
@@ -2662,14 +2646,12 @@ function ComposerContentImpl({
   return (
     <>
       <ComposerKeyboardRegistration
-        handlerId={keyboardHandlerIdRef.current}
         messageInputRef={messageInputRef}
         isAgentRunning={isAgentRunning}
         isCancellingAgent={isCancellingAgent}
         isConnected={isConnected}
         handleCancelAgent={handleCancelAgent}
         focusMessageInputForKeyboardAction={focusMessageInputForKeyboardAction}
-        isMessageInputFocused={isMessageInputFocused}
       />
       <View
         style={
@@ -2689,6 +2671,14 @@ function ComposerContentImpl({
                 onRestore={handleRestoreQueuedMessage}
                 onAlreadySending={handleQueuedMessageAlreadySending}
                 onError={handleQueueError}
+              />
+            ) : null}
+            {!isFullscreen && serverId ? <ComposerConnectionBar serverId={serverId} /> : null}
+            {!isFullscreen && hasAgent ? (
+              <ComposerOfflineQueueTrack
+                serverId={serverId}
+                agentId={agentId}
+                onRestore={handleRestoreOfflineMessage}
               />
             ) : null}
             {!isFullscreen && topContent}
@@ -2886,10 +2876,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   sendErrorText: {
     color: theme.colors.palette.red[500],
     fontSize: theme.fontSize.base,
-  },
-  offlineHintText: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
 })) as unknown as Record<string, object>;
 

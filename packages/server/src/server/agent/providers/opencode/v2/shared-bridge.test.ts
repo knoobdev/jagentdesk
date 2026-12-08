@@ -117,8 +117,8 @@ test("a shared plugin binds JAgentDesk sessions without involving unrelated sess
             ? [{ type: "user", metadata: { jagentdeskOutputSchema: { type: "string" } } }]
             : [],
         get: async () => ({ parentID: "" }),
-        hook: async (_name: string, fn: (input: TestContext) => Promise<void>) => {
-          hooks.push(fn);
+        hook: async (name: string, fn: (input: TestContext) => Promise<void>) => {
+          if (name === "context") hooks.push(fn);
           return { dispose: async () => {} };
         },
       },
@@ -502,8 +502,8 @@ test("a shared plugin gives each session its own MCP tools behind OpenCode's per
         get: async ({ sessionID }: { sessionID: string }) => ({
           parentID: parents[sessionID] ?? "",
         }),
-        hook: async (_name: string, fn: (input: TestContext) => Promise<void>) => {
-          hooks.push(fn);
+        hook: async (name: string, fn: (input: TestContext) => Promise<void>) => {
+          if (name === "context") hooks.push(fn);
           return { dispose: async () => {} };
         },
       },

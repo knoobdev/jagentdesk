@@ -17,6 +17,10 @@ import type { HubRelationshipManagement } from "../../hub/relationship-controlle
 import type { PairedDeviceStore } from "../../pairing/paired-devices.js";
 import type { PairingCodeManager } from "../../pairing/pairing-code.js";
 import type { TailscaleHostStatus } from "@jagentdesk/protocol/host-tsnet";
+import {
+  DaemonPasswordError,
+  type DaemonPasswordStatus,
+} from "../../auth/daemon-password-store.js";
 
 const PROVIDER_AVAILABILITY_CACHE_TTL_MS = 5_000;
 
@@ -37,6 +41,8 @@ export interface TailscaleHostControl {
   getStatus(): TailscaleHostStatus;
   login(): Promise<TailscaleHostStatus>;
   logout(): Promise<TailscaleHostStatus>;
+  /** The host page's "Enable Tailscale" switch (15.12): off stops the node, keeps the login. */
+  setEnabled(enabled: boolean): Promise<TailscaleHostStatus>;
 }
 
 export interface DaemonSessionHost {
@@ -83,11 +89,21 @@ export interface DaemonSessionOptions {
   /** ADR-0087 "Connected clients": the host's live and retained sessions. */
   listConnectedClients?: (options?: { includeInternal?: boolean }) => DaemonClientsSnapshot;
   observeConnectedClients?: (listener: () => void) => () => void;
+  getPasswordStatus?: () => DaemonPasswordStatus;
+  setDaemonPassword?: (input: {
+    password: string | null;
+    currentPassword?: string;
+  }) => Promise<{ passwordConfigured: boolean; disconnectedSessionCount: number }>;
+}
+
+/** Where a `host.tsnet.*` request came from. */
+export interface TsnetRequestChannel {
   /**
-   * The session's socket is on this machine (unix socket, named pipe or loopback TCP, not the
-   * tailnet or relay). `host.tsnet.login`/`logout` run only then (07.8.7).
+   * The request's socket is on this machine (unix socket, named pipe, loopback TCP, or the
+   * desktop's direct dial of the loopback tailnet ingress), not a tailnet peer or the relay.
+   * Login, logout and the switch run only then (07.8.7).
    */
-  isLocalChannel?: boolean;
+  local: boolean;
 }
 
 /**
@@ -131,7 +147,8 @@ export class DaemonSession {
   private readonly listConnectedDeviceIds: (() => ReadonlySet<string>) | null;
   private readonly listConnectedClients: DaemonSessionOptions["listConnectedClients"];
   private readonly observeConnectedClients: DaemonSessionOptions["observeConnectedClients"];
-  private readonly isLocalChannel: boolean;
+  private readonly getPasswordStatus: DaemonSessionOptions["getPasswordStatus"];
+  private readonly setDaemonPassword: DaemonSessionOptions["setDaemonPassword"];
 
   constructor(options: DaemonSessionOptions) {
     this.host = options.host;
@@ -156,7 +173,8 @@ export class DaemonSession {
     this.listConnectedDeviceIds = options.listConnectedDeviceIds ?? null;
     this.listConnectedClients = options.listConnectedClients;
     this.observeConnectedClients = options.observeConnectedClients;
-    this.isLocalChannel = options.isLocalChannel === true;
+    this.getPasswordStatus = options.getPasswordStatus;
+    this.setDaemonPassword = options.setDaemonPassword;
     this.selfUpdate = new DaemonSelfUpdateSessionController({
       clientId: this.clientId,
       daemonVersion: this.daemonVersion ?? null,
@@ -263,6 +281,13 @@ export class DaemonSession {
       await readUnconfirmedTerminalCleanup(this.jagentdeskHome)
     ).map(({ pid, role, reason, detail }) => ({ pid, role, reason, detail }));
     const terminalsUnavailable = this.getTerminalsUnavailable();
+    const passwordStatus = this.getPasswordStatus?.();
+    const passwordFields = passwordStatus
+      ? {
+          passwordConfigured: passwordStatus.configured,
+          passwordManagedByEnv: passwordStatus.managedByEnv,
+        }
+      : {};
     try {
       const pidInfo = await getPidLockInfo(this.jagentdeskHome);
       const providers = (await this.getCachedProviderAvailability()).map((p) => ({
@@ -283,6 +308,7 @@ export class DaemonSession {
           tailnet: this.daemonRuntimeConfig?.getTailnetAddress() ?? null,
           providers,
           terminalCleanupUnconfirmed,
+          ...passwordFields,
           ...(terminalsUnavailable ? { terminalsUnavailable } : {}),
         },
       });
@@ -301,6 +327,7 @@ export class DaemonSession {
           tailnet: null,
           providers: [],
           terminalCleanupUnconfirmed,
+          ...passwordFields,
           ...(terminalsUnavailable ? { terminalsUnavailable } : {}),
         },
       });
@@ -348,6 +375,55 @@ export class DaemonSession {
     }
   }
 
+  async handleSetPasswordRequest(
+    msg: Extract<SessionInboundMessage, { type: "daemon.auth.password.set.request" }>,
+  ): Promise<void> {
+    try {
+      if (!this.setDaemonPassword) {
+        throw new Error("Daemon password management is unavailable");
+      }
+      const result = await this.setDaemonPassword({
+        password: msg.password,
+        currentPassword: msg.currentPassword,
+      });
+      this.host.emit({
+        type: "daemon.auth.password.set.response",
+        payload: {
+          requestId: msg.requestId,
+          passwordConfigured: result.passwordConfigured,
+          disconnectedSessionCount: result.disconnectedSessionCount,
+        },
+      });
+    } catch (error) {
+      if (error instanceof DaemonPasswordError) {
+        this.host.emit({
+          type: "rpc_error",
+          payload: {
+            requestId: msg.requestId,
+            requestType: msg.type,
+            error: error.message,
+            code: error.code,
+          },
+        });
+        return;
+      }
+      // Never log msg or password fields on failure.
+      this.logger.error(
+        { errorName: error instanceof Error ? error.name : "Error" },
+        "Failed to update daemon password",
+      );
+      this.host.emit({
+        type: "rpc_error",
+        payload: {
+          requestId: msg.requestId,
+          requestType: msg.type,
+          error: error instanceof Error ? error.message : String(error),
+          code: "handler_error",
+        },
+      });
+    }
+  }
+
   async handleTsnetRequest(
     msg: Extract<
       SessionInboundMessage,
@@ -355,9 +431,11 @@ export class DaemonSession {
         type:
           | "host.tsnet.get_status.request"
           | "host.tsnet.login.request"
-          | "host.tsnet.logout.request";
+          | "host.tsnet.logout.request"
+          | "host.tsnet.set_enabled.request";
       }
     >,
+    channel: TsnetRequestChannel,
   ): Promise<void> {
     const control = this.daemonRuntimeConfig?.getTailscaleControl?.() ?? null;
     const fail = (code: string, error: string) =>
@@ -378,7 +456,7 @@ export class DaemonSession {
     }
     // Signing a host out from another device cuts the way back to it; signing it in moves its
     // node into a tailnet. Both belong to whoever sits at the machine (07.8.7).
-    if (!this.isLocalChannel) {
+    if (!channel.local) {
       fail("local_channel_required", "Sign in and sign out of Tailscale on the host itself.");
       return;
     }
@@ -387,6 +465,14 @@ export class DaemonSession {
         const tailscale = await control.login();
         this.host.emit({
           type: "host.tsnet.login.response",
+          payload: { requestId: msg.requestId, tailscale },
+        });
+        return;
+      }
+      if (msg.type === "host.tsnet.set_enabled.request") {
+        const tailscale = await control.setEnabled(msg.enabled);
+        this.host.emit({
+          type: "host.tsnet.set_enabled.response",
           payload: { requestId: msg.requestId, tailscale },
         });
         return;

@@ -1,9 +1,18 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.13`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.12.14`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.12.14 — 2026-12-08
+
+FigCraft removed (designs kept on disk); Tailscale on the host gets an Enable switch, sign-out from the host's own app and a
+Remove that sticks; the phone top bar switches between a workspace's agents; a Reconnecting bar above the composer with queued
+sends that survive a restart; host stats no longer stuck on "–"; lower idle CPU and memory; most of Paseo 0.20.0 (security,
+~40 fixes, faster startup, compressed connections, LaTeX, workspace switcher, Command Center sub-lists, plugin shortcuts,
+live daemon passwords). Breaking: Claude Code with MCP servers needs 2.1.326 or later. Full notes:
+[docs/releases/v0.12.14.md](docs/releases/v0.12.14.md).
 
 ## v0.12.13 — 2026-12-07
 

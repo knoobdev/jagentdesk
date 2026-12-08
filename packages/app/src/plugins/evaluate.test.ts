@@ -14,6 +14,7 @@ import {
   runPluginClientBundle,
   type PluginClientRuntime,
 } from "./evaluate";
+import type { EvaluatedPlugin } from "./types";
 
 // evaluate -> themes -> registry -> client-runtime pulls in host modules whose raw
 // react-native Flow sources do not load under Vitest. These tests never start a registry.
@@ -37,6 +38,11 @@ const runtime = {
 
 function evaluatePluginClientBundle(id: string, source: string) {
   return runPluginClientBundle({ serverId: "test-host", pluginId: id }, source, runtime);
+}
+
+/** The plugin's Command Center items that run `onSelect` rather than an action. */
+function selectItems(plugin: Pick<EvaluatedPlugin, "commandCenterItems">) {
+  return plugin.commandCenterItems.flatMap((item) => ("action" in item ? [] : [item]));
 }
 
 function bundle(body: string): string {
@@ -287,7 +293,7 @@ describe("evaluatePluginClientBundle", () => {
       },
     ]);
     expect(
-      plugin.commandCenterItems.map(({ id, title, icon, context }) => ({
+      selectItems(plugin).map(({ id, title, icon, context }) => ({
         id,
         title,
         icon,
@@ -770,8 +776,8 @@ it("binds imported getters to each originating installation across delayed callb
     hostRuntime("second"),
   );
   // Both callbacks run after the second bundle has evaluated.
-  await first.commandCenterItems[0].onSelect({} as never);
-  await second.commandCenterItems[0].onSelect({} as never);
+  await selectItems(first)[0].onSelect({} as never);
+  await selectItems(second)[0].onSelect({} as never);
   expect(calls).toEqual([
     "first/entry-host",
     "second/entry-host",
@@ -805,4 +811,128 @@ it("keeps onNotificationOpen handlers callable", async () => {
   } as Parameters<NonNullable<typeof handler>>[0]);
   expect(Reflect.get(globalThis, "__notificationOpenId")).toBe("n-1");
   Reflect.deleteProperty(globalThis, "__notificationOpenId");
+});
+
+describe("actions and keybindings", () => {
+  const OPEN = `plugin.addAction({ id: "open", title: "Open Inbox", icon: "Inbox", context: "global", run() {} })`;
+
+  it("collects actions and keybindings, the first binding taking the action's id", () => {
+    const plugin = evaluatePluginClientBundle(
+      "inbox",
+      bundle(`
+        ${OPEN};
+        plugin.addAction({ id: "decision.next", title: "Next decision", context: "global" });
+        plugin.addKeybinding({ action: "open", combo: "Mod+Shift+I" });
+        plugin.addKeybinding({ action: "open", combo: "Mod+Shift+O", id: "open.alternate" });
+        plugin.addKeybinding({ action: "decision.next", combo: "J", when: { scope: "list" } });
+      `),
+    );
+
+    expect(plugin.actions.map((action) => [action.id, action.context])).toEqual([
+      ["open", "global"],
+      ["decision.next", "global"],
+    ]);
+    expect(plugin.keybindings).toEqual([
+      { id: "open", action: "open", combo: "Mod+Shift+I" },
+      { id: "open.alternate", action: "open", combo: "Mod+Shift+O" },
+      { id: "decision.next", action: "decision.next", combo: "J", scope: "list" },
+    ]);
+  });
+
+  it("refuses a keybinding the user could never keep", () => {
+    const cases: Array<[string, string]> = [
+      [`plugin.addKeybinding({ action: "missing", combo: "J" })`, 'Unknown action "missing"'],
+      [
+        `${OPEN}; plugin.addKeybinding({ action: "open", combo: "J" }); plugin.addKeybinding({ action: "open", combo: "K" })`,
+        "needs its own id",
+      ],
+      [`${OPEN}; plugin.addKeybinding({ action: "open", combo: "Mod+Nope" })`, "Invalid combo"],
+      [
+        `${OPEN}; plugin.addKeybinding({ action: "open", combo: "J", when: { editable: false } })`,
+        "Keybinding open: when supports only scope",
+      ],
+      [
+        `${OPEN}; plugin.addKeybinding({ action: "open", combo: "J", when: { scope: "Bad Scope" } })`,
+        "Invalid",
+      ],
+    ];
+    for (const [body, message] of cases) {
+      expect(() => evaluatePluginClientBundle("inbox", bundle(body))).toThrow(message);
+    }
+  });
+
+  it("refuses an invalid or duplicate action", () => {
+    expect(() => evaluatePluginClientBundle("inbox", bundle(`${OPEN}; ${OPEN}`))).toThrow(
+      "Duplicate action: open",
+    );
+    expect(() =>
+      evaluatePluginClientBundle(
+        "inbox",
+        bundle(`plugin.addAction({ id: "Open/Now", title: "Open", context: "global" })`),
+      ),
+    ).toThrow("Invalid action id");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "inbox",
+        bundle(`plugin.addAction({ id: "open", title: "Open", context: "screen" })`),
+      ),
+    ).toThrow("Action open has invalid context");
+  });
+
+  it("frees an action's and a keybinding's id on removal", () => {
+    const plugin = evaluatePluginClientBundle(
+      "inbox",
+      bundle(`
+        const removeAction = plugin.addAction({ id: "open", title: "Open", context: "global" });
+        const removeBinding = plugin.addKeybinding({ action: "open", combo: "J" });
+        removeBinding();
+        removeAction();
+        ${OPEN};
+        plugin.addKeybinding({ action: "open", combo: "K" });
+      `),
+    );
+    expect(plugin.keybindings).toEqual([{ id: "open", action: "open", combo: "K" }]);
+  });
+
+  it("adds a Command Center item that runs an action", () => {
+    const plugin = evaluatePluginClientBundle(
+      "inbox",
+      bundle(
+        `${OPEN}; plugin.addCommandCenterItem({ id: "open-inbox", action: "open", keywords: [" decisions "] })`,
+      ),
+    );
+    expect(plugin.commandCenterItems).toEqual([
+      { id: "open-inbox", action: "open", keywords: ["decisions"] },
+    ]);
+
+    expect(() =>
+      evaluatePluginClientBundle(
+        "inbox",
+        bundle(`plugin.addCommandCenterItem({ id: "open-inbox", action: "missing" })`),
+      ),
+    ).toThrow('Unknown action "missing"');
+    expect(() =>
+      evaluatePluginClientBundle(
+        "inbox",
+        bundle(
+          `${OPEN}; plugin.addCommandCenterItem({ id: "open-inbox", action: "open", context: "global", onSelect() {} })`,
+        ),
+      ),
+    ).toThrow("Command Center item open-inbox runs an action");
+  });
+
+  it("refuses a handler or badge for an action the plugin did not add", () => {
+    expect(() =>
+      evaluatePluginClientBundle(
+        "inbox",
+        bundle(`require("@jagentdesk/plugin/client").useActionHandler("missing", () => {})`),
+      ),
+    ).toThrow('Unknown action "missing"');
+    expect(() =>
+      evaluatePluginClientBundle(
+        "inbox",
+        bundle(`require("@jagentdesk/plugin/client/ui").Shortcut({ action: "missing" })`),
+      ),
+    ).toThrow('Unknown action "missing"');
+  });
 });

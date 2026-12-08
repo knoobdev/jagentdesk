@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
 import { createTestLogger } from "../test-utils/test-logger.js";
 import type { AgentSnapshotPayload, WorkspaceDescriptorPayload } from "./messages.js";
-import { WorkspaceDirectory } from "./workspace-directory.js";
+import { compareWorkspaceObservationPriority, WorkspaceDirectory } from "./workspace-directory.js";
 import type { PersistedProjectRecord, PersistedWorkspaceRecord } from "./workspace-registry.js";
 import { resolveWorkspaceDisplayName } from "./workspace-registry.js";
 import type { TerminalActivity } from "@jagentdesk/protocol/terminal-activity";
@@ -103,6 +103,18 @@ class WorkspaceStatus {
         ...input,
         cwd: this.workspace.cwd,
         workspaceId: this.workspace.workspaceId,
+      }),
+    );
+  }
+
+  // A root agent whose parent this daemon cannot see, such as a parent on another host.
+  hasRootAgentWithUnavailableParent(input: AgentState): void {
+    this.agents.push(
+      createAgent({
+        ...input,
+        cwd: this.workspace.cwd,
+        workspaceId: this.workspace.workspaceId,
+        labels: { [PARENT_AGENT_ID_LABEL]: "agent-on-another-host" },
       }),
     );
   }
@@ -302,7 +314,7 @@ describe("WorkspaceDirectory", () => {
   test("uses root agent activity, not delegated child activity, for workspace status", async () => {
     const workspace = new WorkspaceStatus();
 
-    workspace.hasRootAgent({ id: "root-agent", status: "running" });
+    workspace.hasRootAgent({ id: "parent-agent", status: "running" });
     workspace.hasDelegatedAgent({
       id: "child-needs-input",
       status: "idle",
@@ -404,6 +416,27 @@ describe("WorkspaceDirectory", () => {
     workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
 
     await expect(workspace.workspaceStatus()).resolves.toBe("running");
+  });
+
+  test("running same-workspace subagent contributes running when the root's parent is unavailable", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgentWithUnavailableParent({ id: "parent-agent", status: "idle" });
+    workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
+
+    await expect(workspace.workspaceStatus()).resolves.toBe("running");
+  });
+
+  test("root agent with an unavailable parent contributes its full status bucket", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgentWithUnavailableParent({
+      id: "parent-agent",
+      status: "idle",
+      pendingPermissionCount: 1,
+    });
+
+    await expect(workspace.workspaceStatus()).resolves.toBe("needs_input");
   });
 
   test("provider subagent follows its cross-workspace parent", async () => {
@@ -730,4 +763,31 @@ describe("WorkspaceDirectory empty projects", () => {
     expect(byProject.entries.map((entry) => entry.id)).toEqual(["wks_alpha_1"]);
     expect(builtWorkspaceIds).toEqual(["wks_alpha_1"]);
   });
+});
+
+// Paseo #12339 tests this through listObservationTargets; JAgentDesk registers observers from the
+// fetch_workspaces page, so the order is pinned on the comparator itself.
+test("observation priority puts non-background, pinned and most recently updated workspaces first", () => {
+  const targets = [
+    { id: "oldest", updatedAt: "2026-08-01T00:00:00.000Z", createdAt: "2026-08-01T00:00:00.000Z" },
+    {
+      id: "bg-newest-pinned",
+      background: true,
+      pinnedAt: "2026-12-07T00:00:00.000Z",
+      updatedAt: "2026-12-07T00:00:00.000Z",
+      createdAt: "2026-12-07T00:00:00.000Z",
+    },
+    {
+      id: "pinned-older",
+      pinnedAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+      createdAt: "2026-09-01T00:00:00.000Z",
+    },
+    { id: "middle", updatedAt: "2026-10-01T00:00:00.000Z", createdAt: "2026-10-01T00:00:00.000Z" },
+    { id: "newest", updatedAt: "2026-12-06T00:00:00.000Z", createdAt: "2026-12-06T00:00:00.000Z" },
+  ];
+
+  expect([...targets].sort(compareWorkspaceObservationPriority).map((target) => target.id)).toEqual(
+    ["pinned-older", "newest", "middle", "oldest", "bg-newest-pinned"],
+  );
 });

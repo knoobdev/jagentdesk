@@ -10,6 +10,7 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { type Logger } from "pino";
+import type { UsageScope } from "@jagentdesk/plugin/server/usage";
 import { expandTilde } from "../../utils/path.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import {
@@ -19,7 +20,9 @@ import {
   type AgentCreateConfigParent,
   type AgentMode,
   type AgentModelDefinition,
+  type AgentOptionControl,
   type AgentProvider,
+  type AgentSessionConfig,
   type FetchCatalogOptions,
   type ProviderCatalog,
   type ProviderRefreshContext,
@@ -35,6 +38,12 @@ import {
   runProviderRefreshWithDeadline,
 } from "./provider-refresh-deadline.js";
 import { type ManagedAgent } from "./agent-manager.js";
+import {
+  classifyModePrivilege,
+  isDefaultAgentCreateConfigUnattended,
+  mergeAgentModeMetadata,
+  type AgentModePrivilege,
+} from "./create-agent-mode.js";
 import { type WorkspaceGitService } from "../workspace-git-service.js";
 import { type ManagedProcessRegistry } from "../managed-processes/managed-processes.js";
 import { type OpenCodeBridge } from "./providers/opencode/bridge.js";
@@ -70,6 +79,12 @@ import { type ProviderOptions } from "@jagentdesk/protocol/agent-types";
 
 const USAGE_PROVIDER_ACTIVITY_TIMEOUT_MS = 5_000;
 const USAGE_PROVIDER_ACTIVITY_TTL_MS = 300_000;
+type TargetUsageScope = Extract<UsageScope, { kind: "session" }>;
+interface TargetUsageScopeCacheEntry {
+  at: number;
+  scope: Promise<TargetUsageScope>;
+}
+
 const DEFAULT_REFRESH_TIMEOUT_MS = 120_000;
 
 const MAX_REFRESH_TIMEOUT_MS = 2_147_483_647;
@@ -327,6 +342,7 @@ export class ProviderSnapshotManager {
   private baseProviderOverrides: Record<string, ProviderOverride> | undefined;
 
   private providerRegistry: Record<AgentProvider, ProviderDefinition>;
+  private readonly targetUsageScopes = new Map<string, TargetUsageScopeCacheEntry>();
 
   private providerClients: Record<AgentProvider, AgentClient>;
 
@@ -447,11 +463,11 @@ export class ProviderSnapshotManager {
     return this.providerRegistry[provider]?.label ?? provider;
   }
 
-  /** Enabled providers that configure their own env, for host usage discovery. */
+  /** Enabled providers that configure their own env or command, for host usage discovery. */
   listProviderEnvironments(): ProviderUsageEnvironment[] {
     return Object.entries(this.providerRegistry).flatMap(([provider, definition]) => {
       const runtimeSettings = definition.configuration?.runtimeSettings;
-      if (!definition.enabled || !runtimeSettings?.env) return [];
+      if (!definition.enabled || (!runtimeSettings?.env && !runtimeSettings?.command)) return [];
       const baseProvider = definition.derivedFromProviderId ?? provider;
       const env = createProviderEnv({ baseEnv: process.env, runtimeSettings });
       const { command, args } = buildProviderUsageLaunch(baseProvider, runtimeSettings, env);
@@ -460,7 +476,7 @@ export class ProviderSnapshotManager {
           provider: baseProvider,
           label: definition.label,
           env,
-          configuredEnvKeys: Object.keys(runtimeSettings.env),
+          configuredEnvKeys: Object.keys(runtimeSettings.env ?? {}),
           launch: { command, args },
         },
       ];
@@ -632,6 +648,30 @@ export class ProviderSnapshotManager {
     return this.ensureClient(provider, definition).resolveUsageLaunch?.();
   }
 
+  async resolveTargetUsageScope(target: { provider: string; model?: string }) {
+    let cached = this.targetUsageScopes.get(target.provider);
+    if (!cached || Date.now() - cached.at >= 60_000) {
+      const definition = this.providerRegistry[target.provider];
+      if (!definition?.enabled) return null;
+      const runtimeSettings = definition.configuration?.runtimeSettings;
+      const env = createProviderEnv({ baseEnv: process.env, runtimeSettings });
+      const scope = this.resolveUsageLaunch(target.provider).then((launch) => ({
+        kind: "session" as const,
+        provider: definition.derivedFromProviderId ?? target.provider,
+        env,
+        ...(launch ? { launch } : {}),
+      }));
+      cached = { at: Date.now(), scope };
+      this.targetUsageScopes.set(target.provider, cached);
+      void scope.catch(() => {
+        if (this.targetUsageScopes.get(target.provider)?.scope === scope)
+          this.targetUsageScopes.delete(target.provider);
+      });
+    }
+    const scope = await cached.scope;
+    return { ...scope, model: target.model };
+  }
+
   async listProviders(input: ProviderSnapshotReadOptions = {}): Promise<ProviderSnapshotEntry[]> {
     const target = resolveProviderSnapshotTarget(input.cwd);
     if (input.wait) {
@@ -719,6 +759,52 @@ export class ProviderSnapshotManager {
   async listModes(input: ProviderSnapshotProviderOptions): Promise<AgentMode[]> {
     const entry = await this.getReadyProvider(input);
     return entry.modes ?? [];
+  }
+
+  classifyMode(input: {
+    provider: AgentProvider;
+    cwd: string;
+    modeId: string | null;
+    providerOptions?: ProviderOptions;
+    controls?: AgentOptionControl[];
+    availableModes?: readonly AgentMode[];
+    useDefaultModeFallback?: boolean;
+  }): AgentModePrivilege {
+    const definition = this.providerRegistry[input.provider] as ProviderDefinition | undefined;
+    const snapshotTarget = resolveProviderSnapshotTarget(input.cwd);
+    const snapshotModes = this.snapshots
+      .get(snapshotTarget.snapshotCwd)
+      ?.get(input.provider)?.modes;
+    const availableModes = mergeAgentModeMetadata(
+      input.availableModes,
+      mergeAgentModeMetadata(snapshotModes, definition?.modes),
+    );
+    const config: AgentSessionConfig = {
+      provider: input.provider,
+      cwd: input.cwd,
+      ...(input.modeId ? { modeId: input.modeId } : {}),
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+    };
+    const isUnattended = definition
+      ? definition.isCreateConfigUnattended({
+          modeId: input.modeId,
+          config,
+          controls: input.controls,
+          availableModes,
+        })
+      : isDefaultAgentCreateConfigUnattended({
+          modeId: input.modeId,
+          config,
+          controls: input.controls,
+          availableModes,
+        });
+    return classifyModePrivilege({
+      provider: input.provider,
+      modeId: input.modeId,
+      isUnattended,
+      availableModes,
+      defaultModeId: input.useDefaultModeFallback ? definition?.defaultModeId : undefined,
+    });
   }
 
   async resolveDefaultModel(input: ResolveDefaultModelOptions): Promise<string | undefined> {
@@ -931,6 +1017,7 @@ export class ProviderSnapshotManager {
     previous: MutableProviderState,
     changed: ReadonlySet<AgentProvider>,
   ): void {
+    this.targetUsageScopes.clear();
     for (const provider of changed) {
       this.endpointRejected.delete(provider);
       // Clear the persisted catalog of a removed provider. Config changes that affect
@@ -1105,7 +1192,7 @@ export class ProviderSnapshotManager {
           providerOptions: parent.effectiveOptions ?? parent.config.providerOptions,
         },
         controls: parent.controls,
-        availableModes: parent.availableModes ?? definition.modes ?? [],
+        availableModes: mergeAgentModeMetadata(parent.availableModes, definition.modes),
       }),
     };
   }

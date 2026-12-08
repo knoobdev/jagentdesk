@@ -169,3 +169,51 @@ export async function runTailscaleHostAction(
   if (deps.isLocalDesktopHost) await deps.setTailnetMode("tailnet");
   return "done";
 }
+
+/** What one flip of the host page's "Enable Tailscale" switch needs (spec 15.12, 2026-12-07). */
+export interface TailscaleSwitchDeps {
+  client: { setTailscaleHostEnabled(enabled: boolean): Promise<TailscaleHostStatus> };
+  /** The node as the host last reported it. */
+  status: TailscaleHostStatus;
+  /** The host is the desktop's own bundled daemon. */
+  isLocalDesktopHost: boolean;
+  openSignInScreen: () => void;
+  setTailnetMode: (mode: "tailnet" | "off") => Promise<void>;
+  /**
+   * Lets this client add the host's Tailscale connection again. A removed connection stays
+   * removed until the user adds a connection or turns this switch back on.
+   */
+  allowTailnetConnections: () => Promise<void>;
+}
+
+export type TailscaleSwitchOutcome = "done" | "opened_sign_in";
+
+/** The switch's position: on while the node runs, off once stopped or never signed in. */
+export function isTailscaleSwitchOn(status: TailscaleHostStatus): boolean {
+  if (status.enabled !== undefined) return status.enabled;
+  return status.state !== "stopped" && status.state !== "signed_out";
+}
+
+/**
+ * Off stops the node and keeps its login; on starts it (Settings "Start"). On the desktop's own
+ * daemon the tailnet mode follows the switch, so the next launch neither asks for a sign-in nor
+ * turns the node back on. A host with no login opens the sign-in screen there instead.
+ */
+export async function runTailscaleSwitch(
+  enabled: boolean,
+  deps: TailscaleSwitchDeps,
+): Promise<TailscaleSwitchOutcome> {
+  if (!enabled) {
+    await deps.client.setTailscaleHostEnabled(false);
+    if (deps.isLocalDesktopHost) await deps.setTailnetMode("off");
+    return "done";
+  }
+  await deps.allowTailnetConnections();
+  if (deps.isLocalDesktopHost && deps.status.state === "signed_out") {
+    deps.openSignInScreen();
+    return "opened_sign_in";
+  }
+  await deps.client.setTailscaleHostEnabled(true);
+  if (deps.isLocalDesktopHost) await deps.setTailnetMode("tailnet");
+  return "done";
+}

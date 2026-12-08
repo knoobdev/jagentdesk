@@ -5,7 +5,8 @@ import type {
 } from "@jagentdesk/protocol/host-target";
 import { Platform } from "react-native";
 import { getElectronHost } from "@/desktop/electron/host";
-import type { BrowserKeyboardPolicy } from "@/desktop/browser/shortcuts";
+import type { BrowserKeyboardPolicy } from "@/keyboard";
+import type { JAgentDeskInternalLinkTarget } from "@jagentdesk/protocol/internal-link";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@jagentdesk/protocol/messages";
 import type { BrowserFingerprintProfile } from "@jagentdesk/protocol/browser-automation/fingerprint-profile";
 import type { BrowserAutomationPendingDialog } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
@@ -68,6 +69,8 @@ export interface DesktopNotificationBridge {
 
 export interface DesktopOpenerBridge {
   openUrl?: (url: string) => Promise<void>;
+  listAllowedProtocols?: () => Promise<string[]>;
+  resetAllowedProtocols?: () => Promise<void>;
 }
 
 export interface DesktopEditorTargetDescriptor {
@@ -131,7 +134,9 @@ export interface DesktopEventsBridge {
 }
 
 export interface DesktopAgentNavigationBridge {
-  ready?: () => Promise<{ serverId: string; agentId: string } | null>;
+  ready?: () => Promise<
+    JAgentDeskInternalLinkTarget | { serverId: string; agentId: string } | null
+  >;
 }
 
 export type DesktopBrowserShortcutEvent =
@@ -150,8 +155,14 @@ export interface DesktopBrowserDialogEvent {
 
 export interface DesktopAttachedBrowserRegistration {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
+}
+
+export interface DesktopAutomationExecutionContext {
+  serverId: string;
+  uploadRoot: string | null;
 }
 
 // The browser proxy target is the shared transport contract (Paseo #11577).
@@ -212,6 +223,7 @@ export interface DesktopBrowserBridge {
     answer: { action: "accept" | "dismiss"; text?: string },
   ) => Promise<unknown>;
   setWorkspaceActiveBrowser?: (input: {
+    serverId: string;
     workspaceId: string;
     browserId: string | null;
   }) => Promise<void>;
@@ -241,6 +253,7 @@ export interface DesktopBrowserBridge {
   }) => Promise<void>;
   executeAutomationCommand?: (
     request: BrowserAutomationExecuteRequest,
+    context: DesktopAutomationExecutionContext,
   ) => Promise<BrowserAutomationExecuteResponse["payload"]>;
   acknowledgeFocusGuard?: (input: { token: string; composing: boolean }) => void;
   /** Capture a PNG screenshot of the guest viewport cropped to `rect`. */
@@ -313,23 +326,6 @@ export interface DesktopSignozBridge {
   browserSignIn: (input: { url: string; timeoutMs?: number }) => Promise<DesktopSignozSignInResult>;
 }
 
-export type DesktopFigmaLiveSignInResult =
-  | {
-      ok: true;
-      cookies: { name: string; value: string }[];
-      multiplayerUrl: string;
-      userAgent: string;
-    }
-  | { ok: false; errorCode: "cancelled" | "timeout" | "busy" | "no_session"; message: string };
-
-/**
- * FigCraft "Sign in to Figma" (spec 48.2b, ADR-0089): Electron only, isolated partition. The only
- * way to add a Figma account; it needs no account on the host beforehand.
- */
-export interface DesktopFigmaLiveBridge {
-  signIn: (input?: { timeoutMs?: number }) => Promise<DesktopFigmaLiveSignInResult>;
-}
-
 /** Sentry "Sign in with browser" (spec 44.1): Electron only; opens the system browser. */
 export interface DesktopSentryBridge {
   openSignIn: (url: string) => Promise<void>;
@@ -339,10 +335,11 @@ export interface DesktopHostBridge {
   platform?: string;
   argocd?: DesktopArgoCdBridge;
   signoz?: DesktopSignozBridge;
-  figmaLive?: DesktopFigmaLiveBridge;
   sentry?: DesktopSentryBridge;
   browserHostLabel?: string;
   browserHostInstanceId?: string;
+  deviceName?: string;
+  osVersion?: string;
   invoke?: DesktopInvokeBridge["invoke"];
   getPendingOpenProject?: () => Promise<string | null>;
   agentNavigation?: DesktopAgentNavigationBridge;

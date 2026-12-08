@@ -119,6 +119,7 @@ import { type ManagedProcessRegistry } from "../../managed-processes/managed-pro
 import {
   buildOpenCodePermissionRules,
   OpenCodeProviderOptionsSchema,
+  type OpenCodePermissionRule,
   type OpenCodeProviderOptions,
 } from "./opencode/options.js";
 import { type ProviderOptions } from "@jagentdesk/protocol/agent-types";
@@ -1567,6 +1568,12 @@ export class OpenCodeAgentClient implements AgentClient {
   ): Promise<void> {
     const permission = buildOpenCodePermissionRules(config.providerOptions, config.toolPolicy);
     if (!permission) return;
+    // OpenCode appends updated rules to the session's list and applies the last matching rule,
+    // so a session whose list already ends with these rules is already governed by them.
+    const current = readOpenCodeRecord(
+      await client.session.get({ sessionID: sessionId, directory: config.cwd }),
+    );
+    if (endsWithPermissionRules(readOpenCodeRecord(current?.data)?.permission, permission)) return;
     const response = readOpenCodeRecord(
       await client.session.update({ sessionID: sessionId, directory: config.cwd, permission }),
     );
@@ -2085,6 +2092,20 @@ async function listOpenCodeCommandsFromSdk(
   }
 
   return Array.from(commandsByName.values());
+}
+
+/** Whether `current` ends with `rules`, compared rule by rule. */
+function endsWithPermissionRules(current: unknown, rules: OpenCodePermissionRule[]): boolean {
+  if (!Array.isArray(current) || current.length < rules.length) return false;
+  const tail = current.slice(current.length - rules.length);
+  return rules.every((rule, index) => {
+    const existing = readOpenCodeRecord(tail[index]);
+    return (
+      existing?.permission === rule.permission &&
+      existing.pattern === rule.pattern &&
+      existing.action === rule.action
+    );
+  });
 }
 
 function readOpenCodeRecord(value: unknown): Record<string, unknown> | null {

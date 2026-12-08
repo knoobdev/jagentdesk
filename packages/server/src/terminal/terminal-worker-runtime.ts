@@ -195,7 +195,10 @@ export function prepareTerminalWorkerRuntime(input: {
 
 export interface PruneTerminalWorkerRuntimesResult {
   removed: string[];
-  /** Copies that could not be deleted (a worker that just exited can still hold files on Windows). */
+  /**
+   * Copies that could not be deleted: a worker that just exited can still hold files on Windows, or
+   * the daemon user cannot delete them.
+   */
   failed: Array<{ directory: string; error: string }>;
 }
 

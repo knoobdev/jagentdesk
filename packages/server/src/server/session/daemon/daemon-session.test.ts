@@ -49,7 +49,6 @@ function makeSubsystem(overrides: {
   pairedDevices?: PairedDeviceStore;
   daemonPublicKeyB64?: string;
   pairingCodeManager?: PairingCodeManager;
-  isLocalChannel?: boolean;
 }) {
   const emitted: SessionOutboundMessage[] = [];
   const restartIntents: Parameters<DaemonSessionHost["emitLifecycleIntent"]>[0][] = [];
@@ -74,7 +73,6 @@ function makeSubsystem(overrides: {
     pairedDevices: overrides.pairedDevices,
     daemonPublicKeyB64: overrides.daemonPublicKeyB64,
     pairingCodeManager: overrides.pairingCodeManager,
-    isLocalChannel: overrides.isLocalChannel,
     logger: pino({ level: "silent" }),
   });
   return { subsystem, emitted, jagentdeskHome, restartIntents };
@@ -622,19 +620,39 @@ describe("host.tsnet (spec 07.8.7)", () => {
           state = "signed_out";
           return { state };
         },
+        setEnabled: async (enabled) => {
+          calls.push(`setEnabled:${enabled}`);
+          state = enabled ? "starting" : "stopped";
+          return { state, enabled };
+        },
       }),
     };
   }
+
+  const remote = { local: false };
+  const local = { local: true };
 
   test("logout over the tailnet or relay is refused and changes nothing", async () => {
     const calls: string[] = [];
     const { subsystem, emitted } = makeSubsystem({
       daemonRuntimeConfig: tailscaleRuntime(calls),
-      isLocalChannel: false,
     });
-    await subsystem.handleTsnetRequest({ type: "host.tsnet.logout.request", requestId: "r1" });
-    await subsystem.handleTsnetRequest({ type: "host.tsnet.login.request", requestId: "r2" });
-    await subsystem.handleTsnetRequest({ type: "host.tsnet.get_status.request", requestId: "r3" });
+    await subsystem.handleTsnetRequest(
+      { type: "host.tsnet.logout.request", requestId: "r1" },
+      remote,
+    );
+    await subsystem.handleTsnetRequest(
+      { type: "host.tsnet.login.request", requestId: "r2" },
+      remote,
+    );
+    await subsystem.handleTsnetRequest(
+      { type: "host.tsnet.get_status.request", requestId: "r3" },
+      remote,
+    );
+    await subsystem.handleTsnetRequest(
+      { type: "host.tsnet.set_enabled.request", requestId: "r4", enabled: false },
+      remote,
+    );
     expect(calls).toEqual([]);
     expect(emitted).toEqual([
       {
@@ -659,6 +677,15 @@ describe("host.tsnet (spec 07.8.7)", () => {
         type: "host.tsnet.get_status.response",
         payload: { requestId: "r3", tailscale: { state: "running" } },
       },
+      {
+        type: "rpc_error",
+        payload: {
+          requestId: "r4",
+          requestType: "host.tsnet.set_enabled.request",
+          error: "Sign in and sign out of Tailscale on the host itself.",
+          code: "local_channel_required",
+        },
+      },
     ]);
   });
 
@@ -666,14 +693,42 @@ describe("host.tsnet (spec 07.8.7)", () => {
     const calls: string[] = [];
     const { subsystem, emitted } = makeSubsystem({
       daemonRuntimeConfig: tailscaleRuntime(calls),
-      isLocalChannel: true,
     });
-    await subsystem.handleTsnetRequest({ type: "host.tsnet.logout.request", requestId: "r1" });
+    await subsystem.handleTsnetRequest(
+      { type: "host.tsnet.logout.request", requestId: "r1" },
+      local,
+    );
     expect(calls).toEqual(["logout"]);
     expect(emitted).toEqual([
       {
         type: "host.tsnet.logout.response",
         payload: { requestId: "r1", tailscale: { state: "signed_out" } },
+      },
+    ]);
+  });
+
+  test("the Enable Tailscale switch runs on the local channel only", async () => {
+    const calls: string[] = [];
+    const { subsystem, emitted } = makeSubsystem({
+      daemonRuntimeConfig: tailscaleRuntime(calls),
+    });
+    await subsystem.handleTsnetRequest(
+      { type: "host.tsnet.set_enabled.request", requestId: "off", enabled: false },
+      local,
+    );
+    await subsystem.handleTsnetRequest(
+      { type: "host.tsnet.set_enabled.request", requestId: "on", enabled: true },
+      local,
+    );
+    expect(calls).toEqual(["setEnabled:false", "setEnabled:true"]);
+    expect(emitted).toEqual([
+      {
+        type: "host.tsnet.set_enabled.response",
+        payload: { requestId: "off", tailscale: { state: "stopped", enabled: false } },
+      },
+      {
+        type: "host.tsnet.set_enabled.response",
+        payload: { requestId: "on", tailscale: { state: "starting", enabled: true } },
       },
     ]);
   });

@@ -7,6 +7,7 @@ import { page } from "vitest/browser";
 import { i18n as testI18n } from "@/i18n/i18next";
 import type { RemoteDevicesApi, RemoteDevicesPush } from "./api";
 import type { RemoteDeviceView } from "./types";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 
 void testI18n;
 
@@ -205,13 +206,15 @@ async function mount(target: RemoteDeviceView) {
   const root = createRoot(container);
   await act(async () =>
     root.render(
-      <QueryClientProvider client={new QueryClient()}>
-        <PortalProvider>
-          <ToastProvider>
-            <ScreenTab api={fake.api} serverId={SERVER} device={target} active />
-          </ToastProvider>
-        </PortalProvider>
-      </QueryClientProvider>,
+      <TestActionRegistries>
+        <QueryClientProvider client={new QueryClient()}>
+          <PortalProvider>
+            <ToastProvider>
+              <ScreenTab api={fake.api} serverId={SERVER} device={target} active />
+            </ToastProvider>
+          </PortalProvider>
+        </QueryClientProvider>
+      </TestActionRegistries>,
     ),
   );
   mounted.push({ root, container });

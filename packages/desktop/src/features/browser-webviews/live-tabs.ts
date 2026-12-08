@@ -35,7 +35,7 @@ export type LiveBrowserTabPatch = Partial<Omit<GuestState, "hostWebContentsId">>
 interface LiveBrowserTabsOptions {
   registry: Pick<
     JAgentDeskBrowserWebviewRegistry,
-    "subscribe" | "getRegistrationForWebContents" | "getWorkspaceId"
+    "subscribe" | "getRegistrationForWebContents" | "getScope"
   >;
   /** Delivers one host window's full list; called at most once per flush per host. */
   publish(hostWebContentsId: number, tabs: LiveBrowserTab[]): void;
@@ -113,7 +113,9 @@ export class LiveBrowserTabs {
       tabs.push({
         webContentsId,
         browserId,
-        workspaceId: browserId ? this.options.registry.getWorkspaceId(browserId) : null,
+        workspaceId: browserId
+          ? (this.options.registry.getScope(browserId)?.workspaceId ?? null)
+          : null,
         url: state.url,
         title: state.title,
         faviconUrl: state.faviconUrl,

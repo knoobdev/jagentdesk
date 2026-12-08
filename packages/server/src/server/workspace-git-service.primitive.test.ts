@@ -1372,11 +1372,14 @@ describe("WorkspaceGitServiceImpl primitive refresh entrypoint", () => {
 
     try {
       const subscription = service.registerWorkspace({ cwd: REPO_CWD }, vi.fn());
+      await vi.advanceTimersByTimeAsync(0);
       await flushPromises();
+      expect(forge.getCurrentPullRequestStatus).toHaveBeenCalledTimes(1);
+
       await vi.advanceTimersByTimeAsync(20_000);
       await flushPromises();
 
-      expect(forge.getCurrentPullRequestStatus).toHaveBeenCalledTimes(1);
+      expect(forge.getCurrentPullRequestStatus).toHaveBeenCalledTimes(2);
       subscription.unsubscribe();
     } finally {
       service.dispose();

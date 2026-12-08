@@ -1,0 +1,12 @@
+{
+  "id": "omp-usage-source",
+  "requirements": {
+    "jagentdesk": ">=0.12.14"
+  },
+  "kind": "builtin",
+  "name": "Oh My Pi usage",
+  "description": "Read local Oh My Pi account quotas through omp usage --json.",
+  "defaultEnabled": true,
+  "requires": [],
+  "builtinOrder": 32.5
+}

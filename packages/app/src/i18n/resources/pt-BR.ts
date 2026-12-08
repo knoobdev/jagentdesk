@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -28,7 +27,6 @@ export const ptBR: TranslationResources = {
   sentry: sentryStrings.ptBR,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -117,7 +115,7 @@ export const ptBR: TranslationResources = {
       close: "Fechar menu",
     },
     commandCenter: {
-      placeholder: "Pesquisar espa\u00E7os de trabalho, arquivos e a\u00E7\u00F5es...",
+      placeholder: "Pesquisar espa\u00E7os de trabalho e a\u00E7\u00F5es...",
       noMatches: "Nenhuma correspond\u00EAncia",
       actions: "A\u00E7\u00F5es",
       workspaces: "Espa\u00E7os de trabalho",
@@ -141,6 +139,15 @@ export const ptBR: TranslationResources = {
       settingOn: "Ligado",
       settingOff: "Desligado",
       filePlaceholder: "Pesquisar arquivos...",
+      modelPlaceholder: "Pesquisar modelos...",
+      profilePlaceholder: "Pesquisar perfis...",
+      agent: "Agente",
+      searchFiles: "Pesquisar arquivos",
+      switchModel: "Trocar modelo",
+      applyProfile: "Aplicar perfil",
+      themePlaceholder: "Pesquisar temas...",
+      changeTheme: "Mudar tema",
+      themeSearchKeywords: "tema mudar tema trocar tema aparência cor",
       searchingFiles: "Pesquisando arquivos...",
       files: "Arquivos",
       open: "Abrir {{name}}",
@@ -148,20 +155,23 @@ export const ptBR: TranslationResources = {
       openInFocusedPane: "Abrir {{name}} no painel em foco",
       groupByProject: "Agrupar por projeto",
       groupByStatus: "Agrupar por status",
-      placeholderWithoutFiles: "Pesquisar espa\u00E7os de trabalho e a\u00E7\u00F5es...",
       workspacePlaceholder: "Pesquisar espa\u00E7os de trabalho...",
       actionPlaceholder: "Pesquisar a\u00E7\u00F5es...",
       recentWorkspaces: "Espa\u00E7os de trabalho recentes",
       tabs: {
         all: "Tudo",
         workspaces: "Espa\u00E7os de trabalho",
-        files: "Arquivos",
         actions: "A\u00E7\u00F5es",
       },
     },
   },
   composer: {
-    sendsWhenHostBack: "Envia quando o host voltar.",
+    connection: {
+      reconnectingTo: "Reconectando a {{hostName}}…",
+      offlineReconnecting: "{{hostName}} está offline · Reconectando…",
+      cantReach: "Não foi possível alcançar {{hostName}}",
+      retry: "Tentar novamente",
+    },
     placeholders: {
       desktop: "Envie uma mensagem ao agente, marque @files ou use /commands e /skills",
       mobile: "Mensagem, @files, /commands",
@@ -205,6 +215,9 @@ export const ptBR: TranslationResources = {
     },
     queue: {
       title: "Mensagens na fila",
+      waitingForHost: "Na fila · envia ao reconectar",
+      offlineFull: "Há mensagens demais esperando o host. Envie mais quando ele voltar.",
+      sendFailed: "Não foi possível enviar: {{error}}",
       edit: "Editar mensagem na fila",
       sendNow: "Enviar agora a mensagem na fila",
       cancel: "Cancelar mensagem na fila",
@@ -322,7 +335,6 @@ export const ptBR: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Host offline · Reconectando…",
       historyWhenHostBack: "As mensagens aparecem quando o host voltar.",
       notFound: "Agente não encontrado",
       failedToLoad: "Falha ao carregar agente",
@@ -645,6 +657,9 @@ export const ptBR: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "Não foi possível abrir o link",
+    },
     route: {
       loading: "Carregando workspace",
       connecting: "Conectando",
@@ -1436,6 +1451,7 @@ export const ptBR: TranslationResources = {
         select: "Selecionar",
         archive: "Arquivar",
         archiveWorkspace: "Arquivar workspace",
+        markAsRead: "Marcar como lido",
         hideFromSidebar: "Ocultar da barra lateral",
         archiving: "Arquivando...",
         hiding: "Ocultando...",
@@ -1955,6 +1971,73 @@ export const ptBR: TranslationResources = {
       hostDisconnected: "Host não está conectado",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Senha necessária",
+    incorrectTitle: "Senha incorreta",
+    description:
+      "{{hostName}} pede a senha do daemon nesta conexão direta. Digite a senha atual para reconectar.",
+    enterAction: "Digitar senha",
+    fieldLabel: "Senha do daemon",
+    connectAction: "Conectar",
+    connecting: "Conectando...",
+    errors: {
+      required: "Digite a senha do daemon.",
+      incorrect: "Essa senha não foi aceita.",
+    },
+  },
+  daemonPassword: {
+    access: {
+      title: "Acesso",
+      passwordLabel: "Senha",
+      passwordNotSetSummary: "Não definida",
+      passwordNotSetHint: "Qualquer pessoa que alcance este host diretamente pode se conectar",
+      passwordSetSummary: "Definida",
+      passwordSetHint: "Necessária para conexões diretas",
+      passwordEnvSummary: "Definida pelo ambiente",
+      passwordEnvHint: "Controlada por JAGENTDESK_PASSWORD neste host",
+    },
+    password: {
+      setTitle: "Definir senha",
+      changeTitle: "Alterar senha",
+      removeTitle: "Remover senha",
+      setAction: "Definir senha",
+      setting: "Definindo...",
+      saveAction: "Salvar senha",
+      saving: "Salvando...",
+      removeAction: "Remover senha",
+      removing: "Removendo...",
+      show: "Mostrar senha",
+      hide: "Ocultar senha",
+      setInfo:
+        "As outras conexões diretas são encerradas imediatamente e precisarão desta senha. Os dispositivos pareados e este dispositivo continuam conectados.",
+      changeInfo:
+        "As outras conexões diretas são encerradas imediatamente e precisarão da nova senha. Os dispositivos pareados e este dispositivo continuam conectados.",
+      removeWarning:
+        "Qualquer pessoa que alcance o endereço deste host poderá se conectar sem senha. Os dispositivos pareados não são afetados.",
+      fields: {
+        current: "Senha atual",
+        new: "Nova senha",
+        confirm: "Confirmar senha",
+        confirmNew: "Confirmar nova senha",
+      },
+      errors: {
+        currentRequired: "Digite a senha atual.",
+        currentIncorrect: "A senha atual está incorreta.",
+        tooShort: "Use pelo menos 8 caracteres.",
+        tooLong: "A senha deve ter 72 bytes ou menos.",
+        mismatch: "As senhas não coincidem.",
+      },
+      toast: {
+        set: "Senha definida.",
+        setDisconnectedOne: "Senha definida. 1 outro dispositivo desconectado.",
+        setDisconnectedOther: "Senha definida. {{count}} outros dispositivos desconectados.",
+        updated: "Senha atualizada.",
+        updatedDisconnectedOne: "Senha atualizada. 1 outro dispositivo desconectado.",
+        updatedDisconnectedOther: "Senha atualizada. {{count}} outros dispositivos desconectados.",
+        removed: "Senha removida.",
+      },
+    },
+  },
   connectedClients: {
     title: "Clientes conectados",
     thisDevice: "Este dispositivo",
@@ -2197,6 +2280,9 @@ export const ptBR: TranslationResources = {
     archiveFinishedTooltip: "Arquivar concluídos",
   },
   panels: {
+    renderError: {
+      title: "Não foi possível exibir este painel",
+    },
     draft: {
       newAgent: "Novo Agente",
       creatingAgent: "Criando agente",
@@ -2337,6 +2423,7 @@ export const ptBR: TranslationResources = {
     },
     backToWorkspace: "Voltar",
     addHost: "Adicionar host",
+    manageHosts: "Gerenciar hosts",
     enableBuiltInDaemon: "Ativar o daemon integrado",
     projects: "Projetos",
     projectList: {
@@ -2555,6 +2642,15 @@ export const ptBR: TranslationResources = {
           "Qualquer host conectado pode executar código de plugin no JAgentDesk e acessar seus outros hosts conectados. Ative esta opção apenas se você confia em todos os hosts aos quais se conecta.",
         confirmAction: "Ativar",
       },
+      externalAppLinks: {
+        label: "Links de aplicativos externos",
+        empty: "Perguntar antes de abrir links de aplicativos personalizados",
+        allowed: "Sempre permitidos: {{schemes}}",
+        reset: "Redefinir",
+        resetSuccess: "Aprovações de links de aplicativos externos redefinidas",
+        loadFailed: "Não foi possível carregar os links de aplicativos externos aprovados",
+        resetFailed: "Não foi possível redefinir os links de aplicativos externos aprovados",
+      },
       browserData: {
         title: "Dados do navegador",
         siteData: "Cookies e dados de sites",
@@ -2742,11 +2838,15 @@ export const ptBR: TranslationResources = {
       unavailableOnMobile: "Atalhos de teclado estão disponíveis apenas no desktop",
       capturePrompt: "Pressione o atalho...",
       captureIndexPrompt: "Termine com um número de 1 a 9.",
+      captureRefused:
+        "Este atalho funciona enquanto você digita, então precisa de Ctrl, Cmd ou Alt.",
+      collidesWith: "Também usado por {{actions}}",
       unassigned: "Não definido",
       actions: {
         done: "Concluído",
         cancel: "Cancelar",
         rebind: "Reatribuir",
+        clear: "Limpar",
         reset: "Redefinir",
         resetAll: "Redefinir tudo",
       },
@@ -2765,6 +2865,8 @@ export const ptBR: TranslationResources = {
         newTab: "Nova aba",
         closeCurrentTab: "Fechar aba atual",
         jumpToWorkspace: "Ir para workspace",
+        switchRecentWorkspace: "Alternar workspace recente",
+        switchRecentWorkspaceReverse: "Alternar workspace recente (reverso)",
         jumpToTab: "Ir para aba",
         previousWorkspace: "Workspace anterior",
         nextWorkspace: "Próximo workspace",
@@ -2800,7 +2902,7 @@ export const ptBR: TranslationResources = {
         sendMessage: "Enviar mensagem",
         queueMessage: "Enfileirar mensagem",
         muteUnmuteVoiceMode: "Silenciar/ativar modo de voz",
-        switchProject: "Trocar projeto",
+        searchFiles: "Pesquisar arquivos",
       },
       helpNotes: {
         showKeyboardShortcuts:
@@ -4029,5 +4131,24 @@ export const ptBR: TranslationResources = {
       minutesAgo: "há {{value}} min",
       updated: "Atualizado {{relativeTime}}",
     },
+  },
+  workspaceSwitcher: {
+    title: "Workspaces recentes",
+    empty: "Nenhum workspace recente",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "alternar",
+      jump: "ir",
+      releaseKey: "Soltar {{modifier}}",
+      switch: "abrir",
+      cancel: "cancelar",
+    },
+  },
+  externalProtocolPrompt: {
+    title: "Abrir link externo",
+    message: 'Abrir o link "{{protocol}}" em outro aplicativo?',
+    destinationLabel: "Link",
+    alwaysAllow: "Sempre permitir links {{protocol}}",
+    open: "Abrir",
   },
 };

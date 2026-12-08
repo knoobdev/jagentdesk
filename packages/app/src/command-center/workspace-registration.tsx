@@ -1,29 +1,32 @@
-import { usesDesktopBindings } from "@/keyboard";
+import {
+  displayKeysFor,
+  getDisplayPlatform,
+  useKeybindings,
+  type EffectiveKeybinding,
+} from "@/keyboard";
 
 import { useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Columns2, Globe, Rows2, SquarePen, SquareTerminal } from "lucide-react-native";
+import { Columns2, FileSearch, Globe, Rows2, SquarePen, SquareTerminal } from "lucide-react-native";
 import { getIsElectron } from "@/constants/platform";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import { GIT_ACTION_ICONS } from "@/git/action-icons";
 import { useGitActionRunner, useGitActions } from "@/git/use-actions";
-import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
-import { resolveShortcutKeysForAction } from "@/keyboard/keyboard-shortcuts";
-import { keyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
-import { getShortcutOs } from "@/utils/shortcut-platform";
 import { getCommandCenterIcon } from "./icon";
 import type { CommandCenterIcon } from "./contributions";
-import { useCommandCenterActions } from "./provider";
+import { useCommandCenterActionRunner, useCommandCenterActions } from "./provider";
 import {
   buildWorkspaceCommandCenterContributions,
+  buildWorkspaceFileSearchContribution,
   type WorkspaceCommandCenterShortcuts,
 } from "./workspace-contributions";
 
 const WORKSPACE_COMMAND_CENTER_ICONS = {
   newAgent: getCommandCenterIcon(SquarePen),
+  searchFiles: getCommandCenterIcon(FileSearch),
   newTerminal: getCommandCenterIcon(SquareTerminal),
   newBrowser: getCommandCenterIcon(Globe),
   splitRight: getCommandCenterIcon(Columns2),
@@ -38,21 +41,53 @@ function staticIcon(element: ReactElement | undefined): CommandCenterIcon | unde
   return StaticIcon;
 }
 
+/** A row's badge shows the keys that run its action, from the keybinding registry (Paseo #12122). */
 function resolveWorkspaceShortcuts(
-  overrides: Readonly<Record<string, string>>,
+  bindings: readonly EffectiveKeybinding[],
 ): WorkspaceCommandCenterShortcuts {
-  const platform = { isMac: getShortcutOs() === "mac", usesDesktopBindings };
+  const platform = getDisplayPlatform();
   return {
-    newAgent: resolveShortcutKeysForAction("workspace-tab-new", overrides, platform) ?? undefined,
+    newAgent: displayKeysFor(bindings, "jagentdesk/workspace.tab.new", platform) ?? undefined,
+    searchFiles: displayKeysFor(bindings, "jagentdesk/command-center.files", platform) ?? undefined,
     newTerminal:
-      resolveShortcutKeysForAction("workspace-terminal-new", overrides, platform) ?? undefined,
+      displayKeysFor(bindings, "jagentdesk/workspace.terminal.new", platform) ?? undefined,
     splitRight:
-      resolveShortcutKeysForAction("workspace-pane-split-right", overrides, platform) ?? undefined,
+      displayKeysFor(bindings, "jagentdesk/workspace.pane.split.right", platform) ?? undefined,
     splitDown:
-      resolveShortcutKeysForAction("workspace-pane-split-down", overrides, platform) ?? undefined,
+      displayKeysFor(bindings, "jagentdesk/workspace.pane.split.down", platform) ?? undefined,
     archiveWorkspace:
-      resolveShortcutKeysForAction("archive-workspace", overrides, platform) ?? undefined,
+      displayKeysFor(bindings, "jagentdesk/workspace.archive", platform) ?? undefined,
   };
+}
+
+/**
+ * The `Search files` action opens the files sub-list (Paseo #12115). It is registered while a
+ * workspace route is active, even before its directory loads. Its shortcut is the Search files
+ * binding (Paseo #3059).
+ */
+function useWorkspaceFileSearchAction(
+  serverId: string | null,
+  workspaceId: string | null,
+  shortcutKeys: WorkspaceCommandCenterShortcuts["searchFiles"],
+) {
+  const { t } = useTranslation();
+  const actions = useMemo(
+    () => [
+      buildWorkspaceFileSearchContribution({
+        sectionTitle: t("workspace.header.actions.workspaceActions"),
+        title: t("shell.commandCenter.searchFiles"),
+        placeholder: t("shell.commandCenter.filePlaceholder"),
+        icon: WORKSPACE_COMMAND_CENTER_ICONS.searchFiles,
+        shortcutKeys,
+      }),
+    ],
+    [shortcutKeys, t],
+  );
+  useCommandCenterActions({
+    sourceId: "workspace-files",
+    enabled: Boolean(serverId && workspaceId),
+    actions,
+  });
 }
 
 export function useWorkspaceCommandCenterActions(): void {
@@ -62,7 +97,8 @@ export function useWorkspaceCommandCenterActions(): void {
   const workspaceId = selection?.workspaceId ?? null;
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
   const isCompact = useIsCompactFormFactor();
-  const { overrides } = useKeyboardShortcutOverrides();
+  const bindings = useKeybindings();
+  const actionRunner = useCommandCenterActionRunner();
   const { gitActions, isGit, archiveWorkspace } = useGitActions({
     serverId: serverId ?? "",
     workspaceId,
@@ -70,6 +106,8 @@ export function useWorkspaceCommandCenterActions(): void {
     icons: GIT_ACTION_ICONS,
   });
   const runGitAction = useGitActionRunner();
+  const shortcuts = useMemo(() => resolveWorkspaceShortcuts(bindings), [bindings]);
+  useWorkspaceFileSearchAction(serverId, workspaceId, shortcuts.searchFiles);
 
   const actions = useMemo(
     () =>
@@ -89,20 +127,20 @@ export function useWorkspaceCommandCenterActions(): void {
           archiveWorkspace: staticIcon(GIT_ACTION_ICONS.archive),
           git: (action) => staticIcon(action.icon),
         },
-        shortcuts: resolveWorkspaceShortcuts(overrides),
+        shortcuts,
         capabilities: {
           isGit,
           canSplitPanes: supportsDesktopPaneSplits() && !isCompact,
           canOpenBrowserTabs: getIsElectron(),
         },
-        dispatch: (action) => {
+        dispatch: (actionId) => {
           clearCommandCenterFocusRestoreElement();
-          keyboardActionDispatcher.dispatch(action);
+          actionRunner.dispatch(actionId);
         },
         runGitAction,
         archiveWorkspace,
       }),
-    [gitActions, isCompact, overrides, runGitAction, t, archiveWorkspace, isGit],
+    [actionRunner, gitActions, isCompact, shortcuts, runGitAction, t, archiveWorkspace, isGit],
   );
 
   useCommandCenterActions({

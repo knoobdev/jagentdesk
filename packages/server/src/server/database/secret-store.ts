@@ -132,4 +132,19 @@ export class FileSecretStore implements SecretStore {
       await this.writeAll(all);
     }
   }
+
+  /** Deletes every secret whose id starts with `prefix` (a removed feature's); returns how many. */
+  async deleteByPrefix(prefix: string): Promise<number> {
+    let removed = 0;
+    await this.serialize(async () => {
+      const all = await this.readAll();
+      for (const id of Object.keys(all)) {
+        if (!id.startsWith(prefix)) continue;
+        delete all[id];
+        removed += 1;
+      }
+      if (removed > 0) await this.writeAll(all);
+    });
+    return removed;
+  }
 }

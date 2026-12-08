@@ -13,15 +13,17 @@ import type {
 export type { ContextCompactionNotice, ProviderSwitchNotice, RegroundingNotice, UsageLimitNotice };
 import type { AgentMessage } from "@jagentdesk/protocol/agent-message";
 import type { Options as ClaudeAgentOptions } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  AgentFeature,
-  AgentFeatureSelect,
-  AgentFeatureToggle,
-  AgentMetric,
-  AgentProviderNotice,
-  AgentTaskItem,
-  ProviderOptions,
-  ToolPolicy,
+import {
+  AGENT_MODE_PERMISSION_TIERS,
+  type AgentFeature,
+  type AgentFeatureSelect,
+  type AgentFeatureToggle,
+  type AgentMetric,
+  type AgentModePermissionTier,
+  type AgentProviderNotice,
+  type AgentTaskItem,
+  type ProviderOptions,
+  type ToolPolicy,
 } from "@jagentdesk/protocol/agent-types";
 import {
   type AgentAttachment,
@@ -36,11 +38,13 @@ import {
 } from "@jagentdesk/plugin/server/provider";
 import { type JAgentDeskToolCatalog } from "./tools/types.js";
 
+export { AGENT_MODE_PERMISSION_TIERS };
 export type {
   AgentFeature,
   AgentFeatureSelect,
   AgentFeatureToggle,
   AgentMetric,
+  AgentModePermissionTier,
   AgentProviderNotice,
   AgentTaskItem,
 };
@@ -107,6 +111,7 @@ export interface AgentMode {
   description?: string;
   icon?: string;
   colorTier?: string;
+  permissionTier?: AgentModePermissionTier;
   isUnattended?: boolean;
 }
 

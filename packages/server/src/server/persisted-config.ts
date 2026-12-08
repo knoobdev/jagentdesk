@@ -173,8 +173,11 @@ const FeatureWebUiSchema = z
   .object({
     enabled: z.boolean().optional(),
     distDir: z.string().min(1).optional(),
-    /** COOP/COEP on the app document while FigCraft is on (default true); see docs/figcraft.md. */
-    crossOriginIsolation: z.boolean().optional(),
+    // Still accepted so a config.json that sets it keeps loading under this strict schema.
+    crossOriginIsolation: z
+      .boolean()
+      .describe("Ignored. It isolated the app page for FigCraft, which was removed.")
+      .optional(),
   })
   .strict();
 
@@ -372,7 +375,7 @@ export const PersistedConfigSchema = z
                 mcpServers: z
                   .record(z.string(), z.boolean())
                   .describe(
-                    "MCP servers that built-in plugins ship, by id (figcraft, figma). False keeps them away from agents.",
+                    "MCP servers that built-in plugins ship, by id. False keeps them away from agents.",
                   )
                   .optional(),
               })

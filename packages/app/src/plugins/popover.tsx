@@ -6,6 +6,7 @@ import { MenuSurface, type MenuSurfaceProps } from "@/components/ui/menu";
 import { ToastApiProvider, type useToast } from "@/contexts/toast-context";
 import { type createPluginClientStateSource } from "./client-state/source";
 import { PluginInstallationProvider } from "./installation-provider";
+import { PluginSurfaceScope } from "./shortcuts";
 import { type InstalledPlugin } from "./types";
 
 export interface PluginEnvironment {
@@ -51,7 +52,12 @@ export function PluginPopoverSurface(props: PluginPopoverSurfaceProps) {
 }
 
 export function PluginPopoverContent({ children }: { children: ReactNode }) {
-  return <View style={styles.content}>{children}</View>;
+  // While open, the popover is the plugin surface the user is in, so its scopes take the keys.
+  return (
+    <PluginSurfaceScope active>
+      <View style={styles.content}>{children}</View>
+    </PluginSurfaceScope>
+  );
 }
 
 const styles = StyleSheet.create((theme) => ({

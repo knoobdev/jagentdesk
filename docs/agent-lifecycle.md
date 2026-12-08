@@ -336,7 +336,8 @@ hydration. History navigation alone preserves both archive states.
 The archive toast offers Undo for eight seconds, with Cmd/Ctrl+Z outside text fields and terminals.
 The archive shortcut itself never fires from a text field or terminal: Cmd/Ctrl+Shift+Backspace
 is also a text-editing chord. Bindings marked `destructive` in
-`packages/app/src/keyboard/keyboard-shortcuts.ts` keep that guard when the user rebinds them.
+`packages/app/src/core-actions/internal/bindings.ts` keep that guard when the user rebinds them
+([Keyboard shortcuts](keyboard-shortcuts.md#bindings)).
 The daemon serializes archive and undo per workspace across connections. Tabs and layout survive
 until the undo window closes; a canceled archive keeps them.
 

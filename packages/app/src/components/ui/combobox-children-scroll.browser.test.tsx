@@ -3,6 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { FlatList, Text, View } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { ActionRegistryProvider } from "@/actions";
+import { createCoreRegistries } from "@/core-actions";
 import { Combobox, type ComboboxOption } from "./combobox";
 
 // The desktop popover is what this covers; the compact sheet has its own scroll owner.
@@ -78,7 +80,13 @@ async function renderPicker(childrenScrollEnabled: boolean) {
   const root = createRoot(container);
   mounted.push({ root, container });
   await act(async () => {
-    root.render(<Picker childrenScrollEnabled={childrenScrollEnabled} />);
+    // Combobox registers its overlay with the action registries, as under the app's root providers.
+    const core = createCoreRegistries();
+    root.render(
+      <ActionRegistryProvider actions={core.actions} scopes={core.scopes}>
+        <Picker childrenScrollEnabled={childrenScrollEnabled} />
+      </ActionRegistryProvider>,
+    );
   });
   // Floating UI positions and measures across a few frames.
   await act(async () => {

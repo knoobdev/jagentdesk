@@ -28,8 +28,19 @@ import {
 import {
   WSTunnelHelloMessageSchema,
   type DaemonPermission,
+  type HelloClientPlatform,
   type WSHelloMessage,
 } from "@jagentdesk/protocol/messages";
+
+function resolveNodeHostOs(platform: NodeJS.Platform): {
+  platform: HelloClientPlatform;
+  osName?: string;
+} {
+  if (platform === "darwin") return { platform: "macos", osName: "macOS" };
+  if (platform === "linux") return { platform: "linux", osName: "Linux" };
+  if (platform === "win32") return { platform: "windows", osName: "Windows" };
+  return { platform: "unknown" };
+}
 
 export class HostError extends Error {
   constructor(
@@ -356,10 +367,17 @@ export class ConnectedHosts {
         new HostTransportBudget(32 * 1024 * 1024),
         this.dial,
       );
+    const hostOs = resolveNodeHostOs(process.platform);
     const client = createHostClient(
       row.connection,
       {
         clientId: `host-link-${this.self.serverId}-${row.registrationId}`,
+        // The linked host's Connected clients list shows this daemon by name and OS (Paseo #11902).
+        clientInfo: {
+          ...(this.self.label ? { name: this.self.label.slice(0, 128) } : {}),
+          appKind: "daemon",
+          ...hostOs,
+        },
         connectTimeoutMs: 10000,
         transportFactory: factory,
         expectChallenge: true,

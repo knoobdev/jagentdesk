@@ -1,7 +1,6 @@
 import { type DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import { type ActiveTurnBehavior } from "@jagentdesk/protocol/messages";
 import { type MessagePayload, type TextReplacement } from "@/composer/types";
-import { type MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import { type SendShortcut } from "@/hooks/use-settings";
 
 export type SendBehavior = ActiveTurnBehavior | "queue";
@@ -97,6 +96,19 @@ export function applyDictationTranscript(text: string, ctx: DictationTranscriptC
     forceSend: ctx.isAgentRunning || undefined,
   });
 }
+
+/** What the composer's keyboard actions ask the message input to do. */
+export type MessageInputKeyboardActionKind =
+  | "focus"
+  | "send"
+  | "dictation-toggle"
+  | "dictation-cancel"
+  | "dictation-confirm"
+  | "voice-toggle"
+  | "voice-mute-toggle"
+  | "mode-cycle"
+  | "model-toggle"
+  | "effort-cycle";
 
 interface MessageInputKeyboardActions {
   focusInput: () => void;

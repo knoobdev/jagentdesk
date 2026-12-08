@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -28,7 +27,6 @@ export const zhCN: TranslationResources = {
   sentry: sentryStrings.zhCN,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -117,7 +115,7 @@ export const zhCN: TranslationResources = {
       close: "关闭菜单",
     },
     commandCenter: {
-      placeholder: "\u641C\u7D22\u5DE5\u4F5C\u533A\u3001\u6587\u4EF6\u548C\u64CD\u4F5C...",
+      placeholder: "\u641C\u7D22\u5DE5\u4F5C\u533A\u548C\u64CD\u4F5C...",
       noMatches: "\u6CA1\u6709\u5339\u914D\u9879",
       actions: "\u64CD\u4F5C",
       workspaces: "\u5DE5\u4F5C\u533A",
@@ -142,6 +140,15 @@ export const zhCN: TranslationResources = {
       settingOn: "\u5F00",
       settingOff: "\u5173",
       filePlaceholder: "\u641C\u7D22\u6587\u4EF6...",
+      modelPlaceholder: "搜索模型...",
+      profilePlaceholder: "搜索配置文件...",
+      agent: "Agent",
+      searchFiles: "搜索文件",
+      switchModel: "切换模型",
+      applyProfile: "应用配置文件",
+      themePlaceholder: "搜索主题...",
+      changeTheme: "切换主题",
+      themeSearchKeywords: "主题 切换主题 更改主题 外观 颜色",
       searchingFiles: "\u6B63\u5728\u641C\u7D22\u6587\u4EF6...",
       files: "\u6587\u4EF6",
       open: "\u6253\u5F00{{name}}",
@@ -149,20 +156,23 @@ export const zhCN: TranslationResources = {
       openInFocusedPane: "\u5728\u5F53\u524D\u7A97\u683C\u4E2D\u6253\u5F00{{name}}",
       groupByProject: "\u6309\u9879\u76EE\u5206\u7EC4",
       groupByStatus: "\u6309\u72B6\u6001\u5206\u7EC4",
-      placeholderWithoutFiles: "\u641C\u7D22\u5DE5\u4F5C\u533A\u548C\u64CD\u4F5C...",
       workspacePlaceholder: "\u641C\u7D22\u5DE5\u4F5C\u533A...",
       actionPlaceholder: "\u641C\u7D22\u64CD\u4F5C...",
       recentWorkspaces: "\u6700\u8FD1\u7684\u5DE5\u4F5C\u533A",
       tabs: {
         all: "\u5168\u90E8",
         workspaces: "\u5DE5\u4F5C\u533A",
-        files: "\u6587\u4EF6",
         actions: "\u64CD\u4F5C",
       },
     },
   },
   composer: {
-    sendsWhenHostBack: "主机恢复后发送。",
+    connection: {
+      reconnectingTo: "正在重新连接到 {{hostName}}…",
+      offlineReconnecting: "{{hostName}} 已离线 · 正在重新连接…",
+      cantReach: "无法连接到 {{hostName}}",
+      retry: "重试",
+    },
     placeholders: {
       desktop: "给 Agent 发消息，标记 @files，或使用 /commands 和 /skills",
       mobile: "发消息，@files，/commands",
@@ -206,6 +216,9 @@ export const zhCN: TranslationResources = {
     },
     queue: {
       title: "排队消息",
+      waitingForHost: "已排队 · 重新连接后发送",
+      offlineFull: "等待主机的消息过多。请在主机恢复后再发送。",
+      sendFailed: "发送失败：{{error}}",
       edit: "编辑排队消息",
       sendNow: "立即发送排队消息",
       cancel: "取消排队消息",
@@ -323,7 +336,6 @@ export const zhCN: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "主机离线 · 正在重新连接…",
       historyWhenHostBack: "主机恢复后将显示消息。",
       notFound: "未找到 Agent",
       failedToLoad: "加载 Agent 失败",
@@ -642,6 +654,9 @@ export const zhCN: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "无法打开链接",
+    },
     route: {
       loading: "正在加载 workspace",
       connecting: "正在连接",
@@ -1399,6 +1414,7 @@ export const zhCN: TranslationResources = {
         select: "选择",
         archive: "归档",
         archiveWorkspace: "归档工作区",
+        markAsRead: "标记为已读",
         hideFromSidebar: "从侧边栏隐藏",
         archiving: "正在归档...",
         hiding: "正在隐藏...",
@@ -1908,6 +1924,69 @@ export const zhCN: TranslationResources = {
       hostDisconnected: "Host 未连接",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "需要密码",
+    incorrectTitle: "密码错误",
+    description: "{{hostName}} 在此直接连接上要求守护进程密码。输入当前密码以重新连接。",
+    enterAction: "输入密码",
+    fieldLabel: "守护进程密码",
+    connectAction: "连接",
+    connecting: "正在连接...",
+    errors: {
+      required: "请输入守护进程密码。",
+      incorrect: "该密码未被接受。",
+    },
+  },
+  daemonPassword: {
+    access: {
+      title: "访问",
+      passwordLabel: "密码",
+      passwordNotSetSummary: "未设置",
+      passwordNotSetHint: "任何能直接访问此主机的人都可以连接",
+      passwordSetSummary: "已设置",
+      passwordSetHint: "直接连接需要",
+      passwordEnvSummary: "由环境变量设置",
+      passwordEnvHint: "由此主机上的 JAGENTDESK_PASSWORD 控制",
+    },
+    password: {
+      setTitle: "设置密码",
+      changeTitle: "更改密码",
+      removeTitle: "移除密码",
+      setAction: "设置密码",
+      setting: "正在设置...",
+      saveAction: "保存密码",
+      saving: "正在保存...",
+      removeAction: "移除密码",
+      removing: "正在移除...",
+      show: "显示密码",
+      hide: "隐藏密码",
+      setInfo: "其他直接连接会立即断开，并需要此密码。已配对的设备和此设备保持连接。",
+      changeInfo: "其他直接连接会立即断开，并需要新密码。已配对的设备和此设备保持连接。",
+      removeWarning: "任何能访问此主机地址的人都可以无需密码连接。已配对的设备不受影响。",
+      fields: {
+        current: "当前密码",
+        new: "新密码",
+        confirm: "确认密码",
+        confirmNew: "确认新密码",
+      },
+      errors: {
+        currentRequired: "请输入当前密码。",
+        currentIncorrect: "当前密码不正确。",
+        tooShort: "请至少使用 8 个字符。",
+        tooLong: "密码不能超过 72 字节。",
+        mismatch: "两次输入的密码不一致。",
+      },
+      toast: {
+        set: "密码已设置。",
+        setDisconnectedOne: "密码已设置。已断开 1 台其他设备。",
+        setDisconnectedOther: "密码已设置。已断开 {{count}} 台其他设备。",
+        updated: "密码已更新。",
+        updatedDisconnectedOne: "密码已更新。已断开 1 台其他设备。",
+        updatedDisconnectedOther: "密码已更新。已断开 {{count}} 台其他设备。",
+        removed: "密码已移除。",
+      },
+    },
+  },
   connectedClients: {
     title: "已连接的客户端",
     thisDevice: "此设备",
@@ -2146,6 +2225,9 @@ export const zhCN: TranslationResources = {
     archiveFinishedTooltip: "归档已完成项",
   },
   panels: {
+    renderError: {
+      title: "无法显示此面板",
+    },
     draft: {
       newAgent: "新建 Agent",
       creatingAgent: "正在创建 Agent",
@@ -2287,6 +2369,7 @@ export const zhCN: TranslationResources = {
     },
     backToWorkspace: "返回",
     addHost: "添加主机",
+    manageHosts: "管理主机",
     enableBuiltInDaemon: "启用内置 daemon",
     projects: "项目",
     projectList: {
@@ -2499,6 +2582,15 @@ export const zhCN: TranslationResources = {
           "任何已连接的主机都可以在 JAgentDesk 内运行插件代码，并访问您连接的其他主机。仅在信任您连接的每个主机时开启此选项。",
         confirmAction: "开启",
       },
+      externalAppLinks: {
+        label: "外部应用链接",
+        empty: "打开自定义应用链接前先询问",
+        allowed: "始终允许：{{schemes}}",
+        reset: "重置",
+        resetSuccess: "已重置外部应用链接授权",
+        loadFailed: "无法加载已允许的外部应用链接",
+        resetFailed: "无法重置已允许的外部应用链接",
+      },
       browserData: {
         title: "浏览器数据",
         siteData: "Cookie 和网站数据",
@@ -2680,11 +2772,14 @@ export const zhCN: TranslationResources = {
       unavailableOnMobile: "键盘快捷键仅在桌面端可用",
       capturePrompt: "按下快捷键...",
       captureIndexPrompt: "请以 1 到 9 的数字结尾。",
+      captureRefused: "此快捷键在输入时生效，因此需要配合 Ctrl、Cmd 或 Alt。",
+      collidesWith: "同时用于：{{actions}}",
       unassigned: "未设置",
       actions: {
         done: "完成",
         cancel: "取消",
         rebind: "重新绑定",
+        clear: "清除",
         reset: "重置",
         resetAll: "全部重置",
       },
@@ -2703,6 +2798,8 @@ export const zhCN: TranslationResources = {
         newTab: "新建标签",
         closeCurrentTab: "关闭当前标签",
         jumpToWorkspace: "跳转到 workspace",
+        switchRecentWorkspace: "切换最近 workspace",
+        switchRecentWorkspaceReverse: "反向切换最近 workspace",
         jumpToTab: "跳转到标签",
         previousWorkspace: "上一个 workspace",
         nextWorkspace: "下一个 workspace",
@@ -2738,7 +2835,7 @@ export const zhCN: TranslationResources = {
         sendMessage: "发送消息",
         queueMessage: "消息排队",
         muteUnmuteVoiceMode: "静音/取消静音语音模式",
-        switchProject: "切换项目",
+        searchFiles: "搜索文件",
       },
       helpNotes: {
         showKeyboardShortcuts: "焦点不在文本输入框或终端内时可用。",
@@ -3953,5 +4050,24 @@ export const zhCN: TranslationResources = {
       minutesAgo: "{{value}}分钟前",
       updated: "更新于 {{relativeTime}}",
     },
+  },
+  workspaceSwitcher: {
+    title: "最近 workspace",
+    empty: "暂无最近 workspace",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "切换",
+      jump: "直达",
+      releaseKey: "松开 {{modifier}}",
+      switch: "打开",
+      cancel: "取消",
+    },
+  },
+  externalProtocolPrompt: {
+    title: "打开外部链接",
+    message: "要在其他应用中打开“{{protocol}}”链接吗？",
+    destinationLabel: "链接",
+    alwaysAllow: "始终允许 {{protocol}} 链接",
+    open: "打开",
   },
 };

@@ -1,5 +1,6 @@
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { createHostLogger } from "@/runtime/host-logger";
+import { createAppFrameCodecs } from "@/runtime/frame-codecs";
 import {
   nativeWebSocketFactory,
   defaultWebSocketFactory,
@@ -27,6 +28,7 @@ import {
   createDesktopLocalDaemonTransportFactory,
 } from "@/desktop/daemon/desktop-daemon-transport";
 import { getMobileDeviceName } from "./device-identity";
+import { resolveAppClientInfo } from "@/devices/client-info";
 import { directTcpClientConfig } from "@/runtime/direct-tcp-client-config";
 
 export interface DaemonProbeClient {
@@ -64,6 +66,7 @@ const defaultDaemonConnectionDependencies: DaemonConnectionDependencies<DaemonCl
   createClient: (config) =>
     new DaemonClient({
       ...config,
+      frameCodecs: createAppFrameCodecs(),
       createPluginClientBundleStore: createHostPluginClientBundleStore,
     }),
 };
@@ -278,6 +281,8 @@ export async function buildClientConfig(
     clientId,
     webSocketFactory: isNative ? nativeWebSocketFactory : defaultWebSocketFactory,
     clientType: "mobile" as const,
+    // Probe-adopted sessions show the same identity as the app's own (Paseo #11902).
+    clientInfo: resolveAppClientInfo(),
     appVersion: deps.resolveAppVersion() ?? undefined,
     suppressSendErrors: true,
     reconnect: { enabled: false },

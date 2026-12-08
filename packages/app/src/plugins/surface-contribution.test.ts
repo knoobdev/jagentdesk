@@ -33,6 +33,8 @@ function installation(
       icon: "Blocks",
     })),
     workspacePanels: [],
+    actions: [],
+    keybindings: [],
     commandCenterItems: [],
     clientSlashCommands: [],
     attachmentSources: [],

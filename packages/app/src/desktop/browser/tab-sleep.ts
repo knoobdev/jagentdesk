@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { getDesktopHost, type DesktopBrowserBridge } from "@/desktop/host";
 import {
   ensureResidentBrowserWebview,
+  getBrowserWebviewServerId,
   getBrowserWebviewWorkspaceId,
   getResidentBrowserWebview,
   getResidentBrowserWebviewPartition,
@@ -26,6 +27,7 @@ const WAKE_POLL_INTERVAL_MS = 100;
 
 export interface SleepingBrowserTab {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   partition: string | null;
   url: string;
@@ -43,7 +45,11 @@ export interface BrowserTabSleepDeps {
   /** True while a phone or the web app watches the tab's live view. */
   isWatched: (browserId: string) => boolean;
   /** True once main lists the tab's new guest. */
-  isRegistered: (browserId: string) => Promise<boolean>;
+  isRegistered: (tab: {
+    browserId: string;
+    serverId: string;
+    workspaceId: string;
+  }) => Promise<boolean>;
   delay: (ms: number) => Promise<void>;
 }
 
@@ -51,14 +57,19 @@ const defaultDeps: BrowserTabSleepDeps = {
   now: () => Date.now(),
   getBrowser: () => getDesktopHost()?.browser,
   isWatched: () => false,
-  isRegistered: async (browserId) => {
+  isRegistered: async ({ browserId, serverId, workspaceId }) => {
     const execute = getDesktopHost()?.browser?.executeAutomationCommand;
     if (!execute) return true;
-    const payload = await execute({
-      type: "browser.automation.execute.request",
-      requestId: `tab-wake:${browserId}:${Date.now()}`,
-      command: { command: "list_tabs", args: {} },
-    });
+    // Main lists only the tabs of one (server, workspace) (Paseo #11893).
+    const payload = await execute(
+      {
+        type: "browser.automation.execute.request",
+        requestId: `tab-wake:${browserId}:${Date.now()}`,
+        workspaceId,
+        command: { command: "list_tabs", args: {} },
+      },
+      { serverId, uploadRoot: null },
+    );
     return (
       payload.ok &&
       payload.result.command === "list_tabs" &&
@@ -168,7 +179,8 @@ export async function sleepBrowserTab(browserId: string): Promise<boolean> {
   const browser = deps.getBrowser();
   const webview = getResidentBrowserWebview(browserId);
   const workspaceId = webview ? getBrowserWebviewWorkspaceId(webview) : null;
-  if (!browser?.prepareSleep || !webview || !workspaceId) {
+  const serverId = webview ? getBrowserWebviewServerId(webview) : null;
+  if (!browser?.prepareSleep || !webview || !workspaceId || !serverId) {
     return false;
   }
   sleepsInProgress.add(browserId);
@@ -185,6 +197,7 @@ export async function sleepBrowserTab(browserId: string): Promise<boolean> {
     return putToSleep({
       browserId,
       webview,
+      serverId,
       workspaceId,
       url: prepared.url,
       title: prepared.title,
@@ -197,6 +210,7 @@ export async function sleepBrowserTab(browserId: string): Promise<boolean> {
 function putToSleep(input: {
   browserId: string;
   webview: HTMLElement;
+  serverId: string;
   workspaceId: string;
   url: string;
   title: string;
@@ -209,6 +223,7 @@ function putToSleep(input: {
   }
   sleepingTabs.set(browserId, {
     browserId,
+    serverId: input.serverId,
     workspaceId: input.workspaceId,
     partition: getResidentBrowserWebviewPartition(webview),
     url,
@@ -282,10 +297,11 @@ function waitForStopLoading(webview: WakeableWebview, timeoutMs: number): Promis
   });
 }
 
-async function waitForRegistration(browserId: string): Promise<boolean> {
+async function waitForRegistration(tab: SleepingBrowserTab): Promise<boolean> {
   const deadline = deps.now() + WAKE_REGISTRATION_TIMEOUT_MS;
+  const scope = { browserId: tab.browserId, serverId: tab.serverId, workspaceId: tab.workspaceId };
   while (deps.now() < deadline) {
-    if (await deps.isRegistered(browserId).catch(() => false)) return true;
+    if (await deps.isRegistered(scope).catch(() => false)) return true;
     await deps.delay(WAKE_POLL_INTERVAL_MS);
   }
   return false;
@@ -306,13 +322,14 @@ export function wakeBrowserTab(browserId: string): Promise<boolean> {
     noteBrowserTabUsed(browserId);
     const webview = ensureResidentBrowserWebview({
       browserId,
+      serverId: sleeping.serverId,
       workspaceId: sleeping.workspaceId,
       url: sleeping.url,
       ...(sleeping.partition ? { partition: sleeping.partition } : {}),
     }) as WakeableWebview | null;
     notify();
     if (!webview) return false;
-    const registered = await waitForRegistration(browserId);
+    const registered = await waitForRegistration(sleeping);
     if (!registered) return false;
     await waitForStopLoading(webview, WAKE_LOAD_TIMEOUT_MS);
     await deps

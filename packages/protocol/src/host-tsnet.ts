@@ -35,6 +35,10 @@ export const TailscaleHostStatusSchema = z.object({
   tsnetVersion: z.string().nullable().optional(),
   // Spec 15.12.5: the node left `running` for `needs_login` (removed in the admin console).
   nodeRemoved: z.boolean().optional(),
+  // Spec 15.12 (2026-12-07): the host page's "Enable Tailscale" switch. True while the node runs
+  // (any state but signed_out/stopped); false once it is switched off, which survives restarts.
+  // COMPAT(tailscaleSwitch): added in v0.12.14; absent from older daemons.
+  enabled: z.boolean().optional(),
   warnings: z.array(z.string()).optional(),
   checkedAt_ms: z.number().optional(),
 });
@@ -72,14 +76,31 @@ export const HostTsnetLogoutResponseSchema = z.object({
   payload: z.object({ requestId: z.string(), tailscale: TailscaleHostStatusSchema }),
 });
 
+/**
+ * Local channel only (spec 15.12, "Enable Tailscale"). `false` stops the node and keeps its login;
+ * the daemon stays off across restarts until `true`, which starts the node like Settings "Start".
+ */
+export const HostTsnetSetEnabledRequestSchema = z.object({
+  type: z.literal("host.tsnet.set_enabled.request"),
+  requestId: z.string(),
+  enabled: z.boolean(),
+});
+
+export const HostTsnetSetEnabledResponseSchema = z.object({
+  type: z.literal("host.tsnet.set_enabled.response"),
+  payload: z.object({ requestId: z.string(), tailscale: TailscaleHostStatusSchema }),
+});
+
 export const HostTsnetRequestSchemas = [
   HostTsnetGetStatusRequestSchema,
   HostTsnetLoginRequestSchema,
   HostTsnetLogoutRequestSchema,
+  HostTsnetSetEnabledRequestSchema,
 ] as const;
 
 export const HostTsnetResponseSchemas = [
   HostTsnetGetStatusResponseSchema,
   HostTsnetLoginResponseSchema,
   HostTsnetLogoutResponseSchema,
+  HostTsnetSetEnabledResponseSchema,
 ] as const;

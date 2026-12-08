@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { pluginSettings } from "./plugin-settings";
 
@@ -27,7 +26,6 @@ export const en = {
   sentry: sentryStrings.en,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -116,7 +114,7 @@ export const en = {
       close: "Close menu",
     },
     commandCenter: {
-      placeholder: "Search workspaces, files, and actions...",
+      placeholder: "Search workspaces and actions...",
       noMatches: "No matches",
       actions: "Actions",
       workspaces: "Workspaces",
@@ -140,6 +138,15 @@ export const en = {
       settingOn: "On",
       settingOff: "Off",
       filePlaceholder: "Search files...",
+      modelPlaceholder: "Search models...",
+      profilePlaceholder: "Search profiles...",
+      agent: "Agent",
+      searchFiles: "Search files",
+      switchModel: "Switch model",
+      applyProfile: "Apply profile",
+      themePlaceholder: "Search themes...",
+      changeTheme: "Change theme",
+      themeSearchKeywords: "theme change theme switch theme appearance color",
       searchingFiles: "Searching files...",
       files: "Files",
       open: "Open {{name}}",
@@ -147,15 +154,19 @@ export const en = {
       openInFocusedPane: "Open {{name}} in focused pane",
       groupByProject: "Group by project",
       groupByStatus: "Group by status",
-      placeholderWithoutFiles: "Search workspaces and actions...",
       workspacePlaceholder: "Search workspaces...",
       actionPlaceholder: "Search actions...",
       recentWorkspaces: "Recent workspaces",
-      tabs: { all: "All", workspaces: "Workspaces", files: "Files", actions: "Actions" },
+      tabs: { all: "All", workspaces: "Workspaces", actions: "Actions" },
     },
   },
   composer: {
-    sendsWhenHostBack: "Sends when the host is back.",
+    connection: {
+      reconnectingTo: "Reconnecting to {{hostName}}…",
+      offlineReconnecting: "{{hostName}} is offline · Reconnecting…",
+      cantReach: "Can't reach {{hostName}}",
+      retry: "Retry",
+    },
     placeholders: {
       desktop: "Message the agent, tag @files, or use /commands and /skills",
       mobile: "Message, @files, /commands",
@@ -199,6 +210,9 @@ export const en = {
     },
     queue: {
       title: "Queued messages",
+      waitingForHost: "Queued · sends when reconnected",
+      offlineFull: "Too many messages are waiting for the host. Send more once it is back.",
+      sendFailed: "Couldn't send: {{error}}",
       edit: "Edit queued message",
       sendNow: "Send queued message now",
       cancel: "Cancel queued message",
@@ -316,7 +330,6 @@ export const en = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Host offline · Reconnecting…",
       historyWhenHostBack: "Messages appear when the host is back.",
       notFound: "Agent not found",
       failedToLoad: "Failed to load agent",
@@ -636,6 +649,9 @@ export const en = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "Couldn't open link",
+    },
     route: {
       loading: "Loading workspace",
       connecting: "Connecting",
@@ -1431,6 +1447,7 @@ export const en = {
         select: "Select",
         archive: "Archive",
         archiveWorkspace: "Archive workspace",
+        markAsRead: "Mark as read",
         hideFromSidebar: "Hide from sidebar",
         archiving: "Archiving...",
         hiding: "Hiding...",
@@ -1989,6 +2006,73 @@ export const en = {
       hostDisconnected: "Host is not connected",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Password required",
+    incorrectTitle: "Incorrect password",
+    description:
+      "{{hostName}} asks for its daemon password on this Direct connection. Enter the current password to reconnect.",
+    enterAction: "Enter password",
+    fieldLabel: "Daemon password",
+    connectAction: "Connect",
+    connecting: "Connecting...",
+    errors: {
+      required: "Enter the daemon password.",
+      incorrect: "That password was not accepted.",
+    },
+  },
+  daemonPassword: {
+    access: {
+      title: "Access",
+      passwordLabel: "Password",
+      passwordNotSetSummary: "Not set",
+      passwordNotSetHint: "Anyone who can reach this host directly can connect",
+      passwordSetSummary: "Set",
+      passwordSetHint: "Required for Direct connections",
+      passwordEnvSummary: "Set by environment",
+      passwordEnvHint: "Controlled by JAGENTDESK_PASSWORD on this host",
+    },
+    password: {
+      setTitle: "Set password",
+      changeTitle: "Change password",
+      removeTitle: "Remove password",
+      setAction: "Set password",
+      setting: "Setting...",
+      saveAction: "Save password",
+      saving: "Saving...",
+      removeAction: "Remove password",
+      removing: "Removing...",
+      show: "Show password",
+      hide: "Hide password",
+      setInfo:
+        "Other Direct connections close immediately and will need this password. Paired devices and this device stay connected.",
+      changeInfo:
+        "Other Direct connections close immediately and will need the new password. Paired devices and this device stay connected.",
+      removeWarning:
+        "Anyone who can reach this host's address will be able to connect without a password. Paired devices are not affected.",
+      fields: {
+        current: "Current password",
+        new: "New password",
+        confirm: "Confirm password",
+        confirmNew: "Confirm new password",
+      },
+      errors: {
+        currentRequired: "Enter the current password.",
+        currentIncorrect: "Current password is incorrect.",
+        tooShort: "Use at least 8 characters.",
+        tooLong: "Password must be 72 bytes or fewer.",
+        mismatch: "Passwords do not match.",
+      },
+      toast: {
+        set: "Password set.",
+        setDisconnectedOne: "Password set. Disconnected 1 other device.",
+        setDisconnectedOther: "Password set. Disconnected {{count}} other devices.",
+        updated: "Password updated.",
+        updatedDisconnectedOne: "Password updated. Disconnected 1 other device.",
+        updatedDisconnectedOther: "Password updated. Disconnected {{count}} other devices.",
+        removed: "Password removed.",
+      },
+    },
+  },
   connectedClients: {
     title: "Connected clients",
     thisDevice: "This device",
@@ -2229,6 +2313,9 @@ export const en = {
     archiveFinishedTooltip: "Archive finished",
   },
   panels: {
+    renderError: {
+      title: "Unable to show this panel",
+    },
     draft: {
       newAgent: "New Agent",
       creatingAgent: "Creating agent",
@@ -2365,6 +2452,7 @@ export const en = {
     },
     backToWorkspace: "Back",
     addHost: "Add host",
+    manageHosts: "Manage hosts",
     enableBuiltInDaemon: "Enable built-in daemon",
     projects: "Projects",
     projectList: {
@@ -2580,6 +2668,15 @@ export const en = {
           "Any connected host can run plugin code inside JAgentDesk and reach your other connected hosts. Only turn this on if you trust every host you connect to.",
         confirmAction: "Turn on",
       },
+      externalAppLinks: {
+        label: "External app links",
+        empty: "Ask before opening custom app links",
+        allowed: "Always allowed: {{schemes}}",
+        reset: "Reset",
+        resetSuccess: "External app link approvals reset",
+        loadFailed: "Unable to load approved external app links",
+        resetFailed: "Unable to reset approved external app links",
+      },
       browserData: {
         title: "Browser data",
         siteData: "Cookies and site data",
@@ -2764,11 +2861,14 @@ export const en = {
       unavailableOnMobile: "Keyboard shortcuts are only available on desktop",
       capturePrompt: "Press shortcut...",
       captureIndexPrompt: "End with a number from 1 to 9.",
+      captureRefused: "This shortcut works while typing, so it needs Ctrl, Cmd or Alt.",
+      collidesWith: "Also used by {{actions}}",
       unassigned: "Not set",
       actions: {
         done: "Done",
         cancel: "Cancel",
         rebind: "Rebind",
+        clear: "Clear",
         reset: "Reset",
         resetAll: "Reset all",
       },
@@ -2787,6 +2887,8 @@ export const en = {
         newTab: "New tab",
         closeCurrentTab: "Close current tab",
         jumpToWorkspace: "Jump to workspace",
+        switchRecentWorkspace: "Switch recent workspace",
+        switchRecentWorkspaceReverse: "Switch recent workspace (reverse)",
         jumpToTab: "Jump to tab",
         previousWorkspace: "Previous workspace",
         nextWorkspace: "Next workspace",
@@ -2822,7 +2924,7 @@ export const en = {
         sendMessage: "Send message",
         queueMessage: "Queue message",
         muteUnmuteVoiceMode: "Mute/unmute voice mode",
-        switchProject: "Switch project",
+        searchFiles: "Search files",
       },
       helpNotes: {
         showKeyboardShortcuts: "Available when focus is not in a text field or terminal.",
@@ -4043,6 +4145,25 @@ export const en = {
       minutesAgo: "{{value}}m ago",
       updated: "Updated {{relativeTime}}",
     },
+  },
+  workspaceSwitcher: {
+    title: "Recent workspaces",
+    empty: "No recent workspaces",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "cycle",
+      jump: "jump",
+      releaseKey: "Release {{modifier}}",
+      switch: "switch",
+      cancel: "cancel",
+    },
+  },
+  externalProtocolPrompt: {
+    title: "Open external link",
+    message: 'Open "{{protocol}}" link in another app?',
+    destinationLabel: "Link",
+    alwaysAllow: "Always allow {{protocol}} links",
+    open: "Open",
   },
 } as const;
 

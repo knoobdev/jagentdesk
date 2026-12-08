@@ -10,6 +10,7 @@ import {
 import { useBuiltinPlugins } from "@/plugins/builtin/hooks";
 import { useHostFeature } from "@/runtime/host-features";
 import { ConnectedClientsSection } from "@/devices/connected-clients-section";
+import { DaemonPasswordSection } from "@/devices/daemon-password-section";
 import { ContinuitySettingsCards } from "@/continuity/continuity-settings-cards";
 import { hostTransportLabelKey } from "@/types/host-connection";
 import {
@@ -77,6 +78,7 @@ import { PairedDevicesSection } from "@/screens/settings/paired-devices-section"
 import { migrateHostData } from "@/runtime/migration/host-migration-service";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
+import { EnableTailscaleRow } from "@/screens/settings/host-tailscale-page";
 import { settingsStyles } from "@/styles/settings";
 import { disambiguateHostLabels } from "@/types/host-connection";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
@@ -250,6 +252,7 @@ export function HostPairDevicePage({ serverId }: { serverId: string }) {
       <SettingsSection title={t("settings.host.pairDevices.title")}>
         <PairDeviceRow serverId={serverId} />
       </SettingsSection>
+      <DaemonPasswordSection serverId={serverId} />
       <PairedDevicesSection serverId={serverId} hostName={host.label} />
       <ConnectedClientsSection serverId={serverId} />
     </View>
@@ -463,6 +466,11 @@ export function ConnectionsSection({
   const { removeConnection, setPreferredConnection } = useHostMutations();
   const { config, patchConfig } = useDaemonConfig(host.serverId);
   const snapshot = useHostRuntimeSnapshot(host.serverId);
+  const tailscaleSwitchSupported = useHostFeature(host.serverId, "tailscaleSwitch");
+  const hasTailscaleStatus = useSessionStore((state) =>
+    Boolean(state.sessions[host.serverId]?.serverInfo?.tailscale),
+  );
+  const showTailscaleSwitch = tailscaleSwitchSupported && hasTailscaleStatus;
   const handleUseConnection = useCallback(
     async (connection: HostConnection) => {
       try {
@@ -529,18 +537,21 @@ export function ConnectionsSection({
 
   return (
     <SettingsSection title={t("settings.host.connections.title")}>
-      {config?.relay ? (
+      {config?.relay || showTailscaleSwitch ? (
         <View style={settingsStyles.card}>
-          <View style={settingsStyles.row}>
-            <Text style={settingsStyles.rowTitle}>
-              {t("settings.host.connections.enableRelay")}
-            </Text>
-            <Switch
-              value={config.relay.enabled}
-              accessibilityLabel={t("settings.host.connections.enableRelay")}
-              onValueChange={handleRelayEnabledChange}
-            />
-          </View>
+          {config?.relay ? (
+            <View style={settingsStyles.row}>
+              <Text style={settingsStyles.rowTitle}>
+                {t("settings.host.connections.enableRelay")}
+              </Text>
+              <Switch
+                value={config.relay.enabled}
+                accessibilityLabel={t("settings.host.connections.enableRelay")}
+                onValueChange={handleRelayEnabledChange}
+              />
+            </View>
+          ) : null}
+          <EnableTailscaleRow serverId={host.serverId} showBorder={Boolean(config?.relay)} />
         </View>
       ) : null}
       {onAddConnection ? (
@@ -1187,8 +1198,8 @@ interface PluginToolGroupRowModel {
 }
 
 /**
- * ADR-0087: each built-in that gives agents tools, and each MCP server a built-in ships (FigCraft,
- * Figma), is a tool group under "Enable tools" while the built-in is on.
+ * ADR-0087: each built-in that gives agents tools, and each MCP server a built-in ships, is a tool
+ * group under "Enable tools" while the built-in is on.
  */
 function PluginToolGroupRows({ serverId }: { serverId: string }) {
   const { t } = useTranslation();

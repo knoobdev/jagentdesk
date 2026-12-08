@@ -1,6 +1,6 @@
 {
   "name": "jagentdesk",
-  "version": "0.12.13",
+  "version": "0.12.14",
   "private": true,
   "description": "JAgentDesk: voice-controlled development environment for local AI coding agents",
   "keywords": [
@@ -30,13 +30,11 @@
     "packages/relay",
     "packages/client",
     "packages/plugin",
-    "packages/figcraft-native",
     "packages/server",
     "packages/app",
     "packages/website",
     "packages/desktop",
-    "packages/cli",
-    "packages/figcraft-web"
+    "packages/cli"
   ],
   "scripts": {
     "dev": "npm run dev:server",

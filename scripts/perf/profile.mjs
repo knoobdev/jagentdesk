@@ -506,7 +506,12 @@ function frameType(payload) {
   try {
     const msg = JSON.parse(payload);
     const inner = msg.message ?? msg.payload ?? msg;
-    return String(inner.type ?? inner.method ?? msg.type ?? "(untyped)");
+    const type = String(inner.type ?? inner.method ?? msg.type ?? "(untyped)");
+    // agent_stream: split by event, and timeline item kind, to compare what a stream sends.
+    const event = inner.payload?.event;
+    if (type !== "agent_stream" || !event) return type;
+    const item = event.item?.type ? `/${event.item.type}` : "";
+    return `${type}:${event.type ?? "?"}${item}`;
   } catch {
     return "(unparsed)";
   }
@@ -518,9 +523,12 @@ export async function webSocketTraffic(cdp, { seconds = 60 } = {}) {
   const received = new Map();
   const count = (map, params) => {
     const type = frameType(params.response?.payloadData);
-    const c = map.get(type) ?? { count: 0, bytes: 0 };
+    const c = map.get(type) ?? { count: 0, bytes: 0, samples: [] };
     c.count += 1;
     c.bytes += params.response?.payloadData?.length ?? 0;
+    // Two frames of each type (the 10th and 11th, past any burst at the start), trimmed.
+    if (c.count === 10 || c.count === 11)
+      c.samples.push(String(params.response?.payloadData ?? "").slice(0, 1200));
     map.set(type, c);
   };
   const onSent = (params) => count(sent, params);
@@ -538,6 +546,7 @@ export async function webSocketTraffic(cdp, { seconds = 60 } = {}) {
         type,
         perMinute: (v.count * 60) / seconds,
         kbPerMinute: (v.bytes * 60) / seconds / 1024,
+        samples: v.samples,
       }))
       .sort((a, b) => b.perMinute - a.perMinute);
   return { seconds, sent: list(sent), received: list(received) };
@@ -654,7 +663,7 @@ export async function profileRenderer({ page, outDir, label, appDistDir, phase }
 }
 
 /** Minimal CDP client over a V8 inspector WebSocket (the Electron main process). */
-async function connectInspector(url) {
+export async function connectInspector(url) {
   const ws = new WebSocket(url, { perMessageDeflate: false, maxPayload: 1024 * 1024 * 1024 });
   await new Promise((resolve, reject) => {
     ws.once("open", resolve);

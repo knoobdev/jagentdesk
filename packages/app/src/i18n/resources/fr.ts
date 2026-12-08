@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -28,7 +27,6 @@ export const fr: TranslationResources = {
   sentry: sentryStrings.fr,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -118,7 +116,7 @@ export const fr: TranslationResources = {
       close: "Fermer le menu",
     },
     commandCenter: {
-      placeholder: "Rechercher des espaces de travail, fichiers et actions\u2026",
+      placeholder: "Rechercher des espaces de travail et des actions\u2026",
       noMatches: "Aucun r\u00E9sultat",
       actions: "Actions",
       workspaces: "Espaces de travail",
@@ -143,6 +141,15 @@ export const fr: TranslationResources = {
       settingOn: "Activ\u00E9",
       settingOff: "D\u00E9sactiv\u00E9",
       filePlaceholder: "Rechercher des fichiers\u2026",
+      modelPlaceholder: "Rechercher des modèles…",
+      profilePlaceholder: "Rechercher des profils…",
+      agent: "Agent",
+      searchFiles: "Rechercher des fichiers",
+      switchModel: "Changer de modèle",
+      applyProfile: "Appliquer un profil",
+      themePlaceholder: "Rechercher des thèmes…",
+      changeTheme: "Changer de thème",
+      themeSearchKeywords: "thème changer de thème apparence couleur theme",
       searchingFiles: "Recherche de fichiers\u2026",
       files: "Fichiers",
       open: "Ouvrir {{name}}",
@@ -150,20 +157,23 @@ export const fr: TranslationResources = {
       openInFocusedPane: "Ouvrir {{name}} dans le panneau actif",
       groupByProject: "Grouper par projet",
       groupByStatus: "Grouper par statut",
-      placeholderWithoutFiles: "Rechercher des espaces de travail et des actions\u2026",
       workspacePlaceholder: "Rechercher des espaces de travail\u2026",
       actionPlaceholder: "Rechercher des actions\u2026",
       recentWorkspaces: "Espaces de travail r\u00E9cents",
       tabs: {
         all: "Tout",
         workspaces: "Espaces de travail",
-        files: "Fichiers",
         actions: "Actions",
       },
     },
   },
   composer: {
-    sendsWhenHostBack: "Envoi au retour de l’hôte.",
+    connection: {
+      reconnectingTo: "Reconnexion à {{hostName}}…",
+      offlineReconnecting: "{{hostName}} est hors ligne · Reconnexion…",
+      cantReach: "Impossible de joindre {{hostName}}",
+      retry: "Réessayer",
+    },
     placeholders: {
       desktop:
         "\u00C9crivez \u00E0 l\u2019agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
@@ -208,6 +218,9 @@ export const fr: TranslationResources = {
     },
     queue: {
       title: "Messages en attente",
+      waitingForHost: "En file · envoi à la reconnexion",
+      offlineFull: "Trop de messages attendent l’hôte. Envoyez-en d’autres à son retour.",
+      sendFailed: "Échec de l’envoi : {{error}}",
       edit: "Modifier le message en attente",
       sendNow: "Envoyer maintenant le message en attente",
       cancel: "Annuler le message en attente",
@@ -326,7 +339,6 @@ export const fr: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Hôte hors ligne · Reconnexion…",
       historyWhenHostBack: "Les messages apparaîtront au retour de l’hôte.",
       notFound: "Agent introuvable",
       failedToLoad: "Impossible de charger l\u2019agent",
@@ -650,6 +662,9 @@ export const fr: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "Impossible d'ouvrir le lien",
+    },
     route: {
       loading: "Chargement de l\u2019espace de travail\u2026",
       connecting: "Connexion\u2026",
@@ -1449,6 +1464,7 @@ export const fr: TranslationResources = {
         select: "Sélectionner",
         archive: "Archiver",
         archiveWorkspace: "Archiver l’espace de travail",
+        markAsRead: "Marquer comme lu",
         hideFromSidebar: "Masquer de la barre latérale",
         archiving: "Archivage\u2026",
         hiding: "Masquage\u2026",
@@ -1993,6 +2009,74 @@ export const fr: TranslationResources = {
       hostDisconnected: "L\u2019h\u00F4te n\u2019est pas connect\u00E9",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Mot de passe requis",
+    incorrectTitle: "Mot de passe incorrect",
+    description:
+      "{{hostName}} demande le mot de passe du daemon pour cette connexion directe. Saisissez le mot de passe actuel pour vous reconnecter.",
+    enterAction: "Saisir le mot de passe",
+    fieldLabel: "Mot de passe du daemon",
+    connectAction: "Se connecter",
+    connecting: "Connexion...",
+    errors: {
+      required: "Saisissez le mot de passe du daemon.",
+      incorrect: "Ce mot de passe n’a pas été accepté.",
+    },
+  },
+  daemonPassword: {
+    access: {
+      title: "Accès",
+      passwordLabel: "Mot de passe",
+      passwordNotSetSummary: "Non défini",
+      passwordNotSetHint: "Toute personne pouvant joindre cet hôte directement peut se connecter",
+      passwordSetSummary: "Défini",
+      passwordSetHint: "Requis pour les connexions directes",
+      passwordEnvSummary: "Défini par l’environnement",
+      passwordEnvHint: "Contrôlé par JAGENTDESK_PASSWORD sur cet hôte",
+    },
+    password: {
+      setTitle: "Définir le mot de passe",
+      changeTitle: "Modifier le mot de passe",
+      removeTitle: "Supprimer le mot de passe",
+      setAction: "Définir le mot de passe",
+      setting: "Configuration...",
+      saveAction: "Enregistrer le mot de passe",
+      saving: "Enregistrement...",
+      removeAction: "Supprimer le mot de passe",
+      removing: "Suppression...",
+      show: "Afficher le mot de passe",
+      hide: "Masquer le mot de passe",
+      setInfo:
+        "Les autres connexions directes se ferment immédiatement et auront besoin de ce mot de passe. Les appareils associés et cet appareil restent connectés.",
+      changeInfo:
+        "Les autres connexions directes se ferment immédiatement et auront besoin du nouveau mot de passe. Les appareils associés et cet appareil restent connectés.",
+      removeWarning:
+        "Toute personne pouvant joindre l’adresse de cet hôte pourra se connecter sans mot de passe. Les appareils associés ne sont pas concernés.",
+      fields: {
+        current: "Mot de passe actuel",
+        new: "Nouveau mot de passe",
+        confirm: "Confirmer le mot de passe",
+        confirmNew: "Confirmer le nouveau mot de passe",
+      },
+      errors: {
+        currentRequired: "Saisissez le mot de passe actuel.",
+        currentIncorrect: "Le mot de passe actuel est incorrect.",
+        tooShort: "Utilisez au moins 8 caractères.",
+        tooLong: "Le mot de passe doit faire 72 octets ou moins.",
+        mismatch: "Les mots de passe ne correspondent pas.",
+      },
+      toast: {
+        set: "Mot de passe défini.",
+        setDisconnectedOne: "Mot de passe défini. 1 autre appareil déconnecté.",
+        setDisconnectedOther: "Mot de passe défini. {{count}} autres appareils déconnectés.",
+        updated: "Mot de passe mis à jour.",
+        updatedDisconnectedOne: "Mot de passe mis à jour. 1 autre appareil déconnecté.",
+        updatedDisconnectedOther:
+          "Mot de passe mis à jour. {{count}} autres appareils déconnectés.",
+        removed: "Mot de passe supprimé.",
+      },
+    },
+  },
   connectedClients: {
     title: "Clients connectés",
     thisDevice: "Cet appareil",
@@ -2240,6 +2324,9 @@ export const fr: TranslationResources = {
     archiveFinishedTooltip: "Archiver les terminés",
   },
   panels: {
+    renderError: {
+      title: "Impossible d'afficher ce panneau",
+    },
     draft: {
       newAgent: "Nouvel agent",
       creatingAgent: "Cr\u00E9ation de l\u2019agent",
@@ -2381,6 +2468,7 @@ export const fr: TranslationResources = {
     },
     backToWorkspace: "Retour",
     addHost: "Ajouter un hôte",
+    manageHosts: "Gérer les hôtes",
     enableBuiltInDaemon: "Activer le daemon int\u00E9gr\u00E9",
     projects: "Projets",
     projectList: {
@@ -2600,6 +2688,15 @@ export const fr: TranslationResources = {
           "Tout hôte connecté peut exécuter du code de plugin dans JAgentDesk et accéder à vos autres hôtes connectés. Activez cette option uniquement si vous faites confiance à chaque hôte auquel vous vous connectez.",
         confirmAction: "Activer",
       },
+      externalAppLinks: {
+        label: "Liens vers des applications externes",
+        empty: "Demander avant d'ouvrir des liens d'applications personnalisées",
+        allowed: "Toujours autorisés : {{schemes}}",
+        reset: "Réinitialiser",
+        resetSuccess: "Autorisations des liens vers des applications externes réinitialisées",
+        loadFailed: "Impossible de charger les liens d'applications externes autorisés",
+        resetFailed: "Impossible de réinitialiser les liens d'applications externes autorisés",
+      },
       browserData: {
         title: "Données du navigateur",
         siteData: "Cookies et données des sites",
@@ -2793,11 +2890,14 @@ export const fr: TranslationResources = {
         "Les raccourcis clavier ne sont disponibles que sur l\u2019app de bureau",
       capturePrompt: "Appuyez sur le raccourci\u2026",
       captureIndexPrompt: "Terminez par un chiffre de 1 à 9.",
+      captureRefused: "Ce raccourci fonctionne pendant la saisie, il faut donc Ctrl, Cmd ou Alt.",
+      collidesWith: "Également utilisé par {{actions}}",
       unassigned: "Non attribu\u00E9",
       actions: {
         done: "Termin\u00E9",
         cancel: "Annuler",
         rebind: "R\u00E9attribuer",
+        clear: "Effacer",
         reset: "Réinitialiser",
         resetAll: "Tout réinitialiser",
       },
@@ -2820,6 +2920,8 @@ export const fr: TranslationResources = {
         newTab: "Nouvel onglet",
         closeCurrentTab: "Fermer l\u2019onglet actuel",
         jumpToWorkspace: "Aller \u00E0 l\u2019espace de travail",
+        switchRecentWorkspace: "Basculer vers un espace de travail récent",
+        switchRecentWorkspaceReverse: "Basculer vers un espace de travail récent (sens inverse)",
         jumpToTab: "Aller \u00E0 l\u2019onglet",
         previousWorkspace: "Espace de travail précédent",
         nextWorkspace: "Espace de travail suivant",
@@ -2853,7 +2955,7 @@ export const fr: TranslationResources = {
         sendMessage: "Envoyer le message",
         queueMessage: "Mettre le message en file d\u2019attente",
         muteUnmuteVoiceMode: "Couper/r\u00E9activer le micro en mode vocal",
-        switchProject: "Changer de projet",
+        searchFiles: "Rechercher des fichiers",
       },
       helpNotes: {
         showKeyboardShortcuts:
@@ -4095,5 +4197,24 @@ export const fr: TranslationResources = {
       minutesAgo: "il y a {{value}} min",
       updated: "Mis à jour {{relativeTime}}",
     },
+  },
+  workspaceSwitcher: {
+    title: "Espaces de travail récents",
+    empty: "Aucun espace de travail récent",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "parcourir",
+      jump: "accéder",
+      releaseKey: "Relâcher {{modifier}}",
+      switch: "ouvrir",
+      cancel: "annuler",
+    },
+  },
+  externalProtocolPrompt: {
+    title: "Ouvrir un lien externe",
+    message: "Ouvrir le lien « {{protocol}} » dans une autre application ?",
+    destinationLabel: "Lien",
+    alwaysAllow: "Toujours autoriser les liens {{protocol}}",
+    open: "Ouvrir",
   },
 };

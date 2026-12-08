@@ -68,12 +68,12 @@ Anyone who builds software:
 3. **The daemon as infrastructure.** Server/client architecture enables deployment anywhere.
 4. **Open source outlasts funding.** Open source communities are resilient. Contributors become advocates.
 
-## Current state (v0.12.13)
+## Current state (v0.12.14)
 
 - Desktop (Electron), mobile (iOS/Android, Expo 57 / React Native 0.86), web, CLI
 - Built-in providers: Claude Code (Agent SDK), Codex (app-server), GitHub Copilot (ACP), OpenCode, Pi, OMP. More ship as bundled provider plugins, plus a one-click ACP catalog and custom ACP or API providers ([providers.md](providers.md), [custom-providers.md](custom-providers.md))
 - Gumloop look: one desktop sidebar, a drawer on phones, and Settings grouped into tiles on phones ([themes.md](themes.md)). Settings follow Paseo 0.17.6's map: **This device** (stored on the device you hold) and **Host** (the daemon's settings)
-- Features are built-in plugins that each host turns on or off under Settings → Host → Plugins: Docker, Kubernetes, Databases, Argo CD, SSH servers, Remote tasks, Custom API providers, Jira, Forge Hub, Devices & simulators, Sideload, Workbench, Skills, Spec mode, Insights, Memory and Bots. Autonomous run, Session sharing, Agentic browser and FigCraft ([figcraft.md](figcraft.md)) start off ([builtin-plugins.md](builtin-plugins.md))
+- Features are built-in plugins that each host turns on or off under Settings → Host → Plugins: Docker, Kubernetes, Databases, Argo CD, SSH servers, Remote tasks, Custom API providers, Jira, Forge Hub, Devices & simulators, Sideload, Workbench, Skills, Spec mode, Insights, Memory and Bots. Autonomous run, Session sharing and Agentic browser start off ([builtin-plugins.md](builtin-plugins.md))
 - Remote access over the embedded Tailscale listener or the end-to-end encrypted relay ([relay.md](relay.md)). New devices pair by comparing a six-digit code on both screens ([permissions.md](permissions.md#device-pairing))
 - Connected hosts: a daemon can pair with another daemon and run agents there ([connected-hosts.md](connected-hosts.md))
 - Agents keep their context: switch an agent to another provider mid-conversation with a structured handoff, fail over when a provider hits its usage limit, start children on other providers ([cross-provider-continuity.md](cross-provider-continuity.md)), and re-ground after compaction with cited lessons that become project rules only after approval ([durable-context.md](durable-context.md))

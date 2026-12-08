@@ -3,7 +3,11 @@ import type { Rectangle } from "electron";
 import { describe, expect, test, vi } from "vitest";
 import type { TabImage } from "./service.js";
 import { installGuestDialogHandler } from "./guest-dialogs.js";
-import { adaptWebContents, HostSnapshotEngineRegistry } from "./ipc.js";
+import {
+  adaptWebContents,
+  handleBrowserAutomationCommand,
+  HostSnapshotEngineRegistry,
+} from "./ipc.js";
 import type { IsolatedKeyboardInputEvent } from "./trusted-input.js";
 
 class FakeImage implements TabImage {
@@ -406,6 +410,41 @@ describe("browser automation IPC adapter", () => {
 
     await expect(captured).resolves.toMatchObject({ result: "done" });
     expect(tab.getPendingDialog?.()).toBeNull();
+  });
+
+  test("rejects a command with a missing or invalid execution context (Paseo #11893)", async () => {
+    const host = new FakeHostWebContents(99);
+    const request = {
+      type: "browser.automation.execute.request",
+      requestId: "req-ipc-ctx",
+      workspaceId: "ws-1",
+      command: { command: "list_tabs", args: {} },
+    };
+
+    for (const invalidContext of [
+      undefined,
+      null,
+      {},
+      { serverId: "", uploadRoot: null },
+      { serverId: "   ", uploadRoot: null },
+      { serverId: "server-a" },
+      { serverId: "server-a", uploadRoot: "" },
+    ]) {
+      const response = await handleBrowserAutomationCommand(
+        { sender: host },
+        request,
+        invalidContext,
+      );
+      expect(response).toEqual({
+        requestId: "req-ipc-ctx",
+        ok: false,
+        error: {
+          code: "browser_unsupported",
+          message: expect.stringMatching(/context/i),
+          retryable: false,
+        },
+      });
+    }
   });
 });
 

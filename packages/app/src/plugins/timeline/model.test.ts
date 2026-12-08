@@ -20,6 +20,8 @@ function plugin(input: {
     sidebarItems: [],
     filePanels: [],
     workspacePanels: [],
+    actions: [],
+    keybindings: [],
     commandCenterItems: [],
     clientSlashCommands: [],
     attachmentSources: [],

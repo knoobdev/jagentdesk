@@ -2,6 +2,7 @@ import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { resolveAppClientInfo } from "@/devices/client-info";
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { createHostLogger } from "./host-logger";
+import { createAppFrameCodecs } from "./frame-codecs";
 import {
   nativeWebSocketFactory,
   defaultWebSocketFactory,
@@ -30,6 +31,7 @@ import {
   forgetUnreadableHost,
   type UnreadableHostEntries,
   upsertHostConnectionInProfiles,
+  isHostConnectionRemoved,
   registryHasConnection,
   type HostConnection,
   type HostProfile,
@@ -628,6 +630,7 @@ function createDefaultDeps(
         appVersion: resolveAppVersion() ?? undefined,
         runtimeGeneration,
         capabilities: appCapabilities,
+        frameCodecs: createAppFrameCodecs(),
         logger: createHostLogger(() => host.serverId),
       };
       if (connection.type === "routed") {
@@ -674,6 +677,16 @@ function createDefaultDeps(
       const proxyAddress = tailscaleAdapter.getProxyAddress?.(connection.tailnetAddress) ?? null;
       return new DaemonClient({
         ...base,
+        // The Tailscale proxy listens on loopback but carries the bytes across the tailnet, so
+        // list the codecs explicitly: a loopback URL alone would turn compression off (Paseo #12134).
+        ...(proxyAddress
+          ? {
+              capabilities: {
+                ...appCapabilities,
+                frame_codecs: base.frameCodecs.map((codec) => codec.id),
+              },
+            }
+          : {}),
         url: `${buildDaemonWebSocketUrl(proxyAddress ?? connection.tailnetAddress, {
           useTls: connection.useTls ?? false,
         })}?paired=1`,
@@ -700,6 +713,7 @@ function createDefaultDeps(
           ),
           reconnect: { enabled: false },
           appVersion: resolveAppVersion() ?? undefined,
+          frameCodecs: createAppFrameCodecs(),
         });
         try {
           await client.connect();
@@ -2359,6 +2373,11 @@ export class HostRuntimeStore {
     daemonPublicKeyB64: string;
     pairingCode?: string;
     label?: string;
+    /**
+     * Added by the app on its own (the desktop's daemon reported its tailnet route), not by the
+     * user. A connection the user removed stays removed (spec 15.12).
+     */
+    automatic?: boolean;
   }): Promise<HostProfile> {
     const tailnetAddress = normalizeHostPort(input.tailnetAddress);
     const useTls = input.useTls ?? false;
@@ -2367,11 +2386,16 @@ export class HostRuntimeStore {
       throw new Error("daemonPublicKeyB64 is required");
     }
     const explicitUseTls = input.useTls !== undefined;
+    const connectionId = useTls ? `tailnet:wss:${tailnetAddress}` : `tailnet:${tailnetAddress}`;
+    const existingHost = this.hosts.find((host) => host.serverId === input.serverId);
+    if (input.automatic && existingHost && isHostConnectionRemoved(existingHost, connectionId)) {
+      return existingHost;
+    }
     return this.upsertHostConnection({
       serverId: input.serverId,
       label: input.label,
       connection: {
-        id: useTls ? `tailnet:wss:${tailnetAddress}` : `tailnet:${tailnetAddress}`,
+        id: connectionId,
         type: "tailnet",
         tailnetAddress,
         ...(explicitUseTls ? { useTls } : {}),
@@ -2458,6 +2482,22 @@ export class HostRuntimeStore {
     await this.updateHost(serverId, (host) => ({ ...host, label }));
   }
 
+  /**
+   * Stores a daemon password change (Paseo #11892) on this host's Direct TCP routes, which then
+   * reconnect with it. Relay, Tailscale and local socket/pipe routes never carry the password.
+   * `null` or an empty password removes it.
+   */
+  async setHostDirectPassword(serverId: string, password: string | null): Promise<void> {
+    await this.updateHost(serverId, (host) => ({
+      ...host,
+      connections: host.connections.map((connection) => {
+        if (connection.type !== "directTcp") return connection;
+        const { password: _previous, ...rest } = connection;
+        return password ? { ...rest, password } : rest;
+      }),
+    }));
+  }
+
   async setHostColor(serverId: string, color: HostColor): Promise<void> {
     await this.updateHostAppearance(serverId, (host) => ({
       ...host,
@@ -2529,12 +2569,33 @@ export class HostRuntimeStore {
     await this.persistHosts();
   }
 
+  /**
+   * The host's "Enable Tailscale" switch was turned back on: its Tailscale connections may be
+   * added automatically again (spec 15.12).
+   */
+  async allowRemovedTailnetConnections(serverId: string): Promise<void> {
+    const host = this.hosts.find((candidate) => candidate.serverId === serverId);
+    const removed = host?.removedConnectionIds ?? [];
+    const kept = removed.filter((id) => !id.startsWith("tailnet:"));
+    if (!host || kept.length === removed.length) return;
+    const next = this.hosts.map((entry) => {
+      if (entry.serverId !== serverId) return entry;
+      const { removedConnectionIds: _removed, ...rest } = entry;
+      return kept.length > 0 ? { ...rest, removedConnectionIds: kept } : rest;
+    });
+    this.setHostsAndSync(next);
+    await this.persistHosts();
+  }
+
   async removeConnection(serverId: string, connectionId: string): Promise<void> {
     const host = this.hosts.find((candidate) => candidate.serverId === serverId);
     if (host?.connections.length === 1 && host.connections[0]?.id === connectionId) {
       await this.removeHost(serverId);
       return;
     }
+    const removedTailnet = host?.connections.some(
+      (conn) => conn.id === connectionId && conn.type === "tailnet",
+    );
     const now = new Date().toISOString();
     const next = this.hosts
       .map((daemon) => {
@@ -2550,10 +2611,17 @@ export class HostRuntimeStore {
           daemon.preferredConnectionId === connectionId
             ? (remaining[0]?.id ?? null)
             : daemon.preferredConnectionId;
+        // A Tailscale route the desktop re-adds on its own would come back on the next launch;
+        // remember the removal so it sticks (spec 15.12).
+        const removedConnectionIds =
+          removedTailnet && !daemon.removedConnectionIds?.includes(connectionId)
+            ? [...(daemon.removedConnectionIds ?? []), connectionId]
+            : daemon.removedConnectionIds;
         return {
           ...daemon,
           connections: remaining,
           preferredConnectionId: preferred,
+          ...(removedConnectionIds ? { removedConnectionIds } : {}),
           updatedAt: now,
         } satisfies HostProfile;
       })
@@ -3338,6 +3406,7 @@ export interface HostMutations {
     pairingCode?: string;
     label?: string;
   }) => Promise<HostProfile>;
+  allowRemovedTailnetConnections: (serverId: string) => Promise<void>;
   upsertConnectionFromOffer: (
     offer: ConnectionOffer,
     label?: string,
@@ -3349,6 +3418,7 @@ export interface HostMutations {
     pairingCode?: string,
   ) => Promise<HostProfile | null>;
   renameHost: (serverId: string, label: string) => Promise<void>;
+  setHostDirectPassword: (serverId: string, password: string | null) => Promise<void>;
   setHostColor: (serverId: string, color: HostColor) => Promise<void>;
   setHostIcon: (serverId: string, icon: HostIcon | null) => Promise<void>;
   setHostBadgeDisplay: (serverId: string, badgeDisplay: HostBadgeDisplay) => Promise<void>;
@@ -3364,11 +3434,14 @@ export function useHostMutations(): HostMutations {
       upsertDirectConnection: (input) => store.upsertDirectConnection(input),
       probeAndUpsertDirectConnection: (input) => store.probeAndUpsertDirectConnection(input),
       upsertTailnetConnection: (input) => store.upsertTailnetConnection(input),
+      allowRemovedTailnetConnections: (serverId) => store.allowRemovedTailnetConnections(serverId),
       upsertConnectionFromOffer: (offer, label, code) =>
         store.upsertConnectionFromOffer(offer, label, code),
       upsertConnectionFromOfferUrl: (url, label, code) =>
         store.upsertConnectionFromOfferUrl(url, label, code),
       renameHost: (serverId, label) => store.renameHost(serverId, label),
+      setHostDirectPassword: (serverId, password) =>
+        store.setHostDirectPassword(serverId, password),
       setHostColor: (serverId, color) => store.setHostColor(serverId, color),
       setHostIcon: (serverId, icon) => store.setHostIcon(serverId, icon),
       setHostBadgeDisplay: (serverId, badgeDisplay) =>

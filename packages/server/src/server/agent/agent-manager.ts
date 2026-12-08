@@ -17,6 +17,7 @@ import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
 import { readLastAssistantMessage } from "./assistant-message.js";
 import { isDefaultAgentCreateConfigUnattended } from "./create-agent-mode.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
+import { DefaultProviderExecutableNotFoundError } from "./provider-launch-config.js";
 import { basename, resolve } from "node:path";
 import { stat } from "node:fs/promises";
 import {
@@ -1569,7 +1570,8 @@ export class AgentManager {
    * up (env, instructions, MCP servers, or tool definitions), or a built-in tool group turned on
    * or off for the host (spec 04 §27b.1), restarts the runtime on the same native session so this
    * turn already has the host's current tools. A plugin change that leaves the agent's launch as
-   * it was keeps the session, with its background work and subagents.
+   * it was keeps the session, with its background work and subagents; a changed plugin launch waits
+   * until that work ends.
    */
   async reloadStalePluginSession(agentId: string): Promise<void> {
     if (!(await this.needsPluginSessionReload(agentId)) && !this.pendingHostToolSetDiff(agentId))
@@ -1589,6 +1591,13 @@ export class AgentManager {
             { agentId, added: toolDiff.added, removed: toolDiff.removed },
             "Host tool groups changed; resuming the agent's session with the new tools",
           );
+        } else {
+          // A plugin change alone waits until the provider's background work and subagents end.
+          const session = this.getAgent(agentId)?.session;
+          if (!session || !(await this.canStopPluginSession(agentId, session))) return;
+          if (this.getAgent(agentId)?.session !== session || !this.isPluginSessionIdle(agentId)) {
+            return;
+          }
         }
         await this.reloadAgentSessionInternal(agentId);
       }),
@@ -1719,7 +1728,43 @@ export class AgentManager {
   private async needsPluginSessionReload(agentId: string): Promise<boolean> {
     const agent = this.getAgent(agentId);
     if (!agent || agent.lifecycle === "closed" || this.hasInFlightRun(agentId)) return false;
-    return (await this.refreshPluginTools(agentId)).stale;
+    return (await this.refreshPluginTools(agentId)).stale && this.isPluginSessionIdle(agentId);
+  }
+
+  private async canStopPluginSession(agentId: string, session: AgentSession): Promise<boolean> {
+    if (!session.canStopRuntime) return true;
+    try {
+      return await withTimeout(
+        session.canStopRuntime(),
+        10_000,
+        `Runtime safety probe timed out for ${agentId}`,
+      );
+    } catch (error) {
+      this.logger.debug(
+        { agentId, err: error },
+        "Could not confirm runtime safety for plugin reopen",
+      );
+      return false;
+    }
+  }
+
+  private isPluginSessionIdle(agentId: string): boolean {
+    const agent = this.getAgent(agentId);
+    if (!agent || agent.lifecycle === "closed" || this.hasInFlightRun(agentId)) return false;
+    const backgroundWorkItemCount = this.backgroundWork
+      .list(agentId)
+      .filter((item) => !isDaemonBackgroundWorkItem(item)).length;
+    const runningSubagentCount = this.providerSubagents
+      .list(agentId)
+      .filter((subagent) => subagent.status === "running").length;
+    if (backgroundWorkItemCount === 0 && runningSubagentCount === 0) return true;
+    // Reopening closes the provider process, and its shells, monitors and subagents with it. The session stays stale,
+    // so the first idle prompt after that work ends reopens it. Daemon-owned items (heartbeats) outlive the session.
+    this.logger.info(
+      { agentId, backgroundWorkItemCount, runningSubagentCount },
+      "Deferring stale plugin session reopen while background work is active",
+    );
+    return false;
   }
 
   getJAgentDeskToolPolicy(agentId: string): ProviderJAgentDeskToolsPolicy | undefined {
@@ -2048,6 +2093,10 @@ export class AgentManager {
           };
         } catch (error) {
           cancellation.abort(error);
+          // Some providers read history without a CLI, so only skip when listing needs one.
+          if (error instanceof DefaultProviderExecutableNotFoundError) {
+            return { sessions: [], error: null };
+          }
           this.logger.warn(
             { err: error, provider },
             "Failed to list importable sessions for provider",
@@ -4615,7 +4664,8 @@ export class AgentManager {
       return;
     }
 
-    await this.writeStoredMetadata(agentId, updates);
+    const record = await this.writeStoredMetadata(agentId, updates);
+    if (!record.internal) this.dispatchStoredAgentState(record);
   }
 
   private async runLifecycleMutation<T>(agentId: string, mutation: () => Promise<T>): Promise<T> {

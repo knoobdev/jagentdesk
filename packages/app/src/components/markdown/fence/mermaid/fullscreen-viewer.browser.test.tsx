@@ -4,6 +4,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, expect, it, vi } from "vitest";
 import { WindowLayoutProvider, WindowLayoutSurface } from "@/window-layout";
 import { MermaidFullscreenViewer } from "./fullscreen-viewer.web";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 
 vi.stubGlobal("React", React);
 const statusBarInsets = { top: 32, right: 0, bottom: 20, left: 0 };
@@ -19,17 +20,19 @@ afterEach(() => {
 it("keeps the close button below the status bar when opened from a wide layout", async () => {
   await act(async () => {
     root.render(
-      <SafeAreaInsetsContext.Provider value={statusBarInsets}>
-        <WindowLayoutProvider>
-          <WindowLayoutSurface compact={false} style={surfaceStyle}>
-            <MermaidFullscreenViewer
-              source={"graph TD\n  A --> B"}
-              colorScheme="light"
-              onClose={noClose}
-            />
-          </WindowLayoutSurface>
-        </WindowLayoutProvider>
-      </SafeAreaInsetsContext.Provider>,
+      <TestActionRegistries>
+        <SafeAreaInsetsContext.Provider value={statusBarInsets}>
+          <WindowLayoutProvider>
+            <WindowLayoutSurface compact={false} style={surfaceStyle}>
+              <MermaidFullscreenViewer
+                source={"graph TD\n  A --> B"}
+                colorScheme="light"
+                onClose={noClose}
+              />
+            </WindowLayoutSurface>
+          </WindowLayoutProvider>
+        </SafeAreaInsetsContext.Provider>
+      </TestActionRegistries>,
     );
   });
 

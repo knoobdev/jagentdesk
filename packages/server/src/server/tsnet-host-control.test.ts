@@ -122,6 +122,7 @@ function options(overrides: Partial<TsnetListenerOptions> = {}): TsnetListenerOp
     stateDir: join(home, "tailscale"),
     statusFile: join(home, "tailscale-status.json"),
     signedOutMarkerFile: join(home, "tailscale-signed-out.json"),
+    disabledMarkerFile: join(home, "tailscale-disabled.json"),
     attachSocket: async () => {},
     ...overrides,
   };
@@ -451,6 +452,131 @@ describe("signed out across a restart", () => {
     await listener.start();
     bridge.state(RUNNING_REPORT);
     await expect(listener.login()).rejects.toMatchObject({ code: "tsnet_already_running" });
+    await listener.stop();
+  });
+});
+
+async function openIngress(headers: Record<string, string> = {}): Promise<WebSocket> {
+  const status = JSON.parse(readFileSync(join(home, "tailscale-status.json"), "utf8"));
+  const client = new WebSocket(`ws://${status.tailnetProxyAddress}/ws`, { headers });
+  await new Promise<void>((resolve, reject) => {
+    client.once("open", () => resolve());
+    client.once("error", reject);
+  });
+  return client;
+}
+
+describe("Enable Tailscale switch (15.12, 2026-12-07)", () => {
+  test("off closes the tailnet, stops the node without a logout and keeps the login", async () => {
+    writeSignedInState(join(home, "tailscale"));
+    const bridge = createFakeBridge();
+    const listener = createTsnetListener(
+      options({ spawnBridge: () => bridge as unknown as ChildProcess }),
+    );
+    await listener.start();
+    bridge.state(RUNNING_REPORT);
+    bridge.say("TSNET_READY workstation.example-tailnet.ts.net");
+    expect(listener.getStatus()).toMatchObject({ state: "running", enabled: true });
+    const peer = await openIngress();
+    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+      peer.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+    });
+    const broadcasts: string[] = [];
+    listener.onStatusChange(() => broadcasts.push(listener.getStatus().state));
+
+    const result = await listener.setEnabled(false);
+
+    expect(result).toMatchObject({
+      state: "stopped",
+      enabled: false,
+      nodeName: "workstation",
+      account: "owner@example.test",
+    });
+    expect(await closed).toEqual({ code: 4503, reason: "tailscale_offline_host" });
+    expect(bridge.killed).toBe(true);
+    expect(bridge.commands).toEqual([]);
+    expect(broadcasts).toEqual(["stopped"]);
+    expect(listener.getDirectAddress()).toBeNull();
+    expect(existsSync(join(home, "tailscale", "tailscaled.state"))).toBe(true);
+    expect(existsSync(join(home, "tailscale-disabled.json"))).toBe(true);
+    const file = JSON.parse(readFileSync(join(home, "tailscale-status.json"), "utf8"));
+    expect(file).toMatchObject({ connected: false, enabled: false, tailnetProxyAddress: null });
+    await listener.stop();
+  });
+
+  test("a host switched off stays off on a tailnet-mode launch with an auth key; on starts it", async () => {
+    writeSignedInState(join(home, "tailscale"));
+    writeFileSync(join(home, "tailscale-disabled.json"), "{}");
+    process.env.JAGENTDESK_TAILSCALE_ENABLED = "1";
+    process.env.JAGENTDESK_TAILSCALE_INTERACTIVE = "1";
+    const spawned: FakeBridge[] = [];
+    const listener = createTsnetListener(
+      options({
+        authKey: "tskey-test-not-real",
+        spawnBridge: () => {
+          const bridge = createFakeBridge();
+          spawned.push(bridge);
+          return bridge as unknown as ChildProcess;
+        },
+      }),
+    );
+    await listener.start();
+    expect(spawned).toHaveLength(0);
+    expect(listener.getStatus()).toMatchObject({ state: "stopped", enabled: false });
+
+    const status = await listener.setEnabled(true);
+    expect(spawned).toHaveLength(1);
+    expect(status).toMatchObject({ state: "starting", enabled: true });
+    expect(existsSync(join(home, "tailscale-disabled.json"))).toBe(false);
+    // On again while it runs changes nothing.
+    await listener.setEnabled(true);
+    expect(spawned).toHaveLength(1);
+    await listener.stop();
+  });
+
+  test("Start and sign-in also turn the switch back on", async () => {
+    writeFileSync(join(home, "tailscale-disabled.json"), "{}");
+    const listener = createTsnetListener(
+      options({ spawnBridge: () => createFakeBridge() as unknown as ChildProcess }),
+    );
+    await listener.start();
+    await listener.login();
+    expect(existsSync(join(home, "tailscale-disabled.json"))).toBe(false);
+    expect(listener.getStatus().enabled).toBe(true);
+    await listener.stop();
+  });
+});
+
+describe("tailnet ingress", () => {
+  test("a dial without the bridge's token is this machine's own; a bridged peer is not", async () => {
+    const attached: Array<Record<string, unknown> | undefined> = [];
+    let token = "";
+    const listener = createTsnetListener(
+      options({
+        spawnBridge: (_binary, _args, env) => {
+          token = env.JAGENTDESK_TSNET_INGRESS_TOKEN ?? "";
+          return createFakeBridge() as unknown as ChildProcess;
+        },
+        attachSocket: async (_ws, metadata) => {
+          attached.push(metadata as Record<string, unknown> | undefined);
+        },
+      }),
+    );
+    await listener.start();
+    expect(token).not.toBe("");
+    const own = await openIngress();
+    const bridged = await openIngress({
+      "x-jagentdesk-bridge": token,
+      "x-jagentdesk-node": "nPeer1",
+    });
+    const forged = await openIngress({ "x-jagentdesk-bridge": "not-the-token" });
+    await vi.waitFor(() => expect(attached).toHaveLength(3));
+    expect(attached).toEqual([
+      { transport: "tailnet", localDial: true },
+      { transport: "tailnet", tailnetNodeId: "nPeer1" },
+      { transport: "tailnet", localDial: true },
+    ]);
+    for (const socket of [own, bridged, forged]) socket.close();
     await listener.stop();
   });
 });

@@ -1,13 +1,23 @@
+import type { CommandCenterActiveSublist } from "@/command-center/sublist";
 import type { CommandCenterTab } from "@/command-center/tabs";
 import { create } from "zustand";
 import type { SidebarShortcutWorkspaceTarget } from "@/utils/sidebar-shortcuts";
 
 const SHORTCUT_BADGE_DELAY_MS = 150;
 
+export interface CommandCenterOpenOptions {
+  tab?: CommandCenterTab;
+  sublistId?: string;
+}
+
 interface KeyboardShortcutsState {
   commandCenterOpen: boolean;
+  /** The root tab the open command center shows. Every opening starts on the tab it asks for. */
   commandCenterTab: CommandCenterTab;
   setCommandCenterTab: (scope: CommandCenterTab) => void;
+  /** Active drill-down sub-list, or null at the root view. Cleared on close. */
+  commandCenterSublist: CommandCenterActiveSublist | null;
+  setCommandCenterSublist: (sublist: CommandCenterActiveSublist | null) => void;
   shortcutsDialogOpen: boolean;
   capturingShortcut: boolean;
   altDown: boolean;
@@ -16,7 +26,7 @@ interface KeyboardShortcutsState {
   /** Sidebar-visible workspace targets (up to 9), in top-to-bottom visual order. */
   sidebarShortcutWorkspaceTargets: SidebarShortcutWorkspaceTarget[];
 
-  setCommandCenterOpen: (open: boolean, scope?: CommandCenterTab) => void;
+  setCommandCenterOpen: (open: boolean, options?: CommandCenterOpenOptions) => void;
   setShortcutsDialogOpen: (open: boolean) => void;
   setCapturingShortcut: (capturing: boolean) => void;
   setAltDown: (down: boolean) => void;
@@ -52,6 +62,8 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
   commandCenterOpen: false,
   commandCenterTab: "all",
   setCommandCenterTab: (scope) => set({ commandCenterTab: scope }),
+  commandCenterSublist: null,
+  setCommandCenterSublist: (sublist) => set({ commandCenterSublist: sublist }),
   shortcutsDialogOpen: false,
   capturingShortcut: false,
   altDown: false,
@@ -59,8 +71,13 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
   showShortcutBadges: false,
   sidebarShortcutWorkspaceTargets: [],
 
-  setCommandCenterOpen: (open, scope = "all") =>
-    set({ commandCenterOpen: open, commandCenterTab: open ? scope : "all" }),
+  setCommandCenterOpen: (open, options) =>
+    set({
+      commandCenterOpen: open,
+      commandCenterTab: open ? (options?.tab ?? "all") : "all",
+      commandCenterSublist:
+        open && options?.sublistId ? { id: options.sublistId, openedDirectly: true } : null,
+    }),
   setShortcutsDialogOpen: (open) => set({ shortcutsDialogOpen: open }),
   setCapturingShortcut: (capturing) => set({ capturingShortcut: capturing }),
   setAltDown: (down) => {

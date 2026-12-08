@@ -1,5 +1,6 @@
 export { createHostChannelTransport } from "../hosts/index.js";
 export { HostTransportBudget } from "./buffering.js";
+import { createNodeDeflateRawCodec } from "@jagentdesk/protocol/node-frame-codec";
 import { HostTransportBudget } from "./buffering.js";
 import { WebSocket } from "ws";
 import type { SecurityMode } from "@jagentdesk/relay/e2ee";
@@ -172,6 +173,7 @@ export function createHostClient(
 ): DaemonClient {
   return new DaemonClient({
     ...config,
+    frameCodecs: config.frameCodecs ?? [createNodeDeflateRawCodec()],
     url: parseHostTarget(connection).url,
     transportFactory:
       config.transportFactory ?? createHostTransportFactory(connection, budget, dial),

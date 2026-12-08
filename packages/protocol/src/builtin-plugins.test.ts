@@ -30,7 +30,7 @@ it("lets the original client parse its feature list while new clients see the sa
   ]);
 });
 
-it("parses an older daemon's list that still names the removed Figma and Activity graph built-ins", () => {
+it("parses an older daemon's list that still names the removed Figma, Activity graph and FigCraft built-ins", () => {
   const item = (id: string) => ({
     id,
     name: id,
@@ -42,7 +42,10 @@ it("parses an older daemon's list that still names the removed Figma and Activit
   });
   const response = BuiltinPluginListResponseSchema.parse({
     type: "plugins.builtin.list.response",
-    payload: { requestId: "r1", plugins: [item("docker"), item("figma"), item("activity-graph")] },
+    payload: {
+      requestId: "r1",
+      plugins: [item("docker"), item("figma"), item("activity-graph"), item("figcraft")],
+    },
   });
   expect(mergeBuiltinPluginWireState(response.payload).map((entry) => entry.id)).toEqual([
     "docker",

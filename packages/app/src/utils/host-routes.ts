@@ -1,5 +1,9 @@
 import { Buffer } from "buffer";
 import { buildAgentDeepLinkRoute } from "@jagentdesk/protocol/agent-deep-link";
+import {
+  INTERNAL_SETTINGS_SECTION_SLUGS,
+  type InternalSettingsSectionSlug,
+} from "@jagentdesk/protocol/internal-link";
 
 type NullableString = string | null | undefined;
 const BASE64_WORKSPACE_ID_PREFIX = "b64_";
@@ -637,18 +641,9 @@ export function resolveKnownHostRoute(input: {
 
 // Settings are split by ownership: these sections live on this device; host sections are the
 // daemon's own settings.
-export const SETTINGS_SECTION_SLUGS = [
-  "general",
-  "hosts",
-  "appearance",
-  "sidebar",
-  "chat",
-  "shortcuts",
-  "notifications",
-  "diagnostics",
-] as const;
+export const SETTINGS_SECTION_SLUGS = INTERNAL_SETTINGS_SECTION_SLUGS;
 
-export type SettingsSectionSlug = (typeof SETTINGS_SECTION_SLUGS)[number];
+export type SettingsSectionSlug = InternalSettingsSectionSlug;
 
 const LEGACY_SETTINGS_SECTION_SLUGS: Record<string, SettingsSectionSlug> = {
   connection: "hosts",

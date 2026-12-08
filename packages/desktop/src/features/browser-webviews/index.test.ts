@@ -3,7 +3,7 @@ import { JAGENTDESK_BROWSER_PROFILE_PARTITION } from "../browser-profile.js";
 import { getHostBrowserProxyPartition } from "../browser-proxy/partition.js";
 import {
   getJAgentDeskBrowserIdForWebContents,
-  getJAgentDeskBrowserWorkspaceId,
+  getJAgentDeskBrowserScope,
   isJAgentDeskBrowserWebviewAttach,
   prepareJAgentDeskBrowserWebContents,
   registerAttachedJAgentDeskBrowser,
@@ -100,17 +100,64 @@ describe("browser webview attachment", () => {
 
     const registered = registerAttachedJAgentDeskBrowser({
       browserId: "browser-proxied",
+      serverId: "remote-host-a",
       workspaceId: "workspace-remote",
       webContentsId: guest.id,
       sender: renderer,
       profileSession: localSession,
       isAllowedSession: (session) => session === proxiedSession,
+      hostSessionForServer: (serverId) => (serverId === "remote-host-a" ? proxiedSession : {}),
       findWebContents: () => guest,
     });
 
     expect(registered).toBe(true);
     expect(getJAgentDeskBrowserIdForWebContents(guest)).toBe("browser-proxied");
+    expect(getJAgentDeskBrowserScope("browser-proxied")).toEqual({
+      serverId: "remote-host-a",
+      workspaceId: "workspace-remote",
+    });
     unregisterJAgentDeskBrowser("browser-proxied");
+  });
+
+  test("rejects a host partition belonging to another serverId", () => {
+    const localSession = {};
+    const otherHostSession = {};
+    const renderer = new FakeRenderer(91);
+    const guest = new FakeBrowserGuest(911, renderer, otherHostSession);
+
+    const registered = registerAttachedJAgentDeskBrowser({
+      browserId: "browser-mismatched-host",
+      serverId: "remote-host-a",
+      workspaceId: "workspace-remote",
+      webContentsId: guest.id,
+      sender: renderer,
+      profileSession: localSession,
+      isAllowedSession: (session) => session === otherHostSession,
+      hostSessionForServer: (serverId) => (serverId === "remote-host-b" ? otherHostSession : {}),
+      findWebContents: () => guest,
+    });
+
+    expect(registered).toBe(false);
+    expect(getJAgentDeskBrowserIdForWebContents(guest)).toBeNull();
+  });
+
+  test("rejects a registration without a serverId", () => {
+    const profileSession = {};
+    const renderer = new FakeRenderer(92);
+    const guest = new FakeBrowserGuest(921, renderer, profileSession);
+
+    const registered = registerAttachedJAgentDeskBrowser({
+      browserId: "browser-no-server",
+      serverId: " ",
+      workspaceId: "workspace-a",
+      webContentsId: guest.id,
+      sender: renderer,
+      profileSession,
+      findWebContents: () => guest,
+    });
+
+    expect(registered).toBe(false);
+    expect(getJAgentDeskBrowserIdForWebContents(guest)).toBeNull();
   });
 
   test("binds explicit browser identity to the renderer that hosts the guest", () => {
@@ -120,6 +167,7 @@ describe("browser webview attachment", () => {
 
     const registered = registerAttachedJAgentDeskBrowser({
       browserId: "browser-a",
+      serverId: "local-host",
       workspaceId: "workspace-a",
       webContentsId: guest.id,
       sender: renderer,
@@ -129,7 +177,10 @@ describe("browser webview attachment", () => {
 
     expect(registered).toBe(true);
     expect(getJAgentDeskBrowserIdForWebContents(guest)).toBe("browser-a");
-    expect(getJAgentDeskBrowserWorkspaceId("browser-a")).toBe("workspace-a");
+    expect(getJAgentDeskBrowserScope("browser-a")).toEqual({
+      serverId: "local-host",
+      workspaceId: "workspace-a",
+    });
     unregisterJAgentDeskBrowser("browser-a");
   });
 
@@ -141,6 +192,7 @@ describe("browser webview attachment", () => {
 
     const registered = registerAttachedJAgentDeskBrowser({
       browserId: "browser-rejected-owner",
+      serverId: "local-host",
       workspaceId: "workspace-a",
       webContentsId: guest.id,
       sender: claimant,
@@ -159,6 +211,7 @@ describe("browser webview attachment", () => {
 
     const registered = registerAttachedJAgentDeskBrowser({
       browserId: "browser-rejected-profile",
+      serverId: "local-host",
       workspaceId: "workspace-a",
       webContentsId: guest.id,
       sender: renderer,
@@ -183,6 +236,7 @@ describe("browser webview attachment", () => {
 
     registerAttachedJAgentDeskBrowser({
       browserId: "browser-second",
+      serverId: "local-host",
       workspaceId: "workspace-second",
       webContentsId: secondGuest.id,
       sender: secondRenderer,
@@ -191,6 +245,7 @@ describe("browser webview attachment", () => {
     });
     registerAttachedJAgentDeskBrowser({
       browserId: "browser-first",
+      serverId: "local-host",
       workspaceId: "workspace-first",
       webContentsId: firstGuest.id,
       sender: firstRenderer,
@@ -217,6 +272,7 @@ describe("browser webview attachment", () => {
     ] as const) {
       registerAttachedJAgentDeskBrowser({
         browserId: "browser-shared-hosts",
+        serverId: "local-host",
         workspaceId: "workspace-shared",
         webContentsId: guest.id,
         sender: renderer,
@@ -229,7 +285,10 @@ describe("browser webview attachment", () => {
 
     expect(getJAgentDeskBrowserIdForWebContents(firstGuest)).toBeNull();
     expect(getJAgentDeskBrowserIdForWebContents(secondGuest)).toBe("browser-shared-hosts");
-    expect(getJAgentDeskBrowserWorkspaceId("browser-shared-hosts")).toBe("workspace-shared");
+    expect(getJAgentDeskBrowserScope("browser-shared-hosts")).toEqual({
+      serverId: "local-host",
+      workspaceId: "workspace-shared",
+    });
     unregisterJAgentDeskBrowser("browser-shared-hosts");
   });
 
@@ -240,6 +299,7 @@ describe("browser webview attachment", () => {
     prepareJAgentDeskBrowserWebContents(guest);
     registerAttachedJAgentDeskBrowser({
       browserId: "browser-cleanup",
+      serverId: "local-host",
       workspaceId: "workspace-cleanup",
       webContentsId: guest.id,
       sender: renderer,

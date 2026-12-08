@@ -33,10 +33,23 @@ export function useClientActivity({
   const onAppResumedRef = useRef(onAppResumed);
   onAppResumedRef.current = onAppResumed;
 
+  // The host runtime swaps its DaemonClient on a connection switch while this hook stays mounted
+  // (SessionProvider is keyed by server id), and the daemon resumes the same session for it. The
+  // tracker outlives that swap, so it always talks to the current client: heartbeats sent to the
+  // closed one were dropped, and the daemon kept the session's last visibility, e.g. "hidden"
+  // with the host stats row stuck at "–".
+  const clientRef = useRef(client);
+  clientRef.current = client;
+
   const trackerRef = useRef<ClientActivityTracker | null>(null);
   if (!trackerRef.current) {
     trackerRef.current = createClientActivityTracker({
-      client,
+      client: {
+        get isConnected() {
+          return clientRef.current.isConnected;
+        },
+        sendHeartbeat: (payload) => clientRef.current.sendHeartbeat(payload),
+      },
       deviceType: isWeb ? "web" : "mobile",
       initialFocusedAgentId: focusedAgentId,
       initialFocusedTerminalId: focusedTerminalId,

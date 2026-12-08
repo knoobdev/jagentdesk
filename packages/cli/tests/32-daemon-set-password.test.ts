@@ -120,6 +120,80 @@ try {
     await assert.rejects(readFile(join(pipedHome, "config.json"), "utf-8"));
     console.log("✓ piped stdin reports that a terminal is required\n");
   }
+
+  {
+    console.log("Test 5: --remove on a stopped daemon removes the hash from config.json");
+    const result = await runSetPasswordCommand(
+      { home: jagentdeskHome, remove: true },
+      {} as Command,
+    );
+    const config = JSON.parse(await readFile(join(jagentdeskHome, "config.json"), "utf-8"));
+    assert.strictEqual(result.data.action, "password_removed");
+    assert.strictEqual(result.data.appliedLive, false);
+    assert.strictEqual(config.daemon.auth, undefined);
+    assert.strictEqual(config.daemon.listen, "127.0.0.1:9999");
+    console.log("✓ --remove writes config.json without the password\n");
+  }
+
+  {
+    console.log("Test 6: a running daemon with live password support applies it over RPC");
+    const calls: Array<{ password: string | null; currentPassword?: string }> = [];
+    let closed = false;
+    const result = await runSetPasswordCommand(
+      {
+        home: jagentdeskHome,
+        promptPassword: promptSequence(["live-secret", "live-secret"]),
+        connectLiveClient: async () => ({
+          getLastServerInfoMessage: () => ({ features: { daemonPasswordManagement: true } }),
+          setDaemonPassword: async (input: {
+            password: string | null;
+            currentPassword?: string;
+          }) => {
+            calls.push(input);
+            return { passwordConfigured: true, disconnectedSessionCount: 2 };
+          },
+          close: async () => {
+            closed = true;
+          },
+        }),
+      },
+      {} as Command,
+    );
+    assert.deepStrictEqual(calls, [{ password: "live-secret" }]);
+    assert.strictEqual(closed, true);
+    assert.strictEqual(result.data.appliedLive, true);
+    assert.strictEqual(result.data.disconnectedSessionCount, 2);
+    assert.match(result.data.message, /Disconnected 2 other Direct sessions/);
+    const config = JSON.parse(await readFile(join(jagentdeskHome, "config.json"), "utf-8"));
+    assert.strictEqual(config.daemon.auth, undefined, "live path leaves config.json to the daemon");
+    console.log("✓ live RPC path used and config left to the daemon\n");
+  }
+
+  {
+    console.log("Test 7: an older running daemon gets config.json plus a restart hint");
+    const result = await runSetPasswordCommand(
+      {
+        home: jagentdeskHome,
+        promptPassword: promptSequence(["older-secret", "older-secret"]),
+        connectLiveClient: async () => ({
+          getLastServerInfoMessage: () => ({ features: {} }),
+          setDaemonPassword: async () => {
+            throw new Error("must not be called");
+          },
+          close: async () => undefined,
+        }),
+      },
+      {} as Command,
+    );
+    const config = JSON.parse(await readFile(join(jagentdeskHome, "config.json"), "utf-8"));
+    assert.strictEqual(result.data.appliedLive, false);
+    assert.match(result.data.message, /Restart the daemon/);
+    assert.strictEqual(
+      isBearerTokenValid({ password: config.daemon.auth.password, token: "older-secret" }),
+      true,
+    );
+    console.log("✓ older daemon falls back to config.json\n");
+  }
 } finally {
   await rm(root, { recursive: true, force: true });
 }

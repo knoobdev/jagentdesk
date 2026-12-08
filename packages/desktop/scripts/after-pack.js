@@ -57,23 +57,6 @@ function pruneNodePty(nodeModules, platform, arch) {
   }
 }
 
-// FigCraft's engine (ADR-0088, ~90 MB per platform): keep this installer's prebuild only, and
-// make sure it is there. A release build (JAGENTDESK_REQUIRE_FIGCRAFT_NATIVE=1) fails without it,
-// as native modules once shipped as empty folders; a local build only warns.
-function pruneFigcraftNative(nodeModules, platform, arch) {
-  const prebuilds = path.join(nodeModules, "@jagentdesk", "figcraft-native", "prebuilds");
-  pruneChildrenExcept(prebuilds, new Set([`${platform}-${arch}`]));
-  const module = path.join(prebuilds, `${platform}-${arch}`, "figcraft-native.node");
-  const size = fs.existsSync(module) ? fs.statSync(module).size : 0;
-  if (size > 1024 * 1024) {
-    console.log(`FigCraft engine: ${fmtMB(size)} (${platform}-${arch})`);
-    return;
-  }
-  const message = `FigCraft engine missing from this build: ${module}`;
-  if (process.env.JAGENTDESK_REQUIRE_FIGCRAFT_NATIVE === "1") throw new Error(message);
-  console.warn(`${message} (FigCraft will report it is unavailable)`);
-}
-
 function pruneSharpLibvips(nodeModules, platform, arch) {
   const prefix = `sharp-libvips-${platform}-${arch}`;
   const imgDir = path.join(nodeModules, "@img");
@@ -103,7 +86,6 @@ function pruneNativeModules(appOutDir, platform, arch) {
 
   pruneClaudeAgentSdk(nodeModules, platform, arch);
   pruneNodePty(nodeModules, platform, arch);
-  pruneFigcraftNative(nodeModules, platform, arch);
   pruneSharpLibvips(nodeModules, platform, arch);
 
   const after = dirSizeSync(nodeModules);

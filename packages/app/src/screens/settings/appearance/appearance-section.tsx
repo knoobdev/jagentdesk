@@ -45,6 +45,7 @@ import {
   usePluginThemeCatalog,
   type PluginThemeOption,
 } from "@/plugins/themes";
+import { DARK_VARIANT_THEMES, PRIMARY_THEMES } from "@/appearance/theme-catalog";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
 
@@ -59,6 +60,7 @@ const ThemedMoon = withUnistyles(Moon);
 const ThemedMonitor = withUnistyles(Monitor);
 const ThemedChevronDown = withUnistyles(ChevronDown);
 
+// The theme order is owned by the shared catalog, which the Command Center theme sub-list reads too.
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 type BuiltInTheme = Exclude<AppSettings["theme"], "plugin">;
@@ -78,16 +80,6 @@ function getThemeLabel(t: TFunction, value: BuiltInTheme): string {
   };
   return t(labelKeys[value]);
 }
-
-const PRIMARY_THEMES: readonly BuiltInTheme[] = ["gumloop", "light", "dark", "auto"];
-const DARK_VARIANT_THEMES: readonly BuiltInTheme[] = [
-  "gumloopDark",
-  "zinc",
-  "midnight",
-  "claude",
-  "ghostty",
-  "pureBlack",
-];
 
 // Platform default stacks can be the bare native tokens ("normal"/"monospace");
 // those read as a bug, so show a human label in the placeholder instead.

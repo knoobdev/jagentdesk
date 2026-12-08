@@ -1,9 +1,9 @@
-// MCP servers a built-in ships with (spec 46, spec 48.4). A feature registers one while it is on
-// (FigCraft's `figcraft-cli mcp --headless`); MCP Manager lists it as a built-in server whose
-// command cannot be edited and gives its tools (`mcp__<id>__<tool>`) to every agent. The feature
-// owns the processes: it decides how many run (FigCraft: one per agent, confined to the agent's
-// workspace, stopped after five idle minutes). Features never import each other, so this
-// registry is the core-declared meeting point. One registry per daemon, keyed by its config.
+// MCP servers a built-in ships with (spec 46, spec 48.4). A feature registers one while it is on;
+// MCP Manager lists it as a built-in server whose command cannot be edited and gives its tools
+// (`mcp__<id>__<tool>`) to every agent. The feature owns the processes: it decides how many run.
+// Features never import each other, so this registry is the core-declared meeting point. One
+// registry per daemon, keyed by its config. No built-in registers one since FigCraft was removed
+// (ADR-0091); the registry stays as MCP Manager's extension point.
 
 export interface PluginMcpTool {
   name: string;

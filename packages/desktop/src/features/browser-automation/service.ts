@@ -1,3 +1,4 @@
+import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve as resolvePath } from "node:path";
 import { Script } from "node:vm";
 
@@ -12,6 +13,7 @@ import type {
   BrowserAutomationNetworkLogEntry,
   BrowserViewInput,
 } from "@jagentdesk/protocol/browser-automation/rpc-schemas";
+import type { BrowserWorkspaceScope } from "../browser-webviews/registry.js";
 import { waitForActionableTarget, type ActionabilityResult } from "./actionability.js";
 import type { PointerFocusGuardResult } from "./focus-guard.js";
 import { BrowserSnapshotEngine } from "./snapshot-engine.js";
@@ -84,12 +86,16 @@ export interface TabCapturePageOptions {
   stayHidden?: boolean;
 }
 
+export interface AutomationExecutionContext {
+  serverId: string;
+  uploadRoot: string | null;
+}
+
 export interface BrowserRegistry {
-  listRegisteredBrowserIds(): string[];
-  listRegisteredBrowserIdsForWorkspace(workspaceId: string): string[];
+  listRegisteredBrowserIdsForWorkspace(scope: BrowserWorkspaceScope): string[];
   getTabContents(browserId: string): TabContents | null;
-  getBrowserWorkspaceId(browserId: string): string | null;
-  getWorkspaceActiveBrowserId(workspaceId: string): string | null;
+  getBrowserScope(browserId: string): BrowserWorkspaceScope | null;
+  getWorkspaceActiveBrowserId(scope: BrowserWorkspaceScope): string | null;
 }
 
 export type AutomationCommandPayload = BrowserAutomationExecuteResponse["payload"];
@@ -166,13 +172,13 @@ const DIALOG_FOLLOW_UP_MS = 150;
 /** Read or answer the dialog a tab is waiting on (ADR-0025). */
 async function executeDialog(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   action: "accept" | "dismiss" | "status",
   text: string | undefined,
   registry: BrowserRegistry,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) return target;
   const { contents } = target;
   if (!contents.getPendingDialog || !contents.answerDialog) {
@@ -335,21 +341,40 @@ function tabInfoFromContents(
 export function executeAutomationCommand(
   request: BrowserAutomationExecuteRequest,
   registry: BrowserRegistry,
+  context: AutomationExecutionContext,
   options?: { snapshotEngine?: BrowserSnapshotEngine },
 ): AutomationCommandPayload | Promise<AutomationCommandPayload> {
   const { requestId, command } = request;
-  const workspaceId = request.workspaceId;
+  const serverId = context.serverId.trim();
+  const workspaceId = request.workspaceId?.trim();
+  if (!serverId || !workspaceId) {
+    return fail(
+      requestId,
+      "browser_denied",
+      "Browser automation requires a server and workspace context.",
+    );
+  }
+  const scope: BrowserWorkspaceScope = { serverId, workspaceId };
   const snapshotEngine = options?.snapshotEngine ?? defaultSnapshotEngine;
   const handler = commandHandlers[command.command];
 
-  return handler({ request, command, requestId, workspaceId, registry, snapshotEngine });
+  return handler({
+    request,
+    command,
+    requestId,
+    scope,
+    uploadRoot: context.uploadRoot,
+    registry,
+    snapshotEngine,
+  });
 }
 
 interface CommandHandlerContext {
   request: BrowserAutomationExecuteRequest;
   command: BrowserAutomationCommand;
   requestId: string;
-  workspaceId: string | undefined;
+  scope: BrowserWorkspaceScope;
+  uploadRoot: string | null;
   registry: BrowserRegistry;
   snapshotEngine: BrowserSnapshotEngine;
 }
@@ -359,25 +384,24 @@ type CommandHandler = (
 ) => AutomationCommandPayload | Promise<AutomationCommandPayload>;
 
 const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandler> = {
-  list_tabs: ({ requestId, workspaceId, registry }) =>
-    executeListTabs(requestId, workspaceId, registry),
+  list_tabs: ({ requestId, scope, registry }) => executeListTabs(requestId, scope, registry),
   new_tab: ({ requestId }) =>
     fail(requestId, "browser_unsupported", "browser_new_tab is handled by the app runtime."),
-  snapshot: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  snapshot: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const snapshotCommand = command as Extract<BrowserAutomationCommand, { command: "snapshot" }>;
     return executeSnapshot(
       requestId,
-      workspaceId,
+      scope,
       snapshotCommand.args.browserId,
       registry,
       snapshotEngine,
     );
   },
-  click: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  click: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const clickCommand = command as Extract<BrowserAutomationCommand, { command: "click" }>;
     return executeClick(
       requestId,
-      workspaceId,
+      scope,
       clickCommand.args.browserId,
       clickCommand.args.ref,
       {
@@ -389,11 +413,11 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
       snapshotEngine,
     );
   },
-  fill: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  fill: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const fillCommand = command as Extract<BrowserAutomationCommand, { command: "fill" }>;
     return executeFill(
       requestId,
-      workspaceId,
+      scope,
       fillCommand.args.browserId,
       fillCommand.args.ref,
       fillCommand.args.value,
@@ -401,11 +425,11 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
       snapshotEngine,
     );
   },
-  wait: ({ command, requestId, workspaceId, registry }) => {
+  wait: ({ command, requestId, scope, registry }) => {
     const waitCommand = command as Extract<BrowserAutomationCommand, { command: "wait" }>;
     return executeWait(
       requestId,
-      workspaceId,
+      scope,
       waitCommand.args.browserId,
       {
         text: waitCommand.args.text,
@@ -415,11 +439,11 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
       registry,
     );
   },
-  type: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  type: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const typeCommand = command as Extract<BrowserAutomationCommand, { command: "type" }>;
     return executeType(
       requestId,
-      workspaceId,
+      scope,
       typeCommand.args.browserId,
       typeCommand.args.ref,
       typeCommand.args.text,
@@ -427,11 +451,11 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
       snapshotEngine,
     );
   },
-  keypress: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  keypress: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const keypressCommand = command as Extract<BrowserAutomationCommand, { command: "keypress" }>;
     return executeKeypress(
       requestId,
-      workspaceId,
+      scope,
       keypressCommand.args.browserId,
       keypressCommand.args.ref,
       keypressCommand.args.key,
@@ -439,80 +463,81 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
       snapshotEngine,
     );
   },
-  navigate: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  navigate: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const navigateCommand = command as Extract<BrowserAutomationCommand, { command: "navigate" }>;
     return executeNavigate(
       requestId,
-      workspaceId,
+      scope,
       navigateCommand.args.browserId,
       navigateCommand.args.url,
       registry,
       snapshotEngine,
     );
   },
-  back: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  back: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const backCommand = command as Extract<BrowserAutomationCommand, { command: "back" }>;
     return executeNavigationAction(
       requestId,
-      workspaceId,
+      scope,
       backCommand.args.browserId,
       "back",
       registry,
       snapshotEngine,
     );
   },
-  forward: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  forward: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const forwardCommand = command as Extract<BrowserAutomationCommand, { command: "forward" }>;
     return executeNavigationAction(
       requestId,
-      workspaceId,
+      scope,
       forwardCommand.args.browserId,
       "forward",
       registry,
       snapshotEngine,
     );
   },
-  reload: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  reload: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const reloadCommand = command as Extract<BrowserAutomationCommand, { command: "reload" }>;
     return executeNavigationAction(
       requestId,
-      workspaceId,
+      scope,
       reloadCommand.args.browserId,
       "reload",
       registry,
       snapshotEngine,
     );
   },
-  screenshot: ({ command, requestId, workspaceId, registry }) => {
+  screenshot: ({ command, requestId, scope, registry }) => {
     const screenshotCommand = command as Extract<
       BrowserAutomationCommand,
       { command: "screenshot" }
     >;
     return executeScreenshot(
       requestId,
-      workspaceId,
+      scope,
       screenshotCommand.args.browserId,
       screenshotCommand.args.fullPage,
       registry,
     );
   },
-  upload: ({ request, command, requestId, workspaceId, registry, snapshotEngine }) => {
+  upload: ({ request, command, requestId, scope, uploadRoot, registry, snapshotEngine }) => {
     const uploadCommand = command as Extract<BrowserAutomationCommand, { command: "upload" }>;
     return executeUpload(
       requestId,
       request.cwd,
-      workspaceId,
+      uploadRoot,
+      scope,
       uploadCommand.args.browserId,
       { ref: uploadCommand.args.ref, filePaths: uploadCommand.args.filePaths },
       registry,
       snapshotEngine,
     );
   },
-  select: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  select: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const selectCommand = command as Extract<BrowserAutomationCommand, { command: "select" }>;
     return executeSelect(
       requestId,
-      workspaceId,
+      scope,
       selectCommand.args.browserId,
       selectCommand.args.ref,
       selectCommand.args.value,
@@ -520,22 +545,22 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
       snapshotEngine,
     );
   },
-  hover: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  hover: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const hoverCommand = command as Extract<BrowserAutomationCommand, { command: "hover" }>;
     return executeHover(
       requestId,
-      workspaceId,
+      scope,
       hoverCommand.args.browserId,
       hoverCommand.args.ref,
       registry,
       snapshotEngine,
     );
   },
-  drag: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  drag: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const dragCommand = command as Extract<BrowserAutomationCommand, { command: "drag" }>;
     return executeDrag(
       requestId,
-      workspaceId,
+      scope,
       dragCommand.args.browserId,
       dragCommand.args.sourceRef,
       dragCommand.args.targetRef,
@@ -543,21 +568,21 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
       snapshotEngine,
     );
   },
-  logs: ({ command, requestId, workspaceId, registry }) => {
+  logs: ({ command, requestId, scope, registry }) => {
     const logsCommand = command as Extract<BrowserAutomationCommand, { command: "logs" }>;
     return executeLogs(
       requestId,
-      workspaceId,
+      scope,
       logsCommand.args.browserId,
       logsCommand.args.maxEntries,
       registry,
     );
   },
-  evaluate: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  evaluate: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const evaluateCommand = command as Extract<BrowserAutomationCommand, { command: "evaluate" }>;
     return executeEvaluate(
       requestId,
-      workspaceId,
+      scope,
       evaluateCommand.args.browserId,
       evaluateCommand.args.function,
       evaluateCommand.args.ref,
@@ -565,11 +590,11 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
       snapshotEngine,
     );
   },
-  scroll: ({ command, requestId, workspaceId, registry, snapshotEngine }) => {
+  scroll: ({ command, requestId, scope, registry, snapshotEngine }) => {
     const scrollCommand = command as Extract<BrowserAutomationCommand, { command: "scroll" }>;
     return executeScroll(
       requestId,
-      workspaceId,
+      scope,
       scrollCommand.args.browserId,
       scrollCommand.args.ref,
       scrollCommand.args.deltaX,
@@ -585,31 +610,32 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
   // Spec 04 §27f: the screencast needs the window that streams it, so ipc.ts runs it.
   view_screencast: ({ requestId }) =>
     fail(requestId, "browser_unsupported", "The live view is handled by the app window."),
-  view_input: ({ command, requestId, registry }) => {
+  view_input: ({ command, requestId, scope, registry }) => {
     const inputCommand = command as Extract<BrowserAutomationCommand, { command: "view_input" }>;
     return executeViewInput(
       requestId,
+      scope,
       inputCommand.args.browserId,
       inputCommand.args.input,
       registry,
     );
   },
-  dialog: ({ command, requestId, workspaceId, registry }) => {
+  dialog: ({ command, requestId, scope, registry }) => {
     const dialogCommand = command as Extract<BrowserAutomationCommand, { command: "dialog" }>;
     return executeDialog(
       requestId,
-      workspaceId,
+      scope,
       dialogCommand.args.browserId,
       dialogCommand.args.action,
       dialogCommand.args.text,
       registry,
     );
   },
-  cdp: ({ command, requestId, workspaceId, registry }) => {
+  cdp: ({ command, requestId, scope, registry }) => {
     const cdpCommand = command as Extract<BrowserAutomationCommand, { command: "cdp" }>;
     return executeCdp(
       requestId,
-      workspaceId,
+      scope,
       cdpCommand.args.browserId,
       cdpCommand.args.method,
       cdpCommand.args.params,
@@ -623,13 +649,13 @@ const commandHandlers: Record<BrowserAutomationCommand["command"], CommandHandle
 // browser (inject init scripts, author/attach extensions, use any CDP domain).
 async function executeCdp(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   method: string,
   params: Record<string, unknown> | undefined,
   registry: BrowserRegistry,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -668,13 +694,11 @@ interface ResolvedTabTarget {
 
 function executeListTabs(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   registry: BrowserRegistry,
 ): AutomationCommandPayload {
-  const browserIds = workspaceId
-    ? registry.listRegisteredBrowserIdsForWorkspace(workspaceId)
-    : registry.listRegisteredBrowserIds();
-  const activeBrowserId = workspaceId ? registry.getWorkspaceActiveBrowserId(workspaceId) : null;
+  const browserIds = registry.listRegisteredBrowserIdsForWorkspace(scope);
+  const activeBrowserId = registry.getWorkspaceActiveBrowserId(scope);
   const tabs: Array<ReturnType<typeof tabInfoFromContents>> = [];
 
   for (const browserId of browserIds) {
@@ -685,7 +709,7 @@ function executeListTabs(
           browserId,
           contents,
           activeBrowserId,
-          registry.getBrowserWorkspaceId(browserId),
+          registry.getBrowserScope(browserId)?.workspaceId ?? null,
         ),
       );
     }
@@ -696,14 +720,14 @@ function executeListTabs(
 
 async function executeSnapshot(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
   const target = resolveTabTarget({
     requestId,
-    workspaceId,
+    scope,
     browserId,
     registry,
   });
@@ -716,6 +740,7 @@ async function executeSnapshot(
       browserId: target.browserId,
       page: target.contents,
     });
+    const workspaceId = registry.getBrowserScope(target.browserId)?.workspaceId;
 
     return {
       requestId,
@@ -723,9 +748,7 @@ async function executeSnapshot(
       result: {
         command: "snapshot",
         browserId: target.browserId,
-        ...(registry.getBrowserWorkspaceId(target.browserId)
-          ? { workspaceId: registry.getBrowserWorkspaceId(target.browserId) ?? undefined }
-          : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         url: target.contents.getURL(),
         title: target.contents.getTitle(),
         ...snapshot,
@@ -736,14 +759,14 @@ async function executeSnapshot(
 
 async function executeClick(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   ref: string,
   options: ClickInputOptions,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -787,14 +810,14 @@ async function executeClick(
 
 async function executeFill(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   ref: string,
   value: string,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -814,14 +837,14 @@ async function executeFill(
 
 async function executeSelect(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   ref: string,
   value: string,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -845,13 +868,13 @@ async function executeSelect(
 
 async function executeHover(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   ref: string,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -890,14 +913,14 @@ async function executeHover(
 
 async function executeDrag(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   sourceRef: string,
   targetRef: string,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -955,12 +978,12 @@ async function executeDrag(
 
 async function executeLogs(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   maxEntries: number,
   registry: BrowserRegistry,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -989,14 +1012,14 @@ async function executeLogs(
 
 async function executeEvaluate(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   functionSource: string,
   ref: string | undefined,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1051,7 +1074,7 @@ async function executeEvaluate(
 
 async function executeScroll(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   ref: string | undefined,
   deltaX: number,
@@ -1059,7 +1082,7 @@ async function executeScroll(
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1200,12 +1223,12 @@ async function withPointerFocusGuard<T>(
 
 async function executeWait(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   condition: { text?: string; url?: string; timeoutMs?: number },
   registry: BrowserRegistry,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1259,14 +1282,14 @@ async function executeWait(
 
 async function executeType(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   ref: string | undefined,
   text: string,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1321,11 +1344,12 @@ async function executeType(
  */
 async function executeViewInput(
   requestId: string,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   input: BrowserViewInput,
   registry: BrowserRegistry,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId: undefined, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) return target;
   const { contents } = target;
   const done: AutomationCommandPayload = {
@@ -1378,14 +1402,14 @@ async function readViewportSize(contents: TabContents): Promise<{ width: number;
 
 async function executeKeypress(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   ref: string | undefined,
   key: string,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1428,13 +1452,13 @@ async function executeKeypress(
 
 async function executeNavigate(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   url: string,
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1463,13 +1487,13 @@ async function executeNavigate(
 
 async function executeNavigationAction(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   action: "back" | "forward" | "reload",
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1503,16 +1527,16 @@ async function executeNavigationAction(
 
 async function executeScreenshot(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   fullPage: boolean,
   registry: BrowserRegistry,
 ): Promise<AutomationCommandPayload> {
   if (fullPage) {
-    return executeFullPageScreenshot(requestId, workspaceId, browserId, registry);
+    return executeFullPageScreenshot(requestId, scope, browserId, registry);
   }
 
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1607,11 +1631,11 @@ async function getCdpLayoutMetrics(contents: TabContents): Promise<{
 
 async function executeFullPageScreenshot(
   requestId: string,
-  workspaceId: string | undefined,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   registry: BrowserRegistry,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
@@ -1676,17 +1700,25 @@ function isAllowedPageUrl(value: string): boolean {
 async function executeUpload(
   requestId: string,
   cwd: string | undefined,
-  workspaceId: string | undefined,
+  uploadRoot: string | null,
+  scope: BrowserWorkspaceScope,
   browserId: string,
   input: { ref: string; filePaths: string[] },
   registry: BrowserRegistry,
   snapshotEngine: BrowserSnapshotEngine,
 ): Promise<AutomationCommandPayload> {
-  const target = resolveTabTarget({ requestId, workspaceId, browserId, registry });
+  const target = resolveTabTarget({ requestId, scope, browserId, registry });
   if ("ok" in target) {
     return target;
   }
   return withDialogCapture(target, requestId, async () => {
+    if (!uploadRoot) {
+      return fail(
+        requestId,
+        "browser_unsupported",
+        "browser_upload is only supported for local workspaces.",
+      );
+    }
     if (!target.contents.sendDebugCommand) {
       return fail(requestId, "browser_unsupported", "browser_upload requires CDP");
     }
@@ -1713,11 +1745,7 @@ async function executeUpload(
     if (typeof backendNodeId !== "number" || backendNodeId <= 0) {
       return staleRefFailure(requestId, input.ref);
     }
-    const workspaceRoot = resolveUploadWorkspaceRoot(cwd);
-    if (!workspaceRoot) {
-      return fail(requestId, "browser_unsupported", "browser_upload requires request cwd");
-    }
-    const filePaths = resolveWorkspaceFilePaths(input.filePaths, workspaceRoot);
+    const filePaths = resolveWorkspaceFilePaths(input.filePaths, uploadRoot, cwd);
     if (!filePaths) {
       return fail(
         requestId,
@@ -1743,16 +1771,55 @@ async function executeUpload(
   });
 }
 
-function resolveUploadWorkspaceRoot(cwd: string | undefined): string | null {
-  return cwd ? resolvePath(cwd) : null;
-}
-
-function resolveWorkspaceFilePaths(filePaths: string[], workspaceRoot: string): string[] | null {
-  const resolvedPaths = filePaths.map((filePath) =>
-    isAbsolute(filePath) ? resolvePath(filePath) : resolvePath(workspaceRoot, filePath),
-  );
-  if (resolvedPaths.some((filePath) => !isPathInsideDirectory(filePath, workspaceRoot))) {
+/**
+ * Uploads read only regular files inside the workspace directory the app vouched for, after
+ * resolving symlinks (Paseo #11893). A relative path resolves from the agent's cwd, which must
+ * itself sit inside that directory.
+ */
+function resolveWorkspaceFilePaths(
+  filePaths: string[],
+  uploadRoot: string,
+  cwd: string | undefined,
+): string[] | null {
+  let canonicalRoot: string;
+  try {
+    canonicalRoot = realpathSync(uploadRoot);
+    if (!statSync(canonicalRoot).isDirectory()) {
+      return null;
+    }
+  } catch {
     return null;
+  }
+
+  let baseDir = canonicalRoot;
+  const trimmedCwd = cwd?.trim();
+  if (trimmedCwd) {
+    try {
+      const canonicalCwd = realpathSync(trimmedCwd);
+      if (!isPathInsideDirectory(canonicalCwd, canonicalRoot)) {
+        return null;
+      }
+      baseDir = canonicalCwd;
+    } catch {
+      return null;
+    }
+  }
+
+  const resolvedPaths: string[] = [];
+  for (const filePath of filePaths) {
+    const candidate = isAbsolute(filePath) ? resolvePath(filePath) : resolvePath(baseDir, filePath);
+    try {
+      const canonicalPath = realpathSync(candidate);
+      if (
+        !isPathInsideDirectory(canonicalPath, canonicalRoot) ||
+        !statSync(canonicalPath).isFile()
+      ) {
+        return null;
+      }
+      resolvedPaths.push(canonicalPath);
+    } catch {
+      return null;
+    }
   }
   return resolvedPaths;
 }
@@ -1984,12 +2051,17 @@ const NETWORK_PERFORMANCE_SCRIPT = String.raw`(() => {
 
 function resolveTabTarget(input: {
   requestId: string;
-  workspaceId: string | undefined;
+  scope: BrowserWorkspaceScope;
   browserId: string;
   registry: BrowserRegistry;
 }): ResolvedTabTarget | FailurePayload {
-  const { requestId, workspaceId, browserId, registry } = input;
-  if (workspaceId && registry.getBrowserWorkspaceId(browserId) !== workspaceId) {
+  const { requestId, scope, browserId, registry } = input;
+  const tabScope = registry.getBrowserScope(browserId);
+  if (
+    !tabScope ||
+    tabScope.serverId !== scope.serverId ||
+    tabScope.workspaceId !== scope.workspaceId
+  ) {
     return fail(requestId, "browser_tab_not_found", `No browser tab found for ID: ${browserId}`);
   }
 

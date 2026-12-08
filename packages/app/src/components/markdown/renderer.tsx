@@ -26,7 +26,7 @@ import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
 
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
 type AssistantFileLinkActions = ReturnType<typeof useAssistantFileLinkActions>;
-const MD4C_FLAGS = { latexMath: false, hardSoftBreaks: true, admonitions: true };
+const MD4C_FLAGS = { latexMath: true, hardSoftBreaks: true, admonitions: true };
 
 /**
  * `withUnistyles` calls its mapping on every render. A new `markdownStyle` object each reveal frame

@@ -6,6 +6,8 @@ import {
   type PluginThemeContribution,
 } from "@jagentdesk/plugin";
 import {
+  type PluginCommandCenterActionItem,
+  type PluginActionContribution,
   type PluginFilePanelContribution,
   type PluginSidebarItemContribution,
   type PluginCommandCenterItemContribution,
@@ -27,6 +29,21 @@ export type EvaluatedPluginWorkspacePanelContribution = PluginWorkspacePanelCont
   context: "workspace" | "agent";
   locations: readonly PluginPanelLocation[];
 };
+
+/**
+ * An `addAction` registration, with a bare id and a validated icon. Its text is localized at
+ * registration, like every other contribution here.
+ */
+export type PluginActionEntry = PluginActionContribution;
+
+/** An `addKeybinding` registration, with bare ids and its default id filled in. */
+export interface PluginKeybindingEntry {
+  id: string;
+  action: string;
+  combo: string;
+  /** A bare scope name from `when: { scope }`. */
+  scope?: string;
+}
 
 export interface EvaluatedPlugin {
   sidebarViews?: import("@jagentdesk/plugin/client").PluginSidebarViewContribution[];
@@ -55,8 +72,9 @@ export interface EvaluatedPlugin {
   newWorkspaceItems: PluginNewWorkspaceItemContribution[];
 
   workspacePanels: EvaluatedPluginWorkspacePanelContribution[];
-
-  commandCenterItems: PluginCommandCenterItemContribution[];
+  actions: PluginActionEntry[];
+  keybindings: PluginKeybindingEntry[];
+  commandCenterItems: (PluginCommandCenterItemContribution | PluginCommandCenterActionItem)[];
 
   clientSlashCommands: PluginClientSlashCommandContribution[];
 

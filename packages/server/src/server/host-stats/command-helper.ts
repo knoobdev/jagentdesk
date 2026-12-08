@@ -10,6 +10,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 const END_MARKER = "__jagentdesk_host_stats_end__";
 const DEFAULT_TIMEOUT_MS = 1500;
 const DEFAULT_IDLE_EXIT_MS = 30_000;
+/** A helper that outlives SIGTERM (stuck in the kernel, a trapped signal) gets SIGKILL after this. */
+const FORCE_KILL_AFTER_MS = 1000;
 
 export interface LineCommandHelperOptions {
   /** Command name → shell command line. Only these names are ever written to the helper. */
@@ -52,18 +54,34 @@ export class LineCommandHelper {
     return this.child?.pid ?? null;
   }
 
-  /** Runs one named command in the helper and resolves with its stdout. Requests run in order. */
+  /**
+   * Runs one named command in the helper and resolves with its stdout. Requests run in order.
+   * Every request settles: with the answer, or with an error once the helper exits, fails to
+   * spawn or takes longer than `timeoutMs`; the helper is then dropped and the next request
+   * starts a new one.
+   */
   run(name: string): Promise<string> {
     if (!this.names.has(name)) return Promise.reject(new Error(`Unknown helper command: ${name}`));
-    const child = this.ensureChild();
+    let child: ChildProcess;
+    try {
+      child = this.ensureChild();
+    } catch (error) {
+      // spawn throws synchronously for some errnos (ENOMEM under memory pressure).
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
     this.clearIdleTimer();
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.fail(new Error(`Host stats helper did not answer "${name}" in ${this.timeoutMs} ms`));
+        if (this.child === child)
+          this.fail(
+            new Error(`Host stats helper did not answer "${name}" in ${this.timeoutMs} ms`),
+          );
       }, this.timeoutMs);
       timer.unref?.();
       this.pending.push({ resolve, reject, timer });
-      child.stdin?.write(`${name}\n`);
+      child.stdin?.write(`${name}\n`, (error) => {
+        if (error && this.child === child) this.fail(error);
+      });
     });
   }
 
@@ -73,17 +91,29 @@ export class LineCommandHelper {
   }
 
   private ensureChild(): ChildProcess {
-    if (this.child) return this.child;
+    const current = this.child;
+    if (current && isUsable(current)) return current;
+    // A helper that died without its exit being seen yet would swallow the request.
+    if (current) this.fail(new Error("Host stats helper exited"));
     const child = spawn(this.shell, ["-c", this.script], {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
     });
     child.unref();
     child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => this.receive(chunk));
+    // Only the current helper answers: a helper given up on (timed out, then killed) can still
+    // print its late answer, which would otherwise resolve the next helper's request.
+    child.stdout?.on("data", (chunk: string) => {
+      if (this.child === child) this.receive(chunk);
+    });
+    child.stdout?.on("close", () => {
+      if (this.child === child) this.fail(new Error("Host stats helper closed its output"));
+    });
     (child.stdout as { unref?: () => void } | null)?.unref?.();
     (child.stdin as { unref?: () => void } | null)?.unref?.();
-    child.stdin?.on("error", () => undefined);
+    child.stdin?.on("error", (error) => {
+      if (this.child === child) this.fail(error);
+    });
     child.on("error", (error) => {
       if (this.child === child) this.fail(error);
     });
@@ -117,7 +147,7 @@ export class LineCommandHelper {
     this.child = null;
     this.buffer = "";
     this.clearIdleTimer();
-    if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    if (child) stopChild(child);
     for (const request of this.pending.splice(0)) {
       clearTimeout(request.timer);
       request.reject(error);
@@ -134,4 +164,22 @@ export class LineCommandHelper {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
   }
+}
+
+function isRunning(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+function isUsable(child: ChildProcess): boolean {
+  return isRunning(child) && child.stdin !== null && child.stdin.writable;
+}
+
+function stopChild(child: ChildProcess): void {
+  if (!isRunning(child)) return;
+  child.kill("SIGTERM");
+  const force = setTimeout(() => {
+    if (isRunning(child)) child.kill("SIGKILL");
+  }, FORCE_KILL_AFTER_MS);
+  force.unref?.();
+  child.once("exit", () => clearTimeout(force));
 }

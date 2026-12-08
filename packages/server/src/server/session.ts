@@ -118,7 +118,6 @@ import {
   type BinaryFrame,
   encodePluginEventFrame,
   encodePluginOutputFrame,
-  PluginFrameOpcode,
 } from "@jagentdesk/protocol/binary-frames/index";
 import { CursorError } from "./pagination/cursor.js";
 import { SortablePager, type SortSpec } from "./pagination/sortable-pager.js";
@@ -270,7 +269,7 @@ import { DownloadTokenStore } from "./file-download/token-store.js";
 import type { PushNotifications } from "./push/index.js";
 import type { NotificationFeed } from "./notification-feed/feed.js";
 import type { BrowserTabViewer, BrowserTabViewers } from "./browser-tools/tab-viewers.js";
-import type { HostStatsSampler } from "./host-stats/sampler.js";
+import type { HostStatsSampler, HostStatsSubscription } from "./host-stats/sampler.js";
 import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
 import {
   archivePersistedWorkspaceRecord,
@@ -330,6 +329,7 @@ import {
 import { type ForgeService } from "../services/forge-service.js";
 import { type ProviderUsageService } from "../services/quota-fetcher/service.js";
 import {
+  compareWorkspaceObservationPriority,
   summarizeFetchWorkspacesEntries,
   workspaceIdsOnCheckout,
   WorkspaceDirectory,
@@ -409,12 +409,24 @@ const MAX_BACKGROUND_WORK_OUTPUTS_PER_SESSION = 8;
 /** ADR-0068: each one samples a process tree every 2 s, so a session keeps few open. */
 const MAX_BACKGROUND_WORK_ACTIVITIES_PER_SESSION = 4;
 const MAX_AGENT_PROGRESS_SUBSCRIPTIONS_PER_SESSION = 8;
+/**
+ * A client sends `client_heartbeat` every 15 s while connected, hidden or not. A hidden flag no
+ * heartbeat has confirmed for three intervals is not trusted over a client asking for host stats.
+ */
+const HIDDEN_FLAG_TRUST_MS = 45_000;
 
 /** A viewer's subscription to an agent's sampled state; `paused` while its client is hidden. */
 interface ViewStream {
   agentId: string;
   release: () => void;
   paused: boolean;
+}
+
+/** A `host.stats` subscription; `subscription` is null while its first reading is in flight. */
+interface OpenHostStats {
+  intervalMs: number | null;
+  subscription: HostStatsSubscription | null;
+  stop: () => void;
 }
 
 type AgentWorkEvent = Extract<AgentManagerEvent, { type: "agent_progress" | "background_work" }>;
@@ -895,8 +907,16 @@ export interface SessionOptions {
     includeInternal?: boolean;
   }) => import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot;
   observeConnectedClients?: (listener: () => void) => () => void;
-  /** The socket is on this machine (local IPC or loopback), not the tailnet or relay. */
-  isLocalChannel?: boolean;
+  getPasswordStatus?: () => { configured: boolean; managedByEnv: boolean };
+  setDaemonPassword?: (input: {
+    password: string | null;
+    currentPassword?: string;
+  }) => Promise<{ passwordConfigured: boolean; disconnectedSessionCount: number }>;
+  /**
+   * Whether the socket a request came in on is on this machine (local IPC or loopback), not the
+   * tailnet or relay. Asked per request: a session can hold several sockets at once.
+   */
+  isLocalSource?: (source: object | undefined) => boolean;
 }
 
 export type SessionLifecycleIntent =
@@ -1099,6 +1119,12 @@ function queuedReceiptFields(
   return messageId ? { messageId } : {};
 }
 
+// Every outbound message asks whether its type is a subscribable event. A zod parse of the enum
+// cost 13-31 us per message (it builds an error for every other type), on every stream update.
+const SESSION_EVENT_SUBSCRIPTIONS: ReadonlySet<string> = new Set(
+  SessionEventSubscriptionSchema.options,
+);
+
 export class Session {
   private readonly authorization: SessionAuthorization;
   private readonly connectedHostSession: ConnectedHostSession | null;
@@ -1187,7 +1213,6 @@ export class Session {
   private readonly speechModelsSession: SpeechModelsSession;
 
   private readonly sessionLogger: pino.Logger;
-  private readonly downloadTokenStore: DownloadTokenStore;
 
   private readonly jagentdeskHome: string;
 
@@ -1246,8 +1271,8 @@ export class Session {
     },
   };
   private readonly hostStats: HostStatsSampler | null;
-  /** This client's `host.stats` subscriptions, by subscription id, each with its stop. */
-  private readonly hostStatsSubscriptions = new Map<string, () => void>();
+  /** This client's `host.stats` subscriptions, by subscription id. */
+  private readonly hostStatsSubscriptions = new Map<string, OpenHostStats>();
   private registeredPushToken: string | null = null;
 
   private unsubscribeAgentEvents: (() => void) | null = null;
@@ -1282,7 +1307,10 @@ export class Session {
    * feed its screen stay registered but stop sampling until it shows again.
    */
   private viewStreamsHidden = false;
-  private readonly pausedHostStats = new Set<string>();
+  /** When the last `client_heartbeat` arrived; `viewStreamsHidden` is only as fresh as this. */
+  private lastHeartbeatAtMs: number | null = null;
+  /** Paused `host.stats` subscriptions with the interval each asked for. */
+  private readonly pausedHostStats = new Map<string, number | null>();
 
   private viewedTimelineAgentIds = new Set<string>();
 
@@ -1374,6 +1402,7 @@ export class Session {
   private readonly projectConfigSession: ProjectConfigSession;
 
   private readonly daemonSession: DaemonSession;
+  private readonly isLocalSource: SessionOptions["isLocalSource"];
 
   private readonly hubExecutionController: HubExecutionController | null;
 
@@ -1446,8 +1475,10 @@ export class Session {
       listConnectedDeviceIds,
       listConnectedClients,
       observeConnectedClients,
-      isLocalChannel,
+      getPasswordStatus,
+      setDaemonPassword,
     } = options;
+    this.isLocalSource = options.isLocalSource;
     this.clientId = clientId;
     this.scopes = [...scopes];
     const guestGrant = resolveGuestGrant(options);
@@ -1506,7 +1537,6 @@ export class Session {
       clientId: this.clientId,
       sessionId: this.sessionId,
     });
-    this.downloadTokenStore = downloadTokenStore;
     this.workspaceFilesSession = new WorkspaceFilesSession({
       host: {
         emit: (msg, source) => this.emitForSource(msg, source),
@@ -1754,7 +1784,8 @@ export class Session {
       listConnectedDeviceIds,
       listConnectedClients,
       observeConnectedClients,
-      isLocalChannel,
+      getPasswordStatus,
+      setDaemonPassword,
     });
     this.hubExecutionController = options.hubExecutionAgents
       ? new HubExecutionController({
@@ -1945,7 +1976,6 @@ export class Session {
         {
           ssh: this.sshService,
           ...(this.customProvidersService ? { customProviders: this.customProvidersService } : {}),
-          downloads: { issue: (input) => this.downloadTokenStore.issueToken(input) },
         },
       ),
       service: builtinServerRegistry.lookup(this.jagentdeskHome),
@@ -3276,7 +3306,7 @@ export class Session {
       () => this.dispatchAgentQueueMessage(msg, source),
       () => this.dispatchAgentDetachedMessage(msg),
       () => this.dispatchHubExecutionMessage(msg),
-      () => this.dispatchTsnetMessage(msg),
+      () => this.dispatchTsnetMessage(msg, source),
       () => this.dispatchCreationMessage(msg, source),
       () => this.dispatchMetadataMessage(msg),
       () => this.dispatchAgentLifecycleMessage(msg),
@@ -3830,12 +3860,18 @@ export class Session {
   }
 
   /** Settings → Host → Tailscale (spec 07.8.7). */
-  private dispatchTsnetMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+  private dispatchTsnetMessage(
+    msg: SessionInboundMessage,
+    source: object | undefined,
+  ): Promise<void> | undefined {
     switch (msg.type) {
       case "host.tsnet.get_status.request":
       case "host.tsnet.login.request":
       case "host.tsnet.logout.request":
-        return this.daemonSession.handleTsnetRequest(msg);
+      case "host.tsnet.set_enabled.request":
+        return this.daemonSession.handleTsnetRequest(msg, {
+          local: this.isLocalSource?.(source) === true,
+        });
       default:
         return undefined;
     }
@@ -3949,6 +3985,8 @@ export class Session {
         return this.daemonSession.handleGetPairingOfferRequest(msg);
       case "daemon.clients.list.request":
         return this.daemonSession.handleListClientsRequest(msg, this.delivery);
+      case "daemon.auth.password.set.request":
+        return this.daemonSession.handleSetPasswordRequest(msg);
       case "pairing.device.register.request":
         return this.daemonSession.handlePairingRegisterRequest(msg);
       case "pairing.device.cancel.request":
@@ -4590,13 +4628,30 @@ export class Session {
   ): Promise<void> {
     if (!this.hostStats) throw new Error("Host stats are not available on this host");
     const { subscriptionId } = msg;
+    const intervalMs = msg.intervalMs ?? null;
     let sample: HostStatsSample | null = null;
+    const open = this.hostStatsSubscriptions.get(subscriptionId);
+    // The app subscribes only while its row is on screen. A hidden flag that heartbeats stopped
+    // confirming is stale: a client that swapped its connection (same client id, so this session
+    // was resumed) can lose its heartbeats, and trusting the flag left the row at "–" for good.
+    if (this.viewStreamsHidden && this.isHiddenFlagStale()) {
+      this.sessionLogger.info(
+        { subscriptionId, lastHeartbeatAtMs: this.lastHeartbeatAtMs },
+        "Host stats subscribe after heartbeats stopped; treating the client as visible",
+      );
+      this.setViewStreamsHidden(false);
+    }
     if (this.viewStreamsHidden) {
       // Hidden client: keep the id; sampling starts when it shows again (spec 47.1).
       this.stopHostStats(subscriptionId);
-      this.pausedHostStats.add(subscriptionId);
+      this.pausedHostStats.set(subscriptionId, intervalMs);
+    } else if (open?.subscription) {
+      // Same id again: only the interval changes, the host's baseline reading stays.
+      open.intervalMs = intervalMs;
+      open.subscription.setIntervalMs(intervalMs);
+      sample = open.subscription.latest();
     } else {
-      sample = await this.openHostStats(subscriptionId);
+      sample = await this.openHostStats(subscriptionId, intervalMs);
     }
     this.emit({
       type: "host.stats.subscribe.response",
@@ -4605,29 +4660,47 @@ export class Session {
   }
 
   /** Subscribes `subscriptionId` to the shared sampler; resolves with its latest reading. */
-  private async openHostStats(subscriptionId: string): Promise<HostStatsSample | null> {
+  private async openHostStats(
+    subscriptionId: string,
+    intervalMs: number | null,
+  ): Promise<HostStatsSample | null> {
     const sampler = this.hostStats;
     if (!sampler) return null;
     this.stopHostStats(subscriptionId);
     // An unsubscribe (or the session closing) can land while the first reading is in flight.
     let cancelled = false;
-    this.hostStatsSubscriptions.set(subscriptionId, () => {
-      cancelled = true;
+    this.hostStatsSubscriptions.set(subscriptionId, {
+      intervalMs,
+      subscription: null,
+      stop: () => {
+        cancelled = true;
+      },
     });
-    const subscription = await sampler.subscribe((sample) =>
-      this.emit({ type: "host.stats", payload: { subscriptionId, sample } }),
+    const subscription = await sampler.subscribe(
+      (sample) => this.emit({ type: "host.stats", payload: { subscriptionId, sample } }),
+      { intervalMs },
     );
     if (cancelled || this.isCleanedUp) {
       subscription.unsubscribe();
       return null;
     }
-    this.hostStatsSubscriptions.set(subscriptionId, subscription.unsubscribe);
+    this.hostStatsSubscriptions.set(subscriptionId, {
+      intervalMs,
+      subscription,
+      stop: subscription.unsubscribe,
+    });
     return subscription.sample;
+  }
+
+  private isHiddenFlagStale(): boolean {
+    return (
+      this.lastHeartbeatAtMs === null || Date.now() - this.lastHeartbeatAtMs > HIDDEN_FLAG_TRUST_MS
+    );
   }
 
   private stopHostStats(subscriptionId: string): void {
     this.pausedHostStats.delete(subscriptionId);
-    this.hostStatsSubscriptions.get(subscriptionId)?.();
+    this.hostStatsSubscriptions.get(subscriptionId)?.stop();
     this.hostStatsSubscriptions.delete(subscriptionId);
   }
 
@@ -4675,27 +4748,15 @@ export class Session {
     return this.sessionId;
   }
 
-  public async handleBinaryFrame(binaryFrame: BinaryFrame, source?: object): Promise<void> {
+  public async handleBinaryFrame(
+    binaryFrame: Exclude<BinaryFrame, { kind: "plugin" }>,
+    source?: object,
+  ): Promise<void> {
     if (binaryFrame.kind === "host_route") {
       if (source) this.connectedHostSession?.binary(binaryFrame.frame, source);
       return;
     }
     if (!this.authorization.allowsPermission("workspace.write")) return;
-    if (binaryFrame.kind === "plugin") {
-      const frame = binaryFrame.frame;
-      if (frame.opcode !== PluginFrameOpcode.Input) return;
-      await this.handleMessage(
-        {
-          type: "plugin.rpc.invoke.request",
-          requestId: frame.requestId,
-          pluginId: frame.pluginId,
-          method: frame.method,
-          input: frame.payload,
-        },
-        source,
-      );
-      return;
-    }
     if (binaryFrame.kind === "file_transfer") {
       await this.workspaceFilesSession.handleFileTransferFrame(binaryFrame.frame);
       return;
@@ -6605,6 +6666,7 @@ export class Session {
       appVisible: msg.appVisible,
       appVisibilityChangedAt,
     };
+    this.lastHeartbeatAtMs = Date.now();
     this.setViewStreamsHidden(!msg.appVisible);
     if (msg.appVisible && focusedTerminalId) {
       void this.clearFocusedTerminalAttention(focusedTerminalId);
@@ -8247,7 +8309,11 @@ export class Session {
       }
 
       const payload = await this.listFetchWorkspacesEntries(request);
-      this.workspaceGitObserver.syncObservers(payload.entries);
+      // Visible, pinned, active and recently active workspaces register first, so their Git
+      // status and PR badges hydrate first after a cold start (Paseo #12339).
+      this.workspaceGitObserver.syncObservers(
+        [...payload.entries].sort(compareWorkspaceObservationPriority),
+      );
       this.sessionLogger.debug(
         {
           requestId: request.requestId,
@@ -10282,9 +10348,9 @@ export class Session {
     if (hidden === this.viewStreamsHidden || this.isCleanedUp) return;
     this.viewStreamsHidden = hidden;
     if (hidden) {
-      for (const subscriptionId of this.hostStatsSubscriptions.keys()) {
+      for (const [subscriptionId, open] of this.hostStatsSubscriptions) {
         this.stopHostStats(subscriptionId);
-        this.pausedHostStats.add(subscriptionId);
+        this.pausedHostStats.set(subscriptionId, open.intervalMs);
       }
       for (const subscriptionId of this.agentProgressSubscriptions.keys())
         this.pauseViewStream(this.agentProgressSubscriptions, subscriptionId);
@@ -10292,7 +10358,8 @@ export class Session {
         this.pauseViewStream(this.agentDetachedSubscriptions, subscriptionId);
       return;
     }
-    for (const subscriptionId of this.pausedHostStats) void this.resumeHostStats(subscriptionId);
+    for (const [subscriptionId, intervalMs] of this.pausedHostStats)
+      void this.resumeHostStats(subscriptionId, intervalMs);
     this.pausedHostStats.clear();
     for (const [subscriptionId, stream] of this.agentProgressSubscriptions)
       if (stream.paused) void this.resumeAgentProgress(subscriptionId, stream.agentId);
@@ -10307,9 +10374,9 @@ export class Session {
     streams.set(subscriptionId, { agentId: stream.agentId, release: () => {}, paused: true });
   }
 
-  private async resumeHostStats(subscriptionId: string): Promise<void> {
+  private async resumeHostStats(subscriptionId: string, intervalMs: number | null): Promise<void> {
     try {
-      const sample = await this.openHostStats(subscriptionId);
+      const sample = await this.openHostStats(subscriptionId, intervalMs);
       if (sample && this.hostStatsSubscriptions.has(subscriptionId))
         this.emit({ type: "host.stats", payload: { subscriptionId, sample } });
     } catch (error) {
@@ -11406,7 +11473,7 @@ export class Session {
     this.publishWorkspaceSetupProgress(msg);
     const event = msg.type === "status" ? `status.${msg.payload.status}` : msg.type;
     if (
-      SessionEventSubscriptionSchema.safeParse(event).success &&
+      SESSION_EVENT_SUBSCRIPTIONS.has(event) &&
       !("payload" in msg && "requestId" in msg.payload && typeof msg.payload.requestId === "string")
     ) {
       if (this.clientCapabilitiesBySource.size > 0 && this.onMessageToSource) {

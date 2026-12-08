@@ -11,7 +11,6 @@ import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
 import { signozCockpitStrings } from "./signoz-cockpit";
 import { sentryCockpitStrings } from "./sentry-cockpit";
-import { figcraftStrings } from "./figcraft";
 import { remoteDevicesStrings } from "./remote-devices";
 import { type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
@@ -28,7 +27,6 @@ export const es: TranslationResources = {
   sentry: sentryStrings.es,
   signozCockpit: signozCockpitStrings,
   sentryCockpit: sentryCockpitStrings,
-  figcraft: figcraftStrings,
   remoteDevices: remoteDevicesStrings,
   builtinPlugins: builtinPluginStrings,
   ssh: sshModuleStrings,
@@ -117,7 +115,7 @@ export const es: TranslationResources = {
       close: "Cerrar menú",
     },
     commandCenter: {
-      placeholder: "Buscar espacios de trabajo, archivos y acciones...",
+      placeholder: "Buscar espacios de trabajo y acciones...",
       noMatches: "No hay coincidencias",
       actions: "Comportamiento",
       workspaces: "Espacios de trabajo",
@@ -141,6 +139,15 @@ export const es: TranslationResources = {
       settingOn: "Activado",
       settingOff: "Desactivado",
       filePlaceholder: "Buscar archivos...",
+      modelPlaceholder: "Buscar modelos...",
+      profilePlaceholder: "Buscar perfiles...",
+      agent: "Agente",
+      searchFiles: "Buscar archivos",
+      switchModel: "Cambiar modelo",
+      applyProfile: "Aplicar perfil",
+      themePlaceholder: "Buscar temas...",
+      changeTheme: "Cambiar tema",
+      themeSearchKeywords: "tema cambiar tema apariencia color",
       searchingFiles: "Buscando archivos...",
       files: "Archivos",
       open: "Abrir {{name}}",
@@ -148,20 +155,23 @@ export const es: TranslationResources = {
       openInFocusedPane: "Abrir {{name}} en el panel enfocado",
       groupByProject: "Agrupar por proyecto",
       groupByStatus: "Agrupar por estado",
-      placeholderWithoutFiles: "Buscar espacios de trabajo y acciones...",
       workspacePlaceholder: "Buscar espacios de trabajo...",
       actionPlaceholder: "Buscar acciones...",
       recentWorkspaces: "Espacios de trabajo recientes",
       tabs: {
         all: "Todo",
         workspaces: "Espacios de trabajo",
-        files: "Archivos",
         actions: "Acciones",
       },
     },
   },
   composer: {
-    sendsWhenHostBack: "Se enviará cuando el host vuelva.",
+    connection: {
+      reconnectingTo: "Reconectando con {{hostName}}…",
+      offlineReconnecting: "{{hostName}} está sin conexión · Reconectando…",
+      cantReach: "No se puede conectar con {{hostName}}",
+      retry: "Reintentar",
+    },
     placeholders: {
       desktop: "Envíe un mensaje al agente, etiquete@fileso use/commandsy/skills",
       mobile: "Mensaje,@files,/commands",
@@ -205,6 +215,9 @@ export const es: TranslationResources = {
     },
     queue: {
       title: "Mensajes en cola",
+      waitingForHost: "En cola · se envía al reconectar",
+      offlineFull: "Hay demasiados mensajes esperando al host. Envía más cuando vuelva.",
+      sendFailed: "No se pudo enviar: {{error}}",
       edit: "Editar mensaje en cola",
       sendNow: "Enviar ahora el mensaje en cola",
       cancel: "Cancelar mensaje en cola",
@@ -323,7 +336,6 @@ export const es: TranslationResources = {
   },
   agentPanel: {
     states: {
-      hostOfflineReconnecting: "Host sin conexión · Reconectando…",
       historyWhenHostBack: "Los mensajes aparecerán cuando el host vuelva.",
       notFound: "Agentno encontrado",
       failedToLoad: "No se pudo cargar el agente",
@@ -646,6 +658,9 @@ export const es: TranslationResources = {
     },
   },
   workspace: {
+    linkActions: {
+      openFailed: "No se pudo abrir el enlace",
+    },
     route: {
       loading: "Cargando espacio de trabajo",
       connecting: "Conectando",
@@ -1448,6 +1463,7 @@ export const es: TranslationResources = {
         select: "Seleccionar",
         archive: "Archivo",
         archiveWorkspace: "Archivar espacio de trabajo",
+        markAsRead: "Marcar como leído",
         hideFromSidebar: "Ocultar de la barra lateral",
         archiving: "Archivando...",
         hiding: "Ocultación...",
@@ -1971,6 +1987,75 @@ export const es: TranslationResources = {
       hostDisconnected: "Hostno está conectado",
     },
   },
+  hostPasswordRefusal: {
+    requiredTitle: "Se requiere contraseña",
+    incorrectTitle: "Contraseña incorrecta",
+    description:
+      "{{hostName}} pide la contraseña del daemon en esta conexión directa. Introduce la contraseña actual para volver a conectarte.",
+    enterAction: "Introducir contraseña",
+    fieldLabel: "Contraseña del daemon",
+    connectAction: "Conectar",
+    connecting: "Conectando...",
+    errors: {
+      required: "Introduce la contraseña del daemon.",
+      incorrect: "No se aceptó esa contraseña.",
+    },
+  },
+  daemonPassword: {
+    access: {
+      title: "Acceso",
+      passwordLabel: "Contraseña",
+      passwordNotSetSummary: "Sin configurar",
+      passwordNotSetHint: "Cualquiera que pueda llegar a este host directamente puede conectarse",
+      passwordSetSummary: "Configurada",
+      passwordSetHint: "Necesaria para las conexiones directas",
+      passwordEnvSummary: "Definida por el entorno",
+      passwordEnvHint: "Controlada por JAGENTDESK_PASSWORD en este host",
+    },
+    password: {
+      setTitle: "Establecer contraseña",
+      changeTitle: "Cambiar contraseña",
+      removeTitle: "Eliminar contraseña",
+      setAction: "Establecer contraseña",
+      setting: "Estableciendo...",
+      saveAction: "Guardar contraseña",
+      saving: "Guardando...",
+      removeAction: "Eliminar contraseña",
+      removing: "Eliminando...",
+      show: "Mostrar contraseña",
+      hide: "Ocultar contraseña",
+      setInfo:
+        "Las demás conexiones directas se cierran de inmediato y necesitarán esta contraseña. Los dispositivos vinculados y este dispositivo siguen conectados.",
+      changeInfo:
+        "Las demás conexiones directas se cierran de inmediato y necesitarán la nueva contraseña. Los dispositivos vinculados y este dispositivo siguen conectados.",
+      removeWarning:
+        "Cualquiera que pueda llegar a la dirección de este host podrá conectarse sin contraseña. Los dispositivos vinculados no se ven afectados.",
+      fields: {
+        current: "Contraseña actual",
+        new: "Nueva contraseña",
+        confirm: "Confirmar contraseña",
+        confirmNew: "Confirmar nueva contraseña",
+      },
+      errors: {
+        currentRequired: "Introduce la contraseña actual.",
+        currentIncorrect: "La contraseña actual es incorrecta.",
+        tooShort: "Usa al menos 8 caracteres.",
+        tooLong: "La contraseña debe tener 72 bytes o menos.",
+        mismatch: "Las contraseñas no coinciden.",
+      },
+      toast: {
+        set: "Contraseña establecida.",
+        setDisconnectedOne: "Contraseña establecida. Se desconectó otro dispositivo.",
+        setDisconnectedOther:
+          "Contraseña establecida. Se desconectaron otros {{count}} dispositivos.",
+        updated: "Contraseña actualizada.",
+        updatedDisconnectedOne: "Contraseña actualizada. Se desconectó otro dispositivo.",
+        updatedDisconnectedOther:
+          "Contraseña actualizada. Se desconectaron otros {{count}} dispositivos.",
+        removed: "Contraseña eliminada.",
+      },
+    },
+  },
   connectedClients: {
     title: "Clientes conectados",
     thisDevice: "Este dispositivo",
@@ -2213,6 +2298,9 @@ export const es: TranslationResources = {
     archiveFinishedTooltip: "Archivar finalizados",
   },
   panels: {
+    renderError: {
+      title: "No se puede mostrar este panel",
+    },
     draft: {
       newAgent: "Nuevo agente",
       creatingAgent: "Agente creador",
@@ -2353,6 +2441,7 @@ export const es: TranslationResources = {
     },
     backToWorkspace: "Atrás",
     addHost: "Agregar anfitrión",
+    manageHosts: "Administrar anfitriones",
     enableBuiltInDaemon: "Activar el demonio integrado",
     projects: "Proyectos",
     projectList: {
@@ -2570,6 +2659,15 @@ export const es: TranslationResources = {
           "Cualquier host conectado puede ejecutar código de plugins en JAgentDesk y acceder a tus otros hosts conectados. Actívalo solo si confías en cada host al que te conectas.",
         confirmAction: "Activar",
       },
+      externalAppLinks: {
+        label: "Enlaces a aplicaciones externas",
+        empty: "Preguntar antes de abrir enlaces a aplicaciones personalizadas",
+        allowed: "Siempre permitidos: {{schemes}}",
+        reset: "Restablecer",
+        resetSuccess: "Aprobaciones de enlaces a aplicaciones externas restablecidas",
+        loadFailed: "No se pudieron cargar los enlaces a aplicaciones externas aprobados",
+        resetFailed: "No se pudieron restablecer los enlaces a aplicaciones externas aprobados",
+      },
       browserData: {
         title: "Datos del navegador",
         siteData: "Cookies y datos de sitios",
@@ -2760,11 +2858,14 @@ export const es: TranslationResources = {
       unavailableOnMobile: "Los atajos de teclado solo están disponibles en el escritorio",
       capturePrompt: "Presione el acceso directo...",
       captureIndexPrompt: "Termina con un número del 1 al 9.",
+      captureRefused: "Este atajo funciona mientras escribes, así que necesita Ctrl, Cmd o Alt.",
+      collidesWith: "También lo usa {{actions}}",
       unassigned: "Sin asignar",
       actions: {
         done: "Hecho",
         cancel: "Cancelar",
         rebind: "Reencuadernar",
+        clear: "Borrar",
         reset: "Reiniciar",
         resetAll: "Restablecer todo",
       },
@@ -2783,6 +2884,8 @@ export const es: TranslationResources = {
         newTab: "Nueva pestaña",
         closeCurrentTab: "Cerrar pestaña actual",
         jumpToWorkspace: "Saltar al espacio de trabajo",
+        switchRecentWorkspace: "Cambiar de espacio de trabajo reciente",
+        switchRecentWorkspaceReverse: "Cambiar de espacio de trabajo reciente (inverso)",
         jumpToTab: "Saltar a la pestaña",
         previousWorkspace: "Espacio de trabajo anterior",
         nextWorkspace: "Siguiente espacio de trabajo",
@@ -2818,7 +2921,7 @@ export const es: TranslationResources = {
         sendMessage: "enviar mensaje",
         queueMessage: "mensaje de cola",
         muteUnmuteVoiceMode: "Silenciar el modo de voz/unmute",
-        switchProject: "Cambiar proyecto",
+        searchFiles: "Buscar archivos",
       },
       helpNotes: {
         showKeyboardShortcuts: "Disponible cuando el foco no está en un campo de texto o terminal.",
@@ -4047,5 +4150,24 @@ export const es: TranslationResources = {
       minutesAgo: "hace {{value}} min",
       updated: "Actualizado {{relativeTime}}",
     },
+  },
+  workspaceSwitcher: {
+    title: "Espacios de trabajo recientes",
+    empty: "No hay espacios de trabajo recientes",
+    hints: {
+      cycleKey: "Tab",
+      cycle: "alternar",
+      jump: "ir",
+      releaseKey: "Soltar {{modifier}}",
+      switch: "cambiar",
+      cancel: "cancelar",
+    },
+  },
+  externalProtocolPrompt: {
+    title: "Abrir enlace externo",
+    message: '¿Abrir el enlace "{{protocol}}" en otra aplicación?',
+    destinationLabel: "Enlace",
+    alwaysAllow: "Permitir siempre los enlaces {{protocol}}",
+    open: "Abrir",
   },
 };

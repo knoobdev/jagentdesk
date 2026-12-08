@@ -40,15 +40,20 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Alert, AppState, useColorScheme, useWindowDimensions, View } from "react-native";
-import { useAppVisible } from "@/hooks/use-app-visible";
+import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, UnistylesRuntime, useUnistyles } from "react-native-unistyles";
 import { PluginCatalogSync, PluginCommandCenterActions } from "@/plugins";
+import { deliverOfflineQueuedMessage } from "@/composer/queue/offline-delivery";
+import { OfflineOutboxFlusher } from "@/composer/queue/offline-flusher";
 import { CommandCenter } from "@/command-center/command-center";
+import { WorkspaceSwitcherHud } from "@/workspace-switcher";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
+import { PluginShortcuts, pluginActionOwnerOrder } from "@/plugins/shortcuts";
+import { pluginRegistry } from "@/plugins/registry";
 import { AddProjectFlowHost } from "@/components/add-project-flow-host";
 import { WorktreeSetupCalloutSource } from "@/components/worktree-setup-callout-source";
 import { DownloadToast } from "@/components/download-toast";
@@ -66,6 +71,7 @@ import { ArchiveCaptureLessonsHost } from "@/continuity/agent-durable-actions";
 import { ProviderSettingsHost } from "@/components/provider-settings-host";
 import { WorkspaceSetupDialog } from "@/components/workspace-setup-dialog";
 import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-shortcut-targets-subscriber";
+import { ExternalProtocolPromptSheet } from "@/external-protocol";
 import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
@@ -104,12 +110,10 @@ import { updateDesktopWindowControls } from "@/desktop/electron/window";
 import { getDesktopHost } from "@/desktop/host";
 import { loadDesktopSettings } from "@/desktop/settings/desktop-settings";
 import { RosettaCalloutSource } from "@/desktop/rosetta-callout-source";
-import { useActiveWorktreeNewAction } from "@/hooks/use-active-worktree-new-action";
 import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-action";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
-import { useKeyboardShortcuts } from "@/keyboard/use-shortcuts";
 import { reportNativeUserActivity } from "@/hooks/native-user-activity";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { useCompactWebViewportZoomLock } from "@/hooks/use-compact-web-viewport-zoom-lock";
@@ -118,13 +122,15 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { useOpenAgentListGesture } from "@/mobile-panels/gestures";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { PairDeviceModal } from "@/desktop/components/pair-device-modal";
+import { HostPasswordSheetHost } from "@/hosts/host-password-sheet";
 import {
   getTailnetMode,
   refreshTailscaleStatus,
   reviveTailnetHosts,
   useTailnetMode,
 } from "@/tailscale";
-import { keyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher";
+import { CoreActionsProvider, useAppShellActions, useCoreKeyboardShortcuts } from "@/core-actions";
+import { useActionRegistry } from "@/actions";
 import { polyfillCrypto } from "@/polyfills/crypto";
 import { createSourceHostReconnectHandler } from "@/runtime/migration/reverse-migration-handler";
 import {
@@ -196,6 +202,11 @@ function ManagedDaemonSession({ daemon }: { daemon: HostProfile }) {
   return (
     <SessionProvider key={daemon.serverId} serverId={daemon.serverId} client={client}>
       <PluginCatalogSync serverId={daemon.serverId} client={client} />
+      <OfflineOutboxFlusher
+        serverId={daemon.serverId}
+        client={client}
+        deliver={deliverOfflineQueuedMessage}
+      />
     </SessionProvider>
   );
 }
@@ -457,6 +468,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   }, [applyPanelLayout, isCompactLayout, settingsSidebar.presentation]);
   const hasMountedDesktopSidebar = useLatchedBoolean(sidebarEnabled);
   const toggleAgentList = isCompactLayout ? toggleMobileAgentList : toggleDesktopAgentList;
+  const actionRegistry = useActionRegistry();
   const toggleDesktopSidebars = useCallback(() => {
     const { desktop } = usePanelStore.getState();
     toggleDesktopSidebarsWithCheckoutIntent({
@@ -465,30 +477,27 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       openAgentList: openDesktopAgentList,
       closeAgentList: closeDesktopAgentList,
       closeFileExplorer: closeDesktopFileExplorer,
-      toggleFocusedFileExplorer: () =>
-        keyboardActionDispatcher.dispatch({
-          id: "sidebar.toggle.right",
-          scope: "sidebar",
-        }),
+      toggleFocusedFileExplorer: () => actionRegistry.dispatch("jagentdesk/sidebar.toggle.right"),
     });
-  }, [closeDesktopAgentList, closeDesktopFileExplorer, openDesktopAgentList]);
+  }, [actionRegistry, closeDesktopAgentList, closeDesktopFileExplorer, openDesktopAgentList]);
   // TODO: stop matching pathname here as a branch. `chromeEnabled` should not
   // conflate workspace/project-specific chrome (sidebar, mobile gesture) with
   // global concerns like keyboard shortcuts. Split those out so settings (and
   // other non-workspace routes) don't need a special-case to keep shortcuts alive.
   const keyboardShortcutsEnabled = chromeEnabled || pathname.startsWith("/settings");
 
-  useKeyboardShortcuts({
+  useAppShellActions({
+    isMobile: isCompactLayout,
+    toggleAgentList,
+    toggleBothSidebars: toggleDesktopSidebars,
+    cycleTheme,
+  });
+  useCoreKeyboardShortcuts({
     enabled: keyboardShortcutsEnabled,
     isMobile: isCompactLayout,
     isWorkspaceFocusModeEnabled,
-    toggleAgentList,
-    toggleBothSidebars: toggleDesktopSidebars,
     exitFocusMode,
-    cycleTheme,
   });
-
-  useActiveWorktreeNewAction();
   useGlobalNewWorkspaceAction();
 
   const appContentMinimumWidth = resolveDesktopAppContentMinimum({
@@ -564,13 +573,16 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       <CommandCenterRootActions />
       <CommandCenterWorkspaceActions />
       <PluginCommandCenterActions />
+      <PluginShortcuts plugins={pluginRegistry} />
       <WorkspacePinShortcutHandler />
       <WorkspaceArchiveUndoShortcutHost />
       <ArchiveCaptureLessonsHost />
       <CommandCenter />
+      <WorkspaceSwitcherHud />
       <AddProjectFlowHost />
       <PairDeviceRequestAutoOpener />
       <GlobalPairDeviceModal />
+      <HostPasswordSheetHost />
       <HostChooserModal />
       <ProviderSettingsHost />
       <WorkspaceSetupDialog />
@@ -807,6 +819,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
           <DesktopWindowControlsSync enabled={!settingsLoading} />
           <OfferLinkListener />
           <HostConfirmationSheet />
+          <ExternalProtocolPromptSheet />
           <PluginExecutionApprovalSheet />
           <HostSessionManager />
           <ConnectionNotifications />
@@ -1163,10 +1176,14 @@ function RuntimeProviders({ children }: { children: ReactNode }) {
   );
 }
 
+const TAILSCALE_STATUS_POLL_MS = 5_000;
+const TAILSCALE_STATUS_UNFOCUSED_POLL_MS = 30_000;
+
 function TailscaleHealthMonitor() {
   const { mode } = useTailnetMode();
   const pathname = usePathname();
   const appVisible = useAppVisible();
+  const appFocused = useAppActivelyVisible();
   // The desktop always has its Local host to keep connected; a phone starts
   // once pairing recorded a mode.
   const active = mode !== null || shouldUseDesktopDaemon();
@@ -1206,28 +1223,34 @@ function TailscaleHealthMonitor() {
   }, [active, pathname]);
 
   // Spec 47.1: the tailnet status poll (a desktop IPC that probes the daemon's health) only runs
-  // while the window is visible; showing it again reads the status at once.
+  // while the window is visible, and slower while it is on screen but not focused; showing or
+  // focusing it again reads the status at once.
   useEffect(() => {
     if (!active || !appVisible || pathname === "/tailscale-login" || isPairingRoute(pathname)) {
       return;
     }
     void refreshTailscaleStatus();
-    const timer = setInterval(() => void refreshTailscaleStatus(), 5000);
+    const timer = setInterval(
+      () => void refreshTailscaleStatus(),
+      appFocused ? TAILSCALE_STATUS_POLL_MS : TAILSCALE_STATUS_UNFOCUSED_POLL_MS,
+    );
     return () => clearInterval(timer);
-  }, [active, appVisible, pathname]);
+  }, [active, appFocused, appVisible, pathname]);
 
   return null;
 }
 
 function RootProviders({ children }: { children: ReactNode }) {
   return (
-    <WindowLayoutProvider>
-      <WindowChromeProvider>
-        <KeyboardProvider>
-          <KeyboardShiftProvider>{children}</KeyboardShiftProvider>
-        </KeyboardProvider>
-      </WindowChromeProvider>
-    </WindowLayoutProvider>
+    <CoreActionsProvider orderOwners={pluginActionOwnerOrder}>
+      <WindowLayoutProvider>
+        <WindowChromeProvider>
+          <KeyboardProvider>
+            <KeyboardShiftProvider>{children}</KeyboardShiftProvider>
+          </KeyboardProvider>
+        </WindowChromeProvider>
+      </WindowLayoutProvider>
+    </CoreActionsProvider>
   );
 }
 

@@ -1,5 +1,6 @@
 import React, { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { createRegistriesRoot } from "@/core-actions/testing";
 import { within } from "@testing-library/dom";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,7 +89,7 @@ function mountPane(data: PrPaneData, insets = NO_INSETS) {
   container.style.display = "flex";
   container.style.flexDirection = "column";
   document.body.appendChild(container);
-  root = createRoot(container);
+  root = createRegistriesRoot(container);
   renderPane(data, insets);
   const pane = container.querySelector<HTMLElement>('[data-testid="pr-pane"]');
   if (!pane) throw new Error("The pull request pane did not render");

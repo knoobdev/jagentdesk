@@ -66,7 +66,7 @@ describe("static built-in plugin registry", () => {
             (STATIC_BUILTIN_PLUGIN_IDS as readonly string[]).includes(id) && !enabled,
         )
         .map(({ id }) => id),
-    ).toEqual(["signoz", "sentry", "figcraft", "autorun", "session-share", "browser-tools"]);
+    ).toEqual(["signoz", "sentry", "autorun", "session-share", "browser-tools"]);
     const loader = new BuiltinPluginLoader(undefined, []);
     expect(new Set(loader.ids)).toEqual(new Set(BUILTIN_PLUGIN_IDS));
   });
@@ -96,7 +96,7 @@ describe("static built-in plugin registry", () => {
     expect(Object.keys(persisted.builtinPlugins)).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length);
   });
 
-  it("loads a config.json that still names the removed Figma and Activity graph built-ins and ignores them (ADR-0055)", async () => {
+  it("loads a config.json that still names the removed Figma, Activity graph and FigCraft built-ins and ignores them (ADR-0055, ADR-0091)", async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), "jad-builtin-state-"));
     homes.push(home);
     await writeFile(
@@ -106,6 +106,7 @@ describe("static built-in plugin registry", () => {
         builtinPlugins: {
           figma: { enabled: true },
           "activity-graph": { enabled: false },
+          figcraft: { enabled: true },
           docker: { enabled: false },
         },
       }),
@@ -123,10 +124,13 @@ describe("static built-in plugin registry", () => {
     const ids: string[] = state.list().map(({ id }) => id);
     expect(ids).not.toContain("figma");
     expect(ids).not.toContain("activity-graph");
+    expect(ids).not.toContain("figcraft");
     expect(state.isEnabled("docker")).toBe(false);
     expect(state.isEnabled("jira")).toBe(true);
     const flags = state.featureFlags();
-    expect(Object.keys(flags).filter((flag) => /figma|activityGraph/.test(flag))).toEqual([]);
+    expect(Object.keys(flags).filter((flag) => /figma|figcraft|activityGraph/i.test(flag))).toEqual(
+      [],
+    );
     expect(config.builtinPlugins?.docker).toEqual({ enabled: false });
     await state.set("docker", true);
     expect(state.isEnabled("docker")).toBe(true);

@@ -60,8 +60,6 @@ const OPTIONAL_ENGLISH_FALLBACK_PREFIXES = [
   "signozCockpit.",
   // Sentry cockpit (resources/sentry-cockpit.ts) ships English in every locale for now.
   "sentryCockpit.",
-  // FigCraft (resources/figcraft.ts) ships English in every locale for now.
-  "figcraft.",
   // Remote devices (resources/remote-devices.ts) ships English in every locale for now.
   "remoteDevices.",
 ];
@@ -222,7 +220,10 @@ describe("translation resources", () => {
     expect(en.shell.menu.toggleSidebar).toBe("Toggle sidebar");
     expect(en.shell.menu.open).toBe("Open menu");
     expect(en.shell.menu.close).toBe("Close menu");
-    expect(en.shell.commandCenter.placeholder).toBe("Search workspaces, files, and actions...");
+    expect(en.shell.commandCenter.placeholder).toBe("Search workspaces and actions...");
+    expect(en.shell.commandCenter.filePlaceholder).toBe("Search files...");
+    expect(en.shell.commandCenter.modelPlaceholder).toBe("Search models...");
+    expect(en.shell.commandCenter.profilePlaceholder).toBe("Search profiles...");
     expect(en.shell.commandCenter.noMatches).toBe("No matches");
     expect(en.shell.commandCenter.actions).toBe("Actions");
     expect(en.shell.commandCenter.workspaces).toBe("Workspaces");

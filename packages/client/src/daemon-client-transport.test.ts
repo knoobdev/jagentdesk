@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, test, vi } from "vitest";
 import {
+  createEncryptedTransport,
   createWebSocketTransportFactory,
   decodeMessageData,
   describeTransportClose,
@@ -153,4 +154,21 @@ test.each([
 ])("account rejection explains the one-sided tag mismatch", async (event) => {
   expect(describeTransportClose(event)).toContain("Tags on only one side");
   expect(describeTransportError(event)).toContain("Tags on only one side");
+});
+
+test("WebSocket transports report whether their bytes stay on this machine", () => {
+  const factory = createWebSocketTransportFactory(() => ({ readyState: 1, send() {}, close() {} }));
+  const local = (url: string) => factory({ url }).local;
+  expect(local("ws://127.0.0.1:6767/ws")).toBe(true);
+  expect(local("ws://localhost:6767/ws")).toBe(true);
+  expect(local("ws://[::1]:6767/ws")).toBe(true);
+  expect(local("ws+unix:///tmp/jagentdesk.sock:/ws")).toBe(true);
+  expect(local("ws://192.168.1.12:6767/ws")).toBe(false);
+  expect(local("wss://relay.jagentdesk.test/ws?serverId=srv")).toBe(false);
+  // A relay forwards to a daemon that may be anywhere, even when the relay itself is local.
+  const encrypted = createEncryptedTransport(factory({ url: "ws://127.0.0.1:8787/ws" }), {
+    daemonPublicKeyB64: "unused-key",
+    logger: { warn() {} },
+  });
+  expect(encrypted.local).not.toBe(true);
 });

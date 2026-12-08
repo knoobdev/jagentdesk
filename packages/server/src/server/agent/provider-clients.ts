@@ -12,6 +12,7 @@ import {
   isACPCreateConfigUnattended,
   resolveACPCreateConfig,
 } from "./providers/acp-create-config.js";
+import { isCodexCreateConfigUnattended } from "./providers/codex-create-config.js";
 import {
   isOpenCodeCreateConfigUnattended,
   resolveOpenCodeCreateConfig,
@@ -145,6 +146,7 @@ export const BUILTIN_PROVIDER_CLIENTS: Record<string, BuiltinProviderClient> = {
         updateUrl: "https://developers.openai.com/codex/cli",
         methods: CLI_INSTALLATION_METHODS,
       },
+      isCreateConfigUnattended: isCodexCreateConfigUnattended,
     }),
     load: async () => {
       const { CodexAppServerAgentClient } = await import("./providers/codex-app-server-agent.js");

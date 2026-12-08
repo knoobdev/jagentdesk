@@ -1,16 +1,17 @@
 # JAgentDesk docs
 
 Docs for people working on JAgentDesk. User-facing guides live in [`public-docs/`](../public-docs/index.md);
-release notes live in [`releases/`](releases/v0.12.13.md).
+release notes live in [`releases/`](releases/v0.12.14.md).
 
 ## Product
 
-- [product.md](product.md) — what JAgentDesk is, who it is for, what ships in v0.12.13.
+- [product.md](product.md) — what JAgentDesk is, who it is for, what ships in v0.12.14.
 - [glossary.md](glossary.md) — the terms to use; the UI label wins.
 - [paseo-port/0.19.0.md](paseo-port/0.19.0.md) — Paseo 0.19.0 port ledger (ADR-0087).
 - [paseo-port/0.19.1.md](paseo-port/0.19.1.md) — Paseo 0.19.1 port ledger (ADR-0087).
 - [paseo-port/0.19.3.md](paseo-port/0.19.3.md) — Paseo 0.19.2 and 0.19.3 port ledger (ADR-0087).
-- [releases/v0.12.13.md](releases/v0.12.13.md) — release notes for v0.12.13.
+- [paseo-port/0.20.0.md](paseo-port/0.20.0.md) — Paseo 0.20.0 port ledger (ADR-0092).
+- [releases/v0.12.14.md](releases/v0.12.14.md) — release notes for v0.12.14.
 - [releases/v0.12.5.md](releases/v0.12.5.md) — release notes for v0.12.5.
 - [releases/v0.12.4.md](releases/v0.12.4.md) — release notes for v0.12.4.
 - [releases/v0.12.3.md](releases/v0.12.3.md) — release notes for v0.12.3.
@@ -64,8 +65,6 @@ release notes live in [`releases/`](releases/v0.12.13.md).
 - [docker.md](docker.md) — running the daemon and web UI in Docker.
 - [kubernetes.md](kubernetes.md) — the Clusters built-in.
 - [signoz.md](signoz.md) — the SigNoz built-in and its cockpit RPC contract.
-- [figcraft.md](figcraft.md) — the FigCraft built-in: engine, editor, agents, Figma.
-- [figcraft-native.md](figcraft-native.md) — the FigCraft engine module: build, CI, no-network rule, upgrades.
 - [databases.md](databases.md) — the Databases built-in.
 - [ssh.md](ssh.md) — the SSH servers built-in.
 - [remote-tasks.md](remote-tasks.md) — the Remote tasks built-in.

@@ -1,10 +1,12 @@
 # Running indicators
 
 Three things animate for as long as an agent works: the six-dot loader in the turn footer
-(`components/synced-loader`), the status ring on a running workspace or tab
+(`components/synced-loader`), the status ring on a running workspace, tab or background task
 (`components/status-ring`), and the highlight that sweeps a running tool call's label
-(`components/label-shimmer`). A turn can run for an hour, so each of them must cost nothing on the
-thread that runs React.
+(`components/label-shimmer`). A turn can run for an hour and a background task for a day, so each
+of them must cost nothing on the thread that runs React. The web spinner
+(`components/ui/loading-spinner.web.tsx`) follows the same rules; React Native Web's
+`ActivityIndicator` does not (a smooth CSS `@keyframes` turn), so do not use it directly.
 
 ## The rule
 
@@ -18,7 +20,9 @@ value.
   or visibility yourself.
   - `moving`: it runs.
   - `held`: nobody can see it, in a retained panel that is not showing or in an app in the
-    background. It runs nothing and keeps its place.
+    background, or nobody is using it: a desktop or browser window that is on screen but not
+    focused. It runs nothing and keeps its place. Status changes still show; only the motion stops
+    until you come back to the window.
   - `resting`: the system asks for reduced motion. It draws its resting frame and runs nothing.
 - The driver: `loop.web.ts` on web, `clock.ts` on native.
 
@@ -59,6 +63,16 @@ So an indicator moves in steps, and the step count is its frame rate:
 | Loader            | 6 per 950 ms                                           | 6               |
 | Status ring       | 27 per 900 ms (`STATUS_RING_STEPS`)                    | 30              |
 | Tool-call shimmer | 30 to 69 per pass, by label length (`getShimmerCycle`) | 30              |
+| Web spinner       | 23 per 767 ms                                          | 30              |
+
+Steps cut what the GPU process presents, not what wakes. While any compositor animation runs,
+Chromium's compositor ticks it on every display refresh, and the GPU process runs its display
+scheduler at that rate too. Measured in the desktop app, idle chat with a background task (three
+rings, 120 Hz display): renderer 2.5–2.9 % and GPU process about 5 % of a core, with 118 compositor
+frames a second of which 32 reach the screen. With no indicator moving both are near zero. That
+cost is why a window you are not using holds its indicators (`held` above). In an offscreen
+Electron test, three smooth CSS spinners cost 3.2 % + 5.4 %, three stepped Web Animations 1.8 % +
+3.0 %, and an animated PNG of the same ring more than either (it is re-rastered every frame).
 
 The ring is the one that matters most: it is on screen in the sidebar and the tab bar whenever any
 agent runs, including while you read an idle chat. Its steps are positions the smooth turn passes

@@ -136,6 +136,8 @@ export function createDesktopLocalDaemonTransportFactory(
     })();
 
     const transport: DaemonTransport = {
+      // Desktop sockets and pipes stay on this machine.
+      local: true,
       send: (data) => {
         if (!didEmitOpen || disposed) {
           return;

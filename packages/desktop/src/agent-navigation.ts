@@ -1,8 +1,11 @@
-import { parseAgentDeepLink, type AgentDeepLinkTarget } from "@jagentdesk/protocol/agent-deep-link";
+import {
+  parseInternalLink,
+  type JAgentDeskInternalLinkTarget,
+} from "@jagentdesk/protocol/internal-link";
 
-export function parseAgentDeepLinkFromArgv(argv: string[]): AgentDeepLinkTarget | null {
+export function parseInternalLinkFromArgv(argv: string[]): JAgentDeskInternalLinkTarget | null {
   for (const arg of argv) {
-    const target = parseAgentDeepLink(arg);
+    const target = parseInternalLink(arg);
     if (target) {
       return target;
     }
@@ -10,22 +13,22 @@ export function parseAgentDeepLinkFromArgv(argv: string[]): AgentDeepLinkTarget 
   return null;
 }
 
-export class AgentNavigationInbox {
+export class InternalNavigationInbox<TTarget = JAgentDeskInternalLinkTarget> {
   private readonly readyWindows = new Set<number>();
-  private readonly pendingByWindow = new Map<number, AgentDeepLinkTarget>();
+  private readonly pendingByWindow = new Map<number, TTarget>();
 
   windowLoading(webContentsId: number): void {
     this.readyWindows.delete(webContentsId);
   }
 
-  windowReady(webContentsId: number): AgentDeepLinkTarget | null {
+  windowReady(webContentsId: number): TTarget | null {
     this.readyWindows.add(webContentsId);
     const pending = this.pendingByWindow.get(webContentsId) ?? null;
     this.pendingByWindow.delete(webContentsId);
     return pending;
   }
 
-  deliverOrQueue(webContentsId: number, target: AgentDeepLinkTarget): AgentDeepLinkTarget | null {
+  deliverOrQueue(webContentsId: number, target: TTarget): TTarget | null {
     if (this.readyWindows.has(webContentsId)) {
       return target;
     }

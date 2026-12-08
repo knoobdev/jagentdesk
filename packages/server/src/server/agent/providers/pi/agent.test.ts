@@ -3468,6 +3468,16 @@ test("pi runtime safety protects queued replies and runtime-owned activity", asy
   await expect(session.canStopRuntime!()).rejects.toThrow("Unable to prove idle");
 });
 
+test("pi runtime safety lets idle cleanup collect a runtime whose process exited", async () => {
+  const runtime = new FakePi();
+  const session = await createClient(runtime).createSession(createConfig());
+  onTestFinished(() => session.close());
+  const native = runtime.latestSession();
+  native.getStateError = new Error("Pi RPC process is closed");
+  native.emit({ type: "process_exit", error: "Pi exited" });
+  expect(await session.canStopRuntime!()).toBe(true);
+});
+
 describe("PiRpcAgentClient", () => {
   test("lists JSONL persisted sessions from configured provider params", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "jagentdesk-pi-sessions-"));
@@ -4760,6 +4770,24 @@ describe("Pi catalog model labels", () => {
         name: "Qwen3 IQ3_S (tail skip: on, 52/56)",
       },
       label: "Qwen3 IQ3_S (tail skip: on, 52/56)",
+    },
+    {
+      name: "keeps a colon inside a bracketed model annotation",
+      model: {
+        provider: "amd-tokenlab",
+        id: "Qwen3.8-27B",
+        name: "Qwen3.8-27B [CI: 68.1]",
+      },
+      label: "Qwen3.8-27B [CI: 68.1]",
+    },
+    {
+      name: "drops a vendor prefix that carries a bracketed tag",
+      model: {
+        provider: "openrouter",
+        id: "tokenlab/Qwen3.8-27B",
+        name: "[free] TokenLab: Qwen3.8-27B",
+      },
+      label: "Qwen3.8-27B",
     },
     {
       name: "drops the vendor prefix from an upstream model name",

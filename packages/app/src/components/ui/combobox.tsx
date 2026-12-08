@@ -1,3 +1,4 @@
+import { ActionScope } from "@/actions";
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { useSettledKeyboardHeight } from "@/keyboard/shift";
 import { Modal } from "@/components/ui/modal";
@@ -29,7 +30,6 @@ import {
 } from "react-native";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
@@ -68,6 +68,7 @@ import {
 } from "@/components/adaptive-modal-sheet";
 import { FloatingSurface } from "@/components/ui/floating";
 import { useDismissKeyboardOnOpen } from "@/components/ui/keyboard-dismiss";
+import { SheetVisibleFrame } from "./isolated-bottom-sheet-modal/visible-frame";
 import { getOverlayRoot, OverlayLayerProvider, useOverlayLayer } from "@/lib/overlay-root";
 import { buildDesktopFrameStyle } from "./combobox-frame-style";
 import { useDismissibleOverlay } from "@/components/ui/overlay-dismissal";
@@ -311,6 +312,24 @@ export interface ComboboxItemProps {
   testID?: string;
 }
 
+/**
+ * A button beside an option row's own pressable. Enter on it presses the button instead of choosing
+ * the active option, and focusing it leaves the active option where it was.
+ */
+export function ComboboxTrailingAction({
+  style,
+  children,
+}: {
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+}): ReactElement {
+  return (
+    <View style={style} dataSet={TRAILING_ACTION_DATASET}>
+      {children}
+    </View>
+  );
+}
+
 export function ComboboxItem({
   label,
   labelPrefix,
@@ -446,9 +465,9 @@ export function ComboboxItem({
       >
         {content}
       </Pressable>
-      <View style={styles.comboboxItemActionSlot} dataSet={TRAILING_ACTION_DATASET}>
+      <ComboboxTrailingAction style={styles.comboboxItemActionSlot}>
         {trailingAction}
-      </View>
+      </ComboboxTrailingAction>
     </View>
   );
 }
@@ -1107,7 +1126,6 @@ interface MobileBodyProps {
   handleSelect: (id: string) => void;
   renderOption: RenderOptionFn | undefined;
   children: ReactNode;
-  safeAreaBottom: number;
 }
 
 function MobileComboboxBody(props: MobileBodyProps): ReactElement | null {
@@ -1138,11 +1156,6 @@ function MobileComboboxSheet(props: MobileBodyProps): ReactElement {
     () => [styles.comboboxTitle, { color: props.titleColor }],
     [props.titleColor],
   );
-  const frameStyle = useMemo(
-    () => [styles.mobileSheetFrame, { paddingBottom: props.safeAreaBottom }],
-    [props.safeAreaBottom],
-  );
-
   const body = props.hasChildren ? (
     props.children
   ) : (
@@ -1172,7 +1185,7 @@ function MobileComboboxSheet(props: MobileBodyProps): ReactElement {
       keyboardBlurBehavior="none"
       presentation={props.presentation}
     >
-      <View style={frameStyle}>
+      <ComboboxSheetFrame footer={props.footer}>
         {props.header ? (
           <SheetHeaderView header={props.header} onClose={props.onClose} />
         ) : (
@@ -1211,13 +1224,30 @@ function MobileComboboxSheet(props: MobileBodyProps): ReactElement {
             {body}
           </BottomSheetScrollView>
         )}
-        {props.footer ? (
-          <View style={styles.footer} dataSet={FOOTER_DATASET}>
-            {props.footer}
-          </View>
-        ) : null}
-      </View>
+      </ComboboxSheetFrame>
     </IsolatedBottomSheetModal>
+  );
+}
+
+/**
+ * Rendered on the far side of the sheet's portal so `SheetVisibleFrame` clears the screen's
+ * bottom inset in lockstep with the keyboard, not the inset left where the combobox was opened.
+ * The frame is as tall as the visible sheet, so the footer stays on screen at the lowest snap.
+ */
+function ComboboxSheetFrame({ footer, children }: { footer?: ReactNode; children: ReactNode }) {
+  const footerView = useMemo(
+    () =>
+      footer ? (
+        <View style={styles.footer} dataSet={FOOTER_DATASET}>
+          {footer}
+        </View>
+      ) : undefined,
+    [footer],
+  );
+  return (
+    <SheetVisibleFrame footer={footerView} safeAreaInset="frame">
+      <View style={styles.mobileSheetFrame}>{children}</View>
+    </SheetVisibleFrame>
   );
 }
 
@@ -1509,7 +1539,6 @@ export function Combobox({
   const isMobile = useIsCompactFormFactor();
   const active = useRetainedPanelActive();
   const floatingLayer = useOverlayLayer("floating");
-  const safeAreaInsets = useSafeAreaInsets();
   const titleColor = theme.colors.foreground;
   const effectiveOptionsPosition = resolveEffectiveOptionsPosition(isMobile, optionsPosition);
   const isDesktopAboveSearch = resolveIsDesktopAboveSearch(isMobile, effectiveOptionsPosition);
@@ -1704,6 +1733,7 @@ export function Combobox({
     const handleFocusIn = (event: FocusEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
+      if (target.closest("[data-combobox-trailing-action]")) return;
       const optionEl = target.closest("[data-combobox-option-index]");
       if (!optionEl) return;
       const nextIndex = Number.parseInt(
@@ -1817,7 +1847,7 @@ export function Combobox({
     },
     [handleClose, handleDesktopKey, hasChildren, keyboard],
   );
-  const setOverlayScope = useOverlayRegistration({
+  const overlayHandle = useOverlayRegistration({
     active: isOpen,
     layer: floatingLayer,
     keys: overlayKeys,
@@ -1826,6 +1856,9 @@ export function Combobox({
   });
 
   const effectiveSearchPlaceholder = searchPlaceholder ?? resolvedPlaceholder;
+  const coveredChildren = (
+    <ActionScope activation={overlayHandle.actionScope}>{children}</ActionScope>
+  );
 
   if (isMobile) {
     return (
@@ -1856,9 +1889,8 @@ export function Combobox({
         emptyText={resolvedEmptyText}
         handleSelect={handleSelect}
         renderOption={renderOption}
-        safeAreaBottom={safeAreaInsets.bottom}
       >
-        {children}
+        {coveredChildren}
       </MobileComboboxBody>
     );
   }
@@ -1872,7 +1904,7 @@ export function Combobox({
       isOpen={isOpen}
       handleClose={handleClose}
       handleDesktopKey={handleDesktopKey}
-      setOverlayScope={setOverlayScope}
+      setOverlayScope={overlayHandle.ref}
       refs={refs}
       shouldUseDesktopFade={shouldUseDesktopFade}
       desktopFrameStyle={desktopFrameStyle}
@@ -1898,7 +1930,7 @@ export function Combobox({
       renderOption={renderOption}
       hasChildren={hasChildren}
     >
-      {children}
+      {coveredChildren}
     </DesktopComboboxBody>
   );
 }
@@ -1976,19 +2008,19 @@ const styles = StyleSheet.create((theme) => ({
     alignSelf: "stretch",
   },
   comboboxItemHovered: {
-    backgroundColor: theme.colors.surface1,
+    backgroundColor: theme.colors.surfaceHover,
   },
   comboboxItemHoveredElevated: {
     backgroundColor: theme.colors.surface2,
   },
   comboboxItemPressed: {
-    backgroundColor: theme.colors.surface1,
+    backgroundColor: theme.colors.surfaceSelected,
   },
   comboboxItemPressedElevated: {
     backgroundColor: theme.colors.surface2,
   },
   comboboxItemActive: {
-    backgroundColor: theme.colors.surface1,
+    backgroundColor: theme.colors.surfaceSelected,
   },
   comboboxItemDisabled: {
     opacity: 0.55,

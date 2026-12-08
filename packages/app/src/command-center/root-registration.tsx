@@ -2,12 +2,13 @@ import { useToast } from "@/contexts/toast-context";
 import { getDesktopHost } from "@/desktop/host";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { getCommandCenterIcon } from "./icon";
-import { usesDesktopBindings } from "@/keyboard";
+import { displayKeysFor, getDisplayPlatform, useKeybindings } from "@/keyboard";
 
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import {
+  ArrowLeftRight,
   CalendarClock,
   Copy,
   FolderPlus,
@@ -15,16 +16,16 @@ import {
   Home,
   Import,
   Keyboard,
+  Palette,
   Plus,
   Settings,
 } from "lucide-react-native";
 import { withUnistyles } from "react-native-unistyles";
-import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useImportSession } from "@/hooks/use-import-session";
-import { keyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher";
-import { resolveShortcutKeysForAction } from "@/keyboard/keyboard-shortcuts";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
+import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import { openWorkspaceSwitcherSticky } from "@/workspace-switcher";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
 import {
   buildOpenProjectRoute,
@@ -32,9 +33,13 @@ import {
   buildSessionsRoute,
   buildSettingsRoute,
 } from "@/utils/host-routes";
-import { getShortcutOs } from "@/utils/shortcut-platform";
 import type { CommandCenterContribution, CommandCenterIconProps } from "./contributions";
-import { useCommandCenterActions } from "./provider";
+import { useCommandCenterActionRunner, useCommandCenterActions } from "./provider";
+import { useThemeOptions } from "@/appearance/theme-options";
+import { buildThemeSublistContribution } from "./root-contributions";
+import { getThemeCommandCenterIcon } from "./theme-icon";
+
+const ThemeIcon = getCommandCenterIcon(Palette);
 
 const ThemedPlus = withUnistyles(Plus, (theme) => ({ color: theme.colors.foregroundMuted }));
 const ThemedFolderPlus = withUnistyles(FolderPlus, (theme) => ({
@@ -56,6 +61,14 @@ const ThemedHome = withUnistyles(Home, (theme) => ({ color: theme.colors.foregro
 const ThemedImport = withUnistyles(Import, (theme) => ({ color: theme.colors.foregroundMuted }));
 
 const BrowserHostCopyIcon = getCommandCenterIcon(Copy);
+
+const ThemedArrowLeftRight = withUnistyles(ArrowLeftRight, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+
+function SwitchWorkspaceIcon({ size }: CommandCenterIconProps) {
+  return <ThemedArrowLeftRight size={size} strokeWidth={2.2} />;
+}
 
 function PlusIcon({ size }: CommandCenterIconProps) {
   return <ThemedPlus size={size} strokeWidth={2.4} />;
@@ -93,18 +106,22 @@ export function CommandCenterRootActions() {
   const { t } = useTranslation();
   const toast = useToast();
   const browserHostLabel = getDesktopHost()?.browserHostLabel;
-  const { overrides } = useKeyboardShortcutOverrides();
+  const actionRunner = useCommandCenterActionRunner();
+  const bindings = useKeybindings();
   const openAddProject = useOpenAddProject();
   const { open: openImportSession, sheet: importSessionSheet } = useImportSession();
   const settingsRoute = useMemo<Href>(() => buildSettingsRoute(), []);
   const homeRoute = useMemo<Href>(() => buildOpenProjectRoute(), []);
   const sessionsRoute = useMemo<Href>(() => buildSessionsRoute(), []);
   const schedulesRoute = useMemo<Href>(() => buildSchedulesRoute(), []);
+  const activeWorkspaceSelection = useActiveWorkspaceSelection();
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
-  const shortcutPlatform = useMemo(
-    () => ({ isMac: getShortcutOs() === "mac", usesDesktopBindings }),
-    [],
+  // Paseo #12122: a row's badge shows the keys that run its action, from the keybinding registry.
+  const shortcutKeys = useCallback(
+    (actionId: string) => displayKeysFor(bindings, actionId, getDisplayPlatform()) ?? undefined,
+    [bindings],
   );
+
   const actions = useMemo<CommandCenterContribution[]>(
     () => [
       ...(browserHostLabel
@@ -151,8 +168,7 @@ export function CommandCenterRootActions() {
           sectionTitle: t("shell.commandCenter.actions"),
           icon: AddProjectIcon,
           // The help id remains "new-agent" because user overrides are keyed by its binding id.
-          shortcutKeys:
-            resolveShortcutKeysForAction("new-agent", overrides, shortcutPlatform) ?? undefined,
+          shortcutKeys: shortcutKeys("jagentdesk/project.open"),
         },
       },
       {
@@ -163,15 +179,33 @@ export function CommandCenterRootActions() {
         keywords: ["new", "workspace", "worktree", "branch"],
         visibility: "always",
         run: () => {
-          keyboardActionDispatcher.dispatch({ id: "workspace.new", scope: "sidebar" });
+          actionRunner.dispatch("jagentdesk/workspace.new");
         },
         presentation: {
           kind: "action",
           title: t("sidebar.actions.newWorkspace"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: PlusIcon,
-          shortcutKeys:
-            resolveShortcutKeysForAction("new-workspace", overrides, shortcutPlatform) ?? undefined,
+          shortcutKeys: shortcutKeys("jagentdesk/workspace.new"),
+        },
+      },
+      {
+        id: "switch-recent-workspace",
+        group: "actions",
+        groupRank: 0,
+        rank: 1.5,
+        keywords: ["switch", "recent", "workspace", "mru", "previous", "ctrl-tab"],
+        visibility: "query",
+        run: () => {
+          clearCommandCenterFocusRestoreElement();
+          openWorkspaceSwitcherSticky(activeWorkspaceSelection);
+        },
+        presentation: {
+          kind: "action",
+          title: t("settings.shortcuts.help.switchRecentWorkspace"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: SwitchWorkspaceIcon,
+          shortcutKeys: shortcutKeys("jagentdesk/workspace.switcher.next"),
         },
       },
       {
@@ -262,9 +296,7 @@ export function CommandCenterRootActions() {
           title: t("sidebar.actions.settings"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: SettingsIcon,
-          shortcutKeys:
-            resolveShortcutKeysForAction("toggle-settings", overrides, shortcutPlatform) ??
-            undefined,
+          shortcutKeys: shortcutKeys("jagentdesk/settings.toggle"),
         },
       },
       {
@@ -280,28 +312,60 @@ export function CommandCenterRootActions() {
           title: t("sidebar.help.shortcuts"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: KeyboardIcon,
-          shortcutKeys:
-            resolveShortcutKeysForAction("show-shortcuts", overrides, shortcutPlatform) ??
-            undefined,
+          shortcutKeys: shortcutKeys("jagentdesk/shortcuts-dialog.toggle"),
         },
       },
     ],
     [
+      activeWorkspaceSelection,
       browserHostLabel,
       toast,
       homeRoute,
       openAddProject,
       openImportSession,
-      overrides,
+      actionRunner,
       schedulesRoute,
       sessionsRoute,
       setShortcutsDialogOpen,
       settingsRoute,
-      shortcutPlatform,
+      shortcutKeys,
       t,
     ],
   );
 
+  // Paseo #12215: browse and switch themes from a Command Center sub-list.
+  const themeOptions = useThemeOptions();
+  const themeActions = useMemo<CommandCenterContribution[]>(
+    () => [
+      buildThemeSublistContribution({
+        labels: {
+          section: t("shell.commandCenter.actions"),
+          changeTheme: t("shell.commandCenter.changeTheme"),
+          placeholder: t("shell.commandCenter.themePlaceholder"),
+          themeKeyword: t("settings.appearance.theme.title"),
+          searchKeywords: t("shell.commandCenter.themeSearchKeywords"),
+        },
+        icon: ThemeIcon,
+        options: themeOptions.map((option) => ({
+          key: option.key,
+          id: option.id,
+          label: option.label,
+          keywords: [
+            option.id,
+            ...(option.colorScheme
+              ? [option.colorScheme, t(`settings.appearance.theme.options.${option.colorScheme}`)]
+              : []),
+          ],
+          icon: getThemeCommandCenterIcon(option.swatch),
+          selected: option.selected,
+          select: option.select,
+        })),
+      }),
+    ],
+    [t, themeOptions],
+  );
+
   useCommandCenterActions({ sourceId: "root", enabled: true, actions });
+  useCommandCenterActions({ sourceId: "root-themes", enabled: true, actions: themeActions });
   return importSessionSheet;
 }

@@ -43,6 +43,7 @@ type ExecuteResponse = Extract<
 >;
 
 const WORKSPACE_ID = "ws-1";
+const SERVER_ID = "server-1";
 const PARTITION = "persist:jagentdesk-browser";
 
 let now = 1_000_000;
@@ -67,7 +68,12 @@ const executeAutomationCommand = vi.fn(async (request: ExecuteRequest) => ({
 
 function openParkedTab(url: string): string {
   const { browserId } = createWorkspaceBrowser({ initialUrl: url });
-  const webview = ensureResidentBrowserWebview({ browserId, workspaceId: WORKSPACE_ID, url });
+  const webview = ensureResidentBrowserWebview({
+    browserId,
+    serverId: SERVER_ID,
+    workspaceId: WORKSPACE_ID,
+    url,
+  });
   expect(webview).not.toBeNull();
   return browserId;
 }
@@ -95,7 +101,7 @@ beforeEach(() => {
   });
   setBrowserTabSleepDepsForTests({
     now: () => now,
-    isRegistered: async (browserId) => registered.has(browserId),
+    isRegistered: async ({ browserId }) => registered.has(browserId),
     delay: async () => {
       // A wake polls until main lists the new guest; the test's "main" registers it at once.
       for (const element of document.querySelectorAll("webview[data-jagentdesk-browser-id]")) {
@@ -129,6 +135,7 @@ describe("browser tab sleep (spec 47.1)", () => {
     expect(listSleepingBrowserTabs()).toEqual([
       {
         browserId,
+        serverId: SERVER_ID,
         workspaceId: WORKSPACE_ID,
         partition: PARTITION,
         url: "https://example.test/after",
@@ -246,7 +253,7 @@ describe("browser tools on a sleeping tab", () => {
   it("keeps a sleeping tab in list_tabs so the agent's tab id stays valid", async () => {
     const browserId = await sleepingTab();
     const client = new FakeClient();
-    const unmount = mountBrowserAutomationHandler({ client });
+    const unmount = mountBrowserAutomationHandler({ client, serverId: SERVER_ID });
     client.receive({
       type: "browser.automation.execute.request",
       requestId: "list-1",
@@ -271,7 +278,7 @@ describe("browser tools on a sleeping tab", () => {
   it("wakes the tab before running the command", async () => {
     const browserId = await sleepingTab();
     const client = new FakeClient();
-    const unmount = mountBrowserAutomationHandler({ client });
+    const unmount = mountBrowserAutomationHandler({ client, serverId: SERVER_ID });
     executeAutomationCommand.mockImplementationOnce(async (request) => {
       // By the time main runs the command, the tab has its webview again.
       expect(getResidentBrowserWebview(browserId)).not.toBeNull();

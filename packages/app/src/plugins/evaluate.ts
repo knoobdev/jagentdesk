@@ -16,6 +16,9 @@ import {
   type PluginNotificationOpenHandler,
   type PluginWorkspacePanelContribution,
   type PluginButtonRegistration,
+  type PluginActionContribution,
+  type PluginKeybindingContribution,
+  type PluginCommandCenterActionItem,
 } from "@jagentdesk/plugin/client";
 import { localizePluginContribution, registerTranslatedButton } from "./translations";
 import { type createPluginHosts } from "./hosts";
@@ -41,6 +44,8 @@ import { resolvePluginIcon, parsePluginIcon, parseSerializablePluginIcon } from 
 import { pluginReactNativeRuntime } from "./react-native/runtime";
 import { parsePluginThemeContribution } from "./themes";
 import { evaluatePluginSource } from "./uncaught-errors";
+import { createPluginShortcutRuntime, requireBareId } from "./shortcuts";
+import { parseChordString } from "@/keyboard/shortcut-string";
 
 // eslint-disable-next-line no-restricted-imports -- plugin client runtime injects host ReactNative.
 
@@ -165,6 +170,8 @@ export function runPluginClientBundle(
     newWorkspaceItems: [],
     workspacePanels: [],
     filePanels: [],
+    actions: [],
+    keybindings: [],
     commandCenterItems: [],
     clientSlashCommands: [],
     attachmentSources: [],
@@ -180,6 +187,8 @@ export function runPluginClientBundle(
   const newWorkspaceItemIds = new Set<string>();
   const workspacePanelIds = new Set<string>();
   const commandCenterItemIds = new Set<string>();
+  const actionIds = new Set<string>();
+  const keybindingIds = new Set<string>();
   const clientSlashCommandNames = new Set<string>();
   const attachmentSourceIds = new Set<string>();
   const themeIds = new Set<string>();
@@ -208,6 +217,30 @@ export function runPluginClientBundle(
       remove,
     };
   }
+  /** An action this plugin has added, by bare id; anything else is an author error. */
+  function requireAction(value: unknown): string {
+    const action = typeof value === "string" ? value.trim() : "";
+    if (!actionIds.has(action)) {
+      throw new Error(`Unknown action "${String(value)}": add it with client.addAction first`);
+    }
+    return action;
+  }
+  function keybindingScope(bindingId: string, when: unknown): string | undefined {
+    if (when === undefined) return undefined;
+    if (
+      typeof when !== "object" ||
+      when === null ||
+      Object.keys(when).some((key) => key !== "scope")
+    ) {
+      throw new Error(`Keybinding ${bindingId}: when supports only scope`);
+    }
+    const scope = (when as { scope?: unknown }).scope;
+    return scope === undefined ? undefined : requireBareId(scope, `keybinding ${bindingId} scope`);
+  }
+  const shortcutRuntime = createPluginShortcutRuntime({
+    pluginId: id,
+    hasAction: (actionId) => actionIds.has(actionId),
+  });
   const notifyChange = () => {
     if (setupComplete) onChange();
   };
@@ -442,7 +475,85 @@ export function runPluginClientBundle(
         contribution,
       );
     },
-    addCommandCenterItem(input: PluginCommandCenterItemContribution<PluginText>) {
+    addAction(input: PluginActionContribution<PluginText>) {
+      // JAgentDesk localizes plugin text when the contribution is registered.
+      const contribution = localize(input);
+      const actionId = requireBareId(contribution.id, "action id");
+      if (actionIds.has(actionId)) throw new Error(`Duplicate action: ${actionId}`);
+      const title = typeof contribution.title === "string" ? contribution.title.trim() : "";
+      if (!title) throw new Error(`Action ${actionId} has no title`);
+      if (
+        contribution.context !== "global" &&
+        contribution.context !== "workspace" &&
+        contribution.context !== "agent"
+      ) {
+        throw new Error(`Action ${actionId} has invalid context`);
+      }
+      if (contribution.run !== undefined && typeof contribution.run !== "function") {
+        throw new Error(`Action ${actionId} run must be a function`);
+      }
+      const icon =
+        contribution.icon === undefined
+          ? undefined
+          : parsePluginIcon(`Action ${actionId}`, contribution.icon);
+      actionIds.add(actionId);
+      return register(
+        collector.actions,
+        { ...contribution, id: actionId, title, ...(icon !== undefined ? { icon } : {}) },
+        () => actionIds.delete(actionId),
+      );
+    },
+    addKeybinding(contribution: PluginKeybindingContribution) {
+      const action = requireAction(contribution.action);
+      const bindingId =
+        contribution.id === undefined ? action : requireBareId(contribution.id, "keybinding id");
+      if (keybindingIds.has(bindingId)) {
+        throw new Error(
+          contribution.id === undefined
+            ? `Keybinding for ${action} needs its own id: the action's first keybinding already uses "${action}"`
+            : `Duplicate keybinding: ${bindingId}`,
+        );
+      }
+      const combo = typeof contribution.combo === "string" ? contribution.combo.trim() : "";
+      try {
+        parseChordString(combo);
+      } catch {
+        throw new Error(`Invalid combo for keybinding ${bindingId}: ${String(contribution.combo)}`);
+      }
+      const scope = keybindingScope(bindingId, contribution.when);
+      keybindingIds.add(bindingId);
+      return register(
+        collector.keybindings,
+        { id: bindingId, action, combo, ...(scope !== undefined ? { scope } : {}) },
+        () => keybindingIds.delete(bindingId),
+      );
+    },
+    addCommandCenterItem(
+      input: PluginCommandCenterItemContribution<PluginText> | PluginCommandCenterActionItem,
+    ) {
+      if ("action" in input) {
+        const contribution = input;
+        const normalizedId = requireId(contribution.id, "Command Center item id");
+        if (commandCenterItemIds.has(normalizedId)) {
+          throw new Error(`Duplicate Command Center item: ${normalizedId}`);
+        }
+        const action = requireAction(contribution.action);
+        if (["onSelect", "title", "icon", "context"].some((field) => field in contribution)) {
+          throw new Error(
+            `Command Center item ${normalizedId} runs an action, so it takes its title, icon and context from the action and has no onSelect`,
+          );
+        }
+        commandCenterItemIds.add(normalizedId);
+        return register(
+          collector.commandCenterItems,
+          {
+            id: normalizedId,
+            action,
+            keywords: contribution.keywords?.map((keyword) => keyword.trim()).filter(Boolean),
+          },
+          () => commandCenterItemIds.delete(normalizedId),
+        );
+      }
       const contribution = localize(input);
       const normalizedId = requireId(contribution.id, "Command Center item id");
       if (commandCenterItemIds.has(normalizedId)) {
@@ -636,8 +747,9 @@ export function runPluginClientBundle(
       );
     },
   };
+  const uiRuntime = { ...pluginUiRuntime, Shortcut: shortcutRuntime.Shortcut };
   const runtimeRequire = (name: string): unknown => {
-    if (name === "@jagentdesk/plugin/client/ui") return pluginUiRuntime;
+    if (name === "@jagentdesk/plugin/client/ui") return uiRuntime;
     if (name === "react") return React;
     if (name === "react/jsx-runtime") return ReactJsxRuntime;
     if (name === "react-native") return pluginHostReactNativeRuntime;
@@ -647,6 +759,8 @@ export function runPluginClientBundle(
         ...pluginClientRuntime,
         useSettings: (definition: import("@jagentdesk/plugin").SettingsDefinition) =>
           useSettings(definition, id),
+        useActionScope: shortcutRuntime.useActionScope,
+        useActionHandler: shortcutRuntime.useActionHandler,
         openExternalUrl,
         getJAgentDeskClient: (serverId: string) => runtime.hosts.getJAgentDeskClient(serverId),
         useHosts: () =>
@@ -723,6 +837,8 @@ export function runPluginClientBundle(
     composerItems: collector.composerItems,
     newWorkspaceItems: collector.newWorkspaceItems,
     workspacePanels: collector.workspacePanels as EvaluatedPlugin["workspacePanels"],
+    actions: collector.actions,
+    keybindings: collector.keybindings,
     commandCenterItems: collector.commandCenterItems,
     clientSlashCommands: collector.clientSlashCommands,
     attachmentSources: collector.attachmentSources,
