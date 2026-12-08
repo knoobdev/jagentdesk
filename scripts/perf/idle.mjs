@@ -37,6 +37,7 @@ import { appPaths, buildAppEnv, cliEnv, getProduct } from "./products.mjs";
 import {
   connectInspector,
   createSourceMapper,
+  webSocketTraffic,
   runningAnimations,
   startCpuProfile,
   stopCpuProfile,
@@ -69,6 +70,13 @@ const { values: args } = parseArgs({
     spike: { type: "boolean", default: false },
     // Renderer CPU profile over the stream window (perturbs that window's numbers).
     "stream-profile": { type: "boolean", default: false },
+    // Number of 55 s stream windows (one 60 s mock stream each).
+    "stream-windows": { type: "string", default: "1" },
+    // One more stream after the measured ones: a 10 s trace of every process and the
+    // WebSocket frames the renderer receives over 30 s (not part of any measured window).
+    "stream-trace": { type: "boolean", default: false },
+    // Idle states to measure, comma separated (unfocused,focused); empty skips idle windows.
+    states: { type: "string", default: "unfocused,focused" },
   },
 });
 
@@ -520,25 +528,39 @@ async function traceState(page, cdp) {
   return { animations, trace };
 }
 
-/** 60 s CPU profiles of the renderer and the daemon (SIGUSR1 leaves its inspector open). */
+/** Starts a CPU profile of the daemon (SIGUSR1 leaves its inspector open); null if it can't. */
+async function startDaemonProfile(port) {
+  const { daemonPid } = daemonIds(port);
+  if (!daemonPid) return null;
+  const inspector = listenerPid(9229);
+  if (inspector && inspector !== daemonPid) return null;
+  if (!inspector) process.kill(daemonPid, "SIGUSR1");
+  await waitFor(() => listenerPid(9229) === daemonPid, {
+    timeoutMs: 10_000,
+    label: "daemon inspector",
+  });
+  const [target] = await (await fetch("http://127.0.0.1:9229/json/list")).json();
+  const daemonCdp = await connectInspector(target.webSocketDebuggerUrl);
+  await daemonCdp.send("Profiler.enable");
+  await daemonCdp.send("Profiler.setSamplingInterval", { interval: 1000 });
+  await daemonCdp.send("Profiler.start");
+  return daemonCdp;
+}
+
+async function stopDaemonProfile(daemonCdp, file) {
+  if (!daemonCdp) return null;
+  const { profile } = await daemonCdp.send("Profiler.stop");
+  writeFileSync(file, JSON.stringify(profile));
+  daemonCdp.detach();
+  return summarizeCpuProfile(profile, () => null, { top: 60 });
+}
+
+/** 60 s CPU profiles of the renderer and the daemon. */
 async function profileIdle({ cdp, port }) {
   const appDistDir = path.join(appPath, "Contents", "Resources", "app-dist");
   const mapper = (await createSourceMapper(appDistDir).catch(() => null)) ?? (() => null);
   await startCpuProfile(cdp, { intervalUs: 1000 });
-  const { daemonPid } = daemonIds(port);
-  let daemonCdp = null;
-  if (daemonPid && !listenerPid(9229)) {
-    process.kill(daemonPid, "SIGUSR1");
-    await waitFor(() => listenerPid(9229) === daemonPid, {
-      timeoutMs: 10_000,
-      label: "daemon inspector",
-    });
-    const [target] = await (await fetch("http://127.0.0.1:9229/json/list")).json();
-    daemonCdp = await connectInspector(target.webSocketDebuggerUrl);
-    await daemonCdp.send("Profiler.enable");
-    await daemonCdp.send("Profiler.setSamplingInterval", { interval: 1000 });
-    await daemonCdp.send("Profiler.start");
-  }
+  const daemonCdp = await startDaemonProfile(port);
   await delay(60_000);
   const label = `${product.id}-${args.label ?? stamp}`;
   const renderer = await stopCpuProfile(
@@ -546,13 +568,10 @@ async function profileIdle({ cdp, port }) {
     mapper,
     path.join(outDir, `${label}-renderer-idle.cpuprofile`),
   );
-  let daemon = null;
-  if (daemonCdp) {
-    const { profile } = await daemonCdp.send("Profiler.stop");
-    writeFileSync(path.join(outDir, `${label}-daemon-idle.cpuprofile`), JSON.stringify(profile));
-    daemon = summarizeCpuProfile(profile, () => null, { top: 60 });
-    daemonCdp.detach();
-  }
+  const daemon = await stopDaemonProfile(
+    daemonCdp,
+    path.join(outDir, `${label}-daemon-idle.cpuprofile`),
+  );
   log(`renderer busy ${renderer.busyMs} ms/60 s; daemon busy ${daemon?.busyMs} ms/60 s`);
   return { renderer, daemon };
 }
@@ -631,6 +650,66 @@ function daemonVmmap(port) {
     .slice(0, 24);
 }
 
+/** Measured streams (one 60 s mock reply each), then the optional diagnostic stream. */
+async function streamPhase({
+  result,
+  cdp,
+  page,
+  states,
+  measure,
+  run,
+  cliProcessEnv,
+  longAgentId,
+  port,
+}) {
+  // One agent streams for a minute while its chat is on screen, in the window you work in.
+  if (states.at(-1) !== "focused") await setFocus(cdp, page, true);
+  const streamOnce = () =>
+    execFile(
+      cli,
+      ["send", "--no-wait", longAgentId, "Fixture: stream a long synthetic reply for the bench"],
+      { env: cliProcessEnv },
+    );
+  const waitIdle = () => run(["wait", longAgentId, "--timeout", "120"]).catch(() => null);
+  const streamWindows = Number(args["stream-windows"]);
+  for (let i = 1; i <= streamWindows; i += 1) {
+    log(`stream ${i}`);
+    streamOnce();
+    await delay(2_000);
+    const profiling = args["stream-profile"] && i === 1;
+    if (profiling) await startCpuProfile(cdp, { intervalUs: 500 });
+    result.windows.push(await measure(streamWindows === 1 ? "stream" : `stream-${i}`, 55_000));
+    if (profiling) {
+      const appDistDir = path.join(appPath, "Contents", "Resources", "app-dist");
+      const mapper = (await createSourceMapper(appDistDir).catch(() => null)) ?? (() => null);
+      const file = path.join(outDir, `${product.id}-${args.label ?? stamp}-stream.cpuprofile`);
+      result.streamProfile = await stopCpuProfile(cdp, mapper, file);
+      log(`stream profile busy ${result.streamProfile.busyMs} ms`);
+    }
+    await waitIdle();
+    await delay(3_000);
+  }
+  if (args["stream-trace"]) {
+    log("stream trace");
+    streamOnce();
+    await delay(5_000);
+    const appDistDir = path.join(appPath, "Contents", "Resources", "app-dist");
+    const mapper = (await createSourceMapper(appDistDir).catch(() => null)) ?? (() => null);
+    const daemonCdp = await startDaemonProfile(port);
+    const traffic = webSocketTraffic(cdp, { seconds: 30 });
+    result.streamTrace = await traceIdle(cdp, mapper, { seconds: 10 });
+    result.streamTraffic = await traffic;
+    result.streamDaemonProfile = await stopDaemonProfile(
+      daemonCdp,
+      path.join(outDir, `${product.id}-${args.label ?? stamp}-daemon-stream.cpuprofile`),
+    );
+    log(`stream daemon busy ${result.streamDaemonProfile?.busyMs} ms/30 s`);
+    log(`stream trace top ${JSON.stringify(result.streamTrace?.busiest?.slice(0, 12) ?? null)}`);
+    log(`stream traffic ${JSON.stringify(result.streamTraffic)}`);
+    await waitIdle();
+  }
+}
+
 async function scenario({ result, env, run, cliProcessEnv, port, setRunning }) {
   // Seed: the app starts its own daemon; the CLI fills it.
   log("seed launch");
@@ -679,7 +758,8 @@ async function scenario({ result, env, run, cliProcessEnv, port, setRunning }) {
   const measure = createWindowMeter({ cdp, ids });
 
   result.states = {};
-  for (const state of ["unfocused", "focused"]) {
+  const states = args.states.split(",").filter(Boolean);
+  for (const state of states) {
     const hasFocus = await setFocus(cdp, page, state === "focused");
     log(`${state}: document.hasFocus() ${hasFocus}`);
     for (let i = 1; i <= windowCount; i += 1) {
@@ -694,25 +774,7 @@ async function scenario({ result, env, run, cliProcessEnv, port, setRunning }) {
     result.daemonProfile = profiles.daemon;
   }
 
-  // One agent streams for a minute while its chat is on screen.
-  log("stream");
-  execFile(
-    cli,
-    ["send", "--no-wait", longAgentId, "Fixture: stream a long synthetic reply for the bench"],
-    {
-      env: cliProcessEnv,
-    },
-  );
-  await delay(2_000);
-  if (args["stream-profile"]) await startCpuProfile(cdp, { intervalUs: 500 });
-  result.windows.push(await measure("stream", 55_000));
-  if (args["stream-profile"]) {
-    const appDistDir = path.join(appPath, "Contents", "Resources", "app-dist");
-    const mapper = (await createSourceMapper(appDistDir).catch(() => null)) ?? (() => null);
-    const file = path.join(outDir, `${product.id}-${args.label ?? stamp}-stream.cpuprofile`);
-    result.streamProfile = await stopCpuProfile(cdp, mapper, file);
-    log(`stream profile busy ${result.streamProfile.busyMs} ms`);
-  }
+  await streamPhase({ result, cdp, page, states, measure, run, cliProcessEnv, longAgentId, port });
   await delay(10_000);
   result.windows.push(await measure("after-stream", windowMs));
   if (args.spike) result.spike = await daemonSpike({ run, idleAgentId, port });
