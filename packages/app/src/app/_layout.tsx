@@ -40,7 +40,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Alert, AppState, useColorScheme, useWindowDimensions, View } from "react-native";
-import { useAppVisible } from "@/hooks/use-app-visible";
+import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, UnistylesRuntime, useUnistyles } from "react-native-unistyles";
@@ -1174,10 +1174,14 @@ function RuntimeProviders({ children }: { children: ReactNode }) {
   );
 }
 
+const TAILSCALE_STATUS_POLL_MS = 5_000;
+const TAILSCALE_STATUS_UNFOCUSED_POLL_MS = 30_000;
+
 function TailscaleHealthMonitor() {
   const { mode } = useTailnetMode();
   const pathname = usePathname();
   const appVisible = useAppVisible();
+  const appFocused = useAppActivelyVisible();
   // The desktop always has its Local host to keep connected; a phone starts
   // once pairing recorded a mode.
   const active = mode !== null || shouldUseDesktopDaemon();
@@ -1217,15 +1221,19 @@ function TailscaleHealthMonitor() {
   }, [active, pathname]);
 
   // Spec 47.1: the tailnet status poll (a desktop IPC that probes the daemon's health) only runs
-  // while the window is visible; showing it again reads the status at once.
+  // while the window is visible, and slower while it is on screen but not focused; showing or
+  // focusing it again reads the status at once.
   useEffect(() => {
     if (!active || !appVisible || pathname === "/tailscale-login" || isPairingRoute(pathname)) {
       return;
     }
     void refreshTailscaleStatus();
-    const timer = setInterval(() => void refreshTailscaleStatus(), 5000);
+    const timer = setInterval(
+      () => void refreshTailscaleStatus(),
+      appFocused ? TAILSCALE_STATUS_POLL_MS : TAILSCALE_STATUS_UNFOCUSED_POLL_MS,
+    );
     return () => clearInterval(timer);
-  }, [active, appVisible, pathname]);
+  }, [active, appFocused, appVisible, pathname]);
 
   return null;
 }

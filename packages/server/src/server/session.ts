@@ -270,7 +270,7 @@ import { DownloadTokenStore } from "./file-download/token-store.js";
 import type { PushNotifications } from "./push/index.js";
 import type { NotificationFeed } from "./notification-feed/feed.js";
 import type { BrowserTabViewer, BrowserTabViewers } from "./browser-tools/tab-viewers.js";
-import type { HostStatsSampler } from "./host-stats/sampler.js";
+import type { HostStatsSampler, HostStatsSubscription } from "./host-stats/sampler.js";
 import type { HostStatsSample } from "@jagentdesk/protocol/host-stats";
 import {
   archivePersistedWorkspaceRecord,
@@ -420,6 +420,13 @@ interface ViewStream {
   agentId: string;
   release: () => void;
   paused: boolean;
+}
+
+/** A `host.stats` subscription; `subscription` is null while its first reading is in flight. */
+interface OpenHostStats {
+  intervalMs: number | null;
+  subscription: HostStatsSubscription | null;
+  stop: () => void;
 }
 
 type AgentWorkEvent = Extract<AgentManagerEvent, { type: "agent_progress" | "background_work" }>;
@@ -1264,8 +1271,8 @@ export class Session {
     },
   };
   private readonly hostStats: HostStatsSampler | null;
-  /** This client's `host.stats` subscriptions, by subscription id, each with its stop. */
-  private readonly hostStatsSubscriptions = new Map<string, () => void>();
+  /** This client's `host.stats` subscriptions, by subscription id. */
+  private readonly hostStatsSubscriptions = new Map<string, OpenHostStats>();
   private registeredPushToken: string | null = null;
 
   private unsubscribeAgentEvents: (() => void) | null = null;
@@ -1302,7 +1309,8 @@ export class Session {
   private viewStreamsHidden = false;
   /** When the last `client_heartbeat` arrived; `viewStreamsHidden` is only as fresh as this. */
   private lastHeartbeatAtMs: number | null = null;
-  private readonly pausedHostStats = new Set<string>();
+  /** Paused `host.stats` subscriptions with the interval each asked for. */
+  private readonly pausedHostStats = new Map<string, number | null>();
 
   private viewedTimelineAgentIds = new Set<string>();
 
@@ -4620,7 +4628,9 @@ export class Session {
   ): Promise<void> {
     if (!this.hostStats) throw new Error("Host stats are not available on this host");
     const { subscriptionId } = msg;
+    const intervalMs = msg.intervalMs ?? null;
     let sample: HostStatsSample | null = null;
+    const open = this.hostStatsSubscriptions.get(subscriptionId);
     // The app subscribes only while its row is on screen. A hidden flag that heartbeats stopped
     // confirming is stale: a client that swapped its connection (same client id, so this session
     // was resumed) can lose its heartbeats, and trusting the flag left the row at "–" for good.
@@ -4634,9 +4644,14 @@ export class Session {
     if (this.viewStreamsHidden) {
       // Hidden client: keep the id; sampling starts when it shows again (spec 47.1).
       this.stopHostStats(subscriptionId);
-      this.pausedHostStats.add(subscriptionId);
+      this.pausedHostStats.set(subscriptionId, intervalMs);
+    } else if (open?.subscription) {
+      // Same id again: only the interval changes, the host's baseline reading stays.
+      open.intervalMs = intervalMs;
+      open.subscription.setIntervalMs(intervalMs);
+      sample = open.subscription.latest();
     } else {
-      sample = await this.openHostStats(subscriptionId);
+      sample = await this.openHostStats(subscriptionId, intervalMs);
     }
     this.emit({
       type: "host.stats.subscribe.response",
@@ -4645,23 +4660,35 @@ export class Session {
   }
 
   /** Subscribes `subscriptionId` to the shared sampler; resolves with its latest reading. */
-  private async openHostStats(subscriptionId: string): Promise<HostStatsSample | null> {
+  private async openHostStats(
+    subscriptionId: string,
+    intervalMs: number | null,
+  ): Promise<HostStatsSample | null> {
     const sampler = this.hostStats;
     if (!sampler) return null;
     this.stopHostStats(subscriptionId);
     // An unsubscribe (or the session closing) can land while the first reading is in flight.
     let cancelled = false;
-    this.hostStatsSubscriptions.set(subscriptionId, () => {
-      cancelled = true;
+    this.hostStatsSubscriptions.set(subscriptionId, {
+      intervalMs,
+      subscription: null,
+      stop: () => {
+        cancelled = true;
+      },
     });
-    const subscription = await sampler.subscribe((sample) =>
-      this.emit({ type: "host.stats", payload: { subscriptionId, sample } }),
+    const subscription = await sampler.subscribe(
+      (sample) => this.emit({ type: "host.stats", payload: { subscriptionId, sample } }),
+      { intervalMs },
     );
     if (cancelled || this.isCleanedUp) {
       subscription.unsubscribe();
       return null;
     }
-    this.hostStatsSubscriptions.set(subscriptionId, subscription.unsubscribe);
+    this.hostStatsSubscriptions.set(subscriptionId, {
+      intervalMs,
+      subscription,
+      stop: subscription.unsubscribe,
+    });
     return subscription.sample;
   }
 
@@ -4673,7 +4700,7 @@ export class Session {
 
   private stopHostStats(subscriptionId: string): void {
     this.pausedHostStats.delete(subscriptionId);
-    this.hostStatsSubscriptions.get(subscriptionId)?.();
+    this.hostStatsSubscriptions.get(subscriptionId)?.stop();
     this.hostStatsSubscriptions.delete(subscriptionId);
   }
 
@@ -10329,9 +10356,9 @@ export class Session {
     if (hidden === this.viewStreamsHidden || this.isCleanedUp) return;
     this.viewStreamsHidden = hidden;
     if (hidden) {
-      for (const subscriptionId of this.hostStatsSubscriptions.keys()) {
+      for (const [subscriptionId, open] of this.hostStatsSubscriptions) {
         this.stopHostStats(subscriptionId);
-        this.pausedHostStats.add(subscriptionId);
+        this.pausedHostStats.set(subscriptionId, open.intervalMs);
       }
       for (const subscriptionId of this.agentProgressSubscriptions.keys())
         this.pauseViewStream(this.agentProgressSubscriptions, subscriptionId);
@@ -10339,7 +10366,8 @@ export class Session {
         this.pauseViewStream(this.agentDetachedSubscriptions, subscriptionId);
       return;
     }
-    for (const subscriptionId of this.pausedHostStats) void this.resumeHostStats(subscriptionId);
+    for (const [subscriptionId, intervalMs] of this.pausedHostStats)
+      void this.resumeHostStats(subscriptionId, intervalMs);
     this.pausedHostStats.clear();
     for (const [subscriptionId, stream] of this.agentProgressSubscriptions)
       if (stream.paused) void this.resumeAgentProgress(subscriptionId, stream.agentId);
@@ -10354,9 +10382,9 @@ export class Session {
     streams.set(subscriptionId, { agentId: stream.agentId, release: () => {}, paused: true });
   }
 
-  private async resumeHostStats(subscriptionId: string): Promise<void> {
+  private async resumeHostStats(subscriptionId: string, intervalMs: number | null): Promise<void> {
     try {
-      const sample = await this.openHostStats(subscriptionId);
+      const sample = await this.openHostStats(subscriptionId, intervalMs);
       if (sample && this.hostStatsSubscriptions.has(subscriptionId))
         this.emit({ type: "host.stats", payload: { subscriptionId, sample } });
     } catch (error) {

@@ -14,7 +14,18 @@ export type HostStatsListener = (sample: HostStatsSample) => void;
 export interface HostStatsSubscription {
   /** The latest reading; on the first subscriber this is the baseline (no CPU or network yet). */
   sample: HostStatsSample | null;
+  /** The latest reading, whoever triggered it; null before the first one. */
+  latest: () => HostStatsSample | null;
+  /** How often this listener wants a reading; null is the sampler's own interval. */
+  setIntervalMs: (intervalMs: number | null) => void;
   unsubscribe: () => void;
+}
+
+interface ListenerEntry {
+  /** At least the sampler's own interval. */
+  intervalMs: number;
+  /** When this listener last got a reading (sampler clock). */
+  sentAtMs: number;
 }
 
 interface Baseline {
@@ -33,6 +44,10 @@ interface Baseline {
  * helper that never answers). Each part therefore has a deadline and reads as null past it, and a
  * reading always schedules the next one, whatever it threw: a listener that stays subscribed
  * keeps getting a reading every interval, and a new one never joins a sampler that stopped.
+ *
+ * A listener can ask for a longer interval (a window on screen but not in use asks for 10 s).
+ * The host is read at the shortest interval any listener wants, and each listener gets a reading
+ * once its own interval has passed, so one slow listener alone costs a read every 10 s.
  */
 export class HostStatsSampler {
   private readonly source: HostStatsSource;
@@ -40,8 +55,10 @@ export class HostStatsSampler {
   private readonly partDeadlineMs: number;
   private readonly now: () => number;
   private readonly logger: pino.Logger | null;
-  private readonly listeners = new Set<HostStatsListener>();
+  private readonly listeners = new Map<HostStatsListener, ListenerEntry>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** When the pending timer fires (sampler clock); null while none is pending. */
+  private dueAtMs: number | null = null;
   /** The reading in flight (the baseline or a tick), null between readings. */
   private reading: Promise<void> | null = null;
   /** The baseline reading in flight; new subscribers wait for it. */
@@ -74,8 +91,14 @@ export class HostStatsSampler {
     return this.timer !== null || this.reading !== null;
   }
 
-  async subscribe(listener: HostStatsListener): Promise<HostStatsSubscription> {
-    this.listeners.add(listener);
+  async subscribe(
+    listener: HostStatsListener,
+    options?: { intervalMs?: number | null },
+  ): Promise<HostStatsSubscription> {
+    this.listeners.set(listener, {
+      intervalMs: this.clampInterval(options?.intervalMs ?? null),
+      sentAtMs: this.now(),
+    });
     if (!this.sampling) {
       if (this.baseline === null) {
         this.starting = this.cycle(this.generation, { baseline: true });
@@ -89,6 +112,13 @@ export class HostStatsSampler {
     let subscribed = true;
     return {
       sample: this.listeners.has(listener) ? this.latest : null,
+      latest: () => this.latest,
+      setIntervalMs: (intervalMs) => {
+        const entry = this.listeners.get(listener);
+        if (!subscribed || !entry) return;
+        entry.intervalMs = this.clampInterval(intervalMs);
+        this.reschedule();
+      },
       unsubscribe: () => {
         if (!subscribed) return;
         subscribed = false;
@@ -98,10 +128,30 @@ export class HostStatsSampler {
     };
   }
 
+  private clampInterval(intervalMs: number | null): number {
+    return Math.max(this.intervalMs, intervalMs ?? this.intervalMs);
+  }
+
+  /** The shortest interval any listener wants. */
+  private nextIntervalMs(): number {
+    let shortest = Number.POSITIVE_INFINITY;
+    for (const entry of this.listeners.values()) shortest = Math.min(shortest, entry.intervalMs);
+    return Number.isFinite(shortest) ? shortest : this.intervalMs;
+  }
+
+  /** A listener now wants readings sooner than the pending timer: bring the timer forward. */
+  private reschedule(): void {
+    if (this.timer === null || this.dueAtMs === null) return;
+    const wanted = this.now() + this.nextIntervalMs();
+    if (wanted >= this.dueAtMs) return;
+    this.schedule(this.generation, wanted - this.now());
+  }
+
   private stop(): void {
     this.generation += 1;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.dueAtMs = null;
     this.reading = null;
     this.starting = null;
     this.baseline = null;
@@ -109,12 +159,14 @@ export class HostStatsSampler {
     this.source.close?.();
   }
 
-  private schedule(generation: number): void {
+  private schedule(generation: number, delayMs = this.nextIntervalMs()): void {
     if (this.timer) clearTimeout(this.timer);
+    this.dueAtMs = this.now() + delayMs;
     this.timer = setTimeout(() => {
       this.timer = null;
+      this.dueAtMs = null;
       void this.cycle(generation, { baseline: false });
-    }, this.intervalMs);
+    }, delayMs);
     this.timer.unref?.();
   }
 
@@ -142,7 +194,12 @@ export class HostStatsSampler {
   }
 
   private deliver(sample: HostStatsSample): void {
-    for (const listener of this.listeners) {
+    // A reading lands up to half the shortest interval early for a slower listener rather than a
+    // whole interval late.
+    const slack = this.nextIntervalMs() / 2;
+    for (const [listener, entry] of this.listeners) {
+      if (sample.sampledAtMs - entry.sentAtMs < entry.intervalMs - slack) continue;
+      entry.sentAtMs = sample.sampledAtMs;
       try {
         listener(sample);
       } catch (error) {

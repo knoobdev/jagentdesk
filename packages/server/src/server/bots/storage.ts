@@ -148,6 +148,12 @@ export class BotStorage {
   readonly db: Database.Database;
   // Spec 47.1 (B4): the service reads bots every second; compile each read query once.
   private readonly readStatements = new Map<string, Database.Statement>();
+  /**
+   * The bots table, parsed, until the next write: the tick lists every bot each second and
+   * looks one up per bot, and parsing a record is most of that. Every write to `bots` goes
+   * through this class and drops it.
+   */
+  private botsCache: Bot[] | null = null;
   readonly botsRoot: string;
   constructor(readonly home: string) {
     this.botsRoot = join(home, "bots");
@@ -221,7 +227,12 @@ export class BotStorage {
     this.db.close();
   }
   transaction<T>(run: () => T): T {
-    return this.db.transaction(run)();
+    try {
+      return this.db.transaction(run)();
+    } finally {
+      // A rolled-back write must not leave its bots behind in the cache.
+      this.botsCache = null;
+    }
   }
   private rows<T>(sql: string, schema: z.ZodType<T>, ...params: (string | number)[]): T[] {
     let statement = this.readStatements.get(sql);
@@ -234,9 +245,16 @@ export class BotStorage {
       .map((row) => schema.parse(JSON.parse((row as { data: string }).data)));
   }
   listBots(): Bot[] {
-    return this.rows("SELECT data FROM bots ORDER BY slug", BotSchema).map((bot) =>
+    this.botsCache ??= this.rows("SELECT data FROM bots ORDER BY slug", BotSchema).map((bot) =>
       normalizeBot(bot, this.botsRoot),
     );
+    // Copies: callers spread and edit what they get, and the cache must not see that.
+    return this.botsCache.map((bot) => structuredClone(bot));
+  }
+  /** Whether the bot exists and is not paused, without copying any record. */
+  isBotActive(id: string): boolean {
+    if (this.botsCache === null) this.listBots();
+    return this.botsCache?.some((bot) => bot.id === id && !bot.paused) ?? false;
   }
   bot(id: string): Bot {
     const bot = this.rows("SELECT data FROM bots WHERE id=?", BotSchema, id)[0];
@@ -274,6 +292,7 @@ export class BotStorage {
         BotSchema.parse(newBotRecord(input, { ...extra, id, folder }, Date.now())),
         this.botsRoot,
       );
+      this.botsCache = null;
       this.db.prepare("INSERT INTO bots VALUES (?,?,?)").run(bot.id, bot.slug, JSON.stringify(bot));
       return bot;
     });
@@ -283,6 +302,7 @@ export class BotStorage {
       BotSchema.parse({ ...bot, updatedAt_ms: Date.now() }),
       this.botsRoot,
     );
+    this.botsCache = null;
     this.db.prepare("UPDATE bots SET data=? WHERE id=?").run(JSON.stringify(parsed), parsed.id);
     return parsed;
   }
@@ -300,6 +320,7 @@ export class BotStorage {
       this.db.prepare("DELETE FROM item_events WHERE bot_id=?").run(id);
       this.db.prepare("DELETE FROM memory_history WHERE bot_id=?").run(id);
       this.db.prepare("DELETE FROM suggestions WHERE bot_id=?").run(id);
+      this.botsCache = null;
       this.db.prepare("DELETE FROM bots WHERE id=?").run(id);
       // The folder row stays: a folder is never handed out again.
     });
