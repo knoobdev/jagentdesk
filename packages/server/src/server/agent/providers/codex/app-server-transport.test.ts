@@ -10,6 +10,16 @@ import {
 import { CodexAppServerClient, CodexAppServerExitError } from "./app-server-transport.js";
 
 describe("Codex app-server transport", () => {
+  test("dispose rejects pending requests instead of leaving them hanging", async () => {
+    const child = createCodexAppServerChildProcess();
+    const client = new CodexAppServerClient(child, createTestLogger());
+
+    const request = client.request("initialize", {});
+    await client.dispose();
+
+    await expect(request).rejects.toThrow("Codex app-server client is closed");
+  });
+
   // TODO(paseo-0.19 port, #11847): this real-child test times out against JAgentDesk's transport
   // (its dispose differs from Paseo's); the stdin-failure handling is covered by the next test.
   test.skip("keeps the provider exit diagnostic when initialization hits a closed stdin", async () => {
