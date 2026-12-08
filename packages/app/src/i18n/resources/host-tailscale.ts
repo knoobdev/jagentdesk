@@ -53,4 +53,8 @@ export const hostTailscaleStrings = {
   errors: {
     localChannelRequired: "Sign in and sign out of Tailscale on the host itself.",
   },
+  // The host page's Connections switch, under "Enable relay" (15.12, 2026-12-07).
+  switch: {
+    label: "Enable Tailscale",
+  },
 };

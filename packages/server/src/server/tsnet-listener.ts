@@ -101,6 +101,12 @@ export interface TsnetListener {
   login(): Promise<TailscaleHostStatus>;
   /** The four sign-out steps of spec 15.12.3, in order. Paired devices are not touched. */
   logout(): Promise<TailscaleHostStatus>;
+  /**
+   * The host page's "Enable Tailscale" switch (spec 15.12, 2026-12-07). `false` closes the tailnet
+   * listener and stops the node but keeps its login, and writes the disabled marker so no launch
+   * starts it again. `true` removes the marker and starts the node like `login()`.
+   */
+  setEnabled(enabled: boolean): Promise<TailscaleHostStatus>;
 }
 
 export interface TsnetListenerOptions {
@@ -136,6 +142,12 @@ export interface TsnetListenerOptions {
    * keeps a signed-out host signed out. An auth key still joins (an explicit setup path).
    */
   signedOutMarkerFile?: string;
+  /**
+   * Written when the "Enable Tailscale" switch is turned off, removed when it is turned on or the
+   * host signs in. While it exists no launch starts the bridge: not the desktop's tailnet mode,
+   * not an auth key, not a stored login.
+   */
+  disabledMarkerFile?: string;
   /** Public Ed25519 key used by the desktop renderer for signed tailnet hello. */
   daemonPublicKeyB64?: string;
   /** Injectable process spawner (defaults to `node:child_process.spawn`). */
@@ -251,15 +263,19 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
   }
 
   function computeStatus(): TailscaleHostStatus {
-    return deriveTailscaleStatus({
-      bridgeRunning: child !== null,
-      report,
-      startTimedOut,
-      storedLogin: child === null ? readStoredTsnetLogin(stateDir) : null,
-      nodeRemoved,
-      port: options.port > 0 ? options.port : null,
-      nowMs: Date.now(),
-    });
+    return {
+      ...deriveTailscaleStatus({
+        bridgeRunning: child !== null,
+        report,
+        startTimedOut,
+        storedLogin: child === null ? readStoredTsnetLogin(stateDir) : null,
+        nodeRemoved,
+        port: options.port > 0 ? options.port : null,
+        nowMs: Date.now(),
+      }),
+      // The switch shows whether the node runs; a crashed bridge reads as off.
+      enabled: child !== null,
+    };
   }
 
   /** Tells listeners when anything but the timestamp moved. */
@@ -496,6 +512,11 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
       logger.info("tsnet listener unavailable: daemon has no TCP listen port");
       return false;
     }
+    if (isDisabled()) {
+      // Wins over the desktop's tailnet mode, an auth key and a stored login: the user turned it off.
+      logger.info("tsnet listener: Tailscale is switched off on this host; skipping bridge");
+      return false;
+    }
     if (process.env.JAGENTDESK_TAILSCALE_ENABLED === "0") {
       logger.info("tsnet listener disabled by the desktop transport mode");
       return false;
@@ -554,6 +575,10 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
     return Boolean(options.signedOutMarkerFile && existsSync(options.signedOutMarkerFile));
   }
 
+  function isDisabled(): boolean {
+    return Boolean(options.disabledMarkerFile && existsSync(options.disabledMarkerFile));
+  }
+
   async function ensureIngress(): Promise<number> {
     if (ingressServer && localProxyPort !== null) return localProxyPort;
     // Local ingress the bridge forwards tailnet TCP to. It performs the HTTP
@@ -566,6 +591,9 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
       void options.attachSocket(ws as unknown as WebSocketLike, {
         transport: "tailnet",
         ...(typeof nodeId === "string" ? { tailnetNodeId: nodeId } : {}),
+        // The bridge stamps its token on every tailnet peer's request. Without it the socket was
+        // dialed on this loopback port by a process on this machine: the desktop's own route.
+        ...(verified ? {} : { localDial: true }),
       });
     });
     await new Promise<void>((resolve, reject) => {
@@ -701,6 +729,60 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
     return computeStatus();
   }
 
+  /** Starts the node (Settings "Start", sign-in, the switch turned on). Clears both markers. */
+  async function startNode(): Promise<TailscaleHostStatus> {
+    if (stopped) throw new TsnetControlError("tsnet_unavailable", "The daemon is stopping.");
+    if (child) return computeStatus();
+    if (options.port <= 0 || !binary) {
+      throw new TsnetControlError(
+        "tsnet_unavailable",
+        "This daemon cannot run Tailscale: it has no TCP listen port or no tailnet bridge.",
+      );
+    }
+    if (options.signedOutMarkerFile) rmSync(options.signedOutMarkerFile, { force: true });
+    if (options.disabledMarkerFile) rmSync(options.disabledMarkerFile, { force: true });
+    enabledOverride = true;
+    logger.info("tsnet start requested: starting the bridge");
+    await launchBridge(binary);
+    return computeStatus();
+  }
+
+  /**
+   * "Enable Tailscale" off: close the tailnet listener and every tailnet socket, stop the bridge.
+   * The login stays in the state dir, so the node comes back without a new sign-in.
+   */
+  async function stopNode(): Promise<TailscaleHostStatus> {
+    if (options.disabledMarkerFile) {
+      mkdirSync(path.dirname(options.disabledMarkerFile), { recursive: true });
+      writeFileSync(
+        options.disabledMarkerFile,
+        JSON.stringify({ disabledAt: new Date().toISOString() }),
+        "utf8",
+      );
+    }
+    const closed = closeTailnetConnections();
+    await closeIngress();
+    if (child) {
+      const proc = child;
+      child = null;
+      proc.kill("SIGTERM");
+    }
+    readyHost = null;
+    loginUrl = null;
+    tailnetSocks = null;
+    report = null;
+    nodeRemoved = false;
+    clearStartTimer();
+    enabledOverride = false;
+    writeStatus(false);
+    publishStatus();
+    logger.info(
+      { closedConnections: closed, state: computeStatus().state },
+      "tsnet switched off: listener closed, node stopped, login kept",
+    );
+    return computeStatus();
+  }
+
   function currentAddress(): DirectTailnetAddress | null {
     const host = readyHost ?? (allowExternalServe ? staticHost : "");
     if (!host || options.port <= 0) {
@@ -757,24 +839,10 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
     },
     login: async () => {
       if (stopped) throw new TsnetControlError("tsnet_unavailable", "The daemon is stopping.");
-      const current = computeStatus();
-      if (current.state === "running") {
+      if (computeStatus().state === "running") {
         throw new TsnetControlError("tsnet_already_running", "Tailscale is already running.");
       }
-      if (child) return current;
-      if (options.port <= 0 || !binary) {
-        throw new TsnetControlError(
-          "tsnet_unavailable",
-          "This daemon cannot run Tailscale: it has no TCP listen port or no tailnet bridge.",
-        );
-      }
-      if (options.signedOutMarkerFile) {
-        rmSync(options.signedOutMarkerFile, { force: true });
-      }
-      enabledOverride = true;
-      logger.info("tsnet sign-in requested: starting the bridge");
-      await launchBridge(binary);
-      return computeStatus();
+      return startNode();
     },
     logout: async () => {
       signingOut = true;
@@ -783,6 +851,10 @@ export function createTsnetListener(options: TsnetListenerOptions): TsnetListene
       } finally {
         signingOut = false;
       }
+    },
+    setEnabled: async (enabled) => {
+      if (stopped) throw new TsnetControlError("tsnet_unavailable", "The daemon is stopping.");
+      return enabled ? startNode() : stopNode();
     },
   };
 }

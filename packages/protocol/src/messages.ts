@@ -5978,6 +5978,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Settings → Host → Tailscale (spec 15.12): `server_info.tailscale` and host.tsnet.*.
         // COMPAT(tailscaleHost): added in v0.12.14, remove gate after 2027-06-06.
         tailscaleHost: z.boolean().optional(),
+        // Spec 15.12 (2026-12-07): the "Enable Tailscale" switch, `host.tsnet.set_enabled` and
+        // `server_info.tailscale.enabled`.
+        // COMPAT(tailscaleSwitch): added in v0.12.14, remove gate after 2027-06-07.
+        tailscaleSwitch: z.boolean().optional(),
       })
       .optional(),
   })

@@ -115,6 +115,12 @@ export interface HostProfile {
   connections: HostConnection[];
   preferredConnectionId: string | null;
   lastConnectionId?: string | null;
+  /**
+   * Tailscale connections the user removed (spec 15.12). Automatic re-adds (the desktop's own
+   * daemon reporting its tailnet route) skip these; adding the connection explicitly, or turning
+   * the host's "Enable Tailscale" switch back on, takes an id off the list.
+   */
+  removedConnectionIds?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -377,6 +383,8 @@ export function upsertHostConnectionInProfiles(input: {
     preferredConnectionId: nextPreferredConnectionId,
     createdAt: nextCreatedAt,
     updatedAt: now,
+    // An explicit add brings a removed connection back for good.
+    ...withoutRemovedConnectionId(prev.removedConnectionIds, input.connection.id),
   };
 
   const firstIndex = matchingIndexes[0];
@@ -561,6 +569,25 @@ function normalizeStoredConnection(connection: unknown): HostConnection | null {
   return null;
 }
 
+function withoutRemovedConnectionId(
+  removed: readonly string[] | undefined,
+  connectionId: string,
+): Pick<HostProfile, "removedConnectionIds"> {
+  const next = (removed ?? []).filter((id) => id !== connectionId);
+  return next.length > 0 ? { removedConnectionIds: next } : { removedConnectionIds: undefined };
+}
+
+/** True when the user removed this connection and nothing explicit has added it back. */
+export function isHostConnectionRemoved(host: HostProfile, connectionId: string): boolean {
+  return host.removedConnectionIds?.includes(connectionId) === true;
+}
+
+function storedRemovedConnectionIds(value: unknown): Pick<HostProfile, "removedConnectionIds"> {
+  if (!Array.isArray(value)) return {};
+  const ids = value.filter((id): id is string => typeof id === "string" && id.length > 0);
+  return ids.length > 0 ? { removedConnectionIds: ids } : {};
+}
+
 export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
   const record = toObjectRecord(entry);
   if (!record) {
@@ -602,6 +629,7 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
       connections.some((connection) => connection.id === record.lastConnectionId)
         ? record.lastConnectionId
         : null,
+    ...storedRemovedConnectionIds(record.removedConnectionIds),
     createdAt: typeof record.createdAt === "string" ? record.createdAt : now,
     updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : now,
   };

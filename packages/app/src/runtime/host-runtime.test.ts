@@ -1686,6 +1686,69 @@ describe("HostRuntimeStore", () => {
     expect(store.getHosts()).toEqual([]);
   });
 
+  it("a removed Tailscale connection stays removed until the switch is on or the user adds it", async () => {
+    const tailnet: HostConnection = {
+      id: "tailnet:100.64.0.7:6768",
+      type: "tailnet",
+      tailnetAddress: "100.64.0.7:6768",
+      daemonPublicKeyB64: "pk_test",
+    };
+    const host = makeHost({ connections: [makeHost().connections[0]!, tailnet] });
+    const storage = createMemoryHostRuntimeStorage({
+      "@jagentdesk:daemon-registry": JSON.stringify([host]),
+      "@jagentdesk:e2e": "1",
+    });
+    const store = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    await store.boot();
+    // What the desktop sends each time its own daemon reports the tailnet route.
+    const automaticUpsert = () =>
+      store.upsertTailnetConnection({
+        serverId: host.serverId,
+        tailnetAddress: "100.64.0.7:6768",
+        daemonPublicKeyB64: "pk_test",
+        automatic: true,
+      });
+    const connectionIds = () =>
+      store
+        .getHosts()
+        .find((entry) => entry.serverId === host.serverId)
+        ?.connections.map((c) => c.id);
+
+    await store.removeConnection(host.serverId, tailnet.id);
+    await automaticUpsert();
+    expect(connectionIds()).toEqual(["direct:lan:6767"]);
+
+    // The removal survives a restart of the app (the registry is persisted).
+    const relaunched = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    await relaunched.boot();
+    await relaunched.upsertTailnetConnection({
+      serverId: host.serverId,
+      tailnetAddress: "100.64.0.7:6768",
+      daemonPublicKeyB64: "pk_test",
+      automatic: true,
+    });
+    expect(
+      relaunched.getHosts().find((entry) => entry.serverId === host.serverId)?.connections.length,
+    ).toBe(1);
+
+    // "Enable Tailscale" turned back on: the automatic add works again.
+    await store.allowRemovedTailnetConnections(host.serverId);
+    await automaticUpsert();
+    expect(connectionIds()).toEqual(["direct:lan:6767", tailnet.id]);
+
+    // Removed again, then added by the user: back for good.
+    await store.removeConnection(host.serverId, tailnet.id);
+    await store.upsertTailnetConnection({
+      serverId: host.serverId,
+      tailnetAddress: "100.64.0.7:6768",
+      daemonPublicKeyB64: "pk_test",
+    });
+    expect(connectionIds()).toEqual(["direct:lan:6767", tailnet.id]);
+    expect(
+      store.getHosts().find((entry) => entry.serverId === host.serverId)?.removedConnectionIds,
+    ).toBeUndefined();
+  });
+
   it("restores the display replica before declaring the host registry loaded", async () => {
     const host = makeHost();
     const storage = createMemoryHostRuntimeStorage();

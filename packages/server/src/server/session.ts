@@ -895,13 +895,16 @@ export interface SessionOptions {
     includeInternal?: boolean;
   }) => import("@jagentdesk/protocol/daemon-clients").DaemonClientsSnapshot;
   observeConnectedClients?: (listener: () => void) => () => void;
-  /** The socket is on this machine (local IPC or loopback), not the tailnet or relay. */
-  isLocalChannel?: boolean;
   getPasswordStatus?: () => { configured: boolean; managedByEnv: boolean };
   setDaemonPassword?: (input: {
     password: string | null;
     currentPassword?: string;
   }) => Promise<{ passwordConfigured: boolean; disconnectedSessionCount: number }>;
+  /**
+   * Whether the socket a request came in on is on this machine (local IPC or loopback), not the
+   * tailnet or relay. Asked per request: a session can hold several sockets at once.
+   */
+  isLocalSource?: (source: object | undefined) => boolean;
 }
 
 export type SessionLifecycleIntent =
@@ -1378,6 +1381,7 @@ export class Session {
   private readonly projectConfigSession: ProjectConfigSession;
 
   private readonly daemonSession: DaemonSession;
+  private readonly isLocalSource: SessionOptions["isLocalSource"];
 
   private readonly hubExecutionController: HubExecutionController | null;
 
@@ -1450,10 +1454,10 @@ export class Session {
       listConnectedDeviceIds,
       listConnectedClients,
       observeConnectedClients,
-      isLocalChannel,
       getPasswordStatus,
       setDaemonPassword,
     } = options;
+    this.isLocalSource = options.isLocalSource;
     this.clientId = clientId;
     this.scopes = [...scopes];
     const guestGrant = resolveGuestGrant(options);
@@ -1759,7 +1763,6 @@ export class Session {
       listConnectedDeviceIds,
       listConnectedClients,
       observeConnectedClients,
-      isLocalChannel,
       getPasswordStatus,
       setDaemonPassword,
     });
@@ -3282,7 +3285,7 @@ export class Session {
       () => this.dispatchAgentQueueMessage(msg, source),
       () => this.dispatchAgentDetachedMessage(msg),
       () => this.dispatchHubExecutionMessage(msg),
-      () => this.dispatchTsnetMessage(msg),
+      () => this.dispatchTsnetMessage(msg, source),
       () => this.dispatchCreationMessage(msg, source),
       () => this.dispatchMetadataMessage(msg),
       () => this.dispatchAgentLifecycleMessage(msg),
@@ -3836,12 +3839,18 @@ export class Session {
   }
 
   /** Settings → Host → Tailscale (spec 07.8.7). */
-  private dispatchTsnetMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+  private dispatchTsnetMessage(
+    msg: SessionInboundMessage,
+    source: object | undefined,
+  ): Promise<void> | undefined {
     switch (msg.type) {
       case "host.tsnet.get_status.request":
       case "host.tsnet.login.request":
       case "host.tsnet.logout.request":
-        return this.daemonSession.handleTsnetRequest(msg);
+      case "host.tsnet.set_enabled.request":
+        return this.daemonSession.handleTsnetRequest(msg, {
+          local: this.isLocalSource?.(source) === true,
+        });
       default:
         return undefined;
     }

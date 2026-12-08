@@ -78,6 +78,7 @@ import { PairedDevicesSection } from "@/screens/settings/paired-devices-section"
 import { migrateHostData } from "@/runtime/migration/host-migration-service";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
+import { EnableTailscaleRow } from "@/screens/settings/host-tailscale-page";
 import { settingsStyles } from "@/styles/settings";
 import { disambiguateHostLabels } from "@/types/host-connection";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
@@ -465,6 +466,11 @@ export function ConnectionsSection({
   const { removeConnection, setPreferredConnection } = useHostMutations();
   const { config, patchConfig } = useDaemonConfig(host.serverId);
   const snapshot = useHostRuntimeSnapshot(host.serverId);
+  const tailscaleSwitchSupported = useHostFeature(host.serverId, "tailscaleSwitch");
+  const hasTailscaleStatus = useSessionStore((state) =>
+    Boolean(state.sessions[host.serverId]?.serverInfo?.tailscale),
+  );
+  const showTailscaleSwitch = tailscaleSwitchSupported && hasTailscaleStatus;
   const handleUseConnection = useCallback(
     async (connection: HostConnection) => {
       try {
@@ -531,18 +537,21 @@ export function ConnectionsSection({
 
   return (
     <SettingsSection title={t("settings.host.connections.title")}>
-      {config?.relay ? (
+      {config?.relay || showTailscaleSwitch ? (
         <View style={settingsStyles.card}>
-          <View style={settingsStyles.row}>
-            <Text style={settingsStyles.rowTitle}>
-              {t("settings.host.connections.enableRelay")}
-            </Text>
-            <Switch
-              value={config.relay.enabled}
-              accessibilityLabel={t("settings.host.connections.enableRelay")}
-              onValueChange={handleRelayEnabledChange}
-            />
-          </View>
+          {config?.relay ? (
+            <View style={settingsStyles.row}>
+              <Text style={settingsStyles.rowTitle}>
+                {t("settings.host.connections.enableRelay")}
+              </Text>
+              <Switch
+                value={config.relay.enabled}
+                accessibilityLabel={t("settings.host.connections.enableRelay")}
+                onValueChange={handleRelayEnabledChange}
+              />
+            </View>
+          ) : null}
+          <EnableTailscaleRow serverId={host.serverId} showBorder={Boolean(config?.relay)} />
         </View>
       ) : null}
       {onAddConnection ? (

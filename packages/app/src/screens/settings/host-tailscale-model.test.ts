@@ -4,9 +4,12 @@ import { hostTailscaleStrings } from "@/i18n/resources/host-tailscale";
 import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
 import {
   buildTailscaleSectionModel,
+  isTailscaleSwitchOn,
   runTailscaleHostAction,
+  runTailscaleSwitch,
   type TailscaleActionDeps,
   type TailscaleHostAction,
+  type TailscaleSwitchDeps,
 } from "./host-tailscale-model";
 
 const RUNNING: TailscaleHostStatus = {
@@ -244,5 +247,77 @@ describe("runTailscaleHostAction (spec 15.12.3)", () => {
     });
     await runTailscaleHostAction("sign_out", deps);
     expect(calls).toEqual(["confirm", "rpc:logout"]);
+  });
+});
+
+describe("Enable Tailscale switch (15.12, 2026-12-07)", () => {
+  function switchDeps(overrides: Partial<TailscaleSwitchDeps> = {}) {
+    const calls: string[] = [];
+    const deps: TailscaleSwitchDeps = {
+      client: {
+        setTailscaleHostEnabled: async (enabled) => {
+          calls.push(`rpc:set_enabled:${enabled}`);
+          return { state: enabled ? "starting" : "stopped", enabled };
+        },
+      },
+      status: RUNNING,
+      isLocalDesktopHost: true,
+      openSignInScreen: () => calls.push("open:sign-in-screen"),
+      setTailnetMode: async (mode) => {
+        calls.push(`tailnet-mode:${mode}`);
+      },
+      allowTailnetConnections: async () => {
+        calls.push("connections:allow-tailnet");
+      },
+      ...overrides,
+    };
+    return { deps, calls };
+  }
+
+  it("shows the daemon's enabled flag, and falls back to the state for older daemons", () => {
+    expect(isTailscaleSwitchOn({ state: "running", enabled: true })).toBe(true);
+    expect(isTailscaleSwitchOn({ state: "stopped", enabled: false })).toBe(false);
+    expect(isTailscaleSwitchOn({ state: "running" })).toBe(true);
+    expect(isTailscaleSwitchOn({ state: "needs_login" })).toBe(true);
+    expect(isTailscaleSwitchOn({ state: "stopped" })).toBe(false);
+    expect(isTailscaleSwitchOn({ state: "signed_out" })).toBe(false);
+  });
+
+  it("off on the desktop's own host stops the node and keeps the next launch off", async () => {
+    const { deps, calls } = switchDeps();
+    await expect(runTailscaleSwitch(false, deps)).resolves.toBe("done");
+    // No logout and no auth-key clearing: the login is kept for turning it back on.
+    expect(calls).toEqual(["rpc:set_enabled:false", "tailnet-mode:off"]);
+  });
+
+  it("on starts the node, lets the Tailscale connection come back, and turns tailnet mode on", async () => {
+    const { deps, calls } = switchDeps({ status: { state: "stopped", enabled: false } });
+    await expect(runTailscaleSwitch(true, deps)).resolves.toBe("done");
+    expect(calls).toEqual([
+      "connections:allow-tailnet",
+      "rpc:set_enabled:true",
+      "tailnet-mode:tailnet",
+    ]);
+  });
+
+  it("on with no login on the desktop's own host opens the sign-in screen", async () => {
+    const { deps, calls } = switchDeps({ status: { state: "signed_out", enabled: false } });
+    await expect(runTailscaleSwitch(true, deps)).resolves.toBe("opened_sign_in");
+    expect(calls).toEqual(["connections:allow-tailnet", "open:sign-in-screen"]);
+  });
+
+  it("from another device the host's refusal comes back and nothing else changes", async () => {
+    const { deps, calls } = switchDeps({
+      isLocalDesktopHost: false,
+      client: {
+        setTailscaleHostEnabled: async () => {
+          throw Object.assign(new Error("refused"), { code: "local_channel_required" });
+        },
+      },
+    });
+    await expect(runTailscaleSwitch(false, deps)).rejects.toMatchObject({
+      code: "local_channel_required",
+    });
+    expect(calls).toEqual([]);
   });
 });

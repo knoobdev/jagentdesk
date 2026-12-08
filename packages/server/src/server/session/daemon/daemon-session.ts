@@ -41,6 +41,8 @@ export interface TailscaleHostControl {
   getStatus(): TailscaleHostStatus;
   login(): Promise<TailscaleHostStatus>;
   logout(): Promise<TailscaleHostStatus>;
+  /** The host page's "Enable Tailscale" switch (15.12): off stops the node, keeps the login. */
+  setEnabled(enabled: boolean): Promise<TailscaleHostStatus>;
 }
 
 export interface DaemonSessionHost {
@@ -92,11 +94,16 @@ export interface DaemonSessionOptions {
     password: string | null;
     currentPassword?: string;
   }) => Promise<{ passwordConfigured: boolean; disconnectedSessionCount: number }>;
+}
+
+/** Where a `host.tsnet.*` request came from. */
+export interface TsnetRequestChannel {
   /**
-   * The session's socket is on this machine (unix socket, named pipe or loopback TCP, not the
-   * tailnet or relay). `host.tsnet.login`/`logout` run only then (07.8.7).
+   * The request's socket is on this machine (unix socket, named pipe, loopback TCP, or the
+   * desktop's direct dial of the loopback tailnet ingress), not a tailnet peer or the relay.
+   * Login, logout and the switch run only then (07.8.7).
    */
-  isLocalChannel?: boolean;
+  local: boolean;
 }
 
 /**
@@ -142,7 +149,6 @@ export class DaemonSession {
   private readonly observeConnectedClients: DaemonSessionOptions["observeConnectedClients"];
   private readonly getPasswordStatus: DaemonSessionOptions["getPasswordStatus"];
   private readonly setDaemonPassword: DaemonSessionOptions["setDaemonPassword"];
-  private readonly isLocalChannel: boolean;
 
   constructor(options: DaemonSessionOptions) {
     this.host = options.host;
@@ -169,7 +175,6 @@ export class DaemonSession {
     this.observeConnectedClients = options.observeConnectedClients;
     this.getPasswordStatus = options.getPasswordStatus;
     this.setDaemonPassword = options.setDaemonPassword;
-    this.isLocalChannel = options.isLocalChannel === true;
     this.selfUpdate = new DaemonSelfUpdateSessionController({
       clientId: this.clientId,
       daemonVersion: this.daemonVersion ?? null,
@@ -426,9 +431,11 @@ export class DaemonSession {
         type:
           | "host.tsnet.get_status.request"
           | "host.tsnet.login.request"
-          | "host.tsnet.logout.request";
+          | "host.tsnet.logout.request"
+          | "host.tsnet.set_enabled.request";
       }
     >,
+    channel: TsnetRequestChannel,
   ): Promise<void> {
     const control = this.daemonRuntimeConfig?.getTailscaleControl?.() ?? null;
     const fail = (code: string, error: string) =>
@@ -449,7 +456,7 @@ export class DaemonSession {
     }
     // Signing a host out from another device cuts the way back to it; signing it in moves its
     // node into a tailnet. Both belong to whoever sits at the machine (07.8.7).
-    if (!this.isLocalChannel) {
+    if (!channel.local) {
       fail("local_channel_required", "Sign in and sign out of Tailscale on the host itself.");
       return;
     }
@@ -458,6 +465,14 @@ export class DaemonSession {
         const tailscale = await control.login();
         this.host.emit({
           type: "host.tsnet.login.response",
+          payload: { requestId: msg.requestId, tailscale },
+        });
+        return;
+      }
+      if (msg.type === "host.tsnet.set_enabled.request") {
+        const tailscale = await control.setEnabled(msg.enabled);
+        this.host.emit({
+          type: "host.tsnet.set_enabled.response",
           payload: { requestId: msg.requestId, tailscale },
         });
         return;

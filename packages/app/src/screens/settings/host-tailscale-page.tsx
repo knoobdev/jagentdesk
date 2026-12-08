@@ -6,12 +6,18 @@ import type { TailscaleHostStatus } from "@jagentdesk/protocol/host-tsnet";
 import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { Switch } from "@/components/ui/switch";
 import { getIsElectron } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-api-context";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
+import {
+  useHostMutations,
+  useHostRuntimeClient,
+  useHostRuntimeIsConnected,
+  useHosts,
+} from "@/runtime/host-runtime";
 import { SettingsSection } from "@/screens/settings/settings-section";
 import { useSessionStore } from "@/stores/session-store";
 import { settingsStyles } from "@/styles/settings";
@@ -19,7 +25,9 @@ import { setTailnetMode } from "@/tailscale";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import {
+  isTailscaleSwitchOn,
   runTailscaleHostAction,
+  runTailscaleSwitch,
   buildTailscaleSectionModel,
   TAILSCALE_ACTION_HINT_KEYS,
   TAILSCALE_ACTION_LABEL_KEYS,
@@ -236,4 +244,78 @@ function useTailscaleHostActions(serverId: string): {
   );
 
   return { run, state };
+}
+
+/**
+ * The host page's "Enable Tailscale" switch, under "Enable relay" in Connections (spec 15.12,
+ * 2026-12-07). Off stops the host's node and keeps its login; on starts it. Hidden for a daemon
+ * without `features.tailscaleSwitch`. Only the host's own app may flip it; others see the
+ * host's answer under the row.
+ */
+export function EnableTailscaleRow({
+  serverId,
+  showBorder,
+}: {
+  serverId: string;
+  showBorder: boolean;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  const router = useRouter();
+  const supported = useHostFeature(serverId, "tailscaleSwitch");
+  const status = useSessionStore((state) => state.sessions[serverId]?.serverInfo?.tailscale);
+  const client = useHostRuntimeClient(serverId);
+  const isLocalDesktopHost = useIsLocalDaemon(serverId) && getIsElectron();
+  const { allowRemovedTailnetConnections } = useHostMutations();
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleValueChange = useCallback(
+    (enabled: boolean) => {
+      if (!client || !status) return;
+      setPending(enabled);
+      setError(null);
+      runTailscaleSwitch(enabled, {
+        client,
+        status,
+        isLocalDesktopHost,
+        openSignInScreen: () =>
+          router.push(
+            `/tailscale-login?returnTo=host-tailscale&serverId=${encodeURIComponent(serverId)}` as Href,
+          ),
+        setTailnetMode,
+        allowTailnetConnections: () => allowRemovedTailnetConnections(serverId),
+      })
+        .then(() => setPending(null))
+        .catch((caught: unknown) => {
+          setPending(null);
+          setError(describeActionError(caught, t));
+        });
+    },
+    [allowRemovedTailnetConnections, client, isLocalDesktopHost, router, serverId, status, t],
+  );
+  const rowStyle = useMemo(
+    () => [settingsStyles.row, showBorder && settingsStyles.rowBorder],
+    [showBorder],
+  );
+
+  if (!supported || !status) return null;
+  return (
+    <View style={rowStyle} testID="host-page-enable-tailscale-row">
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>{t("hostTailscale.switch.label")}</Text>
+        {error ? (
+          <Text style={settingsStyles.rowError} testID="host-page-enable-tailscale-error">
+            {error}
+          </Text>
+        ) : null}
+      </View>
+      <Switch
+        value={pending ?? isTailscaleSwitchOn(status)}
+        disabled={pending !== null}
+        accessibilityLabel={t("hostTailscale.switch.label")}
+        onValueChange={handleValueChange}
+        testID="host-page-enable-tailscale-switch"
+      />
+    </View>
+  );
 }
