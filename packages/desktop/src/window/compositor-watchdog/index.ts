@@ -6,6 +6,10 @@ import { app, type BrowserWindow, powerMonitor } from "electron";
 
 // How often the main process probes the renderer for frame production.
 const FRAME_PROBE_INTERVAL_MS = 2000;
+// Spec 47.1: each probe is an IPC, a script in the renderer and a frame the GPU process draws, so
+// a window that is on screen but not focused is probed every 10 s (a stall then recovers in ~30 s
+// instead of ~6 s); focusing the window probes at once and goes back to every 2 s.
+const UNFOCUSED_FRAME_PROBE_INTERVAL_MS = 10_000;
 // A probed frame must arrive within this window or the probe counts as stalled.
 const FRAME_PROBE_DEADLINE_MS = 300;
 // Consecutive stalled probes before the watchdog restarts the GPU process (~6 s).
@@ -30,6 +34,13 @@ const FRAME_PROBE_SOURCE = `new Promise((resolve) => {
   requestAnimationFrame(() => finish(true));
   setTimeout(() => finish(false), ${FRAME_PROBE_DEADLINE_MS});
 })`;
+
+export function shouldProbeFrameProduction(input: {
+  focused: boolean;
+  msSinceLastProbe: number;
+}): boolean {
+  return input.focused || input.msSinceLastProbe >= UNFOCUSED_FRAME_PROBE_INTERVAL_MS;
+}
 
 interface FrameStallState {
   stalledChecks: number;
@@ -82,6 +93,8 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   let lastRecoveryAt = 0;
   let consecutiveRecoveries = 0;
   let screenLocked = false;
+  let probing = false;
+  let lastProbeAt = 0;
 
   const recoverCompositor = async () => {
     recovering = true;
@@ -116,11 +129,24 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
       return;
     }
 
+    if (
+      probing ||
+      !shouldProbeFrameProduction({
+        focused: win.isFocused(),
+        msSinceLastProbe: Date.now() - lastProbeAt,
+      })
+    ) {
+      return;
+    }
+    probing = true;
+    lastProbeAt = Date.now();
     let result: { producedFrame?: unknown; visibilityState?: unknown } | null;
     try {
       result = await win.webContents.executeJavaScript(FRAME_PROBE_SOURCE);
     } catch {
       return;
+    } finally {
+      probing = false;
     }
     if (!result || result.visibilityState !== "visible") {
       stalledChecks = 0;
@@ -146,6 +172,8 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   };
 
   const probeTimer = setInterval(() => void probeFrameProduction(), FRAME_PROBE_INTERVAL_MS);
+  const handleFocus = () => void probeFrameProduction();
+  win.on("focus", handleFocus);
   const handleScreenLocked = () => {
     screenLocked = true;
     stalledChecks = 0;
@@ -159,6 +187,7 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
 
   win.once("closed", () => {
     clearInterval(probeTimer);
+    win.off("focus", handleFocus);
     powerMonitor.off("lock-screen", handleScreenLocked);
     powerMonitor.off("unlock-screen", handleScreenUnlocked);
   });

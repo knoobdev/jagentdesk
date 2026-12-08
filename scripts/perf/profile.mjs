@@ -654,7 +654,7 @@ export async function profileRenderer({ page, outDir, label, appDistDir, phase }
 }
 
 /** Minimal CDP client over a V8 inspector WebSocket (the Electron main process). */
-async function connectInspector(url) {
+export async function connectInspector(url) {
   const ws = new WebSocket(url, { perMessageDeflate: false, maxPayload: 1024 * 1024 * 1024 });
   await new Promise((resolve, reject) => {
     ws.once("open", resolve);
