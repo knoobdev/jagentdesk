@@ -29,25 +29,6 @@ An unarchived agent may be `closed` without being deleted or archived. Closing r
 processes and subscriptions while retaining its JAgentDesk identity, persistence handle, timeline,
 workspace, labels, title, usage, attention, timestamps, and parent relationship. Opening or prompting
 the agent runs through `ensureAgentLoaded()`, which resumes the durable provider session under the
-same JAgentDesk agent ID. Provider history is not appended again when the canonical timeline is already
-primed.
-
-Reading an agent's history (`fetch_agent_timeline`) also resumes a closed agent first, so opening a chat
-stays interactive. When the daemon already holds that agent's history, a resume that fails or takes
-longer than 5 s (`HISTORY_RESUME_DEADLINE_MS` in `packages/server/src/server/agent/agent-loading.ts`) does
-not fail the read: the reply carries the stored history and agent, with the provider error as `lastError`.
-A slow resume keeps running and loads the agent when it finishes. Without stored history the resume is
-what imports it, so its error still fails the read.
-
-Idle runtimes are released after one hour while their saved conversations remain resumable.
-Reopening a runtime starts a fresh idle window without changing sidebar activity timestamps.
-Tracked background work, outstanding local finish subscriptions, queued messages, and provider
-safety vetoes keep runtimes resident. Claude session crons and `/loop` wakeups are process-local
-work and prevent release. OpenCode v2 servers are shared: another session's running execution vetoes
-release only when releasing the lease would stop the server, since the server stays up after its
-last lease goes. Hosts can disable cleanup live with Settings → host → Daemon → **Release idle agents**
-(`agents.idleRuntimeCleanup`). The timer lives in
-`packages/server/src/server/agent/idle-runtime-cleanup/`.
 
 ### Cancellation
 

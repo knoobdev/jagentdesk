@@ -3314,7 +3314,7 @@ export class AgentManager {
 
   private runtimeHasNoPendingWork(agent: LiveManagedAgent): boolean {
     return (
-      agent.lifecycle === "idle" &&
+      (agent.lifecycle === "idle" || agent.lifecycle === "error") &&
       !agent.internal &&
       !this.backgroundWork.summary(agent.id)?.count &&
       agent.activeForegroundTurnId === null &&
