@@ -1,5 +1,5 @@
-import { useCallback, useMemo } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Text, TextInput, View } from "react-native";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -13,6 +13,13 @@ import { ProviderModelListEditor } from "./provider-model-list-editor";
 
 const DISABLED_FAILOVER = { enabled: false, order: [] };
 const DISABLED_CHILDREN = { enabled: false, allowed: [] };
+/** Spec 49 §6 host defaults; the daemon applies the same values when the config omits them. */
+const AUTO_ROLLOVER_DEFAULTS = {
+  enabled: true,
+  onUsageLimit: true,
+  idleMinutes: 10,
+  contextPct: 60,
+};
 
 interface ListSetting {
   enabled: boolean;
@@ -85,6 +92,116 @@ function ContinuityListCard({
   );
 }
 
+/** Settings → Host → Agents: "Auto rollover" (spec 49 §6) — the four host fields. */
+function AutoRolloverSettingsCard({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const { config, patchConfig } = useDaemonConfig(serverId);
+  const value = config?.agentAutoRollover ?? AUTO_ROLLOVER_DEFAULTS;
+  const mutation = useMutation({
+    mutationFn: async (next: typeof AUTO_ROLLOVER_DEFAULTS) => {
+      const result = await patchConfig({ agentAutoRollover: next });
+      if (!result) throw new Error(t("workspace.terminal.hostDisconnected"));
+      return result;
+    },
+  });
+  const patch = useCallback(
+    (next: Partial<typeof AUTO_ROLLOVER_DEFAULTS>) => mutation.mutate({ ...value, ...next }),
+    [mutation, value],
+  );
+  const toggleEnabled = useCallback((enabled: boolean) => patch({ enabled }), [patch]);
+  const toggleUsageLimit = useCallback((onUsageLimit: boolean) => patch({ onUsageLimit }), [patch]);
+  const commitIdleMinutes = useCallback((idleMinutes: number) => patch({ idleMinutes }), [patch]);
+  const commitContextPct = useCallback((contextPct: number) => patch({ contextPct }), [patch]);
+  return (
+    <View style={settingsStyles.card} testID="host-page-auto-rollover-card">
+      <View style={settingsStyles.row}>
+        <View style={settingsStyles.rowContent}>
+          <Text style={settingsStyles.rowTitle}>{t("continuity.autoRollover.settingsTitle")}</Text>
+          <Text style={settingsStyles.rowHint}>{t("continuity.autoRollover.settingsHint")}</Text>
+          {mutation.error ? (
+            <Text style={settingsStyles.rowError}>{mutation.error.message}</Text>
+          ) : null}
+        </View>
+        <Switch
+          value={value.enabled}
+          onValueChange={toggleEnabled}
+          disabled={mutation.isPending}
+          testID="host-page-auto-rollover-switch"
+        />
+      </View>
+      <View style={settingsStyles.row}>
+        <View style={settingsStyles.rowContent}>
+          <Text style={settingsStyles.rowTitle}>
+            {t("continuity.autoRollover.onUsageLimitTitle")}
+          </Text>
+        </View>
+        <Switch
+          value={value.onUsageLimit}
+          onValueChange={toggleUsageLimit}
+          disabled={mutation.isPending}
+          testID="host-page-auto-rollover-usage-limit-switch"
+        />
+      </View>
+      <AutoRolloverNumberField
+        title={t("continuity.autoRollover.idleMinutesTitle")}
+        numberValue={value.idleMinutes}
+        disabled={mutation.isPending}
+        onCommit={commitIdleMinutes}
+        testID="host-page-auto-rollover-idle-minutes"
+      />
+      <AutoRolloverNumberField
+        title={t("continuity.autoRollover.contextPctTitle")}
+        numberValue={value.contextPct}
+        disabled={mutation.isPending}
+        onCommit={commitContextPct}
+        testID="host-page-auto-rollover-context-pct"
+      />
+    </View>
+  );
+}
+
+/** One numeric field of the auto-rollover card; commits the parsed value on blur. */
+function AutoRolloverNumberField({
+  title,
+  numberValue,
+  disabled,
+  onCommit,
+  testID,
+}: {
+  title: string;
+  numberValue: number;
+  disabled: boolean;
+  onCommit: (next: number) => void;
+  testID: string;
+}) {
+  const [draft, setDraft] = useState(String(numberValue));
+  useEffect(() => setDraft(String(numberValue)), [numberValue]);
+  const commit = useCallback(() => {
+    const parsed = Number.parseInt(draft, 10);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed !== numberValue) onCommit(parsed);
+    else setDraft(String(numberValue));
+  }, [draft, numberValue, onCommit]);
+  return (
+    <View style={settingsStyles.row}>
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>{title}</Text>
+      </View>
+      <TextInput
+        value={draft}
+        onChangeText={setDraft}
+        onBlur={commit}
+        onSubmitEditing={commit}
+        keyboardType="number-pad"
+        inputMode="numeric"
+        selectTextOnFocus
+        editable={!disabled}
+        style={styles.numberInput}
+        testID={`${testID}-input`}
+      />
+    </View>
+  );
+}
+
 /** Settings → host → Agents: failover and child agents on other providers (spec 40 §4–§6). */
 export function ContinuitySettingsCards({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
@@ -134,6 +251,7 @@ export function ContinuitySettingsCards({ serverId }: { serverId: string }) {
         reorderable={false}
         testID="host-page-child-providers-card"
       />
+      <AutoRolloverSettingsCard serverId={serverId} />
     </>
   );
 }
@@ -142,5 +260,11 @@ const styles = StyleSheet.create((theme) => ({
   editor: {
     paddingHorizontal: theme.spacing[4],
     paddingBottom: theme.spacing[3],
+  },
+  numberInput: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    minWidth: 64,
+    textAlign: "right",
   },
 }));

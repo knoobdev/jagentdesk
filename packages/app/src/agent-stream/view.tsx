@@ -1156,6 +1156,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   message={item.message}
                   timestamp={item.timestamp.getTime()}
                   notice={item.providerSwitch}
+                  autoRollover={item.autoRollover}
                 />
               );
             }

@@ -135,6 +135,7 @@ import {
   type AgentLedgerGetPayload,
   type AgentContinuityGetPayload,
   type AgentFailoverConfig,
+  type AgentAutoRolloverConfig,
   type CrossProviderChildrenConfig,
   type DaemonGetStatusResponse,
   type DaemonGetPairingOfferResponse,
@@ -9823,6 +9824,7 @@ export class DaemonClient {
     agentId: string,
     patch: {
       failover?: AgentFailoverConfig | null;
+      autoRollover?: AgentAutoRolloverConfig | null;
       crossProviderChildren?: CrossProviderChildrenConfig | null;
     },
   ): Promise<void> {

@@ -1368,4 +1368,20 @@ export const vi = {
     providers: "Providers",
     model: "Model",
   },
+  continuity: {
+    autoRollover: {
+      settingsTitle: "Tự động sang phiên mới để tiết kiệm hạn mức",
+      settingsHint:
+        "Kết thúc phiên gốc và bắt đầu phiên mới cùng provider và model để tiết kiệm hạn mức, thay vì trả cache lạnh. Bàn giao giữ sổ cái phiên và các lượt gần nhất.",
+      onUsageLimitTitle: "Khi chạm hạn mức sử dụng",
+      idleMinutesTitle: "Số phút nhàn rỗi",
+      contextPctTitle: "Ngưỡng ngữ cảnh %",
+      useHost: "Dùng cài đặt của host",
+      subtitleUsageLimit: "đã chạm hạn mức sử dụng",
+      subtitleIdleContext: "nhàn rỗi với ngữ cảnh lớn",
+      reopenPrevious: "Mở lại phiên trước",
+      chipLabel: "Ngữ cảnh đang lớn —",
+      chipAction: "Sang phiên mới?",
+    },
+  },
 } as const;

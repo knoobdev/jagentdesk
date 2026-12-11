@@ -49,6 +49,7 @@ import { RetainedChatContent } from "./retained-chat-content";
 import { Button } from "@/components/ui/button";
 import { Composer } from "@/composer";
 import { BuiltinAgentItems, BuiltinComposerDocks } from "@/plugins/builtin/surfaces";
+import { AutoRolloverComposerChip } from "@/continuity/auto-rollover-chip";
 import { getActiveMessageSubmissions } from "@/composer/submission/model";
 import { RewindComposerRestoreProvider } from "@/components/rewind/composer-restore";
 import {
@@ -1717,6 +1718,16 @@ function ActiveAgentComposer({
     [agentId, cwd, handleOpenSpecFile, serverId],
   );
 
+  const composerTopContent = useMemo(
+    () => (
+      <>
+        <AutoRolloverComposerChip serverId={serverId} agentId={agentId} />
+        {specModeDock}
+      </>
+    ),
+    [agentId, serverId, specModeDock],
+  );
+
   const inputAreaStyle = useMemo(() => [animatedStaticStyles.inputAreaWrapper], []);
 
   const composerContent = composerViewOnly ? (
@@ -1755,7 +1766,7 @@ function ActiveAgentComposer({
       inputMode={paneContext.composerMode === "message" ? "message" : "chat"}
       placeholder={paneContext.composerPlaceholder}
       isCompactLayout={isCompactComposerLayout}
-      topContent={specModeDock}
+      topContent={composerTopContent}
     />
   );
   return (

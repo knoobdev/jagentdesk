@@ -9611,6 +9611,8 @@ export const AgentLedgerGetResponseMessageSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     ledger: SessionLedgerSchema.nullable(),
+    /** Spec 49 A49.11: the composer shows the manual "Roll over?" chip. */
+    autoRolloverChip: z.boolean().optional(),
     error: z.string().nullable(),
   }),
 });
@@ -11084,6 +11086,7 @@ export type ProviderUsageDetail = z.infer<typeof ProviderUsageDetailSchema>;
 export type SessionLedger = z.infer<typeof SessionLedgerSchema>;
 export type ProviderModelRef = z.infer<typeof ProviderModelRefSchema>;
 export type AgentFailoverConfig = z.infer<typeof AgentFailoverConfigSchema>;
+export type AgentAutoRolloverConfig = z.infer<typeof AgentAutoRolloverConfigSchema>;
 export type CrossProviderChildrenConfig = z.infer<typeof CrossProviderChildrenConfigSchema>;
 export type AgentContinuityGetPayload = z.infer<
   typeof AgentContinuityGetResponseMessageSchema

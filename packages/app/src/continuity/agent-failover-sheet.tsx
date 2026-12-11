@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import type { ProviderModelRef } from "@jagentdesk/protocol/messages";
+import type { AgentAutoRolloverConfig, ProviderModelRef } from "@jagentdesk/protocol/messages";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -15,6 +15,18 @@ interface Draft {
   useHost: boolean;
   enabled: boolean;
   order: ProviderModelRef[];
+  /** Spec 49 §6: "host" (default), "on" or "off" — per-agent wins over the host. */
+  autoRollover: "host" | "on" | "off";
+  /** The host's auto-rollover values; an on/off override keeps them and flips `enabled`. */
+  hostAutoRollover: AgentAutoRolloverConfig;
+}
+
+/** The sheet's tri-state for the per-agent auto-rollover override (spec 49 §6). */
+function autoRolloverDraftState(
+  override: AgentAutoRolloverConfig | null | undefined,
+): Draft["autoRollover"] {
+  if (!override) return "host";
+  return override.enabled ? "on" : "off";
 }
 
 function FailoverSheet({
@@ -43,6 +55,13 @@ function FailoverSheet({
           useHost: !payload.override?.failover,
           enabled: source?.enabled ?? false,
           order: source?.order ?? [],
+          autoRollover: autoRolloverDraftState(payload.override?.autoRollover),
+          hostAutoRollover: payload.host?.autoRollover ?? {
+            enabled: true,
+            onUsageLimit: true,
+            idleMinutes: 10,
+            contextPct: 60,
+          },
         });
       } catch (error) {
         toast.error(error instanceof Error ? error.message : String(error));
@@ -67,12 +86,32 @@ function FailoverSheet({
       setDraft((current) => (current ? { ...current, order } : current)),
     [],
   );
+  const setAutoRollover = useCallback(
+    (autoRollover: Draft["autoRollover"]) =>
+      setDraft((current) => (current ? { ...current, autoRollover } : current)),
+    [],
+  );
+  const setAutoRolloverUseHost = useCallback(
+    (useHost: boolean) => setAutoRollover(useHost ? "host" : "on"),
+    [setAutoRollover],
+  );
+  const setAutoRolloverEnabled = useCallback(
+    (enabled: boolean) => setAutoRollover(enabled ? "on" : "off"),
+    [setAutoRollover],
+  );
   const handleSave = useCallback(async () => {
     if (!client || !draft) return;
     setSaving(true);
     try {
       await client.setAgentContinuity(agentId, {
         failover: draft.useHost ? null : { enabled: draft.enabled, order: draft.order },
+        autoRollover:
+          draft.autoRollover === "host"
+            ? null
+            : {
+                ...draft.hostAutoRollover,
+                enabled: draft.autoRollover === "on",
+              },
       });
       onClose();
     } catch (error) {
@@ -119,6 +158,26 @@ function FailoverSheet({
                 testIDPrefix="agent-failover"
               />
             </>
+          )}
+          <View style={styles.row}>
+            <Text style={styles.label}>{t("continuity.autoRollover.useHost")}</Text>
+            <Switch
+              value={draft.autoRollover === "host"}
+              onValueChange={setAutoRolloverUseHost}
+              accessibilityLabel={t("continuity.autoRollover.useHost")}
+              testID="agent-auto-rollover-use-host"
+            />
+          </View>
+          {draft.autoRollover === "host" ? null : (
+            <View style={styles.row}>
+              <Text style={styles.label}>{t("continuity.autoRollover.settingsTitle")}</Text>
+              <Switch
+                value={draft.autoRollover === "on"}
+                onValueChange={setAutoRolloverEnabled}
+                accessibilityLabel={t("continuity.autoRollover.settingsTitle")}
+                testID="agent-auto-rollover-enabled"
+              />
+            </View>
           )}
           <View style={styles.footer}>
             <Button variant="ghost" onPress={onClose} disabled={saving}>

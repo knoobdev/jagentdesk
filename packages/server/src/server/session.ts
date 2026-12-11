@@ -10847,9 +10847,20 @@ export class Session {
       const { agentId: _agentId, ...ledger } = await this.agentManager.getSessionLedger(
         msg.agentId,
       );
+      // Spec 49 A49.11: the composer chip "Context is large — Roll over?" is computed by
+      // the daemon; a nudge went out and the ledger is still stale at idle time.
+      const autoRolloverChip = await this.agentManager
+        .shouldShowManualRolloverChip(msg.agentId)
+        .catch(() => false);
       this.emit({
         type: "agent.ledger.get.response",
-        payload: { requestId: msg.requestId, agentId: msg.agentId, ledger, error: null },
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          ledger,
+          autoRolloverChip,
+          error: null,
+        },
       });
     } catch (error) {
       this.sessionLogger.error(

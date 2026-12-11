@@ -3,6 +3,7 @@ import type {
   AgentMetric,
   AgentProvider,
   AgentTimelineItem,
+  AutoRolloverNotice,
   ProviderSwitchNotice,
   RegroundingNotice,
   ToolCallDetail,
@@ -818,6 +819,8 @@ export interface ActivityLogItem {
   metadata?: Record<string, unknown>;
   /** Set on the row a provider switch appended (spec 40 §3). */
   providerSwitch?: ProviderSwitchNotice;
+  /** Set on the "Auto-rolled over to save quota" row (spec 49 §5). */
+  autoRollover?: AutoRolloverNotice;
   /** Set on the row a usage limit appended when no failover ran (spec 40 §4). */
   usageLimit?: UsageLimitNotice;
   /** Set on the "Re-grounded after compaction" row (spec 42 §2). */
@@ -1522,6 +1525,29 @@ function reduceTimelineCompaction(
   return [...state, compaction];
 }
 
+/** The activity-log row of a notification timeline item (spec 40 §3, spec 49 §5). */
+function notificationActivity(
+  state: StreamItem[],
+  item: Extract<AgentTimelineItem, { type: "notification" }>,
+  timestamp: Date,
+  timelineCursor?: TimelinePosition,
+): ActivityLogItem {
+  return {
+    kind: "activity_log",
+    id: createUniqueTimelineId(state, "notification", item.message, timestamp),
+    ...(timelineCursor ? { timelineCursor } : {}),
+    timestamp,
+    activityType: item.level === "error" ? "error" : "info",
+    sourceType: "notification",
+    level: item.level,
+    message: item.message,
+    ...(item.providerSwitch ? { providerSwitch: item.providerSwitch } : {}),
+    ...(item.autoRollover ? { autoRollover: item.autoRollover } : {}),
+    ...(item.usageLimit ? { usageLimit: item.usageLimit } : {}),
+    ...(item.regrounding ? { regrounding: item.regrounding } : {}),
+  };
+}
+
 function reduceTimelineEvent(
   state: StreamItem[],
   event: Extract<AgentStreamEventPayload, { type: "timeline" }>,
@@ -1576,19 +1602,7 @@ function reduceTimelineEvent(
       return appendActivityLog(state, activity);
     }
     case "notification": {
-      return appendActivityLog(state, {
-        kind: "activity_log",
-        id: createUniqueTimelineId(state, "notification", item.message, timestamp),
-        ...(timelineCursor ? { timelineCursor } : {}),
-        timestamp,
-        activityType: item.level === "error" ? "error" : "info",
-        sourceType: "notification",
-        level: item.level,
-        message: item.message,
-        ...(item.providerSwitch ? { providerSwitch: item.providerSwitch } : {}),
-        ...(item.usageLimit ? { usageLimit: item.usageLimit } : {}),
-        ...(item.regrounding ? { regrounding: item.regrounding } : {}),
-      });
+      return appendActivityLog(state, notificationActivity(state, item, timestamp, timelineCursor));
     }
     case "compaction":
       return reduceTimelineCompaction(state, item, timestamp, timelineCursor);

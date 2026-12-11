@@ -4283,6 +4283,12 @@ export class AgentManager {
     return (await this.registry?.get(agentId))?.continuity ?? {};
   }
 
+  /** Spec 49 A49.11: whether the composer should show the manual "Roll over?" chip. */
+  async shouldShowManualRolloverChip(agentId: string): Promise<boolean> {
+    this.requireAgent(agentId);
+    return this.autoRollover.shouldShowManualChip(agentId);
+  }
+
   async setAgentContinuityOverrides(
     agentId: string,
     patch: AgentContinuityOverrides,
@@ -4292,6 +4298,7 @@ export class AgentManager {
     await registry.patchRecordFields(agentId, (record) => {
       const next: AgentContinuityOverrides = { ...record.continuity };
       if (patch.failover !== undefined) next.failover = patch.failover;
+      if (patch.autoRollover !== undefined) next.autoRollover = patch.autoRollover;
       if (patch.crossProviderChildren !== undefined) {
         next.crossProviderChildren = patch.crossProviderChildren;
       }
