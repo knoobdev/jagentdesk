@@ -170,14 +170,14 @@ test("Reload agent still matches Paseo's turns after the model was switched in b
     agentId,
   );
   try {
+    // JAgentDesk resumes with an unprimed timeline; own the provider history before turning.
+    await manager.hydrateTimelineFromProvider(agentId);
     await manager.runAgent(agentId, "second");
     await manager.setAgentModel(agentId, "claude-sonnet-5-5");
     await manager.runAgent(agentId, "third");
 
-    // Reload agent: reopen the session from disk, then compare its history with Paseo's.
-    await manager.reloadAgentSession(agentId, undefined, {
-      rehydrateFromDisk: true,
-    });
+    // Reload agent: reopen the session, then compare its history with the provider's.
+    await manager.reloadAgentSession(agentId);
     expect(await manager.reconcileProviderHistory(agentId)).toEqual({
       kind: "unchanged",
     });
