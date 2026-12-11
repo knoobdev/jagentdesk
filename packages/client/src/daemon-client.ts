@@ -9845,12 +9845,20 @@ export class DaemonClient {
     if (!payload.accepted) throw new Error(payload.error ?? "Continue with provider failed");
   }
 
-  /** Spec 42 §6: fresh native session on the same provider and model, with the ledger handoff. */
+  /**
+   * Spec 42 §6: fresh native session on the same provider and model, with the ledger handoff.
+   * With `reopenSessionId` (spec 49 A49.12) it resumes a session from rolledOverSessions.
+   */
   async rolloverAgent(
     agentId: string,
+    options?: { reopenSessionId?: string },
   ): Promise<{ sessionId: string | null; handoffId: string | null }> {
     const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.rollover.response">({
-      message: { type: "agent.rollover.request", agentId },
+      message: {
+        type: "agent.rollover.request",
+        agentId,
+        ...(options?.reopenSessionId ? { reopenSessionId: options.reopenSessionId } : {}),
+      },
     });
     if (payload.error) throw new Error(payload.error);
     return { sessionId: payload.sessionId, handoffId: payload.handoffId };

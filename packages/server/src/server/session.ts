@@ -10792,12 +10792,17 @@ export class Session {
     let handoffId: string | null = null;
     try {
       await this.ensureContinuityAgentLoaded(msg.agentId);
-      const result = await this.agentManager.rolloverAgent(msg.agentId);
+      const result = msg.reopenSessionId
+        ? await this.agentManager.reopenRolledOverSession(msg.agentId, msg.reopenSessionId)
+        : await this.agentManager.rolloverAgent(msg.agentId);
       sessionId = result.sessionId;
       handoffId = result.handoffId;
     } catch (caught) {
       error = caught instanceof Error ? caught.message : String(caught);
-      this.sessionLogger.error({ err: caught, agentId: msg.agentId }, "Rollover failed");
+      this.sessionLogger.error(
+        { err: caught, agentId: msg.agentId, reopenSessionId: msg.reopenSessionId },
+        "Rollover failed",
+      );
     }
     this.emit({
       type: "agent.rollover.response",

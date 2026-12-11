@@ -15912,3 +15912,58 @@ test("a usage-limit failure with failover off auto-rolls over (spec 49 §4 trigg
     rmSync(workdir, { recursive: true, force: true });
   }
 }, 15_000);
+
+test("reopenRolledOverSession resumes the old session; demand paging reads its window (spec 49 A49.12/A49.13)", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-reopen-rollover-"));
+  const client = new SessionRecordingAgentClient();
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    await manager.appendTimelineItem(agent.id, { type: "user_message", text: "run the tests" });
+    await manager.appendTimelineItem(agent.id, {
+      type: "tool_call",
+      callId: "call-1",
+      name: "bash",
+      status: "completed",
+      detail: { type: "shell", command: "npm test" },
+      error: null,
+    });
+    await manager.appendTimelineItem(agent.id, { type: "assistant_message", text: "all green" });
+    await manager.rolloverAgent(agent.id, { autoReason: "usage_limit" });
+    const record = await storage.get(agent.id);
+    const entry = record?.rolledOverSessions?.[0];
+    expect(entry?.sessionId).toBeTruthy();
+    expect(entry?.persistence?.sessionId).toBe(entry?.sessionId);
+
+    // Demand paging (A49.13): the old session's seq window reads back, seq-prefixed.
+    const page = await manager.readRolledOverTranscript(agent.id, entry!.sessionId);
+    expect(page.rows.map((row) => row.text)).toEqual([
+      expect.stringMatching(/^\[\d+\] User: run the tests$/),
+      expect.stringMatching(/^\[\d+\] Tool bash: npm test$/),
+      expect.stringMatching(/^\[\d+\] Assistant: all green$/),
+    ]);
+    expect(page.truncated).toBe(false);
+    expect(page.nextSeq).toBeNull();
+    await expect(
+      manager.readRolledOverTranscript(agent.id, "not-a-rolled-over-session"),
+    ).rejects.toThrow(/not in this agent's rolled-over sessions/);
+
+    // Reopen (A49.12): resume the old native session, with its own row.
+    const reopened = await manager.reopenRolledOverSession(agent.id, entry!.sessionId);
+    expect(reopened.mode).toBe("resume");
+    expect(reopened.sessionId).toBeTruthy();
+    const reopenRow = manager
+      .fetchTimeline(agent.id, { limit: 0 })
+      .rows.findLast((row) => row.item.type === "notification");
+    expect(reopenRow?.item).toMatchObject({ message: "Reopened the previous session" });
+    await expect(
+      manager.reopenRolledOverSession(agent.id, "not-a-rolled-over-session"),
+    ).rejects.toThrow(/not a rolled-over session/);
+  } finally {
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+}, 15_000);

@@ -2428,6 +2428,41 @@ function createToolCatalog(
   }
 
   registerTool(
+    "jagentdesk_read_rolled_over_transcript",
+    {
+      title: "Read rolled-over transcript",
+      description:
+        "Read back part of the timeline of a session this agent rolled over away from (spec 49 " +
+        "demand paging). Pass the sessionId of a rolled-over session; fromSeq is where to start " +
+        "(default: the session's first seq) and limit the maximum number of rows. Rows come back " +
+        "in seq order, at most 50,000 characters per call; when truncated is true, continue from " +
+        "nextSeq. Use it to look up a detail from before the rollover instead of guessing.",
+      inputSchema: {
+        sessionId: z.string().min(1),
+        fromSeq: z.number().int().optional(),
+        limit: z.number().int().optional(),
+      },
+      outputSchema: {
+        sessionId: z.string(),
+        rows: z.array(z.object({ seq: z.number(), text: z.string() })),
+        truncated: z.boolean(),
+        nextSeq: z.number().nullable(),
+      },
+    },
+    async ({ sessionId, fromSeq, limit }) => {
+      if (!callerAgentId) throw new Error("This tool runs inside an agent session only");
+      const result = await agentManager.readRolledOverTranscript(callerAgentId, sessionId, {
+        fromSeq,
+        limit,
+      });
+      return {
+        content: [],
+        structuredContent: ensureValidJson(result),
+      };
+    },
+  );
+
+  registerTool(
     "list_workspaces",
     {
       title: "List workspaces",

@@ -660,6 +660,10 @@ export interface SwitchAgentProviderOptions {
    * rolledOverSessions entry and the trigger-2 immunity window.
    */
   autoRollover?: RolledOverSessionReason;
+  /** Spec 49 A49.12: the row says "Reopened the previous session" instead of the switch message. */
+  reopen?: boolean;
+  /** Resume this exact native session (A49.12 reopen); default is the provider's latest one. */
+  resumeTarget?: StoredProviderSession | null;
 }
 
 export interface SwitchAgentProviderResult {
@@ -717,6 +721,9 @@ export const WARM_LEDGER_NUDGE_PROMPT = [
 /** Spec 49 §5: the timeline row an auto-rollover appends. Subtitle and buttons live app-side. */
 export const AUTO_ROLLOVER_ROW_MESSAGE = "Auto-rolled over to save quota";
 
+/** Spec 49 A49.12: the timeline row reopening a rolled-over session appends. */
+export const REOPEN_ROW_MESSAGE = "Reopened the previous session";
+
 function providerLabel(provider: string): string {
   try {
     return getAgentProviderDefinition(provider).label;
@@ -767,8 +774,74 @@ function switchRowMessage(input: {
   return `Switched to ${input.target}`;
 }
 
+/** Which native session a provider switch resumes: the explicit reopen target, none for a
+ * rollover (fresh session), else the provider's latest session (spec 42 §6, spec 49 A49.12). */
+function switchTargetFor(
+  options: SwitchAgentProviderOptions,
+  provider: AgentProvider,
+  providerSessions: Record<string, StoredProviderSession>,
+): StoredProviderSession | null {
+  if (options.resumeTarget !== undefined) return options.resumeTarget;
+  if (options.reason === "rollover") return null;
+  return providerSessions[provider] ?? null;
+}
+
+/** The timeline row text of a provider switch (spec 42 §6, spec 49 §5/A49.12). */
+function switchRowText(input: {
+  autoRollover?: RolledOverSessionReason;
+  reopen?: boolean;
+  reason: "manual" | "failover" | "rollover";
+  from: string;
+  target: string;
+}): string {
+  if (input.autoRollover) return AUTO_ROLLOVER_ROW_MESSAGE;
+  if (input.reopen) return REOPEN_ROW_MESSAGE;
+  return switchRowMessage({ reason: input.reason, from: input.from, target: input.target });
+}
+
 function countUserTurns(rows: readonly LedgerTimelineRow[], afterSeq: number): number {
   return rows.filter((row) => row.seq > afterSeq && row.item.type === "user_message").length;
+}
+
+/** Demand paging (spec 49 §3): hard caps on one `jagentdesk_read_rolled_over_transcript` call. */
+const ROLLED_OVER_TRANSCRIPT_MAX_CHARS = 50_000;
+const ROLLED_OVER_TRANSCRIPT_MAX_ROWS = 500;
+
+const ROLLED_OVER_ROW_TEXT_MAX = 2_000;
+
+function clipped(text: string): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  return collapsed.length <= ROLLED_OVER_ROW_TEXT_MAX
+    ? collapsed
+    : `${collapsed.slice(0, ROLLED_OVER_ROW_TEXT_MAX - 1)}…`;
+}
+
+/** One timeline row of a rolled-over session as the tool returns it, prefixed by its seq. */
+function rolledOverRowToText(row: LedgerTimelineRow): string | null {
+  const item = row.item;
+  const detail = item.type === "tool_call" ? item.detail : null;
+  switch (item.type) {
+    case "user_message":
+      return `[${row.seq}] User: ${clipped(item.text)}`;
+    case "assistant_message":
+      return `[${row.seq}] Assistant: ${clipped(item.text)}`;
+    case "tool_call": {
+      let hint = "";
+      if (detail?.type === "shell") {
+        hint = clipped(detail.command);
+      } else if (detail?.type === "read" || detail?.type === "write" || detail?.type === "edit") {
+        hint = detail.filePath;
+      }
+      return `[${row.seq}] Tool ${item.name}${hint ? `: ${hint}` : ""}`;
+    }
+    case "notification":
+      return `[${row.seq}] Note: ${clipped(item.message)}`;
+    case "error":
+      return `[${row.seq}] Error: ${clipped(item.message)}`;
+    default:
+      // Reasoning, todos, compaction and plugin rows are noise for demand paging.
+      return null;
+  }
 }
 
 export interface AgentPromptSteerOptions extends AgentSteerOptions {
@@ -3717,7 +3790,11 @@ export class AgentManager {
     modelId: string | null,
     options: SwitchAgentProviderOptions = {},
   ): Promise<SwitchAgentProviderResult | null> {
-    if (this.requireSessionAgent(agentId).provider === provider && options.reason !== "rollover") {
+    if (
+      this.requireSessionAgent(agentId).provider === provider &&
+      options.reason !== "rollover" &&
+      !options.reopen
+    ) {
       await this.setAgentModel(agentId, modelId);
       return null;
     }
@@ -3764,8 +3841,9 @@ export class AgentManager {
     const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
     const record = await this.registry?.get(agentId);
     const providerSessions = this.captureOutgoingProviderSession(existing, rows, record ?? null);
-    // A rollover (spec 42 §6) always opens a fresh native session on the same provider.
-    const target = options.reason === "rollover" ? null : (providerSessions[provider] ?? null);
+    // A rollover (spec 42 §6) always opens a fresh native session on the same provider;
+    // a reopen (spec 49 A49.12) resumes exactly the session it names.
+    const target = switchTargetFor(options, provider, providerSessions);
 
     // Provider-specific selections (mode/thinking/options/extra) do not map across providers;
     // the new provider starts from its defaults.
@@ -3847,8 +3925,10 @@ export class AgentManager {
         providerSessions,
         reason: options.reason ?? "manual",
         autoRollover: options.autoRollover,
+        reopen: options.reopen,
         previousSessionId,
         previousSessionSeqFrom,
+        previousPersistence: existing.persistence ?? undefined,
       });
     } finally {
       if (!handedToRegistration) {
@@ -3915,6 +3995,7 @@ export class AgentManager {
     target: string;
     reason: "manual" | "failover" | "rollover";
     autoRollover?: RolledOverSessionReason;
+    reopen?: boolean;
     previousSessionId: string | null;
     providerSwitch: ProviderSwitchNotice;
     rolledOverSession: RolledOverSession | null;
@@ -3923,13 +4004,13 @@ export class AgentManager {
     const appended = await this.appendTimelineItem(input.agentId, {
       type: "notification",
       level: "info",
-      message: autoRollover
-        ? AUTO_ROLLOVER_ROW_MESSAGE
-        : switchRowMessage({
-            reason: input.reason,
-            from: this.labelFor(input.fromProvider),
-            target: input.target,
-          }),
+      message: switchRowText({
+        autoRollover,
+        reopen: input.reopen,
+        reason: input.reason,
+        from: this.labelFor(input.fromProvider),
+        target: input.target,
+      }),
       providerSwitch: input.providerSwitch,
       ...(autoRollover
         ? {
@@ -3967,8 +4048,11 @@ export class AgentManager {
     reason: "manual" | "failover" | "rollover";
     /** Spec 49 §4: set only when the auto-rollover machinery performs the switch. */
     autoRollover?: RolledOverSessionReason;
+    /** Spec 49 A49.12: the row says "Reopened the previous session". */
+    reopen?: boolean;
     previousSessionId: string | null;
     previousSessionSeqFrom: number;
+    previousPersistence: StoredAgentRecord["persistence"];
   }): Promise<SwitchAgentProviderResult> {
     const { registered, fromProvider, mode, reason, autoRollover } = input;
     const agentId = registered.id;
@@ -4011,6 +4095,7 @@ export class AgentManager {
             reason: autoRollover,
             seqFrom: input.previousSessionSeqFrom,
             seqTo: 0, // patched below with the rollover row's seq
+            persistence: input.previousPersistence ?? undefined,
           }
         : null;
     const appended = await this.appendProviderSwitchRow({
@@ -4019,6 +4104,7 @@ export class AgentManager {
       target,
       reason,
       autoRollover,
+      reopen: input.reopen,
       previousSessionId: input.previousSessionId,
       providerSwitch,
       rolledOverSession,
@@ -4297,6 +4383,80 @@ export class AgentManager {
     });
     if (!result) throw new Error(`Rollover of ${agentId} did not open a new session`);
     return result;
+  }
+
+  /**
+   * Spec 49 A49.12: resume a session this agent rolled over away from, at the cost of the
+   * old (large) context — a deliberate user action, never automatic. The fresh session
+   * this agent was on is simply left behind.
+   */
+  async reopenRolledOverSession(
+    agentId: string,
+    sessionId: string,
+  ): Promise<SwitchAgentProviderResult> {
+    const record = await this.registry?.get(agentId);
+    const entry = record?.rolledOverSessions?.findLast((item) => item.sessionId === sessionId);
+    if (!entry) {
+      throw new Error(`Session ${sessionId} is not a rolled-over session of this agent`);
+    }
+    const agent = this.requireSessionAgent(agentId);
+    const model = agent.config.model ?? agent.runtimeInfo?.model ?? null;
+    const resumeTarget: StoredProviderSession | null = entry.persistence
+      ? {
+          persistence: entry.persistence,
+          model,
+          lastTimelineSeq: Math.max(entry.seqTo - 1, 0),
+          enteredAtSeq: entry.seqFrom,
+          lastUsedAt: entry.at,
+        }
+      : null;
+    const result = await this.switchAgentProvider(agentId, agent.provider, model, {
+      reason: "manual",
+      reopen: true,
+      resumeTarget,
+    });
+    if (!result) throw new Error(`Reopen of ${sessionId} did not open a session`);
+    return result;
+  }
+
+  /**
+   * Spec 49 §3 demand paging (A49.13): read a window of a rolled-over session's timeline,
+   * capped per call. Rows outside the session's recorded seq window do not exist here.
+   */
+  async readRolledOverTranscript(
+    agentId: string,
+    sessionId: string,
+    options?: { fromSeq?: number; limit?: number },
+  ): Promise<{
+    sessionId: string;
+    rows: Array<{ seq: number; text: string }>;
+    truncated: boolean;
+    nextSeq: number | null;
+  }> {
+    const record = await this.registry?.get(agentId);
+    const entry = record?.rolledOverSessions?.findLast((item) => item.sessionId === sessionId);
+    if (!entry) {
+      throw new Error(`Session ${sessionId} is not in this agent's rolled-over sessions`);
+    }
+    const allRows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
+    const fromSeq = Math.max(options?.fromSeq ?? entry.seqFrom, entry.seqFrom);
+    const rowLimit = Math.max(options?.limit ?? ROLLED_OVER_TRANSCRIPT_MAX_ROWS, 1);
+    const window = allRows.filter((row) => row.seq >= fromSeq && row.seq < entry.seqTo);
+    const rows: Array<{ seq: number; text: string }> = [];
+    let characters = 0;
+    let truncated = false;
+    for (const row of window) {
+      const text = rolledOverRowToText(row);
+      if (text == null) continue;
+      if (rows.length >= rowLimit || characters + text.length > ROLLED_OVER_TRANSCRIPT_MAX_CHARS) {
+        truncated = true;
+        break;
+      }
+      rows.push({ seq: row.seq, text });
+      characters += text.length;
+    }
+    const nextSeq = truncated && rows.length > 0 ? rows[rows.length - 1].seq + 1 : null;
+    return { sessionId, rows, truncated, nextSeq };
   }
 
   /**

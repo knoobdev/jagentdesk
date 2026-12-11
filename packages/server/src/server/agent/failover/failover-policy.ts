@@ -71,6 +71,19 @@ export const RolledOverSessionSchema = z.object({
   /** Timeline seq window the rolled-over native session covered: [seqFrom, seqTo). */
   seqFrom: z.number().int(),
   seqTo: z.number().int(),
+  /**
+   * The native persistence handle of the session, captured when it was rolled over —
+   * "Reopen previous session" (A49.12) resumes from it. Providers that can resume from
+   * the session id alone work without it; the reopen then falls back to a handoff.
+   */
+  persistence: z
+    .object({
+      provider: z.string(),
+      sessionId: z.string(),
+      nativeHandle: z.any().optional(),
+      metadata: z.record(z.string(), z.any()).optional(),
+    })
+    .optional(),
 });
 export type RolledOverSession = z.infer<typeof RolledOverSessionSchema>;
 

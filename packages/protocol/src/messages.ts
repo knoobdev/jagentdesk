@@ -2434,10 +2434,12 @@ export const AgentContinuitySetRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
-/** Spec 42 §6: new native session on the same provider and model, with the ledger handoff. */
+/** Spec 42 §6: new native session on the same provider and model, with the ledger handoff.
+ * `reopenSessionId` (spec 49 A49.12) instead resumes a session from rolledOverSessions. */
 export const AgentRolloverRequestMessageSchema = z.object({
   type: z.literal("agent.rollover.request"),
   agentId: z.string(),
+  reopenSessionId: z.string().optional(),
   requestId: z.string(),
 });
 
