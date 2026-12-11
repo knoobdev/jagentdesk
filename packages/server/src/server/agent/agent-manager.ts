@@ -5914,6 +5914,50 @@ export class AgentManager {
     return this.cancelRun(agentId, "stop");
   }
 
+  /**
+   * Spec 50 §5: the user's Force stop. Kills the provider process tree (SIGTERM, then SIGKILL);
+   * only after the process is dead does the daemon mark the turn cancelled, because only then
+   * does the provider no longer own the turn. Never invoked automatically.
+   */
+  async forceStopAgentRun(agentId: string): Promise<{ status: "stopped" | "not_running" }> {
+    return this.runForegroundMutation(agentId, async () => {
+      const agent = this.requireSessionAgent(agentId);
+      const run = this.runs.getRun(agentId);
+      if (!run) {
+        return { status: "not_running" as const };
+      }
+      if (typeof agent.session.forceStop !== "function") {
+        throw new Error(`Agent ${agentId} (${agent.provider}) does not support force stop`);
+      }
+      await agent.session.forceStop();
+      // The process is dead, so a terminal event may already have settled the run; only mark
+      // the turn cancelled when it did not.
+      const settlement = await this.waitWithTimeout({
+        operation: run.settledPromise,
+        timeoutMs: 5_000,
+      });
+      if (settlement === "timed_out") {
+        const turnId = this.runs.getTurnId(agentId);
+        await this.dispatchSessionEvent(agent, {
+          type: "turn_canceled",
+          provider: agent.provider,
+          reason: "interrupted",
+          ...(turnId ? { turnId } : {}),
+        });
+        await run.settledPromise;
+      }
+      await this.appendTimelineItem(agentId, {
+        type: "notification",
+        level: "warning",
+        message: "Force stopped — interrupt not acknowledged",
+      });
+      // The row rides the stream coalescer's window; the closing runtime must not outrun it.
+      this.agentStreamCoalescer.flushFor(agentId);
+      await this.closeAgentRuntime(agentId);
+      return { status: "stopped" as const };
+    });
+  }
+
   private async cancelRun(
     agentId: string,
     cause: RunCancellationCause,

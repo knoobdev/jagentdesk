@@ -14780,6 +14780,96 @@ test("cancelAgentRun still force-cancels after 2s when an acknowledged non-ACP i
   }
 });
 
+test("forceStopAgentRun kills the session, marks the turn cancelled, and closes the agent", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-force-stop-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+
+  class UnstoppableSession extends TestAgentSession {
+    forceStopCalls = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = "force-stop-turn";
+      this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+      return { turnId };
+    }
+
+    override async interrupt(): Promise<void> {
+      // The graceful interrupt acknowledges but the terminal event never arrives.
+    }
+
+    override async forceStop(): Promise<void> {
+      this.forceStopCalls += 1;
+    }
+  }
+
+  const sessions: UnstoppableSession[] = [];
+  class ForceStopClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      const session = new UnstoppableSession(config);
+      sessions.push(session);
+      return session;
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: { codex: new ForceStopClient() },
+    registry: storage,
+    logger,
+  });
+
+  try {
+    const created = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    const stream = manager.streamAgent(created.id, "uninterruptible");
+    const draining = drainAsyncGenerator(stream);
+    await manager.waitForAgentRunStart(created.id);
+
+    await expect(manager.forceStopAgentRun(created.id)).resolves.toEqual({ status: "stopped" });
+    await draining;
+
+    expect(sessions[0]?.forceStopCalls).toBe(1);
+    // The closing run stream ends with the cancelled turn; the Force stopped row lives in the
+    // persisted timeline the client fetches after the agent closes.
+    const rows = await manager.readAgentTimelineRows(created.id);
+    expect(rows?.map((row) => row.item)).toContainEqual({
+      type: "notification",
+      level: "warning",
+      message: "Force stopped — interrupt not acknowledged",
+    });
+    expect(manager.getAgent(created.id)).toBeNull();
+    const persisted = await storage.get(created.id);
+    expect(persisted?.lastStatus).toBe("closed");
+  } finally {
+    await manager.flush();
+    await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("forceStopAgentRun refuses when no run is active", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-force-stop-idle-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    logger,
+  });
+  try {
+    const created = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    await expect(manager.forceStopAgentRun(created.id)).resolves.toEqual({
+      status: "not_running",
+    });
+    expect(manager.getAgent(created.id)).not.toBeNull();
+  } finally {
+    await manager.flush();
+    await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("fast double-tap cancelAgentRun within 2s joins the first Stop without calling forceInterrupt", async () => {
   vi.useFakeTimers();
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-fast-double-stop-"));

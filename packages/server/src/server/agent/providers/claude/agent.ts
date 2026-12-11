@@ -3695,6 +3695,26 @@ class ClaudeAgentSession implements AgentSession {
     );
   }
 
+  async forceStop(): Promise<void> {
+    const child = this.childProcess;
+    if (!child) return;
+    // Spec 50 §5: SIGTERM first, then SIGKILL after the grace window, so the user's Force stop
+    // always ends the CLI process even when the SDK's own cleanup cannot.
+    this.logger.warn(
+      { pid: child.pid, agentId: this.agentId },
+      "Force stop: sending SIGTERM to the Claude process tree",
+    );
+    const result = await terminateWithTreeKill(child, {
+      gracefulTimeoutMs: 3_000,
+      forceTimeoutMs: 2_000,
+    });
+    this.childProcess = null;
+    this.logger.warn(
+      { pid: child.pid, agentId: this.agentId, result },
+      "Force stop: Claude process tree terminated",
+    );
+  }
+
   async close(): Promise<void> {
     this.logger.trace(
       {

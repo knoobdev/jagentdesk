@@ -956,6 +956,12 @@ export interface AgentSession {
 
   /** Forcibly terminate an unresponsive runtime when a graceful interrupt does not settle. */
   forceInterrupt?(): Promise<void>;
+  /**
+   * Spec 50 §5: kill the provider process tree (SIGTERM, then SIGKILL after 3 s). Only invoked
+   * after the user asks for Force stop; once the process is dead the provider no longer owns
+   * the turn, so the daemon may mark it cancelled.
+   */
+  forceStop?(): Promise<void>;
   /** Stop one currently owned background item and wait for provider confirmation. */
   stopBackgroundWork?(id: string): Promise<void>;
 
