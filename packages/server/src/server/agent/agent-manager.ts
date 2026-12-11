@@ -6064,6 +6064,21 @@ export class AgentManager {
     }
 
     if (settlement === "timed_out") {
+      const runTurnId = this.runs.getTurnId(agentId);
+      if (cause === "stop" && runTurnId && !this.runs.hasFinalizedTurn(agent, runTurnId)) {
+        // Spec 50 §5: the provider still owns the active turn, so the daemon must not fabricate
+        // a local cancellation of the user's Stop. Report the refusal; the user's Force stop
+        // (forceStopAgentRun) is the only way to end a turn whose process will not settle.
+        // Replacement/reload/rewind keep the force-settle: the caller immediately starts the
+        // follow-up run, so refusing would wedge the session on a hung provider.
+        this.logger.warn(
+          { agentId, turnId: runTurnId, kind: run.kind },
+          "cancelAgentRun: acknowledged turn still active after timeout, refusing the stop",
+        );
+        return { status: "refused" };
+      }
+      // The run's turn already finalized (its terminal event arrived earlier) or never started:
+      // the provider no longer owns it, so settling the bookkeeping locally is not fabrication.
       await this.forceSettleTimedOutRun(agent, run);
     }
 
@@ -6083,7 +6098,7 @@ export class AgentManager {
     if (runTurnId) {
       this.logger.warn(
         { agentId: agent.id, turnId: runTurnId, kind: run.kind },
-        "cancelAgentRun: acknowledged turn still active after timeout, force-canceling",
+        "cancelAgentRun: acknowledged turn already finalized after timeout, force-canceling",
       );
       await this.dispatchSessionEvent(agent, {
         type: "turn_canceled",

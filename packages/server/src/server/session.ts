@@ -3310,6 +3310,7 @@ export class Session {
       () => this.dispatchTsnetMessage(msg, source),
       () => this.dispatchCreationMessage(msg, source),
       () => this.dispatchMetadataMessage(msg),
+      () => this.dispatchAgentStopMessage(msg),
       () => this.dispatchAgentLifecycleMessage(msg),
       () => this.dispatchOrchestrationMessage(msg),
       () => this.dispatchUsageMessage(msg),
@@ -3904,6 +3905,18 @@ export class Session {
     }
   }
 
+  /** Stop-family messages (graceful cancel and the Force stop, spec 50 §5). */
+  private dispatchAgentStopMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "cancel_agent_request":
+        return this.handleCancelAgentRequest(msg.agentId, msg.requestId);
+      case "force_stop_agent_request":
+        return this.handleForceStopAgentRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
   private dispatchAgentLifecycleMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
       case "fetch_agents_request":
@@ -3938,8 +3951,6 @@ export class Session {
         return this.handleImportAgentRequest(msg);
       case "refresh_agent_request":
         return this.handleRefreshAgentRequest(msg);
-      case "cancel_agent_request":
-        return this.handleCancelAgentRequest(msg.agentId, msg.requestId);
       case "agent_permission_response":
         return this.handleAgentPermissionResponse(msg.agentId, msg.requestId, msg.response);
       case "clear_agent_attention":
@@ -6470,11 +6481,43 @@ export class Session {
             agentId,
             agent: payload,
             error: errorToFriendlyMessage(error),
+            code: error instanceof AgentRunCancellationError ? "run_cancellation_refused" : null,
           },
         });
       } else {
         this.handleAgentRunError(agentId, error, "Failed to cancel running agent on request");
       }
+    }
+  }
+
+  /** Spec 50 §5: the user's Force stop after a graceful Stop was refused. */
+  private async handleForceStopAgentRequest(
+    msg: Extract<SessionInboundMessage, { type: "force_stop_agent_request" }>,
+  ): Promise<void> {
+    const { agentId, requestId } = msg;
+    this.sessionLogger.warn({ agentId }, `Force stop request received for agent ${agentId}`);
+    try {
+      const result = await this.agentManager.forceStopAgentRun(agentId);
+      this.emit({
+        type: "force_stop_agent_response",
+        payload: {
+          requestId,
+          agentId,
+          status: result.status,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.sessionLogger.error({ err: error, agentId }, `Failed to force stop agent ${agentId}`);
+      this.emit({
+        type: "force_stop_agent_response",
+        payload: {
+          requestId,
+          agentId,
+          status: "stopped",
+          error: errorToFriendlyMessage(error),
+        },
+      });
     }
   }
 

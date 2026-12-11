@@ -1844,6 +1844,7 @@ class McpCapableTestAgentClient extends TestAgentClient {
 
 class ControlledInterruptSession extends TestAgentSession {
   interruptCalled = false;
+  forceStopCalls = 0;
 
   constructor(
     config: AgentSessionConfig,
@@ -1863,6 +1864,10 @@ class ControlledInterruptSession extends TestAgentSession {
   override async interrupt(): Promise<void> {
     this.interruptCalled = true;
     await this.interruptBehavior(this);
+  }
+
+  override async forceStop(): Promise<void> {
+    this.forceStopCalls += 1;
   }
 }
 
@@ -3167,61 +3172,37 @@ test("cancelAgentRun succeeds when the provider queues completion before rejecti
   }
 });
 
-test.each([
-  { binding: "foreground", agentId: "00000000-0000-4000-8000-000000000307" },
-  { binding: "autonomous", agentId: "00000000-0000-4000-8000-000000000308" },
-] as const)(
-  "cancelAgentRun settles a $binding run bound to an already finalized turn",
-  async ({ binding, agentId }) => {
-    const fixture = await createControlledInterruptFixture({
-      name: `interrupt-finalized-${binding}`,
-      agentId,
-      turnId: "finalized-turn",
-      interrupt: async () => {},
+test("cancelAgentRun refuses a run whose acknowledged interrupt never settles the turn; Force stop ends it (spec 50 §5)", async () => {
+  const fixture = await createControlledInterruptFixture({
+    name: "interrupt-unsettled",
+    agentId: "00000000-0000-4000-8000-000000000307",
+    turnId: "unsettled-turn",
+    interrupt: async () => {},
+  });
+
+  try {
+    await fixture.startForegroundRun();
+
+    const cancellation = await Promise.race([
+      fixture.manager.cancelAgentRun(fixture.agentId),
+      new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 3_000)),
+    ]);
+    // The provider still owns the active turn, so the daemon must not fabricate a local
+    // cancellation; the stop is refused and the run keeps going.
+    expect(cancellation).toEqual({ status: "refused" });
+    expect(fixture.manager.getAgent(fixture.agentId)).toMatchObject({
+      lifecycle: "running",
     });
 
-    try {
-      await fixture.startForegroundRun();
-      await expect(fixture.manager.cancelAgentRun(fixture.agentId)).resolves.toEqual({
-        status: "settled",
-      });
-
-      if (binding === "foreground") {
-        await fixture.startForegroundRun();
-      } else {
-        const running = waitForAgentLifecycle(fixture.manager, fixture.agentId, "running");
-        fixture.session.pushEvent({
-          type: "turn_started",
-          provider: "codex",
-          turnId: "finalized-turn",
-        });
-        await running;
-      }
-
-      const cancellation = await Promise.race([
-        fixture.manager.cancelAgentRun(fixture.agentId),
-        new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 3_000)),
-      ]);
-      expect(cancellation).toEqual({ status: "settled" });
-      expect(fixture.manager.getAgent(fixture.agentId)).toMatchObject({
-        lifecycle: "idle",
-        activeForegroundTurnId: null,
-      });
-
-      await expect(fixture.manager.cancelAgentRun(fixture.agentId)).resolves.toEqual({
-        status: "not_running",
-      });
-      await fixture.startForegroundRun();
-      expect(fixture.manager.getAgent(fixture.agentId)).toMatchObject({
-        lifecycle: "running",
-        activeForegroundTurnId: "finalized-turn",
-      });
-    } finally {
-      await fixture.cleanup();
-    }
-  },
-  10_000,
-);
+    // Force stop is the only remaining way out (spec 50 §5).
+    await expect(fixture.manager.forceStopAgentRun(fixture.agentId)).resolves.toEqual({
+      status: "stopped",
+    });
+    expect(fixture.manager.getAgent(fixture.agentId)).toBeNull();
+  } finally {
+    await fixture.cleanup();
+  }
+}, 10_000);
 
 test("the provider's terminal for a run bound to an already finalized turn settles the run", async () => {
   const fixture = await createControlledInterruptFixture({
@@ -3233,11 +3214,13 @@ test("the provider's terminal for a run bound to an already finalized turn settl
 
   try {
     await fixture.startForegroundRun();
+    // The interrupt is acknowledged but the provider never settles the turn, so the daemon
+    // refuses the stop instead of fabricating a cancellation (spec 50 §5).
     await expect(fixture.manager.cancelAgentRun(fixture.agentId)).resolves.toEqual({
-      status: "settled",
+      status: "refused",
     });
 
-    await fixture.startForegroundRun();
+    // The provider's own terminal still settles the run whenever it arrives.
     const idle = waitForAgentLifecycle(fixture.manager, fixture.agentId, "idle");
     fixture.session.pushEvent({
       type: "turn_completed",
@@ -14729,12 +14712,14 @@ test("cancelAgentRun default interrupt timeout accommodates a 10s cancel grace p
   }
 });
 
-test("cancelAgentRun still force-cancels after 2s when an acknowledged non-ACP interrupt never emits a terminal event (#3256)", async () => {
+test("cancelAgentRun refuses after 2s when an acknowledged non-ACP interrupt never emits a terminal event, and Force stop ends it (#3256, spec 50 §5)", async () => {
   vi.useFakeTimers();
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-settlement-2s-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
 
   class SilentInterruptSession extends TestAgentSession {
+    forceStopCalls = 0;
+
     override async startTurn(): Promise<{ turnId: string }> {
       const turnId = "silent-interrupt-turn";
       this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
@@ -14743,6 +14728,10 @@ test("cancelAgentRun still force-cancels after 2s when an acknowledged non-ACP i
 
     override async interrupt(): Promise<void> {
       // Acknowledges immediately, simulating a non-ACP provider whose terminal event is lost.
+    }
+
+    override async forceStop(): Promise<void> {
+      this.forceStopCalls += 1;
     }
   }
 
@@ -14767,11 +14756,22 @@ test("cancelAgentRun still force-cancels after 2s when an acknowledged non-ACP i
     await manager.waitForAgentRunStart(created.id);
 
     const cancelPromise = manager.cancelAgentRun(created.id);
-    // Must force-cancel after the 2s settlement rescue timeout, not wait 15s.
+    // The daemon must not fabricate a local cancellation after the 2s settlement rescue
+    // timeout (spec 50 §5): the provider still owns the turn. The stop is refused and the
+    // user's Force stop is the only remaining way out.
     await vi.advanceTimersByTimeAsync(2_100);
-    await expect(cancelPromise).resolves.toEqual({ status: "settled" });
+    await expect(cancelPromise).resolves.toEqual({ status: "refused" });
+    expect(manager.getAgent(created.id)?.lifecycle).toBe("running");
+
+    const stopPromise = manager.forceStopAgentRun(created.id);
+    // forceStopAgentRun waits up to 5s of (fake) time for the provider's terminal event; the
+    // killed process reports nothing, so the daemon's fallback dispatches the cancellation.
+    await vi.advanceTimersByTimeAsync(5_100);
+    await expect(stopPromise).resolves.toEqual({ status: "stopped" });
     await draining;
-    expect(manager.getAgent(created.id)?.lifecycle).toBe("idle");
+    expect(manager.getAgent(created.id)).toBeNull();
+    const persisted = await storage.get(created.id);
+    expect(persisted?.lastStatus).toBe("closed");
   } finally {
     vi.useRealTimers();
     await manager.flush();

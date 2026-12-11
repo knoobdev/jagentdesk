@@ -204,6 +204,11 @@ export const ja: TranslationResources = {
       cancelingAgent: "エージェントをキャンセル中",
       stopAgent: "エージェントを停止",
       interrupt: "中断",
+      forceStop: "強制停止",
+      forceStopConfirmTitle: "強制停止しますか？",
+      forceStopConfirmMessage:
+        "エージェントが停止を確認しませんでした。強制停止するとエージェントのプロセスを終了します。実行中の処理は失われる可能性があります。",
+      forceStopFailed: "強制停止に失敗しました",
     },
     voice: {
       enableVoiceMode: "音声モードを有効にする",

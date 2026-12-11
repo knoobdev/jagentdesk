@@ -203,6 +203,11 @@ export const fr: TranslationResources = {
       cancelingAgent: "Annulation de l\u2019agent\u2026",
       stopAgent: "Arr\u00EAter l\u2019agent",
       interrupt: "Interrompre",
+      forceStop: "Forcer l\u2019arr\u00EAt",
+      forceStopConfirmTitle: "Forcer l\u2019arr\u00EAt\u00A0?",
+      forceStopConfirmMessage:
+        "L\u2019agent n\u2019a pas acquitt\u00E9 l\u2019arr\u00EAt. Forcer l\u2019arr\u00EAt tue le processus de l\u2019agent\u00A0; ce qui est en cours peut \u00EAtre perdu.",
+      forceStopFailed: "\u00C9chec de l\u2019arr\u00EAt forc\u00E9",
     },
     voice: {
       enableVoiceMode: "Activer le mode vocal",

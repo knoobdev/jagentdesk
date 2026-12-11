@@ -195,6 +195,11 @@ export const en = {
       cancelingAgent: "Canceling agent",
       stopAgent: "Stop agent",
       interrupt: "Interrupt",
+      forceStop: "Force stop",
+      forceStopConfirmTitle: "Force stop?",
+      forceStopConfirmMessage:
+        "The agent did not acknowledge the stop. Force stop kills the agent's process; anything in flight may be lost.",
+      forceStopFailed: "Force stop failed",
     },
     voice: {
       enableVoiceMode: "Enable Voice mode",

@@ -201,6 +201,11 @@ export const zhCN: TranslationResources = {
       cancelingAgent: "正在取消 Agent",
       stopAgent: "停止 Agent",
       interrupt: "中断",
+      forceStop: "强制停止",
+      forceStopConfirmTitle: "强制停止？",
+      forceStopConfirmMessage:
+        "Agent 未确认停止请求。强制停止将终止 Agent 的进程；进行中的工作可能丢失。",
+      forceStopFailed: "强制停止失败",
     },
     voice: {
       enableVoiceMode: "启用语音模式",

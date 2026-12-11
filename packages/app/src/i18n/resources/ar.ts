@@ -215,6 +215,11 @@ export const ar: TranslationResources = {
       cancelingAgent: "وكيل الإلغاء",
       stopAgent: "توقف الوكيل",
       interrupt: "مقاطعة",
+      forceStop: "إيقاف قسري",
+      forceStopConfirmTitle: "إيقاف قسري؟",
+      forceStopConfirmMessage:
+        "لم يؤكد الوكيل طلب الإيقاف. سيُنهي الإيقاف القسري عملية الوكيل؛ قد يُفقد ما هو قيد التنفيذ.",
+      forceStopFailed: "فشل الإيقاف القسري",
     },
     voice: {
       enableVoiceMode: "تمكين الوضع الصوتي",

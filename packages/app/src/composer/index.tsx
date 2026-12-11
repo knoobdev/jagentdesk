@@ -61,6 +61,7 @@ import { type ImageAttachment, type MessagePayload, type TextReplacement } from 
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { type DraftCommandTarget, useAgentCommandEditingSession } from "@/agent-commands";
 import { normalizePickedImageAssets } from "@/hooks/image-attachment-picker";
+import { confirmDialog } from "@/utils/confirm-dialog";
 import { focusWithRetries } from "@/utils/web-focus";
 import {
   cancelComposerAgent,
@@ -2077,7 +2078,29 @@ function ComposerContentImpl({
     void cancellation
       // ADR-0075 §3: the agent's detached processes do not stop with it unless the user says so.
       .then(() => offerToStopDetached({ serverId, agentId: targetAgentId }))
-      .catch((error) => {
+      .catch(async (error) => {
+        // Spec 50 §5: a refused stop means the provider never acknowledged the interrupt; the
+        // only remaining way out is the user's Force stop, offered behind a destructive confirm.
+        if ((error as Error & { code?: string }).code === "run_cancellation_refused") {
+          if (!client) return;
+          const confirmed = await confirmDialog({
+            title: t("composer.cancel.forceStopConfirmTitle"),
+            message: t("composer.cancel.forceStopConfirmMessage"),
+            confirmLabel: t("composer.cancel.forceStop"),
+            cancelLabel: t("common.actions.cancel"),
+            destructive: true,
+          });
+          if (!confirmed) return;
+          try {
+            await client.forceStopAgent(targetAgentId);
+          } catch (forceStopError) {
+            const forceStopMessage = resolveErrorMessage(forceStopError);
+            if (forceStopMessage && forceStopMessage.trim().length > 0) {
+              toastErrorRef.current(forceStopMessage);
+            }
+          }
+          return;
+        }
         const message = resolveErrorMessage(error);
         if (message && message.trim().length > 0) {
           toastErrorRef.current(message);
@@ -2087,7 +2110,7 @@ function ComposerContentImpl({
         useSessionStore.getState().settleAgentCancellation(serverId, targetAgentId, requestId);
       });
     messageInputRef.current?.focus();
-  }, [client, isAgentRunning, isConnected, serverId]);
+  }, [client, isAgentRunning, isConnected, serverId, t]);
 
   const focusMessageInputForKeyboardAction = useCallback(() => {
     focusMessageInputWithPlatformStrategy(messageInputRef);

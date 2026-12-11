@@ -200,6 +200,11 @@ export const ptBR: TranslationResources = {
       cancelingAgent: "Cancelando agente",
       stopAgent: "Parar agente",
       interrupt: "Interromper",
+      forceStop: "Forçar parada",
+      forceStopConfirmTitle: "Forçar parada?",
+      forceStopConfirmMessage:
+        "O agente não confirmou a parada. Forçar a parada encerra o processo do agente; o que estiver em andamento pode ser perdido.",
+      forceStopFailed: "Falha ao forçar a parada",
     },
     voice: {
       enableVoiceMode: "Ativar modo de voz",

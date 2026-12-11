@@ -218,6 +218,11 @@ export const ru: TranslationResources = {
       cancelingAgent: "Отменяющий агент",
       stopAgent: "Остановить агент",
       interrupt: "Прерывать",
+      forceStop: "Принудительная остановка",
+      forceStopConfirmTitle: "Принудительно остановить?",
+      forceStopConfirmMessage:
+        "Агент не подтвердил остановку. Принудительная остановка завершает процесс агента; выполняемая работа может быть потеряна.",
+      forceStopFailed: "Не удалось принудительно остановить",
     },
     voice: {
       enableVoiceMode: "Включить голосовой режим",

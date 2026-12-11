@@ -200,6 +200,11 @@ export const es: TranslationResources = {
       cancelingAgent: "Agente de cancelación",
       stopAgent: "detener agente",
       interrupt: "Interrumpir",
+      forceStop: "Forzar detención",
+      forceStopConfirmTitle: "¿Forzar detención?",
+      forceStopConfirmMessage:
+        "El agente no confirmó la parada. Forzar la detención mata el proceso del agente; lo que esté en curso puede perderse.",
+      forceStopFailed: "Error al forzar la detención",
     },
     voice: {
       enableVoiceMode: "Habilitar el modo de voz",

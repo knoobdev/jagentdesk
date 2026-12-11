@@ -6044,8 +6044,40 @@ export class DaemonClient {
       },
     });
     if (payload.error) {
+      const error = new Error(payload.error);
+      if (payload.code) {
+        (error as Error & { code?: string }).code = payload.code;
+      }
+      throw error;
+    }
+  }
+
+  /** Spec 50 §5: the user's Force stop after a graceful Stop was refused. */
+  async forceStopAgent(agentId: string): Promise<"stopped" | "not_running"> {
+    const requestId = this.createRequestId();
+    const message = SessionInboundMessageSchema.parse({
+      type: "force_stop_agent_request",
+      agentId,
+      requestId,
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      options: { skipQueue: true },
+      select: (msg) => {
+        if (msg.type !== "force_stop_agent_response") {
+          return null;
+        }
+        if (msg.payload.requestId !== requestId) {
+          return null;
+        }
+        return msg.payload;
+      },
+    });
+    if (payload.error) {
       throw new Error(payload.error);
     }
+    return payload.status;
   }
 
   async setAgentMode(agentId: string, modeId: string): Promise<AgentProviderNotice | null> {

@@ -2485,6 +2485,25 @@ export const CancelAgentRequestMessageSchema = z.object({
   requestId: z.string().optional(),
 });
 
+/** Spec 50 §5: the user's Force stop after a graceful Stop was refused. */
+export const ForceStopAgentRequestMessageSchema = z.object({
+  type: z.literal("force_stop_agent_request"),
+  agentId: z.string(),
+  requestId: z.string(),
+});
+
+/** Spec 50 §5: the user's Force stop after a graceful Stop was refused. */
+export const ForceStopAgentResponseMessageSchema = z.object({
+  type: z.literal("force_stop_agent_response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    /** `stopped`: the process was killed and the agent closed. `not_running`: nothing to stop. */
+    status: z.enum(["stopped", "not_running"]),
+    error: z.string().nullable().optional(),
+  }),
+});
+
 export const RestartServerRequestMessageSchema = z.object({
   type: z.literal("restart_server_request"),
   reason: z.string().optional(),
@@ -5212,6 +5231,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ImportAgentRequestMessageSchema,
   RefreshAgentRequestMessageSchema,
   CancelAgentRequestMessageSchema,
+  ForceStopAgentRequestMessageSchema,
   ShutdownServerRequestMessageSchema,
   RestartServerRequestMessageSchema,
   DaemonUpdateRequestMessageSchema,
@@ -7291,6 +7311,8 @@ export const CancelAgentResponseMessageSchema = z.object({
     agentId: z.string(),
     agent: AgentSnapshotPayloadSchema.nullable(),
     error: z.string().nullable().optional(),
+    /** `run_cancellation_refused`: the stop was refused; Force stop is the remaining way out. */
+    code: z.string().nullable().optional(),
   }),
 });
 
@@ -10381,6 +10403,7 @@ const SessionOutboundCoreOptions = [
   AgentForkContextResponseMessageSchema,
   AgentForkResponseMessageSchema,
   CancelAgentResponseMessageSchema,
+  ForceStopAgentResponseMessageSchema,
   ClearAgentAttentionResponseMessageSchema,
   WorkspaceCreateResponseSchema,
   AgentCreateResponseSchema,

@@ -224,6 +224,11 @@ export const vi = {
       cancelingAgent: "Đang huỷ agent",
       stopAgent: "Dừng agent",
       interrupt: "Ngắt",
+      forceStop: "Buộc dừng",
+      forceStopConfirmTitle: "Buộc dừng?",
+      forceStopConfirmMessage:
+        "Agent không xác nhận lệnh dừng. Buộc dừng sẽ giết tiến trình của agent; mọi thứ đang chạy có thể mất.",
+      forceStopFailed: "Buộc dừng thất bại",
     },
     voice: {
       enableVoiceMode: "Bật chế độ giọng nói",
