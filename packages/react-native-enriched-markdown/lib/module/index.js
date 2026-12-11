@@ -1,6 +1,12 @@
 "use strict";
 
 export { default as EnrichedMarkdownText } from "./native/EnrichedMarkdownText.js";
+export function isMarkdownParserReady() {
+  return true;
+}
+export function preloadMarkdownParser() {
+  return Promise.resolve();
+}
 export function getLoadedKaTeX() {
   return null;
 }

@@ -6,6 +6,10 @@ export type {
 } from './types/MarkdownRenderers';
 export { EnrichedMarkdownText, default } from './web/EnrichedMarkdownText';
 export {
+  isMarkdownParserReady,
+  preloadMarkdownParser,
+} from './web/parseMarkdown';
+export {
   getLoadedKaTeX,
   registerKaTeXStyleLoader,
   type KaTeXInstance,
