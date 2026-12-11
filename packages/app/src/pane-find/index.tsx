@@ -145,7 +145,18 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
   queryRef.current = query;
   const focus = useCallback(() => {
     input.current?.focus();
-    input.current?.setSelection(0, queryRef.current.length);
+    // React Native Web's forwarded ref is the host input element: it has no `setSelection`
+    // method, so selecting through it would throw and crash the pane that just opened Find.
+    // The DOM node carries `setSelectionRange`; native TextInputs expose `setSelection`.
+    const selectionEnd = queryRef.current.length;
+    const node = input.current as
+      | (TextInput & { setSelectionRange?: (start: number, end: number) => void })
+      | null;
+    if (typeof node?.setSelectionRange === "function") {
+      node.setSelectionRange(0, selectionEnd);
+    } else {
+      input.current?.setSelection(0, selectionEnd);
+    }
   }, []);
   useImperativeHandle(ref, () => ({ focus }), [focus]);
   // Select here rather than with selectTextOnFocus: React Native Web defers that
