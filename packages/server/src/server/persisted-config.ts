@@ -1,4 +1,5 @@
 import {
+  AutoRolloverConfigSchema,
   CrossProviderChildrenConfigSchema,
   FailoverConfigSchema,
 } from "./agent/failover/failover-policy.js";
@@ -461,6 +462,7 @@ export const PersistedConfigSchema = z
         stopDetachedOnStop: z.boolean().optional(),
         metadataGeneration: AgentMetadataGenerationSchema.optional(),
         failover: FailoverConfigSchema.optional(),
+        autoRollover: AutoRolloverConfigSchema.optional(),
         crossProviderChildren: CrossProviderChildrenConfigSchema.optional(),
       })
       .strict()

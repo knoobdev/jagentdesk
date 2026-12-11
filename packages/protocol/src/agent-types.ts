@@ -455,6 +455,8 @@ export type AgentTimelineItem =
       providerSwitch?: ProviderSwitchNotice;
       /** Set on the row a usage-limit failure appends when no failover ran (spec 40 §4). */
       usageLimit?: UsageLimitNotice;
+      /** Set on the "Auto-rolled over to save quota" row (spec 49 §5). */
+      autoRollover?: AutoRolloverNotice;
       /** Set on the "Context compacted" row (spec 42 §1). */
       contextCompaction?: ContextCompactionNotice;
       /** Set on the "Re-grounded after compaction" row (spec 42 §2). */
@@ -498,6 +500,25 @@ export interface UsageLimitNotice {
   failover: string;
   /** The provider and model "Continue with …" moves the agent to, when one is enabled. */
   suggestion: { provider: string; model: string | null } | null;
+}
+
+/** Spec 49 §6: roll over to a fresh session to save quota instead of paying a cold cache. */
+export interface AgentAutoRolloverConfig {
+  enabled: boolean;
+  /** Trigger 1: roll over immediately when the usage limit hits and failover did not take over. */
+  onUsageLimit: boolean;
+  /** Trigger 2: idle minutes before "idle with a large context" is evaluated. */
+  idleMinutes: number;
+  /** Trigger 2: context threshold as % of the model's window. */
+  contextPct: number;
+}
+
+/** Spec 49 §5: metadata on the "Auto-rolled over to save quota" timeline row. */
+export interface AutoRolloverNotice {
+  /** Why the daemon rolled over. */
+  reason: "usage_limit" | "idle_context";
+  /** Native session the agent left; powers "Reopen previous session". Null when unknown. */
+  previousSessionId: string | null;
 }
 
 export type AgentStreamEvent =

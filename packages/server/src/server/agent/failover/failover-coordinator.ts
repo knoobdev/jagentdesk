@@ -59,7 +59,9 @@ export class FailoverCoordinator {
     this.resending.delete(agentId);
   }
 
-  async handleTurnFailure(event: TurnFailureEvent): Promise<"failover" | "notice" | "ignored"> {
+  async handleTurnFailure(
+    event: TurnFailureEvent,
+  ): Promise<"failover" | "ignored" | { kind: "notice"; reason: string }> {
     const wasResend = this.resending.delete(event.agentId);
     if (classifyTurnFailure(event) !== "usage_limit") return "ignored";
     const config = await this.deps.resolveConfig(event.agentId);
@@ -76,12 +78,13 @@ export class FailoverCoordinator {
       await this.failoverTo(event.agentId, target);
       return "failover";
     }
+    const reason = this.noticeReason({ config, target, wasResend });
     await this.deps.appendUsageLimitNotice(event.agentId, {
       provider: event.provider,
-      failover: this.noticeReason({ config, target, wasResend }),
+      failover: reason,
       suggestion: target ?? this.suggestOtherProvider(event.provider, enabled),
     });
-    return "notice";
+    return { kind: "notice", reason };
   }
 
   /** "Continue with …": the user picked the provider, so the caps do not apply. */

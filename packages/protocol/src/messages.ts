@@ -505,6 +505,25 @@ export const AgentFailoverConfigSchema = z.object({
   order: z.array(ProviderModelRefSchema),
 });
 
+/** Spec 49 §6: roll over to a fresh session to save quota instead of paying a cold cache. */
+export const AgentAutoRolloverConfigSchema = z.object({
+  enabled: z.boolean(),
+  /** Trigger 1: roll over immediately when the usage limit hits and failover did not take over. */
+  onUsageLimit: z.boolean(),
+  /** Trigger 2: idle minutes before "idle with a large context" is evaluated. */
+  idleMinutes: z.number().int().positive(),
+  /** Trigger 2: context threshold as % of the model's window. */
+  contextPct: z.number().int().min(1).max(100),
+});
+
+/** Spec 49 §5: metadata on the "Auto-rolled over to save quota" timeline row. */
+export const AutoRolloverNoticeSchema = z.object({
+  /** Why the daemon rolled over. */
+  reason: z.enum(["usage_limit", "idle_context"]),
+  /** Native session the agent left; powers "Reopen previous session". Null when unknown. */
+  previousSessionId: z.string().nullable(),
+});
+
 /** Spec 40 §5: child agents may pick from `allowed` instead of the parent's provider. */
 export const CrossProviderChildrenConfigSchema = z.object({
   enabled: z.boolean(),
@@ -574,6 +593,7 @@ export const MutableDaemonConfigSchema = z
     operatorContext: z.string().optional(),
     // COMPAT(crossProviderContinuity): added in v0.10.2; optional because older daemons omit it.
     agentFailover: AgentFailoverConfigSchema.optional(),
+    agentAutoRollover: AgentAutoRolloverConfigSchema.optional(),
     crossProviderChildren: CrossProviderChildrenConfigSchema.optional(),
     // COMPAT(jiraConnectorSetting): added in v0.10.2, remove after 2027-05-26; optional because older daemons omit it.
     // Spec 29.4: hide the provider's own Jira/Atlassian connectors from agents (default on).
@@ -637,6 +657,7 @@ export const MutableDaemonConfigPatchSchema = z
     appendSystemPrompt: z.string().optional(),
     operatorContext: z.string().optional(),
     agentFailover: AgentFailoverConfigSchema.optional(),
+    agentAutoRollover: AgentAutoRolloverConfigSchema.optional(),
     crossProviderChildren: CrossProviderChildrenConfigSchema.optional(),
     jira: z.object({ hideProviderConnectors: z.boolean().optional() }).optional(),
     terminalProfiles: z.array(TerminalProfileSchema).optional(),
@@ -1167,6 +1188,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
         suggestion: z.object({ provider: z.string(), model: z.string().nullable() }).nullable(),
       })
       .optional(),
+    autoRollover: AutoRolloverNoticeSchema.optional(),
     contextCompaction: z
       .object({
         id: z.string(),
@@ -2407,6 +2429,7 @@ export const AgentContinuitySetRequestMessageSchema = z.object({
   type: z.literal("agent.continuity.set.request"),
   agentId: z.string(),
   failover: AgentFailoverConfigSchema.nullable().optional(),
+  autoRollover: AgentAutoRolloverConfigSchema.nullable().optional(),
   crossProviderChildren: CrossProviderChildrenConfigSchema.nullable().optional(),
   requestId: z.string(),
 });
@@ -9592,6 +9615,7 @@ export const AgentLedgerGetResponseMessageSchema = z.object({
 
 export const AgentContinuitySettingsSchema = z.object({
   failover: AgentFailoverConfigSchema,
+  autoRollover: AgentAutoRolloverConfigSchema,
   crossProviderChildren: CrossProviderChildrenConfigSchema,
 });
 
@@ -9604,6 +9628,7 @@ export const AgentContinuityGetResponseMessageSchema = z.object({
     override: z
       .object({
         failover: AgentFailoverConfigSchema.nullable(),
+        autoRollover: AgentAutoRolloverConfigSchema.nullable(),
         crossProviderChildren: CrossProviderChildrenConfigSchema.nullable(),
       })
       .nullable(),

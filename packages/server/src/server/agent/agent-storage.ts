@@ -1,4 +1,8 @@
-import { AgentContinuityOverridesSchema } from "./failover/failover-policy.js";
+import {
+  AgentContinuityOverridesSchema,
+  AutoRolloverStateSchema,
+  RolledOverSessionSchema,
+} from "./failover/failover-policy.js";
 import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -120,10 +124,14 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   archivedAt: z.string().nullable().optional(),
   owner: AgentOwnerSchema.optional(),
   providerSessions: z.record(z.string(), PROVIDER_SESSION_SCHEMA).optional(),
-  /** Per-agent failover / child-provider overrides (spec 40 §4–§5). */
+  /** Per-agent failover / child-provider / auto-rollover overrides (spec 40 §4–§5, 49 §6). */
   continuity: AgentContinuityOverridesSchema.optional(),
   /** Seq at which the current provider took over; absent until the first provider switch. */
   providerEnteredAtSeq: z.number().optional(),
+  /** Sessions rolled over away from (spec 49 §3); lookup only, never auto-resumed. */
+  rolledOverSessions: z.array(RolledOverSessionSchema).optional(),
+  /** Trigger-2 immunity bookkeeping after an auto rollover (spec 49 §4). */
+  autoRolloverState: AutoRolloverStateSchema.optional(),
 });
 
 const STORED_AGENT_SCHEMA = RAW_STORED_AGENT_SCHEMA.transform(foldLegacyRecordFields);
@@ -358,7 +366,14 @@ export class AgentStorage {
     mutate: (
       record: StoredAgentRecord,
     ) => Partial<
-      Pick<StoredAgentRecord, "providerSessions" | "providerEnteredAtSeq" | "continuity">
+      Pick<
+        StoredAgentRecord,
+        | "providerSessions"
+        | "providerEnteredAtSeq"
+        | "continuity"
+        | "rolledOverSessions"
+        | "autoRolloverState"
+      >
     >,
   ): Promise<void> {
     await this.load();
@@ -557,6 +572,8 @@ function carryProviderSessions(
     record.providerEnteredAtSeq = existing.providerEnteredAtSeq;
   }
   if (existing?.continuity) record.continuity = existing.continuity;
+  if (existing?.rolledOverSessions) record.rolledOverSessions = existing.rolledOverSessions;
+  if (existing?.autoRolloverState) record.autoRolloverState = existing.autoRolloverState;
 }
 
 const LEDGER_SUFFIX = ".ledger.json";

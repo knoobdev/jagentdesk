@@ -586,10 +586,11 @@ function applyChangedPluginEntries(params: {
   return next;
 }
 
-/** Failover and cross-provider child settings (spec 40 §4–§5); omitted when unset. */
+/** Failover, auto-rollover and cross-provider child settings (spec 40 §4–§5, 49 §6); omitted when unset. */
 function persistedContinuityConfig(mutable: MutableDaemonConfig) {
   return {
     ...(mutable.agentFailover ? { failover: mutable.agentFailover } : {}),
+    ...(mutable.agentAutoRollover ? { autoRollover: mutable.agentAutoRollover } : {}),
     ...(mutable.crossProviderChildren
       ? { crossProviderChildren: mutable.crossProviderChildren }
       : {}),
@@ -655,49 +656,67 @@ function mergeMutableConfigIntoPersistedConfig(params: {
     ...persisted,
     ...persistedPluginConfig(mutable, persisted, pluginsBeforePatch),
     usage: mutable.usage,
-    daemon: {
-      ...persisted.daemon,
-      mcp: {
-        ...persisted.daemon?.mcp,
-        injectIntoAgents: mutable.mcp.injectIntoAgents,
-      },
-      browserTools: {
-        ...persisted.daemon?.browserTools,
-        enabled: browserToolsEnabled,
-        // Fingerprint profiles live in the daemon config; without these they were lost on
-        // every daemon restart.
-        ...(mutable.browserTools.profiles !== undefined
-          ? { profiles: mutable.browserTools.profiles }
-          : {}),
-        ...(mutable.browserTools.activeProfileId !== undefined
-          ? { activeProfileId: mutable.browserTools.activeProfileId }
-          : {}),
-      },
-      autorun: {
-        ...persisted.daemon?.autorun,
-        enabled: autorunEnabled,
-      },
-      sessionSharing: {
-        ...persisted.daemon?.sessionSharing,
-        enabled: sessionSharingEnabled,
-      },
-      ...(mutable.relay !== undefined
-        ? { relay: { ...persisted.daemon?.relay, ...mutable.relay } }
-        : {}),
-      autoArchiveAfterMerge: mutable.autoArchiveAfterMerge,
-      enableTerminalAgentHooks: mutable.enableTerminalAgentHooks,
-      appendSystemPrompt: mutable.appendSystemPrompt,
-      operatorContext: mutable.operatorContext,
-      ...(mutable.jira !== undefined ? { jira: mutable.jira } : {}),
-      ...(mutable.tools !== undefined ? { tools: mutable.tools } : {}),
-      orchestration: mutable.orchestration,
-      ...(mutable.agentProfiles !== undefined ? { agentProfiles: mutable.agentProfiles } : {}),
-      ...(mutable.terminalProfiles !== undefined
-        ? { terminalProfiles: mutable.terminalProfiles }
-        : {}),
-    },
+    daemon: persistedDaemonSection({
+      mutable,
+      persisted,
+      browserToolsEnabled,
+      autorunEnabled,
+      sessionSharingEnabled,
+    }),
     agents: nextAgents,
   } as PersistedConfig;
+}
+
+/** The persisted `daemon` section, merged from the live mutable config. */
+function persistedDaemonSection(params: {
+  mutable: MutableDaemonConfig;
+  persisted: PersistedConfig;
+  browserToolsEnabled: boolean;
+  autorunEnabled: boolean;
+  sessionSharingEnabled: boolean;
+}) {
+  const { mutable, persisted, browserToolsEnabled, autorunEnabled, sessionSharingEnabled } = params;
+  return {
+    ...persisted.daemon,
+    mcp: {
+      ...persisted.daemon?.mcp,
+      injectIntoAgents: mutable.mcp.injectIntoAgents,
+    },
+    browserTools: {
+      ...persisted.daemon?.browserTools,
+      enabled: browserToolsEnabled,
+      // Fingerprint profiles live in the daemon config; without these they were lost on
+      // every daemon restart.
+      ...(mutable.browserTools.profiles !== undefined
+        ? { profiles: mutable.browserTools.profiles }
+        : {}),
+      ...(mutable.browserTools.activeProfileId !== undefined
+        ? { activeProfileId: mutable.browserTools.activeProfileId }
+        : {}),
+    },
+    autorun: {
+      ...persisted.daemon?.autorun,
+      enabled: autorunEnabled,
+    },
+    sessionSharing: {
+      ...persisted.daemon?.sessionSharing,
+      enabled: sessionSharingEnabled,
+    },
+    ...(mutable.relay !== undefined
+      ? { relay: { ...persisted.daemon?.relay, ...mutable.relay } }
+      : {}),
+    autoArchiveAfterMerge: mutable.autoArchiveAfterMerge,
+    enableTerminalAgentHooks: mutable.enableTerminalAgentHooks,
+    appendSystemPrompt: mutable.appendSystemPrompt,
+    operatorContext: mutable.operatorContext,
+    ...(mutable.jira !== undefined ? { jira: mutable.jira } : {}),
+    ...(mutable.tools !== undefined ? { tools: mutable.tools } : {}),
+    orchestration: mutable.orchestration,
+    ...(mutable.agentProfiles !== undefined ? { agentProfiles: mutable.agentProfiles } : {}),
+    ...(mutable.terminalProfiles !== undefined
+      ? { terminalProfiles: mutable.terminalProfiles }
+      : {}),
+  };
 }
 
 function readBrowserToolsEnabled(mutable: MutableDaemonConfig): boolean {

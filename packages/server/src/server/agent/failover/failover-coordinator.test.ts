@@ -80,7 +80,7 @@ describe("FailoverCoordinator", () => {
       provider: "codex",
       error: USAGE_LIMIT,
     });
-    expect(second).toBe("notice");
+    expect(second).toEqual({ kind: "notice", reason: "repeat" });
     expect(h.switches).toHaveLength(1);
     expect(h.notices[0]).toEqual({
       provider: "codex",
@@ -106,7 +106,7 @@ describe("FailoverCoordinator", () => {
         provider: "claude",
         error: USAGE_LIMIT,
       }),
-    ).toBe("notice");
+    ).toEqual({ kind: "notice", reason: "capped" });
     expect(h.notices.at(-1)?.failover).toBe("capped");
     h.advance(60 * 60 * 1000);
     expect(
@@ -126,7 +126,7 @@ describe("FailoverCoordinator", () => {
         provider: "claude",
         error: USAGE_LIMIT,
       }),
-    ).toBe("notice");
+    ).toEqual({ kind: "notice", reason: "off" });
     expect(h.notices[0]).toEqual({
       provider: "claude",
       failover: "off",

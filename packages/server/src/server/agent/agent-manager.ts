@@ -76,6 +76,7 @@ import {
   type ListImportableSessionsOptions,
   type AgentDraftControls,
   type AgentOptionControl,
+  type ProviderSwitchNotice,
 } from "./agent-sdk-types.js";
 import { toProviderPrompt } from "./prompt-attachments.js";
 import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
@@ -120,13 +121,18 @@ import {
 } from "./failover/child-provider-policy.js";
 import type { ProviderQuota } from "./failover/provider-quota.js";
 import {
+  AUTO_ROLLOVER_DEFAULTS,
   CROSS_PROVIDER_CHILDREN_DISABLED,
   FAILOVER_DISABLED,
   type AgentContinuityOverrides,
+  type AutoRolloverConfig,
   type CrossProviderChildrenConfig,
   type FailoverConfig,
   type ProviderModelRef,
+  type RolledOverSession,
+  type RolledOverSessionReason,
 } from "./failover/failover-policy.js";
+import { AutoRolloverCoordinator, type AutoRolloverSnapshot } from "./auto-rollover.js";
 
 import { sanitizeAgentMetrics, withModelMetric } from "./agent-metrics.js";
 import type { StoredAgentRecord, AgentStorage } from "./agent-storage.js";
@@ -610,6 +616,7 @@ export interface AgentManagerOptions {
   /** Host failover and child-provider settings (spec 40 §4–§5); agent overrides win. */
   resolveContinuityConfig?: () => {
     failover: FailoverConfig;
+    autoRollover?: AutoRolloverConfig;
     crossProviderChildren: CrossProviderChildrenConfig;
   };
   /** True when Usage reports the provider out of quota. */
@@ -647,6 +654,12 @@ export interface SwitchAgentProviderOptions {
   /** A running turn is waited for by default; "interrupt" stops it first. */
   whenBusy?: "wait" | "interrupt";
   reason?: "manual" | "failover" | "rollover";
+  /**
+   * Spec 49 §4: set when the AUTO-rollover machinery performs the switch, never by the
+   * manual button (42.6). Drives the "Auto-rolled over to save quota" row, the
+   * rolledOverSessions entry and the trigger-2 immunity window.
+   */
+  autoRollover?: RolledOverSessionReason;
 }
 
 export interface SwitchAgentProviderResult {
@@ -689,6 +702,20 @@ export const CAPTURE_LESSONS_PROMPT = [
   "in AGENTS.md or CLAUDE.md. Do not change files in this turn. End with a short list of what you saved; the user reviews them under",
   "Memory → Pending lessons.",
 ].join(" ");
+
+/**
+ * Spec 49 §3, A49.10: the warm-cache ledger nudge. One visible turn sent right after a
+ * large-context turn ends, while the prompt cache is still warm, asking the agent to
+ * record its state so a later rollover cannot lose it.
+ */
+export const WARM_LEDGER_NUDGE_PROMPT = [
+  "Your context window is getting large. Before this session goes idle, update the session ledger with",
+  "update_session_ledger: record the current goal, any decisions made, open work items, and the next step",
+  "for the work that just finished. Do not change files and do not run tools other than update_session_ledger.",
+].join(" ");
+
+/** Spec 49 §5: the timeline row an auto-rollover appends. Subtitle and buttons live app-side. */
+export const AUTO_ROLLOVER_ROW_MESSAGE = "Auto-rolled over to save quota";
 
 function providerLabel(provider: string): string {
   try {
@@ -1429,6 +1456,9 @@ export class AgentManager {
   private readonly resolveProviderLabel?: AgentManagerOptions["resolveProviderLabel"];
   private readonly resolveContinuityConfig?: AgentManagerOptions["resolveContinuityConfig"];
   private readonly failover: FailoverCoordinator;
+  private readonly autoRollover: AutoRolloverCoordinator;
+  /** Epoch ms the last turn of each agent ended at; feeds the idle gate (spec 49 §4). */
+  private readonly autoRolloverTurnEndedAt = new Map<string, number>();
   private readonly resolveProviderQuota?: AgentManagerOptions["resolveProviderQuota"];
   private failoverResend: ((agentId: string, prompt: AgentPromptInput) => Promise<void>) | null =
     null;
@@ -1480,6 +1510,7 @@ export class AgentManager {
     this.resolveProviderLabel = options.resolveProviderLabel;
     this.resolveContinuityConfig = options.resolveContinuityConfig;
     this.failover = this.createFailoverCoordinator(options);
+    this.autoRollover = this.createAutoRolloverCoordinator();
     this.resolveProviderQuota = options.resolveProviderQuota;
     this.rescueTimeouts = {
       reloadSessionCloseMs:
@@ -3351,6 +3382,8 @@ export class AgentManager {
     canClose?: () => boolean,
     options?: { emitState?: boolean },
   ): Promise<ManagedAgentClosed | null> {
+    this.autoRollover.forget(agentId);
+    this.autoRolloverTurnEndedAt.delete(agentId);
     const live = this.agents.get(agentId);
     if (!live && (await this.registry?.get(agentId))) return null;
     const agent = this.requireAgent(agentId);
@@ -3771,6 +3804,8 @@ export class AgentManager {
     const session = opened.session;
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
 
+    const previousSessionId = existing.persistence?.sessionId ?? null;
+    const previousSessionSeqFrom = record?.providerEnteredAtSeq ?? 0;
     let handedToRegistration = false;
     try {
       this.assertAcceptingAgentRegistrations();
@@ -3811,6 +3846,9 @@ export class AgentManager {
         target,
         providerSessions,
         reason: options.reason ?? "manual",
+        autoRollover: options.autoRollover,
+        previousSessionId,
+        previousSessionSeqFrom,
       });
     } finally {
       if (!handedToRegistration) {
@@ -3865,6 +3903,60 @@ export class AgentManager {
     return { session: await client.createSession(config, launchContext), mode: "handoff" };
   }
 
+  /**
+   * The timeline row a provider switch appends. The auto variant (spec 49 §5) says
+   * "Auto-rolled over to save quota", carries the autoRollover notice and records the
+   * session it left — for demand paging, "Reopen previous session" and the trigger-2
+   * immunity baseline. Manual 42.6 rows keep their message and record nothing.
+   */
+  private async appendProviderSwitchRow(input: {
+    agentId: string;
+    fromProvider: AgentProvider;
+    target: string;
+    reason: "manual" | "failover" | "rollover";
+    autoRollover?: RolledOverSessionReason;
+    previousSessionId: string | null;
+    providerSwitch: ProviderSwitchNotice;
+    rolledOverSession: RolledOverSession | null;
+  }): Promise<{ seq: number; epoch: string }> {
+    const { autoRollover, rolledOverSession } = input;
+    const appended = await this.appendTimelineItem(input.agentId, {
+      type: "notification",
+      level: "info",
+      message: autoRollover
+        ? AUTO_ROLLOVER_ROW_MESSAGE
+        : switchRowMessage({
+            reason: input.reason,
+            from: this.labelFor(input.fromProvider),
+            target: input.target,
+          }),
+      providerSwitch: input.providerSwitch,
+      ...(autoRollover
+        ? {
+            autoRollover: {
+              reason: autoRollover,
+              previousSessionId: input.previousSessionId,
+            },
+          }
+        : {}),
+    });
+    if (rolledOverSession) {
+      rolledOverSession.seqTo = appended.seq;
+      await this.registry?.patchRecordFields(input.agentId, (record) => {
+        const previous = record.rolledOverSessions ?? [];
+        return {
+          rolledOverSessions: [...previous, rolledOverSession],
+          // Trigger 2 immunity (spec 49 §4): 24 h from now or until ≥ 10 new user turns.
+          autoRolloverState: {
+            lastAutoRolloverAtMs: rolledOverSession.atMs,
+            seq: appended.seq,
+          },
+        };
+      });
+    }
+    return appended;
+  }
+
   private async completeProviderSwitch(input: {
     registered: ManagedAgent;
     rows: readonly LedgerTimelineRow[];
@@ -3873,8 +3965,12 @@ export class AgentManager {
     target: StoredProviderSession | null;
     providerSessions: Record<string, StoredProviderSession>;
     reason: "manual" | "failover" | "rollover";
+    /** Spec 49 §4: set only when the auto-rollover machinery performs the switch. */
+    autoRollover?: RolledOverSessionReason;
+    previousSessionId: string | null;
+    previousSessionSeqFrom: number;
   }): Promise<SwitchAgentProviderResult> {
-    const { registered, fromProvider, mode, reason } = input;
+    const { registered, fromProvider, mode, reason, autoRollover } = input;
     const agentId = registered.id;
     await this.durable
       .onFreshSession(agentId)
@@ -3895,22 +3991,37 @@ export class AgentManager {
       reason,
     });
     const target = `${this.labelFor(toProvider)}${model ? ` · ${model}` : ""}`;
-    const appended = await this.appendTimelineItem(agentId, {
-      type: "notification",
-      level: "info",
-      message: switchRowMessage({
-        reason,
-        from: this.labelFor(fromProvider),
-        target,
-      }),
-      providerSwitch: {
-        fromProvider,
-        toProvider,
-        model,
-        reason,
-        mode,
-        handoffId: handoff?.id ?? null,
-      },
+    const providerSwitch = {
+      fromProvider,
+      toProvider,
+      model,
+      reason,
+      mode,
+      handoffId: handoff?.id ?? null,
+    };
+    // Spec 49 §3: remember the session the agent left so demand paging can read its
+    // timeline window and "Reopen previous session" can resume it. Lookup only —
+    // nothing resumes a rolled-over session automatically.
+    const rolledOverSession: RolledOverSession | null =
+      autoRollover && input.previousSessionId
+        ? {
+            sessionId: input.previousSessionId,
+            at: new Date().toISOString(),
+            atMs: Date.now(),
+            reason: autoRollover,
+            seqFrom: input.previousSessionSeqFrom,
+            seqTo: 0, // patched below with the rollover row's seq
+          }
+        : null;
+    const appended = await this.appendProviderSwitchRow({
+      agentId,
+      fromProvider,
+      target,
+      reason,
+      autoRollover,
+      previousSessionId: input.previousSessionId,
+      providerSwitch,
+      rolledOverSession,
     });
     await this.registry?.patchRecordFields(agentId, () => ({
       providerSessions: input.providerSessions,
@@ -3967,15 +4078,101 @@ export class AgentManager {
     });
   }
 
-  /** The agent's failover and child-provider settings: its own override, else the host's. */
+  private createAutoRolloverCoordinator(): AutoRolloverCoordinator {
+    return new AutoRolloverCoordinator({
+      logger: this.logger,
+      resolveConfig: async (agentId) =>
+        (await this.resolveAgentContinuity(agentId)).autoRollover ?? AUTO_ROLLOVER_DEFAULTS,
+      snapshot: (agentId) => this.autoRolloverSnapshot(agentId),
+      rollover: async (agentId, reason) => {
+        await this.rolloverAgent(agentId, { autoReason: reason });
+      },
+      nudgeLedger: async (agentId) => {
+        if (!this.failoverResend) throw new Error("Warm-cache ledger nudge is not wired");
+        await this.failoverResend(agentId, WARM_LEDGER_NUDGE_PROMPT);
+      },
+    });
+  }
+
+  /**
+   * Everything trigger 2 evaluates (spec 49 §2), read from state the daemon already
+   * keeps. Never calls the model.
+   */
+  private async autoRolloverSnapshot(agentId: string): Promise<AutoRolloverSnapshot | null> {
+    const agent = this.agents.get(agentId);
+    if (!agent) return null;
+    const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
+    const state = await this.registry?.get(agentId);
+    const usage = agent.lastUsage;
+    const usageTokens =
+      usage == null
+        ? null
+        : (usage.contextWindowUsedTokens ??
+          (usage.inputTokens ?? 0) + (usage.cachedInputTokens ?? 0));
+    const contextWindowTokens =
+      usage?.contextWindowMaxTokens ??
+      (await this.resolveModelContextWindow?.({
+        provider: agent.provider,
+        model: agent.config.model ?? agent.runtimeInfo?.model ?? null,
+      })) ??
+      null;
+    const autoRolloverState = state?.autoRolloverState ?? null;
+    return {
+      // Queued/background work reports through hasPendingWakeup; a turn in flight through
+      // the runs registry and the active-turn bookkeeping.
+      idle: !this.hasInFlightRun(agentId) && !agent.activeTurnId && !this.hasPendingWakeup(agentId),
+      lastTurnEndedAtMs: this.autoRolloverTurnEndedAt.get(agentId) ?? null,
+      contextUsedTokens: usageTokens,
+      contextWindowTokens,
+      ledgerFresh: await this.isLedgerFresh(agentId, rows),
+      autoRolloverState,
+      turnsSinceAutoRollover: autoRolloverState
+        ? countUserTurns(rows, autoRolloverState.seq)
+        : null,
+    };
+  }
+
+  /**
+   * Spec 49 §4 freshness gate: the last `update_session_ledger` write (a ledger note's
+   * seq) sits at or after the last turn that used a tool. Turns without tool calls cannot
+   * make file/command state stale, so with no tool call at all the ledger counts as fresh.
+   */
+  private async isLedgerFresh(
+    agentId: string,
+    rows: readonly LedgerTimelineRow[],
+  ): Promise<boolean> {
+    let lastToolCallSeq: number | null = null;
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      if (rows[index].item.type === "tool_call") {
+        lastToolCallSeq = rows[index].seq;
+        break;
+      }
+    }
+    if (lastToolCallSeq == null) return true;
+    const ledger = await this.continuity.read(agentId);
+    const noteSeqs: number[] = [];
+    if (ledger.goal) noteSeqs.push(ledger.goal.seq);
+    if (ledger.nextStep) noteSeqs.push(ledger.nextStep.seq);
+    for (const decision of ledger.decisions) noteSeqs.push(decision.seq);
+    for (const item of ledger.openItems) {
+      noteSeqs.push(item.seq);
+      if (item.closedSeq != null) noteSeqs.push(item.closedSeq);
+    }
+    const lastLedgerSeq = noteSeqs.length > 0 ? Math.max(...noteSeqs) : 0;
+    return lastLedgerSeq >= lastToolCallSeq;
+  }
+
+  /** The agent's failover, auto-rollover and child-provider settings: its own override, else the host's. */
   async resolveAgentContinuity(agentId: string): Promise<{
     failover: FailoverConfig;
+    autoRollover: AutoRolloverConfig | null;
     crossProviderChildren: CrossProviderChildrenConfig;
   }> {
     const host = this.resolveContinuityConfig?.();
     const record = await this.registry?.get(agentId);
     return {
       failover: record?.continuity?.failover ?? host?.failover ?? FAILOVER_DISABLED,
+      autoRollover: record?.continuity?.autoRollover ?? host?.autoRollover ?? null,
       crossProviderChildren:
         record?.continuity?.crossProviderChildren ??
         host?.crossProviderChildren ??
@@ -3985,11 +4182,13 @@ export class AgentManager {
 
   getHostContinuityConfig(): {
     failover: FailoverConfig;
+    autoRollover: AutoRolloverConfig;
     crossProviderChildren: CrossProviderChildrenConfig;
   } {
     const host = this.resolveContinuityConfig?.();
     return {
       failover: host?.failover ?? FAILOVER_DISABLED,
+      autoRollover: host?.autoRollover ?? AUTO_ROLLOVER_DEFAULTS,
       crossProviderChildren: host?.crossProviderChildren ?? CROSS_PROVIDER_CHILDREN_DISABLED,
     };
   }
@@ -4086,11 +4285,15 @@ export class AgentManager {
    * on the same provider and model, staging the ledger handoff (ledger, artifact index, last three
    * turns verbatim) for the next turn. Same agent id and timeline. Only on the user's request.
    */
-  async rolloverAgent(agentId: string): Promise<SwitchAgentProviderResult> {
+  async rolloverAgent(
+    agentId: string,
+    options?: { autoReason?: RolledOverSessionReason },
+  ): Promise<SwitchAgentProviderResult> {
     const agent = this.requireSessionAgent(agentId);
     const model = agent.config.model ?? agent.runtimeInfo?.model ?? null;
     const result = await this.switchAgentProvider(agentId, agent.provider, model, {
       reason: "rollover",
+      autoRollover: options?.autoReason,
     });
     if (!result) throw new Error(`Rollover of ${agentId} did not open a new session`);
     return result;
@@ -8014,7 +8217,21 @@ export class AgentManager {
     ) {
       (agent as ActiveManagedAgent).lifecycle = "idle";
     }
+    this.notifyAutoRolloverTurnEnded(agent.id);
     void this.refreshRuntimeInfo(agent);
+  }
+
+  /**
+   * Spec 49: a turn ended — send the warm-cache ledger nudge when due and arm trigger 2's
+   * idle evaluation. Fire-and-forget: a rollover must never block or fail the turn path.
+   */
+  private notifyAutoRolloverTurnEnded(agentId: string): void {
+    this.autoRolloverTurnEndedAt.set(agentId, Date.now());
+    void this.autoRollover
+      .onTurnEnded(agentId)
+      .catch((error: unknown) =>
+        this.logger.warn({ err: error, agentId }, "Auto-rollover turn-end handling failed"),
+      );
   }
 
   private async onStreamTurnFailed(params: {
@@ -8060,6 +8277,7 @@ export class AgentManager {
       options,
     );
     this.resolvePendingPermissionsForAgent(agent, event.provider, options, "Turn failed");
+    this.notifyAutoRolloverTurnEnded(agent.id);
     if (isForegroundEvent && !options?.fromHistory) {
       this.trackBackgroundTask(this.handleFailoverAfterTurnFailure(agent.id, event));
     }
@@ -8070,13 +8288,22 @@ export class AgentManager {
     event: Extract<AgentStreamEvent, { type: "turn_failed" }>,
   ): Promise<void> {
     try {
-      await this.failover.handleTurnFailure({
+      const outcome = await this.failover.handleTurnFailure({
         agentId,
         provider: event.provider,
         error: event.error,
         code: event.code,
         diagnostic: event.diagnostic,
       });
+      // Spec 49 §4 trigger 1: the usage limit hit and failover did not take over —
+      // "off", "exhausted" (nothing available in `order`) and "capped" (its own rate
+      // limit) all leave the agent stuck on the exhausted provider. Only "repeat" (the
+      // failover resend itself hit the new provider's limit) means failover DID take
+      // over, so the rollover machinery stays out of it.
+      if (outcome === "ignored") return;
+      if (outcome === "failover") return;
+      if (outcome.reason === "repeat") return;
+      await this.autoRollover.onUsageLimit(agentId);
     } catch (error) {
       this.logger.error({ err: error, agentId }, "Failover after a usage limit failed");
     }
@@ -8120,6 +8347,7 @@ export class AgentManager {
     }
     agent.lastError = undefined;
     this.resolvePendingPermissionsForAgent(agent, event.provider, options, "Interrupted");
+    this.notifyAutoRolloverTurnEnded(agent.id);
   }
 
   private onStreamTurnStarted(params: {
@@ -8157,6 +8385,7 @@ export class AgentManager {
     if (eventTurnId) {
       this.openActiveTurn(agent, eventTurnId, new Date());
     }
+    this.autoRollover.onTurnStarted(agent.id);
     agent.lastError = undefined;
     if (agent.attention.requiresAttention && agent.attention.attentionReason === "error")
       agent.attention = { requiresAttention: false };

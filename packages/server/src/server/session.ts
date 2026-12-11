@@ -10722,6 +10722,7 @@ export class Session {
           host: this.agentManager.getHostContinuityConfig(),
           override: {
             failover: override.failover ?? null,
+            autoRollover: override.autoRollover ?? null,
             crossProviderChildren: override.crossProviderChildren ?? null,
           },
           error: null,
@@ -10749,6 +10750,7 @@ export class Session {
       await this.ensureContinuityAgentLoaded(msg.agentId);
       await this.agentManager.setAgentContinuityOverrides(msg.agentId, {
         ...(msg.failover !== undefined ? { failover: msg.failover } : {}),
+        ...(msg.autoRollover !== undefined ? { autoRollover: msg.autoRollover } : {}),
         ...(msg.crossProviderChildren !== undefined
           ? { crossProviderChildren: msg.crossProviderChildren }
           : {}),

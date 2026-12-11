@@ -15811,3 +15811,104 @@ test("a plugin change that alters the launch reopens an agent whose only backgro
 
   expect(h.closedSessions()).toEqual([true, false]);
 });
+
+test("rolloverAgent opens a fresh session; an auto reason records the rolled-over session (spec 49)", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-auto-rollover-"));
+  const client = new SessionRecordingAgentClient();
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    // The manual button (spec 42 §6) keeps its row and records nothing.
+    const manual = await manager.rolloverAgent(agent.id);
+    expect(manual.mode).toBe("handoff");
+    const manualRow = manager
+      .fetchTimeline(agent.id, { limit: 0 })
+      .rows.findLast((row) => row.item.type === "notification");
+    expect(manualRow?.item).toMatchObject({
+      message: expect.stringContaining("Rolled over to a fresh session"),
+    });
+    expect((await storage.get(agent.id))?.rolledOverSessions).toBeUndefined();
+
+    // An auto rollover (spec 49) appends its own row and records the session it left.
+    const auto = await manager.rolloverAgent(agent.id, { autoReason: "idle_context" });
+    expect(auto.mode).toBe("handoff");
+    const autoRow = manager
+      .fetchTimeline(agent.id, { limit: 0 })
+      .rows.findLast((row) => row.item.type === "notification");
+    expect(autoRow?.item).toMatchObject({
+      message: "Auto-rolled over to save quota",
+      providerSwitch: { reason: "rollover", mode: "handoff" },
+      autoRollover: { reason: "idle_context", previousSessionId: expect.any(String) },
+    });
+    const record = await storage.get(agent.id);
+    expect(record?.rolledOverSessions).toHaveLength(1);
+    expect(record?.rolledOverSessions?.[0]).toMatchObject({
+      reason: "idle_context",
+      seqTo: autoRow?.seq,
+    });
+    expect(record?.autoRolloverState).toMatchObject({ seq: autoRow?.seq });
+  } finally {
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("a usage-limit failure with failover off auto-rolls over (spec 49 §4 trigger 1)", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-usage-limit-rollover-"));
+  class UsageLimitSession extends TestAgentSession {
+    private usageTurnCounter = 0;
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `usage-limit-turn-${++this.usageTurnCounter}`;
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        this.pushEvent({
+          type: "turn_failed",
+          provider: this.provider,
+          turnId,
+          error: "5-hour limit reached · resets 3pm",
+        });
+      }, 0);
+      return { turnId };
+    }
+  }
+  const client = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new UsageLimitSession(config);
+    }
+  })();
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    const run = manager.streamAgent(agent.id, "continue");
+    void (async () => {
+      for await (const _event of run) {
+        // Drain the foreground stream until the turn fails.
+      }
+    })();
+    await manager.waitForAgentRunStart(agent.id);
+
+    // Failover is off, so the coordinator only leaves a notice; trigger 1 then rolls
+    // the agent over to a fresh session instead of leaving it stuck (spec 49 §4).
+    await vi.waitFor(
+      () => {
+        const autoRow = manager
+          .fetchTimeline(agent.id, { limit: 0 })
+          .rows.findLast((row) => row.item.type === "notification");
+        expect(autoRow?.item).toMatchObject({ message: "Auto-rolled over to save quota" });
+      },
+      { timeout: 5_000 },
+    );
+    expect(await storage.get(agent.id)).toMatchObject({
+      autoRolloverState: { seq: expect.any(Number) },
+    });
+  } finally {
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+}, 15_000);

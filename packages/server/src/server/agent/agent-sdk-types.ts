@@ -5,12 +5,19 @@ import type {
 } from "@jagentdesk/protocol/agent-types";
 export type { AgentOptionControl, AgentOptionSelectControl, AgentOptionToggleControl };
 import type {
+  AutoRolloverNotice,
   ContextCompactionNotice,
   ProviderSwitchNotice,
   RegroundingNotice,
   UsageLimitNotice,
 } from "@jagentdesk/protocol/agent-types";
-export type { ContextCompactionNotice, ProviderSwitchNotice, RegroundingNotice, UsageLimitNotice };
+export type {
+  AutoRolloverNotice,
+  ContextCompactionNotice,
+  ProviderSwitchNotice,
+  RegroundingNotice,
+  UsageLimitNotice,
+};
 import type { AgentMessage } from "@jagentdesk/protocol/agent-message";
 import type { Options as ClaudeAgentOptions } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -449,6 +456,8 @@ export type AgentTimelineItem =
       contextCompaction?: ContextCompactionNotice;
       /** Set on the "Re-grounded after compaction" row (spec 42 §2). */
       regrounding?: RegroundingNotice;
+      /** Set on the "Auto-rolled over to save quota" row (spec 49 §5). */
+      autoRollover?: AutoRolloverNotice;
     }
   | CompactionTimelineItem
   | PluginTimelineItem;

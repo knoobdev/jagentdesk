@@ -572,7 +572,6 @@ export function loadConfig(
     orchestration,
     mcpDebug: env.MCP_DEBUG === "1",
     isDev: resolveJAgentDeskNodeEnv(env) === "development",
-    agentStoragePath: path.join(jagentdeskHome, "agents"),
     staticDir: "public",
     agentClients: {},
     tailnetHost: env.JAGENTDESK_TAILNET_HOST ?? persisted.tailnet?.host,
@@ -589,13 +588,26 @@ export function loadConfig(
     voiceLlmModel: voiceLlm.model,
     ...resolveRestartRecoveryConfig(persisted.agents),
     ...resolveDetachedConfig(persisted.agents),
+    ...agentRuntimeConfig(jagentdeskHome, persisted, providerOverrides),
+    log: resolveLogConfigFromEnv(env, persisted),
+  };
+}
+
+/** The agent-runtime block of the daemon config (specs 40–49: failover, rollover, children). */
+function agentRuntimeConfig(
+  jagentdeskHome: string,
+  persisted: PersistedConfig,
+  providerOverrides: ReturnType<typeof extractProviderOverrides>,
+) {
+  return {
+    agentStoragePath: path.join(jagentdeskHome, "agents"),
     agentProviderSettings: extractAgentProviderSettings(providerOverrides),
     idleRuntimeCleanup: persisted.agents?.idleRuntimeCleanup ?? true,
     agentFailover: persisted.agents?.failover,
+    agentAutoRollover: persisted.agents?.autoRollover,
     crossProviderChildren: persisted.agents?.crossProviderChildren,
     metadataGeneration: persisted.agents?.metadataGeneration,
     providerOverrides,
-    log: resolveLogConfigFromEnv(env, persisted),
   };
 }
 

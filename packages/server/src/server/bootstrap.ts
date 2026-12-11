@@ -1,7 +1,9 @@
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import {
+  AUTO_ROLLOVER_DEFAULTS,
   CROSS_PROVIDER_CHILDREN_DISABLED,
   FAILOVER_DISABLED,
+  type AutoRolloverConfig,
   type CrossProviderChildrenConfig,
   type FailoverConfig,
 } from "./agent/failover/failover-policy.js";
@@ -580,6 +582,7 @@ export interface JAgentDeskDaemonConfig {
   idleRuntimeCleanup?: boolean;
   stopDetachedOnStop?: boolean;
   agentFailover?: FailoverConfig;
+  agentAutoRollover?: AutoRolloverConfig;
   crossProviderChildren?: CrossProviderChildrenConfig;
   metadataGeneration?: {
     providers?: Array<{
@@ -1284,6 +1287,7 @@ export async function createJAgentDeskDaemon(
       const current = daemonConfigStore.get();
       return {
         failover: current.agentFailover ?? FAILOVER_DISABLED,
+        autoRollover: current.agentAutoRollover ?? AUTO_ROLLOVER_DEFAULTS,
         crossProviderChildren: current.crossProviderChildren ?? CROSS_PROVIDER_CHILDREN_DISABLED,
       };
     },
@@ -3138,10 +3142,15 @@ function resolveSnapshotContextWindow(
 
 function continuityConfigFromStartup(config: {
   agentFailover?: FailoverConfig;
+  agentAutoRollover?: AutoRolloverConfig;
   crossProviderChildren?: CrossProviderChildrenConfig;
-}): Pick<MutableDaemonConfig, "agentFailover" | "crossProviderChildren"> {
-  const result: Pick<MutableDaemonConfig, "agentFailover" | "crossProviderChildren"> = {};
+}): Pick<MutableDaemonConfig, "agentFailover" | "agentAutoRollover" | "crossProviderChildren"> {
+  const result: Pick<
+    MutableDaemonConfig,
+    "agentFailover" | "agentAutoRollover" | "crossProviderChildren"
+  > = {};
   if (config.agentFailover) result.agentFailover = config.agentFailover;
+  if (config.agentAutoRollover) result.agentAutoRollover = config.agentAutoRollover;
   if (config.crossProviderChildren) result.crossProviderChildren = config.crossProviderChildren;
   return result;
 }
