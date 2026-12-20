@@ -421,8 +421,6 @@ describe("agent MCP end-to-end (offline)", () => {
     await daemon.start();
 
     const mcpUrl = `http://127.0.0.1:${port}/mcp/agents`;
-    const capabilityToken = daemon.agentManager.getMcpAuthToken();
-    expect(typeof capabilityToken).toBe("string");
 
     let agentId: string | null = null;
     let client: McpClient | null = null;
@@ -436,12 +434,12 @@ describe("agent MCP end-to-end (offline)", () => {
       });
       expect(unauthorized.status).toBe(401);
 
-      // The injected capability token authenticates the full MCP handshake:
-      // creating (and connecting) the client and driving a tool call both go
-      // through the password-gated /mcp/agents route. (The exact bearer header
-      // injected into a child agent's config is covered by the
-      // runtime-mcp-config unit test.)
-      client = await createMcpClient(mcpUrl, capabilityToken!);
+      // A valid daemon-password bearer authenticates as an owner caller and
+      // drives the full MCP handshake: creating (and connecting) the client and
+      // driving a tool call both go through the password-gated /mcp/agents
+      // route. (The exact bearer header injected into a child agent's config is
+      // covered by the runtime-mcp-config unit test.)
+      client = await createMcpClient(mcpUrl, "daemon-secret");
       const result = await client.callTool({
         name: "create_agent",
         args: {
@@ -744,7 +742,7 @@ describe("agent MCP end-to-end (offline)", () => {
         expect(badHostStatus).toBe(403);
 
         // Authenticated MCP calls work end-to-end against the loopback endpoint.
-        const capabilityToken = daemon.agentManager.getMcpAuthToken();
+        const capabilityToken = daemon.agentManager.getAgentMcpToken(agentId);
         expect(typeof capabilityToken).toBe("string");
         expect(injectedMcp.headers?.Authorization).toBe(`Bearer ${capabilityToken!}`);
         mcpClient = await createMcpClient(injectedMcp.url, capabilityToken!);
@@ -1480,7 +1478,7 @@ describe("voice-only speak MCP delivery", () => {
 
         const { toolNames } = await listMcpToolsAndCallSpeak(
           injected.url,
-          daemon.agentManager.getMcpAuthToken(),
+          daemon.agentManager.getAgentMcpToken(claudeAgent.id)!,
           "Hello from voice mode",
         );
         expect(toolNames).toEqual(["speak"]);

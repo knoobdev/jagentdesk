@@ -87,7 +87,7 @@ import {
 import { createServer as createHTTPServer, type IncomingMessage, type ServerResponse } from "http";
 import { constants, existsSync, mkdirSync, unlinkSync } from "fs";
 import { open } from "fs/promises";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { getCachedHostMachineKind, primeHostMachineKind } from "./host-machine-kind.js";
 import { getHostName } from "./host-name.js";
 import path from "node:path";
@@ -337,9 +337,11 @@ import { terminateWithTreeKill } from "../utils/tree-kill.js";
 import { isHostnameAllowed, type HostnamesConfig } from "./hostnames.js";
 import {
   createRequireBearerMiddleware,
-  isAgentMcpRequestAuthorized,
+  extractHttpBearerToken,
+  resolveAgentMcpCaller,
   type DaemonAuthConfig,
 } from "./auth.js";
+import { AgentMcpTokenRegistry } from "./agent/mcp-token-registry.js";
 import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
 import { createWebUiMiddleware } from "./web-ui.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
@@ -890,14 +892,15 @@ export async function createJAgentDeskDaemon(
     ttlMs: downloadTokenTtlMs,
   });
 
-  // Capability token authenticating the daemon's own agents to the loopback
-  // Agent MCP endpoint (/mcp/agents). Random per daemon run, injected only into
-  // local agent configs and the daemon's own MCP client — never sent to remote
-  // clients — so it cannot be replayed off-box. This lets the injected MCP
-  // authenticate even when the daemon password is set via the app (hash only,
-  // no plaintext available). Mirrors the /api/files/download capability-token
-  // pattern.
-  const agentMcpAuthToken = randomUUID();
+  // Per-agent capability tokens authenticating local agent processes to the
+  // Agent MCP endpoint (/mcp/agents). Random 256-bit tokens kept strictly in
+  // memory and revoked on close, archive, delete, or daemon shutdown (Paseo
+  // #12599). Mirrors the /api/files/download capability-token pattern.
+  const agentMcpTokens = new AgentMcpTokenRegistry();
+  // The agent browser-shim endpoint (loopback-only, opens tabs) keeps its own
+  // per-daemon-run token: its endpoint file is static per daemon run and shared
+  // by every agent's shim, so it cannot carry a per-agent token yet.
+  const agentShimToken = randomBytes(32).toString("base64url");
 
   const listenTarget = parseListenString(config.listen);
 
@@ -1034,7 +1037,7 @@ export async function createJAgentDeskDaemon(
     AGENT_BROWSER_OPEN_ROUTE,
     express.json(),
     createAgentBrowserOpenRouteHandler({
-      token: agentMcpAuthToken,
+      token: agentShimToken,
       resolveAgent: (agentId) => {
         const agent = agentManager.getAgent(agentId);
         return agent ? { cwd: agent.cwd, workspaceId: agent.workspaceId ?? null } : null;
@@ -1329,7 +1332,7 @@ export async function createJAgentDeskDaemon(
     },
     // Insights records billed turns; agents cannot run before the built-ins start.
     onUsageBilled: (billed) => builtinDaemon.port("usageHistory")?.record(billed),
-    mcpAuthToken: agentMcpAuthToken,
+    mcpTokenRegistry: agentMcpTokens,
     resolveWorkspaceProjectResourceApproval: async (workspaceId, cwd) => {
       const workspace = await workspaceRegistry.get(workspaceId);
       return (
@@ -2470,33 +2473,46 @@ export async function createJAgentDeskDaemon(
       req: express.Request,
       res: express.Response,
     ): Promise<void> => {
+      // This route is exempt from the global daemon-password middleware, so it
+      // enforces its own boundary here (Paseo #12599): a per-agent capability
+      // token binds the caller to its agentId; a daemon-password bearer stays an
+      // owner caller. Fails closed even with no password configured.
       const callerAgentIdRaw = req.query.callerAgentId;
-      let callerAgentId: string | undefined;
+      let queryCallerAgentId: string | undefined;
       if (typeof callerAgentIdRaw === "string") {
-        callerAgentId = callerAgentIdRaw;
+        queryCallerAgentId = callerAgentIdRaw;
       } else if (Array.isArray(callerAgentIdRaw) && typeof callerAgentIdRaw[0] === "string") {
-        callerAgentId = callerAgentIdRaw[0];
+        queryCallerAgentId = callerAgentIdRaw[0];
       }
+      const caller = await resolveAgentMcpCaller({
+        authorizationHeader: req.header("authorization"),
+        queryCallerAgentId,
+        resolveAgentToken: (token) => agentMcpTokens.resolve(token),
+        passwordHash: passwordStore.getPasswordHash(),
+        verifyPassword: (token) => passwordStore.verify(token),
+      });
+      if (caller.kind === "unauthorized") {
+        res.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+      if (caller.kind === "forbidden") {
+        res.status(403).json({ error: caller.reason });
+        return;
+      }
+      if (caller.kind === "throttled") {
+        res.status(429).json({ error: "Too many authentication attempts" });
+        return;
+      }
+      if (caller.kind === "agent" && !agentManager.isAgentMcpCallerActive(caller.agentId)) {
+        res.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+      const callerAgentId = caller.kind === "agent" ? caller.agentId : caller.callerAgentId;
       const voiceActive = Boolean(callerAgentId && hasActiveVoiceTools(callerAgentId));
       const isActiveLoopbackVoiceRequest =
         voiceActive && isLoopbackRemoteAddress(req.socket.remoteAddress);
       if (!mcpEnabled && !isActiveLoopbackVoiceRequest) {
         res.status(404).json({ error: "Agent MCP endpoint disabled" });
-        return;
-      }
-      // This route is exempt from the global daemon-password middleware, so it
-      // authenticates here using the injected capability token (or a valid
-      // daemon password). Without this, a password-protected daemon would be
-      // wide open on its agent control plane.
-      if (
-        !(await isAgentMcpRequestAuthorized({
-          password: passwordStore.getPasswordHash(),
-          verifyPassword: (token) => passwordStore.verify(token),
-          capabilityToken: agentMcpAuthToken,
-          authorizationHeader: req.header("authorization"),
-        }))
-      ) {
-        res.status(401).json({ error: "Unauthorized" });
         return;
       }
       if (config.mcpDebug) {
@@ -2585,20 +2601,26 @@ export async function createJAgentDeskDaemon(
       const handleGateway: express.RequestHandler = (req, res) => {
         void (async () => {
           const agentId = String(req.params.agentId ?? req.header("x-jagentdesk-agent") ?? "");
-          // The daemon password or the agents' capability token; or, from this machine only, the id
-          // of a live agent (what its own CLI process sends).
+          // The daemon password, a per-agent capability token bound to this
+          // agentId, or — from this machine only — the id of a live agent (what
+          // its own CLI process sends).
           const passwordHash = passwordStore.getPasswordHash();
+          const bearerToken = extractHttpBearerToken(req.header("authorization"));
+          const tokenBoundAgentId =
+            bearerToken !== null ? agentMcpTokens.resolve(bearerToken) : null;
           const authorized =
             (agentId.length > 0 &&
               isLoopbackRemoteAddress(req.socket.remoteAddress) &&
               Boolean(agentManager.getAgent(agentId))) ||
+            (agentId.length > 0 && tokenBoundAgentId === agentId) ||
             (Boolean(passwordHash) &&
-              (await isAgentMcpRequestAuthorized({
-                password: passwordHash,
-                verifyPassword: (token) => passwordStore.verify(token),
-                capabilityToken: agentMcpAuthToken,
+              (await resolveAgentMcpCaller({
                 authorizationHeader: req.header("authorization"),
-              })));
+                queryCallerAgentId: undefined,
+                resolveAgentToken: () => null,
+                passwordHash,
+                verifyPassword: (token) => passwordStore.verify(token),
+              })).kind === "owner");
           if (!authorized) {
             res.status(401).json({ error: { message: "Unknown agent, or not authorized" } });
             return;
@@ -2745,7 +2767,7 @@ export async function createJAgentDeskDaemon(
             void writeAgentShimEndpoint({
               dir: agentShimDirectory,
               url: loopbackBaseUrl ? `${loopbackBaseUrl}${AGENT_BROWSER_OPEN_ROUTE}` : null,
-              token: agentMcpAuthToken,
+              token: agentShimToken,
             }).catch((error: unknown) => {
               logger.warn({ err: error }, "Could not write the agent shim endpoint");
             });
@@ -3042,6 +3064,7 @@ export async function createJAgentDeskDaemon(
       speechService.start();
       scriptHealthMonitor.start();
     } catch (error) {
+      agentMcpTokens.clear();
       unsubscribePluginProviders();
       unsubscribeObservedUsage();
       await tunnelManager.closeAll().catch(() => undefined);
@@ -3060,6 +3083,7 @@ export async function createJAgentDeskDaemon(
   const stop = async (options?: { keepTerminals?: boolean }) => {
     const keepTerminals = options?.keepTerminals === true;
     let terminalShutdownError: unknown = null;
+    agentMcpTokens.clear();
     unsubscribePluginProviders();
     unsubscribeObservedUsage();
     await hubRelationships.stop();

@@ -173,9 +173,11 @@ import { invokeRewindCapability, type RewindMode } from "./rewind/rewind.js";
 import { isNotificationOnlyPrompt, projectAgentMessages } from "./agent-messages/index.js";
 import {
   JAGENTDESK_MCP_SERVER_NAME,
+  hasInternalJAgentDeskMcpServer,
   stripInternalJAgentDeskMcpServer,
   withRuntimeJAgentDeskMcpServer,
 } from "./runtime-mcp-config.js";
+import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
 import { resolveCreateAgentTitles } from "./create-agent-title.js";
 import { type JAgentDeskToolCatalogFactory } from "./tools/types.js";
 import { presentedCatalog } from "./tools/tool-areas.js";
@@ -610,7 +612,7 @@ export interface AgentManagerOptions {
   timelineStore?: AgentTimelineStore;
   terminalManager?: TerminalManager | null;
   mcpBaseUrl?: string;
-  mcpAuthToken?: string;
+  mcpTokenRegistry?: AgentMcpTokenRegistry;
   pluginSessions?: PluginSessionsRuntime;
   /** Resolve project-resource trust by opaque workspace ID. Missing is untrusted. */
   resolveWorkspaceProjectResourceApproval?: (workspaceId: string, cwd: string) => Promise<boolean>;
@@ -1473,7 +1475,10 @@ export class AgentManager {
 
   private mcpBaseUrl: string | null;
 
-  private readonly mcpAuthToken: string | null;
+  private readonly mcpTokenRegistry: AgentMcpTokenRegistry;
+
+  /** Agents between launch start and registration; their tokens authenticate early MCP calls. */
+  private readonly launchingAgents = new Set<string>();
 
   private hostToolSet: HostToolSetSource | null = null;
 
@@ -1581,7 +1586,7 @@ export class AgentManager {
     this.onUsageBilled = options?.onUsageBilled;
     this.onWorkspaceStateMayHaveChanged = options?.onWorkspaceStateMayHaveChanged;
     this.mcpBaseUrl = options?.mcpBaseUrl ?? null;
-    this.mcpAuthToken = options?.mcpAuthToken ?? null;
+    this.mcpTokenRegistry = options?.mcpTokenRegistry ?? new AgentMcpTokenRegistry();
     this.configureJAgentDeskTools(options);
     this.appendSystemPrompt = options.appendSystemPrompt ?? "";
     this.setOperatorContext(options.operatorContext);
@@ -1996,14 +2001,26 @@ export class AgentManager {
     this.jagentdeskToolCatalogFactory = factory;
   }
 
+  private syncAgentMcpTokenAfterLaunch(agentId: string, launchConfig: AgentSessionConfig): void {
+    if (!hasInternalJAgentDeskMcpServer(launchConfig)) {
+      this.mcpTokenRegistry.revoke(agentId);
+    }
+  }
+
   /**
-   * Capability token the daemon's own MCP clients must present to the Agent MCP
-   * endpoint when a daemon password is configured. Read by the per-client
-   * session to authenticate its own MCP connection. Stays in the daemon — never
-   * sent to remote clients.
+   * Returns the active per-agent MCP capability token if one is issued for the
+   * agent, without minting a new token.
    */
-  getMcpAuthToken(): string | null {
-    return this.mcpAuthToken;
+  getAgentMcpToken(agentId: string): string | null {
+    return this.mcpTokenRegistry.get(agentId);
+  }
+
+  /**
+   * Returns whether `agentId` is currently launching or running as a live,
+   * non-closed agent eligible to use a per-agent MCP capability token.
+   */
+  isAgentMcpCallerActive(agentId: string): boolean {
+    return this.launchingAgents.has(agentId) || this.agents.has(agentId);
   }
 
   private turnContextProvider?: (
@@ -3194,11 +3211,17 @@ export class AgentManager {
    * running keeps its plugin tools.
    */
   private async launchAgent<T>(agentId: string, launch: () => Promise<T>): Promise<T> {
+    this.launchingAgents.add(agentId);
     try {
       return await launch();
     } catch (error) {
       this.pluginSessions?.sessionLaunchFailed(agentId);
+      if (!this.agents.has(agentId)) {
+        this.mcpTokenRegistry.revoke(agentId);
+      }
       throw error;
+    } finally {
+      this.launchingAgents.delete(agentId);
     }
   }
 
@@ -3312,7 +3335,10 @@ export class AgentManager {
     } finally {
       if (!handedToRegistration) {
         // The closed agent drops its plugin record; a launch that never closed it leaves the rollback to launchAgent.
-        if (closedExisting) this.detachPluginTools(agentId);
+        if (closedExisting) {
+          this.detachPluginTools(agentId);
+          this.mcpTokenRegistry.revoke(agentId);
+        }
         if (session) await this.closeUnregisteredSession(session);
       }
     }
@@ -3517,6 +3543,7 @@ export class AgentManager {
       persistError = error;
     }
     this.detachPluginTools(agentId);
+    this.mcpTokenRegistry.revoke(agentId);
     this.emitClosedAgent(closedAgent, {
       persist: false,
       emitState: persistError !== undefined || closeError !== undefined ? true : options?.emitState,
@@ -7524,6 +7551,7 @@ export class AgentManager {
     this.unavailableJAgentDeskTools.delete(agentId);
     this.launchedHostHints.delete(agentId);
     this.detachPluginTools(agentId);
+    this.mcpTokenRegistry.revoke(agentId);
     // An archived agent keeps its stored history and children (Paseo #11410); clients drop the
     // children from view. A history kept in memory only goes with the agent's state.
     for (const subagent of this.providerSubagents.list(agentId)) {
@@ -9341,14 +9369,17 @@ export class AgentManager {
     // Paseo #11161: voice mode delivers its `speak` tool even when agent tools are off; the
     // MCP endpoint then serves a voice-only catalog, so the tool prompts stay off.
     const voiceActive = this.hasActiveVoiceTools(agentId);
-    const mcpBaseUrl = generalEnabled || voiceActive ? this.mcpBaseUrl : null;
+    const shouldInjectMcp =
+      Boolean(this.mcpBaseUrl) && (generalEnabled || voiceActive);
+    const mcpBaseUrl = shouldInjectMcp ? this.mcpBaseUrl : null;
     const agentTools = generalEnabled && Boolean(mcpBaseUrl);
+    const mcpAuthToken = shouldInjectMcp ? this.mcpTokenRegistry.issue(agentId) : null;
     const launchConfig = this.applyDaemonAppendSystemPrompt(
       withRuntimeJAgentDeskMcpServer({
         config: storedConfig,
         agentId,
         mcpBaseUrl,
-        mcpAuthToken: this.mcpAuthToken,
+        mcpAuthToken,
       }),
       {
         sessionLedgerTool: agentTools,
@@ -9360,6 +9391,9 @@ export class AgentManager {
         }),
       },
     );
+    // A stored config that already carries the internal MCP server skips injection
+    // (withRuntimeJAgentDeskMcpServer); its token has no consumer, so drop it.
+    this.syncAgentMcpTokenAfterLaunch(agentId, launchConfig);
     return { storedConfig, launchConfig };
   }
 

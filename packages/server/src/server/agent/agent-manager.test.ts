@@ -26,6 +26,7 @@ import {
   type AgentManagerEvent,
   type ManagedAgent,
 } from "./agent-manager.js";
+import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
 import { AUTO_ROLLOVER_DEFAULTS } from "./failover/failover-policy.js";
 import { agentIdentityInstruction } from "./durable-context/instructions.js";
 import { AgentStorage } from "./agent-storage.js";
@@ -3838,6 +3839,7 @@ test("createAgent injects jagentdesk MCP server only into provider launch config
     jagentdesk: {
       type: "http",
       url: `http://127.0.0.1:6767/mcp/agents?callerAgentId=${snapshot.id}`,
+      headers: { Authorization: `Bearer ${manager.getAgentMcpToken(snapshot.id)!}` },
     },
     custom: {
       type: "stdio",
@@ -4116,7 +4118,7 @@ test("createAgent allows best-effort internal MCP when the provider session repo
     registry: storage,
     logger,
     mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
-    mcpAuthToken: "cap-token",
+    mcpTokenRegistry: new AgentMcpTokenRegistry(),
     idFactory: () => "00000000-0000-4000-8000-000000000104",
   });
 
@@ -4129,11 +4131,12 @@ test("createAgent allows best-effort internal MCP when the provider session repo
     { workspaceId: undefined },
   );
 
-  expect(manager.getMcpAuthToken()).toBe("cap-token");
+  const mcpToken = manager.getAgentMcpToken(snapshot.id);
+  expect(mcpToken).toBeTypeOf("string");
   expect(client.lastConfig?.mcpServers?.jagentdesk).toEqual({
     type: "http",
     url: `http://127.0.0.1:6767/mcp/agents?callerAgentId=${snapshot.id}`,
-    headers: { Authorization: "Bearer cap-token" },
+    headers: { Authorization: `Bearer ${mcpToken!}` },
   });
 
   rmSync(workdir, { recursive: true, force: true });
@@ -4230,7 +4233,7 @@ test("voice-only delivery injects internal jagentdesk MCP and native voiceOnly c
     registry: storage,
     logger,
     mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
-    mcpAuthToken: "voice-token",
+    mcpTokenRegistry: new AgentMcpTokenRegistry(),
     jagentdeskToolsEnabled: false,
     hasActiveVoiceTools: (agentId) => voiceActiveAgents.has(agentId),
     jagentdeskToolCatalogFactory: (context) => {
@@ -4268,7 +4271,7 @@ test("voice-only delivery injects internal jagentdesk MCP and native voiceOnly c
     expect(mcpClient.configs.at(-1)?.mcpServers?.jagentdesk).toEqual({
       type: "http",
       url: `http://127.0.0.1:6767/mcp/agents?callerAgentId=${claudeAgent.id}`,
-      headers: { Authorization: "Bearer voice-token" },
+      headers: { Authorization: `Bearer ${manager.getAgentMcpToken(claudeAgent.id)!}` },
     });
     expect(mcpClient.launchContexts.at(-1)?.voiceToolsEnabled).toBe(true);
 
@@ -4478,6 +4481,7 @@ test("resumeAgentFromPersistence replaces stored internal jagentdesk MCP with cu
     jagentdesk: {
       type: "http",
       url: `http://127.0.0.1:6768/mcp/agents?callerAgentId=${snapshot.id}`,
+      headers: { Authorization: `Bearer ${manager.getAgentMcpToken(snapshot.id)!}` },
     },
     custom: {
       type: "stdio",

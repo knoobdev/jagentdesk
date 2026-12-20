@@ -68,3 +68,8 @@ export function isInternalJAgentDeskMcpServer(config: McpServerConfig): boolean 
     return false;
   }
 }
+
+export function hasInternalJAgentDeskMcpServer(config: AgentSessionConfig): boolean {
+  const jagentdeskServer = config.mcpServers?.[JAGENTDESK_MCP_SERVER_NAME];
+  return jagentdeskServer !== undefined && isInternalJAgentDeskMcpServer(jagentdeskServer);
+}

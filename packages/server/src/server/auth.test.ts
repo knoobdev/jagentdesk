@@ -1,12 +1,13 @@
 import { describe, expect, test } from "vitest";
 
+import { AgentMcpTokenRegistry } from "./agent/mcp-token-registry.js";
 import {
   createRequireBearerMiddleware,
   extractHttpBearerToken,
   extractWsBearerProtocol,
   extractWsBearerToken,
   hashDaemonPassword,
-  isAgentMcpRequestAuthorized,
+  resolveAgentMcpCaller,
   isBearerTokenValidAsync,
   isBearerTokenValid,
   shouldBypassBearerAuth,
@@ -63,8 +64,8 @@ describe("daemon bearer validator", () => {
     expect(shouldBypassBearerAuth("GET", "/api/health")).toBe(true);
     // Guarded by its own single-use download token, not the daemon password.
     expect(shouldBypassBearerAuth("GET", "/api/files/download")).toBe(true);
-    // Guarded by its own per-daemon-run capability token (see
-    // isAgentMcpRequestAuthorized), not the daemon password.
+    // Guarded by its own per-agent capability tokens (see
+    // resolveAgentMcpCaller), not the daemon password.
     expect(shouldBypassBearerAuth("POST", "/mcp/agents")).toBe(true);
     // Everything else stays behind the daemon password.
     expect(shouldBypassBearerAuth("GET", "/api/status")).toBe(false);
@@ -104,53 +105,82 @@ describe("daemon bearer validator", () => {
   });
 });
 
-describe("agent MCP request authorizer", () => {
-  const CAPABILITY_TOKEN = "cap-token-abc123";
-
-  test("allows any request when no daemon password is configured", async () => {
+describe("agent MCP caller resolution", () => {
+  test("binds a per-agent capability token to its agentId", async () => {
+    const registry = new AgentMcpTokenRegistry();
+    const token = registry.issue("agent-1");
     expect(
-      await isAgentMcpRequestAuthorized({
-        password: undefined,
-        capabilityToken: CAPABILITY_TOKEN,
-        authorizationHeader: undefined,
+      await resolveAgentMcpCaller({
+        authorizationHeader: `Bearer ${token}`,
+        queryCallerAgentId: "agent-1",
+        resolveAgentToken: (t) => registry.resolve(t),
+        passwordHash: CORRECT_PASSWORD_HASH,
       }),
-    ).toBe(true);
+    ).toEqual({ kind: "agent", agentId: "agent-1" });
   });
 
-  test("accepts the injected capability token", async () => {
+  test("rejects a per-agent token whose callerAgentId does not match", async () => {
+    const registry = new AgentMcpTokenRegistry();
+    const token = registry.issue("agent-1");
     expect(
-      await isAgentMcpRequestAuthorized({
-        password: CORRECT_PASSWORD_HASH,
-        capabilityToken: CAPABILITY_TOKEN,
-        authorizationHeader: `Bearer ${CAPABILITY_TOKEN}`,
+      await resolveAgentMcpCaller({
+        authorizationHeader: `Bearer ${token}`,
+        queryCallerAgentId: "agent-2",
+        resolveAgentToken: (t) => registry.resolve(t),
+        passwordHash: CORRECT_PASSWORD_HASH,
       }),
-    ).toBe(true);
+    ).toEqual({ kind: "forbidden", reason: "callerAgentId does not match token" });
   });
 
-  test("still accepts a valid daemon-password bearer", async () => {
+  test("still accepts a valid daemon-password bearer as an owner caller", async () => {
     expect(
-      await isAgentMcpRequestAuthorized({
-        password: CORRECT_PASSWORD_HASH,
-        capabilityToken: CAPABILITY_TOKEN,
+      await resolveAgentMcpCaller({
         authorizationHeader: "Bearer correct-password",
+        queryCallerAgentId: "agent-2",
+        resolveAgentToken: () => null,
+        passwordHash: CORRECT_PASSWORD_HASH,
       }),
-    ).toBe(true);
+    ).toEqual({ kind: "owner", callerAgentId: "agent-2" });
   });
 
-  test("rejects requests presenting neither the token nor a valid password", async () => {
+  test("fails closed without a token or a valid password", async () => {
     expect(
-      await isAgentMcpRequestAuthorized({
-        password: CORRECT_PASSWORD_HASH,
-        capabilityToken: CAPABILITY_TOKEN,
+      await resolveAgentMcpCaller({
         authorizationHeader: undefined,
+        queryCallerAgentId: undefined,
+        resolveAgentToken: () => null,
+        passwordHash: CORRECT_PASSWORD_HASH,
       }),
-    ).toBe(false);
+    ).toEqual({ kind: "unauthorized" });
     expect(
-      await isAgentMcpRequestAuthorized({
-        password: CORRECT_PASSWORD_HASH,
-        capabilityToken: CAPABILITY_TOKEN,
+      await resolveAgentMcpCaller({
         authorizationHeader: "Bearer wrong-token",
+        queryCallerAgentId: undefined,
+        resolveAgentToken: () => null,
+        passwordHash: CORRECT_PASSWORD_HASH,
       }),
-    ).toBe(false);
+    ).toEqual({ kind: "unauthorized" });
+    // No password configured: still unauthorized — dropping credentials must
+    // not become an unrestricted owner caller.
+    expect(
+      await resolveAgentMcpCaller({
+        authorizationHeader: "Bearer whatever",
+        queryCallerAgentId: undefined,
+        resolveAgentToken: () => null,
+        passwordHash: undefined,
+      }),
+    ).toEqual({ kind: "unauthorized" });
+  });
+
+  test("reports throttled password verification", async () => {
+    expect(
+      await resolveAgentMcpCaller({
+        authorizationHeader: "Bearer guess",
+        queryCallerAgentId: undefined,
+        resolveAgentToken: () => null,
+        passwordHash: CORRECT_PASSWORD_HASH,
+        verifyPassword: async () => ({ ok: false, throttled: true }),
+      }),
+    ).toEqual({ kind: "throttled" });
   });
 });
