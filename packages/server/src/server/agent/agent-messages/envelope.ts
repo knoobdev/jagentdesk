@@ -60,7 +60,8 @@ const NOTIFICATION_TOOL_NAMES: Record<AgentNotificationEvent, string> = {
  * text, so marker syntax inside a body can never split it.
  */
 const MARKER_START = "\n\n<jagentdesk-message ";
-const MARKER_PATTERN = /^<jagentdesk-message((?:\s+[a-z-]+="[^"<>]*")+)\/>$/;
+/** End of line, not end of string: a provider replay may carry text after the last marker. */
+const MARKER_PATTERN = /^<jagentdesk-message((?:\s+[a-z-]+="[^"<>]*")+)\/>(?=\n|$)/;
 /** A person's prompt containing this syntax gets its own marker so it replays as their text. */
 const RESERVED_SYNTAX = /<jagentdesk-(?:message|system)\b/;
 
@@ -322,8 +323,36 @@ export function projectAgentMessages(item: AgentTimelineItem): AgentTimelineItem
   if (item.type !== "user_message") return [item];
   const messages = parseAgentMessages(item.text);
   if (messages) return messages.map((message) => projectMessage(item, message));
-  const projected = projectSystemEnvelope(item);
-  return projected ? [projected] : [];
+  // System-injected envelopes belong to the projection; anything else that failed to parse keeps
+  // its readable text minus the daemon's own syntax (never a verbatim marker or envelope).
+  const envelope = isSystemInjectedEnvelope(item.text)
+    ? item.text
+    : withoutDaemonTurnContext(item.text);
+  if (isSystemInjectedEnvelope(envelope)) {
+    const projected = projectSystemEnvelope(item);
+    return projected ? [projected] : [];
+  }
+  return [stripDaemonSyntaxFallback(item)];
+}
+
+/**
+ * Last resort when a delivery cannot be parsed: the row keeps the readable text but never the
+ * daemon's own syntax — a parse failure must not surface `<jagentdesk-message …/>` markers or
+ * `<jagentdesk-system …>` envelopes verbatim (they showed as raw prompt text in the timeline).
+ */
+function stripDaemonSyntaxFallback(
+  item: Extract<AgentTimelineItem, { type: "user_message" }>,
+): AgentTimelineItem {
+  if (!RESERVED_SYNTAX.test(item.text)) return item;
+  const stripped = item.text
+    .replace(/(?:^|\n)<jagentdesk-message(?:\s+[a-z-]+="[^"<>]*")*\/>(?=\n|$)/g, "")
+    .replace(
+      /(?:^|\n)<jagentdesk-system(?:\s+[a-z-]+="[^"<>]*")?>\n[\s\S]*?\n<\/jagentdesk-system>/g,
+      "",
+    )
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return stripped === item.text || !stripped ? item : { ...item, text: stripped };
 }
 
 /** One prompt as one row; null when the prompt is a hidden system envelope. */

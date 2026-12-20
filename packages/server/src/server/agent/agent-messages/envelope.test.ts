@@ -289,6 +289,42 @@ describe("trailing marker", () => {
 });
 
 describe("projection", () => {
+  test("text a provider appended after the last marker does not break the parse", () => {
+    // MARKER_PATTERN ends at the line's end, so a replay that carries trailing text still
+    // projects the claimed message instead of leaking the raw delivery.
+    const delivered = `${formatAgentMessage({
+      id: "prompt",
+      source: null,
+      text: "Ship the <abc> release",
+    })}\n\nprovider appended this after the marker`;
+    const [item] = project(delivered);
+    expect(item).toEqual({
+      type: "user_message",
+      text: "Ship the <abc> release",
+      clientMessageId: "prompt",
+    });
+  });
+
+  test("a delivery that fails to parse never leaks the daemon's own syntax", () => {
+    // A marker whose length is not a number cannot claim its body; the fallback keeps the
+    // readable text but strips the markers and envelopes.
+    const delivered =
+      'Ship the <abc> release\n\n<jagentdesk-message kind="user-message" message-id="prompt" length="oops"/>';
+    const [item] = project(delivered);
+    expect(item?.type).toBe("user_message");
+    if (item?.type !== "user_message") throw new Error("Expected a user_message");
+    expect(item.text).not.toContain("<jagentdesk-message");
+    expect(item.text).not.toContain("message-id");
+    expect(item.text).toContain("Ship the");
+  });
+
+  test("plain user text without daemon syntax survives the fallback untouched", () => {
+    const text = "Ship the <abc> release";
+    expect(project(`prefix\n\n${text}`)).toEqual([
+      { type: "user_message", text: `prefix\n\n${text}` },
+    ]);
+  });
+
   test.each([
     ["finished", "agent_finished", "Agent finished"],
     ["errored", "agent_errored", "Agent errored"],
