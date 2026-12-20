@@ -3820,7 +3820,14 @@ export class AgentManager {
       }
     }
     return this.trackAgentRegistrationOperation(
-      this.switchAgentProviderInternal(agentId, provider, modelId, options),
+      // The swap runs in the agent's lifecycle lane like every open, reload and close
+      // (see the invariant above). Without the lane a load that lands between dropping
+      // the agent and registering its replacement — the app clears attention or reads
+      // the ledger the moment a failure push arrives — resumes the agent from
+      // persistence and the swap's own registration then collides with it.
+      this.runLifecycleMutation(agentId, () =>
+        this.switchAgentProviderInternal(agentId, provider, modelId, options),
+      ),
     );
   }
 

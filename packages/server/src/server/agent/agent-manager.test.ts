@@ -2342,6 +2342,105 @@ test("reload leaves a closed durable snapshot when shutdown starts during the sw
   }
 });
 
+/**
+ * The original session's close is held while a same-provider rollover is mid-swap, so the
+ * window between the manager dropping the agent and registering its replacement stays open.
+ * A load that lands in that window (the app clears attention or reads the ledger the moment
+ * the failure push arrives) must wait for the switch instead of resuming the agent from
+ * persistence and colliding with the switch's own registration.
+ */
+class HeldSwitchCloseClient extends TestAgentClient {
+  private readonly closeStarted = deferred<void>();
+  private readonly closeAllowed = deferred<void>();
+  originalSessionClosed = false;
+
+  private createdCount = 0;
+
+  override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+    this.createdCount += 1;
+    if (this.createdCount === 1) {
+      const signalCloseStarted = () => this.closeStarted.resolve();
+      const waitForClose = () => this.closeAllowed.promise;
+      const recordOriginalClosed = () => {
+        this.originalSessionClosed = true;
+      };
+      return new (class extends TestAgentSession {
+        override async close(): Promise<void> {
+          signalCloseStarted();
+          await waitForClose();
+          recordOriginalClosed();
+        }
+      })(config);
+    }
+    return new TestAgentSession(config);
+  }
+
+  waitForCloseToStart(): Promise<void> {
+    return this.closeStarted.promise;
+  }
+
+  finishClosing(): void {
+    this.closeAllowed.resolve();
+  }
+}
+
+test("a load during a provider switch waits for the swap instead of resuming over it", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-switch-lane-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const client = new HeldSwitchCloseClient();
+  const agentId = "00000000-0000-4000-8000-000000000095";
+  const manager = new AgentManager({
+    clients: { codex: client },
+    registry: storage,
+    logger,
+    idFactory: () => agentId,
+  });
+
+  try {
+    await manager.createAgent(
+      {
+        provider: "codex",
+        cwd: workdir,
+      },
+      undefined,
+      { workspaceId: undefined },
+    );
+
+    // Same-provider rollover (spec 49 trigger 1) exercises the same swap as a cross-provider
+    // switch: drop the agent, close the previous session, register the replacement.
+    const switchPromise = manager
+      .switchAgentProvider(agentId, "codex", null, { reason: "rollover" })
+      .catch((error: unknown) => error);
+    await client.waitForCloseToStart();
+
+    // The daemon drops the agent before closing the previous session; a concurrent load
+    // (clear_agent_attention / ledger read after the failure push) lands here. It must
+    // wait for the swap, so release the close only after the load has queued up.
+    const loadedPromise = ensureAgentLoaded(agentId, {
+      agentManager: manager,
+      agentStorage: storage,
+      logger,
+    });
+    client.finishClosing();
+    const switchResult = await switchPromise;
+    const loaded = await loadedPromise;
+
+    // The load must have waited for the switch and observed its registration: a
+    // persistence resume would have opened its own session instead of the swap's.
+    expect(switchResult).not.toBeInstanceOf(Error);
+    expect(switchResult).not.toBeNull();
+    const live = manager.getAgent(agentId);
+    expect(live).toBeDefined();
+    expect(loaded.session).toBe(live?.session);
+    expect(client.originalSessionClosed).toBe(true);
+  } finally {
+    client.finishClosing();
+    await manager.flush().catch(() => undefined);
+    await storage.flush().catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("reload does not create a replacement when the closed snapshot cannot be persisted", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-reload-persist-failure-test-"));
   const storagePath = join(workdir, "agents");
