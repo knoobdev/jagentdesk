@@ -1,4 +1,5 @@
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
+import { resolveDaemonVersion } from "../../daemon-version.js";
 import type { JsonValue } from "@jagentdesk/protocol/agent-types";
 import { parentAddressLabels } from "@jagentdesk/protocol/agent-labels";
 import type { AgentActiveTurnBehavior, AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
@@ -167,6 +168,11 @@ export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
       const client = new DaemonClient({
         url: "ws://host-route/ws",
         clientId: randomUUID(),
+        // Without a version the destination treats this daemon as an old app and hides every agent
+        // whose provider that old app did not know. A child started there on such a provider (Pi,
+        // any ACP agent) then answers "not found" to its own parent, and its finish is reported as
+        // "unavailable".
+        appVersion: resolveDaemonVersion(),
         transportFactory,
         reconnect: { enabled: false },
       });

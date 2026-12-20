@@ -553,3 +553,30 @@ describe("SessionContinuity", () => {
     expect(delta.estimatedTokens).toBeLessThan(handoff.estimatedTokens);
   });
 });
+
+describe("applyRecencyWindow", () => {
+  test("keeps the newest slice of each list and counts what it left out", async () => {
+    const { applyRecencyWindow, HANDOFF_RECENCY } = await import("./ledger-render.js");
+    const document = {
+      goal: null,
+      nextStep: null,
+      userMessages: Array.from({ length: 60 }, (_, index) => ({ seq: 600 - index, text: `request ${60 - index} ${"x".repeat(900)}` })),
+      omittedUserMessages: 0,
+      decisions: Array.from({ length: 50 }, (_, index) => ({ seq: index, text: `decision ${index}` })),
+      openItems: [],
+      files: [],
+      commands: [],
+      errors: [],
+      turnAnswers: [],
+      recentTurns: [],
+    } as unknown as Parameters<typeof applyRecencyWindow>[0];
+    expect(applyRecencyWindow(document)).toBe(true);
+    expect(document.userMessages).toHaveLength(HANDOFF_RECENCY.userMessages);
+    expect(document.omittedUserMessages).toBe(40);
+    expect(document.userMessages[0]!.text.startsWith("request 60 ")).toBe(true);
+    expect(document.userMessages[0]!.text.length).toBeGreaterThan(900);
+    expect(document.userMessages[10]!.text).toHaveLength(HANDOFF_RECENCY.olderUserMessageChars);
+    expect(document.decisions.at(-1)!.text).toBe("decision 49");
+    expect(document.decisions).toHaveLength(HANDOFF_RECENCY.decisions);
+  });
+});

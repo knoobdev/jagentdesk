@@ -214,3 +214,45 @@ describe("FailoverCoordinator", () => {
     expect(h.notifications).toEqual([]);
   });
 });
+
+describe("FailoverCoordinator network retry", () => {
+  it("resends a turn that ended on a network error, twice at most, and starts over after a good turn", async () => {
+    const previous = process.env.JAGENTDESK_NETWORK_RETRY_DELAYS_MS;
+    process.env.JAGENTDESK_NETWORK_RETRY_DELAYS_MS = "5,5";
+    try {
+      const h = harness({ enabled: false, order: [] } as never);
+      const fail = () =>
+        h.coordinator.handleTurnFailure({
+          agentId: "a",
+          provider: "claude",
+          error: "network error: connection reset",
+        });
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 30));
+      h.coordinator.rememberPrompt("a", "do the thing");
+      expect(await fail()).toBe("ignored");
+      await wait();
+      expect(h.resends).toEqual([{ agentId: "a", prompt: "do the thing" }]);
+      await fail();
+      await wait();
+      expect(h.resends).toHaveLength(2);
+      // A third failure in a row is left alone.
+      await fail();
+      await wait();
+      expect(h.resends).toHaveLength(2);
+      // After a turn that ended well the count starts over.
+      h.coordinator.settleTurn("a");
+      await fail();
+      await wait();
+      expect(h.resends).toHaveLength(3);
+      // A message sent while a retry waits replaces it.
+      h.coordinator.settleTurn("a");
+      await fail();
+      h.coordinator.rememberPrompt("a", "something newer");
+      await wait();
+      expect(h.resends).toHaveLength(3);
+    } finally {
+      if (previous === undefined) delete process.env.JAGENTDESK_NETWORK_RETRY_DELAYS_MS;
+      else process.env.JAGENTDESK_NETWORK_RETRY_DELAYS_MS = previous;
+    }
+  });
+});

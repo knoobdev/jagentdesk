@@ -1,4 +1,5 @@
 import { createExternalProcessEnv } from "../../../jagentdesk-env.js";
+import { toolGroupsEnabled } from "../../tools/tool-areas.js";
 import { mapCustomMessageToToolCall } from "../custom-message.js";
 import {
   MessageContentStream,
@@ -314,6 +315,8 @@ interface PiMcpServerConfig {
   env?: Record<string, string>;
   url?: string;
   headers?: Record<string, string>;
+  /** How Pi shows the server's tools to the model: "direct" declares them like built-in tools. */
+  exposure?: "direct";
 }
 
 // Pi's built-in MCP extension takes servers from JAgentDesk's extension; pi-mcp-adapter replaces it
@@ -560,6 +563,10 @@ function toPiMcpAdapterConfig(
   return config.type === "stdio" ? piConfig : { ...piConfig, auth: false, oauth: false };
 }
 
+function isJAgentDeskAgentMcp(config: McpServerConfig): boolean {
+  return "url" in config && typeof config.url === "string" && config.url.includes("/mcp/agents");
+}
+
 function toPiBuiltinMcpServers(
   servers: Record<string, McpServerConfig>,
 ): Record<string, PiMcpServerConfig> {
@@ -575,7 +582,14 @@ function toPiBuiltinMcpServers(
         `Pi's built-in MCP cannot register SSE server "${name}": use streamable HTTP or load pi-mcp-adapter.`,
       );
     }
-    piServers[name] = toPiMcpConfig(config);
+    const piConfig = toPiMcpConfig(config);
+    // Pi keeps MCP tools out of the model's sight by default (they are reached by writing a
+    // codemode script). With tool areas on, JAgentDesk's own server is a handful of tools meant to
+    // be called directly, and the model gateway looks for them in the request: declare them.
+    piServers[name] =
+      toolGroupsEnabled() && isJAgentDeskAgentMcp(config)
+        ? { ...piConfig, exposure: "direct" }
+        : piConfig;
   }
   return piServers;
 }

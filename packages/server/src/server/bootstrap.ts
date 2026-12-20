@@ -228,6 +228,15 @@ import { AgentStorage } from "./agent/agent-storage.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
 import { AgentToolCatalogCache } from "./agent/agent-tool-catalog-cache.js";
 import { createAgentMcpServerForCatalog } from "./agent/mcp-server.js";
+import { RemoteJobNotices } from "./agent/remote-job-notice.js";
+import { formatSystemNotificationPrompt } from "./agent/agent-prompt.js";
+import {
+  completionAsEvents,
+  modelGatewayPrefill,
+  modelGatewaySmallTalk,
+  modelGatewayUpstream,
+  routeChatCompletion,
+} from "./agent/tools/model-gateway.js";
 import { createAgentMcpProtocolNormalizer } from "./agent/mcp-protocol.js";
 import {
   createJAgentDeskToolCatalog,
@@ -756,6 +765,8 @@ function createInitialMutableDaemonConfig(config: JAgentDeskDaemonConfig): Mutab
 }
 
 // oxlint-disable-next-line complexity
+const remoteJobNotices = new RemoteJobNotices();
+
 export async function createJAgentDeskDaemon(
   config: JAgentDeskDaemonConfig,
   rootLogger: Logger,
@@ -1074,7 +1085,11 @@ export async function createJAgentDeskDaemon(
     }),
   );
 
-  app.use(express.json());
+  // The model gateway parses its own body: a chat request with tools is larger than the default limit.
+  const parseJsonBody = express.json();
+  app.use((req, res, next) =>
+    req.path.startsWith("/model-gateway/") ? next() : parseJsonBody(req, res, next),
+  );
 
   // Serve static files from public directory
   app.use("/public", express.static(staticDir));
@@ -1948,6 +1963,23 @@ export async function createJAgentDeskDaemon(
       agents: {
         labels: (agentId) => agentManager.getAgent(agentId)?.labels ?? null,
         cwd: (agentId) => agentManager.getAgent(agentId)?.cwd ?? null,
+        noteRemoteJob: (job) => {
+          const notice = remoteJobNotices.noticeFor(job);
+          if (!notice || !agentManager.getAgent(notice.agentId)) return;
+          const prompt = formatSystemNotificationPrompt(notice.text);
+          // Into the running turn if there is one, else as a turn of its own.
+          const running = agentManager.hasInFlightRun(notice.agentId);
+          logger.info(
+            { agentId: notice.agentId, jobId: job.id, status: job.status, how: running ? "steer" : "new_turn" },
+            "remote_job_notice_sent",
+          );
+          const delivered = running
+            ? agentManager.steerAgentRun(notice.agentId, prompt)
+            : agentManager.runAgent(notice.agentId, prompt);
+          void Promise.resolve(delivered).catch((error) =>
+            logger.warn({ agentId: notice.agentId, jobId: job.id, err: String(error) }, "remote_job_notice_failed"),
+          );
+        },
         requestHostToolPermission: (agentId, request) =>
           agentManager.requestHostToolPermission(agentId, request),
       },
@@ -2540,6 +2572,95 @@ export async function createJAgentDeskDaemon(
     app.get(agentMcpRoute, handleAgentMcpRequest);
     app.delete(agentMcpRoute, handleAgentMcpRequest);
     logger.info({ route: agentMcpRoute, mcpEnabled }, "Agent MCP server mounted on main app");
+    // Model gateway: an OpenAI-compatible endpoint a provider CLI can be pointed at instead of a
+    // small model's own server, so the daemon decides what each request carries (model-gateway.ts).
+    // Mounted only when JAGENTDESK_MODEL_GATEWAY_UPSTREAM names that server.
+    const gatewayUpstream = modelGatewayUpstream();
+    if (gatewayUpstream) {
+      // The agent is named in the path, or in the `x-jagentdesk-agent` header. The header form lets
+      // one static CLI config serve every agent: each agent process has JAGENTDESK_AGENT_ID in its
+      // environment, and CLIs such as Pi fill header values from the environment.
+      const gatewayRoute = "/model-gateway/:agentId/v1/chat/completions";
+      const gatewayHeaderRoute = "/model-gateway/v1/chat/completions";
+      const handleGateway: express.RequestHandler = (req, res) => {
+        void (async () => {
+          const agentId = String(req.params.agentId ?? req.header("x-jagentdesk-agent") ?? "");
+          // The daemon password or the agents' capability token; or, from this machine only, the id
+          // of a live agent (what its own CLI process sends).
+          const passwordHash = passwordStore.getPasswordHash();
+          const authorized =
+            (agentId.length > 0 &&
+              isLoopbackRemoteAddress(req.socket.remoteAddress) &&
+              Boolean(agentManager.getAgent(agentId))) ||
+            (Boolean(passwordHash) &&
+              (await isAgentMcpRequestAuthorized({
+                password: passwordHash,
+                verifyPassword: (token) => passwordStore.verify(token),
+                capabilityToken: agentMcpAuthToken,
+                authorizationHeader: req.header("authorization"),
+              })));
+          if (!authorized) {
+            res.status(401).json({ error: { message: "Unknown agent, or not authorized" } });
+            return;
+          }
+          const abort = new AbortController();
+          res.on("close", () => {
+            if (!res.writableEnded) abort.abort();
+          });
+          try {
+            const catalog = agentToolCatalogs.get(
+              agentId,
+              ["general", ...agentToolCatalogParts(agentId)],
+              () => createAgentToolCatalog({ callerAgentId: agentId }),
+            );
+            const body = req.body as Record<string, unknown>;
+            const outcome = await routeChatCompletion(
+              body,
+              catalog,
+              {
+                upstream: gatewayUpstream,
+                apiKey: process.env.JAGENTDESK_MODEL_GATEWAY_API_KEY,
+                smallTalk: modelGatewaySmallTalk(),
+                forcedCallPrefill: modelGatewayPrefill(),
+              },
+              abort.signal,
+            );
+            logger.info(
+              {
+                agentId,
+                route: outcome.route,
+                group: outcome.group,
+                action: outcome.action,
+                stages: outcome.stages,
+                requestTools: (Array.isArray(body.tools) ? body.tools : [])
+                  .map((tool) => (tool as { function?: { name?: string } }).function?.name)
+                  .slice(0, 60),
+              },
+              "model_gateway_completion",
+            );
+            if (body.stream === true) {
+              const options = body.stream_options as { include_usage?: boolean } | undefined;
+              res.status(200).set({ "content-type": "text/event-stream", "cache-control": "no-cache" });
+              for (const event of completionAsEvents(outcome.completion, options?.include_usage === true)) {
+                res.write(event);
+              }
+              res.end();
+              return;
+            }
+            res.status(200).json(outcome.completion);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            logger.warn({ agentId, err: message }, "model_gateway_failed");
+            if (!res.headersSent) res.status(502).json({ error: { message } });
+            else res.end();
+          }
+        })();
+      };
+      app.post(gatewayRoute, express.json({ limit: "32mb" }), handleGateway);
+      app.post(gatewayHeaderRoute, express.json({ limit: "32mb" }), handleGateway);
+      logger.info({ route: gatewayRoute, upstream: gatewayUpstream }, "Model gateway mounted");
+    }
+
     agentMcpRequestHandler = handleAgentMcpRequest;
   }
 

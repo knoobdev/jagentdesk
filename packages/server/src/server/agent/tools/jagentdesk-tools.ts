@@ -42,6 +42,7 @@ import { BUILTIN_PLUGIN_IDS, type BuiltinPluginId } from "@jagentdesk/protocol/b
 import { builtinPluginForTool } from "../../plugins/builtin/gates.js";
 import type { JsonValue, ProviderOptions } from "@jagentdesk/protocol/agent-types";
 import { ensureValidJson } from "../../json-utils.js";
+import { fileOutline, findSymbol, getProjectIndex, renderProjectMap } from "./project-index.js";
 import { CompactUsageReportSchema, projectCompactUsageReport } from "./usage-projection.js";
 import type { TargetUsageReport } from "../../plugins/usage-sources/index.js";
 import { applyRecordPatch } from "../../record-patch.js";
@@ -2393,6 +2394,102 @@ function createToolCatalog(
 
   if (callerAgentId) {
     registerTool(
+      "export_handoff",
+      {
+        title: "Export handoff for another machine",
+        description:
+          "Write this session's handoff (goal, decisions, open items, recent requests, changed files) " +
+          "to a file in the workspace, by default .jagentdesk/handoff.md. Use it before the user's " +
+          "computer sleeps or goes offline and the work should go on elsewhere: remote_run sends the " +
+          "file with the workspace to a device or SSH target, and a provider CLI there can continue " +
+          "from it as a background job, for example " +
+          "`codex exec --skip-git-repo-check \"$(cat .jagentdesk/handoff.md)\"`. Read the result later " +
+          "with remote_job_output. This call does not use a model.",
+        inputSchema: { path: z.string().min(1).max(512).optional() },
+        outputSchema: {
+          path: z.string(),
+          relativePath: z.string(),
+          estimatedTokens: z.number(),
+        },
+      },
+      async (input) => ({
+        content: [],
+        structuredContent: ensureValidJson(
+          await agentManager.exportHandoffFile(callerAgentId, input.path),
+        ),
+      }),
+    );
+  }
+
+  if (callerAgentId) {
+    const indexRoot = () => resolveScopedCwd(undefined, { required: true });
+    registerTool(
+      "project_map",
+      {
+        title: "Project map",
+        description:
+          "A brief of the workspace built without a model: how many code files, the main folders, " +
+          "and the most imported files with what they export. Call it first in a project you do not " +
+          "know, instead of listing the tree or opening files to look around.",
+        inputSchema: {
+          under: z.string().max(512).optional().describe("Only this folder, relative to the workspace."),
+          maxTokens: z.number().int().min(200).max(6000).optional().describe("Default 1500."),
+        },
+      },
+      async ({ under, maxTokens }) => ({
+        content: [
+          {
+            type: "text" as const,
+            text: renderProjectMap(await getProjectIndex(indexRoot()), { under, maxTokens }),
+          },
+        ],
+      }),
+    );
+    registerTool(
+      "find_symbol",
+      {
+        title: "Find symbol",
+        description:
+          "Where a function, class, type or constant is defined in the workspace: file, line and the " +
+          "definition line. Exact names first, then names containing the text. Cheaper than grep " +
+          "followed by opening files.",
+        inputSchema: {
+          name: z.string().min(2).max(200),
+          limit: z.number().int().min(1).max(50).optional(),
+        },
+      },
+      async ({ name, limit }) => {
+        const found = findSymbol(await getProjectIndex(indexRoot()), name, limit ?? 10);
+        const text = found.length
+          ? found.map((row) => `${row.file}:${row.line} ${row.signature}`).join("\n")
+          : `No definition named or containing "${name}" in the indexed code files.`;
+        return { content: [{ type: "text" as const, text }] };
+      },
+    );
+    registerTool(
+      "file_outline",
+      {
+        title: "File outline",
+        description:
+          "The top-level definitions of one file with their line numbers, so you can read only the " +
+          "lines you need from a large file.",
+        inputSchema: { path: z.string().min(1).max(1024).describe("Relative to the workspace.") },
+      },
+      async ({ path: file }) => {
+        const outline = fileOutline(await getProjectIndex(indexRoot()), file);
+        const text = outline
+          ? [
+              `${file}: ${outline.lines} lines, ${outline.symbols.length} top-level definitions`,
+              ...outline.symbols.map((symbol) => `${symbol.line}: ${symbol.signature}`),
+            ].join("\n")
+          : `${file} is not an indexed code file in this workspace.`;
+        return { content: [{ type: "text" as const, text }] };
+      },
+    );
+  }
+
+  if (callerAgentId) {
+    registerTool(
       "report_progress",
       {
         title: "Report progress",
@@ -3997,7 +4094,8 @@ function createToolCatalog(
     "create_schedule",
     {
       title: "Create schedule",
-      description: "Create a recurring schedule that starts a new agent on a cron cadence.",
+      description:
+        "Create a new recurring schedule: do something every hour, every day or on any cron cadence. Each firing starts a new agent with the prompt; give `check` to start it only when a command finds something to do.",
       inputSchema: z
         .object({
           prompt: z.string().trim().min(1, "prompt is required"),
@@ -4022,6 +4120,16 @@ function createToolCatalog(
             ),
           maxRuns: z.number().int().positive().optional(),
           expiresIn: scheduleDurationInputSchema.optional(),
+          check: z
+            .string()
+            .trim()
+            .min(1)
+            .max(2000)
+            .optional()
+            .describe(
+              "A shell command the host runs first on every firing, without any model. Exit code 0 means nothing to do: no agent is started and no tokens are spent. Any other exit code starts the agent, with the command's output in its prompt. Use it for anything that watches for a condition (failing CI, a new issue, a finished build).",
+            ),
+          checkTimeoutSeconds: z.number().int().min(1).max(3600).optional(),
         })
         .superRefine(addScheduleCadenceIssue),
       outputSchema: ScheduleSummarySchema.shape,
@@ -4037,6 +4145,8 @@ function createToolCatalog(
       archiveOnFinish,
       maxRuns,
       expiresIn,
+      check,
+      checkTimeoutSeconds,
     }) => {
       if (!scheduleService) {
         throw new Error("Schedule service is not configured");
@@ -4075,6 +4185,14 @@ function createToolCatalog(
         ...(name?.trim() ? { name: name.trim() } : {}),
         ...(maxRuns === undefined ? {} : { maxRuns }),
         ...(expiresAt === undefined ? {} : { expiresAt }),
+        ...(check
+          ? {
+              check: {
+                command: check,
+                ...(checkTimeoutSeconds ? { timeoutSeconds: checkTimeoutSeconds } : {}),
+              },
+            }
+          : {}),
       });
 
       return {

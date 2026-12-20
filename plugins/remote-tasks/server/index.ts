@@ -46,9 +46,11 @@ export function register(host: BuiltinServerHost) {
       start: async () => {
         // Job updates fan out to every trusted session; the emit gate drops sessions whose
         // scopes cannot read them (workspace.read).
-        unsubscribe ??= engine?.onJobUpdated((job) =>
-          services.broadcastToTrustedSessions?.(remoteExecJobUpdated(job)),
-        );
+        unsubscribe ??= engine?.onJobUpdated((job) => {
+          // The agent that started the job hears of its end (core decides when: remote-job-notice.ts).
+          services.agents?.noteRemoteJob?.(job);
+          services.broadcastToTrustedSessions?.(remoteExecJobUpdated(job));
+        });
         await engine?.start();
       },
       stop: async () => {

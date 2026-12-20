@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { RemoteJobLike } from "../../agent/remote-job-notice.js";
 import { mkdirSync } from "node:fs";
 import Database from "better-sqlite3";
 import type { Logger } from "pino";
@@ -40,6 +41,8 @@ export interface BuiltinAgentAccess {
   labels(agentId: string): Record<string, string> | null;
   cwd(agentId: string): string | null;
   requestHostToolPermission: AgentManager["requestHostToolPermission"];
+  /** A remote job changed: when it has ended, core tells the agent that started it. */
+  noteRemoteJob?: (job: RemoteJobLike) => void;
 }
 /**
  * Daemon-wide shared libraries. Bootstrap supplies them; a session receives the daemon's

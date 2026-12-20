@@ -28,6 +28,14 @@ export interface FailoverCoordinatorDeps {
   now?: () => number;
 }
 
+export function networkRetryDelays(env: NodeJS.ProcessEnv = process.env): number[] {
+  const raw = env.JAGENTDESK_NETWORK_RETRY_DELAYS_MS ?? "30000,120000";
+  return raw
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((value) => Number.isFinite(value) && value > 0);
+}
+
 export interface SwitchedProvider {
   /** The model the agent runs on after the switch, when known. */
   model: string | null;
@@ -65,28 +73,84 @@ export class FailoverCoordinator {
   private readonly lastPrompts = new Map<string, AgentPromptInput>();
   /** Agents whose current turn is a failover resend; a second limit in it does not fail over. */
   private readonly resending = new Set<string>();
+  private readonly networkRetries = new Map<
+    string,
+    { attempts: number; timer?: ReturnType<typeof setTimeout> }
+  >();
 
   constructor(private readonly deps: FailoverCoordinatorDeps) {}
 
   rememberPrompt(agentId: string, prompt: AgentPromptInput): void {
     this.lastPrompts.set(agentId, prompt);
+    // A message sent while a retry was waiting replaces it: the newer message is what runs.
+    this.cancelNetworkRetryTimer(agentId);
   }
 
   /** A turn of the agent ended without failing; it is no longer a resend. */
   settleTurn(agentId: string): void {
     this.resending.delete(agentId);
+    this.cancelNetworkRetryTimer(agentId);
+    this.networkRetries.delete(agentId);
   }
 
   forget(agentId: string): void {
     this.lastPrompts.delete(agentId);
     this.resending.delete(agentId);
+    this.cancelNetworkRetryTimer(agentId);
+    this.networkRetries.delete(agentId);
+  }
+
+  private cancelNetworkRetryTimer(agentId: string): void {
+    const state = this.networkRetries.get(agentId);
+    if (state?.timer) clearTimeout(state.timer);
+    if (state) state.timer = undefined;
+  }
+
+  /**
+   * A turn that ended on a network error is sent again by the daemon, for any provider: after a
+   * short wait, then a longer one, and then no more (`JAGENTDESK_NETWORK_RETRY_DELAYS_MS`, default
+   * "30000,120000"; "0" turns it off). Before this a turn lost to a dropped connection stayed
+   * failed until the person came back and sent the message again. The count starts over when a
+   * turn ends without failing.
+   */
+  private scheduleNetworkRetry(agentId: string): void {
+    const delays = networkRetryDelays();
+    const state = this.networkRetries.get(agentId) ?? { attempts: 0 };
+    this.networkRetries.set(agentId, state);
+    if (state.attempts >= delays.length) {
+      this.deps.logger.info({ agentId, attempts: state.attempts }, "network_retry_gave_up");
+      return;
+    }
+    const delayMs = delays[state.attempts]!;
+    state.attempts += 1;
+    const attempt = state.attempts;
+    this.cancelNetworkRetryTimer(agentId);
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      void (async () => {
+        const prompt =
+          this.lastPrompts.get(agentId) ?? (await this.deps.readLastUserMessage(agentId));
+        if (!prompt) return;
+        this.deps.logger.info({ agentId, attempt }, "network_retry_resend");
+        await this.deps.resend(agentId, prompt);
+      })().catch((error) =>
+        this.deps.logger.warn({ agentId, err: String(error) }, "network_retry_failed"),
+      );
+    }, delayMs);
+    state.timer.unref?.();
+    this.deps.logger.info({ agentId, attempt, delayMs }, "network_retry_scheduled");
   }
 
   async handleTurnFailure(
     event: TurnFailureEvent,
   ): Promise<"failover" | "ignored" | Extract<FailoverOutcome, { kind: "notice" }>> {
     const wasResend = this.resending.delete(event.agentId);
-    if (classifyTurnFailure(event) !== "usage_limit") return "ignored";
+    const kind = classifyTurnFailure(event);
+    if (kind === "network") {
+      this.scheduleNetworkRetry(event.agentId);
+      return "ignored";
+    }
+    if (kind !== "usage_limit") return "ignored";
     const config = await this.deps.resolveConfig(event.agentId);
     const enabled = new Set(this.deps.listEnabledProviders());
     const target = pickFailoverTarget({

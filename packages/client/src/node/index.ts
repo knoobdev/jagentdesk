@@ -18,6 +18,8 @@ export function createHostTransportFactory(
   connection: string,
   budget = new HostTransportBudget(),
   dial?: HostDial,
+  /** False when the caller (the daemon client) adds relay encryption itself. */
+  encryptRelay = true,
 ): DaemonTransportFactory {
   const target = parseHostTarget(connection);
   let securityFloor: SecurityMode | undefined;
@@ -92,7 +94,7 @@ export function createHostTransportFactory(
           },
         };
       };
-      if (target.via === "relay")
+      if (target.via === "relay" && encryptRelay)
         factory = createRelayE2eeTransportFactory({
           baseFactory: factory,
           daemonPublicKeyB64: target.pairing.daemonPublicKeyB64!,
@@ -171,10 +173,27 @@ export function createHostClient(
   budget?: HostTransportBudget,
   dial?: HostDial,
 ): DaemonClient {
+  const target = parseHostTarget(connection);
+  // A host reached through the relay: the daemon client refuses a relay URL unless its own
+  // end-to-end encryption is on, and it then encrypts the transport itself. The transport handed
+  // to it must therefore be the bare one, or the link is refused before it is ever dialled and a
+  // saved host stays "connecting" for good.
+  if (target.via === "relay") {
+    return new DaemonClient({
+      ...config,
+      frameCodecs: config.frameCodecs ?? [createNodeDeflateRawCodec()],
+      url: target.url,
+      e2ee: config.e2ee ?? {
+        enabled: true,
+        daemonPublicKeyB64: target.pairing.daemonPublicKeyB64!,
+      },
+      transportFactory: createHostTransportFactory(connection, budget, dial, false),
+    });
+  }
   return new DaemonClient({
     ...config,
     frameCodecs: config.frameCodecs ?? [createNodeDeflateRawCodec()],
-    url: parseHostTarget(connection).url,
+    url: target.url,
     transportFactory:
       config.transportFactory ?? createHostTransportFactory(connection, budget, dial),
   });

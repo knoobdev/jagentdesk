@@ -83,6 +83,17 @@ export const ScheduleBotSchema = z.object({
 
 export type ScheduleBot = z.infer<typeof ScheduleBotSchema>;
 
+/**
+ * A shell command the daemon runs before each run, without a model. Exit code 0: nothing to do,
+ * no agent is started. Any other exit code starts the agent with the command's output.
+ */
+export const ScheduleCheckSchema = z.object({
+  command: z.string().trim().min(1).max(2000),
+  timeoutSeconds: z.number().int().min(1).max(3600).optional(),
+});
+
+export type ScheduleCheck = z.infer<typeof ScheduleCheckSchema>;
+
 export const StoredScheduleSchema = z.object({
   id: z.string(),
   name: z.string().nullable(),
@@ -100,6 +111,8 @@ export const StoredScheduleSchema = z.object({
   runs: z.array(ScheduleRunSchema),
   /** Absent for plain schedules and from daemons before v0.12.2. */
   bot: ScheduleBotSchema.optional(),
+  /** Absent when every run starts its agent. */
+  check: ScheduleCheckSchema.optional(),
 });
 
 export type StoredSchedule = z.infer<typeof StoredScheduleSchema>;
@@ -120,6 +133,8 @@ export interface CreateScheduleInput {
   runOnCreate?: boolean | null;
   /** A bot's automation (spec 37.2.6). */
   bot?: ScheduleBot;
+  /** Run this command first; start the agent only when it does not exit 0. */
+  check?: ScheduleCheck | null;
 }
 
 export interface UpdateScheduleNewAgentConfig {

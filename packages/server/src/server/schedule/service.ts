@@ -8,6 +8,7 @@ import { type AgentStorage } from "../agent/agent-storage.js";
 import { curateAgentActivity } from "../agent/activity-curator.js";
 import { ensureAgentLoaded } from "../agent/agent-loading.js";
 import { formatSystemNotificationPrompt } from "../agent/agent-prompt.js";
+import { describeCheckForAgent, runScheduleCheck } from "./check.js";
 import { resolveCreateAgentTitles } from "../agent/create-agent-title.js";
 import { type BoundCreateAgentCommand, formatProviderModel } from "../agent/create-agent/create.js";
 import { type PersistedWorkspaceRecord } from "../workspace-registry.js";
@@ -562,6 +563,7 @@ export class ScheduleService {
       expiresAt: input.expiresAt ?? null,
       maxRuns: normalizeMaxRuns(input.maxRuns),
       runs: [],
+      ...(input.check ? { check: input.check } : {}),
     };
   }
 
@@ -598,6 +600,8 @@ export class ScheduleService {
           expiresAt: input.expiresAt ?? null,
           maxRuns: normalizeMaxRuns(input.maxRuns),
           updatedAt: now.toISOString(),
+          // `check` left out keeps the one it had; null removes it.
+          ...(input.check === undefined ? {} : { check: input.check ?? undefined }),
         };
       },
     });
@@ -1200,10 +1204,40 @@ export class ScheduleService {
     requireSchedule(updatedSchedule, params.scheduleId);
   }
 
+  /** Where a schedule's check runs: its new agent's folder, or its agent's. */
+  private async scheduleCheckCwd(schedule: StoredSchedule): Promise<string> {
+    if (schedule.target.type === "new-agent") return schedule.target.config.cwd;
+    const record = await this.agentStorage.get(schedule.target.agentId);
+    return record?.cwd ?? process.cwd();
+  }
+
   private async executeSchedule(
-    schedule: StoredSchedule,
+    stored: StoredSchedule,
     runId: string,
   ): Promise<ScheduleExecutionResult> {
+    let schedule = stored;
+    if (stored.check) {
+      const check = await runScheduleCheck({
+        command: stored.check.command,
+        cwd: await this.scheduleCheckCwd(stored),
+        ...(stored.check.timeoutSeconds ? { timeoutSeconds: stored.check.timeoutSeconds } : {}),
+      });
+      this.logger.info(
+        { scheduleId: stored.id, runId, exitCode: check.exitCode, timedOut: check.timedOut, ms: check.durationMs, needsAgent: check.needsAgent },
+        "schedule_check_ran",
+      );
+      if (!check.needsAgent) {
+        // Nothing to do: the run is recorded, and no agent or model was involved.
+        return {
+          agentId: null,
+          output: `Check passed (exit 0), no agent started: ${stored.check.command}\n${check.output}`.trim(),
+        };
+      }
+      schedule = {
+        ...stored,
+        prompt: `${stored.prompt}\n\n${describeCheckForAgent(stored.check.command, check)}`,
+      };
+    }
     if (schedule.bot) {
       return this.requireBotLauncher().run(schedule, runId);
     }

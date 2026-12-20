@@ -9,6 +9,7 @@ import {
   renderHandoffText,
   renderLedgerMarkdown,
   type LedgerDocument,
+  applyRecencyWindow,
 } from "./ledger-render.js";
 import {
   MAX_STORED_HANDOFFS,
@@ -159,6 +160,7 @@ export class SessionContinuity {
       ...input,
       recentTurns: input.mode === "delta" ? Number.POSITIVE_INFINITY : input.recentTurns,
     });
+    if (input.mode !== "delta") applyRecencyWindow(document);
     const fitted = fitHandoff({
       document,
       budgetTokens: input.budgetTokens,
@@ -212,6 +214,7 @@ export class SessionContinuity {
       notes: { goal: parent.goal ?? null, decisions: [], openItems: [], nextStep: null },
       recentTurns: 0,
     });
+    applyRecencyWindow(document);
     return fitHandoff({
       document,
       budgetTokens: input.budgetTokens,
@@ -229,6 +232,7 @@ export class SessionContinuity {
   /** Renders a handoff without staging it. */
   async renderHandoff(input: StageHandoffInput): Promise<string> {
     const document = await this.buildDocument(input);
+    if (input.mode !== "delta") applyRecencyWindow(document);
     return fitHandoff({
       document,
       budgetTokens: input.budgetTokens,

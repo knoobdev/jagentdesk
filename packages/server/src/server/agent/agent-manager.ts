@@ -14,7 +14,12 @@ import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/inde
 import type { PluginSessionOpenRequest } from "@jagentdesk/plugin/server";
 import { ensureAgentLoaded, AgentNotFoundError } from "./agent-loading.js";
 import { randomUUID } from "node:crypto";
-import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
+import {
+  AgentTurnBusyError,
+  AgentTurnChangedError,
+  formatSystemNotificationPrompt,
+} from "./agent-prompt.js";
+import { LoopBreaker, loopBreakerEnabled } from "./loop-breaker.js";
 import { readLastAssistantMessage } from "./assistant-message.js";
 import { isDefaultAgentCreateConfigUnattended } from "./create-agent-mode.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
@@ -173,6 +178,7 @@ import {
 } from "./runtime-mcp-config.js";
 import { resolveCreateAgentTitles } from "./create-agent-title.js";
 import { type JAgentDeskToolCatalogFactory } from "./tools/types.js";
+import { presentedCatalog } from "./tools/tool-areas.js";
 import {
   diffHostToolSets,
   hostToolSetSignature,
@@ -1402,6 +1408,7 @@ export class AgentManager {
 
   private readonly providerDefinitions = new Map<AgentProvider, ProviderEnabledFlag>();
 
+  private readonly loopBreaker = new LoopBreaker();
   private readonly agents = new Map<string, LiveManagedAgent>();
 
   private readonly timelineStore: AgentTimelineStore;
@@ -4401,6 +4408,40 @@ export class AgentManager {
       budgetTokens: handoffBudgetTokens(contextWindow),
     });
     return { handoff };
+  }
+
+  /**
+   * Writes this agent's handoff (the text a rollover or a provider switch opens the next session
+   * with) into its workspace. `remote_run` then carries the file to a device or SSH target with the
+   * rest of the workspace, where a headless provider CLI can go on with the work while this host
+   * sleeps or is offline. Nothing here calls a model.
+   */
+  async exportHandoffFile(
+    agentId: string,
+    relativePath = ".jagentdesk/handoff.md",
+  ): Promise<{ path: string; relativePath: string; estimatedTokens: number }> {
+    const agent = this.requireAgent(agentId);
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const nodePath = await import("node:path");
+    const target = nodePath.resolve(agent.cwd, relativePath);
+    if (!target.startsWith(nodePath.resolve(agent.cwd) + nodePath.sep)) {
+      throw new Error("The handoff file must stay inside the workspace");
+    }
+    const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
+    const text = await this.continuity.renderHandoff({
+      agentId,
+      cwd: agent.cwd,
+      rows,
+      fromProvider: this.labelFor(agent.provider),
+      toProvider: "a headless CLI run on another machine",
+      mode: "handoff",
+      reason: "manual",
+      model: null,
+      budgetTokens: handoffBudgetTokens(undefined),
+    });
+    await mkdir(nodePath.dirname(target), { recursive: true });
+    await writeFile(target, text, "utf8");
+    return { path: target, relativePath, estimatedTokens: Math.ceil(text.length / 4) };
   }
 
   /**
@@ -8880,6 +8921,28 @@ export class AgentManager {
   ): AgentTimelineRow {
     item = limitAgentTimelineItemContent(item);
     const row = this.timelineStore.append(agentId, item, options);
+    // Live items only: an item recorded with its own timestamp is history being loaded.
+    if (options?.timestamp === undefined && loopBreakerEnabled()) {
+      const action = this.loopBreaker.observe(agentId, item);
+      if (action?.kind === "note") {
+        // Marked as a system notice, so the app does not show it as something the person typed.
+        void this.steerAgentRun(agentId, formatSystemNotificationPrompt(action.text)).then(
+          (result) =>
+            this.logger.info({ agentId, steer: result.status }, "loop_breaker_note_sent"),
+          (error) => this.logger.warn({ agentId, err: String(error) }, "loop_breaker_note_failed"),
+        );
+      } else if (action?.kind === "stop") {
+        const message = action.message;
+        // After this item is recorded: say why in the timeline, then end the turn.
+        queueMicrotask(() => {
+          this.recordTimeline(agentId, { type: "notification", level: "warning", message });
+          void this.cancelAgentRun(agentId).then(
+            () => this.logger.info({ agentId }, "loop_breaker_turn_stopped"),
+            (error) => this.logger.warn({ agentId, err: String(error) }, "loop_breaker_stop_failed"),
+          );
+        });
+      }
+    }
     if (
       item.type === "tool_call" &&
       item.status === "completed" &&
@@ -9452,7 +9515,8 @@ export class AgentManager {
         jagentdeskToolPolicy,
         ...(useNativeTools && voiceActive && !generalEnabled ? { voiceOnly: true } : {}),
       });
-      if (useNativeTools) context.jagentdeskTools = catalog;
+      // Native bridges (OpenCode, OMP, Pi) get the same grouped list the MCP endpoint serves.
+      if (useNativeTools) context.jagentdeskTools = presentedCatalog(catalog);
     }
   }
 

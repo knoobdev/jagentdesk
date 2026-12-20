@@ -1,3 +1,4 @@
+import { composeSystemPromptParts } from "../system-prompt.js";
 import {
   createBoundedNdJsonStream,
   type ProviderStreamLimitError,
@@ -2342,6 +2343,35 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return result;
   }
 
+  private launchInstructionsSent = false;
+
+  /**
+   * ACP has no system prompt field, so the daemon's instructions (agent id, session ledger,
+   * progress, tool groups) never reached these agents: they had `update_session_ledger` but were
+   * never told to call it, and the ledger that re-grounding and handoffs read stayed empty. The
+   * instructions ride along with the first prompt of each launch instead. The user's own message
+   * in the timeline is unchanged. `JAGENTDESK_ACP_INSTRUCTIONS=0` turns this off.
+   */
+  private withLaunchInstructions(blocks: ContentBlock[]): ContentBlock[] {
+    if (this.launchInstructionsSent || process.env.JAGENTDESK_ACP_INSTRUCTIONS === "0") return blocks;
+    this.launchInstructionsSent = true;
+    const instructions = composeSystemPromptParts(
+      this.config.systemPrompt,
+      this.config.daemonAppendSystemPrompt,
+      ...(this.config.pluginAppendSystemPrompt ?? []),
+    );
+    if (!instructions?.trim()) return blocks;
+    // After the user's blocks: agents and wrappers that key on the first block keep seeing the
+    // user's message there.
+    return [
+      ...blocks,
+      {
+        type: "text",
+        text: `<jagentdesk-instructions>\n${instructions.trim()}\n</jagentdesk-instructions>`,
+      },
+    ];
+  }
+
   async startTurn(
     prompt: AgentPromptInput,
     options?: AgentRunOptions,
@@ -2384,7 +2414,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       .prompt({
         sessionId: this.sessionId,
         messageId,
-        prompt: toACPContentBlocks(prompt),
+        prompt: this.withLaunchInstructions(toACPContentBlocks(prompt)),
       })
       .then((response) => {
         if (this.closed || this.retiringForInterrupt || this.activeForegroundTurnId !== turnId) {

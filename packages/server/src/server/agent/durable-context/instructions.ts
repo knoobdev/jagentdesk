@@ -21,9 +21,11 @@ export function agentIdentityInstruction(input: {
   /** False when the JAgentDesk tools are off for this provider. */
   agentTools: boolean;
 }): string {
-  const title = input.title?.trim();
+  // The title is left out on purpose: it is generated after the first turn and can be renamed,
+  // so carrying it here made the first tokens of the system prompt differ between two launches of
+  // the same agent, and the provider's prompt cache missed from there on. The id is what tools take.
   const lines = [
-    `You are JAgentDesk agent ${input.agentId}${title ? ` ("${title}")` : ""} in workspace ${input.cwd}.`,
+    `You are JAgentDesk agent ${input.agentId} in workspace ${input.cwd}.`,
     "A UUID the user mentions as an agent is a JAgentDesk agent. When it is your own id, answer from your own session ledger and timeline.",
   ];
   lines.push(

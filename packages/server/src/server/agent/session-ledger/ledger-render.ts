@@ -300,6 +300,69 @@ export interface FittedHandoff {
   overBudget: boolean;
 }
 
+/**
+ * How much of each list a handoff carries before budget fitting. A fresh session needs where the
+ * work stands now, not the whole month: without these limits a long agent's handoff grows with
+ * its history until it fills {@link HANDOFF_WINDOW_SHARE} of the window, and every turn of the
+ * new session pays for it again. Older rows stay in the timeline (`get_agent_activity`).
+ */
+export const HANDOFF_RECENCY = {
+  userMessages: 20,
+  userMessagesVerbatim: 5,
+  olderUserMessageChars: 600,
+  files: 40,
+  filesWithDiff: 5,
+  commands: 15,
+  failedCommandTails: 3,
+  errors: 5,
+  turnAnswers: 5,
+  decisions: 30,
+  closedItems: 5,
+} as const;
+
+/**
+ * Keeps the newest slice of every list in place; returns false when nothing had to go. Call it on
+ * a handoff document before {@link fitHandoff}; the ledger view the user reads is not windowed.
+ * `JAGENTDESK_HANDOFF_RECENCY=0` turns it off.
+ */
+export function applyRecencyWindow(document: LedgerDocument): boolean {
+  if (process.env.JAGENTDESK_HANDOFF_RECENCY === "0") return false;
+  const limits = HANDOFF_RECENCY;
+  const before = JSON.stringify(document).length;
+  if (document.userMessages.length > limits.userMessages) {
+    document.omittedUserMessages += document.userMessages.length - limits.userMessages;
+    document.userMessages = document.userMessages.slice(0, limits.userMessages);
+  }
+  document.userMessages = document.userMessages.map((message, index) => {
+    if (index < limits.userMessagesVerbatim) return message;
+    if (message.text.length <= limits.olderUserMessageChars) return message;
+    return {
+      ...message,
+      text: message.text.slice(0, limits.olderUserMessageChars),
+      originalLength: message.originalLength ?? message.text.length,
+    };
+  });
+  const filesByRecency = document.files.toSorted((a, b) => b.lastSeq - a.lastSeq);
+  const keptFiles = new Set(filesByRecency.slice(0, limits.files));
+  const diffFiles = new Set(filesByRecency.slice(0, limits.filesWithDiff));
+  document.files = document.files.filter((file) => keptFiles.has(file));
+  for (const file of document.files) if (!diffFiles.has(file) && file.diff) file.diff = null;
+  document.commands = document.commands.slice(-limits.commands);
+  const failedWithTail = new Set(
+    document.commands.filter((command) => command.failed).slice(-limits.failedCommandTails),
+  );
+  for (const command of document.commands) {
+    if (!failedWithTail.has(command)) delete command.outputTail;
+  }
+  document.errors = document.errors.slice(-limits.errors);
+  document.turnAnswers = document.turnAnswers.slice(-limits.turnAnswers);
+  document.decisions = document.decisions.slice(-limits.decisions);
+  const open = document.openItems.filter((item) => item.closedSeq == null);
+  const closed = document.openItems.filter((item) => item.closedSeq != null);
+  document.openItems = [...open, ...closed.slice(-limits.closedItems)];
+  return JSON.stringify(document).length !== before;
+}
+
 /** Applies up to `count` cuts in {@link CUT_STEPS} order; returns how many it made. */
 export function applyLedgerCuts(document: LedgerDocument, count: number): number {
   for (let made = 0; made < count; made += 1) {

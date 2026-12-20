@@ -158,7 +158,10 @@ export function createRequireBearerMiddleware(
 const SELF_AUTHENTICATING_ROUTES = new Set(["/api/files/download", "/mcp/agents"]);
 
 function isBearerFreeRoute(path: string): boolean {
-  return path === "/api/health" || SELF_AUTHENTICATING_ROUTES.has(path);
+  // The model gateway checks its own callers (bootstrap.ts): a CLI sends its agent id, not the password.
+  return (
+    path === "/api/health" || SELF_AUTHENTICATING_ROUTES.has(path) || path.startsWith("/model-gateway/")
+  );
 }
 
 export function shouldBypassBearerAuth(method: string, path: string): boolean {

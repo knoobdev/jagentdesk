@@ -45,11 +45,14 @@ export function register(host: BuiltinServerHost) {
     return {
       start: () => {
         // Job cards of device jobs follow the same push as SSH jobs (spec 33.8, 45.3).
-        stopJobUpdates ??= jobs?.onJobUpdated((job) =>
-          services.broadcastToTrustedSessions?.({
+        stopJobUpdates ??= jobs?.onJobUpdated((job) => {
+          // The agent that started the job hears of its end (core decides when: remote-job-notice.ts).
+          services.agents?.noteRemoteJob?.(job);
+          return services.broadcastToTrustedSessions?.({
             type: "remote_exec.job_updated",
             payload: { job },
-          } as never),
+          } as never);
+        },
         );
         engine?.start();
       },
