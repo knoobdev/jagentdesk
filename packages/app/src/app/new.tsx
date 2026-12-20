@@ -1,5 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
+import { BuiltinHostMounts } from "@/plugins/builtin/surfaces";
 import { NewWorkspaceScreen } from "@/screens/new-workspace-screen";
 
 export default function NewWorkspaceRoute() {
@@ -28,6 +29,10 @@ export default function NewWorkspaceRoute() {
 
   return (
     <HostRouteBootstrapBoundary>
+      {/* /new renders the composer outside /h/[serverId], so it must mount the
+        * built-in host mounts itself: without them the skills picker's daemon
+        * sync never binds and shows "Loading skills…" forever. */}
+      {serverId ? <BuiltinHostMounts serverId={serverId} /> : null}
       <NewWorkspaceScreen
         key={screenKey}
         serverId={serverId}

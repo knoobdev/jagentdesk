@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { DaemonConnectionError } from "@jagentdesk/client/internal/daemon-client";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { SkillEntry, SkillWrittenPaths } from "@jagentdesk/protocol/native-skills";
 import { buildLegacyIdMap, dedupeSkillEntries, skillErrorMessage } from "./native-skill-logic";
@@ -52,6 +53,36 @@ let boundClient: DaemonClient | null = null;
 let unsubscribeStatus: (() => void) | null = null;
 const inFlight = new Map<string, Promise<void>>();
 
+/**
+ * A fetch that raced the daemon handshake (the binder mounts at route render,
+ * often before `connect()` resolves) must not latch an error no later mount can
+ * clear: drop back to idle and retry while the client stays bound. Bounded so a
+ * host that never connects stops retrying (Paseo #12602-style self-heal).
+ */
+const CATALOG_RETRY_DELAY_MS = 2_000;
+const CATALOG_RETRY_MAX_ATTEMPTS = 30;
+const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const retryAttempts = new Map<string, number>();
+
+function isConnectionError(error: unknown): boolean {
+  return error instanceof DaemonConnectionError && error.code === "DAEMON_CONNECTION_LOST";
+}
+
+function scheduleCatalogRetry(client: DaemonClient, key: string): void {
+  clearTimeout(retryTimers.get(key));
+  const attempt = (retryAttempts.get(key) ?? 0) + 1;
+  if (attempt > CATALOG_RETRY_MAX_ATTEMPTS) return;
+  retryAttempts.set(key, attempt);
+  retryTimers.set(
+    key,
+    setTimeout(() => {
+      retryTimers.delete(key);
+      if (boundClient !== client) return;
+      loadSkillCatalog(key, { force: true });
+    }, CATALOG_RETRY_DELAY_MS),
+  );
+}
+
 function setCatalog(key: string, patch: Partial<SkillCatalogState>): void {
   useSkillsStore.setState((state) => ({
     catalogs: {
@@ -81,9 +112,15 @@ async function fetchCatalog(client: DaemonClient, key: string): Promise<void> {
       status: "ready",
       error: null,
     });
+    retryAttempts.delete(key);
     migrateLegacyAttachments(result.skills);
   } catch (error) {
     if (boundClient !== client) return;
+    if (isConnectionError(error)) {
+      setCatalog(key, { status: "idle" });
+      scheduleCatalogRetry(client, key);
+      return;
+    }
     setCatalog(key, { status: "error", error: skillErrorMessage(error) });
   }
 }
@@ -136,6 +173,9 @@ export function unbindSkillsSync(): void {
   unsubscribeStatus = null;
   boundClient = null;
   inFlight.clear();
+  for (const timer of retryTimers.values()) clearTimeout(timer);
+  retryTimers.clear();
+  retryAttempts.clear();
   useSkillsStore.setState({ serverId: null, catalogs: {} });
 }
 

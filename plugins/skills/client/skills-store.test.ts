@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DaemonConnectionError } from "@jagentdesk/client/internal/daemon-client";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { SkillEntry } from "@jagentdesk/protocol/native-skills";
 import { makeSkillEntry } from "./test/skill-entry";
@@ -96,6 +97,46 @@ describe("skills-store (native catalog cache)", () => {
       status: "error",
       error: "unknown request",
     });
+  });
+
+  it("recovers when the bind raced the daemon handshake instead of latching", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, listNativeSkills } = fakeClient({});
+      // The binder can mount before `connect()` resolves: the first list throws
+      // the transport-not-connected error. The store must drop back to idle and
+      // retry while the client stays bound, not latch an error forever.
+      listNativeSkills.mockRejectedValueOnce(
+        new DaemonConnectionError("Transport not connected", "DAEMON_CONNECTION_LOST"),
+      );
+      bindSkillsSync(client, "srv_1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useSkillsStore.getState().catalogs[""]?.status).toBe("idle");
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(useSkillsStore.getState().catalogs[""]?.status).toBe("ready");
+      expect(listNativeSkills).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying once the client is unbound", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, listNativeSkills } = fakeClient({});
+      listNativeSkills.mockRejectedValue(
+        new DaemonConnectionError("Transport not connected", "DAEMON_CONNECTION_LOST"),
+      );
+      bindSkillsSync(client, "srv_1");
+      await vi.advanceTimersByTimeAsync(0);
+      unbindSkillsSync();
+      const callsAfterUnbind = listNativeSkills.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(listNativeSkills.mock.calls.length).toBe(callsAfterUnbind);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rewrites stored legacy attachment ids once the catalog reports legacyId", async () => {
