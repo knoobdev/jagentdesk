@@ -14,6 +14,25 @@ interface RenderErrorBoundaryState {
 }
 
 /**
+ * The panel's error text. A thrown `Error` with an empty message must not render as nothing —
+ * the name and the first stack frame are the only lead the panel then offers.
+ */
+export function describeRenderError(error: unknown): string {
+  if (error instanceof Error) {
+    const stackLine = error.stack
+      ?.split("\n")
+      .slice(1)
+      .map((line) => line.trim())
+      .find(Boolean);
+    const parts = [error.message, error.name !== "Error" ? error.name : null, stackLine].filter(
+      (part): part is string => Boolean(part),
+    );
+    return parts.join(" · ") || "Unknown error";
+  }
+  return String(error);
+}
+
+/**
  * Keeps a render error inside one surface. Without it the error reaches the root boundary,
  * which replaces the whole app.
  */
@@ -24,7 +43,7 @@ export class RenderErrorBoundary extends Component<
   state: RenderErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: unknown): RenderErrorBoundaryState {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return { error: describeRenderError(error) };
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
