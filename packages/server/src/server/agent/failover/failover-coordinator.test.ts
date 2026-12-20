@@ -86,7 +86,11 @@ describe("FailoverCoordinator", () => {
       provider: "codex",
       error: USAGE_LIMIT,
     });
-    expect(second).toEqual({ kind: "notice", reason: "repeat" });
+    expect(second).toEqual({
+      kind: "notice",
+      reason: "repeat",
+      suggestion: { provider: "opencode", model: null },
+    });
     expect(h.switches).toHaveLength(1);
     expect(h.notices[0]).toEqual({
       provider: "codex",
@@ -112,7 +116,11 @@ describe("FailoverCoordinator", () => {
         provider: "claude",
         error: USAGE_LIMIT,
       }),
-    ).toEqual({ kind: "notice", reason: "capped" });
+    ).toEqual({
+      kind: "notice",
+      reason: "capped",
+      suggestion: { provider: "codex", model: null },
+    });
     expect(h.notices.at(-1)?.failover).toBe("capped");
     h.advance(60 * 60 * 1000);
     expect(
@@ -124,7 +132,7 @@ describe("FailoverCoordinator", () => {
     ).toBe("failover");
   });
 
-  it("with failover off, suggests the next provider and Continue with resends from the timeline", async () => {
+  it("with failover off, leaves the suggestion to the caller instead of a waiting push (spec 49 §5)", async () => {
     const h = harness({ enabled: false, order: [] });
     expect(
       await h.coordinator.handleTurnFailure({
@@ -132,7 +140,15 @@ describe("FailoverCoordinator", () => {
         provider: "claude",
         error: USAGE_LIMIT,
       }),
-    ).toEqual({ kind: "notice", reason: "off" });
+    ).toEqual({
+      kind: "notice",
+      reason: "off",
+      suggestion: { provider: "codex", model: null },
+    });
+    // The coordinator must not push "waiting" itself: the caller only knows after the
+    // auto rollover ran whether the agent is stuck (spec 49 §5), and the feed keeps one
+    // unread failover push per agent.
+    expect(h.notifications).toEqual([]);
     expect(h.notices[0]).toEqual({
       provider: "claude",
       failover: "off",
@@ -158,22 +174,43 @@ describe("FailoverCoordinator", () => {
     ]);
   });
 
-  it("notifies a usage-limit stop with the next provider to continue with", async () => {
+  it("leaves the waiting push to the caller: a notice only returns the suggestion (spec 49 §5)", async () => {
     const h = harness({ enabled: false, order: [] });
-    await h.coordinator.handleTurnFailure({ agentId: "a", provider: "claude", error: USAGE_LIMIT });
-    expect(h.notifications).toEqual([
-      { agentId: "a", outcome: { kind: "waiting", fromProvider: "claude", nextProvider: "codex" } },
-    ]);
+    expect(
+      await h.coordinator.handleTurnFailure({
+        agentId: "a",
+        provider: "claude",
+        error: USAGE_LIMIT,
+      }),
+    ).toEqual({
+      kind: "notice",
+      reason: "off",
+      suggestion: { provider: "codex", model: null },
+    });
+    // The caller pushes "waiting" only when the auto rollover did not take over; pushing
+    // it here would be false by the time it is read and would swallow the "rolled over"
+    // push in the feed (one unread failover push per agent).
+    expect(h.notifications).toEqual([]);
   });
 
-  it("notifies no provider left when the order is exhausted", async () => {
+  it("returns the exhausted notice with its suggestion for the caller to push (spec 49 §5)", async () => {
     const h = harness({
       enabled: true,
       order: [{ provider: "codex", model: null }],
     });
-    await h.coordinator.handleTurnFailure({ agentId: "a", provider: "codex", error: USAGE_LIMIT });
-    expect(h.notifications).toEqual([
-      { agentId: "a", outcome: { kind: "no_provider_left", fromProvider: "codex" } },
-    ]);
+    expect(
+      await h.coordinator.handleTurnFailure({
+        agentId: "a",
+        provider: "codex",
+        error: USAGE_LIMIT,
+      }),
+    ).toEqual({
+      kind: "notice",
+      reason: "exhausted",
+      suggestion: { provider: "claude", model: null },
+    });
+    // The order ran out, so the caller pushes "no provider left" even though another
+    // provider could take over — and the coordinator pushes nothing itself.
+    expect(h.notifications).toEqual([]);
   });
 });

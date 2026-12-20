@@ -26,6 +26,7 @@ import {
   type AgentManagerEvent,
   type ManagedAgent,
 } from "./agent-manager.js";
+import { AUTO_ROLLOVER_DEFAULTS } from "./failover/failover-policy.js";
 import { agentIdentityInstruction } from "./durable-context/instructions.js";
 import { AgentStorage } from "./agent-storage.js";
 import { InMemoryAgentTimelineStore } from "./agent-timeline-store.js";
@@ -15980,6 +15981,12 @@ test("a usage-limit failure with failover off auto-rolls over (spec 49 §4 trigg
   })();
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const attentions: Array<{
+    agentId: string;
+    agentTitle: string | null;
+    event: { kind: string; fromProvider?: string; nextProvider?: string };
+  }> = [];
+  manager.setFailoverAttentionCallback((params) => attentions.push(params));
   const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
     workspaceId: undefined,
   });
@@ -16006,6 +16013,96 @@ test("a usage-limit failure with failover off auto-rolls over (spec 49 §4 trigg
     expect(await storage.get(agent.id)).toMatchObject({
       autoRolloverState: { seq: expect.any(Number) },
     });
+    // Spec 49 §5: trigger 1 pushes the rollover outcome, and nothing else. A "waiting"
+    // push emitted before the rollover would both be false by the time it is read and
+    // swallow this one — the feed keeps one unread failover push per agent.
+    await vi.waitFor(() => expect(attentions).toHaveLength(1), { timeout: 5_000 });
+    expect(attentions[0]?.event).toEqual({ kind: "rolled_over", fromProvider: "Codex" });
+  } finally {
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("a usage-limit failure with rollover off leaves the waiting push for the user (spec 40 §4)", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-usage-limit-waiting-"));
+  class UsageLimitSession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = "usage-limit-waiting-turn";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        this.pushEvent({
+          type: "turn_failed",
+          provider: this.provider,
+          turnId,
+          error: "5-hour limit reached · resets 3pm",
+        });
+      }, 0);
+      return { turnId };
+    }
+  }
+  const client = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new UsageLimitSession(config);
+    }
+  })();
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    // A second enabled provider gives the notice a "Continue with …" suggestion.
+    clients: { codex: client, claude: new TestAgentClient() },
+    providerDefinitions: { codex: { enabled: true }, claude: { enabled: true } },
+    registry: storage,
+    logger,
+  });
+  const attentions: Array<{
+    agentId: string;
+    agentTitle: string | null;
+    event: { kind: string; fromProvider?: string; nextProvider?: string };
+  }> = [];
+  manager.setFailoverAttentionCallback((params) => attentions.push(params));
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    await manager.setAgentContinuityOverrides(agent.id, {
+      autoRollover: { ...AUTO_ROLLOVER_DEFAULTS, enabled: false },
+    });
+    const run = manager.streamAgent(agent.id, "continue");
+    void (async () => {
+      for await (const _event of run) {
+        // Drain the foreground stream until the turn fails.
+      }
+    })();
+    await manager.waitForAgentRunStart(agent.id);
+
+    // No rollover and no failover: the agent is stuck, so the push says who to continue
+    // with (spec 40 §4) — and no rollover row is written (spec 49 §4 trigger 1 is off).
+    await vi.waitFor(() => expect(attentions).toHaveLength(1), { timeout: 5_000 });
+    expect(attentions[0]?.event).toEqual({
+      kind: "waiting",
+      fromProvider: "Codex",
+      nextProvider: "Claude",
+    });
+    const rows = manager.fetchTimeline(agent.id, { limit: 0 }).rows;
+    // Only the usage-limit notice row ("Failover is off for this agent…") — no rollover.
+    const noticeRow = rows.findLast(
+      (row) => row.item.type === "notification" && "usageLimit" in row.item,
+    );
+    expect(noticeRow?.item).toMatchObject({
+      message: expect.stringContaining("usage limit reached"),
+      usageLimit: { failover: "off" },
+    });
+    expect(
+      rows.some(
+        (row) =>
+          row.item.type === "notification" &&
+          "message" in row.item &&
+          row.item.message === "Auto-rolled over to save quota",
+      ),
+    ).toBe(false);
+    const record = await storage.get(agent.id);
+    expect(record?.autoRolloverState).toBeUndefined();
+    expect(record?.rolledOverSessions).toBeUndefined();
   } finally {
     await manager.closeAgent(agent.id);
     rmSync(workdir, { recursive: true, force: true });

@@ -114,7 +114,10 @@ import type {
   SessionLedgerUpdateInput,
 } from "./session-ledger/ledger-schema.js";
 import { getAgentProviderDefinition } from "@jagentdesk/protocol/provider-manifest";
-import { FailoverCoordinator, type FailoverOutcome } from "./failover/failover-coordinator.js";
+import {
+  FailoverCoordinator,
+  type FailoverAttentionOutcome,
+} from "./failover/failover-coordinator.js";
 import {
   checkChildProvider,
   rankChildProviders,
@@ -8496,15 +8499,31 @@ export class AgentManager {
       // over, so the rollover machinery stays out of it.
       if (outcome === "ignored") return;
       if (outcome === "failover") return;
-      if (outcome.reason === "repeat") return;
-      const rolledOver = await this.autoRollover.onUsageLimit(agentId);
+      const rolledOver =
+        outcome.reason !== "repeat" && (await this.autoRollover.onUsageLimit(agentId));
       if (rolledOver) {
-        // Spec 49 §5: trigger 1 pushes; trigger 2 (idle) stays silent.
+        // Spec 49 §5: trigger 1 pushes; trigger 2 (idle) stays silent. This must be the
+        // only failover push for the event: the feed keeps one unread push per agent, so
+        // a "waiting" push emitted first would replace the real outcome.
         await this.emitFailoverAttention(agentId, {
           kind: "rolled_over",
           fromProvider: event.provider,
         });
+        return;
       }
+      // No rollover took over: the agent really is stuck on the exhausted provider, so
+      // the usage-limit stop still gets its spec 40 §4 attention.
+      await this.emitFailoverAttention(
+        agentId,
+        // The failover order ran out: nothing in it can take over, even if another provider could.
+        outcome.reason !== "exhausted" && outcome.suggestion
+          ? {
+              kind: "waiting",
+              fromProvider: event.provider,
+              nextProvider: outcome.suggestion.provider,
+            }
+          : { kind: "no_provider_left", fromProvider: event.provider },
+      );
     } catch (error) {
       this.logger.error({ err: error, agentId }, "Failover after a usage limit failed");
     }
@@ -9026,7 +9045,10 @@ export class AgentManager {
   }
 
   /** Spec 40 §4 / spec 49 §5: what a usage limit led to, as provider labels for the push. */
-  private async emitFailoverAttention(agentId: string, outcome: FailoverOutcome): Promise<void> {
+  private async emitFailoverAttention(
+    agentId: string,
+    outcome: FailoverAttentionOutcome,
+  ): Promise<void> {
     const callback = this.onFailoverAttention;
     if (!callback) return;
     const record = await this.registry?.get(agentId).catch(() => null);

@@ -23,7 +23,7 @@ export interface FailoverCoordinatorDeps {
   readLastUserMessage: (agentId: string) => Promise<string | null>;
   appendUsageLimitNotice: (agentId: string, notice: UsageLimitNotice) => Promise<void>;
   /** Push/OS notification of what the usage limit led to (spec 40 §4, spec 49 §5). */
-  notify: (agentId: string, outcome: FailoverOutcome) => void;
+  notify: (agentId: string, outcome: FailoverAttentionOutcome) => void;
   logger: Logger;
   now?: () => number;
 }
@@ -38,7 +38,16 @@ export type FailoverOutcome =
   | { kind: "switched"; fromProvider: string; toProvider: string; model: string | null }
   | { kind: "waiting"; fromProvider: string; nextProvider: string }
   | { kind: "no_provider_left"; fromProvider: string }
-  | { kind: "rolled_over"; fromProvider: string };
+  | { kind: "rolled_over"; fromProvider: string }
+  | {
+      kind: "notice";
+      reason: "off" | "repeat" | "exhausted" | "capped";
+      /** The provider a "Continue with …" would move to; null when nothing qualifies. */
+      suggestion: ProviderModelRef | null;
+    };
+
+/** The outcomes that reach the attention/push path; a notice is resolved by the caller. */
+export type FailoverAttentionOutcome = Exclude<FailoverOutcome, { kind: "notice" }>;
 
 export interface TurnFailureEvent extends TurnFailureInput {
   agentId: string;
@@ -75,7 +84,7 @@ export class FailoverCoordinator {
 
   async handleTurnFailure(
     event: TurnFailureEvent,
-  ): Promise<"failover" | "ignored" | { kind: "notice"; reason: string }> {
+  ): Promise<"failover" | "ignored" | Extract<FailoverOutcome, { kind: "notice" }>> {
     const wasResend = this.resending.delete(event.agentId);
     if (classifyTurnFailure(event) !== "usage_limit") return "ignored";
     const config = await this.deps.resolveConfig(event.agentId);
@@ -106,14 +115,12 @@ export class FailoverCoordinator {
       failover: reason,
       suggestion,
     });
-    this.deps.notify(
-      event.agentId,
-      // The failover order ran out: nothing in it can take over, even if another provider could.
-      reason !== "exhausted" && suggestion
-        ? { kind: "waiting", fromProvider: event.provider, nextProvider: suggestion.provider }
-        : { kind: "no_provider_left", fromProvider: event.provider },
-    );
-    return { kind: "notice", reason };
+    // Spec 49 §5: whether the agent is actually stuck is only known after the caller has
+    // given the auto rollover its chance — a "waiting" push emitted here would be false
+    // by the time it is read, and the feed keeps only the first unread failover push, so
+    // it would also swallow the "rolled over" one. The caller emits the attention from
+    // the suggestion returned below.
+    return { kind: "notice", reason, suggestion };
   }
 
   /** "Continue with …": the user picked the provider, so the caps do not apply. */
@@ -149,7 +156,7 @@ export class FailoverCoordinator {
     config: FailoverConfig;
     target: ProviderModelRef | null;
     wasResend: boolean;
-  }): string {
+  }): "off" | "repeat" | "exhausted" | "capped" {
     if (!input.config.enabled) return "off";
     if (input.wasResend) return "repeat";
     if (!input.target) return "exhausted";
