@@ -63,11 +63,15 @@ export class AutoRolloverCoordinator {
 
   constructor(private readonly deps: AutoRolloverDeps) {}
 
-  /** Trigger 1 (spec 49 §4): the usage limit hit and failover did not take over. */
-  async onUsageLimit(agentId: string): Promise<void> {
+  /**
+   * Trigger 1 (spec 49 §4): the usage limit hit and failover did not take over.
+   * Returns whether a rollover actually happened (config could be off).
+   */
+  async onUsageLimit(agentId: string): Promise<boolean> {
     const config = await this.deps.resolveConfig(agentId);
-    if (!config.enabled || !config.onUsageLimit) return;
+    if (!config.enabled || !config.onUsageLimit) return false;
     await this.deps.rollover(agentId, "usage_limit");
+    return true;
   }
 
   /**

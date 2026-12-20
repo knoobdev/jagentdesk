@@ -348,7 +348,10 @@ import {
   type ProxyTransactionGetPayload,
   type ProxyTransactionPushPayload,
 } from "@jagentdesk/protocol/proxy/rpc-schemas";
-import { type AgentAttentionNotificationPayload } from "@jagentdesk/protocol/agent-attention-notification";
+import {
+  type AgentAttentionNotificationPayload,
+  type AgentAttentionReason,
+} from "@jagentdesk/protocol/agent-attention-notification";
 import {
   type JiraPush,
   type JiraRequestParams,
@@ -777,7 +780,7 @@ export interface SendMessageOptions {
 
 export interface AgentAttentionRequiredNotification {
   agentId: string;
-  reason: "finished" | "error" | "permission";
+  reason: AgentAttentionReason;
   timestamp: string;
   shouldNotify: boolean;
   notification?: AgentAttentionNotificationPayload;
@@ -13933,6 +13936,7 @@ export class DaemonClient {
         [CLIENT_CAPS.projectedSubagentTimeline]: true,
         [CLIENT_CAPS.projectUpdates]: true,
         [CLIENT_CAPS.binaryScreenFrames]: true,
+        [CLIENT_CAPS.attentionFailover]: true,
         ...this.config.capabilities,
       };
       const advertised = this.advertisedFrameCodecs();

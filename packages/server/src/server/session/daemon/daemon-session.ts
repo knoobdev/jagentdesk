@@ -29,6 +29,8 @@ export interface DaemonRuntimeConfig {
   worktreesRoot?: string;
   appBaseUrl?: string;
   desktopManaged?: boolean;
+  /** Expo push endpoint override (default exp.host); tests capture push requests with it. */
+  expoPushUrl?: string;
   getTailnetAddress(): { host: string; port: number; useTls?: boolean } | null;
   /** Live relay runtime state (spec 35.3); read per request so a toggle applies at once. */
   getRelayConfig?(): { enabled: boolean; endpoint: string; useTls: boolean } | null;

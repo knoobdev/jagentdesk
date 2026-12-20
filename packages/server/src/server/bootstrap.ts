@@ -597,6 +597,8 @@ export interface JAgentDeskDaemonConfig {
   onLifecycleIntent?: (intent: DaemonLifecycleIntent) => void;
   pushNotificationSender?: PushNotificationSender;
   pushNotifications?: PushNotifications;
+  /** Expo push endpoint override (default exp.host); tests capture push requests with it. */
+  expoPushUrl?: string;
   managedProcesses?: ManagedProcessRegistry;
 }
 
@@ -2734,6 +2736,7 @@ export async function createJAgentDeskDaemon(
                 worktreesRoot: config.worktreesRoot,
                 appBaseUrl: config.appBaseUrl,
                 desktopManaged: config.desktopManaged === true,
+                expoPushUrl: config.expoPushUrl,
                 getTailnetAddress: () => tsnetListener?.getDirectAddress() ?? null,
                 getTailscaleControl: () => tsnetListener,
                 getRelayConfig: () =>

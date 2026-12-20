@@ -109,7 +109,7 @@ export function deliverAgentAttentionOsNotification(input: {
   serverId: string;
   params: {
     agentId: string;
-    reason: "finished" | "error" | "permission";
+    reason: AgentAttentionReason;
     timestamp: string;
     notification?: AgentAttentionNotificationPayload;
   };
@@ -131,7 +131,9 @@ export function deliverAgentAttentionOsNotification(input: {
   if (
     !shouldDeliverNotification(input.preferences, {
       kind: "agent",
-      reason: input.params.reason,
+      // COMPAT(attentionFailover): the OS-notification preference check keeps the closed
+      // three-value reason enum; a failover rides the "error" event toggle.
+      reason: input.params.reason === "failover" ? "error" : input.params.reason,
     })
   ) {
     return false;

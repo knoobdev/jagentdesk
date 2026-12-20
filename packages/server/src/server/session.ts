@@ -6734,7 +6734,12 @@ export class Session {
     preferences?: Parameters<PushNotifications["renew"]>[1],
   ): void {
     this.registeredPushToken = token;
-    this.pushNotifications.renew(token, preferences);
+    // COMPAT(attentionFailover): the token remembers whether its app parses the "failover" reason.
+    this.pushNotifications.renew(
+      token,
+      preferences,
+      this.supports(CLIENT_CAPS.attentionFailover) ? [CLIENT_CAPS.attentionFailover] : [],
+    );
     this.sessionLogger.info("Registered push token");
   }
 

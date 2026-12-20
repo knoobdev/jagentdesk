@@ -128,8 +128,14 @@ import {
   type NotificationPlan,
 } from "./agent-attention-policy.js";
 import {
+  type AgentAttentionNotificationPayload,
+  type AgentAttentionReason,
+  type FailoverAttentionEvent,
   buildAgentAttentionNotificationPayload,
+  buildFailoverAttentionNotificationPayload,
   findLatestPermissionRequest,
+  legacyAttentionNotificationPayload,
+  legacyAttentionReason,
 } from "@jagentdesk/protocol/agent-attention-notification";
 import { createGitHubService } from "../services/github-service.js";
 import { type ForgeService } from "../services/forge-service.js";
@@ -1201,6 +1207,9 @@ export class VoiceAssistantWebSocketServer {
       createPushNotifications({
         logger: this.logger.child({ module: "push" }),
         filePath: join(jagentdeskHome, "push-tokens.json"),
+        ...(daemonRuntimeConfig?.expoPushUrl !== undefined
+          ? { endpoint: daemonRuntimeConfig.expoPushUrl }
+          : {}),
       });
     this.pushNotificationSender = pushNotificationSender ?? this.pushNotifications;
     this.notificationFeed = new NotificationFeed({
@@ -1217,6 +1226,16 @@ export class VoiceAssistantWebSocketServer {
       void this.broadcastAgentAttention(params).catch((err) => {
         this.logger.warn({ err, agentId: params.agentId }, "Failed to broadcast agent attention");
       });
+    });
+    this.agentManager.setFailoverAttentionCallback((params) => {
+      try {
+        this.broadcastFailoverAttention(params);
+      } catch (err) {
+        this.logger.warn(
+          { err, agentId: params.agentId },
+          "Failed to broadcast failover attention",
+        );
+      }
     });
 
     this.providerUsageService = new ProviderUsageService({
@@ -4829,6 +4848,55 @@ export class VoiceAssistantWebSocketServer {
     reason: "finished" | "error" | "permission";
     attentionTimestamp: Date | null;
   }): Promise<void> {
+    const agent = this.agentManager.getAgent(params.agentId);
+    if (!agent?.workspaceId) {
+      return;
+    }
+    const notification = buildAgentAttentionNotificationPayload({
+      reason: params.reason,
+      serverId: this.serverId,
+      workspaceId: agent.workspaceId,
+      agentId: params.agentId,
+      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
+    });
+    this.deliverAgentAttention({ ...params, notification, workspaceId: agent.workspaceId });
+  }
+
+  /** Spec 40 §4 / spec 49 §5: a usage limit switch, stop, or rollover — pushed like a finish. */
+  private broadcastFailoverAttention(params: {
+    agentId: string;
+    agentTitle: string | null;
+    event: FailoverAttentionEvent;
+  }): void {
+    const agent = this.agentManager.getAgent(params.agentId);
+    if (!agent?.workspaceId) {
+      return;
+    }
+    this.deliverAgentAttention({
+      agentId: params.agentId,
+      provider: agent.provider,
+      reason: "failover",
+      attentionTimestamp: null,
+      notification: buildFailoverAttentionNotificationPayload({
+        event: params.event,
+        agentTitle: params.agentTitle,
+        serverId: this.serverId,
+        workspaceId: agent.workspaceId,
+        agentId: params.agentId,
+      }),
+      workspaceId: agent.workspaceId,
+    });
+  }
+
+  private deliverAgentAttention(params: {
+    agentId: string;
+    provider: AgentProvider;
+    reason: AgentAttentionReason;
+    attentionTimestamp: Date | null;
+    notification: AgentAttentionNotificationPayload;
+    workspaceId: string;
+  }): void {
+    const { notification } = params;
     const clientEntries: Array<{
       ws: WebSocketLike;
       state: ClientPresenceState;
@@ -4850,20 +4918,11 @@ export class VoiceAssistantWebSocketServer {
 
     const allStates = clientEntries.map((e) => e.state);
     const nowMs = Date.now();
-    const agent = this.agentManager.getAgent(params.agentId);
-    if (!agent?.workspaceId) {
-      return;
-    }
-    const notification = buildAgentAttentionNotificationPayload({
-      reason: params.reason,
-      serverId: this.serverId,
-      workspaceId: agent.workspaceId,
-      agentId: params.agentId,
-      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
-    });
+    // COMPAT(attentionFailover): apps without the capability get the same text as "error".
+    const legacyNotification = legacyAttentionNotificationPayload(notification);
     this.recordAgentAttention({
       agentId: params.agentId,
-      workspaceId: agent.workspaceId,
+      workspaceId: params.workspaceId,
       reason: params.reason,
       title: notification.title,
       body: notification.body,
@@ -4880,8 +4939,23 @@ export class VoiceAssistantWebSocketServer {
     );
 
     if (plan.shouldPush) {
+      // A failover is its own event: only the master push toggle filters it, and tokens of
+      // apps without the capability get the legacy "error" payload.
+      const pushKind: "finished" | "error" | "permission" | undefined =
+        params.reason === "failover" ? undefined : params.reason;
       void this.pushNotificationSender
-        .send(notification, { kind: "agent", reason: params.reason })
+        .send(
+          notification,
+          pushKind !== undefined ? { kind: "agent", reason: pushKind } : undefined,
+          pushKind === undefined
+            ? {
+                fallback: {
+                  capability: CLIENT_CAPS.attentionFailover,
+                  payload: legacyNotification,
+                },
+              }
+            : undefined,
+        )
         .catch((err) => {
           this.logger.warn({ err, agentId: params.agentId }, "Failed to send push notification");
         });
@@ -4891,12 +4965,16 @@ export class VoiceAssistantWebSocketServer {
       const shouldNotify = clientIndex === plan.inAppRecipientIndex;
       const timestamp = new Date().toISOString();
       const connection = this.sessions.get(ws);
+      const understandsReason =
+        connection?.session.supportsForSource(CLIENT_CAPS.attentionFailover, ws) === true;
+      const reason = understandsReason ? params.reason : legacyAttentionReason(params.reason);
+      const clientNotification = understandsReason ? notification : legacyNotification;
       const attentionPayload = {
         agentId: params.agentId,
-        reason: params.reason,
+        reason,
         timestamp,
         shouldNotify,
-        notification,
+        notification: clientNotification,
       };
       const message = wrapSessionMessage(
         connection?.session.supportsForSource(CLIENT_CAPS.selectiveAgentTimeline, ws)
@@ -4911,10 +4989,10 @@ export class VoiceAssistantWebSocketServer {
                 event: {
                   type: "attention_required",
                   provider: params.provider,
-                  reason: params.reason,
+                  reason,
                   timestamp,
                   shouldNotify,
-                  notification,
+                  notification: clientNotification,
                 },
                 timestamp,
               },
@@ -4930,7 +5008,7 @@ export class VoiceAssistantWebSocketServer {
   private recordAgentAttention(params: {
     agentId: string;
     workspaceId: string;
-    reason: "finished" | "error" | "permission";
+    reason: AgentAttentionReason;
     title: string;
     body: string;
   }): void {

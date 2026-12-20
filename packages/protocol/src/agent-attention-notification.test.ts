@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAgentAttentionNotificationPayload,
+  buildFailoverAttentionNotificationPayload,
   findLatestAssistantMessageFromTimeline,
   findLatestPermissionRequest,
+  legacyAttentionNotificationPayload,
+  legacyAttentionReason,
 } from "./agent-attention-notification.js";
 
 describe("buildAgentAttentionNotificationPayload", () => {
@@ -115,5 +118,93 @@ describe("findLatestPermissionRequest", () => {
     ]);
 
     expect(findLatestPermissionRequest(pending)?.id).toBe("second");
+  });
+});
+
+describe("buildFailoverAttentionNotificationPayload", () => {
+  const base = { serverId: "srv", workspaceId: "wks_1", agentId: "agent_1" };
+
+  it("a switched failover names the provider that hit the limit and the target", () => {
+    expect(
+      buildFailoverAttentionNotificationPayload({
+        event: { kind: "switched", fromProvider: "Claude", toProvider: "Codex", model: "gpt-5" },
+        agentTitle: "Ship release",
+        ...base,
+      }),
+    ).toEqual({
+      title: "Claude hit its usage limit",
+      body: "Ship release switched to Codex · gpt-5",
+      data: { ...base, reason: "failover" },
+    });
+  });
+
+  it("a waiting stop asks whether to continue with the next provider", () => {
+    expect(
+      buildFailoverAttentionNotificationPayload({
+        event: { kind: "waiting", fromProvider: "Claude", nextProvider: "Codex" },
+        agentTitle: null,
+        ...base,
+      }),
+    ).toEqual({
+      title: "Claude hit its usage limit",
+      body: "Your agent is waiting — continue with Codex?",
+      data: { ...base, reason: "failover" },
+    });
+  });
+
+  it("an exhausted order says no provider can take over", () => {
+    expect(
+      buildFailoverAttentionNotificationPayload({
+        event: { kind: "no_provider_left", fromProvider: "Claude" },
+        agentTitle: "Ship release",
+        ...base,
+      }),
+    ).toEqual({
+      title: "No provider left for Ship release",
+      body: "Claude hit its usage limit and no other provider can take over.",
+      data: { ...base, reason: "failover" },
+    });
+  });
+
+  it("a usage-limit rollover (spec 49 §5 trigger 1) names the agent and the rollover", () => {
+    expect(
+      buildFailoverAttentionNotificationPayload({
+        event: { kind: "rolled_over", fromProvider: "Claude" },
+        agentTitle: "Ship release",
+        ...base,
+      }),
+    ).toEqual({
+      title: "Ship release hit its usage limit",
+      body: "Rolled over to a fresh session",
+      data: { ...base, reason: "failover" },
+    });
+  });
+});
+
+describe("legacyAttentionNotificationPayload", () => {
+  it("maps a failover payload to the reason error, keeping title and body", () => {
+    const payload = buildFailoverAttentionNotificationPayload({
+      event: { kind: "switched", fromProvider: "Claude", toProvider: "Codex", model: null },
+      agentTitle: "Ship release",
+      serverId: "srv",
+      workspaceId: "wks_1",
+      agentId: "agent_1",
+    });
+    expect(legacyAttentionNotificationPayload(payload)).toEqual({
+      ...payload,
+      data: { ...payload.data, reason: "error" },
+    });
+    expect(legacyAttentionReason("failover")).toBe("error");
+    expect(legacyAttentionReason("finished")).toBe("finished");
+  });
+
+  it("leaves every other payload untouched", () => {
+    const payload = buildAgentAttentionNotificationPayload({
+      reason: "finished",
+      serverId: "srv",
+      workspaceId: "wks_1",
+      agentId: "agent_1",
+    });
+    expect(legacyAttentionNotificationPayload(payload)).toBe(payload);
   });
 });

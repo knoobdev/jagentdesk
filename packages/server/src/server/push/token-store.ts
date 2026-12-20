@@ -12,11 +12,14 @@ export interface PushTokenSubscription {
   token: string;
   expiresAt: number;
   preferences?: NotificationPreferences;
+  /** Client capabilities of the app that registered the token (COMPAT(attentionFailover)). */
+  capabilities?: readonly string[];
 }
 
 interface StoredSubscriptionEntry {
   expiresAt: number;
   preferences?: NotificationPreferences;
+  capabilities?: readonly string[];
 }
 
 function areNotificationPreferencesEqual(
@@ -40,12 +43,21 @@ function areNotificationPreferencesEqual(
   return left.plugins.muted.every((pluginId, index) => pluginId === right.plugins.muted[index]);
 }
 
+function areStringListsEqual(
+  left: readonly string[] | undefined,
+  right: readonly string[],
+): boolean {
+  if (left === undefined) return false;
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
 function parsePersistedSubscription(value: unknown): [string, StoredSubscriptionEntry] | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as {
     token?: unknown;
     expiresAt?: unknown;
     preferences?: unknown;
+    capabilities?: unknown;
   };
   if (typeof candidate.token !== "string" || typeof candidate.expiresAt !== "string") {
     return null;
@@ -59,11 +71,17 @@ function parsePersistedSubscription(value: unknown): [string, StoredSubscription
     candidate.preferences && typeof candidate.preferences === "object"
       ? normalizeNotificationPreferences(candidate.preferences)
       : undefined;
+  const capabilities = Array.isArray(candidate.capabilities)
+    ? candidate.capabilities.filter(
+        (capability): capability is string => typeof capability === "string" && capability !== "",
+      )
+    : [];
   return [
     token,
     {
       expiresAt,
       ...(preferences !== undefined ? { preferences } : {}),
+      ...(capabilities.length > 0 ? { capabilities } : {}),
     },
   ];
 }
@@ -96,7 +114,11 @@ export class PushTokenStore {
     this.loadFromDisk();
   }
 
-  renewToken(token: string, preferences?: NotificationPreferencesInput): void {
+  renewToken(
+    token: string,
+    preferences?: NotificationPreferencesInput,
+    capabilities?: readonly string[],
+  ): void {
     const normalized = token.trim();
     if (!normalized) return;
     const now = this.now();
@@ -107,22 +129,36 @@ export class PushTokenStore {
     const preferencesChanged =
       normalizedPreferences !== undefined &&
       !areNotificationPreferencesEqual(current?.preferences, normalizedPreferences);
+    const nextCapabilities = capabilities ? [...new Set(capabilities)].toSorted() : undefined;
+    const capabilitiesChanged =
+      nextCapabilities !== undefined &&
+      !areStringListsEqual(current?.capabilities, nextCapabilities);
 
     if (
       current !== undefined &&
       current.expiresAt - now > this.leaseMs / 2 &&
-      !preferencesChanged
+      !preferencesChanged &&
+      !capabilitiesChanged
     ) {
       return;
     }
+    const storedCapabilities = nextCapabilities ?? current?.capabilities;
     const next = new Map(this.subscriptions);
     next.set(normalized, {
       expiresAt: now + this.leaseMs,
       ...(nextPreferences !== undefined ? { preferences: nextPreferences } : {}),
+      ...(storedCapabilities !== undefined && storedCapabilities.length > 0
+        ? { capabilities: storedCapabilities }
+        : {}),
     });
     this.persist(next);
     this.subscriptions = next;
     this.logger.debug({ total: this.subscriptions.size }, "Renewed token");
+  }
+
+  /** COMPAT(attentionFailover): whether the app behind this token parses a capability-gated reason. */
+  hasCapability(token: string, capability: string): boolean {
+    return this.subscriptions.get(token.trim())?.capabilities?.includes(capability) ?? false;
   }
 
   revokeToken(token: string): void {
@@ -157,6 +193,7 @@ export class PushTokenStore {
       token,
       expiresAt: entry.expiresAt,
       ...(entry.preferences !== undefined ? { preferences: entry.preferences } : {}),
+      ...(entry.capabilities !== undefined ? { capabilities: entry.capabilities } : {}),
     }));
   }
 
@@ -217,6 +254,7 @@ export class PushTokenStore {
               token,
               expiresAt: new Date(entry.expiresAt).toISOString(),
               ...(entry.preferences !== undefined ? { preferences: entry.preferences } : {}),
+              ...(entry.capabilities !== undefined ? { capabilities: entry.capabilities } : {}),
             })),
           },
           null,

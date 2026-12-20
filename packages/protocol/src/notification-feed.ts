@@ -17,6 +17,7 @@ export const NOTIFICATION_FEED_KINDS = [
   "agent_finished",
   "agent_permission",
   "agent_error",
+  "agent_failover",
   "bot_needs_you",
   "bot_task_complete",
   "bot_could_not_finish",

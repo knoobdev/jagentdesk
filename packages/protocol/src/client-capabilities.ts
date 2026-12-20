@@ -55,6 +55,10 @@ export const CLIENT_CAPS = {
   // An agent sender's steer means wait-for-turn-end from clients without it, because older
   // CLIs and connected hosts send an explicit steer for every default agent send.
   agentActiveTurnBehaviors: "agent_active_turn_behaviors",
+  // COMPAT(attentionFailover): added in v0.20.3-port, remove after 2027-12-20 once the client
+  // floor understands the "failover" attention reason. Clients without it get the same
+  // notification under the reason "error".
+  attentionFailover: "attention_failover",
 } as const;
 
 export type ClientCapability = (typeof CLIENT_CAPS)[keyof typeof CLIENT_CAPS];

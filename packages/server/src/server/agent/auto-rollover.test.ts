@@ -64,19 +64,19 @@ describe("AutoRolloverCoordinator", () => {
   describe("trigger 1 — usage limit", () => {
     it("rolls over when enabled and onUsageLimit is on", async () => {
       const h = harness();
-      await h.coordinator.onUsageLimit("a");
+      await expect(h.coordinator.onUsageLimit("a")).resolves.toBe(true);
       expect(h.rollovers).toEqual([{ agentId: "a", reason: "usage_limit" }]);
     });
 
     it("does nothing when the feature is off", async () => {
       const h = harness({ config: { enabled: false } });
-      await h.coordinator.onUsageLimit("a");
+      await expect(h.coordinator.onUsageLimit("a")).resolves.toBe(false);
       expect(h.rollovers).toEqual([]);
     });
 
     it("does nothing when onUsageLimit is off (trigger 1 only)", async () => {
       const h = harness({ config: { onUsageLimit: false } });
-      await h.coordinator.onUsageLimit("a");
+      await expect(h.coordinator.onUsageLimit("a")).resolves.toBe(false);
       expect(h.rollovers).toEqual([]);
     });
   });

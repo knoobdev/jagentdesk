@@ -16,15 +16,29 @@ export interface FailoverCoordinatorDeps {
   /** True when Usage reports the provider out of quota. */
   isExhausted: (provider: string) => boolean;
   /** Spec 40 §3 switch with reason "failover"; a running turn is interrupted. */
-  switchProvider: (agentId: string, target: ProviderModelRef) => Promise<void>;
+  switchProvider: (agentId: string, target: ProviderModelRef) => Promise<SwitchedProvider>;
   /** Starts a turn with the failed turn's message on the agent's current provider. */
   resend: (agentId: string, prompt: AgentPromptInput) => Promise<void>;
   /** The last user message of the agent, used when the daemon restarted since the turn. */
   readLastUserMessage: (agentId: string) => Promise<string | null>;
   appendUsageLimitNotice: (agentId: string, notice: UsageLimitNotice) => Promise<void>;
+  /** Push/OS notification of what the usage limit led to (spec 40 §4, spec 49 §5). */
+  notify: (agentId: string, outcome: FailoverOutcome) => void;
   logger: Logger;
   now?: () => number;
 }
+
+export interface SwitchedProvider {
+  /** The model the agent runs on after the switch, when known. */
+  model: string | null;
+}
+
+/** Provider ids; the daemon turns them into labels for the notification. */
+export type FailoverOutcome =
+  | { kind: "switched"; fromProvider: string; toProvider: string; model: string | null }
+  | { kind: "waiting"; fromProvider: string; nextProvider: string }
+  | { kind: "no_provider_left"; fromProvider: string }
+  | { kind: "rolled_over"; fromProvider: string };
 
 export interface TurnFailureEvent extends TurnFailureInput {
   agentId: string;
@@ -75,15 +89,30 @@ export class FailoverCoordinator {
     const now = (this.deps.now ?? Date.now)();
     if (config.enabled && target && !wasResend && this.limiter.canFailover(event.agentId, now)) {
       this.limiter.record(event.agentId, now);
-      await this.failoverTo(event.agentId, target);
+      await this.failoverTo(event.agentId, target, (switched) => {
+        this.deps.notify(event.agentId, {
+          kind: "switched",
+          fromProvider: event.provider,
+          toProvider: target.provider,
+          model: switched.model ?? target.model,
+        });
+      });
       return "failover";
     }
     const reason = this.noticeReason({ config, target, wasResend });
+    const suggestion = target ?? this.suggestOtherProvider(event.provider, enabled);
     await this.deps.appendUsageLimitNotice(event.agentId, {
       provider: event.provider,
       failover: reason,
-      suggestion: target ?? this.suggestOtherProvider(event.provider, enabled),
+      suggestion,
     });
+    this.deps.notify(
+      event.agentId,
+      // The failover order ran out: nothing in it can take over, even if another provider could.
+      reason !== "exhausted" && suggestion
+        ? { kind: "waiting", fromProvider: event.provider, nextProvider: suggestion.provider }
+        : { kind: "no_provider_left", fromProvider: event.provider },
+    );
     return { kind: "notice", reason };
   }
 
@@ -92,9 +121,14 @@ export class FailoverCoordinator {
     await this.failoverTo(agentId, target);
   }
 
-  private async failoverTo(agentId: string, target: ProviderModelRef): Promise<void> {
+  private async failoverTo(
+    agentId: string,
+    target: ProviderModelRef,
+    onSwitched?: (switched: SwitchedProvider) => void,
+  ): Promise<void> {
     const prompt = this.lastPrompts.get(agentId) ?? (await this.deps.readLastUserMessage(agentId));
-    await this.deps.switchProvider(agentId, target);
+    const switched = await this.deps.switchProvider(agentId, target);
+    onSwitched?.(switched);
     if (!prompt) {
       this.deps.logger.warn(
         { agentId },

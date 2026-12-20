@@ -161,4 +161,52 @@ describe("push notifications", () => {
     );
     expect(deliveries).toEqual([["ExponentPushToken[phone-a]"], ["ExponentPushToken[phone-b]"]]);
   });
+
+  test("COMPAT(attentionFailover): tokens without the capability get the fallback payload", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "jagentdesk-push-notifications-"));
+    homes.push(home);
+    const deliveries: Array<Array<{ to: string; title: string; body: string; data?: unknown }>> =
+      [];
+    const pushNotifications = createPushNotifications({
+      logger: createLogger(),
+      filePath: path.join(home, "push-tokens.json"),
+      now: () => Date.parse("2026-08-10T00:00:00.000Z"),
+      deliver: async (tokens, payloadFor) =>
+        deliveries.push(tokens.map((token) => ({ to: token, ...payloadFor(token) }))),
+    });
+
+    pushNotifications.renew("ExponentPushToken[new-app]", undefined, ["attention_failover"]);
+    pushNotifications.renew("ExponentPushToken[old-app]");
+    await pushNotifications.send(
+      { title: "Claude hit its usage limit", body: "Switched", data: { reason: "failover" } },
+      undefined,
+      {
+        fallback: {
+          capability: "attention_failover",
+          payload: {
+            title: "Claude hit its usage limit",
+            body: "Switched",
+            data: { reason: "error" },
+          },
+        },
+      },
+    );
+
+    expect(deliveries).toEqual([
+      [
+        {
+          to: "ExponentPushToken[new-app]",
+          title: "Claude hit its usage limit",
+          body: "Switched",
+          data: { reason: "failover" },
+        },
+        {
+          to: "ExponentPushToken[old-app]",
+          title: "Claude hit its usage limit",
+          body: "Switched",
+          data: { reason: "error" },
+        },
+      ],
+    ]);
+  });
 });

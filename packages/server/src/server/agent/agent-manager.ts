@@ -1,4 +1,5 @@
 import { type RuntimeCleanupCandidate } from "./idle-runtime-cleanup/index.js";
+import { type FailoverAttentionEvent } from "@jagentdesk/protocol/agent-attention-notification";
 import { type ProviderJAgentDeskToolsPolicy } from "@jagentdesk/protocol/provider-config";
 import { isJAgentDeskToolPolicyEnabled } from "./jagentdesk-tool-policy.js";
 import type {
@@ -113,7 +114,7 @@ import type {
   SessionLedgerUpdateInput,
 } from "./session-ledger/ledger-schema.js";
 import { getAgentProviderDefinition } from "@jagentdesk/protocol/provider-manifest";
-import { FailoverCoordinator } from "./failover/failover-coordinator.js";
+import { FailoverCoordinator, type FailoverOutcome } from "./failover/failover-coordinator.js";
 import {
   checkChildProvider,
   rankChildProviders,
@@ -520,6 +521,13 @@ export type AgentAttentionCallback = (params: {
   reason: "finished" | "error" | "permission";
   /** When the agent's current unread attention started; null when the agent is read. */
   attentionTimestamp: Date | null;
+}) => void;
+
+/** Spec 40 §4 / spec 49 §5: a usage limit led to a switch, a stop, or a rollover. Labels. */
+export type FailoverAttentionCallback = (params: {
+  agentId: string;
+  agentTitle: string | null;
+  event: FailoverAttentionEvent;
 }) => void;
 
 export type AgentArchivedCallback = (agentId: string) => Promise<void> | void;
@@ -1496,6 +1504,8 @@ export class AgentManager {
 
   private onAgentAttention?: AgentAttentionCallback;
 
+  private onFailoverAttention?: FailoverAttentionCallback;
+
   private onAgentArchived?: AgentArchivedCallback;
 
   private onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
@@ -1660,6 +1670,10 @@ export class AgentManager {
 
   setAgentAttentionCallback(callback: AgentAttentionCallback): void {
     this.onAgentAttention = callback;
+  }
+
+  setFailoverAttentionCallback(callback: FailoverAttentionCallback): void {
+    this.onFailoverAttention = callback;
   }
 
   setAgentArchivedCallback(callback: AgentArchivedCallback): void {
@@ -4139,9 +4153,10 @@ export class AgentManager {
           .map(([provider]) => provider),
       isExhausted: (provider) => options.isProviderUsageExhausted?.(provider) ?? false,
       switchProvider: async (agentId, target) => {
-        await this.switchAgentProvider(agentId, target.provider, target.model, {
+        const result = await this.switchAgentProvider(agentId, target.provider, target.model, {
           reason: "failover",
         });
+        return { model: result?.model ?? target.model };
       },
       resend: async (agentId, prompt) => {
         if (!this.failoverResend) throw new Error("Failover resend is not wired");
@@ -4158,6 +4173,11 @@ export class AgentManager {
           level: "warning",
           message: `${this.labelFor(notice.provider)} usage limit reached`,
           usageLimit: notice,
+        });
+      },
+      notify: (agentId, outcome) => {
+        void this.emitFailoverAttention(agentId, outcome).catch((error) => {
+          this.logger.warn({ err: error, agentId }, "Failed to notify about a usage limit");
         });
       },
       logger: this.logger,
@@ -8470,7 +8490,14 @@ export class AgentManager {
       if (outcome === "ignored") return;
       if (outcome === "failover") return;
       if (outcome.reason === "repeat") return;
-      await this.autoRollover.onUsageLimit(agentId);
+      const rolledOver = await this.autoRollover.onUsageLimit(agentId);
+      if (rolledOver) {
+        // Spec 49 §5: trigger 1 pushes; trigger 2 (idle) stays silent.
+        await this.emitFailoverAttention(agentId, {
+          kind: "rolled_over",
+          fromProvider: event.provider,
+        });
+      }
     } catch (error) {
       this.logger.error({ err: error, agentId }, "Failover after a usage limit failed");
     }
@@ -8989,6 +9016,29 @@ export class AgentManager {
         ? agent.attention.attentionTimestamp
         : null,
     });
+  }
+
+  /** Spec 40 §4 / spec 49 §5: what a usage limit led to, as provider labels for the push. */
+  private async emitFailoverAttention(agentId: string, outcome: FailoverOutcome): Promise<void> {
+    const callback = this.onFailoverAttention;
+    if (!callback) return;
+    const record = await this.registry?.get(agentId).catch(() => null);
+    const agentTitle = record?.title ?? this.agents.get(agentId)?.config.title ?? null;
+    const fromProvider = this.labelFor(outcome.fromProvider);
+    let event: FailoverAttentionEvent;
+    if (outcome.kind === "switched") {
+      event = {
+        kind: "switched",
+        fromProvider,
+        toProvider: this.labelFor(outcome.toProvider),
+        model: outcome.model,
+      };
+    } else if (outcome.kind === "waiting") {
+      event = { kind: "waiting", fromProvider, nextProvider: this.labelFor(outcome.nextProvider) };
+    } else {
+      event = { kind: outcome.kind, fromProvider };
+    }
+    callback({ agentId, agentTitle, event });
   }
 
   private dispatchStream(

@@ -33,9 +33,21 @@ const LEGACY_PUSH_NOTIFICATION_PREFERENCES: NotificationPreferences = {
 };
 
 export interface PushNotifications {
-  renew(token: string, preferences?: NotificationPreferencesInput): void;
+  renew(
+    token: string,
+    preferences?: NotificationPreferencesInput,
+    capabilities?: readonly string[],
+  ): void;
   revoke(token: string): void;
-  send(payload: PushPayload, kind?: NotificationKind): Promise<void>;
+  send(payload: PushPayload, kind?: NotificationKind, options?: PushSendOptions): Promise<void>;
+}
+
+export interface PushSendOptions {
+  /**
+   * Tokens registered by an app without `capability` get `payload` instead. Used for additive
+   * attention reasons that older apps do not parse (COMPAT(attentionFailover)).
+   */
+  fallback?: { capability: string; payload: PushPayload };
 }
 
 export type PushNotificationSender = Pick<PushNotifications, "send">;
@@ -43,27 +55,31 @@ export type PushNotificationSender = Pick<PushNotifications, "send">;
 export function createPushNotifications(options: {
   logger: pino.Logger;
   filePath: string;
+  /** Expo push endpoint override; tests capture push requests with it. */
+  endpoint?: string;
   now?: () => number;
-  deliver?: (tokens: string[], payload: PushPayload) => Promise<void>;
+  deliver?: (tokens: string[], payloadFor: (token: string) => PushPayload) => Promise<void>;
 }): PushNotifications {
   const now = options.now ?? Date.now;
   const store = new PushTokenStore(options.logger, options.filePath, now, PUSH_TOKEN_LEASE_MS);
   const service = new PushService({
     logger: options.logger,
     revokeToken: (token) => store.revokeToken(token),
+    ...(options.endpoint !== undefined ? { endpoint: options.endpoint } : {}),
   });
   const deliver =
     options.deliver ??
-    ((tokens: string[], payload: PushPayload) => service.sendPush(tokens, payload));
+    ((tokens: string[], payloadFor: (token: string) => PushPayload) =>
+      service.sendPush(tokens, payloadFor));
 
   return {
-    renew(token, preferences) {
-      store.renewToken(token, preferences);
+    renew(token, preferences, capabilities) {
+      store.renewToken(token, preferences, capabilities);
     },
     revoke(token) {
       store.revokeToken(token);
     },
-    async send(payload, kind) {
+    async send(payload, kind, sendOptions) {
       const subscriptions = store.getActiveSubscriptions();
       const tokens = subscriptions
         .filter((entry) => {
@@ -79,7 +95,14 @@ export function createPushNotifications(options: {
         "Sending push notification",
       );
       if (tokens.length === 0) return;
-      await deliver(tokens, payload);
+      // COMPAT(attentionFailover): tokens of apps without the capability get the fallback
+      // payload, which they already parse.
+      const fallback = sendOptions?.fallback;
+      const pickPayload = fallback
+        ? (token: string) =>
+            store.hasCapability(token, fallback.capability) ? payload : fallback.payload
+        : () => payload;
+      await deliver(tokens, pickPayload);
     },
   };
 }

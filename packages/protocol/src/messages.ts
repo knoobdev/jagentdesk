@@ -1234,6 +1234,11 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
   }),
 ]);
 
+// Reasons of an attention event. "failover" (spec 40 §4, spec 49 §5) goes only to clients that
+// advertise CLIENT_CAPS.attentionFailover; the daemon sends "error" to the rest. The agent
+// snapshot's attentionReason keeps the closed three-value enum.
+export const AgentAttentionReasonSchema = z.enum(["finished", "error", "permission", "failover"]);
+
 export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("thread_started"),
@@ -1289,7 +1294,7 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("attention_required"),
     provider: AgentProviderSchema,
-    reason: z.enum(["finished", "error", "permission"]),
+    reason: AgentAttentionReasonSchema,
     timestamp: z.string(),
     shouldNotify: z.boolean(),
     notification: z
@@ -1300,7 +1305,7 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
           serverId: z.string(),
           workspaceId: z.string().optional(),
           agentId: z.string(),
-          reason: z.enum(["finished", "error", "permission"]),
+          reason: AgentAttentionReasonSchema,
         }),
       })
       .optional(),
@@ -7286,7 +7291,7 @@ export const AgentAttentionRequiredMessageSchema = z.object({
   type: z.literal("agent_attention_required"),
   payload: z.object({
     agentId: z.string(),
-    reason: z.enum(["finished", "error", "permission"]),
+    reason: AgentAttentionReasonSchema,
     timestamp: z.string(),
     shouldNotify: z.boolean(),
     notification: z
@@ -7297,7 +7302,7 @@ export const AgentAttentionRequiredMessageSchema = z.object({
           serverId: z.string(),
           workspaceId: z.string().optional(),
           agentId: z.string(),
-          reason: z.enum(["finished", "error", "permission"]),
+          reason: AgentAttentionReasonSchema,
         }),
       })
       .optional(),

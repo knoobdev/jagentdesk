@@ -109,18 +109,29 @@ export class PushService {
   private readonly logger: pino.Logger;
   private readonly revokeToken: (token: string) => void;
   private readonly sendRequest: typeof fetch;
+  private readonly endpoint: string;
 
   constructor(options: {
     logger: pino.Logger;
     revokeToken: (token: string) => void;
+    /** Expo push endpoint override; tests point it at a local server to capture the request. */
+    endpoint?: string;
     sendRequest?: typeof fetch;
   }) {
     this.logger = options.logger.child({ component: "push-service" });
     this.revokeToken = options.revokeToken;
+    this.endpoint = options.endpoint ?? EXPO_PUSH_URL;
     this.sendRequest = options.sendRequest ?? fetch;
   }
 
-  async sendPush(tokens: string[], payload: PushPayload): Promise<void> {
+  /**
+   * `payloadFor` picks the payload per token, e.g. a fallback for tokens of apps without a
+   * capability (COMPAT(attentionFailover)). A plain payload means every token gets it.
+   */
+  async sendPush(
+    tokens: string[],
+    payloadFor: PushPayload | ((token: string) => PushPayload),
+  ): Promise<void> {
     if (tokens.length === 0) {
       return;
     }
@@ -139,14 +150,19 @@ export class PushService {
     // Expo defaults to "normal" priority on Android, which FCM holds back while
     // the device dozes, so notifications arrive minutes late. iOS already
     // defaults to "high".
-    const messages: ExpoPushMessage[] = tokens.filter(isExpoPushToken).map((token) => ({
-      to: token,
-      title: payload.title,
-      body: payload.body,
-      data: payload.data,
-      sound: "default",
-      priority: "high",
-    }));
+    const pickPayload =
+      typeof payloadFor === "function" ? payloadFor : () => payloadFor as PushPayload;
+    const messages: ExpoPushMessage[] = tokens.filter(isExpoPushToken).map((token) => {
+      const payload = pickPayload(token);
+      return {
+        to: token,
+        title: payload.title,
+        body: payload.body,
+        data: payload.data,
+        sound: "default",
+        priority: "high",
+      };
+    });
 
     // Batch tokens (max 100 per request per Expo limits)
     const batches: ExpoPushMessage[][] = [];
@@ -162,7 +178,7 @@ export class PushService {
     options: { splitByExperience: boolean },
   ): Promise<void> {
     try {
-      const response = await this.sendRequest(EXPO_PUSH_URL, {
+      const response = await this.sendRequest(this.endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

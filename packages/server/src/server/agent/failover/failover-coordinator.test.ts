@@ -10,6 +10,7 @@ function harness(config: FailoverConfig) {
   const switches: Array<{ agentId: string; target: ProviderModelRef }> = [];
   const resends: Array<{ agentId: string; prompt: unknown }> = [];
   const notices: UsageLimitNotice[] = [];
+  const notifications: Array<{ agentId: string; outcome: unknown }> = [];
   let now = 1_000_000;
   const coordinator = new FailoverCoordinator({
     resolveConfig: async () => config,
@@ -17,6 +18,7 @@ function harness(config: FailoverConfig) {
     isExhausted: () => false,
     switchProvider: async (agentId, target) => {
       switches.push({ agentId, target });
+      return { model: target.model };
     },
     resend: async (agentId, prompt) => {
       resends.push({ agentId, prompt });
@@ -24,6 +26,9 @@ function harness(config: FailoverConfig) {
     readLastUserMessage: async () => "from the timeline",
     appendUsageLimitNotice: async (_agentId, notice) => {
       notices.push(notice);
+    },
+    notify: (agentId, outcome) => {
+      notifications.push({ agentId, outcome });
     },
     logger: pino({ level: "silent" }),
     now: () => now,
@@ -33,6 +38,7 @@ function harness(config: FailoverConfig) {
     switches,
     resends,
     notices,
+    notifications,
     advance: (ms: number) => {
       now += ms;
     },
@@ -134,5 +140,40 @@ describe("FailoverCoordinator", () => {
     });
     await h.coordinator.continueWith("a", { provider: "codex", model: null });
     expect(h.resends).toEqual([{ agentId: "a", prompt: "from the timeline" }]);
+  });
+
+  it("notifies a switched failover with the target provider and model (spec 40 §4)", async () => {
+    const h = harness({ enabled: true, order: [{ provider: "codex", model: "gpt-5" }] });
+    await h.coordinator.handleTurnFailure({ agentId: "a", provider: "claude", error: USAGE_LIMIT });
+    expect(h.notifications).toEqual([
+      {
+        agentId: "a",
+        outcome: {
+          kind: "switched",
+          fromProvider: "claude",
+          toProvider: "codex",
+          model: "gpt-5",
+        },
+      },
+    ]);
+  });
+
+  it("notifies a usage-limit stop with the next provider to continue with", async () => {
+    const h = harness({ enabled: false, order: [] });
+    await h.coordinator.handleTurnFailure({ agentId: "a", provider: "claude", error: USAGE_LIMIT });
+    expect(h.notifications).toEqual([
+      { agentId: "a", outcome: { kind: "waiting", fromProvider: "claude", nextProvider: "codex" } },
+    ]);
+  });
+
+  it("notifies no provider left when the order is exhausted", async () => {
+    const h = harness({
+      enabled: true,
+      order: [{ provider: "codex", model: null }],
+    });
+    await h.coordinator.handleTurnFailure({ agentId: "a", provider: "codex", error: USAGE_LIMIT });
+    expect(h.notifications).toEqual([
+      { agentId: "a", outcome: { kind: "no_provider_left", fromProvider: "codex" } },
+    ]);
   });
 });

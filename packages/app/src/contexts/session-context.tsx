@@ -25,7 +25,10 @@ import {
   type SessionOutboundMessage,
   parseServerInfoStatusPayload,
 } from "@jagentdesk/protocol/messages";
-import type { AgentAttentionNotificationPayload } from "@jagentdesk/protocol/agent-attention-notification";
+import type {
+  AgentAttentionNotificationPayload,
+  AgentAttentionReason,
+} from "@jagentdesk/protocol/agent-attention-notification";
 import {
   deliverAgentAttentionOsNotification,
   deliverPluginOsNotification,
@@ -283,7 +286,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const notifyAgentAttention = useCallback(
     (params: {
       agentId: string;
-      reason: "finished" | "error" | "permission";
+      reason: AgentAttentionReason;
       timestamp: string;
       notification?: AgentAttentionNotificationPayload;
     }) => {
