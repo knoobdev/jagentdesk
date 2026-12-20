@@ -57,6 +57,16 @@ interface WebSocketServerInternals {
     providerId?: string;
     timestamp?: string;
   }): Promise<void>;
+  broadcastFailoverAttention(params: {
+    agentId: string;
+    agentTitle: string | null;
+    event: {
+      kind: "switched";
+      fromProvider: string;
+      toProvider: string;
+      model: string | null;
+    };
+  }): void;
 }
 
 function createLogger() {
@@ -90,7 +100,9 @@ function createServer(agentManagerOverrides?: Record<string, unknown>) {
   const pushNotifications = new RecordingPushNotificationSender();
   const agentManager = {
     subscribe: vi.fn(() => () => {}),
+    onStop: vi.fn(() => () => {}),
     setAgentAttentionCallback: vi.fn(),
+    setFailoverAttentionCallback: vi.fn(),
     getAgent: vi.fn(() => ({ workspaceId: WORKSPACE_ID, pendingPermissions: new Map() })),
     getLastAssistantMessage: vi.fn(async () => null),
     getMetricsSnapshot: vi.fn(() => ({
@@ -364,7 +376,9 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
     expect(pushNotifications.sent).toHaveLength(1);
   });
 
-  it("does not push error attention when the only connected client has never sent a heartbeat", async () => {
+  it("pushes error attention too when the only connected client has never sent a heartbeat", async () => {
+    // Since the per-device notification preferences port (#10888) every attention reason is
+    // push-eligible when no client is present; the reason only picks the preference toggle.
     const { server, pushNotifications } = createServer();
     const ws = connectClient(server, null);
 
@@ -376,7 +390,7 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
     });
 
     expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(false);
-    expect(pushNotifications.sent).toEqual([]);
+    expect(pushNotifications.sent).toHaveLength(1);
   });
   it("notifies once while an agent's finish stays unread", async () => {
     const { server, pushNotifications } = createServer();
@@ -427,5 +441,58 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
     await broadcast();
     await broadcast();
     expect(pushNotifications.sent).toHaveLength(1);
+  });
+
+  it("delivers a failover as reason failover to capable clients and error to the rest", async () => {
+    const { server, pushNotifications } = createServer();
+    const capableWs = createOpenSocket();
+    const legacyWs = createOpenSocket();
+    const connect = (ws: ReturnType<typeof createOpenSocket>, capable: boolean) => {
+      asInternals<WebSocketServerInternals>(server).sessions.set(ws, {
+        kind: "trusted",
+        session: {
+          ...createSessionWithActivity(null),
+          supportsForSource: (capability: string) => capable && capability === "attention_failover",
+        },
+        clientId: "client-test",
+        appVersion: null,
+        connectionLogger: createLogger(),
+        sockets: new Set([ws]),
+        externalDisconnectCleanupTimeout: null,
+      });
+      return ws;
+    };
+    connect(capableWs, true);
+    connect(legacyWs, false);
+
+    asInternals<WebSocketServerInternals>(server).broadcastFailoverAttention({
+      agentId: "agent-1",
+      agentTitle: "Ship release",
+      event: { kind: "switched", fromProvider: "Claude", toProvider: "Codex", model: "gpt-5" },
+    });
+
+    const capableEvent = readAttentionRequiredMessage(capableWs);
+    expect(capableEvent.reason).toBe("failover");
+    expect(capableEvent.notification).toEqual({
+      title: "Claude hit its usage limit",
+      body: "Ship release switched to Codex · gpt-5",
+      data: {
+        serverId: "srv-test",
+        workspaceId: WORKSPACE_ID,
+        agentId: "agent-1",
+        reason: "failover",
+      },
+    });
+
+    const legacyEvent = readAttentionRequiredMessage(legacyWs);
+    expect(legacyEvent.reason).toBe("error");
+    expect(legacyEvent.notification).toEqual({
+      ...capableEvent.notification,
+      data: { ...capableEvent.notification.data, reason: "error" },
+    });
+
+    // One push, the failover payload itself — per-token capability fallback happens later.
+    expect(pushNotifications.sent).toHaveLength(1);
+    expect(pushNotifications.sent[0]?.data).toMatchObject({ reason: "failover" });
   });
 });
