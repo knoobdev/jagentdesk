@@ -1084,6 +1084,11 @@ export interface AgentMetricsSnapshot {
     totalItems: number;
     maxItemsPerAgent: number;
   };
+  /** Histories held in process memory only (`inMemory` seeds), for memory diagnostics. */
+  memoryRetainedTimelines: {
+    agents: number;
+    rows: number;
+  };
 }
 
 type ActiveManagedAgent =
@@ -2097,6 +2102,7 @@ export class AgentManager {
         totalItems,
         maxItemsPerAgent,
       },
+      memoryRetainedTimelines: this.timelineStore.getMemoryRetentionStats(),
     };
   }
 

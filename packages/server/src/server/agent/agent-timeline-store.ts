@@ -39,6 +39,11 @@ export class AgentTimelineStore {
     return this.timeline.describe(root(agentId))?.providerHistoryPending === true;
   }
 
+  /** Size of the in-memory-only histories, for runtime memory diagnostics. */
+  getMemoryRetentionStats(): { agents: number; rows: number } {
+    return this.timeline.memoryRetentionStats();
+  }
+
   markProviderHistoryImported(agentId: string): void {
     this.timeline.markProviderHistoryImported(root(agentId));
   }

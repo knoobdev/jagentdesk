@@ -69,6 +69,15 @@ export class AgentTimeline {
     return this.memoryAgents.has(agentId);
   }
 
+  /** Size of the in-memory-only histories, for runtime memory diagnostics. */
+  memoryRetentionStats(): { agents: number; rows: number } {
+    let rows = 0;
+    for (const agentId of this.memoryAgents) {
+      rows += this.memory.head({ agentId })?.size ?? 0;
+    }
+    return { agents: this.memoryAgents.size, rows };
+  }
+
   describe(scope: TimelineScope): TimelineHead | null {
     return this.backendFor(scope).head(scope);
   }

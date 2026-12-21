@@ -109,6 +109,7 @@ function createHarness(): Harness {
         byLifecycle: {},
         withActiveForegroundTurn: 0,
         timelineStats: { totalItems: 0, maxItemsPerAgent: 0 },
+        memoryRetainedTimelines: { agents: 0, rows: 0 },
       }),
     }),
     createStub<AgentStorage>({}),

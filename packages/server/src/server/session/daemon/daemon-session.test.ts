@@ -545,6 +545,7 @@ describe("DaemonSession", () => {
             totalItems: 42,
             maxItemsPerAgent: 12,
           },
+          memoryRetainedTimelines: { agents: 0, rows: 0 },
         },
       }),
     });

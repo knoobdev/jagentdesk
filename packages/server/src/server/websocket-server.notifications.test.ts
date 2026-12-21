@@ -113,6 +113,7 @@ function createServer(agentManagerOverrides?: Record<string, unknown>) {
         totalItems: 0,
         maxItemsPerAgent: 0,
       },
+      memoryRetainedTimelines: { agents: 0, rows: 0 },
     })),
     ...agentManagerOverrides,
   };

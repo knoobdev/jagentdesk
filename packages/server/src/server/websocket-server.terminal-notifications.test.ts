@@ -133,6 +133,7 @@ function createServer(terminalManager: TerminalManager, workspaceRegistry?: Work
         totalItems: 0,
         maxItemsPerAgent: 0,
       },
+      memoryRetainedTimelines: { agents: 0, rows: 0 },
     })),
   };
   const daemonConfigStore = {

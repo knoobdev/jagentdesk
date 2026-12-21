@@ -660,3 +660,21 @@ it("reads the chat outline's prompts alone, from memory and from the daemon data
   ]);
   expect(stored).toEqual(memory);
 });
+
+describe("memory retention stats", () => {
+  it("counts in-memory-only histories and leaves stored ones out", () => {
+    const store = new AgentTimelineStore(createStoredAgentTimeline(openTestTimelineDatabase()));
+
+    store.initialize("internal-agent", { inMemory: true });
+    store.append("internal-agent", { type: "user_message", text: "hi", messageId: "u1" });
+    store.append("internal-agent", { type: "assistant_message", text: "hello" });
+    store.initialize("stored-agent", { epoch: "e" });
+    store.append("stored-agent", { type: "user_message", text: "hi", messageId: "u1" });
+    store.append("stored-agent", { type: "assistant_message", text: "hello" });
+
+    expect(store.getMemoryRetentionStats()).toEqual({ agents: 1, rows: 2 });
+
+    store.delete("internal-agent");
+    expect(store.getMemoryRetentionStats()).toEqual({ agents: 0, rows: 0 });
+  });
+});

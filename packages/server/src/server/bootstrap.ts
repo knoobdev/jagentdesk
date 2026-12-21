@@ -308,6 +308,7 @@ import {
 import { createPairingCodeManager, type PairingCodeManager } from "./pairing/pairing-code.js";
 import type { PushNotifications, PushNotificationSender } from "./push/index.js";
 import { getOrCreateServerId } from "./server-id.js";
+import { maybeOpenInspector } from "./inspector.js";
 import { resolveDaemonVersion } from "./daemon-version.js";
 import type { AgentClient, AgentProvider } from "./agent/agent-sdk-types.js";
 import type { FirstAgentContext, TerminalProfile } from "@jagentdesk/protocol/messages";
@@ -779,6 +780,9 @@ export async function createJAgentDeskDaemon(
   const hostMachineKindReady = primeHostMachineKind();
   configureGitProcessPolicy(config.git ?? resolveGitProcessPolicy({ env: process.env }));
   const logger = rootLogger.child({ module: "bootstrap" });
+  // Diagnostic inspector (heap snapshots for long-run memory work). Off unless the
+  // launch environment asks for it; see `maybeOpenInspector`.
+  maybeOpenInspector(logger);
   // Recover the user's real PATH before any provider CLI discovery runs. A
   // GUI-launched daemon otherwise inherits a minimal PATH and reports every
   // provider as "unavailable" even when the CLIs are installed.
