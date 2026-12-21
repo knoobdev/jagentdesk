@@ -103,17 +103,13 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $RELEASE_TAG already exists."
           else
-            # A prerelease tag (v0.13.0-beta.1) also marks the GitHub release as a
-            # prerelease; stable auto-update never offers it.
-            extra_args=()
-            if [[ "$RELEASE_TAG" == *-* ]]; then
-              extra_args+=(--prerelease)
-            fi
+            # Every release is a regular release marked latest (the only user is the
+            # maintainer; beta tags are no longer held back from auto-update).
             gh release create "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --title "JAgentDesk $RELEASE_TAG" \
               --notes "Release notes are added after the assets are verified." \
-              --latest=false "${extra_args[@]}"
+              --latest=true
           fi
 
   desktop:

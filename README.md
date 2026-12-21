@@ -45,10 +45,10 @@ code stays on your machine, and every device pairs with the daemon first by comp
   limits for every agent account.
 - **Connected hosts, schedules and a CLI** — agents on several machines, scheduled runs, and `jagentdesk` from the terminal.
 
-**What's new in v0.13.0-beta.2 (beta):** the mobile subagent panel no longer crashes with "Unable
-to show this panel" — sheet panes now carry the command center registry across the overlay-host
-portal — plus daemon memory diagnostics (loopback-only V8 inspector flag, a retained-timelines
-metric, and a structural memory soak suite). Every release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
+**What's new in v0.13.0-beta.3 (beta):** the desktop app no longer dies with SIGSEGV after long
+sessions — a DevTools protocol notification was being dispatched into a freed `webContents.debugger`
+client when a browser tab or window went away (upstream electron/electron#53376, worked around by
+detaching the debugger before teardown). Every release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
 
 ## Highlights
 
