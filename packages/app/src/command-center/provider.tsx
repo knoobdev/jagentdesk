@@ -34,6 +34,30 @@ function useCommandCenterRegistry(): CommandCenterRegistry {
   return registry;
 }
 
+/**
+ * The ambient command center registry, or null where there is no provider (portals that render
+ * outside the `CommandCenterProvider` tree). Bridges capture this at the source and re-provide
+ * it at the destination with `CommandCenterRegistryProvider`.
+ */
+export function useCommandCenterRegistryIfAny(): CommandCenterRegistry | null {
+  return useContext(CommandCenterRegistryContext);
+}
+
+/** Re-provides a captured registry across a portal, e.g. a sheet pane's context bridge. */
+export function CommandCenterRegistryProvider({
+  registry,
+  children,
+}: {
+  registry: CommandCenterRegistry | null;
+  children: ReactNode;
+}) {
+  return (
+    <CommandCenterRegistryContext.Provider value={registry}>
+      {children}
+    </CommandCenterRegistryContext.Provider>
+  );
+}
+
 export function useCommandCenterContributions() {
   const registry = useCommandCenterRegistry();
   return useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot);
