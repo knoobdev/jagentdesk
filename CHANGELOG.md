@@ -1,9 +1,17 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.13.0-beta.1`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.13.0-beta.2`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.13.0-beta.2 — 2026-12-21
+
+Second beta of the 0.13.0 line: the mobile subagent panel no longer crashes with "Unable to show
+this panel" (the sheet context bridge now carries the command center registry), plus memory
+diagnostics for the daemon (loopback-only V8 inspector flag, `memoryRetainedTimelines` metric,
+structural memory soak suite). Full
+notes: [docs/releases/v0.13.0-beta.2.md](docs/releases/v0.13.0-beta.2.md).
 
 ## v0.13.0-beta.1 — 2026-12-21
 
