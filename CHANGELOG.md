@@ -1,9 +1,17 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.12.16`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.13.0-beta.1`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.13.0-beta.1 — 2026-12-21
+
+First beta of the 0.13.0 line: the 20261220 daemon update, usage-limit auto-rollover with demand
+paging and Reopen (spec 49), Force stop (spec 50), failover/rollover push notifications, the
+Paseo 0.20.3 + main small-fix port, the first two Paseo 0.22.1 security ports (upload frame
+validation, per-agent MCP capability tokens), and the skills picker "Loading skills…" fix. Full
+notes: [docs/releases/v0.13.0-beta.1.md](docs/releases/v0.13.0-beta.1.md).
 
 ## v0.12.16 — 2026-12-09
 

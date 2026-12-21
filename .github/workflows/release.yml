@@ -69,8 +69,10 @@ jobs:
           node <<'NODE'
           const fs = require("node:fs");
           const tag = process.env.RELEASE_TAG;
-          if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
-            throw new Error(`Expected a semver tag such as v1.0.0, got ${tag}`);
+          // Prerelease tags (v0.13.0-beta.1) are allowed; the manifest version must
+          // match the tag without the leading "v" exactly, suffix included.
+          if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) {
+            throw new Error(`Expected a semver tag such as v1.0.0 or v1.0.0-beta.1, got ${tag}`);
           }
           const expectedVersion = tag.slice(1);
           const packageFiles = ["package.json"];
@@ -101,11 +103,17 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $RELEASE_TAG already exists."
           else
+            # A prerelease tag (v0.13.0-beta.1) also marks the GitHub release as a
+            # prerelease; stable auto-update never offers it.
+            extra_args=()
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              extra_args+=(--prerelease)
+            fi
             gh release create "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --title "JAgentDesk $RELEASE_TAG" \
               --notes "Release notes are added after the assets are verified." \
-              --latest=false
+              --latest=false "${extra_args[@]}"
           fi
 
   desktop:

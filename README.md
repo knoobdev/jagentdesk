@@ -45,8 +45,10 @@ code stays on your machine, and every device pairs with the daemon first by comp
   limits for every agent account.
 - **Connected hosts, schedules and a CLI** — agents on several machines, scheduled runs, and `jagentdesk` from the terminal.
 
-**What's new in v0.12.8:** MCP Manager (any MCP, any provider, Connect to sign in), multi-monitor devices without
-"Take control", a real Windows shell, and smoother iPhone/Android screens in Sims. Every release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
+**What's new in v0.13.0-beta.1 (beta):** usage-limit auto-rollover with demand paging and a Reopen
+button, a Force stop that actually kills the provider runtime, push notifications for failover and
+rollover, per-agent MCP capability tokens, upload frame validation, and the composer skills picker
+no longer sticking on "Loading skills…". Every release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
 
 ## Highlights
 
