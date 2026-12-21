@@ -9,6 +9,7 @@ import {
   HostSnapshotEngineRegistry,
 } from "./ipc.js";
 import type { IsolatedKeyboardInputEvent } from "./trusted-input.js";
+import { GuestGoneError } from "../guest-teardown.js";
 
 class FakeImage implements TabImage {
   public constructor(private readonly alpha = 255) {}
@@ -89,6 +90,11 @@ class FakeDebugger {
     this.detachListener?.({}, "target closed");
   }
 
+  /** What Electron's explicit Debugger::detach() does (it also emits "target closed"). */
+  public detach(): void {
+    this.closeTarget();
+  }
+
   public emitMessage(method: string, params?: Record<string, unknown>): void {
     if (!this.messageListener) {
       throw new Error("Debugger message listener was not registered");
@@ -123,6 +129,7 @@ class FakeWebContents {
   public readonly invalidations: string[] = [];
   private consoleMessageListener: ConsoleMessageListener | null = null;
   private readonly destroyedListeners: Array<() => void> = [];
+  private readonly willDestroyListeners: Array<() => void> = [];
   public destroyed = false;
 
   public constructor(private readonly webContentsId: number) {}
@@ -193,9 +200,19 @@ class FakeWebContents {
     this.consoleMessageListener = listener;
   }
 
-  public once(event: "destroyed", listener: () => void): void {
+  public once(event: "destroyed" | "will-destroy", listener: () => void): void {
+    if (event === "will-destroy") {
+      this.willDestroyListeners.push(listener);
+      return;
+    }
     expect(event).toBe("destroyed");
     this.destroyedListeners.push(listener);
+  }
+
+  public emitWillDestroy(): void {
+    for (const listener of this.willDestroyListeners) {
+      listener();
+    }
   }
 
   public emitConsoleMessage(input: {
@@ -293,6 +310,24 @@ describe("browser automation IPC adapter", () => {
       { command: "Emulation.setFocusEmulationEnabled", params: { enabled: true } },
       { command: "Page.captureScreenshot", params: { format: "png" } },
     ]);
+  });
+
+  test("detaches an attached debugger when the guest is about to be destroyed", async () => {
+    // electron/electron#53376: a debugger left attached while the wrapper is destroyed leaves
+    // content holding a raw client pointer into freed memory; the next CDP notification or
+    // teardown force-detach then SIGSEGVs the main process.
+    const contents = new FakeWebContents(22);
+    const tab = adaptWebContents(contents);
+    await tab.sendDebugCommand?.("Page.captureScreenshot", { format: "png" });
+    expect(contents.debugger.isAttached()).toBe(true);
+
+    contents.emitWillDestroy();
+
+    expect(contents.debugger.isAttached()).toBe(false);
+    // The guest is gone for command purposes the moment its debugger detaches.
+    await expect(
+      tab.sendDebugCommand?.("Page.captureScreenshot", { format: "png" }),
+    ).rejects.toThrow(GuestGoneError);
   });
 
   test("does not attach or send to a guest whose target closed", async () => {

@@ -86,6 +86,7 @@ import {
   registerBrowserWebviewNavigationGuards,
   unregisterJAgentDeskBrowserFromHost,
   registerAttachedJAgentDeskBrowser,
+  watchJAgentDeskBrowserHostTeardown,
   setWorkspaceActiveJAgentDeskBrowserId,
   listLiveJAgentDeskBrowserTabs,
   setJAgentDeskBrowserNotResponding,
@@ -1407,6 +1408,7 @@ async function createWindow(
   mainWindow.webContents.once("destroyed", () => {
     desktopAttachments.unregisterWindow(webContentsId);
   });
+  watchJAgentDeskBrowserHostTeardown(mainWindow.webContents);
   mainWindow.on("closed", () => {
     clearTimeout(windowShowFallback);
     pendingOpenProjectStore.delete(webContentsId);

@@ -157,6 +157,11 @@ class FakeGuestDebugger extends EventEmitter {
     this.attached = true;
   }
 
+  /** What Electron's explicit Debugger::detach() does (it also emits "target closed"). */
+  public detach(): void {
+    this.closeTarget();
+  }
+
   public async sendCommand(method: string): Promise<Record<string, unknown>> {
     if (this.closed) {
       throw new Error("No target available");

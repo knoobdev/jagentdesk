@@ -14,9 +14,29 @@ const {
 
 const URL = "https://example.com/";
 
+class FakeGuestDebugger extends EventEmitter {
+  public attached = false;
+
+  public isAttached(): boolean {
+    return this.attached;
+  }
+
+  public attach(): void {
+    this.attached = true;
+  }
+
+  public detach(): void {
+    if (!this.attached) {
+      return;
+    }
+    this.attached = false;
+    this.emit("detach", {}, "target closed");
+  }
+}
+
 class FakeGuest extends EventEmitter {
   public readonly id = 7;
-  public readonly debugger = new EventEmitter();
+  public readonly debugger = new FakeGuestDebugger();
   public readonly loads: string[] = [];
   public destroyed = false;
   public crashed = false;
@@ -71,6 +91,7 @@ class FakeGuest extends EventEmitter {
   };
 
   public closeTarget(): void {
+    this.debugger.attached = false;
     this.debugger.emit("detach", {}, "target closed");
   }
 }

@@ -307,6 +307,44 @@ export function unregisterJAgentDeskBrowserHost(hostWebContentsId: number): void
   browserRegistry.unregisterHostWebContents(hostWebContentsId);
 }
 
+/**
+ * Detach the debugger of every browser guest registered to a host window (electron/electron#53376):
+ * a host dying without removing its webview elements (renderer crashed, window closed) tears the
+ * guests down through the embedder's frame tree, where an attached debugger client would dangle.
+ * Safe to call repeatedly; never throws.
+ */
+export function detachJAgentDeskBrowserDebuggersForHost(hostWebContentsId: number): void {
+  for (const registration of browserRegistry.listRegistrations()) {
+    if (registration.hostWebContentsId !== hostWebContentsId) {
+      continue;
+    }
+    const contents = allWebContents.fromId(registration.webContentsId);
+    if (!contents || contents.isDestroyed() || !contents.debugger.isAttached()) {
+      continue;
+    }
+    try {
+      contents.debugger.detach();
+    } catch {
+      // The host is going away regardless; teardown must never crash the main process.
+    }
+  }
+}
+
+/**
+ * Detach every guest debugger when a host window's webContents is destroyed. Electron's internal
+ * `will-destroy` (not in the typings) fires at the start of the host's own Destroy(), before its
+ * frame tree tears the browser guests down (electron/electron#53376): an attached guest debugger
+ * client must be gone by then, or the teardown can dereference freed memory.
+ */
+export function watchJAgentDeskBrowserHostTeardown(hostWebContents: {
+  id: number;
+  once(event: string, listener: () => void): unknown;
+}): void {
+  hostWebContents.once("will-destroy", () => {
+    detachJAgentDeskBrowserDebuggersForHost(hostWebContents.id);
+  });
+}
+
 export function getJAgentDeskBrowserScope(browserId: string): BrowserWorkspaceScope | null {
   return browserRegistry.getScope(browserId);
 }

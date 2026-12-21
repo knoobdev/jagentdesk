@@ -10,8 +10,31 @@ import {
   whenGuestSettled,
 } from "./guest-teardown.js";
 
+class FakeGuestDebugger extends EventEmitter {
+  public attached = false;
+  public detachCalls = 0;
+
+  public isAttached(): boolean {
+    return this.attached;
+  }
+
+  public attach(): void {
+    this.attached = true;
+  }
+
+  /** What Electron's Debugger::Detach does: unregister and emit `detach` ("target closed"). */
+  public detach(): void {
+    if (!this.attached) {
+      return;
+    }
+    this.attached = false;
+    this.detachCalls += 1;
+    this.emit("detach", {}, "target closed");
+  }
+}
+
 class FakeGuest extends EventEmitter {
-  public readonly debugger = new EventEmitter();
+  public readonly debugger = new FakeGuestDebugger();
   public destroyed = false;
 
   public isDestroyed(): boolean {
@@ -46,6 +69,43 @@ describe("guest teardown", () => {
     watchGuestTeardown(guest);
     expect(guest.debugger.listenerCount("detach")).toBe(1);
     expect(guest.listenerCount("destroyed")).toBe(1);
+  });
+
+  it("detaches an attached debugger when the guest is about to be destroyed", () => {
+    // electron/electron#53376: a debugger left attached while the wrapper is destroyed leaves
+    // content holding a raw client pointer into freed memory; the next CDP notification or
+    // teardown force-detach then SIGSEGVs the main process.
+    const guest = new FakeGuest();
+    watchGuestTeardown(guest);
+    guest.debugger.attach();
+    expect(guest.debugger.isAttached()).toBe(true);
+
+    guest.emit("will-destroy");
+
+    expect(guest.debugger.detachCalls).toBe(1);
+    expect(guest.debugger.isAttached()).toBe(false);
+    expect(isGuestGone(guest)).toBe(true);
+  });
+
+  it("detaches an attached debugger on destroyed as a fallback", () => {
+    const guest = new FakeGuest();
+    watchGuestTeardown(guest);
+    guest.debugger.attach();
+
+    guest.emit("destroyed");
+
+    expect(guest.debugger.detachCalls).toBe(1);
+    expect(isGuestGone(guest)).toBe(true);
+  });
+
+  it("detaching a debugger that was never attached is a no-op", () => {
+    const guest = new FakeGuest();
+    watchGuestTeardown(guest);
+
+    guest.emit("will-destroy");
+    guest.emit("destroyed");
+
+    expect(guest.debugger.detachCalls).toBe(0);
   });
 
   it("runs a task on a later macrotask only if the guest is still alive", async () => {

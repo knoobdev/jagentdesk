@@ -12,15 +12,28 @@
  * So: a `detach` with reason "target closed" or `destroyed` marks the guest gone, and
  * code that touches a guest after an await goes through {@link isGuestGone} or
  * {@link runWhenGuestSettled}.
+ *
+ * Detaching proactively: Electron leaves a `webContents.debugger` client registered with
+ * content even after the wrapper is destroyed (`~Debugger()` never detaches, see upstream
+ * electron/electron#53376). When the guest then goes away while sessions are still attached,
+ * the next CDP notification or teardown force-detach dispatches into freed memory and the
+ * whole app dies with SIGSEGV on CrBrowserMain (EXC_BAD_ACCESS at 0x10 — the beta.1 crashes).
+ * So `watchGuestTeardown` detaches the debugger itself, on the internal `will-destroy` event
+ * (fires at the start of the wrapper's Destroy(), while the guest and its agent hosts are
+ * still alive) and again on `destroyed` as a fallback.
  */
 
 interface TeardownDebugger {
+  isAttached(): boolean;
+  detach(): void;
   on(event: "detach", listener: (event: unknown, reason: string) => void): unknown;
 }
 
 export interface TeardownWatchable {
   isDestroyed(): boolean;
-  once(event: "destroyed", listener: () => void): unknown;
+  // Loose `string` on purpose: the internal `will-destroy` event (used below) is not in
+  // Electron's per-event typings, and a literal would not typecheck against them.
+  once(event: string, listener: () => void): unknown;
   readonly debugger: TeardownDebugger;
 }
 
@@ -36,16 +49,34 @@ export function watchGuestTeardown(contents: TeardownWatchable): void {
     return;
   }
   watchedGuests.add(contents);
+  // Detach while the guest and its DevTools agent hosts are still alive: an explicitly
+  // detached client is unregistered from content, so the wrapper's later destruction
+  // cannot leave a dangling client behind (electron/electron#53376).
+  contents.once("will-destroy", () => {
+    detachGuestDebugger(contents);
+  });
   contents.debugger.on("detach", (_event, reason) => {
     // Electron's only reason is "target closed" (the guest is going away, or the
-    // debugger was detached explicitly, which nothing here does).
+    // debugger was detached explicitly, which only the two handlers below do).
     if (reason === "target closed") {
       goneGuests.add(contents);
     }
   });
   contents.once("destroyed", () => {
+    detachGuestDebugger(contents);
     goneGuests.add(contents);
   });
+}
+
+/** Detach the guest's debugger without ever letting teardown throw. */
+function detachGuestDebugger(contents: TeardownWatchable): void {
+  try {
+    if (contents.debugger.isAttached()) {
+      contents.debugger.detach();
+    }
+  } catch {
+    // The guest is going away regardless; teardown must never crash the main process.
+  }
 }
 
 /** True once the guest is being torn down or is destroyed: do not call into it. */

@@ -76,6 +76,7 @@ const hostSnapshotEngines = new HostSnapshotEngineRegistry();
 interface WebContentsDebugger {
   isAttached(): boolean;
   attach(protocolVersion?: string): void;
+  detach(): void;
   sendCommand(command: string, params?: Record<string, unknown>): Promise<unknown>;
   on(event: "detach", listener: (event: unknown, reason: string) => void): unknown;
 }
@@ -155,7 +156,9 @@ interface ConsoleMessageEmitter {
       sourceId: unknown,
     ) => void,
   ): void;
-  once(event: "destroyed", listener: () => void): unknown;
+  // Loose `string` so a real Electron WebContents (whose typings have no `will-destroy`
+  // overload) still satisfies this interface for guest-teardown.ts.
+  once(event: string, listener: () => void): unknown;
 }
 
 interface BrowserAutomationWebContents extends ConsoleMessageEmitter {
