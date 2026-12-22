@@ -662,6 +662,17 @@ async function executeCdp(
   if (!target.contents.sendDebugCommand) {
     return fail(requestId, "browser_unsupported", "Raw CDP is not supported by this browser host.");
   }
+  // Chromium routes these CDP input methods to whatever element holds focus in the whole
+  // app window — the chat composer — instead of the tab (repro 2026-12-22: Input.insertText
+  // and Input.dispatchKeyEvent both committed into the focused composer). The tab-scoped
+  // browser_type / browser_keypress tools commit into the tab; nothing may bypass them.
+  if (CDP_TEXT_INPUT_METHODS.has(method)) {
+    return fail(
+      requestId,
+      "browser_unsupported",
+      `${method} commits into whatever holds focus in the whole app window (the chat composer), not this tab. Use browser_type or browser_keypress instead.`,
+    );
+  }
   try {
     const result = await target.contents.sendDebugCommand(method, params ?? {});
     let resultJson: string;
@@ -691,6 +702,29 @@ interface ResolvedTabTarget {
   browserId: string;
   contents: TabContents;
 }
+
+const CDP_TEXT_INPUT_METHODS = new Set([
+  "Input.insertText",
+  "Input.dispatchKeyEvent",
+  "Input.imeSetComposition",
+]);
+
+/**
+ * True when the page's active element accepts committed text (text input, textarea or
+ * contentEditable). Guarding text commits with this keeps Electron 41's webFrame.insertText
+ * from crashing the tab's renderer on a null active IME controller.
+ */
+const FOCUSED_EDITABLE_EXPRESSION = String.raw`(() => {
+  const element = document.activeElement;
+  if (!element) return false;
+  const tagName = element.tagName ? element.tagName.toLowerCase() : '';
+  if (tagName === 'textarea') return true;
+  if (tagName === 'input') {
+    const type = String(element.getAttribute('type') || 'text').toLowerCase();
+    return !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(type);
+  }
+  return element.isContentEditable === true;
+})()`;
 
 function executeListTabs(
   requestId: string,
@@ -1323,6 +1357,22 @@ async function executeType(
           true,
         );
       }
+    } else {
+      // Electron 41's webFrame.insertText (behind contents.insertText) crashes the tab's
+      // renderer with a null active IME controller when nothing in the page holds focus,
+      // and commits into nothing when only a non-editable element does. Mirror the ref
+      // path: require a focused editable before committing.
+      const hasFocusedEditable = await target.contents.executeJavaScript(
+        FOCUSED_EDITABLE_EXPRESSION,
+      );
+      if (hasFocusedEditable !== true) {
+        return fail(
+          requestId,
+          "browser_timeout",
+          "No focused text field to type into. Click a field first or pass a ref.",
+          true,
+        );
+      }
     }
     await target.contents.insertText(text);
     return {
@@ -1365,6 +1415,15 @@ async function executeViewInput(
       contents.reload();
       return done;
     case "text":
+      // Same Electron 41 guard as browser_type's no-ref path: committing with nothing
+      // focused crashes the tab's renderer.
+      if ((await target.contents.executeJavaScript(FOCUSED_EDITABLE_EXPRESSION)) !== true) {
+        return fail(
+          requestId,
+          "browser_unsupported",
+          "No focused text field in this tab to type into. Tap a field first.",
+        );
+      }
       await contents.insertText(input.text);
       return done;
     case "key":
