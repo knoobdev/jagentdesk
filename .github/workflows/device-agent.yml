@@ -133,7 +133,11 @@ jobs:
     strategy:
       matrix:
         include:
-          - { arch: arm64, goarch: arm64, runner: macos-15 }
+          # arm64 cross-compiles on the Intel hosted runner: the arm64 pool was
+          # refusing jobs for hours on 2026-12-22 ("not acquired by Runner" x4 on
+          # v0.14.1). Go passes -arch arm64 to clang itself and the universal SDK
+          # covers both slices; codesign signs the arm64 bundle from either host.
+          - { arch: arm64, goarch: arm64, runner: macos-15-intel }
           - { arch: x64, goarch: amd64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     steps:
