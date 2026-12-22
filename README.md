@@ -45,10 +45,12 @@ code stays on your machine, and every device pairs with the daemon first by comp
   limits for every agent account.
 - **Connected hosts, schedules and a CLI** — agents on several machines, scheduled runs, and `jagentdesk` from the terminal.
 
-**What's new in v0.13.0-beta.3 (beta):** the desktop app no longer dies with SIGSEGV after long
-sessions — a DevTools protocol notification was being dispatched into a freed `webContents.debugger`
-client when a browser tab or window went away (upstream electron/electron#53376, worked around by
-detaching the debugger before teardown). Every release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
+**What's new in v0.14.0:** the daemon no longer fails to start with "Agent message delivery
+already started without its store" (a restored finish subscription notified its caller through
+the queue before the store existed, so the daemon crash-looped on every restart), and the
+desktop app no longer dies with SIGSEGV after long sessions (upstream electron/electron#53376,
+worked around by detaching the debugger before teardown). Every
+release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
 
 ## Highlights
 

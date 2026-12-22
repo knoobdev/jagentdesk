@@ -1,9 +1,16 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.13.0-beta.3`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.14.0`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.14.0 — 2026-12-22
+
+First stable release of the 0.14.0 line: the daemon no longer fails to start when a restored
+finish subscription's child already finished (startup crash-loop), and the desktop SIGSEGV fix
+plus latest-release workflow change from v0.13.0-beta.3. Full
+notes: [docs/releases/v0.14.0.md](docs/releases/v0.14.0.md).
 
 ## v0.13.0-beta.3 — 2026-12-22
 
