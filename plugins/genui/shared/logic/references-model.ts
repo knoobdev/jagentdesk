@@ -4,7 +4,7 @@
 // throwing. A list that is still streaming ends in a half-written item; the
 // readers skip that last item quietly rather than flash an error for it.
 import type { Value } from "../core/types";
-import { isSafePaseoLink } from "./paseo-link";
+import { isSafeJAgentDeskLink } from "./jagentdesk-link";
 import { isNode, isObject, text } from "./values";
 import type { KeyValuePair } from "./content-model";
 
@@ -113,34 +113,34 @@ export function sourceLinks(items: readonly Value[]): SourceLink[] {
     const fields: Readonly<Record<string, unknown>> | null =
       typeof item === "string" ? { url: item } : isObject(item) && !isNode(item) ? item : null;
     if (fields === null) {
-      out.push({ ok: false, number, error: "Each source must be an http(s) or paseo URL or {url, title?, note?}" });
+      out.push({ ok: false, number, error: "Each source must be an http(s) or jagentdesk URL or {url, title?, note?}" });
       return;
     }
     // A streaming `{title: "…"` has not reached its url yet.
     if (fields.url === undefined && last) return;
     const raw = text(fields.url).trim();
-    const parsedUrl = parseUrl(raw, ["https", "http", "paseo"]);
-    const url = parsedUrl !== null && (parsedUrl.protocol !== "paseo:" || isSafePaseoLink(raw)) ? parsedUrl : null;
+    const parsedUrl = parseUrl(raw, ["https", "http", "jagentdesk"]);
+    const url = parsedUrl !== null && (parsedUrl.protocol !== "jagentdesk:" || isSafeJAgentDeskLink(raw)) ? parsedUrl : null;
     if (url === null) {
       out.push({
         ok: false,
         number,
-        error: raw === "" ? "This source has no url" : `Not an http(s) or paseo link: ${raw}`,
+        error: raw === "" ? "This source has no url" : `Not an http(s) or jagentdesk link: ${raw}`,
       });
       return;
     }
     const title = text(fields.title).trim();
     const note = text(fields.note).trim();
-    const isPaseo = url.protocol === "paseo:";
+    const isJAgentDesk = url.protocol === "jagentdesk:";
     const host = domainOf(url);
     const path = pathOf(url);
-    const fallbackTitle = isPaseo && path !== null ? `${host}/${path}` : host;
+    const fallbackTitle = isJAgentDesk && path !== null ? `${host}/${path}` : host;
     out.push({
       ok: true,
       number,
       href: url.href,
       title: title === "" ? fallbackTitle : title,
-      domain: isPaseo ? "Paseo" : host,
+      domain: isJAgentDesk ? "Paseo" : host,
       path: title === "" ? path : null,
       note: note === "" ? null : note,
     });

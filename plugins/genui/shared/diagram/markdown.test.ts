@@ -22,14 +22,14 @@ describe("parseInline links", () => {
     expect(parseInline("`https://paseo.sh`")).toEqual([{ kind: "code", text: "https://paseo.sh" }]);
   });
 
-  it("reads a paseo:// link", () => {
-    expect(parseInline("[Open agent](paseo://h/srv_1/agent/a1)")).toEqual([
-      { kind: "link", text: "Open agent", url: "paseo://h/srv_1/agent/a1" },
+  it("reads a jagentdesk:// link", () => {
+    expect(parseInline("[Open agent](jagentdesk://h/srv_1/agent/a1)")).toEqual([
+      { kind: "link", text: "Open agent", url: "jagentdesk://h/srv_1/agent/a1" },
     ]);
   });
 
-  it("shows a paseo:// link outside the allowlist as its text", () => {
-    expect(parseInline("[x](paseo://pair#offer=abc)")).toEqual([{ kind: "text", text: "x" }]);
+  it("shows a jagentdesk:// link outside the allowlist as its text", () => {
+    expect(parseInline("[x](jagentdesk://pair#offer=abc)")).toEqual([{ kind: "text", text: "x" }]);
   });
 
   it("shows a link with an unsafe scheme as its text", () => {

@@ -34,7 +34,7 @@ export function registerQueuePills(client: PluginClientContext): () => void {
   };
 
   const register = async (agentId: string) => {
-    const agent = client.paseo.agents.ref(agentId);
+    const agent = client.jagentdesk.agents.ref(agentId);
     if (agent.workspaceId === null) await agent.refresh();
     const workspaceId = agent.workspaceId;
     const count = queueOf(agentId).length;
@@ -52,7 +52,7 @@ export function registerQueuePills(client: PluginClientContext): () => void {
           behavior: {
             kind: "popover",
             Content: (props) => (
-              <QueuePopover {...props} send={(text) => client.paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" })} />
+              <QueuePopover {...props} send={(text) => client.jagentdesk.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" })} />
             ),
           },
         },

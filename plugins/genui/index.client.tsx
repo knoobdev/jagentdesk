@@ -94,11 +94,11 @@ export default function contribute(client: PluginClientContext) {
     description: "Enable Generative UI inline components for this agent",
     argumentHint: "[prompt]",
     context: "agent",
-    async onSubmit({ args, paseo, agent }) {
+    async onSubmit({ args, jagentdesk, agent }) {
       const prompt = args.trim()
         ? `${buildFullInstructions(true)}\n\n${args.trim()}`
         : `${buildFullInstructions(true)}\n\nAcknowledge briefly and use \`\`\`ui blocks in your replies from now on.`;
-      await paseo.agents.ref(agent.id).send(prompt);
+      await jagentdesk.agents.ref(agent.id).send(prompt);
     },
   });
 

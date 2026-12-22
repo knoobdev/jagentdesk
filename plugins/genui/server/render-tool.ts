@@ -16,8 +16,8 @@ export const renderUiTool = defineAgentTool({
     answer: z.string().min(1).describe("One plain sentence that gives the answer; shown above the UI"),
     spec: z.string().describe("The ui spec, without the ``` fence"),
   }),
-  async execute({ answer, spec }, { agent, paseo }) {
-    const checked = await specProblems(spec, (request) => loadAgentFile(paseo, agent.id, request.path, request));
+  async execute({ answer, spec }, { agent, jagentdesk }) {
+    const checked = await specProblems(spec, (request) => loadAgentFile(jagentdesk, agent.id, request.path, request));
     // Only here: prose before a render_ui call is often lost in the agent's reasoning, while a ```ui block's prose is in the reply.
     const problems =
       checked.roots !== null && actionsOnly(checked.roots)
@@ -31,14 +31,14 @@ export const renderUiTool = defineAgentTool({
     }
     const id = `genui-render-${Date.now()}-${++seq}`;
     // The answer travels in the tool input because agents often write it in their reasoning, which the user never sees.
-    await paseo.agents.ref(agent.id).timeline.append({
+    await jagentdesk.agents.ref(agent.id).timeline.append({
       type: "plugin",
       id: `${id}-answer`,
       kind: GENUI_TEXT_KIND,
       version: 1,
       data: { text: answer, phase: "complete" },
     });
-    await paseo.agents.ref(agent.id).timeline.append({
+    await jagentdesk.agents.ref(agent.id).timeline.append({
       type: "plugin",
       id,
       kind: GENUI_BLOCK_KIND,

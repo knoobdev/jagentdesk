@@ -8,7 +8,7 @@ import { collectLoads, compile, parseDataFile, type LoadedData } from "../shared
 import { COMPONENTS, componentSignature, type ComponentName } from "../shared/core/catalog";
 import { imageSize } from "./web/image";
 
-type PaseoApi = PluginHandlerContext["paseo"];
+type JAgentDeskApi = PluginHandlerContext["jagentdesk"];
 
 export const MAX_DATA_BYTES = 2 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -83,11 +83,11 @@ export function agentStorageDir(agentId: string): string {
 const cwdCache = new Map<string, { at: number; cwd: string | null }>();
 const CWD_CACHE_MS = 60_000;
 
-export async function resolveAgentCwd(paseo: PaseoApi, agentId: string): Promise<string | null> {
+export async function resolveAgentCwd(jagentdesk: JAgentDeskApi, agentId: string): Promise<string | null> {
   const cached = cwdCache.get(agentId);
   if (cached !== undefined && Date.now() - cached.at < CWD_CACHE_MS) return cached.cwd;
   try {
-    const handle = paseo.agents.ref(agentId);
+    const handle = jagentdesk.agents.ref(agentId);
     const current = handle.current();
     if (current?.cwd) {
       cwdCache.set(agentId, { at: Date.now(), cwd: current.cwd });
@@ -187,14 +187,14 @@ function tempAttempts(target: string): Attempt[] {
 }
 
 async function readAgentFile(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   requested: string,
   maxBytes: number,
 ): Promise<FileContent> {
   const storageRoot = agentStorageDir(agentId);
   await mkdir(storageRoot, { recursive: true }).catch(() => undefined);
-  const workspaceCwd = await resolveAgentCwd(paseo, agentId);
+  const workspaceCwd = await resolveAgentCwd(jagentdesk, agentId);
 
   const inside = (root: string | null, target: string): Attempt[] =>
     root !== null && contains(root, target) ? [{ root, target }] : [];
@@ -261,21 +261,21 @@ async function loadMediaWith(
 }
 
 export function loadAgentFile(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   requested: string,
   { raw = false }: { raw?: boolean } = {},
 ): Promise<LoadedData> {
-  return loadWith((target, maxBytes) => readAgentFile(paseo, agentId, target, maxBytes), requested, raw);
+  return loadWith((target, maxBytes) => readAgentFile(jagentdesk, agentId, target, maxBytes), requested, raw);
 }
 
 export function loadAgentImage(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   requested: string,
 ): Promise<LoadedImage> {
   return loadMediaWith(
-    (target, maxBytes) => readAgentFile(paseo, agentId, target, maxBytes),
+    (target, maxBytes) => readAgentFile(jagentdesk, agentId, target, maxBytes),
     requested,
     IMAGE_TYPES,
     MAX_IMAGE_BYTES,
@@ -284,12 +284,12 @@ export function loadAgentImage(
 }
 
 export function loadAgentAudio(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   requested: string,
 ): Promise<LoadedImage> {
   return loadMediaWith(
-    (target, maxBytes) => readAgentFile(paseo, agentId, target, maxBytes),
+    (target, maxBytes) => readAgentFile(jagentdesk, agentId, target, maxBytes),
     requested,
     AUDIO_TYPES,
     MAX_AUDIO_BYTES,
@@ -331,9 +331,9 @@ function resolvePluginRoot(): string {
     return cachedPluginRoot;
   }
 
-  const paseoHome = process.env.PASEO_HOME || path.join(os.homedir(), ".paseo");
+  const jagentdeskHome = process.env.JAGENTDESK_HOME || path.join(os.homedir(), ".jagentdesk");
   try {
-    const raw = readFileSync(path.join(paseoHome, "config.json"), "utf8");
+    const raw = readFileSync(path.join(jagentdeskHome, "config.json"), "utf8");
     const cfg = JSON.parse(raw) as { plugins?: Record<string, { path?: string }> };
     for (const entry of Object.values(cfg.plugins ?? {})) {
       if (typeof entry?.path === "string" && hasGallery(entry.path)) {
@@ -346,7 +346,7 @@ function resolvePluginRoot(): string {
   }
 
   try {
-    const pluginsDir = path.join(paseoHome, "plugins");
+    const pluginsDir = path.join(jagentdeskHome, "plugins");
     for (const idDir of readdirSync(pluginsDir)) {
       const idPath = path.join(pluginsDir, idDir);
       for (const revDir of readdirSync(idPath)) {

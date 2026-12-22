@@ -6,7 +6,7 @@
  * diagram: headings, paragraphs, lists, code and inline emphasis. Anything else
  * survives as plain text rather than as broken markup.
  */
-import { isSafePaseoLink } from "../logic/paseo-link";
+import { isSafeJAgentDeskLink } from "../logic/jagentdesk-link";
 
 export type Inline =
   | { kind: "text"; text: string }
@@ -60,7 +60,7 @@ export function parseInline(text: string): Inline[] {
       out.push({ kind: "code", text: piece.slice(1, -1) });
     } else if (link) {
       // Only web and mail links open; any other scheme (javascript:, file:) shows as its text.
-      out.push((/^(https?:|mailto:)/i.test(link[2]) || isSafePaseoLink(link[2])) ? { kind: "link", text: link[1], url: link[2] } : { kind: "text", text: link[1] });
+      out.push((/^(https?:|mailto:)/i.test(link[2]) || isSafeJAgentDeskLink(link[2])) ? { kind: "link", text: link[1], url: link[2] } : { kind: "text", text: link[1] });
     } else if (/^https?:\/\//.test(piece)) {
       out.push({ kind: "link", text: piece, url: piece });
     } else if ((piece.startsWith("**") && piece.endsWith("**")) || (piece.startsWith("__") && piece.endsWith("__"))) {

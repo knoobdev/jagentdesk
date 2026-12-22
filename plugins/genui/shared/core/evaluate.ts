@@ -16,7 +16,7 @@ import {
   type Kind,
 } from "./validate";
 import { defineClass } from "./define-class";
-import { isOpenableUrl } from "../logic/paseo-link";
+import { isOpenableUrl } from "../logic/jagentdesk-link";
 
 /** Longest string any operation may produce; repeated doubling would otherwise exhaust memory. */
 const MAX_STRING_LENGTH = 100_000;
@@ -590,7 +590,7 @@ const Interpreter = defineClass(
           out.push(item);
         } else if (isAction(item) && item.type !== "set") {
           // A bare action where a component belongs: render it as the Button the agent meant.
-          const text = item.type === "openUrl" ? (item.url.startsWith("paseo:") ? "Open in Paseo" : `Open ${new URL(item.url).host}`) : item.type === "copy" ? "Copy" : item.text;
+          const text = item.type === "openUrl" ? (item.url.startsWith("jagentdesk:") ? "Open in JAgentDesk" : `Open ${new URL(item.url).host}`) : item.type === "copy" ? "Copy" : item.text;
           out.push(this.node("Button", `${key}.${out.length}`, { label: text, action: [item], variant: null, icon: null }, pos));
         } else {
           throw new RuntimeError(pos, `${label} must be components or text, got ${describe(item)}`);
@@ -637,7 +637,7 @@ const Interpreter = defineClass(
         case "Queue":
           return { kind: "action", type: "queue", text };
         case "OpenUrl":
-          if (!isOpenableUrl(text)) throw new RuntimeError(first.pos, "OpenUrl needs an http(s):// URL or a safe paseo:// route (h/<server>/agent|workspace/<id>, settings/...)");
+          if (!isOpenableUrl(text)) throw new RuntimeError(first.pos, "OpenUrl needs an http(s):// URL or a safe jagentdesk:// route (h/<server>/agent|workspace/<id>, settings/...)");
           return { kind: "action", type: "openUrl", url: text };
       }
       throw new RuntimeError(call.pos, `unknown action \`${call.name}\``);

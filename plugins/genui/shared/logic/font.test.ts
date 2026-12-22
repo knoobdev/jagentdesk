@@ -64,8 +64,8 @@ describe("host monospace font resolution", () => {
 
   it("prefers theme typography, falls back to Paseo app-settings and legacy settings on web", () => {
     const store = new Map<string, string>([
-      ["@paseo:app-settings", JSON.stringify({ monoFontFamily: "BlexMono Nerd Font Mono" })],
-      ["@paseo:settings", JSON.stringify({ monoFontFamily: "Legacy Mono" })],
+      ["@jagentdesk:app-settings", JSON.stringify({ monoFontFamily: "BlexMono Nerd Font Mono" })],
+      ["@jagentdesk:settings", JSON.stringify({ monoFontFamily: "Legacy Mono" })],
     ]);
     const read = (key: string) => store.get(key) ?? null;
 
@@ -81,7 +81,7 @@ describe("host monospace font resolution", () => {
       `"BlexMono Nerd Font Mono", ${DEFAULT_WEB_MONO_FALLBACK}`,
     );
 
-    store.delete("@paseo:app-settings");
+    store.delete("@jagentdesk:app-settings");
     expect(resolveMonoFont({ theme: {}, platform: "web", readSetting: read })).toBe(
       `"Legacy Mono", ${DEFAULT_WEB_MONO_FALLBACK}`,
     );
@@ -135,7 +135,7 @@ describe("host monospace font resolution", () => {
   it("resolves combined host typography with theme priority and web storage fallback", () => {
     const store = new Map<string, string>([
       [
-        "@paseo:app-settings",
+        "@jagentdesk:app-settings",
         JSON.stringify({
           monoFontFamily: "BlexMono Nerd Font Mono",
           contentFontSize: 16,

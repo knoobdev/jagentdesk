@@ -4,7 +4,7 @@ export const DEFAULT_WEB_MONO_FALLBACK =
 export const DEFAULT_WEB_UI_FALLBACK = "ui-sans-serif, system-ui, sans-serif";
 export const DEFAULT_CONTENT_FONT_SIZE = 14;
 export const DEFAULT_CODE_FONT_SIZE = 12;
-export const HOST_SETTINGS_KEYS = ["@paseo:app-settings", "@paseo:settings"] as const;
+export const HOST_SETTINGS_KEYS = ["@jagentdesk:app-settings", "@jagentdesk:settings"] as const;
 
 const MAX_FONT_LENGTH = 200;
 const MAX_NORMALIZED_FONT_LENGTH = 420;

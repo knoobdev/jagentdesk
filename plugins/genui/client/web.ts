@@ -303,7 +303,7 @@ export function mountSandboxedAppIframe(
 
 // workspaceLayout was added in Paseo 0.19. Keep the plugin compatible with the 0.14 SDK.
 export type WorkspaceLayout = (workspaceId: string) => {
-  open(target: { panelId: "paseo/file"; params: { path: string; lineStart?: number } }): unknown;
+  open(target: { panelId: "jagentdesk/file"; params: { path: string; lineStart?: number } }): unknown;
 };
 
 const windowsRoot = /^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i;
@@ -336,7 +336,7 @@ export function openWorkspaceFile(
     // A repeated URL can be ignored after the user closes the tab. Send a fresh open each time.
     const start = Math.round(line ?? 0);
     const params = Number.isSafeInteger(start) && start > 0 ? { path, lineStart: start } : { path };
-    workspaceLayout(agent.workspaceId).open({ panelId: "paseo/file", params });
+    workspaceLayout(agent.workspaceId).open({ panelId: "jagentdesk/file", params });
     return true;
   }
 

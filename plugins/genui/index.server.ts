@@ -138,8 +138,8 @@ export default function contribute(server: PluginServerContext) {
   // Last timeline sequence seen when each agent's turn began, so a turn not started by a
   // user_message (a queued or injected prompt) does not read the previous turn's reply.
   const turnStart = new Map<string, number>();
-  server.on("agent.turn_started", async (event, { paseo }) => {
-    const page = await paseo.agents.ref(event.agent.id).timeline.refetch({ direction: "tail", limit: 1 });
+  server.on("agent.turn_started", async (event, { jagentdesk }) => {
+    const page = await jagentdesk.agents.ref(event.agent.id).timeline.refetch({ direction: "tail", limit: 1 });
     if (page.error) return;
     const last = page.entries.at(-1);
     turnStart.set(event.agent.id, last ? last.seqEnd : 0);
@@ -147,11 +147,11 @@ export default function contribute(server: PluginServerContext) {
 
   // A ```ui block that fails shows the user an error box. Send the errors back so the
   // agent rewrites the block; one attempt per user message, so a failed fix cannot loop.
-  server.on("agent.turn_ended", async (event, { paseo }) => {
+  server.on("agent.turn_ended", async (event, { jagentdesk }) => {
     if (event.outcome.kind !== "completed" || event.agent.parentAgentId) return;
     const current = await settings.read();
     if (current.status === "ready" && (!current.values.autoInstructions || !current.values.autoRepair)) return;
-    const agent = paseo.agents.ref(event.agent.id);
+    const agent = jagentdesk.agents.ref(event.agent.id);
     const page = await agent.timeline.refetch({ direction: "tail", limit: 40 });
     if (page.error) return;
     const items = page.entries.map((entry) => entry.item);
@@ -160,14 +160,14 @@ export default function contribute(server: PluginServerContext) {
     const lastUser = items.findLastIndex((item) => item.type === "user_message");
     if (lastUser >= 0 && items[lastUser].type === "user_message" && items[lastUser].text.startsWith(REPAIR_MARKER)) return;
     const reply = turnReply(page.entries, start);
-    const request = await repairRequest(reply, (req) => loadAgentFile(paseo, event.agent.id, req.path, req));
+    const request = await repairRequest(reply, (req) => loadAgentFile(jagentdesk, event.agent.id, req.path, req));
     if (request !== null) await agent.send(request);
   });
 
   // render_ui only reads files the plugin may already read and adds UI to the chat, so it needs no prompt.
-  server.on("agent.permission_requested", async ({ agent, request }, { paseo }) => {
+  server.on("agent.permission_requested", async ({ agent, request }, { jagentdesk }) => {
     if (!/^(mcp__paseo__|paseo\.)render_ui$/.test(request.name)) return;
-    await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
+    await jagentdesk.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
   });
 
   server.before("agent.session_open", async ({ request }) => {
@@ -197,32 +197,32 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
-  server.handle(loadDataRpc, ({ agentId, path, raw }, { paseo }) =>
-    loadAgentFile(paseo, agentId, path, { raw }),
+  server.handle(loadDataRpc, ({ agentId, path, raw }, { jagentdesk }) =>
+    loadAgentFile(jagentdesk, agentId, path, { raw }),
   );
-  server.handle(loadImageRpc, ({ agentId, path }, { paseo }) =>
-    loadAgentImage(paseo, agentId, path),
+  server.handle(loadImageRpc, ({ agentId, path }, { jagentdesk }) =>
+    loadAgentImage(jagentdesk, agentId, path),
   );
-  server.handle(loadAudioRpc, ({ agentId, path }, { paseo }) =>
-    loadAgentAudio(paseo, agentId, path),
+  server.handle(loadAudioRpc, ({ agentId, path }, { jagentdesk }) =>
+    loadAgentAudio(jagentdesk, agentId, path),
   );
 
-  server.handle(renderMarkdownRpc, async ({ agentId, text }, { paseo }) => {
+  server.handle(renderMarkdownRpc, async ({ agentId, text }, { jagentdesk }) => {
     const markdown = await renderReplyMarkdown(
       text,
-      (req) => loadAgentFile(paseo, agentId, req.path, req),
+      (req) => loadAgentFile(jagentdesk, agentId, req.path, req),
       findImage,
-      createProjectReader(paseo, agentId),
+      createProjectReader(jagentdesk, agentId),
     );
     return { markdown };
   });
 
-  server.handle(checkUiRpc, ({ agentId, spec }, { paseo }) =>
+  server.handle(checkUiRpc, ({ agentId, spec }, { jagentdesk }) =>
     checkSpec(
       spec,
-      (req) => loadAgentFile(paseo, agentId, req.path, req),
+      (req) => loadAgentFile(jagentdesk, agentId, req.path, req),
       findImage,
-      createProjectReader(paseo, agentId),
+      createProjectReader(jagentdesk, agentId),
     ),
   );
 
@@ -240,32 +240,32 @@ export default function contribute(server: PluginServerContext) {
   server.handle(webGeocodeRpc, ({ name, near }) => web.geocode(name, near));
   server.handle(webTileRpc, ({ z, x, y }) => web.tile(z, x, y));
 
-  server.handle(projectChangesRpc, ({ agentId, target, paths }, { paseo }) =>
-    readProjectChanges(paseo, agentId, target, paths),
+  server.handle(projectChangesRpc, ({ agentId, target, paths }, { jagentdesk }) =>
+    readProjectChanges(jagentdesk, agentId, target, paths),
   );
-  server.handle(projectPatchesRpc, ({ agentId, target, paths }, { paseo }) =>
-    readProjectPatches(paseo, agentId, target, paths),
+  server.handle(projectPatchesRpc, ({ agentId, target, paths }, { jagentdesk }) =>
+    readProjectPatches(jagentdesk, agentId, target, paths),
   );
-  server.handle(projectCommitsRpc, ({ agentId }, { paseo }) =>
-    readProjectCommits(paseo, agentId),
+  server.handle(projectCommitsRpc, ({ agentId }, { jagentdesk }) =>
+    readProjectCommits(jagentdesk, agentId),
   );
-  server.handle(projectPullRequestRpc, ({ agentId, target }, { paseo }) => {
+  server.handle(projectPullRequestRpc, ({ agentId, target }, { jagentdesk }) => {
     const parsed = parsePullRequestTarget(target);
     if (!parsed.ok) return { ok: false as const, reason: "invalid" as const, message: parsed.error };
-    return readProjectPullRequest(paseo, agentId, parsed.value);
+    return readProjectPullRequest(jagentdesk, agentId, parsed.value);
   });
-  server.handle(projectThreadsRpc, ({ agentId, ids }, { paseo }) =>
-    readProjectThreads(paseo, agentId, ids),
+  server.handle(projectThreadsRpc, ({ agentId, ids }, { jagentdesk }) =>
+    readProjectThreads(jagentdesk, agentId, ids),
   );
-  server.handle(projectEnvironmentsRpc, ({ agentId }, { paseo }) =>
-    readProjectEnvironments(paseo, agentId, false),
+  server.handle(projectEnvironmentsRpc, ({ agentId }, { jagentdesk }) =>
+    readProjectEnvironments(jagentdesk, agentId, false),
   );
-  server.handle(projectEnvironmentRpc, ({ agentId, environmentId }, { paseo }) =>
-    readProjectEnvironment(paseo, agentId, environmentId),
+  server.handle(projectEnvironmentRpc, ({ agentId, environmentId }, { jagentdesk }) =>
+    readProjectEnvironment(jagentdesk, agentId, environmentId),
   );
 
   let demoSeq = 0;
-  server.handle(appendDemoRpc, async ({ agentId, component }, { paseo }) => {
+  server.handle(appendDemoRpc, async ({ agentId, component }, { jagentdesk }) => {
     let code = DEFAULT_DEMO_SPEC;
     let name = "Estimate";
     if (component && component.trim() !== "") {
@@ -277,7 +277,7 @@ export default function contribute(server: PluginServerContext) {
       }
     }
     const id = `genui-demo-${Date.now()}-${++demoSeq}`;
-    await paseo.agents.ref(agentId).timeline.append({
+    await jagentdesk.agents.ref(agentId).timeline.append({
       type: "plugin",
       id,
       kind: GENUI_BLOCK_KIND,

@@ -223,7 +223,7 @@ function GalleryBody({
           <SpecBlockView
             code={playgroundCode}
             complete={true}
-            stateKey="paseo.genui.playground"
+            stateKey="jagentdesk.genui.playground"
             scope="gallery"
             send={sendPreview}
             openFile={null}
@@ -450,7 +450,7 @@ function GalleryExampleCard({
     <SpecBlockView
       code={source}
       complete={true}
-      stateKey={`paseo.genui.gallery:${file}`}
+      stateKey={`jagentdesk.genui.gallery:${file}`}
       scope="gallery"
       send={send}
       openFile={null}

@@ -7,15 +7,15 @@ describe("spawned-agent instruction preference", () => {
     expect(genuiSettings.schema.parse({}).skipSpawnedAgents).toBe(false);
   });
   it("keeps existing behavior when disabled", () => {
-    expect(shouldSkipSpawnedAgent(false, { "paseo.parent-agent-id": "parent" })).toBe(false);
+    expect(shouldSkipSpawnedAgent(false, { "jagentdesk.parent-agent-id": "parent" })).toBe(false);
   });
   it("skips child agents only when enabled", () => {
-    expect(shouldSkipSpawnedAgent(true, { "paseo.parent-agent-id": "parent" })).toBe(true);
+    expect(shouldSkipSpawnedAgent(true, { "jagentdesk.parent-agent-id": "parent" })).toBe(true);
     expect(shouldSkipSpawnedAgent(true)).toBe(false);
-    expect(shouldSkipSpawnedAgent(true, { "paseo.parent-agent-id": "" })).toBe(false);
+    expect(shouldSkipSpawnedAgent(true, { "jagentdesk.parent-agent-id": "" })).toBe(false);
   });
   it("keeps the reference for user-facing usage-router handoffs", () => {
-    expect(shouldSkipSpawnedAgent(true, { "paseo.parent-agent-id": "parent", "usage-router": "handoff" })).toBe(false);
+    expect(shouldSkipSpawnedAgent(true, { "jagentdesk.parent-agent-id": "parent", "usage-router": "handoff" })).toBe(false);
   });
 });
 

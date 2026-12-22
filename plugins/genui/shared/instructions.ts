@@ -135,7 +135,7 @@ export const WEB_LOOKUPS_OFF =
 
 export const AGENT_INSTRUCTIONS_WEB_OFF = AGENT_INSTRUCTIONS.replace(MAP_EXAMPLE, WEB_LOOKUPS_OFF);
 
-export const GENUI_MARKER = "[paseo-plugin-genui]";
+export const GENUI_MARKER = "[genui]";
 
 export function buildFullInstructions(webLookups: boolean, extraFolders: readonly string[] = []): string {
   return [

@@ -32,9 +32,9 @@ import {
   setExtraLoadFolders,
 } from "../server/data-source";
 
-type PaseoApi = PluginHandlerContext["paseo"];
+type PaseoApi = PluginHandlerContext["jagentdesk"];
 
-describe("paseo-plugin-genui core, instructions, and gallery", () => {
+describe("genui core, instructions, and gallery", () => {
   it("compiles every example in the agent instructions cleanly", () => {
     for (const section of [
       UI_REFERENCE,
@@ -97,42 +97,42 @@ describe("paseo-plugin-genui core, instructions, and gallery", () => {
     expect(buttons.map((b) => b.props.label)).toEqual(["Open docs.google.com", "Go", "Copy"]);
   });
 
-  it("accepts a paseo:// OpenUrl and rejects other schemes", () => {
+  it("accepts a jagentdesk:// OpenUrl and rejects other schemes", () => {
     const run = (url: string) => {
       const compiled = compile(`Button("Go", OpenUrl("${url}"))`);
       return evaluate(compiled.program!, initialState(compiled.program!)).diagnostics;
     };
-    expect(run("paseo://h/srv_1/agent/a1")).toEqual([]);
+    expect(run("jagentdesk://h/srv_1/agent/a1")).toEqual([]);
     expect(run("javascript:alert(1)")).not.toEqual([]);
     expect(run("file:///etc/passwd")).not.toEqual([]);
-    expect(run("paseo://pair#offer=abc")).not.toEqual([]);
-    expect(run("paseo://h/srv_1/agent/a1?x=1")).not.toEqual([]);
+    expect(run("jagentdesk://pair#offer=abc")).not.toEqual([]);
+    expect(run("jagentdesk://h/srv_1/agent/a1?x=1")).not.toEqual([]);
   });
 
-  it("keeps paseo:// links in List and Sources markdown fallback and distinguishes untitled paseo Sources", () => {
+  it("keeps jagentdesk:// links in List and Sources markdown fallback and distinguishes untitled jagentdesk Sources", () => {
     expect(
-      specToMarkdown('List([{title: "Agent", action: OpenUrl("paseo://h/srv_1/agent/a1")}])'),
-    ).toBe("- [Agent](paseo://h/srv_1/agent/a1)");
+      specToMarkdown('List([{title: "Agent", action: OpenUrl("jagentdesk://h/srv_1/agent/a1")}])'),
+    ).toBe("- [Agent](jagentdesk://h/srv_1/agent/a1)");
 
     const sourcesMd = specToMarkdown(
-      'Sources(["paseo://h/srv_1/agent/a1", "paseo://h/srv_1/agent/a2", {url: "paseo://h/srv_1/agent/a3", title: "Reviewer"}, "javascript:alert(1)"])',
+      'Sources(["jagentdesk://h/srv_1/agent/a1", "jagentdesk://h/srv_1/agent/a2", {url: "jagentdesk://h/srv_1/agent/a3", title: "Reviewer"}, "javascript:alert(1)"])',
     );
-    expect(sourcesMd).toContain("1. [h/srv_1/agent/a1](paseo://h/srv_1/agent/a1)");
-    expect(sourcesMd).toContain("2. [h/srv_1/agent/a2](paseo://h/srv_1/agent/a2)");
-    expect(sourcesMd).toContain("3. [Reviewer](paseo://h/srv_1/agent/a3) — Paseo");
-    expect(sourcesMd).toContain("4. javascript:alert(1) _(not an http(s) or paseo link)_");
+    expect(sourcesMd).toContain("1. [h/srv_1/agent/a1](jagentdesk://h/srv_1/agent/a1)");
+    expect(sourcesMd).toContain("2. [h/srv_1/agent/a2](jagentdesk://h/srv_1/agent/a2)");
+    expect(sourcesMd).toContain("3. [Reviewer](jagentdesk://h/srv_1/agent/a3) — JAgentDesk");
+    expect(sourcesMd).toContain("4. javascript:alert(1) _(not an http(s) or jagentdesk link)_");
 
     const parsed = sourceLinks([
-      "paseo://h/srv_1/agent/a1",
-      "paseo://h/srv_1/agent/a2",
-      { url: "paseo://h/srv_1/agent/a3", title: "Reviewer" },
+      "jagentdesk://h/srv_1/agent/a1",
+      "jagentdesk://h/srv_1/agent/a2",
+      { url: "jagentdesk://h/srv_1/agent/a3", title: "Reviewer" },
       "https://docs.example.com/intro",
     ]);
     expect(parsed).toEqual([
       {
         ok: true,
         number: 1,
-        href: "paseo://h/srv_1/agent/a1",
+        href: "jagentdesk://h/srv_1/agent/a1",
         title: "h/srv_1/agent/a1",
         domain: "Paseo",
         path: "srv_1/agent/a1",
@@ -141,7 +141,7 @@ describe("paseo-plugin-genui core, instructions, and gallery", () => {
       {
         ok: true,
         number: 2,
-        href: "paseo://h/srv_1/agent/a2",
+        href: "jagentdesk://h/srv_1/agent/a2",
         title: "h/srv_1/agent/a2",
         domain: "Paseo",
         path: "srv_1/agent/a2",
@@ -150,7 +150,7 @@ describe("paseo-plugin-genui core, instructions, and gallery", () => {
       {
         ok: true,
         number: 3,
-        href: "paseo://h/srv_1/agent/a3",
+        href: "jagentdesk://h/srv_1/agent/a3",
         title: "Reviewer",
         domain: "Paseo",
         path: null,

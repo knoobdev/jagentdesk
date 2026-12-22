@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@jagentdesk/plugin";
-import { openExternalUrl, useAgent, usePaseo, type PluginTimelineItemProps } from "@jagentdesk/plugin/client";
+import { openExternalUrl, useAgent, useJAgentDesk, type PluginTimelineItemProps } from "@jagentdesk/plugin/client";
 import { Icon, copyText, useRevealedText, useToast } from "@jagentdesk/plugin/client/react-native";
 import { Markdown } from "@jagentdesk/plugin/client/ui";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -567,7 +567,7 @@ export function TimelineBlockItem({
   playAudio: UiRuntime["playAudio"];
   workspaceLayout?: WorkspaceLayout;
 }) {
-  const paseo = usePaseo();
+  const jagentdesk = useJAgentDesk();
   const agent = useAgent(agentId, ({ cwd, workspaceId }) => ({ cwd, workspaceId }));
   const toast = useToast();
   const openFile = useCallback(
@@ -583,13 +583,13 @@ export function TimelineBlockItem({
     [agent, workspaceLayout, toast],
   );
   const { language, code, complete, fenceIndex, messageId } = item.data;
-  const stateKey = `paseo.genui:${agentId}:${messageId ?? timestamp.getTime()}:${fenceIndex}`;
+  const stateKey = `jagentdesk.genui:${agentId}:${messageId ?? timestamp.getTime()}:${fenceIndex}`;
 
   const send = useCallback(
     async (text: string) => {
-      await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
+      await jagentdesk.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
     },
-    [paseo, agentId],
+    [jagentdesk, agentId],
   );
 
   if (language === "app") {

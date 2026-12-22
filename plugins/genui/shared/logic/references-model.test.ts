@@ -38,11 +38,11 @@ describe("sourceLinks", () => {
 
     expect(links[0]).toMatchObject({
       ok: false,
-      error: "Not an http(s) or paseo link: javascript:alert(1)",
+      error: "Not an http(s) or jagentdesk link: javascript:alert(1)",
     });
     expect(links[1]).toMatchObject({
       ok: false,
-      error: "Not an http(s) or paseo link: ftp://example.com/file",
+      error: "Not an http(s) or jagentdesk link: ftp://example.com/file",
     });
   });
 

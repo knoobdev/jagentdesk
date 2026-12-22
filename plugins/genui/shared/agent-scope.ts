@@ -1,6 +1,6 @@
 /** Session labels are on the open request, before the agent has run a turn. */
 export function shouldSkipSpawnedAgent(enabled: boolean, labels: Readonly<Record<string, string>> = {}): boolean {
-  return enabled && Boolean(labels["paseo.parent-agent-id"]?.trim()) && labels["usage-router"] !== "handoff";
+  return enabled && Boolean(labels["jagentdesk.parent-agent-id"]?.trim()) && labels["usage-router"] !== "handoff";
 }
 
 /** Metadata key that marks an agent whose instructions are added when its session opens. */

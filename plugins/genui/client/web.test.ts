@@ -61,7 +61,7 @@ describe("openWorkspaceFile", () => {
     }
     expect(layout).toHaveBeenCalledWith("demo");
     expect(open.mock.calls).toEqual(
-      Array(3).fill([{ panelId: "paseo/file", params: { path, lineStart: 10 } }]),
+      Array(3).fill([{ panelId: "jagentdesk/file", params: { path, lineStart: 10 } }]),
     );
   });
 
@@ -76,14 +76,14 @@ describe("openWorkspaceFile", () => {
   ])("opens %s with %s without adding a source line", (cwd, file, path) => {
     const open = vi.fn();
     expect(openWorkspaceFile(file, undefined, { ...agent, cwd }, () => ({ open }))).toBe(true);
-    expect(open).toHaveBeenCalledExactlyOnceWith({ panelId: "paseo/file", params: { path } });
+    expect(open).toHaveBeenCalledExactlyOnceWith({ panelId: "jagentdesk/file", params: { path } });
   });
 
   it("omits invalid source lines instead of sending invalid panel params", () => {
     const open = vi.fn();
     for (const line of [0, -1, Infinity]) {
       expect(openWorkspaceFile("file.ts", line, agent, () => ({ open }))).toBe(true);
-      expect(open).toHaveBeenLastCalledWith({ panelId: "paseo/file", params: { path: "/work/tree/file.ts" } });
+      expect(open).toHaveBeenLastCalledWith({ panelId: "jagentdesk/file", params: { path: "/work/tree/file.ts" } });
     }
   });
 

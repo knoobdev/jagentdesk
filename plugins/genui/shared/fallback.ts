@@ -70,7 +70,7 @@ export function findFences(lines: readonly string[]): Fence[] {
 
 function appPointer(html: string): string {
   const title = /<title>([^<]{1,120})<\/title>/i.exec(html)?.[1]?.trim();
-  return `_Interactive app${title ? `: ${title}` : ""}. Open this reply in Paseo to use it._`;
+  return `_Interactive app${title ? `: ${title}` : ""}. Open this reply in JAgentDesk to use it._`;
 }
 
 async function uiMarkdown(spec: string, load: Loader, find: ImageFinder | undefined, project: ProjectReader | undefined): Promise<string> {

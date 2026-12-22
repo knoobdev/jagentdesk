@@ -35,7 +35,7 @@ import {
 import { lastMessage } from "../shared/core/thread-activity";
 import { resolveAgentCwd } from "./data-source";
 
-type PaseoApi = PluginHandlerContext["paseo"];
+type JAgentDeskApi = PluginHandlerContext["jagentdesk"];
 
 const execFileAsync = promisify(execFile);
 
@@ -442,7 +442,7 @@ function demoEnvironments(): EnvironmentsResult {
 }
 
 export async function readProjectChanges(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   rawTarget: string | null,
   rawPaths: readonly string[] | null,
@@ -456,7 +456,7 @@ export async function readProjectChanges(
 
   if (isSyntheticGalleryAgent(agentId)) return demoChanges(target, filter);
 
-  const cwd = await resolveAgentCwd(paseo, agentId);
+  const cwd = await resolveAgentCwd(jagentdesk, agentId);
   if (!cwd) return demoChanges(target, filter);
 
   const gitInfo = await detectGitBranches(cwd);
@@ -579,19 +579,19 @@ function parseUnifiedPatches(rawDiff: string): FilePatch[] {
 }
 
 export async function readProjectPatches(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   rawTarget: string | null,
   paths: readonly string[],
 ): Promise<PatchesResult> {
-  const changes = await readProjectChanges(paseo, agentId, rawTarget, paths);
+  const changes = await readProjectChanges(jagentdesk, agentId, rawTarget, paths);
   if (!changes.ok) return changes;
   return { ok: true, patches: changes.patches };
 }
 
-export async function readProjectCommits(paseo: PaseoApi, agentId: string): Promise<CommitsResult> {
+export async function readProjectCommits(jagentdesk: JAgentDeskApi, agentId: string): Promise<CommitsResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoCommits();
-  const cwd = await resolveAgentCwd(paseo, agentId);
+  const cwd = await resolveAgentCwd(jagentdesk, agentId);
   if (!cwd) return demoCommits();
 
   const gitInfo = await detectGitBranches(cwd);
@@ -644,12 +644,12 @@ export async function readProjectCommits(paseo: PaseoApi, agentId: string): Prom
 }
 
 export async function readProjectPullRequest(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   target: PullRequestTarget = { kind: "branch" },
 ): Promise<PullRequestResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoPullRequest();
-  const cwd = await resolveAgentCwd(paseo, agentId);
+  const cwd = await resolveAgentCwd(jagentdesk, agentId);
   // A target that names its repository needs no checkout: gh reads it from anywhere.
   const named = target.kind === "number" && target.repo !== null;
   if (!cwd && target.kind === "branch") return demoPullRequest();
@@ -798,13 +798,13 @@ function parentAgentOf(agent: { runtimeInfo?: unknown; labels?: Record<string, s
 }
 
 export async function readProjectThreads(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   ids: readonly string[] | null,
 ): Promise<ThreadsResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoThreads(ids);
   try {
-    const { entries } = await paseo.agents.list();
+    const { entries } = await jagentdesk.agents.list();
     const byId = new Map(entries.map((entry) => [entry.agent.id, entry.agent]));
     const own = byId.get(agentId) ?? null;
     const targetAgents =
@@ -825,7 +825,7 @@ export async function readProjectThreads(
         }
         let latestText: string | null = null;
         try {
-          const tl = await paseo.agents.ref(agent.id).timeline.refetch({ limit: 10 });
+          const tl = await jagentdesk.agents.ref(agent.id).timeline.refetch({ limit: 10 });
           for (let i = tl.entries.length - 1; i >= 0; i--) {
             const entry = tl.entries[i];
             if (entry && entry.item.type === "assistant_message") {
@@ -868,15 +868,15 @@ export async function readProjectThreads(
 }
 
 export async function readProjectEnvironments(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   withDetails: boolean,
 ): Promise<EnvironmentsResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoEnvironments();
   try {
     const [workspacesRes, agentsRes] = await Promise.all([
-      paseo.workspaces.list(),
-      paseo.agents.list(),
+      jagentdesk.workspaces.list(),
+      jagentdesk.agents.list(),
     ]);
     const ownAgent = agentsRes.entries.find((e) => e.agent.id === agentId)?.agent ?? null;
     const ownWorkspace =
@@ -1003,7 +1003,7 @@ async function readWorkspaceDetail(
 }
 
 export async function readProjectEnvironment(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
   environmentId: string,
 ): Promise<EnvironmentDetailResult> {
@@ -1014,21 +1014,21 @@ export async function readProjectEnvironment(
       if (match?.detail) return match.detail;
     }
   }
-  const workspaces = await paseo.workspaces.list();
+  const workspaces = await jagentdesk.workspaces.list();
   const ws = workspaces.entries.find((w) => w.id === environmentId);
   if (!ws) return { ok: false, reason: "not-found", message: "Workspace not found" };
   return readWorkspaceDetail(ws.id, ws.workspaceDirectory);
 }
 
 export function createProjectReader(
-  paseo: PaseoApi,
+  jagentdesk: JAgentDeskApi,
   agentId: string,
 ): (request: ProjectRequest) => Promise<ProjectResult> {
   return (request) => {
     switch (request.kind) {
       case "changes":
         return readProjectChanges(
-          paseo,
+          jagentdesk,
           agentId,
           request.target.kind === "commit"
             ? request.target.sha
@@ -1038,13 +1038,13 @@ export function createProjectReader(
           request.paths,
         );
       case "commits":
-        return readProjectCommits(paseo, agentId);
+        return readProjectCommits(jagentdesk, agentId);
       case "pullRequest":
-        return readProjectPullRequest(paseo, agentId, request.target);
+        return readProjectPullRequest(jagentdesk, agentId, request.target);
       case "threads":
-        return readProjectThreads(paseo, agentId, request.ids);
+        return readProjectThreads(jagentdesk, agentId, request.ids);
       case "environments":
-        return readProjectEnvironments(paseo, agentId, true);
+        return readProjectEnvironments(jagentdesk, agentId, true);
     }
   };
 }

@@ -24,7 +24,7 @@ function setup(skipSpawnedAgents: boolean) {
 
 const config = { provider: "claude", cwd: "/tmp" };
 const openBase = { agentId: "a1", tools: [], env: {}, mcpServers: {} };
-const child = { "paseo.parent-agent-id": "parent" };
+const child = { "jagentdesk.parent-agent-id": "parent" };
 
 // What a host gives the plugin, by version: 0.14/0.15 have neither field, 0.16/0.17 have metadata,
 // 0.18+ have metadata and workspaceId and honor appendSystemPrompt at open.
