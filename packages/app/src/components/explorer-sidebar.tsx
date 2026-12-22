@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { useAnimatedStyle, useSharedValue, runOnJS } from "react-native-reanimated";
 import { Gesture } from "react-native-gesture-handler";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { ScrollView } from "@/components/ui/scroll-view";
 import { X } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import {
@@ -567,54 +568,61 @@ function ExplorerSidebarContent({
       >
         <TitlebarDragRegion />
         <View style={styles.tabsContainer}>
-          {isGit && (
-            <ExplorerTabButton
-              tab="changes"
-              active={coreTab === "changes"}
-              label={t("workspace.tabs.explorer.changes")}
-              onTabPress={handleCoreTabPress}
-              testID="explorer-tab-changes"
-            />
-          )}
-          <ExplorerTabButton
-            tab="files"
-            active={coreTab === "files"}
-            label={t("workspace.tabs.explorer.files")}
-            onTabPress={handleCoreTabPress}
-            testID="explorer-tab-files"
-          />
-          {ledgerSupported && (
-            <ExplorerTabButton
-              tab="ledger"
-              active={coreTab === "ledger"}
-              label={t("continuity.ledger.tab")}
-              onTabPress={handleCoreTabPress}
-              testID="explorer-tab-ledger"
-            />
-          )}
-          <ProgressExplorerTabButton
-            supported={progressSupported}
-            active={coreTab === "progress"}
-            onTabPress={handleCoreTabPress}
-          />
-          {isGit && showPrTab && (
-            <ExplorerTabButton
-              tab="pr"
-              active={coreTab === "pr"}
-              label={prTabLabel}
-              onTabPress={handleCoreTabPress}
-              testID="explorer-tab-pr"
-            >
-              <PullRequestTabIcon
-                forge={prPane.forge}
-                size={13}
-                color={
-                  resolvedTab === "pr" ? theme.colors.foreground : theme.colors.foregroundMuted
-                }
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.tabsScroll}
+            contentContainerStyle={styles.tabsScrollContent}
+          >
+            {isGit && (
+              <ExplorerTabButton
+                tab="changes"
+                active={coreTab === "changes"}
+                label={t("workspace.tabs.explorer.changes")}
+                onTabPress={handleCoreTabPress}
+                testID="explorer-tab-changes"
               />
-            </ExplorerTabButton>
-          )}
-          <BuiltinInspectorTabButtons builtin={builtin} />
+            )}
+            <ExplorerTabButton
+              tab="files"
+              active={coreTab === "files"}
+              label={t("workspace.tabs.explorer.files")}
+              onTabPress={handleCoreTabPress}
+              testID="explorer-tab-files"
+            />
+            {ledgerSupported && (
+              <ExplorerTabButton
+                tab="ledger"
+                active={coreTab === "ledger"}
+                label={t("continuity.ledger.tab")}
+                onTabPress={handleCoreTabPress}
+                testID="explorer-tab-ledger"
+              />
+            )}
+            <ProgressExplorerTabButton
+              supported={progressSupported}
+              active={coreTab === "progress"}
+              onTabPress={handleCoreTabPress}
+            />
+            {isGit && showPrTab && (
+              <ExplorerTabButton
+                tab="pr"
+                active={coreTab === "pr"}
+                label={prTabLabel}
+                onTabPress={handleCoreTabPress}
+                testID="explorer-tab-pr"
+              >
+                <PullRequestTabIcon
+                  forge={prPane.forge}
+                  size={13}
+                  color={
+                    resolvedTab === "pr" ? theme.colors.foreground : theme.colors.foregroundMuted
+                  }
+                />
+              </ExplorerTabButton>
+            )}
+            <BuiltinInspectorTabButtons builtin={builtin} />
+          </ScrollView>
         </View>
         <View style={styles.headerRightSection}>
           {!hasRightWindowControls && (
@@ -855,6 +863,15 @@ const styles = StyleSheet.create((theme) => ({
   },
   tabsContainer: {
     flexDirection: "row",
+    gap: theme.spacing[1],
+    flex: 1,
+    minWidth: 0,
+  },
+  tabsScroll: {
+    flex: 1,
+  },
+  tabsScrollContent: {
+    alignItems: "center",
     gap: theme.spacing[1],
   },
   tab: {
