@@ -394,6 +394,12 @@ export const ru: TranslationResources = {
       loadMore: "Загрузить больше",
     },
   },
+  archivedAgents: {
+    title: "Архивированные агенты",
+    empty: "Нет архивированных агентов",
+    loading: "Загрузка...",
+    loadFailed: "Не удалось загрузить архивированных агентов: {{message}}",
+  },
   agentList: {
     fallbackTitle: "Новая сессия",
     dateSections: {
@@ -907,6 +913,7 @@ export const ru: TranslationResources = {
         exitFocusMode: "Выйти из режима фокусировки",
         splitRight: "Разделить панель справа",
         splitDown: "Разделить панель вниз",
+        reopenClosedTab: "Открыть закрытую вкладку снова",
         terminalProfilesMenu: "Terminal profiles",
         editTerminalProfiles: "Edit profiles…",
         pinTarget: "Закрепить",

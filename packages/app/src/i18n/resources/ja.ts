@@ -381,6 +381,12 @@ export const ja: TranslationResources = {
       loadMore: "さらに読み込む",
     },
   },
+  archivedAgents: {
+    title: "アーカイブ済みエージェント",
+    empty: "アーカイブ済みエージェントはありません",
+    loading: "読み込み中...",
+    loadFailed: "アーカイブ済みエージェントを読み込めませんでした: {{message}}",
+  },
   agentList: {
     fallbackTitle: "新しいセッション",
     dateSections: {
@@ -892,6 +898,7 @@ export const ja: TranslationResources = {
         exitFocusMode: "フォーカスモードを終了",
         splitRight: "右にペインを分割",
         splitDown: "下にペインを分割",
+        reopenClosedTab: "閉じたタブを再度開く",
         terminalProfilesMenu: "ターミナルプロファイル",
         editTerminalProfiles: "プロファイルを編集…",
         pinTarget: "ピン留め",

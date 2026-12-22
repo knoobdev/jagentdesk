@@ -1460,6 +1460,16 @@ const AgentDirectoryFilterSchema = z.object({
   includeArchived: z.boolean().optional(),
   requiresAttention: z.boolean().optional(),
   thinkingOptionId: z.string().nullable().optional(),
+  // COMPAT(archivedAgentsFilter): added in v0.14.1, remove gate after 2027-06-08.
+  // Only agents of this workspace. Without it a history request spans every workspace.
+  workspaceId: z.string().optional(),
+  // COMPAT(archivedAgentsFilter): added in v0.14.1, remove gate after 2027-06-08.
+  // Only agents with an `archivedAt`, so a host without the field would answer with its
+  // active agents too — clients gate the archived-agents list on the matching feature flag.
+  archivedOnly: z.boolean().optional(),
+  // COMPAT(archivedAgentsFilter): added in v0.14.1, remove gate after 2027-06-08.
+  // Drops agents whose labels address a parent: subagents archive with their parent.
+  excludeSubagents: z.boolean().optional(),
 });
 
 export const DeleteAgentRequestMessageSchema = z.object({
@@ -1792,7 +1802,7 @@ export const FetchAgentsRequestMessageSchema = z.object({
   sort: z
     .array(
       z.object({
-        key: z.enum(["status_priority", "created_at", "updated_at", "title"]),
+        key: z.enum(["status_priority", "created_at", "updated_at", "title", "archived_at"]),
         direction: z.enum(["asc", "desc"]),
       }),
     )
@@ -1886,7 +1896,7 @@ export const FetchAgentHistoryRequestMessageSchema = z.object({
   sort: z
     .array(
       z.object({
-        key: z.enum(["status_priority", "created_at", "updated_at", "title"]),
+        key: z.enum(["status_priority", "created_at", "updated_at", "title", "archived_at"]),
         direction: z.enum(["asc", "desc"]),
       }),
     )
@@ -5798,6 +5808,10 @@ export const ServerInfoStatusPayloadSchema = z
         worktreeRestore: z.boolean().optional(),
         // COMPAT(workspaceRecovery): added in v0.1.105, remove after 2027-01-11 once daemon floor >= v0.1.105.
         workspaceRecovery: z.boolean().optional(),
+        // COMPAT(archivedAgentsFilter): added in v0.14.1, remove gate after 2027-06-08.
+        // The host filters agent history by workspace / archivedOnly / excludeSubagents, so
+        // clients can list a workspace's archived agents without pulling active agents too.
+        archivedAgentsFilter: z.boolean().optional(),
         // COMPAT(workspaceArchiveUndo): added in v0.15.3, remove gate after 2027-05-06.
         workspaceArchiveUndo: z.boolean().optional(),
         // COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.

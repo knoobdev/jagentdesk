@@ -376,6 +376,12 @@ export const ptBR: TranslationResources = {
       loadMore: "Carregar mais",
     },
   },
+  archivedAgents: {
+    title: "Agentes arquivados",
+    empty: "Nenhum agente arquivado",
+    loading: "Carregando...",
+    loadFailed: "Não foi possível carregar os agentes arquivados: {{message}}",
+  },
   agentList: {
     fallbackTitle: "Nova sessão",
     dateSections: {
@@ -884,6 +890,7 @@ export const ptBR: TranslationResources = {
         exitFocusMode: "Sair do modo de foco",
         splitRight: "Dividir painel à direita",
         splitDown: "Dividir painel abaixo",
+        reopenClosedTab: "Reabrir aba fechada",
         terminalProfilesMenu: "Perfis de terminal",
         editTerminalProfiles: "Editar perfis…",
         pinTarget: "Fixar",

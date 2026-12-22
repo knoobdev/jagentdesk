@@ -369,6 +369,12 @@ export const en = {
       loadMore: "Load more",
     },
   },
+  archivedAgents: {
+    title: "Archived agents",
+    empty: "No archived agents",
+    loading: "Loading...",
+    loadFailed: "Could not load archived agents: {{message}}",
+  },
   agentList: {
     fallbackTitle: "New session",
     dateSections: {
@@ -875,6 +881,7 @@ export const en = {
         exitFocusMode: "Exit focus mode",
         splitRight: "Split pane right",
         splitDown: "Split pane down",
+        reopenClosedTab: "Reopen closed tab",
         terminalProfilesMenu: "Terminal profiles",
         editTerminalProfiles: "Edit profiles…",
         pinTarget: "Pin",

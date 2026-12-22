@@ -374,6 +374,12 @@ export const zhCN: TranslationResources = {
       loadMore: "加载更多",
     },
   },
+  archivedAgents: {
+    title: "已归档的智能体",
+    empty: "没有已归档的智能体",
+    loading: "加载中...",
+    loadFailed: "无法加载已归档的智能体：{{message}}",
+  },
   agentList: {
     fallbackTitle: "新会话",
     dateSections: {
@@ -878,6 +884,7 @@ export const zhCN: TranslationResources = {
         exitFocusMode: "退出专注模式",
         splitRight: "向右拆分窗格",
         splitDown: "向下拆分窗格",
+        reopenClosedTab: "重新打开已关闭的标签页",
         terminalProfilesMenu: "Terminal profiles",
         editTerminalProfiles: "Edit profiles…",
         pinTarget: "固定",

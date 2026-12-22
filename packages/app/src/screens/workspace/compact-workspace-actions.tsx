@@ -1,8 +1,9 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { Portal } from "@gorhom/portal";
-import { Archive, Copy, Ellipsis, Globe, Import, Settings } from "lucide-react-native";
+import { Archive, Copy, Ellipsis, Globe, Import, RotateCcw, Settings } from "lucide-react-native";
 import { View } from "react-native";
-import { router, type Href } from "expo-router";import { useTranslation } from "react-i18next";
+import { router, type Href } from "expo-router";
+import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   DropdownMenu,
@@ -13,6 +14,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
+import { useArchivedAgentsMenu } from "@/archived-agents";
 import { useActiveWorkspaceArchive } from "@/hooks/use-active-workspace-archive";
 import { usePluginWorkspaceMenu } from "@/plugins/buttons/view";
 import { GUMLOOP_COMPACT_ACTIONS_HOST } from "@/components/gumloop-shell/sidebar-state";
@@ -32,12 +34,14 @@ const ThemedCopy = withUnistyles(Copy);
 const ThemedGlobe = withUnistyles(Globe);
 const ThemedImport = withUnistyles(Import);
 const ThemedSettings = withUnistyles(Settings);
+const ThemedRotateCcw = withUnistyles(RotateCcw);
 const muted = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const IMPORT_ICON = <ThemedImport size={18} uniProps={muted} />;
 const COPY_ICON = <ThemedCopy size={18} uniProps={muted} />;
 const SETTINGS_ICON = <ThemedSettings size={18} uniProps={muted} />;
 const NEW_BROWSER_ICON = <ThemedGlobe size={18} uniProps={muted} />;
 const ARCHIVE_ICON = <ThemedArchive size={18} uniProps={muted} />;
+const REOPEN_CLOSED_ICON = <ThemedRotateCcw size={18} uniProps={muted} />;
 /** Only the focused workspace portals, so retained workspaces never stack menus in the header. */
 export function CompactHeaderActionsPortal({
   enabled,
@@ -86,6 +90,8 @@ export function CompactWorkspaceActions({
   copyPathDisabled,
   currentBranchName,
   onCopyBranchName,
+  canReopenClosedTab,
+  onReopenClosedTab,
   showCreateBrowserTab,
   onCreateBrowser,
   showWorkspaceSetup,
@@ -101,6 +107,8 @@ export function CompactWorkspaceActions({
   copyPathDisabled: boolean;
   currentBranchName: string | null;
   onCopyBranchName: () => void;
+  canReopenClosedTab: boolean;
+  onReopenClosedTab: () => void;
   showCreateBrowserTab: boolean;
   onCreateBrowser: () => void;
   showWorkspaceSetup: boolean;
@@ -124,7 +132,16 @@ export function CompactWorkspaceActions({
   const handleArchiveWorkspace = useCallback(() => {
     archive();
   }, [archive]);
-  const pages = useMemo(() => [...scripts.pages, ...plugins.pages], [scripts.pages, plugins.pages]);
+  const archivedAgents = useArchivedAgentsMenu(
+    useMemo(
+      () => ({ serverId: scriptsInput.serverId, workspaceId: scriptsInput.workspaceId }),
+      [scriptsInput.serverId, scriptsInput.workspaceId],
+    ),
+  );
+  const pages = useMemo(
+    () => [...scripts.pages, ...plugins.pages, ...archivedAgents.pages],
+    [scripts.pages, plugins.pages, archivedAgents.pages],
+  );
   const label = scripts.needsAttention
     ? t("workspace.header.actions.workspaceActionsUnhealthy")
     : t("workspace.header.actions.workspaceActions");
@@ -169,6 +186,15 @@ export function CompactWorkspaceActions({
         <DropdownMenuItem onSelect={onImport} disabled={importDisabled} leading={IMPORT_ICON}>
           {t("workspace.header.actions.importSession")}
         </DropdownMenuItem>
+        <DropdownMenuItem
+          testID="workspace-header-reopen-closed-tab"
+          leading={REOPEN_CLOSED_ICON}
+          disabled={!canReopenClosedTab}
+          onSelect={onReopenClosedTab}
+        >
+          {t("workspace.tabs.actions.reopenClosedTab")}
+        </DropdownMenuItem>
+        {archivedAgents.trigger}
         {showWorkspaceSetup ? (
           <>
             <DropdownMenuSeparator />

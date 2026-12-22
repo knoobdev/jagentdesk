@@ -380,6 +380,12 @@ export const fr: TranslationResources = {
       loadMore: "Charger plus",
     },
   },
+  archivedAgents: {
+    title: "Agents archivés",
+    empty: "Aucun agent archivé",
+    loading: "Chargement...",
+    loadFailed: "Impossible de charger les agents archivés : {{message}}",
+  },
   agentList: {
     fallbackTitle: "Nouvelle session",
     dateSections: {
@@ -891,6 +897,7 @@ export const fr: TranslationResources = {
         exitFocusMode: "Quitter le mode concentration",
         splitRight: "Diviser le panneau \u00E0 droite",
         splitDown: "Diviser le panneau vers le bas",
+        reopenClosedTab: "Rouvrir l'onglet fermé",
         terminalProfilesMenu: "Profils de terminal",
         editTerminalProfiles: "Modifier les profils",
         pinTarget: "Épingler",

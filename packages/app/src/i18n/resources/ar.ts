@@ -388,6 +388,12 @@ export const ar: TranslationResources = {
       loadMore: "تحميل المزيد",
     },
   },
+  archivedAgents: {
+    title: "الوكلاء المؤرشفون",
+    empty: "لا يوجد وكلاء مؤرشفون",
+    loading: "جارٍ التحميل...",
+    loadFailed: "تعذّر تحميل الوكلاء المؤرشفين: {{message}}",
+  },
   agentList: {
     fallbackTitle: "جلسة جديدة",
     dateSections: {
@@ -894,6 +900,7 @@ export const ar: TranslationResources = {
         exitFocusMode: "إنهاء وضع التركيز",
         splitRight: "تقسيم الجزء الأيمن",
         splitDown: "تقسيم الجزء لأسفل",
+        reopenClosedTab: "إعادة فتح علامة التبويب المغلقة",
         terminalProfilesMenu: "Terminal profiles",
         editTerminalProfiles: "Edit profiles…",
         pinTarget: "تثبيت",

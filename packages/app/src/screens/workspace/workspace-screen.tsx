@@ -19,6 +19,11 @@ import { usePendingWorkspaceOpen } from "@/stores/workspace-layout-store";
 import { BuiltinWorkspaceHeaderControls } from "@/plugins/builtin/surfaces";
 import { usePluginWorkspaceMenu } from "@/plugins/buttons/view";
 import { useActiveWorkspaceArchive } from "@/hooks/use-active-workspace-archive";
+import { runAgentUnarchive } from "@/hooks/use-unarchive-agent";
+import {
+  selectCanReopenClosedTab,
+  useWorkspaceClosedTabsStore,
+} from "@/stores/workspace-closed-tabs-store";
 import { usePrPaneData } from "@/git/pull-request-panel";
 import { COMPACT_CONTENT_WIDTH } from "@/constants/layout";
 import { findPaneById, collectAllPanes } from "@/stores/workspace-layout-store";
@@ -1966,6 +1971,12 @@ function WorkspaceScreenContent({
         return;
       }
 
+      // Reopen stack: a closed tab can be re-opened from the compact header's ⋯ menu. Tabs whose
+      // state closing destroyed (terminal, browser) re-open as fresh tabs of the same kind.
+      if (input.target) {
+        useWorkspaceClosedTabsStore.getState().pushClosedTab(persistenceKey, input.target);
+      }
+
       if (input.target?.kind === "agent") {
         unpinWorkspaceAgent(persistenceKey, input.target.agentId);
         hideWorkspaceAgent(persistenceKey, input.target.agentId);
@@ -2551,6 +2562,53 @@ function WorkspaceScreenContent({
       openWorkspaceTabFocused(persistenceKey, { kind: "browser", browserId });
     },
     [focusWorkspacePane, openWorkspaceTabFocused, persistenceKey],
+  );
+
+  /** Re-opens the most recently closed tab; tabs whose state closing destroyed come back fresh. */
+  const handleReopenClosedTab = useCallback(() => {
+    if (!persistenceKey) {
+      return;
+    }
+    const entry = useWorkspaceClosedTabsStore.getState().popClosedTab(persistenceKey);
+    if (!entry) {
+      return;
+    }
+    const target = entry.target;
+    if (target.kind === "browser") {
+      handleCreateBrowserTab();
+      return;
+    }
+    if (target.kind === "terminal") {
+      handleCreateTerminal();
+      return;
+    }
+    if (target.kind === "agent") {
+      useWorkspaceLayoutStore.getState().unhideAgent(persistenceKey, target.agentId);
+      const agent =
+        useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(target.agentId) ??
+        null;
+      // Closing a top-level agent tab archives it; refreshAgent brings it back.
+      if (agent?.archivedAt) {
+        void runAgentUnarchive({
+          serverId: normalizedServerId,
+          agentId: target.agentId,
+          client,
+          isConnected,
+        }).catch(() => undefined);
+      }
+    }
+    openWorkspaceTabFocused(persistenceKey, target);
+  }, [
+    client,
+    handleCreateBrowserTab,
+    handleCreateTerminal,
+    isConnected,
+    normalizedServerId,
+    openWorkspaceTabFocused,
+    persistenceKey,
+  ]);
+  const canReopenClosedTab = useWorkspaceClosedTabsStore((state) =>
+    selectCanReopenClosedTab(state.closed, persistenceKey),
   );
 
   const handleOpenUrlInBrowserTab = useCallback(
@@ -3854,6 +3912,8 @@ function WorkspaceScreenContent({
           copyPathDisabled={!workspaceDirectory}
           currentBranchName={currentBranchName}
           onCopyBranchName={handleCopyBranchName}
+          canReopenClosedTab={canReopenClosedTab}
+          onReopenClosedTab={handleReopenClosedTab}
           showCreateBrowserTab={showCreateBrowserTab}
           onCreateBrowser={handleCreateBrowserTab}
           showWorkspaceSetup={showWorkspaceSetup}
@@ -3883,6 +3943,8 @@ function WorkspaceScreenContent({
       workspaceDirectory,
       currentBranchName,
       handleCopyBranchName,
+      canReopenClosedTab,
+      handleReopenClosedTab,
       showCreateBrowserTab,
       handleCreateBrowserTab,
       showWorkspaceSetup,

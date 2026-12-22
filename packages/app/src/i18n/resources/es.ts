@@ -377,6 +377,12 @@ export const es: TranslationResources = {
       loadMore: "Cargar más",
     },
   },
+  archivedAgents: {
+    title: "Agentes archivados",
+    empty: "No hay agentes archivados",
+    loading: "Cargando...",
+    loadFailed: "No se pudieron cargar los agentes archivados: {{message}}",
+  },
   agentList: {
     fallbackTitle: "Nueva sesión",
     dateSections: {
@@ -887,6 +893,7 @@ export const es: TranslationResources = {
         exitFocusMode: "Salir del modo de concentración",
         splitRight: "Panel dividido a la derecha",
         splitDown: "Dividir panel hacia abajo",
+        reopenClosedTab: "Volver a abrir la pestaña cerrada",
         terminalProfilesMenu: "Terminal profiles",
         editTerminalProfiles: "Edit profiles…",
         pinTarget: "Fijar",

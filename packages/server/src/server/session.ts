@@ -153,7 +153,7 @@ import { loadPersistedConfig } from "./persisted-config.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@jagentdesk/protocol/error-utils";
 import { getAgentStatusPriority } from "@jagentdesk/protocol/agent-state-bucket";
-import { getParentAgentIdFromLabels } from "@jagentdesk/protocol/agent-labels";
+import { getParentAgentIdFromLabels, isDelegatedAgent } from "@jagentdesk/protocol/agent-labels";
 import {
   type WorkspaceGitRuntimeSnapshot,
   type WorkspaceGitService,
@@ -495,7 +495,13 @@ function beginAgentDeleteIfSupported(agentStorage: AgentStorage, agentId: string
   }
 }
 
-const FETCH_AGENTS_SORT_KEYS = ["status_priority", "created_at", "updated_at", "title"] as const;
+const FETCH_AGENTS_SORT_KEYS = [
+  "status_priority",
+  "created_at",
+  "updated_at",
+  "title",
+  "archived_at",
+] as const;
 
 export function resolveWaitForFinishError(options: {
   status: "permission" | "error" | "idle";
@@ -7240,6 +7246,19 @@ export class Session {
       ),
       includeUnavailablePersisted: request.type === "fetch_agent_history_request",
     });
+    // COMPAT(archivedAgentsFilter): the archived-agents menu narrows on the host, so a client
+    // lists a workspace's archived agents without paging through every other workspace too.
+    if (filter?.workspaceId !== undefined) {
+      agents = agents.filter((agent) => agent.workspaceId === filter.workspaceId);
+    }
+    if (filter?.archivedOnly) {
+      agents = agents.filter(
+        (agent) => agent.archivedAt !== undefined && agent.archivedAt !== null,
+      );
+    }
+    if (filter?.excludeSubagents) {
+      agents = agents.filter((agent) => !isDelegatedAgent(agent));
+    }
     const activePlacementsByWorkspaceId =
       scope === "active" ? await this.buildActiveProjectPlacementsByWorkspaceId() : null;
     if (activePlacementsByWorkspaceId) {
@@ -7398,6 +7417,8 @@ export class Session {
           return Date.parse(agent.createdAt);
         case "updated_at":
           return Date.parse(agent.updatedAt);
+        case "archived_at":
+          return agent.archivedAt ? Date.parse(agent.archivedAt) : 0;
         case "title":
           return agent.title?.toLocaleLowerCase() ?? "";
       }
