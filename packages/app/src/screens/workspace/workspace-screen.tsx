@@ -3852,6 +3852,15 @@ function WorkspaceScreenContent({
           importDisabled={!canOpenImportSheet}
           onCopyPath={handleCopyWorkspacePath}
           copyPathDisabled={!workspaceDirectory}
+          currentBranchName={currentBranchName}
+          onCopyBranchName={handleCopyBranchName}
+          showCreateBrowserTab={showCreateBrowserTab}
+          onCreateBrowser={handleCreateBrowserTab}
+          showWorkspaceSetup={showWorkspaceSetup}
+          onOpenSetupTab={handleOpenSetupTab}
+          createTerminalDisabled={createTerminalDisabled}
+          onCreateTerminal={handleCreateTerminal}
+          onCreateTerminalWithProfile={handleCreateTerminalWithProfile}
         />
       </>
     ),
@@ -3872,6 +3881,15 @@ function WorkspaceScreenContent({
       canOpenImportSheet,
       handleCopyWorkspacePath,
       workspaceDirectory,
+      currentBranchName,
+      handleCopyBranchName,
+      showCreateBrowserTab,
+      handleCreateBrowserTab,
+      showWorkspaceSetup,
+      handleOpenSetupTab,
+      createTerminalDisabled,
+      handleCreateTerminal,
+      handleCreateTerminalWithProfile,
     ],
   );
   const tabSwitcherProps = useMemo(
