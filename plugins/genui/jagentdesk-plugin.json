@@ -1,0 +1,9 @@
+{
+  "kind": "builtin",
+  "id": "genui",
+  "name": "Generative UI",
+  "description": "Agents answer with charts, diagrams, maps, plans and forms rendered inline in the chat.",
+  "defaultEnabled": true,
+  "requires": [],
+  "builtinOrder": 40
+}

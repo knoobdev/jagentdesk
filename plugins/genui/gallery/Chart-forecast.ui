@@ -1,0 +1,6 @@
+Card("Forecast comparison · example", [
+  Chart("line", ["0 min", "1 min", "2 min", "3 min", "4 min", "5 min"], {
+    Forecast: [1.850, 1.852, 1.854, 1.857, 1.859, 1.860],
+    Actual: [1.854, 1.856, 1.858, 1.861, 1.863, 1.864]
+  })
+])

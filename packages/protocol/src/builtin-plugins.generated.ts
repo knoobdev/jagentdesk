@@ -47,6 +47,7 @@ export const BUNDLED_PLUGIN_IDS = [
   "zai-usage-source",
   "cloudflared-tunnel",
   "tailscale-funnel",
+  "genui",
 ] as const;
 export const BUILTIN_PLUGIN_IDS = [...STATIC_BUILTIN_PLUGIN_IDS, ...BUNDLED_PLUGIN_IDS] as const;
 export const GENERATED_BUILTIN_MANIFESTS = [
@@ -374,6 +375,14 @@ export const GENERATED_BUILTIN_MANIFESTS = [
     name: "Tailscale Funnel",
     description: "Expose a local HTTP service at a public URL through Tailscale Funnel.",
     defaultEnabled: false,
+    requires: [],
+  },
+  {
+    id: "genui",
+    name: "Generative UI",
+    description:
+      "Agents answer with charts, diagrams, maps, plans and forms rendered inline in the chat.",
+    defaultEnabled: true,
     requires: [],
   },
 ] as const;

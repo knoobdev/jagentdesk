@@ -17,6 +17,7 @@
     "**/*.gen.tsx",
     "scratchpad/**",
     "packages/server/vendor/**",
-    "packages/react-native-enriched-markdown/**"
+    "packages/react-native-enriched-markdown/**",
+    "plugins/genui/**"
   ]
 }

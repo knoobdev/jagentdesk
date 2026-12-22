@@ -67,6 +67,7 @@ export const BUILTIN_PLUGIN_FEATURES = {
   // Plugin tunnel providers (ADR-0079): server_info carries `tunnelProviders` when any is on.
   "cloudflared-tunnel": [],
   "tailscale-funnel": [],
+  genui: [],
   docker: ["docker"],
   clusters: ["clusters"],
   databases: ["databases"],
