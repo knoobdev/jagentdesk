@@ -45,11 +45,11 @@ code stays on your machine, and every device pairs with the daemon first by comp
   limits for every agent account.
 - **Connected hosts, schedules and a CLI** — agents on several machines, scheduled runs, and `jagentdesk` from the terminal.
 
-**What's new in v0.14.0:** the daemon no longer fails to start with "Agent message delivery
-already started without its store" (a restored finish subscription notified its caller through
-the queue before the store existed, so the daemon crash-looped on every restart), and the
-desktop app no longer dies with SIGSEGV after long sessions (upstream electron/electron#53376,
-worked around by detaching the debugger before teardown). Every
+**What's new in v0.14.1:** the Generative UI plugin shipped in v0.14.0 actually renders now (its
+hooks still destructured the Paseo SDK and crashed on every turn), Claude Opus 5.6 and Sonnet 5.6
+join the model manifest, the mobile ⋯ menu becomes the full Workspace actions sheet (reopen
+closed tab and archived agents included), and agent browser typing can no longer reach the chat
+composer or crash the tab. Every
 release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
 
 ## Highlights

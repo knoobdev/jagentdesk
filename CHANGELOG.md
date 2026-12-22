@@ -1,9 +1,18 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.14.0`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.14.1`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.14.1 — 2026-12-22
+
+Second release of the 0.14.0 line: the Generative UI plugin shipped in v0.14.0 actually renders
+now (its hooks still destructured the Paseo SDK and crashed on every turn), Claude Opus 5.6 and
+Sonnet 5.6 join the model manifest, the mobile compact header's ⋯ menu becomes the full Workspace
+actions sheet (closing the last two gaps: reopen closed tab and archived agents), and two
+browser input-safety fixes stop agent typing from reaching the chat composer or crashing the
+tab. Full notes: [docs/releases/v0.14.1.md](docs/releases/v0.14.1.md).
 
 ## v0.14.0 — 2026-12-22
 

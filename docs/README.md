@@ -1,11 +1,11 @@
 # JAgentDesk docs
 
 Docs for people working on JAgentDesk. User-facing guides live in [`public-docs/`](../public-docs/index.md);
-release notes live in [`releases/`](releases/v0.14.0.md).
+release notes live in [`releases/`](releases/v0.14.1.md).
 
 ## Product
 
-- [product.md](product.md) — what JAgentDesk is, who it is for, what ships in v0.14.0.
+- [product.md](product.md) — what JAgentDesk is, who it is for, what ships in v0.14.1.
 - [glossary.md](glossary.md) — the terms to use; the UI label wins.
 - [paseo-port/0.19.0.md](paseo-port/0.19.0.md) — Paseo 0.19.0 port ledger (ADR-0087).
 - [paseo-port/0.19.1.md](paseo-port/0.19.1.md) — Paseo 0.19.1 port ledger (ADR-0087).
@@ -14,7 +14,7 @@ release notes live in [`releases/`](releases/v0.14.0.md).
 - [paseo-port/0.20.1-0.20.2-and-main.md](paseo-port/0.20.1-0.20.2-and-main.md) — Paseo 0.20.1/0.20.2 + main port ledger (ADR-0092).
 - [paseo-port/0.20.3-and-main.md](paseo-port/0.20.3-and-main.md) — Paseo 0.20.3 + main port ledger (ADR-0092).
 - [paseo-port/0.22.1.md](paseo-port/0.22.1.md) — Paseo 0.22.1 port ledger, in progress (ADR-0092).
-- [releases/v0.14.0.md](releases/v0.14.0.md) — release notes for v0.14.0.
+- [releases/v0.14.1.md](releases/v0.14.1.md) — release notes for v0.14.1.
 - [releases/v0.13.0-beta.3.md](releases/v0.13.0-beta.3.md) — release notes for v0.13.0-beta.3.
 - [releases/v0.13.0-beta.1.md](releases/v0.13.0-beta.1.md) — release notes for v0.13.0-beta.1.
 - [releases/v0.12.5.md](releases/v0.12.5.md) — release notes for v0.12.5.
