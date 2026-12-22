@@ -95,7 +95,10 @@ import {
   type ProgressShellCall,
 } from "./progress/progress-service.js";
 import { PROGRESS_INSTRUCTION } from "./progress/instructions.js";
-import { AGENT_MESSAGE_FORMAT_INSTRUCTION } from "./agent-messages/guidance.js";
+import {
+  AGENT_MESSAGE_FORMAT_INSTRUCTION,
+  HARNESS_TAGS_INSTRUCTION,
+} from "./agent-messages/guidance.js";
 import { AgentDetachedService } from "./detached/detached-service.js";
 import { composeSystemPromptParts } from "./system-prompt.js";
 import {
@@ -8961,8 +8964,7 @@ export class AgentManager {
       if (action?.kind === "note") {
         // Marked as a system notice, so the app does not show it as something the person typed.
         void this.steerAgentRun(agentId, formatSystemNotificationPrompt(action.text)).then(
-          (result) =>
-            this.logger.info({ agentId, steer: result.status }, "loop_breaker_note_sent"),
+          (result) => this.logger.info({ agentId, steer: result.status }, "loop_breaker_note_sent"),
           (error) => this.logger.warn({ agentId, err: String(error) }, "loop_breaker_note_failed"),
         );
       } else if (action?.kind === "stop") {
@@ -8972,7 +8974,8 @@ export class AgentManager {
           this.recordTimeline(agentId, { type: "notification", level: "warning", message });
           void this.cancelAgentRun(agentId).then(
             () => this.logger.info({ agentId }, "loop_breaker_turn_stopped"),
-            (error) => this.logger.warn({ agentId, err: String(error) }, "loop_breaker_stop_failed"),
+            (error) =>
+              this.logger.warn({ agentId, err: String(error) }, "loop_breaker_stop_failed"),
           );
         });
       }
@@ -9375,8 +9378,7 @@ export class AgentManager {
     // Paseo #11161: voice mode delivers its `speak` tool even when agent tools are off; the
     // MCP endpoint then serves a voice-only catalog, so the tool prompts stay off.
     const voiceActive = this.hasActiveVoiceTools(agentId);
-    const shouldInjectMcp =
-      Boolean(this.mcpBaseUrl) && (generalEnabled || voiceActive);
+    const shouldInjectMcp = Boolean(this.mcpBaseUrl) && (generalEnabled || voiceActive);
     const mcpBaseUrl = shouldInjectMcp ? this.mcpBaseUrl : null;
     const agentTools = generalEnabled && Boolean(mcpBaseUrl);
     const mcpAuthToken = shouldInjectMcp ? this.mcpTokenRegistry.issue(agentId) : null;
@@ -9428,6 +9430,7 @@ export class AgentManager {
         options.sessionLedgerTool ? SESSION_LEDGER_INSTRUCTION : undefined,
         options.sessionLedgerTool ? PROGRESS_INSTRUCTION : undefined,
         options.sessionLedgerTool ? AGENT_MESSAGE_FORMAT_INSTRUCTION : undefined,
+        options.sessionLedgerTool ? HARNESS_TAGS_INSTRUCTION : undefined,
         options.sessionLedgerTool && this.lessonLearningEnabled() ? LESSON_INSTRUCTION : undefined,
       ) ?? "";
     const operatorContext = this.operatorContext.trim();

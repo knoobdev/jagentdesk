@@ -59,3 +59,16 @@ export const AGENT_MESSAGE_FORMAT_INSTRUCTION = [
   'kind="external-message" comes from an outside service (Slack, Telegram, GitHub, GitLab, MCP servers), ' +
     'kind="change-request-update" from a pull request JAgentDesk watches.',
 ].join(" ");
+
+/**
+ * Harness plumbing (background work results, system updates) reaches the model as XML blocks in
+ * user messages. Models pick the tag names up and echo them into user-visible replies, where they
+ * read as broken markup — the user sees a stray `<background-result>` tag in the chat.
+ */
+export const HARNESS_TAGS_INSTRUCTION = [
+  "User messages may contain harness XML blocks such as " +
+    '`<background-result kind="shell" id="…" state="completed">…</background-result>` (a background ' +
+    "task's result) or `<system-update>`; they are plumbing, not text the user wrote.",
+  "Never quote or repeat harness XML tags in your replies — refer to the outcome in plain words " +
+    '(for example "the background task finished"), not as a tag.',
+].join(" ");

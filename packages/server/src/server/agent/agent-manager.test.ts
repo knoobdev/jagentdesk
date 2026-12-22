@@ -2912,6 +2912,49 @@ test("createAgent injects daemon append system prompt at runtime only", async ()
   expect(record?.config).not.toHaveProperty("daemonAppendSystemPrompt");
 });
 
+test("daemon append system prompt tells agents not to echo harness XML tags", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storagePath = join(workdir, "agents");
+  const storage = new AgentStorage(storagePath, logger);
+  const jagentdeskTools: JAgentDeskToolCatalog = {
+    tools: new Map(),
+    getTool: () => undefined,
+    executeTool: async () => {
+      throw new Error("No tools registered in test catalog");
+    },
+  };
+  const client = new TestAgentClient();
+  const manager = new AgentManager({
+    clients: {
+      codex: client,
+    },
+    registry: storage,
+    logger,
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+    jagentdeskToolCatalogFactory: () => jagentdeskTools,
+    idFactory: () => "00000000-0000-4000-8000-000000000105",
+  });
+
+  try {
+    await manager.createAgent(
+      {
+        provider: "codex",
+        cwd: workdir,
+      },
+      undefined,
+      { workspaceId: undefined },
+    );
+    const prompt = client.createdConfigs[0]?.daemonAppendSystemPrompt ?? "";
+    // The tag names are the exact strings models echo into replies (observed: an assistant
+    // message that told the user to wait for `<background-result>`), so they must be named.
+    expect(prompt).toContain("harness XML blocks");
+    expect(prompt).toContain("<background-result");
+    expect(prompt).toContain("Never quote or repeat harness XML tags");
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("daemon append system prompt is injected into Pi configs", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
   const storagePath = join(workdir, "agents");
