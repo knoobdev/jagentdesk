@@ -50,9 +50,10 @@ import { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
 import { HostCapabilityService } from "./host-capabilities/service.js";
 import { closeAgentMessageDelivery } from "./agent/agent-prompt.js";
 import {
+  configureFinishSubscriptions,
   FinishSubscriptionStore,
-  restoreFinishSubscriptions,
   hasOutstandingFinishSubscriptions,
+  reconcileRestoredFinishSubscriptions,
   recheckFinishFollowers,
   setRemoteDelegationProbe,
   suspendFinishNotifications,
@@ -1448,30 +1449,13 @@ export async function createJAgentDeskDaemon(
     agentManager.updateProviderRegistry(nextAgentManagerState);
   };
   logger.info({ elapsed: elapsed() }, "Agent storage initialized");
-  // Reconcile after startup continuation admission so a running child is observed through its next finish.
-  await restoreFinishSubscriptions({
-    agentManager,
-    store: FinishSubscriptionStore.forHome(config.jagentdeskHome, logger),
-    reconcile: async (record, signal, subscriptionIds) => {
-      await restartRecovery.waitForResume(record.childAgentId, signal);
-      signal.throwIfAborted();
-      await setupFinishNotification({
-        agentManager,
-        agentStorage,
-        childAgentId: record.childAgentId,
-        callerAgentId: record.callerAgentId,
-        requireParentOwnership: record.requireParentOwnership,
-        restoredSubscriptionId: record.id,
-        restoredSubscriptionIds: subscriptionIds,
-        restoredFollowingSince: record.followingSince,
-        logger,
-      }).ready;
-    },
-    isArchived: async (agentId) => Boolean((await agentStorage.get(agentId))?.archivedAt),
-    logger,
-  }).catch((error: unknown) => {
-    logger.error({ err: error }, "Failed to restore finish subscriptions");
-  });
+  // Register the finish subscription store before anything can follow a child. Reconciling
+  // saved subscriptions happens after the durable agent message store exists (WebSocket
+  // startup below): a restored subscription whose child already finished notifies the caller
+  // through the queue, and prompting an agent before the store is configured fails daemon
+  // startup ("Agent message delivery already started without its store").
+  const finishSubscriptionStore = FinishSubscriptionStore.forHome(config.jagentdeskHome, logger);
+  configureFinishSubscriptions(agentManager, finishSubscriptionStore);
   await bootstrapWorkspaceRegistries({
     serverId,
     jagentdeskHome: config.jagentdeskHome,
@@ -2963,6 +2947,34 @@ export async function createJAgentDeskDaemon(
             await wsServer.agentMessages.start({
               waitForResume: (agentId) =>
                 restartRecovery.waitForResume(agentId, new AbortController().signal),
+            });
+            // Reconcile after startup continuation admission (restart recovery prepared above)
+            // and only now that the durable agent message store exists: a restored subscription
+            // whose child already finished notifies the caller through the queue, which must not
+            // happen before the store is configured (previously failed startup with
+            // "Agent message delivery already started without its store").
+            await reconcileRestoredFinishSubscriptions({
+              agentManager,
+              store: finishSubscriptionStore,
+              reconcile: async (record, signal, subscriptionIds) => {
+                await restartRecovery.waitForResume(record.childAgentId, signal);
+                signal.throwIfAborted();
+                await setupFinishNotification({
+                  agentManager,
+                  agentStorage,
+                  childAgentId: record.childAgentId,
+                  callerAgentId: record.callerAgentId,
+                  requireParentOwnership: record.requireParentOwnership,
+                  restoredSubscriptionId: record.id,
+                  restoredSubscriptionIds: subscriptionIds,
+                  restoredFollowingSince: record.followingSince,
+                  logger,
+                }).ready;
+              },
+              isArchived: async (agentId) => Boolean((await agentStorage.get(agentId))?.archivedAt),
+              logger,
+            }).catch((error: unknown) => {
+              logger.error({ err: error }, "Failed to restore finish subscriptions");
             });
             restartRecovery.resumePending();
             await changeRequestWatches.start();

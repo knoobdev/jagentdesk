@@ -93,7 +93,10 @@ export class FinishSubscriptionStore {
     const next = this.writes.then(async () => {
       const records = update(await this.load());
       await fs.mkdir(path.dirname(this.filePath), { recursive: true });
-      await writeJsonFileAtomic(this.filePath, { version: 1, subscriptions: records });
+      await writeJsonFileAtomic(this.filePath, {
+        version: 1,
+        subscriptions: records,
+      });
       this.cache = records;
       return undefined;
     });
@@ -234,12 +237,18 @@ export interface RestoreFinishSubscriptionsParams {
   logger: Logger;
 }
 
-/** Reconcile saved local children and deliver their outcomes just like live observations. */
-export async function restoreFinishSubscriptions(
+/**
+ * Reconcile saved local children and deliver their outcomes just like live observations.
+ * Call only after the durable agent message store is configured (WebSocket startup):
+ * reconciliation may notify callers through the queue, and prompting an agent before
+ * the store exists fails daemon startup ("Agent message delivery already started
+ * without its store").
+ */
+export async function reconcileRestoredFinishSubscriptions(
   params: RestoreFinishSubscriptionsParams,
 ): Promise<number> {
-  configureFinishSubscriptions(params.agentManager, params.store);
-  const state = states.get(params.agentManager)!;
+  const state = states.get(params.agentManager);
+  if (!state) throw new Error("Finish subscriptions were not configured for this agent manager");
   let restored = 0;
   const groups = new Map<string, FinishSubscriptionRecord[]>();
   for (const record of await params.store.list()) {
@@ -279,6 +288,14 @@ export async function restoreFinishSubscriptions(
   }
   if (restored) params.logger.info({ restored }, "Restored local finish subscriptions");
   return restored;
+}
+
+/** Register the store, then reconcile saved subscriptions (test and simple callers). */
+export async function restoreFinishSubscriptions(
+  params: RestoreFinishSubscriptionsParams,
+): Promise<number> {
+  configureFinishSubscriptions(params.agentManager, params.store);
+  return reconcileRestoredFinishSubscriptions(params);
 }
 
 export function hasOutstandingFinishSubscriptions(agentManager: object, agentId: string): boolean {
