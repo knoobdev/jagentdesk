@@ -2142,7 +2142,8 @@ function createToolCatalog(
     "list_hosts",
     {
       title: "List hosts",
-      description: "List this daemon and saved connected hosts.",
+      description:
+        'List this daemon and the other hosts whose agents you can call. Pass a host\'s serverId to create_agent, send_agent_prompt, list_agents, get_agent_status, get_agent_activity, list_workspaces or create_workspace to act on that host; only a host with status "connected" answers right away.',
       inputSchema: {},
     },
     async () => {
@@ -2152,11 +2153,14 @@ function createToolCatalog(
         structuredContent: {
           hosts: ensureValidJson([
             { serverId: directory.self.serverId, label: directory.self.label, status: "connected" },
-            ...directory.hosts.map((host) => ({
-              serverId: host.serverId,
-              label: host.label,
-              status: host.status,
-            })),
+            // A disabled registration is not callable, so it is not listed (spec 39.4).
+            ...directory.hosts
+              .filter((host) => host.enabled)
+              .map((host) => ({
+                serverId: host.serverId,
+                label: host.label,
+                status: host.status,
+              })),
           ]),
         },
       };
@@ -2403,7 +2407,7 @@ function createToolCatalog(
           "computer sleeps or goes offline and the work should go on elsewhere: remote_run sends the " +
           "file with the workspace to a device or SSH target, and a provider CLI there can continue " +
           "from it as a background job, for example " +
-          "`codex exec --skip-git-repo-check \"$(cat .jagentdesk/handoff.md)\"`. Read the result later " +
+          '`codex exec --skip-git-repo-check "$(cat .jagentdesk/handoff.md)"`. Read the result later ' +
           "with remote_job_output. This call does not use a model.",
         inputSchema: { path: z.string().min(1).max(512).optional() },
         outputSchema: {
@@ -2432,7 +2436,11 @@ function createToolCatalog(
           "and the most imported files with what they export. Call it first in a project you do not " +
           "know, instead of listing the tree or opening files to look around.",
         inputSchema: {
-          under: z.string().max(512).optional().describe("Only this folder, relative to the workspace."),
+          under: z
+            .string()
+            .max(512)
+            .optional()
+            .describe("Only this folder, relative to the workspace."),
           maxTokens: z.number().int().min(200).max(6000).optional().describe("Default 1500."),
         },
       },

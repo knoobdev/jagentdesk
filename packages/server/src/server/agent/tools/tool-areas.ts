@@ -71,7 +71,14 @@ const GROUP_SPECS: GroupSpec[] = [
     id: "browser",
     about:
       "Web pages in the built-in browser: open a URL, read the page, click, type into inputs, scroll, reload, screenshot of the page, console errors. Use it to test a web app.",
-    lead: ["browser_navigate", "browser_new_tab", "browser_snapshot", "browser_click", "browser_fill", "browser_screenshot"],
+    lead: [
+      "browser_navigate",
+      "browser_new_tab",
+      "browser_snapshot",
+      "browser_click",
+      "browser_fill",
+      "browser_screenshot",
+    ],
     owns: (name) => name.startsWith("browser_"),
   },
   {
@@ -110,10 +117,13 @@ const GROUP_SPECS: GroupSpec[] = [
   {
     id: "agents",
     about:
-      "Other AI agents: hand a task or a review to a new agent (Claude, Codex, any provider), send it a message, see how far it is, stop it.",
-    lead: ["create_agent", "send_agent_prompt", "get_agent_status", "list_agents"],
+      "Other AI agents, on this host or on another host: hand a task or a review to a new agent (Claude, Codex, any provider), send it a message, see how far it is, stop it. Agents on other hosts can be called too: list_hosts gives each host's serverId.",
+    lead: ["create_agent", "send_agent_prompt", "get_agent_status", "list_agents", "list_hosts"],
     owns: (name) =>
-      /(^|_)agents?(_|$)/.test(name) || name.includes("permission") || name === "list_child_providers",
+      /(^|_)agents?(_|$)/.test(name) ||
+      name.includes("permission") ||
+      name === "list_child_providers" ||
+      name === "list_hosts",
   },
   {
     id: "schedule",
@@ -132,7 +142,8 @@ const GROUP_SPECS: GroupSpec[] = [
   },
   {
     id: "docker",
-    about: "Docker containers and images: list running containers, read a container's logs, run, stop, build.",
+    about:
+      "Docker containers and images: list running containers, read a container's logs, run, stop, build.",
     owns: (name) => name.startsWith("docker_"),
   },
   {
@@ -142,7 +153,8 @@ const GROUP_SPECS: GroupSpec[] = [
   },
   {
     id: "kubernetes",
-    about: "Kubernetes clusters and Argo CD: kubectl, cluster list, Argo CD applications, sync and rollback.",
+    about:
+      "Kubernetes clusters and Argo CD: kubectl, cluster list, Argo CD applications, sync and rollback.",
     owns: (name) => /^(kubectl_|cluster_|argocd_)/.test(name),
   },
   {
@@ -152,18 +164,21 @@ const GROUP_SPECS: GroupSpec[] = [
   },
   {
     id: "simulator",
-    about: "Phone simulators and emulators (iOS simulator, Android): boot, install an app build, tap, screenshot.",
+    about:
+      "Phone simulators and emulators (iOS simulator, Android): boot, install an app build, tap, screenshot.",
     owns: (name) => /^(sim_|android_|sideload_)/.test(name),
   },
   {
     id: "providers",
     about: "Which providers, models and profiles this host has, and their settings.",
-    owns: (name) => name.startsWith("provider_") || /^(list|inspect)_(providers?|models|profiles)$/.test(name),
+    owns: (name) =>
+      name.startsWith("provider_") || /^(list|inspect)_(providers?|models|profiles)$/.test(name),
   },
   {
     id: "workspace",
-    about: "Workspaces and hosts: create, list, rename or archive a workspace, list hosts, ask the user to turn on a host tool group.",
-    owns: (name) => name.includes("workspace") || name === "list_hosts" || name === "turn_on_host_tools",
+    about:
+      "Workspaces: create, list, rename or archive a workspace, ask the user to turn on a host tool group.",
+    owns: (name) => name.includes("workspace") || name === "turn_on_host_tools",
   },
 ];
 
@@ -251,7 +266,9 @@ function text(value: string, isError = false): JAgentDeskToolResult {
 function exampleCall(tool: JAgentDeskToolDefinition): string {
   const schema = serializeJAgentDeskToolInputParameters(tool) as JsonSchema;
   const args = Object.fromEntries(
-    (schema.required ?? []).slice(0, 3).map((key) => [key, `<${typeLabel(schema.properties?.[key])}>`]),
+    (schema.required ?? [])
+      .slice(0, 3)
+      .map((key) => [key, `<${typeLabel(schema.properties?.[key])}>`]),
   );
   return JSON.stringify({ action: tool.name, arguments: args });
 }
@@ -322,7 +339,9 @@ function groupDefinition(
       const tool = resolveAction(group, action);
       if (!tool) {
         // The right name in the wrong group still gets through: say where it lives.
-        const home = groups.find((candidate) => candidate.tools.some((item) => item.name === action));
+        const home = groups.find((candidate) =>
+          candidate.tools.some((item) => item.name === action),
+        );
         return text(
           home
             ? `"${action}" belongs to ${home.toolName}. Call ${home.toolName} with action "${action}".`
@@ -359,7 +378,8 @@ export function groupedCatalog(
 ): JAgentDeskToolCatalog {
   const groups = groupTools(inner.tools.values());
   const tools = new Map<string, JAgentDeskToolDefinition>();
-  for (const group of groups) tools.set(group.toolName, groupDefinition(group, groups, inner, mode));
+  for (const group of groups)
+    tools.set(group.toolName, groupDefinition(group, groups, inner, mode));
   return {
     tools,
     getTool: (name) => tools.get(name),
