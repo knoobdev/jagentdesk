@@ -106,6 +106,7 @@ import {
 import { mountFingerprintProfileSync } from "@/desktop/browser/fingerprint-profile-sync";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import { DirectorySync, type RefreshAgentDirectoryResult } from "@/runtime/directory-sync";
+import { applyRoutedHostDirectory } from "@/runtime/host-discovery";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import { revokePushNotifications } from "@/push-notifications";
 import { DEFAULT_JAGENTDESK_DAEMON_PORT } from "@jagentdesk/protocol/defaults";
@@ -2815,25 +2816,20 @@ export class HostRuntimeStore {
         this.getClient(candidate.serverId)?.ensureConnected();
     }
     const observation = client.observeHosts();
+    // Only directories A delivered reach here (the list snapshot and `hosts.changed`); an offline A
+    // or a failed request delivers none, so nothing is withdrawn on their account.
     const apply = (directory: HostDirectory) => {
       if (this.hostObservations.get(serverId)?.client !== client) return;
-      for (const target of directory.hosts) {
-        if (!target.serverId || target.serverId === serverId) continue;
-        const next = upsertHostConnectionInProfiles({
-          profiles: this.hosts,
-          serverId: target.serverId,
-          label: target.label ?? undefined,
-          connection: {
-            id: `via:${serverId}`,
-            type: "routed",
-            originServerId: serverId,
-          },
-        });
-        if (next !== this.hosts) {
-          this.setHostsAndSync(next);
-          void this.persistHosts();
-        }
-      }
+      const profiles = applyRoutedHostDirectory({
+        profiles: this.hosts,
+        originServerId: serverId,
+        directory,
+      });
+      if (profiles === this.hosts) return;
+      // A host that lost its last route leaves the list; the host layout then sends a user who was
+      // looking at it to the same place as any other host that is no longer configured.
+      this.setHostsAndSync(profiles);
+      void this.persistHosts();
     };
     const unsubscribe = observation.subscribe({
       snapshot: apply,

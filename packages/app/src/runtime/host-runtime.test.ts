@@ -11,6 +11,12 @@ import type {
 } from "@jagentdesk/client/internal/daemon-client";
 import type { TailnetConnectionOffer } from "@jagentdesk/protocol/connection-offer";
 import type { SessionOutboundMessage } from "@jagentdesk/protocol/messages";
+import type { HostDirectory, HostSummary } from "@jagentdesk/protocol/hosts";
+import type {
+  OwnedSubscription,
+  SubscriptionObserver,
+  SubscriptionSnapshot,
+} from "@jagentdesk/client";
 import type { AgentPermissionRequest } from "@jagentdesk/protocol/agent-types";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { defaultHostAppearance } from "@/hosts/appearance";
@@ -3554,5 +3560,187 @@ describe("ordered relay routes", () => {
     expect(client.isDisposed()).toBe(true);
     expect(controller.getSnapshot().connectionStatus).toBe("offline");
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+/** An origin daemon A that offers its saved hosts (spec 39 §6), driven by the test. */
+class DiscoveringClient extends FakeDaemonClient {
+  private observer: SubscriptionObserver<SubscriptionSnapshot<HostDirectory>> | null = null;
+  private failRequest: ((error: Error) => void) | null = null;
+  public observeCalls = 0;
+
+  get isConnected(): boolean {
+    return this.getConnectionState().status === "connected";
+  }
+
+  override getLastServerInfoMessage(): ReturnType<DaemonClient["getLastServerInfoMessage"]> {
+    return {
+      status: "server_info",
+      serverId: "srv_a",
+      hostname: "a",
+      version: "0.14.1",
+      features: { connectedHosts: true },
+    };
+  }
+
+  observeHosts(): OwnedSubscription<HostDirectory> {
+    this.observeCalls += 1;
+    const ready = new Promise<SubscriptionSnapshot<HostDirectory>>((_resolve, reject) => {
+      this.failRequest = reject;
+    });
+    void ready.catch(() => undefined);
+    return {
+      subscriptionId: "sub_hosts",
+      ready,
+      subscribe: (observer) => {
+        this.observer = observer;
+        return () => {
+          this.observer = null;
+        };
+      },
+      release: async () => {},
+    };
+  }
+
+  delivers(hosts: HostSummary[]): void {
+    this.observer?.snapshot({
+      self: { serverId: "srv_a", label: "A" },
+      hosts,
+      subscriptionId: "s",
+    });
+  }
+
+  changes(hosts: HostSummary[]): void {
+    this.observer?.update({
+      type: "hosts.changed",
+      payload: {
+        subscriptionId: "s",
+        directory: { self: { serverId: "srv_a", label: "A" }, hosts },
+      },
+    });
+  }
+
+  requestFails(): void {
+    this.failRequest?.(new Error("request failed"));
+  }
+}
+
+function savedHost(serverId: string, input: Partial<HostSummary> = {}): HostSummary {
+  return {
+    registrationId: `hst_${serverId}`,
+    serverId,
+    label: `${serverId} label`,
+    source: { id: "local", key: serverId },
+    metadata: {},
+    enabled: true,
+    status: "connected",
+    targetDescription: "loopback",
+    lastOnlineAt: null,
+    nextRetryAt: null,
+    error: null,
+    ...input,
+  };
+}
+
+describe("HostRuntimeStore host discovery (spec 39 §6, A39.14)", () => {
+  const originConnection: HostConnection = {
+    id: "direct:a.lan:6767",
+    type: "directTcp",
+    endpoint: "a.lan:6767",
+  };
+
+  async function bootWithOrigin(extraHosts: HostProfile[] = []) {
+    const origin = new DiscoveringClient();
+    const storage = createMemoryHostRuntimeStorage({
+      "@jagentdesk:daemon-registry": JSON.stringify([
+        makeHost({
+          serverId: "srv_a",
+          label: "A",
+          connections: [originConnection],
+          preferredConnectionId: originConnection.id,
+        }),
+        ...extraHosts,
+      ]),
+      "@jagentdesk:e2e": "1",
+    });
+    const store = new HostRuntimeStore({
+      storage,
+      deps: {
+        createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
+        connectToDaemon: async ({ host, connection }) => {
+          if (connection.id !== originConnection.id) throw new Error("unreachable in this test");
+          origin.connectCalls = 1;
+          origin.setConnectionState({ status: "connected" });
+          return {
+            client: origin as unknown as DaemonClient,
+            serverId: host.serverId,
+            hostname: "a",
+          };
+        },
+        getClientId: async () => "cid_discovery",
+      },
+    });
+    await store.boot();
+    await vi.waitFor(() => expect(origin.observeCalls).toBe(1));
+    return { store, origin };
+  }
+
+  const routesOf = (store: HostRuntimeStore, serverId: string) =>
+    store
+      .getHosts()
+      .find((entry) => entry.serverId === serverId)
+      ?.connections.map((connection) => connection.id) ?? null;
+
+  it("drops a disabled host and brings it back when it is enabled again", async () => {
+    const { store, origin } = await bootWithOrigin();
+    origin.delivers([savedHost("srv_b")]);
+    expect(routesOf(store, "srv_b")).toEqual(["via:srv_a"]);
+
+    origin.changes([savedHost("srv_b", { enabled: false, status: "disabled" })]);
+    expect(routesOf(store, "srv_b")).toBeNull();
+
+    origin.changes([savedHost("srv_b")]);
+    expect(routesOf(store, "srv_b")).toEqual(["via:srv_a"]);
+    store.syncHosts([]);
+  });
+
+  it("drops a removed host", async () => {
+    const { store, origin } = await bootWithOrigin();
+    origin.delivers([savedHost("srv_b"), savedHost("srv_c")]);
+    origin.changes([savedHost("srv_c")]);
+    expect(store.getHosts().map((entry) => entry.serverId)).toEqual(["srv_a", "srv_c"]);
+    store.syncHosts([]);
+  });
+
+  it("keeps the app's direct connection and routes through other origins", async () => {
+    const direct: HostConnection = {
+      id: "direct:b.lan:6767",
+      type: "directTcp",
+      endpoint: "b.lan:6767",
+    };
+    const viaC: HostConnection = { id: "via:srv_c", type: "routed", originServerId: "srv_c" };
+    const { store, origin } = await bootWithOrigin([
+      makeHost({ serverId: "srv_b", connections: [direct], preferredConnectionId: direct.id }),
+      makeHost({ serverId: "srv_d", connections: [viaC], preferredConnectionId: viaC.id }),
+    ]);
+    origin.delivers([savedHost("srv_b"), savedHost("srv_d")]);
+    expect(routesOf(store, "srv_b")).toEqual([direct.id, "via:srv_a"]);
+    expect(routesOf(store, "srv_d")).toEqual([viaC.id, "via:srv_a"]);
+
+    origin.changes([]);
+    expect(routesOf(store, "srv_b")).toEqual([direct.id]);
+    expect(routesOf(store, "srv_d")).toEqual([viaC.id]);
+    store.syncHosts([]);
+  });
+
+  it("removes nothing while A is offline or its request fails", async () => {
+    const { store, origin } = await bootWithOrigin();
+    origin.delivers([savedHost("srv_b")]);
+
+    origin.requestFails();
+    origin.setConnectionState({ status: "disconnected", reason: "Connection lost" });
+    await Promise.resolve();
+    expect(routesOf(store, "srv_b")).toEqual(["via:srv_a"]);
+    store.syncHosts([]);
   });
 });
