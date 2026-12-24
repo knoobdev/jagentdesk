@@ -1,7 +1,7 @@
 import type { HostDirectory, HostSummary } from "@jagentdesk/protocol/hosts";
 import type { HostProfile } from "@/types/host-connection";
 import type { HostLinkResult } from "./link-host";
-import { rpcErrorCode, rpcErrorMessage } from "./rpc-error";
+import { isAccessDenied, rpcErrorCode, rpcErrorMessage } from "./rpc-error";
 
 export type HostStatusChipVariant = "success" | "error" | "muted";
 
@@ -86,6 +86,7 @@ export type AddHostFailure =
 
 /** Spec 15.22.2 error table for `hosts.pair.begin` / `hosts.pair.confirm`. */
 export function describeAddHostError(error: unknown, t: Translate): AddHostFailure {
+  if (isAccessDenied(error)) return { kind: "forbidden" };
   switch (rpcErrorCode(error)) {
     case "pairing_expired":
       return { kind: "expired" };
@@ -93,8 +94,6 @@ export function describeAddHostError(error: unknown, t: Translate): AddHostFailu
       return { kind: "form", message: t("connectedHosts.errors.resourceLimit") };
     case "invalid_connection":
       return { kind: "form", message: t("connectedHosts.errors.invalidConnection") };
-    case "permission_denied":
-      return { kind: "forbidden" };
     default:
       return { kind: "form", message: rpcErrorMessage(error) };
   }

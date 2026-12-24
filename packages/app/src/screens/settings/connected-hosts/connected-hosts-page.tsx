@@ -32,7 +32,7 @@ import {
   hostRowTitle,
   linkableHosts,
 } from "./model";
-import { rpcErrorCode, rpcErrorMessage } from "./rpc-error";
+import { isAccessDenied, rpcErrorMessage } from "./rpc-error";
 
 const LABEL_MAX = 256;
 const LINK_MAX = 16384;
@@ -101,7 +101,7 @@ function useHostDirectory(client: DaemonClient): {
     });
     observation.ready.then(apply).catch((error: unknown) => {
       if (!active) return;
-      if (rpcErrorCode(error) === "permission_denied") setForbiddenState(true);
+      if (isAccessDenied(error)) setForbiddenState(true);
       else setState({ status: "failed", message: rpcErrorMessage(error) });
     });
     return () => {
@@ -148,7 +148,7 @@ function ConnectedHostsManager({
 
   const onMutationError = useCallback(
     (error: unknown): string | null => {
-      if (rpcErrorCode(error) === "permission_denied") {
+      if (isAccessDenied(error)) {
         setForbidden();
         return null;
       }

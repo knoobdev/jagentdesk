@@ -214,11 +214,14 @@ describe("linkHost", () => {
     expect(manager.calls).toEqual([]);
   });
 
-  it("maps permission_denied on B to the same outcome", async () => {
-    const { target, manager } = setup();
-    target.beginError = rpcError("permission_denied", "Permission denied");
-    expect(await linkHost({ manager, target, label: "PC" })).toEqual({ kind: "forbidden" });
-  });
+  it.each(["access_denied", "permission_denied"])(
+    "maps %s on B to the same outcome",
+    async (code) => {
+      const { target, manager } = setup();
+      target.beginError = rpcError(code, "Session is not authorized for pairing.sas.begin.request");
+      expect(await linkHost({ manager, target, label: "PC" })).toEqual({ kind: "forbidden" });
+    },
+  );
 
   it("passes other errors through with the daemon's message", async () => {
     const { target, manager } = setup();

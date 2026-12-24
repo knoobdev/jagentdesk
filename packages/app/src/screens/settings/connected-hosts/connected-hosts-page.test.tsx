@@ -232,7 +232,8 @@ describe("HostConnectedHostsPage", () => {
 
   it("shows only the hint and no controls without daemon.manage", async () => {
     const manager = createManager([], {
-      listError: rpcError("permission_denied", "Permission denied"),
+      // What the daemon's session gate answers (server session.ts).
+      listError: rpcError("access_denied", "Session is not authorized for hosts.list.request"),
     });
     renderPage(manager);
     expect(await screen.findByText("This device cannot manage hosts on this daemon")).toBeDefined();

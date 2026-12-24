@@ -1,7 +1,7 @@
 import type { HostAdd, HostSummary } from "@jagentdesk/protocol/hosts";
 import { HOST_LINK_PAIRING_PURPOSE } from "@jagentdesk/protocol/host-pairing";
 import type { SessionOutboundMessage } from "@jagentdesk/protocol/messages";
-import { rpcErrorCode, rpcErrorMessage } from "./rpc-error";
+import { isAccessDenied, rpcErrorCode, rpcErrorMessage } from "./rpc-error";
 
 /** The client of host B, the daemon being linked. It must be on a direct connection. */
 export interface HostLinkTargetClient {
@@ -51,12 +51,11 @@ class LinkStop extends Error {
 }
 
 function targetBeginFailure(error: unknown): HostLinkResult {
-  const code = rpcErrorCode(error);
   // Daemons up to 0.14.1 refuse a device without `access.manage` with `pairing_failed` and this
-  // message instead of `permission_denied`.
+  // message instead of `access_denied`.
   if (
-    code === "permission_denied" ||
-    (code === "pairing_failed" && /access\.manage/.test(rpcErrorMessage(error)))
+    isAccessDenied(error) ||
+    (rpcErrorCode(error) === "pairing_failed" && /access\.manage/.test(rpcErrorMessage(error)))
   )
     return { kind: "forbidden" };
   return { kind: "failed", message: rpcErrorMessage(error) };
