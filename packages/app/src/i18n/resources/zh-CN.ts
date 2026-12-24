@@ -6,6 +6,7 @@ import { hostTailscaleStrings } from "./host-tailscale";
 import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
+import { connectedHostsStrings } from "./connected-hosts";
 import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
@@ -22,6 +23,7 @@ export const zhCN: TranslationResources = {
   mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.zhCN,
   progress: progressStrings.zhCN,
+  connectedHosts: connectedHostsStrings.zhCN,
   detached: detachedStrings.zhCN,
   signoz: signozStrings.zhCN,
   sentry: sentryStrings.zhCN,

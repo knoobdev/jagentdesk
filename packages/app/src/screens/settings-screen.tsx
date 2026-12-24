@@ -63,6 +63,7 @@ import {
   Wrench,
   Mic,
   Layers,
+  Network,
 } from "lucide-react-native";
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
 import { ComboboxTrigger } from "@/components/ui/combobox-trigger";
@@ -131,6 +132,7 @@ import {
   HostTerminalsPage,
 } from "@/screens/settings/host-page";
 import { HostTailscalePage } from "@/screens/settings/host-tailscale-page";
+import { HostConnectedHostsPage } from "@/screens/settings/connected-hosts/connected-hosts-page";
 import { TailscaleIcon } from "@/components/icons/tailscale-icon";
 import { HostOrchestrationPage } from "@/screens/settings/orchestration-page";
 import { HostPluginsPage } from "@/screens/settings/plugins-page";
@@ -243,6 +245,8 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
   { id: "pair-device", labelKey: "openProject.tiles.pairDevice.title", icon: Smartphone },
   // Spec 15.12: listed for hosts whose daemon reports its Tailscale node.
   { id: "tailscale", labelKey: "hostTailscale.title", icon: TailscaleIcon },
+  // Spec 15.22: listed for hosts whose daemon has connected hosts.
+  { id: "connected-hosts", labelKey: "connectedHosts.title", icon: Network },
   { id: "daemon", labelKey: "settings.hostSections.daemon", icon: Server },
 ];
 
@@ -283,6 +287,8 @@ function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>
       return <HostDaemonPage serverId={view.serverId} />;
     case "tailscale":
       return <HostTailscalePage serverId={view.serverId} />;
+    case "connected-hosts":
+      return <HostConnectedHostsPage serverId={view.serverId} />;
     case "mcp-servers":
       return (
         <BuiltinHostSettingsPage
@@ -917,11 +923,13 @@ function SettingsSidebar({
   const pluginManagementSupported = useHostFeature(activeHostServerId, "pluginManagement");
   const mcpServersVisible = useBuiltinHostSettingsPageVisible(activeHostServerId, "mcp-servers");
   const tailscaleHostSupported = useHostFeature(activeHostServerId, "tailscaleHost");
+  const connectedHostsSupported = useHostFeature(activeHostServerId, "connectedHosts");
   const hostSectionItems = HOST_SECTION_ITEMS.filter(
     (item) =>
       (item.id !== "plugins" || pluginManagementSupported) &&
       (item.id !== "mcp-servers" || mcpServersVisible) &&
-      (item.id !== "tailscale" || tailscaleHostSupported),
+      (item.id !== "tailscale" || tailscaleHostSupported) &&
+      (item.id !== "connected-hosts" || connectedHostsSupported),
   );
   const insets = useSafeAreaInsets();
   const isDesktop = layout === "desktop";

@@ -32,6 +32,7 @@ const HOST_SECTION_DESCRIPTIONS: Record<string, string> = {
   "mcp-servers": "MCP servers installed on this host, for every agent and provider.",
   "pair-device": "Add a phone or computer to this host.",
   tailscale: "This host's Tailscale node: its status, its address on your tailnet, and sign-out.",
+  "connected-hosts": "Other hosts this daemon links to, so its agents can work with theirs.",
   daemon: "This host's daemon: status, updates, agent runtime and restart.",
 };
 
