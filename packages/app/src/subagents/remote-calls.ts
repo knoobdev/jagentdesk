@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import type { AgentAddress } from "@jagentdesk/protocol/addresses";
 import type { RemoteAgentCall } from "@jagentdesk/protocol/hosts";
+import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import type { SubagentRow } from "./select";
 
@@ -95,16 +96,17 @@ export type RemoteCallOpenDecision =
   | { kind: "unavailable" };
 
 /**
- * Whether pressing a row opens the target. A row whose link died (`host_unavailable`), or a host
- * this app has no connection to at all (neither its own nor a route through A), shows the
- * host-unavailable notice instead: opening would only show a cached copy.
+ * Whether pressing a row opens the target. A row whose link died (`host_unavailable`), a host this
+ * app has no connection to at all (`null`: neither its own nor a route through A), and a host that
+ * is down right now all show the host-unavailable notice instead: opening would only show a cached
+ * copy, and that holds for a call that already finished too (spec 39.4).
  */
 export function decideRemoteCallOpen(
   row: RemoteCallRow,
-  isHostKnown: (serverId: string) => boolean,
+  hostStatus: (serverId: string) => HostRuntimeConnectionStatus | null,
 ): RemoteCallOpenDecision {
-  if (row.status === "host_unavailable" || !isHostKnown(row.address.serverId))
-    return { kind: "unavailable" };
+  const status = row.status === "host_unavailable" ? null : hostStatus(row.address.serverId);
+  if (status === null || status === "offline" || status === "error") return { kind: "unavailable" };
   return { kind: "open", address: row.address };
 }
 

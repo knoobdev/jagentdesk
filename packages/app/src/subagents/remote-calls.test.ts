@@ -122,22 +122,27 @@ describe("remote call status", () => {
 });
 
 describe("decideRemoteCallOpen", () => {
-  it("opens a known host's agent", () => {
-    expect(decideRemoteCallOpen(ROW, () => true)).toEqual({
+  const FINISHED = { ...ROW, status: "finished" as const };
+
+  it.each(["online", "connecting", "idle"] as const)("opens the agent of an %s host", (status) => {
+    expect(decideRemoteCallOpen(FINISHED, () => status)).toEqual({
       kind: "open",
       address: ROW.address,
     });
   });
 
-  it("does not open a row whose host is unavailable, even when the host is known", () => {
-    expect(decideRemoteCallOpen({ ...ROW, status: "host_unavailable" }, () => true)).toEqual({
+  it("does not open a row whose host is unavailable, even when this app reaches the host", () => {
+    expect(decideRemoteCallOpen({ ...ROW, status: "host_unavailable" }, () => "online")).toEqual({
       kind: "unavailable",
     });
   });
 
-  it("does not open a host this app has no connection to", () => {
-    expect(decideRemoteCallOpen(ROW, () => false)).toEqual({ kind: "unavailable" });
-  });
+  it.each(["offline", "error", null] as const)(
+    "does not open a cached copy of a finished call when the host is %s",
+    (status) => {
+      expect(decideRemoteCallOpen(FINISHED, () => status)).toEqual({ kind: "unavailable" });
+    },
+  );
 });
 
 describe("track pill with remote calls", () => {

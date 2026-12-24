@@ -80,4 +80,4 @@ agent the caller reached with `create_agent` or `send_agent_prompt` shows in the
 pill's states like children; a `host_unavailable` call has no known outcome and earns no mark. Opening
 either kind uses the destination's ordinary session and navigation, choosing a direct connection when
 available or the discovered route through A. A `host_unavailable` row, or a host the app has no
-connection to, shows a notice instead of a cached copy.
+live connection to, shows a notice instead of a cached copy, also for a call that already finished.

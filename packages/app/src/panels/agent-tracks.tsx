@@ -8,7 +8,7 @@ import { AgentBrowserTabsPill } from "@/desktop/browser/live-tabs/composer-pill"
 import { AgentRemoteBrowserTabsPill } from "@/browser-tabs-view/composer-pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, type HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { usePaneContext } from "@/panels/pane-context";
 import { PluginComposerPills } from "@/plugins";
 import { BuiltinAgentTracks } from "@/plugins/builtin/surfaces";
@@ -34,10 +34,11 @@ import { SubagentsTrack } from "@/subagents/track";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 
-function isHostConfigured(serverId: string): boolean {
-  return getHostRuntimeStore()
-    .getHosts()
-    .some((host) => host.serverId === serverId);
+/** The live connection this app has to a host, or null when the host is not in its list. */
+function hostConnectionStatus(serverId: string): HostRuntimeConnectionStatus | null {
+  const store = getHostRuntimeStore();
+  if (!store.getHosts().some((host) => host.serverId === serverId)) return null;
+  return store.getSnapshot(serverId)?.connectionStatus ?? "connecting";
 }
 
 /**
@@ -92,7 +93,7 @@ export const AgentTracks = memo(function AgentTracks({
   // connection to B when it has one, else the route through A (spec 39.4).
   const handleOpenRemoteCall = useCallback(
     (row: RemoteCallRow) => {
-      const decision = decideRemoteCallOpen(row, isHostConfigured);
+      const decision = decideRemoteCallOpen(row, hostConnectionStatus);
       if (decision.kind === "open") {
         navigateToAgent(decision.address);
         return;
