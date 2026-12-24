@@ -52,6 +52,9 @@ import {
 } from "./tunnels.js";
 export * from "./tunnels.js";
 import {
+  HostsCallsListRequestSchema,
+  HostsCallsListResponseSchema,
+  HostsCallsChangedSchema,
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -5125,6 +5128,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   TunnelExposuresListRequestSchema,
   TunnelExposureOpenRequestSchema,
   TunnelExposureCloseRequestSchema,
+  HostsCallsListRequestSchema,
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -5724,6 +5728,9 @@ export const ServerInfoStatusPayloadSchema = z
         providerInstallation: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
+        // COMPAT(remoteAgentCalls): added after v0.14.1, remove gate after 2027-06-24. Spec 39.4:
+        // `hosts.calls.*`. Without it the app shows no "Remote calls" group.
+        remoteAgentCalls: z.boolean().optional(),
         usageSources: z.boolean().optional(),
         usageSetting: z.boolean().optional(),
         // COMPAT(providersSnapshotCwd): added in v0.3.2, remove gate after 2027-02-10.
@@ -10345,6 +10352,8 @@ export type DaemonUpdateProgressMessage = z.infer<typeof DaemonUpdateProgressMes
 // namespaces to SessionOutboundPluginOptions.
 const SessionOutboundCoreOptions = [
   ...HostPairingResponseSchemas,
+  HostsCallsListResponseSchema,
+  HostsCallsChangedSchema,
   HostsListResponseSchema,
   HostsChangedSchema,
   HostsAddResponseSchema,

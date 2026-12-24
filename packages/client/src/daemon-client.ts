@@ -215,7 +215,12 @@ import {
   decodeHostRouteFrame,
   type HostRouteFrame,
 } from "@jagentdesk/protocol/binary-frames/index";
-import type { HostAdd, HostUpdate, HostDirectory } from "@jagentdesk/protocol/hosts";
+import type {
+  HostAdd,
+  HostUpdate,
+  HostDirectory,
+  RemoteAgentCall,
+} from "@jagentdesk/protocol/hosts";
 import type { NotificationPreferences } from "@jagentdesk/protocol/notification-preferences";
 import type {
   BrowserScreencastEndedMessage,
@@ -3313,9 +3318,13 @@ export class DaemonClient {
         code: "unsupported_capability",
       });
   }
-  async beginSasPairing() {
+  /** `purpose: "host-link"` limits the attempt to another daemon (ADR-0095 §7). */
+  async beginSasPairing(options?: { purpose?: string }) {
     return this.sendCorrelatedSessionRequest({
-      message: { type: "pairing.sas.begin.request" },
+      message: {
+        type: "pairing.sas.begin.request",
+        ...(options?.purpose ? { purpose: options.purpose } : {}),
+      },
       responseType: "pairing.sas.begin.response",
     });
   }
@@ -3420,6 +3429,38 @@ export class DaemonClient {
       accept(snapshot);
       return snapshot;
     });
+  }
+  /**
+   * Agents on other hosts that `callerAgentId` called (spec 39.4). Check
+   * `features.remoteAgentCalls` first: older daemons do not answer this request.
+   */
+  observeRemoteAgentCalls(callerAgentId: string): OwnedSubscription<{ calls: RemoteAgentCall[] }> {
+    this.requireRemoteAgentCalls();
+    return this.owned.observe(async (accept) => {
+      const result = await this.sendCorrelatedSessionRequest({
+        message: { type: "hosts.calls.list.request", callerAgentId, observe: true },
+        responseType: "hosts.calls.list.response",
+      });
+      if (!result.subscriptionId) throw new Error("Host omitted subscription identity");
+      const snapshot = { calls: result.calls, subscriptionId: result.subscriptionId };
+      accept(snapshot);
+      return snapshot;
+    });
+  }
+  async listRemoteAgentCalls(callerAgentId: string): Promise<RemoteAgentCall[]> {
+    this.requireRemoteAgentCalls();
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "hosts.calls.list.request", callerAgentId },
+      responseType: "hosts.calls.list.response",
+    });
+    return result.calls;
+  }
+  private requireRemoteAgentCalls(): void {
+    this.requireConnectedHosts();
+    if (this.lastServerInfoMessage?.features?.remoteAgentCalls !== true)
+      throw Object.assign(new Error("Update the managing daemon to see remote agent calls"), {
+        code: "unsupported_capability",
+      });
   }
   async addHost(input: HostAdd) {
     this.requireConnectedHosts();

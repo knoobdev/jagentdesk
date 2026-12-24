@@ -8,7 +8,13 @@ import { parentAddressLabels } from "@jagentdesk/protocol/agent-labels";
 export type { AgentAddress } from "@jagentdesk/protocol/addresses";
 import { createHostActions, type JAgentDeskHostActions } from "./hosts/index.js";
 export type { JAgentDeskHostActions } from "./hosts/index.js";
-export type { HostAdd, HostUpdate, HostSummary, HostDirectory } from "@jagentdesk/protocol/hosts";
+export type {
+  HostAdd,
+  HostUpdate,
+  HostSummary,
+  HostDirectory,
+  RemoteAgentCall,
+} from "@jagentdesk/protocol/hosts";
 import type {
   AgentSnapshotPayload,
   CreateAgentRequestMessage,

@@ -36,6 +36,43 @@ export type HostUpdate = z.infer<typeof HostUpdateSchema>;
 export type HostSummary = z.infer<typeof HostSummarySchema>;
 export type HostDirectory = z.infer<typeof HostDirectorySchema>;
 
+/**
+ * An agent on another host that `callerAgentId` called with `create_agent` or `send_agent_prompt`
+ * (spec 39.4, ADR-0095). One entry per (`serverId`, `agentId`); calling the target again updates
+ * its entry. `kind` and `calledAt_ms` describe the latest call.
+ */
+export const RemoteAgentCallSchema = z.object({
+  serverId: z.string(),
+  hostLabel: z.string().nullable(),
+  agentId: z.string(),
+  title: z.string().nullable(),
+  kind: z.enum(["create", "prompt"]),
+  status: z.enum(["running", "idle", "needs_permission", "finished", "failed", "host_unavailable"]),
+  calledAt_ms: z.number(),
+  updatedAt_ms: z.number(),
+});
+export type RemoteAgentCall = z.infer<typeof RemoteAgentCallSchema>;
+
+export const HostsCallsListRequestSchema = z.object({
+  type: z.literal("hosts.calls.list.request"),
+  requestId: z.string(),
+  callerAgentId: z.string().min(1),
+  observe: z.boolean().optional(),
+});
+export const HostsCallsListResponseSchema = z.object({
+  type: z.literal("hosts.calls.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    calls: z.array(RemoteAgentCallSchema),
+    subscriptionId: z.string().optional(),
+  }),
+});
+/** Carries the caller's whole list, not a delta. */
+export const HostsCallsChangedSchema = z.object({
+  type: z.literal("hosts.calls.changed"),
+  payload: z.object({ subscriptionId: z.string(), calls: z.array(RemoteAgentCallSchema) }),
+});
+
 export const HostsListRequestSchema = z.object({
   type: z.literal("hosts.list.request"),
   requestId: z.string(),

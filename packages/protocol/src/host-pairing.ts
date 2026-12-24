@@ -2,8 +2,17 @@ import { z } from "zod";
 import { HostAddSchema, HostSummarySchema } from "./hosts.js";
 export const DeviceKindSchema = z.enum(["desktop", "mobile", "daemon"]);
 const requestId = z.string();
+/**
+ * `purpose` of a pairing attempt opened to link one daemon to another (ADR-0095 §7): the attempt
+ * accepts only a `pair_hello` with `kind: "daemon"`. Daemons without support ignore it.
+ */
+export const HOST_LINK_PAIRING_PURPOSE = "host-link";
 export const HostPairingRequestSchemas = [
-  z.object({ type: z.literal("pairing.sas.begin.request"), requestId }),
+  z.object({
+    type: z.literal("pairing.sas.begin.request"),
+    requestId,
+    purpose: z.string().max(64).optional(),
+  }),
   z.object({
     type: z.literal("pairing.sas.confirm.request"),
     requestId,
