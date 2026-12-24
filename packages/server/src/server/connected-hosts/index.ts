@@ -8,7 +8,7 @@ import {
 import type { DaemonTransportFactory } from "@jagentdesk/client/internal/daemon-client-transport-types";
 import type { HostDial } from "@jagentdesk/client/node";
 export { DaemonLinkEndpoint, VirtualHostSocket } from "./link.js";
-export { ConnectedHostSession } from "./session.js";
+export { ConnectedHostSession, type RemoteAgentCallsPort } from "./session.js";
 import { randomUUID, createHash } from "node:crypto";
 import { chmod, stat, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";

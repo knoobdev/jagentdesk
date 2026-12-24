@@ -9,11 +9,17 @@ import type {
 } from "@jagentdesk/protocol/messages";
 import { ConnectedHosts, HostError, type HostActor } from "./index.js";
 import type { SessionDelivery } from "../session/owned-subscriptions/index.js";
+import type { RemoteAgentCall } from "@jagentdesk/protocol/hosts";
 
 type HostRequest<T extends SessionInboundMessage["type"]> = Extract<
   SessionInboundMessage,
   { type: T }
 >;
+/** The daemon's record of agents on other hosts that its agents called (spec 39.4). */
+export interface RemoteAgentCallsPort {
+  list(callerAgentId: string): Promise<RemoteAgentCall[] | null>;
+  observe(callerAgentId: string, listener: (calls: RemoteAgentCall[]) => void): () => void;
+}
 interface SessionRoute {
   scopeId: string;
   source: object;
@@ -34,6 +40,7 @@ export class ConnectedHostSession {
     private readonly routed: () => boolean,
     private readonly originSessionId: string,
     private readonly bufferedAmount: (source: object) => number | null,
+    private readonly calls: () => RemoteAgentCallsPort | null = () => null,
   ) {}
   binary(frame: HostRouteFrame, source: object): void {
     const route = this.routes.get(frame.routeId);
@@ -126,6 +133,8 @@ export class ConnectedHostSession {
       }
       case "hosts.list.request":
         return this.list(message);
+      case "hosts.calls.list.request":
+        return this.listCalls(message);
       case "hosts.add.request":
         this.emit({
           type: "hosts.add.response",
@@ -196,6 +205,38 @@ export class ConnectedHostSession {
           subscriptionId: owner.id,
           directory: await this.hosts.list(),
         },
+      });
+    } catch (error) {
+      await owner.release();
+      throw error;
+    }
+  }
+  private async listCalls(message: HostRequest<"hosts.calls.list.request">): Promise<void> {
+    const calls = this.calls();
+    if (!calls) throw new HostError("unsupported_capability", "Remote agent calls are unavailable");
+    if (!message.observe) {
+      const listed = await calls.list(message.callerAgentId);
+      if (!listed) throw new HostError("not_found", `Agent ${message.callerAgentId} not found`);
+      this.emit({
+        type: "hosts.calls.list.response",
+        payload: { requestId: message.requestId, calls: listed },
+      });
+      return;
+    }
+    let stop = () => {};
+    const owner = this.delivery.begin("hosts.calls", undefined, () => stop());
+    try {
+      stop = calls.observe(message.callerAgentId, (changed) =>
+        owner.emit({
+          type: "hosts.calls.changed",
+          payload: { subscriptionId: owner.id, calls: changed },
+        }),
+      );
+      const listed = await calls.list(message.callerAgentId);
+      if (!listed) throw new HostError("not_found", `Agent ${message.callerAgentId} not found`);
+      this.emit({
+        type: "hosts.calls.list.response",
+        payload: { requestId: message.requestId, subscriptionId: owner.id, calls: listed },
       });
     } catch (error) {
       await owner.release();
