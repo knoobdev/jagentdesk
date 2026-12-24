@@ -4,6 +4,7 @@ import { hostTailscaleStrings } from "./host-tailscale";
 import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
+import { connectedHostsStrings } from "./connected-hosts";
 import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
@@ -38,6 +39,7 @@ export const vi = {
   mcpManager: mcpManagerStrings,
   worktrees: worktreesStrings.vi,
   progress: progressStrings.vi,
+  connectedHosts: connectedHostsStrings.vi,
   detached: detachedStrings.vi,
   signoz: signozStrings.vi,
   sentry: sentryStrings.vi,

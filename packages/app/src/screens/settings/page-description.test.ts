@@ -29,6 +29,7 @@ const HOST_SECTIONS = [
   "usage",
   "terminals",
   "tailscale",
+  "connected-hosts",
   "plugins",
   "pair-device",
   "daemon",

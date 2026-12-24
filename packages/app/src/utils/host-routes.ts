@@ -678,6 +678,7 @@ export const HOST_SECTION_SLUGS = [
   "mcp-servers",
   "pair-device",
   "tailscale",
+  "connected-hosts",
   "daemon",
 ] as const;
 
