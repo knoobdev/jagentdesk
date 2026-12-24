@@ -2318,6 +2318,22 @@ export const ar: TranslationResources = {
     archiveTooltip: "أرشفة الوكيل الفرعي",
     archiveFinishedAction: "أرشفة الوكلاء الفرعيين المكتملين",
     archiveFinishedTooltip: "أرشفة المكتملين",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "الاستدعاءات البعيدة",
+      pillLabelOne: "استدعاء بعيد واحد",
+      pillLabelMany: "{{count}} استدعاءات بعيدة",
+      rowLabel: "{{title}} على {{host}}، {{status}}",
+      hostUnavailableNotice: "{{host}} غير متاح. لم يُفتح أي شيء.",
+      status: {
+        running: "قيد التشغيل",
+        idle: "خامل",
+        needsPermission: "يحتاج إلى إذن",
+        finished: "انتهى",
+        failed: "فشل",
+        hostUnavailable: "المضيف غير متاح",
+      },
+    },
   },
   panels: {
     renderError: {

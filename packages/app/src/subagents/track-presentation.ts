@@ -5,6 +5,7 @@ import type { ComposerTrackPillSegment } from "@/composer/tracks";
 import { STATUS_BUCKET_ORDER } from "@/hooks/sidebar-status-view-model";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import type { SubagentRow } from "./select";
+import { remoteCallStatusBucket, type RemoteCallRow } from "./remote-calls";
 import { providerSubagentLifecycleStatus } from "./provider-store";
 
 function presentationStatus(row: SubagentRow) {
@@ -83,18 +84,30 @@ export interface SubagentPillPresentation {
  * "1 failed" over a child that is still working says the fan-out has stopped. Every state present
  * gets its own mark and its own count, in the order the sidebar's status groups list them.
  *
- * It stays one line because subagent rows only ever reach three states — see
- * `buildSubagentRowPresentationData`, which reports no attention of its own — so the pill is two
- * segments at worst, and falls back to naming what it opens once nothing is happening.
+ * Remote calls (spec 39.4) count in the same states: a call working on another host is working,
+ * one waiting for permission needs input, one that failed failed. A call whose host is unavailable
+ * has no known outcome and earns no mark. Once nothing is happening the pill names what it opens,
+ * and it names the two kinds apart — a remote target is not this agent's subagent.
+ *
+ * It stays one line because the rows only ever reach three states — see
+ * `buildSubagentRowPresentationData` and `remoteCallStatusBucket` — so the pill is three segments
+ * at worst, and falls back to naming what it opens once nothing is happening.
  */
 export function buildSubagentPillPresentation(
   t: TFunction,
   rows: readonly SubagentRow[],
+  remoteCalls: readonly RemoteCallRow[] = [],
 ): SubagentPillPresentation {
-  const counts = summarizeSubagentStatus(rows);
+  const counts = summarizeSubagentStatus(rows, remoteCalls);
   if (counts.length === 0) {
-    const label = totalLabel(t, rows.length);
-    return { segments: [{ bucket: null, text: label }], accessibilityLabel: label };
+    const labels = [
+      ...(rows.length > 0 || remoteCalls.length === 0 ? [totalLabel(t, rows.length)] : []),
+      ...(remoteCalls.length > 0 ? [remoteTotalLabel(t, remoteCalls.length)] : []),
+    ];
+    return {
+      segments: labels.map((text) => ({ bucket: null, text })),
+      accessibilityLabel: labels.join(", "),
+    };
   }
   const labels = counts.map(({ bucket, count }) => statusLabel(t, bucket, count));
   return {
@@ -125,11 +138,24 @@ function totalLabel(t: TFunction, total: number): string {
   return total === 1 ? t("subagents.pillLabelOne") : t("subagents.pillLabelMany", { count: total });
 }
 
+function remoteTotalLabel(t: TFunction, total: number): string {
+  return total === 1
+    ? t("subagents.remoteCalls.pillLabelOne")
+    : t("subagents.remoteCalls.pillLabelMany", { count: total });
+}
+
 /**
- * Empty when every child is done: a finished fan-out is not worth a colour above the composer.
+ * Empty when every child and call is settled: a finished fan-out is not worth a colour above the
+ * composer.
  */
-function summarizeSubagentStatus(rows: readonly SubagentRow[]): SubagentStatusCount[] {
-  const buckets = rows.map((row) => buildSubagentRowPresentationData(row).statusBucket);
+function summarizeSubagentStatus(
+  rows: readonly SubagentRow[],
+  remoteCalls: readonly RemoteCallRow[],
+): SubagentStatusCount[] {
+  const buckets = [
+    ...rows.map((row) => buildSubagentRowPresentationData(row).statusBucket),
+    ...remoteCalls.map((call) => remoteCallStatusBucket(call.status)),
+  ];
   return ACTIVE_STATUS_BUCKET_ORDER.flatMap((bucket) => {
     const count = buckets.filter((candidate) => candidate === bucket).length;
     return count > 0 ? [{ bucket, count }] : [];

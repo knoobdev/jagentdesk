@@ -2322,6 +2322,22 @@ export const es: TranslationResources = {
     archiveTooltip: "Subagente de archivo",
     archiveFinishedAction: "Archivar subagentes finalizados",
     archiveFinishedTooltip: "Archivar finalizados",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "Llamadas remotas",
+      pillLabelOne: "1 llamada remota",
+      pillLabelMany: "{{count}} llamadas remotas",
+      rowLabel: "{{title}} en {{host}}, {{status}}",
+      hostUnavailableNotice: "{{host}} no está disponible. No se abrió nada.",
+      status: {
+        running: "En ejecución",
+        idle: "Inactivo",
+        needsPermission: "Necesita permiso",
+        finished: "Finalizado",
+        failed: "Falló",
+        hostUnavailable: "Host no disponible",
+      },
+    },
   },
   panels: {
     renderError: {

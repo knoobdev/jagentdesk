@@ -55,6 +55,22 @@ export const vi = {
     pillLabelReadyToReview: "{{count}} chờ xem",
     rowFailed: "Lỗi",
     rowStopped: "Đã dừng",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "Lời gọi từ xa",
+      pillLabelOne: "1 lời gọi từ xa",
+      pillLabelMany: "{{count}} lời gọi từ xa",
+      rowLabel: "{{title}} trên {{host}}, {{status}}",
+      hostUnavailableNotice: "{{host}} không khả dụng. Không mở gì cả.",
+      status: {
+        running: "Đang chạy",
+        idle: "Rảnh",
+        needsPermission: "Cần cấp quyền",
+        finished: "Đã xong",
+        failed: "Lỗi",
+        hostUnavailable: "Host không khả dụng",
+      },
+    },
     parent: {
       openParent: "Open parent",
 

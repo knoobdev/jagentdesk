@@ -2360,6 +2360,22 @@ export const ru: TranslationResources = {
     archiveTooltip: "Архивный субагент",
     archiveFinishedAction: "Архивировать завершенные субагенты",
     archiveFinishedTooltip: "Архивировать завершенные",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "Удалённые вызовы",
+      pillLabelOne: "1 удалённый вызов",
+      pillLabelMany: "Удалённых вызовов: {{count}}",
+      rowLabel: "{{title}} на {{host}}, {{status}}",
+      hostUnavailableNotice: "{{host}} недоступен. Ничего не открыто.",
+      status: {
+        running: "Выполняется",
+        idle: "Простаивает",
+        needsPermission: "Нужно разрешение",
+        finished: "Завершён",
+        failed: "Ошибка",
+        hostUnavailable: "Хост недоступен",
+      },
+    },
   },
   panels: {
     renderError: {

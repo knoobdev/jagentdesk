@@ -2304,6 +2304,22 @@ export const ptBR: TranslationResources = {
     archiveTooltip: "Arquivar subagente",
     archiveFinishedAction: "Arquivar subagentes concluídos",
     archiveFinishedTooltip: "Arquivar concluídos",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "Chamadas remotas",
+      pillLabelOne: "1 chamada remota",
+      pillLabelMany: "{{count}} chamadas remotas",
+      rowLabel: "{{title}} em {{host}}, {{status}}",
+      hostUnavailableNotice: "{{host}} está indisponível. Nada foi aberto.",
+      status: {
+        running: "Em execução",
+        idle: "Ocioso",
+        needsPermission: "Precisa de permissão",
+        finished: "Concluído",
+        failed: "Falhou",
+        hostUnavailable: "Host indisponível",
+      },
+    },
   },
   panels: {
     renderError: {

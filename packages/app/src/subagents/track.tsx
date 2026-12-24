@@ -3,10 +3,17 @@ import { useHosts } from "@/runtime/host-runtime";
 import { useCallback, useMemo, type ReactElement } from "react";
 import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
-import { Archive, Unlink } from "lucide-react-native";
+import { Archive, Server, Unlink } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { getProviderIcon } from "@/components/provider-icons";
-import { ComposerTrackActions, ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
+import {
+  ComposerTrackActions,
+  ComposerTrackMark,
+  ComposerTrackPill,
+  ComposerTrackRow,
+} from "@/composer/tracks";
+import { MenuLabel, MenuSeparator } from "@/components/ui/menu";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { iconButtonChromeStyle } from "@/components/ui/icon-button-chrome";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -20,6 +27,7 @@ import {
 import type { SheetTab } from "@/stores/workspace-layout-store";
 import type { Theme } from "@/styles/theme";
 import type { SubagentRow } from "./select";
+import { remoteCallBadgeVariant, remoteCallStatusLabel, type RemoteCallRow } from "./remote-calls";
 import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
@@ -31,6 +39,7 @@ import {
 
 const ThemedArchive = withUnistyles(Archive);
 const ThemedUnlink = withUnistyles(Unlink);
+const ThemedServer = withUnistyles(Server);
 
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const foregroundMutedColorMapping = (theme: Theme) => ({
@@ -50,9 +59,14 @@ export interface SubagentsTrackProps {
   onArchiveSubagent: (address: AgentAddress) => void;
   onArchiveFinished?: () => void;
   onDetachSubagent?: (address: AgentAddress) => void;
+  /** Agents on other hosts this agent called (spec 39.4), already without the Subagents rows. */
+  remoteCalls?: readonly RemoteCallRow[];
+  onOpenRemoteCall?: (row: RemoteCallRow) => void;
 }
 
 const ROW_ICON_SIZE = 14;
+const NO_REMOTE_CALLS: readonly RemoteCallRow[] = [];
+const RUNNING_MARK = <ComposerTrackMark bucket="running" />;
 
 function buildRowPresentation(row: SubagentRow): WorkspaceTabPresentation {
   const data = buildSubagentRowPresentationData(row);
@@ -77,6 +91,8 @@ export function SubagentsTrack({
   onArchiveSubagent,
   onArchiveFinished,
   onDetachSubagent,
+  remoteCalls = NO_REMOTE_CALLS,
+  onOpenRemoteCall,
 }: SubagentsTrackProps): ReactElement | null {
   const { t } = useTranslation();
   const sheetPanePage = useSheetPanePage();
@@ -97,11 +113,11 @@ export function SubagentsTrack({
     [sheetPanePage, sheets],
   );
 
-  if (rows.length === 0) {
+  if (rows.length === 0 && remoteCalls.length === 0) {
     return null;
   }
 
-  const pill = buildSubagentPillPresentation(t, rows);
+  const pill = buildSubagentPillPresentation(t, rows, remoteCalls);
   const showArchiveFinished = countFinishedSubagents(rows) > 0 && onArchiveFinished;
 
   return (
@@ -110,7 +126,7 @@ export function SubagentsTrack({
       testID="subagents-track-header"
       segments={pill.segments}
       accessibilityLabel={pill.accessibilityLabel}
-      panelTitle={t("subagents.title")}
+      panelTitle={rows.length > 0 ? t("subagents.title") : t("subagents.remoteCalls.title")}
     >
       {showArchiveFinished ? (
         <ComposerTrackActions>
@@ -128,6 +144,17 @@ export function SubagentsTrack({
           onArchiveSubagent={onArchiveSubagent}
           onDetachSubagent={onDetachSubagent}
         />
+      ))}
+      {remoteCalls.length > 0 && rows.length > 0 ? (
+        <>
+          <MenuSeparator />
+          <MenuLabel testID="subagents-track-remote-calls-label">
+            {t("subagents.remoteCalls.title")}
+          </MenuLabel>
+        </>
+      ) : null}
+      {remoteCalls.map((call) => (
+        <RemoteCallTrackRow key={call.key} row={call} onOpen={onOpenRemoteCall} />
       ))}
     </ComposerTrackPill>
   );
@@ -256,6 +283,63 @@ function SubagentsTrackRow({
       accessibilityLabel={displayLabel}
       testID={`subagents-track-row-${row.id}`}
       opensPage={sheetTabId ?? undefined}
+      onPress={handlePress}
+    >
+      {renderRow}
+    </ComposerTrackRow>
+  );
+}
+
+/**
+ * One agent on another host: its title over the host it runs on, and the status A reports. The
+ * row has no archive or detach: the target is not this agent's child, and B owns its lifecycle.
+ */
+export function RemoteCallTrackRow({
+  row,
+  onOpen,
+}: {
+  row: RemoteCallRow;
+  onOpen?: (row: RemoteCallRow) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const statusLabel = remoteCallStatusLabel(t, row.status);
+  const handlePress = useCallback(() => onOpen?.(row), [onOpen, row]);
+  const testID = `subagents-track-remote-call-${row.address.serverId}-${row.address.agentId}`;
+  const renderRow = useCallback(
+    ({ active }: { active: boolean }) => (
+      <>
+        <ThemedServer
+          size={ROW_ICON_SIZE}
+          uniProps={active ? foregroundColorMapping : foregroundMutedColorMapping}
+        />
+        <View style={styles.rowText}>
+          <Text style={styles.rowTitle} numberOfLines={1}>
+            {row.title}
+          </Text>
+          <Text style={styles.rowFacts} numberOfLines={1} testID={`${testID}-host`}>
+            {row.hostLabel}
+          </Text>
+        </View>
+        <View testID={`${testID}-status`}>
+          <StatusBadge
+            size="xs"
+            label={statusLabel}
+            variant={remoteCallBadgeVariant(row.status)}
+            leading={row.status === "running" ? RUNNING_MARK : undefined}
+          />
+        </View>
+      </>
+    ),
+    [row.hostLabel, row.status, row.title, statusLabel, testID],
+  );
+  return (
+    <ComposerTrackRow
+      accessibilityLabel={t("subagents.remoteCalls.rowLabel", {
+        title: row.title,
+        host: row.hostLabel,
+        status: statusLabel,
+      })}
+      testID={testID}
       onPress={handlePress}
     >
       {renderRow}

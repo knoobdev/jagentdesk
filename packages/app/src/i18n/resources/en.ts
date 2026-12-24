@@ -2337,6 +2337,22 @@ export const en = {
     archiveTooltip: "Archive subagent",
     archiveFinishedAction: "Archive finished subagents",
     archiveFinishedTooltip: "Archive finished",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "Remote calls",
+      pillLabelOne: "1 remote call",
+      pillLabelMany: "{{count}} remote calls",
+      rowLabel: "{{title}} on {{host}}, {{status}}",
+      hostUnavailableNotice: "{{host}} is unavailable. Nothing was opened.",
+      status: {
+        running: "Running",
+        idle: "Idle",
+        needsPermission: "Needs permission",
+        finished: "Finished",
+        failed: "Failed",
+        hostUnavailable: "Host unavailable",
+      },
+    },
   },
   panels: {
     renderError: {

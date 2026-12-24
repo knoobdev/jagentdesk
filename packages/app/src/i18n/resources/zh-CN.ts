@@ -2249,6 +2249,22 @@ export const zhCN: TranslationResources = {
     archiveTooltip: "归档 subagent",
     archiveFinishedAction: "归档已完成的 subagent",
     archiveFinishedTooltip: "归档已完成项",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "远程调用",
+      pillLabelOne: "1 个远程调用",
+      pillLabelMany: "{{count}} 个远程调用",
+      rowLabel: "{{host}} 上的 {{title}}，{{status}}",
+      hostUnavailableNotice: "{{host}} 不可用。未打开任何内容。",
+      status: {
+        running: "运行中",
+        idle: "空闲",
+        needsPermission: "需要权限",
+        finished: "已完成",
+        failed: "失败",
+        hostUnavailable: "主机不可用",
+      },
+    },
   },
   panels: {
     renderError: {

@@ -65,6 +65,19 @@ dispatch. It is separate from the existing local intent file because that format
 reconciliation predate connected hosts. Restart restores remote observations after host links are
 available. Delivery failures retain the captured outcome and retry dispatch without re-observing it.
 
-The app discovers routed connection candidates from A and shows qualified children in the parent's
-Subagents track with their host label. Opening a child uses the destination's ordinary session and
-navigation, choosing a direct connection when available or the discovered route through A.
+## In the app
+
+A's saved-host directory (`hosts.list { observe: true }`) is authoritative for the `via:<A>`
+connections it hands out (`packages/app/src/runtime/host-discovery.ts`). An enabled destination gets
+the route; a destination that is disabled or gone loses it, and a host left with no connection leaves
+the host list. The host layout then redirects whoever was looking at it, as for any unconfigured host.
+Direct connections and routes through other origins are untouched. Only a directory A delivered
+counts: an offline A or a failed request removes nothing.
+
+Children on another host show in the parent's Subagents track with their host label. Every other
+agent the caller reached with `create_agent` or `send_agent_prompt` shows in the same track as a
+"Remote calls" row, from A's `hosts.calls.*` list and never from the timeline. Those calls count in the
+pill's states like children; a `host_unavailable` call has no known outcome and earns no mark. Opening
+either kind uses the destination's ordinary session and navigation, choosing a direct connection when
+available or the discovered route through A. A `host_unavailable` row, or a host the app has no
+connection to, shows a notice instead of a cached copy.

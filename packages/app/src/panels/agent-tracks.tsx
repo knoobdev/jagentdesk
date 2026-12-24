@@ -1,11 +1,14 @@
 import type { AgentAddress } from "@jagentdesk/protocol/addresses";
-import { memo, useCallback, type ReactElement } from "react";
+import { memo, useCallback, useMemo, type ReactElement } from "react";
+import { useTranslation } from "react-i18next";
 import { BackgroundWorkTrack } from "@/background-work";
 import { WorkspaceDiffStatPill } from "@/composer/diff-stat-pill";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { AgentBrowserTabsPill } from "@/desktop/browser/live-tabs/composer-pill";
 import { AgentRemoteBrowserTabsPill } from "@/browser-tabs-view/composer-pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useToast } from "@/contexts/toast-context";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { usePaneContext } from "@/panels/pane-context";
 import { PluginComposerPills } from "@/plugins";
 import { BuiltinAgentTracks } from "@/plugins/builtin/surfaces";
@@ -20,10 +23,22 @@ import {
   useSubagentsForParent,
 } from "@/subagents";
 import { ParentAgentPill } from "@/subagents/parent";
+import {
+  decideRemoteCallOpen,
+  selectRemoteCallRows,
+  type RemoteCallRow,
+} from "@/subagents/remote-calls";
+import { useRemoteAgentCalls } from "@/subagents/use-remote-agent-calls";
 import { useSubagentSheetTab } from "@/subagents/sheet-tab";
 import { SubagentsTrack } from "@/subagents/track";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+
+function isHostConfigured(serverId: string): boolean {
+  return getHostRuntimeStore()
+    .getHosts()
+    .some((host) => host.serverId === serverId);
+}
 
 /**
  * The pane's ambient context — background work, the parent agent, subagents, the browser tabs the
@@ -45,6 +60,13 @@ export const AgentTracks = memo(function AgentTracks({
   const { workspaceId, tabId, openTab } = usePaneContext();
   const isCompact = useIsCompactFormFactor();
   const subagentRows = useSubagentsForParent({ serverId, parentAgentId: agentId });
+  const remoteAgentCalls = useRemoteAgentCalls(serverId, agentId);
+  const remoteCalls = useMemo(
+    () => selectRemoteCallRows(remoteAgentCalls, subagentRows),
+    [remoteAgentCalls, subagentRows],
+  );
+  const { t } = useTranslation();
+  const toast = useToast();
   const backgroundWorkCount = useSessionStore((state) => {
     const session = state.sessions[serverId];
     const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
@@ -66,6 +88,19 @@ export const AgentTracks = memo(function AgentTracks({
   const handleOpenSubagent = useCallback((address: AgentAddress) => {
     navigateToAgent(address);
   }, []);
+  // The same navigation as a child on another host: the host runtime picks this app's own
+  // connection to B when it has one, else the route through A (spec 39.4).
+  const handleOpenRemoteCall = useCallback(
+    (row: RemoteCallRow) => {
+      const decision = decideRemoteCallOpen(row, isHostConfigured);
+      if (decision.kind === "open") {
+        navigateToAgent(decision.address);
+        return;
+      }
+      toast.error(t("subagents.remoteCalls.hostUnavailableNotice", { host: row.hostLabel }));
+    },
+    [t, toast],
+  );
   const handleOpenProviderSubagent = useCallback(
     (ownerAgentId: string, subagentId: string) => {
       openTab({ kind: "provider_subagent", parentAgentId: ownerAgentId, subagentId });
@@ -117,6 +152,8 @@ export const AgentTracks = memo(function AgentTracks({
         onArchiveSubagent={archiveSubagent}
         onArchiveFinished={hideFinishedProviderSubagents}
         onDetachSubagent={canDetachSubagents ? detachSubagent : undefined}
+        remoteCalls={remoteCalls}
+        onOpenRemoteCall={handleOpenRemoteCall}
       />
       <AgentBrowserTabsPill serverId={serverId} agentId={agentId} />
       <AgentRemoteBrowserTabsPill serverId={serverId} agentId={agentId} />

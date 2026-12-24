@@ -2311,6 +2311,22 @@ export const ja: TranslationResources = {
     archiveTooltip: "サブエージェントをアーカイブ",
     archiveFinishedAction: "完了したサブエージェントをアーカイブ",
     archiveFinishedTooltip: "完了した項目をアーカイブ",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "リモート呼び出し",
+      pillLabelOne: "リモート呼び出し 1 件",
+      pillLabelMany: "リモート呼び出し {{count}} 件",
+      rowLabel: "{{host}} の {{title}}、{{status}}",
+      hostUnavailableNotice: "{{host}} は利用できません。何も開いていません。",
+      status: {
+        running: "実行中",
+        idle: "アイドル",
+        needsPermission: "許可が必要",
+        finished: "完了",
+        failed: "失敗",
+        hostUnavailable: "ホストを利用できません",
+      },
+    },
   },
   panels: {
     renderError: {

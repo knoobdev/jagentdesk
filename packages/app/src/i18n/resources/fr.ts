@@ -2348,6 +2348,22 @@ export const fr: TranslationResources = {
     archiveTooltip: "Sous-agent d'archivage",
     archiveFinishedAction: "Archiver les sous-agents terminés",
     archiveFinishedTooltip: "Archiver les terminés",
+    // Agents on other hosts this agent called (spec 39.4). Status chips follow the spec's table.
+    remoteCalls: {
+      title: "Appels distants",
+      pillLabelOne: "1 appel distant",
+      pillLabelMany: "{{count}} appels distants",
+      rowLabel: "{{title}} sur {{host}}, {{status}}",
+      hostUnavailableNotice: "{{host}} est indisponible. Rien n'a été ouvert.",
+      status: {
+        running: "En cours",
+        idle: "Inactif",
+        needsPermission: "Autorisation requise",
+        finished: "Terminé",
+        failed: "Échec",
+        hostUnavailable: "Hôte indisponible",
+      },
+    },
   },
   panels: {
     renderError: {
