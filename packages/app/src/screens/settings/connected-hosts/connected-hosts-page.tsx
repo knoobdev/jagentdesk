@@ -262,6 +262,8 @@ function RegisteredHostCard({
   const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // `FormTextInput` is uncontrolled on web: it shows `initialValue` and reports edits.
+  const [renameStart, setRenameStart] = useState("");
   const [busy, setBusy] = useState(false);
   const id = host.registrationId;
 
@@ -279,6 +281,7 @@ function RegisteredHostCard({
   );
   const startRename = useCallback(() => {
     setActionError(null);
+    setRenameStart(host.label ?? "");
     setRenaming(host.label ?? "");
   }, [host.label]);
   const cancelRename = useCallback(() => setRenaming(null), []);
@@ -375,17 +378,18 @@ function RegisteredHostCard({
       </SettingsRow>
       {renaming !== null ? (
         <View style={[settingsStyles.row, styles.renameRow]}>
-          <FormTextInput
-            value={renaming}
-            onChangeText={setRenaming}
-            maxLength={LABEL_MAX}
-            autoFocus
-            editable={!busy}
-            onSubmitEditing={saveRename}
-            accessibilityLabel={t("connectedHosts.actions.rename")}
-            style={styles.renameInput}
-            testID={`connected-host-rename-input-${id}`}
-          />
+          <View style={styles.renameInput}>
+            <FormTextInput
+              initialValue={renameStart}
+              onChangeText={setRenaming}
+              maxLength={LABEL_MAX}
+              autoFocus
+              editable={!busy}
+              onSubmitEditing={saveRename}
+              accessibilityLabel={t("connectedHosts.actions.rename")}
+              testID={`connected-host-rename-input-${id}`}
+            />
+          </View>
           <View style={styles.actions}>
             <Button variant="outline" size="sm" onPress={cancelRename} disabled={busy}>
               {t("connectedHosts.actions.cancel")}
@@ -605,7 +609,7 @@ function AddHostFlow({
       <View style={[settingsStyles.card, styles.form]}>
         <Field label={t("connectedHosts.add.pairingLink")} error={error}>
           <FormTextInput
-            value={link}
+            initialValue={link}
             onChangeText={setLink}
             maxLength={LINK_MAX}
             autoCapitalize="none"
@@ -618,7 +622,7 @@ function AddHostFlow({
         </Field>
         <Field label={t("connectedHosts.add.label")} hint={t("connectedHosts.add.labelHint")}>
           <FormTextInput
-            value={label}
+            initialValue={label}
             onChangeText={setLabel}
             maxLength={LABEL_MAX}
             editable={!pending}
@@ -794,7 +798,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
   renameRow: { gap: theme.spacing[2], flexWrap: "wrap" },
-  renameInput: { flexGrow: 1, flexBasis: 180 },
+  renameInput: { flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 0 },
   errorRow: { paddingTop: 0 },
   form: { padding: theme.spacing[4], gap: theme.spacing[4] },
   compare: { padding: theme.spacing[4], gap: theme.spacing[3], alignItems: "center" },

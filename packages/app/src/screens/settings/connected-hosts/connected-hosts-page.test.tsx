@@ -310,6 +310,9 @@ describe("HostConnectedHostsPage", () => {
     const manager = createManager([summary({})]);
     renderPage(manager);
     fireEvent.click(await screen.findByText("Rename"));
+    expect(
+      (screen.getByTestId("connected-host-rename-input-hst_1") as HTMLInputElement).value,
+    ).toBe("PC");
     fireEvent.change(screen.getByTestId("connected-host-rename-input-hst_1"), {
       target: { value: " Studio " },
     });
@@ -418,6 +421,8 @@ describe("HostConnectedHostsPage", () => {
     expect(await screen.findByText("Pairing expired")).toBeDefined();
     expect(manager.confirmHostPairing).toHaveBeenCalledWith("tx_1", false);
     expect(screen.getByTestId("connected-hosts-add-form")).toBeDefined();
+    // The form comes back with what was typed.
+    expect((screen.getByLabelText("Pairing link") as HTMLInputElement).value).toBe("link");
   });
 
   it.each([
