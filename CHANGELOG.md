@@ -1,9 +1,18 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.14.1`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.15.0`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.15.0 — 2026-12-24
+
+Agents on one machine can find, message and start agents on another, including agents that were
+already there. Settings → your host → Connected hosts links two hosts with one tap; the calling
+chat shows a "Remote calls" group with the live state of each called agent and opens its real chat;
+the receiving chat names the caller and its host; and devices paired with one host reach the hosts
+linked to it. A reply interrupted by a message no longer repeats or loses a part when the chat is
+opened mid-turn. Full notes: [docs/releases/v0.15.0.md](docs/releases/v0.15.0.md).
 
 ## v0.14.1 — 2026-12-22
 

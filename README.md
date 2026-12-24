@@ -43,13 +43,14 @@ code stays on your machine, and every device pairs with the daemon first by comp
   devices, Sentry, SigNoz; each is a plugin you can switch off per host.
 - **Memory, Skills and Usage** — memories agents recall without extra model calls, one hub for SKILL.md skills, and plan
   limits for every agent account.
-- **Connected hosts, schedules and a CLI** — agents on several machines, scheduled runs, and `jagentdesk` from the terminal.
+- **Connected hosts** — link your laptop and your PC with one tap: agents on one find, message and start agents on the other,
+  you follow them live from the calling chat, and your phone reaches both.
+- **Schedules and a CLI** — scheduled runs, and `jagentdesk` from the terminal.
 
-**What's new in v0.14.1:** the Generative UI plugin shipped in v0.14.0 actually renders now (its
-hooks still destructured the Paseo SDK and crashed on every turn), Claude Opus 5.6 and Sonnet 5.6
-join the model manifest, the mobile ⋯ menu becomes the full Workspace actions sheet (reopen
-closed tab and archived agents included), and agent browser typing can no longer reach the chat
-composer or crash the tab. Every
+**What's new in v0.15.0:** link two of your machines with one tap (Settings → your host → Connected hosts) and their
+agents can find, message and start each other, including agents that were already there. The calling chat shows a live
+"Remote calls" list and opens the other agent's chat, the receiving chat names who is writing, and a phone paired with one
+machine reaches the machines linked to it. Every
 release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
 
 ## Highlights

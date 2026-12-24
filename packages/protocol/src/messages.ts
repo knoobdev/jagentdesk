@@ -5730,7 +5730,7 @@ export const ServerInfoStatusPayloadSchema = z
         providerInstallation: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
-        // COMPAT(remoteAgentCalls): added after v0.14.1, remove gate after 2027-06-24. Spec 39.4:
+        // COMPAT(remoteAgentCalls): added in v0.15.0, remove gate after 2027-06-24. Spec 39.4:
         // `hosts.calls.*`. Without it the app shows no "Remote calls" group.
         remoteAgentCalls: z.boolean().optional(),
         usageSources: z.boolean().optional(),

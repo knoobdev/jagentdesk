@@ -3204,7 +3204,7 @@ export class VoiceAssistantWebSocketServer {
       features: {
         connectedHosts: true,
         hostMultiplexing: true,
-        // COMPAT(remoteAgentCalls): added after v0.14.1, remove gate after 2027-06-24.
+        // COMPAT(remoteAgentCalls): added in v0.15.0, remove gate after 2027-06-24.
         remoteAgentCalls: true,
         providerOptionControls: true,
         entityMetadata: true,
