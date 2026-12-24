@@ -165,7 +165,7 @@ test("a connected host's turn end reaches the parent as a compact finished row n
       error: null,
       agentMessage: {
         event: "finished",
-        sender: { id: "child", title: "Child" },
+        sender: { id: "child", serverId: "origin", title: "Child" },
         text: message!.text,
       },
       detail: { type: "plain_text", label: "Child", text: message!.text, icon: "bot" },

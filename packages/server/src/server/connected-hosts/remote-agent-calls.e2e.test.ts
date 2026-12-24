@@ -313,6 +313,9 @@ test("stopping B mid-turn makes the entry host unavailable, never finished, and 
   await expect
     .poll(() => a.daemon.agentManager.getAgent(callerId)?.lifecycle, { timeout: 30000 })
     .toBe("idle");
+  // A client reads the caller's restored chat, notices about B included.
+  const chat = await ca.fetchAgentTimeline(callerId, { limit: 200 });
+  expect(JSON.stringify(chat.entries)).toContain("Back after the restart");
 }, 200000);
 
 test("a disabled host answers host_disabled and leaves list_hosts; a removed one answers host_unknown", async () => {
