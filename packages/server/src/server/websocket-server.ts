@@ -4401,19 +4401,22 @@ export class VoiceAssistantWebSocketServer {
     return link;
   }
 
-  private beginSasPairingOffer() {
+  private beginSasPairingOffer(purpose?: string) {
     const address = this.daemonRuntimeConfig?.getTailnetAddress?.();
     const localPort = this.getDaemonTcpPort?.();
     const endpoint = address;
     const relay = this.daemonRuntimeConfig?.getRelayConfig?.();
-    return this.sasPairing!.begin({
-      serverId: this.serverId,
-      host: endpoint?.host ?? "",
-      ip: endpoint?.host ?? (localPort && !relay?.enabled ? "127.0.0.1" : ""),
-      port: endpoint ? endpoint.port : (localPort ?? 8765),
-      daemonPublicKeyB64: this.pairing!.daemonPublicKeyB64,
-      ...(relay?.enabled ? { relay: { endpoint: relay.endpoint, useTls: relay.useTls } } : {}),
-    });
+    return this.sasPairing!.begin(
+      {
+        serverId: this.serverId,
+        host: endpoint?.host ?? "",
+        ip: endpoint?.host ?? (localPort && !relay?.enabled ? "127.0.0.1" : ""),
+        port: endpoint ? endpoint.port : (localPort ?? 8765),
+        daemonPublicKeyB64: this.pairing!.daemonPublicKeyB64,
+        ...(relay?.enabled ? { relay: { endpoint: relay.endpoint, useTls: relay.useTls } } : {}),
+      },
+      purpose,
+    );
   }
   private async dispatchHostControl(
     ws: WebSocketLike,
@@ -4433,7 +4436,7 @@ export class VoiceAssistantWebSocketServer {
           throw new Error("Pairing requires local access.manage authority");
         if (!this.sasPairing) throw new Error("Pairing unavailable");
         if (request.type === "pairing.sas.begin.request") {
-          const result = this.beginSasPairingOffer();
+          const result = this.beginSasPairingOffer(request.purpose);
           this.sendToClient(
             ws,
             wrapSessionMessage({

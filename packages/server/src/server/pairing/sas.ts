@@ -8,6 +8,7 @@ import {
 } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import {
+  HOST_LINK_PAIRING_PURPOSE,
   PairHelloSchema,
   PairConfirmSchema,
   type PairError,
@@ -79,6 +80,8 @@ interface Attempt {
   hostConfirmed: boolean;
   tailnetNodeId?: string;
   hello?: ReturnType<typeof PairHelloSchema.parse>;
+  /** Only `kind: "daemon"` may join (ADR-0095 §7, spec 07 §5.10). */
+  daemonOnly: boolean;
 }
 const PAIRING_WINDOW_MS = 120000;
 /** Enough to answer a phone holding a link from the last few panel openings. */
@@ -124,7 +127,11 @@ export class SasPairing {
     private readonly changed: (message: SessionOutboundMessage) => void,
     private readonly log: SasPairingLogger = silentLogger,
   ) {}
-  begin(address: Omit<HostPairingLink, "v" | "pk">) {
+  /**
+   * `purpose: "host-link"` opens an attempt that only another daemon may join. Any other value is
+   * ignored, as a daemon that predates the field ignores it.
+   */
+  begin(address: Omit<HostPairingLink, "v" | "pk">, purpose?: string) {
     const now = performance.now();
     this.openings = this.openings.filter((t) => now - t < 600000);
     if (this.openings.length >= 5) {
@@ -151,12 +158,14 @@ export class SasPairing {
       log: this.log,
       clientConfirmed: false,
       hostConfirmed: false,
+      daemonOnly: purpose === HOST_LINK_PAIRING_PURPOSE,
     };
     this.log.info(
       {
         attemptId: id,
         relay: address.relay !== undefined,
         tailnet: address.host !== "",
+        daemonOnly: this.attempt.daemonOnly,
         ...(replaced ? { replacedAttemptId: replaced } : {}),
       },
       "pairing_sas_begin",
@@ -230,6 +239,8 @@ export class SasPairing {
   ): void {
     if (transport === "tailnet" && !tailnetNodeId) throw new PairingRefusal("node_changed");
     if (attempt.socket) throw new PairingRefusal("in_use");
+    // Refused before the attempt takes this socket, so the daemon it was opened for can still join.
+    if (attempt.daemonOnly && hello.kind !== "daemon") throw new PairingRefusal("bad_key");
     if (Buffer.from(hello.publicKeyEd25519, "base64").length !== 32)
       throw new PairingRefusal("bad_key");
     const code = sasCode(
