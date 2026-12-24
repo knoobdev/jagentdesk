@@ -18,6 +18,12 @@ import {
   createFinishObservation as createRemoteFinishObservation,
   type FinishSubscriptions as RemoteFinishSubscriptions,
 } from "./agent/remote-finish-subscriptions/index.js";
+import {
+  createRemoteAgentCalls,
+  createJsonRemoteAgentCallStore,
+  type RemoteAgentCalls,
+} from "./agent/remote-agent-calls/index.js";
+import { createHostObservationResolver, shareToolHosts } from "./agent/host-operations/index.js";
 import { connectThroughProxy } from "./ssh/proxy/connect.js";
 import { BotsSlack } from "./bots/slack.js";
 import { BotsHookConnectors } from "./bots/hooks/connectors.js";
@@ -888,6 +894,7 @@ export async function createJAgentDeskDaemon(
   });
   let tsnetListener: TsnetListener | null = null;
   let remoteFinishSubscriptions: RemoteFinishSubscriptions | null = null;
+  let remoteAgentCalls: RemoteAgentCalls | null = null;
   let relayRuntime: RelayRuntime | null = null;
 
   const staticDir = config.staticDir;
@@ -1961,14 +1968,22 @@ export async function createJAgentDeskDaemon(
           // Into the running turn if there is one, else as a turn of its own.
           const running = agentManager.hasInFlightRun(notice.agentId);
           logger.info(
-            { agentId: notice.agentId, jobId: job.id, status: job.status, how: running ? "steer" : "new_turn" },
+            {
+              agentId: notice.agentId,
+              jobId: job.id,
+              status: job.status,
+              how: running ? "steer" : "new_turn",
+            },
             "remote_job_notice_sent",
           );
           const delivered = running
             ? agentManager.steerAgentRun(notice.agentId, prompt)
             : agentManager.runAgent(notice.agentId, prompt);
           void Promise.resolve(delivered).catch((error) =>
-            logger.warn({ agentId: notice.agentId, jobId: job.id, err: String(error) }, "remote_job_notice_failed"),
+            logger.warn(
+              { agentId: notice.agentId, jobId: job.id, err: String(error) },
+              "remote_job_notice_failed",
+            ),
           );
         },
         requestHostToolPermission: (agentId, request) =>
@@ -2255,6 +2270,10 @@ export async function createJAgentDeskDaemon(
     remoteFinishSubscriptions: () => {
       if (!remoteFinishSubscriptions) throw new Error("Remote finish observation unavailable");
       return remoteFinishSubscriptions;
+    },
+    remoteAgentCalls: () => {
+      if (!remoteAgentCalls) throw new Error("Remote agent calls unavailable");
+      return remoteAgentCalls;
     },
     hosts: () => {
       if (!wsServer) throw new Error("Daemon is not accepting host operations");
@@ -2602,13 +2621,15 @@ export async function createJAgentDeskDaemon(
               Boolean(agentManager.getAgent(agentId))) ||
             (agentId.length > 0 && tokenBoundAgentId === agentId) ||
             (Boolean(passwordHash) &&
-              (await resolveAgentMcpCaller({
-                authorizationHeader: req.header("authorization"),
-                queryCallerAgentId: undefined,
-                resolveAgentToken: () => null,
-                passwordHash,
-                verifyPassword: (token) => passwordStore.verify(token),
-              })).kind === "owner");
+              (
+                await resolveAgentMcpCaller({
+                  authorizationHeader: req.header("authorization"),
+                  queryCallerAgentId: undefined,
+                  resolveAgentToken: () => null,
+                  passwordHash,
+                  verifyPassword: (token) => passwordStore.verify(token),
+                })
+              ).kind === "owner");
           if (!authorized) {
             res.status(401).json({ error: { message: "Unknown agent, or not authorized" } });
             return;
@@ -2650,8 +2671,13 @@ export async function createJAgentDeskDaemon(
             );
             if (body.stream === true) {
               const options = body.stream_options as { include_usage?: boolean } | undefined;
-              res.status(200).set({ "content-type": "text/event-stream", "cache-control": "no-cache" });
-              for (const event of completionAsEvents(outcome.completion, options?.include_usage === true)) {
+              res
+                .status(200)
+                .set({ "content-type": "text/event-stream", "cache-control": "no-cache" });
+              for (const event of completionAsEvents(
+                outcome.completion,
+                options?.include_usage === true,
+              )) {
                 res.write(event);
               }
               res.end();
@@ -2904,11 +2930,14 @@ export async function createJAgentDeskDaemon(
                 { host: url.hostname.replace(/^\[|\]$/g, ""), port: target.pairing.port },
               );
             });
+            // Finish notices and "Remote calls" entries watch other hosts over one routed
+            // session per host (spec 39.4).
+            const observationHosts = shareToolHosts(() => wsServer!.toolHosts());
             const remoteObservation = createRemoteFinishObservation({
               agentManager,
               agentStorage,
               messages: () => getAgentMessageDelivery({ agentManager, agentStorage, logger }),
-              hosts: () => wsServer!.toolHosts(),
+              hosts: () => observationHosts,
               serverId,
               logger,
             });
@@ -2925,6 +2954,42 @@ export async function createJAgentDeskDaemon(
               logger,
             });
             await remoteFinishSubscriptions.start();
+            const callsScope = createHostObservationResolver({
+              serverId,
+              hosts: () => observationHosts,
+              local: {
+                wait: () => Promise.reject(new Error("Remote agent calls observe other hosts")),
+                observe: () => Promise.reject(new Error("Remote agent calls observe other hosts")),
+              },
+            });
+            const hostsServer = wsServer;
+            remoteAgentCalls = createRemoteAgentCalls({
+              store: createJsonRemoteAgentCallStore(config.jagentdeskHome, logger),
+              scope: callsScope,
+              directory: () => hostsServer.toolHosts().directory(),
+              onHostsChanged: (listener) => hostsServer.observeHosts(listener),
+              callerExists: async (agentId) =>
+                Boolean(agentManager.getAgent(agentId) ?? (await agentStorage.get(agentId))),
+              logger: logger.child({ module: "remote-agent-calls" }),
+            });
+            await remoteAgentCalls.start();
+            hostsServer.setRemoteAgentCalls(remoteAgentCalls);
+            const calls = remoteAgentCalls;
+            // Deleting the caller removes its entries; archiving keeps them (spec 16 §2.2).
+            agentManager.subscribe(
+              (event) => {
+                if (event.type !== "agent_removed") return;
+                void calls
+                  .removeCaller(event.agentId)
+                  .catch((err) =>
+                    logger.warn(
+                      { err, agentId: event.agentId },
+                      "Could not remove the deleted agent's remote calls",
+                    ),
+                  );
+              },
+              { replayState: false },
+            );
             // A local child waiting on an agent on another host is still working (Paseo #10864).
             const remoteSubscriptions = remoteFinishSubscriptions;
             setRemoteDelegationProbe(agentManager, (agentId) =>
@@ -3186,6 +3251,8 @@ export async function createJAgentDeskDaemon(
     await scheduleService.stop().catch(() => undefined);
     await relayRuntime?.stop().catch(() => undefined);
     await remoteFinishSubscriptions?.close();
+    wsServer?.setRemoteAgentCalls(null);
+    await remoteAgentCalls?.close();
     await tsnetListener?.stop().catch(() => undefined);
     if (wsServer) {
       await wsServer.close();

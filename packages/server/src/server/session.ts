@@ -13,7 +13,11 @@ import {
   unarchiveAgentState,
 } from "./agent/agent-prompt.js";
 import { observeSourceSend } from "./session/source-send.js";
-import { ConnectedHostSession, type ConnectedHosts } from "./connected-hosts/index.js";
+import {
+  ConnectedHostSession,
+  type ConnectedHosts,
+  type RemoteAgentCallsPort,
+} from "./connected-hosts/index.js";
 import {
   SessionAuthorization,
   OWNER_PERMISSIONS,
@@ -639,6 +643,8 @@ type AgentMcpTransportFactory = () => Promise<unknown>;
 export interface SessionOptions {
   creationService?: Pick<CreationService, "create" | "subscribe">;
   connectedHosts?: ConnectedHosts;
+  /** Answers `hosts.calls.list` (spec 39.4); unset while the daemon is starting. */
+  remoteAgentCalls?: () => RemoteAgentCallsPort | null;
   sourceId?: string;
   permissions?: readonly DaemonPermission[];
   clientId: string;
@@ -11812,6 +11818,7 @@ function createHostSession(options: SessionOptions, session: Session): Connected
     () => session.isRouted(),
     session.getSessionId(),
     (source) => options.getTransportBufferedAmount?.(source) ?? 0,
+    () => options.remoteAgentCalls?.() ?? null,
   );
 }
 

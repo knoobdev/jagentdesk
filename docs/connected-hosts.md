@@ -12,6 +12,12 @@ confirm on B and with `y` in the CLI. Neither side can complete pairing alone. T
 after two minutes; an incomplete exchange saves no registration. This is the same SAS exchange as
 [device pairing](permissions.md#device-pairing); A identifies itself as a `daemon` device.
 
+An attempt opened with `pairing.sas.begin { purpose: "host-link" }` admits only `kind: "daemon"`.
+Any other `pair_hello` gets `pair_error` `pairing_bad_key`, and the attempt stays open for the
+daemon it was opened for. The app uses this for one-tap linking when it is directly connected to both
+daemons. Other `purpose` values are ignored, as on a daemon that predates the field. Routed sessions
+cannot open a pairing attempt.
+
 Each registration has its own Ed25519 device key. Keys live
 only in A's `hosts.json`, written atomically with fsync and mode `0600`. Startup repairs its mode.
 List and inspect return safe summaries. Keep this file out of diagnostic bundles.
@@ -48,7 +54,9 @@ the header is included in the existing 100 MiB message ceiling.
 
 ## Delegation and finish observation
 
-`list_hosts` includes this daemon and saved destinations. `create_workspace`, `list_workspaces`,
+`list_hosts` includes this daemon and enabled saved destinations; a disabled registration is not
+listed. It sits in the `agents` tool area beside `send_agent_prompt`. Every agent on B is a valid
+target, including agents created before pairing and agents without a parent label. `create_workspace`, `list_workspaces`,
 `create_agent`, `send_agent_prompt`, `get_agent_status`, `get_agent_activity`, and `list_agents`
 accept an optional `serverId`. Omit it for this daemon. Remote creation requires a destination
 `workspaceId` and explicit `provider/model`. Caller directories never become remote defaults.
@@ -64,6 +72,32 @@ Remote intent is stored in `remote-finish-subscriptions.json` until the parent a
 dispatch. It is separate from the existing local intent file because that format and its startup
 reconciliation predate connected hosts. Restart restores remote observations after host links are
 available. Delivery failures retain the captured outcome and retry dispatch without re-observing it.
+
+## Remote calls
+
+A records every cross-host `create_agent` and `send_agent_prompt` an agent makes, including
+`notifyOnFinish: false`, in `remote-agent-calls.json` (`0600`, no prompt text). There is one entry
+per caller, host, and target, and at most 64 per caller; the oldest finished or failed entry goes
+first. `hosts.calls.list` answers with the caller's list and `hosts.calls.changed` carries the whole
+list on every change. A prompt's entry is written before the send. A definite rejection restores the
+previous entry; an ambiguous failure keeps it and observes. Deleting the caller removes its entries;
+archiving keeps them.
+
+`finished` needs an observed turn start: a turn that ended unseen, for example while A was down,
+is `idle`. B ends its agents' turns before it drops the link when it stops, and its restart resumes
+them. A cancelled, closed, or errored turn therefore counts as `failed` only if B still answers five
+seconds later. Otherwise the link loss path applies: three failed observations, or a removed,
+disabled, or rejected registration, turn every entry without a result into `host_unavailable`. When
+B is connected again, A observes those entries again. Waiting for a link that is connecting uses
+host change events, not a timer.
+
+Finish watches and remote calls share one routed session per host and one `agent_stream`
+subscription on it (`agent/host-operations/shared-hosts.ts`). Do not open a session per watched
+agent: the link allows 64 channels.
+
+The app discovers routed connection candidates from A and shows qualified children in the parent's
+Subagents track with their host label. Opening a child uses the destination's ordinary session and
+navigation, choosing a direct connection when available or the discovered route through A.
 
 ## In the app
 

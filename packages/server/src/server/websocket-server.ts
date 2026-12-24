@@ -1,7 +1,12 @@
 import { SasPairing } from "./pairing/sas.js";
 import type { TunnelManager } from "./tunnels/index.js";
 import type { HostDial } from "@jagentdesk/client/node";
-import { ConnectedHosts, DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
+import {
+  ConnectedHosts,
+  DaemonLinkEndpoint,
+  VirtualHostSocket,
+  type RemoteAgentCallsPort,
+} from "./connected-hosts/index.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import {
   buildConnectedClientsSnapshot,
@@ -768,6 +773,14 @@ export class VoiceAssistantWebSocketServer {
   >();
   toolHosts() {
     return createToolHosts(this.connectedHosts);
+  }
+  /** Registration or link status changes of the hosts this daemon saved. */
+  observeHosts(listener: () => void): () => void {
+    return this.connectedHosts.observe(listener);
+  }
+  private remoteAgentCalls: RemoteAgentCallsPort | null = null;
+  setRemoteAgentCalls(calls: RemoteAgentCallsPort | null): void {
+    this.remoteAgentCalls = calls;
   }
 
   private readonly logger: pino.Logger;
@@ -2601,6 +2614,7 @@ export class VoiceAssistantWebSocketServer {
     created = new Session({
       creationService: this.creationService,
       connectedHosts: this.connectedHosts,
+      remoteAgentCalls: () => this.remoteAgentCalls,
       sourceId: options.sourceId,
       permissions: options.permissions,
       clientId: options.clientId,
@@ -3190,6 +3204,8 @@ export class VoiceAssistantWebSocketServer {
       features: {
         connectedHosts: true,
         hostMultiplexing: true,
+        // COMPAT(remoteAgentCalls): added after v0.14.1, remove gate after 2027-06-24.
+        remoteAgentCalls: true,
         providerOptionControls: true,
         entityMetadata: true,
         agentProfiles: true,
@@ -4401,19 +4417,22 @@ export class VoiceAssistantWebSocketServer {
     return link;
   }
 
-  private beginSasPairingOffer() {
+  private beginSasPairingOffer(purpose?: string) {
     const address = this.daemonRuntimeConfig?.getTailnetAddress?.();
     const localPort = this.getDaemonTcpPort?.();
     const endpoint = address;
     const relay = this.daemonRuntimeConfig?.getRelayConfig?.();
-    return this.sasPairing!.begin({
-      serverId: this.serverId,
-      host: endpoint?.host ?? "",
-      ip: endpoint?.host ?? (localPort && !relay?.enabled ? "127.0.0.1" : ""),
-      port: endpoint ? endpoint.port : (localPort ?? 8765),
-      daemonPublicKeyB64: this.pairing!.daemonPublicKeyB64,
-      ...(relay?.enabled ? { relay: { endpoint: relay.endpoint, useTls: relay.useTls } } : {}),
-    });
+    return this.sasPairing!.begin(
+      {
+        serverId: this.serverId,
+        host: endpoint?.host ?? "",
+        ip: endpoint?.host ?? (localPort && !relay?.enabled ? "127.0.0.1" : ""),
+        port: endpoint ? endpoint.port : (localPort ?? 8765),
+        daemonPublicKeyB64: this.pairing!.daemonPublicKeyB64,
+        ...(relay?.enabled ? { relay: { endpoint: relay.endpoint, useTls: relay.useTls } } : {}),
+      },
+      purpose,
+    );
   }
   private async dispatchHostControl(
     ws: WebSocketLike,
@@ -4433,7 +4452,7 @@ export class VoiceAssistantWebSocketServer {
           throw new Error("Pairing requires local access.manage authority");
         if (!this.sasPairing) throw new Error("Pairing unavailable");
         if (request.type === "pairing.sas.begin.request") {
-          const result = this.beginSasPairingOffer();
+          const result = this.beginSasPairingOffer(request.purpose);
           this.sendToClient(
             ws,
             wrapSessionMessage({

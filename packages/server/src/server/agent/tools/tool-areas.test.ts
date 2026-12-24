@@ -4,7 +4,11 @@ import { z } from "zod";
 import { groupedCatalog, groupTools, presentedCatalog, renderSignature } from "./tool-areas.js";
 import type { JAgentDeskToolCatalog, JAgentDeskToolDefinition } from "./types.js";
 
-function tool(name: string, shape: z.ZodRawShape = {}, description = `${name} does a thing. More.`) {
+function tool(
+  name: string,
+  shape: z.ZodRawShape = {},
+  description = `${name} does a thing. More.`,
+) {
   const calls: unknown[] = [];
   const definition: JAgentDeskToolDefinition = {
     name,
@@ -27,7 +31,8 @@ function catalogOf(definitions: JAgentDeskToolDefinition[]): JAgentDeskToolCatal
       const found = tools.get(name);
       if (!found) throw new Error(`Unknown tool: ${name}`);
       const parsed = (found.inputSchema as z.ZodType).safeParse(input);
-      if (!parsed.success) throw new Error(`Invalid input: ${parsed.error.issues[0]?.path.join(".")}`);
+      if (!parsed.success)
+        throw new Error(`Invalid input: ${parsed.error.issues[0]?.path.join(".")}`);
       return found.handler(parsed.data, context);
     },
   };
@@ -44,6 +49,19 @@ const inner = catalogOf(
 );
 
 describe("tool areas", () => {
+  // Spec 39.4, A39.15: agents learn about other hosts where they find the agent tools.
+  it("puts list_hosts beside send_agent_prompt in the agents area, which names other hosts", () => {
+    const names = ["list_hosts", "send_agent_prompt", "create_agent", "list_workspaces"];
+    const groups = groupTools(names.map((name) => tool(name).definition));
+    const byId = new Map(groups.map((group) => [group.id, group]));
+    const toolNames = (id: string) => byId.get(id)?.tools.map((t) => t.name);
+    expect(toolNames("agents")).toEqual(
+      expect.arrayContaining(["list_hosts", "send_agent_prompt", "create_agent"]),
+    );
+    expect(byId.get("agents")?.about).toMatch(/other hosts can be called/);
+    expect(toolNames("workspace")).toEqual(["list_workspaces"]);
+  });
+
   it("puts each tool in one group, by its name", () => {
     const groups = Object.fromEntries(
       groupTools(inner.tools.values()).map((group) => [group.id, group.tools.map((t) => t.name)]),
@@ -119,6 +137,8 @@ describe("tool areas", () => {
   it("is off unless asked for", () => {
     expect(presentedCatalog(inner, {})).toBe(inner);
     expect(presentedCatalog(inner, { JAGENTDESK_TOOL_AREAS: "1" }).tools.size).toBe(6);
-    expect(renderSignature(acme.definition)).toBe("acme_deploy(env*: string) — Deploy the Acme service");
+    expect(renderSignature(acme.definition)).toBe(
+      "acme_deploy(env*: string) — Deploy the Acme service",
+    );
   });
 });

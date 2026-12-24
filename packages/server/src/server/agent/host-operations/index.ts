@@ -14,6 +14,8 @@ import { loadDaemonClient, loadedDaemonClient } from "../../host-client-runtime.
 import type { DaemonTransportFactory } from "@jagentdesk/client/internal/daemon-client-transport-types";
 import type { HostDirectory } from "@jagentdesk/protocol/hosts";
 import { OWNER_PERMISSIONS } from "../../authorization/index.js";
+import { observeAgentStream } from "./shared-hosts.js";
+export { shareToolHosts } from "./shared-hosts.js";
 import type { ConnectedHosts } from "../../connected-hosts/index.js";
 import { resolveRequiredProviderModel } from "../mcp-shared.js";
 import { selectAgentListItems } from "../agent-projections.js";
@@ -47,7 +49,11 @@ function isAmbiguousPromptFailure(error: unknown): boolean {
   return error instanceof Error && error.message.startsWith("Timeout waiting for message");
 }
 export interface HostOperationContext extends JAgentDeskToolExecutionContext {
-  beforeRemotePromptSend?: (resolvedAgentId: string) => Promise<void>;
+  /** Runs after the destination resolved the agent and before the prompt is sent. */
+  beforeRemotePromptSend?: (
+    resolvedAgentId: string,
+    target: { title: string | null },
+  ) => Promise<void>;
 }
 export type HostOperation = (
   input: Record<string, unknown>,
@@ -299,9 +305,11 @@ export function createHostResolver(input: {
             if (!input.callerAgentId && args.sessionMode !== undefined) {
               await client.setAgentMode(agentId, args.sessionMode as string);
             }
-            await context.beforeRemotePromptSend?.(agentId).catch((error) => {
-              throw new HostOperationRejectedError(error);
-            });
+            await context
+              .beforeRemotePromptSend?.(agentId, { title: agent.title ?? null })
+              .catch((error) => {
+                throw new HostOperationRejectedError(error);
+              });
             const receipt = await client
               .sendMessage(agentId, args.prompt as string, {
                 sessionMode: input.callerAgentId
@@ -460,7 +468,7 @@ function workspaceSummary(workspace: FetchWorkspacesEntry) {
 function remoteObservation(client: DaemonClient): HostObservation {
   return {
     async observe(agentId, handler, signal, onError) {
-      const observation = client.observeEvents(["agent_stream"], { signal });
+      const observation = observeAgentStream(client, signal);
       const refresh = async (event?: AgentStreamEvent) => {
         let snapshot = (await client.fetchAgent(agentId))?.agent ?? null;
         let lastMessage: string | null = null;
@@ -519,16 +527,23 @@ function remoteObservation(client: DaemonClient): HostObservation {
       };
     },
     wait: (agentId, signal) => {
-      const close = () => void client.close();
-      signal.addEventListener("abort", close, { once: true });
-      return client
-        .waitForFinish(agentId, 0)
-        .then((outcome) => {
-          if (!outcome.final && outcome.error && outcome.error !== `Agent not found: ${agentId}`)
-            throw new Error(outcome.error);
-          return outcome;
-        })
-        .finally(() => signal.removeEventListener("abort", close));
+      // The client may be shared with other observers (shareToolHosts), so an abandoned wait
+      // settles locally and leaves the session open. The session closes with its lease.
+      signal.throwIfAborted();
+      let abort!: () => void;
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+      });
+      const outcome = client.waitForFinish(agentId, 0).then((answer) => {
+        if (!answer.final && answer.error && answer.error !== `Agent not found: ${agentId}`)
+          throw new Error(answer.error);
+        return answer;
+      });
+      outcome.catch(() => {});
+      return Promise.race([outcome, cancelled]).finally(() =>
+        signal.removeEventListener("abort", abort),
+      );
     },
   };
 }

@@ -26,6 +26,7 @@ import {
   type ToolHosts,
 } from "../host-operations/index.js";
 import type { FinishSubscriptions } from "../remote-finish-subscriptions/index.js";
+import type { RemoteAgentCalls, RemoteCallRegistration } from "../remote-agent-calls/index.js";
 import { AgentActiveTurnBehaviorSchema } from "@jagentdesk/protocol/messages";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
@@ -178,6 +179,8 @@ export interface JAgentDeskToolHostDependencies {
   serverId?: string;
   hosts?: () => ToolHosts;
   remoteFinishSubscriptions?: () => FinishSubscriptions;
+  /** Agents on other hosts that the caller called (spec 39.4). */
+  remoteAgentCalls?: () => RemoteAgentCalls;
   /** The agent-message delivery to enqueue through; unset in production, which resolves the delivery per agent manager. */
   agentMessages?: () => AgentMessageDelivery;
   changeRequestWatches?: ChangeRequestWatches;
@@ -1183,6 +1186,50 @@ function createToolCatalog(
         : null;
     },
   });
+  async function settleRemoteDispatch(
+    rejected: boolean,
+    ...registrations: Array<{ accept(): void; reject(): Promise<void> } | undefined>
+  ): Promise<void> {
+    for (const registration of registrations) {
+      if (!registration) continue;
+      if (rejected) await registration.reject();
+      else registration.accept();
+    }
+  }
+  /** A child created on another host gets its "Remote calls" entry and its finish watch. */
+  async function recordRemoteChild(input: {
+    caller: string;
+    serverId: string;
+    childAgentId: string;
+    title: string | null;
+    notifyOnFinish: boolean;
+  }): Promise<void> {
+    const { caller, serverId, childAgentId } = input;
+    // The child exists on the destination whatever happens to this bookkeeping.
+    await options
+      .remoteAgentCalls?.()
+      .begin({
+        callerAgentId: caller,
+        serverId,
+        agentId: childAgentId,
+        kind: "create",
+        title: input.title,
+      })
+      .then((created) => created.accept())
+      .catch((error) =>
+        childLogger.warn(
+          { err: error, serverId, agentId: childAgentId },
+          "Failed to record the remote agent call",
+        ),
+      );
+    if (input.notifyOnFinish)
+      await options.remoteFinishSubscriptions?.().register({
+        callerAgentId: caller,
+        childAgentId,
+        serverId,
+        requireParentOwnership: true,
+      });
+  }
   const tools = new Map<string, JAgentDeskToolDefinition>();
   const builtinNames = new Set<string>();
   // ADR-0087: a built-in's tool group switched off under "Enable tools" hides its tools while the
@@ -1245,15 +1292,25 @@ function createToolCatalog(
       handler = async ({ serverId, ...input }, context) => {
         if (!serverId || serverId === options.serverId) return localHandler(input, context);
         let registration: Awaited<ReturnType<FinishSubscriptions["register"]>> | undefined;
-        // The destination resolves a short agent ID; the finish watch follows the full ID it found.
+        let call: RemoteCallRegistration | undefined;
+        // The destination resolves a short agent ID; the finish watch and the "Remote calls" entry
+        // follow the full ID it found. Both are recorded before the prompt is sent (spec 39.4).
         const operationContext: HostOperationContext =
-          name === "send_agent_prompt" && callerAgentId && input.notifyOnFinish !== false
+          name === "send_agent_prompt" && callerAgentId
             ? {
                 ...context,
-                beforeRemotePromptSend: async (resolvedAgentId: string) => {
-                  registration = await options
-                    .remoteFinishSubscriptions?.()
-                    .register({ callerAgentId, childAgentId: resolvedAgentId, serverId }, true);
+                beforeRemotePromptSend: async (resolvedAgentId, target) => {
+                  call = await options.remoteAgentCalls?.().begin({
+                    callerAgentId,
+                    serverId,
+                    agentId: resolvedAgentId,
+                    kind: "prompt",
+                    title: target.title,
+                  });
+                  if (input.notifyOnFinish !== false)
+                    registration = await options
+                      .remoteFinishSubscriptions?.()
+                      .register({ callerAgentId, childAgentId: resolvedAgentId, serverId }, true);
                 },
               }
             : context;
@@ -1261,24 +1318,27 @@ function createToolCatalog(
           const response = await hostResolver.use(serverId, (host) =>
             host[operation](input, operationContext),
           );
-          if (name === "create_agent" && callerAgentId && input.notifyOnFinish !== false) {
-            await options.remoteFinishSubscriptions?.().register({
-              callerAgentId,
-              childAgentId: (response.structuredContent as { agentId: string }).agentId,
+          if (name === "create_agent" && callerAgentId)
+            await recordRemoteChild({
+              caller: callerAgentId,
               serverId,
-              requireParentOwnership: true,
+              childAgentId: (response.structuredContent as { agentId: string }).agentId,
+              title: typeof input.title === "string" ? input.title : null,
+              notifyOnFinish: input.notifyOnFinish !== false,
             });
-          }
-          registration?.accept();
+          await settleRemoteDispatch(false, registration, call);
           return {
             ...response,
             structuredContent: { ...(response.structuredContent as object), serverId },
           };
         } catch (error) {
-          if (registration) {
-            if (error instanceof HostOperationRejectedError) await registration.reject();
-            else registration.accept();
-          }
+          // A definite rejection leaves the earlier records as they were; anything else may have
+          // reached the destination, so it is observed.
+          await settleRemoteDispatch(
+            error instanceof HostOperationRejectedError,
+            registration,
+            call,
+          );
           const failure = {
             serverId,
             error: error instanceof Error ? error.message : String(error),
@@ -2142,7 +2202,8 @@ function createToolCatalog(
     "list_hosts",
     {
       title: "List hosts",
-      description: "List this daemon and saved connected hosts.",
+      description:
+        'List this daemon and the other hosts whose agents you can call. Pass a host\'s serverId to create_agent, send_agent_prompt, list_agents, get_agent_status, get_agent_activity, list_workspaces or create_workspace to act on that host; only a host with status "connected" answers right away.',
       inputSchema: {},
     },
     async () => {
@@ -2152,11 +2213,14 @@ function createToolCatalog(
         structuredContent: {
           hosts: ensureValidJson([
             { serverId: directory.self.serverId, label: directory.self.label, status: "connected" },
-            ...directory.hosts.map((host) => ({
-              serverId: host.serverId,
-              label: host.label,
-              status: host.status,
-            })),
+            // A disabled registration is not callable, so it is not listed (spec 39.4).
+            ...directory.hosts
+              .filter((host) => host.enabled)
+              .map((host) => ({
+                serverId: host.serverId,
+                label: host.label,
+                status: host.status,
+              })),
           ]),
         },
       };
@@ -2403,7 +2467,7 @@ function createToolCatalog(
           "computer sleeps or goes offline and the work should go on elsewhere: remote_run sends the " +
           "file with the workspace to a device or SSH target, and a provider CLI there can continue " +
           "from it as a background job, for example " +
-          "`codex exec --skip-git-repo-check \"$(cat .jagentdesk/handoff.md)\"`. Read the result later " +
+          '`codex exec --skip-git-repo-check "$(cat .jagentdesk/handoff.md)"`. Read the result later ' +
           "with remote_job_output. This call does not use a model.",
         inputSchema: { path: z.string().min(1).max(512).optional() },
         outputSchema: {
@@ -2432,7 +2496,11 @@ function createToolCatalog(
           "and the most imported files with what they export. Call it first in a project you do not " +
           "know, instead of listing the tree or opening files to look around.",
         inputSchema: {
-          under: z.string().max(512).optional().describe("Only this folder, relative to the workspace."),
+          under: z
+            .string()
+            .max(512)
+            .optional()
+            .describe("Only this folder, relative to the workspace."),
           maxTokens: z.number().int().min(200).max(6000).optional().describe("Default 1500."),
         },
       },
