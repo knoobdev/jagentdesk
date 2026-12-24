@@ -7,9 +7,9 @@ import { MessageActionsAgentContext } from "./message-actions-context";
 import { isGuestShareMode } from "@/screens/share/guest-share-mode";
 import { SubagentLaunchMarker } from "@/subagents/launch-marker";
 import { useRevealedText } from "@/hooks/use-revealed-text";
+import { useMessageSenderNavigation } from "./message-sender";
 import { createStreamPresentation } from "./presentation";
 import { useInstalledTimelineTransform, PluginTimelineItemView } from "@/plugins/timeline";
-import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { botPermissionCardText } from "@/bots/permission-card-text";
 import { renderStreamRow, type RenderStreamItem } from "./stream-row";
 import { GumloopAgentHeader } from "@/components/gumloop-shell/chat-headers";
@@ -919,12 +919,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [autoExpandReasoning, setInlineDetailsExpanded],
     );
 
-    const handleOpenMessageSender = useCallback(
-      (senderAgentId: string) => {
-        navigateToAgent({ serverId: resolvedServerId, agentId: senderAgentId });
-      },
-      [resolvedServerId],
-    );
+    const { canPressSender, openSender } = useMessageSenderNavigation(resolvedServerId, toast);
 
     const backgroundStarts = useMemo(
       () => indexBackgroundStarts(effectiveStreamItems, effectiveStreamHead),
@@ -994,7 +989,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               metadata={data.metadata}
               client={client}
               agentMessage={data.agentMessage}
-              onOpenAgent={handleOpenMessageSender}
+              onOpenAgent={canPressSender(data.agentMessage?.sender) ? openSender : undefined}
               isLastInSequence={isLastInSequence}
               onOpenFilePath={handleToolCallOpenFile}
               standalone={options.standalone}
@@ -1026,7 +1021,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         client,
         setInlineDetailsExpanded,
         handleToolCallOpenFile,
-        handleOpenMessageSender,
+        canPressSender,
+        openSender,
         lookupBackgroundStart,
         openBackgroundWork,
         readOnly,

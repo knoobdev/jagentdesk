@@ -10,9 +10,10 @@ import type { RemoteAgentCall } from "@jagentdesk/protocol/hosts";
 import { useSessionStore } from "@/stores/session-store";
 import { useRemoteAgentCalls } from "./use-remote-agent-calls";
 
-const connection = vi.hoisted(() => ({ online: true }));
+const connection = vi.hoisted(() => ({ online: true, routed: false }));
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => connection.online,
+  useHostRuntimeIsRouted: () => connection.routed,
 }));
 
 interface Calls {
@@ -69,6 +70,7 @@ function setHost(client: FakeCallsClient, remoteAgentCalls: boolean): void {
 
 afterEach(() => {
   connection.online = true;
+  connection.routed = false;
   useSessionStore.setState({ sessions: {} });
 });
 
@@ -122,6 +124,19 @@ describe("useRemoteAgentCalls", () => {
     setHost(client, true);
     rerender();
     expect(result.current).toEqual([]);
+  });
+
+  it("does not ask a host reached through another one, until the app connects to it directly", () => {
+    const client = new FakeCallsClient();
+    setHost(client, true);
+    connection.routed = true;
+    const { result, rerender } = renderHook(() => useRemoteAgentCalls("srv_a", "agent_a"));
+    expect(client.observed).toEqual([]);
+    expect(result.current).toEqual([]);
+
+    connection.routed = false;
+    rerender();
+    expect(client.observed).toEqual(["agent_a"]);
   });
 
   it("empties the list when A fails the request", () => {

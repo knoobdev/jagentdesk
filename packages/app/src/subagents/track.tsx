@@ -145,18 +145,43 @@ export function SubagentsTrack({
           onDetachSubagent={onDetachSubagent}
         />
       ))}
-      {remoteCalls.length > 0 && rows.length > 0 ? (
-        <>
-          <MenuSeparator />
-          <MenuLabel testID="subagents-track-remote-calls-label">
-            {t("subagents.remoteCalls.title")}
-          </MenuLabel>
-        </>
-      ) : null}
-      {remoteCalls.map((call) => (
-        <RemoteCallTrackRow key={call.key} row={call} onOpen={onOpenRemoteCall} />
-      ))}
+      <RemoteCallGroup
+        rows={remoteCalls}
+        afterSubagents={rows.length > 0}
+        onOpen={onOpenRemoteCall}
+      />
     </ComposerTrackPill>
+  );
+}
+
+/**
+ * The "Remote calls" group (04 §15). A sheet that holds nothing else already carries the name as
+ * its title; a popover has no title, so the group names itself there.
+ */
+function RemoteCallGroup({
+  rows,
+  afterSubagents,
+  onOpen,
+}: {
+  rows: readonly RemoteCallRow[];
+  afterSubagents: boolean;
+  onOpen?: (row: RemoteCallRow) => void;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  if (rows.length === 0) return null;
+  return (
+    <>
+      {afterSubagents ? <MenuSeparator /> : null}
+      {afterSubagents || !isCompact ? (
+        <MenuLabel testID="subagents-track-remote-calls-label">
+          {t("subagents.remoteCalls.title")}
+        </MenuLabel>
+      ) : null}
+      {rows.map((row) => (
+        <RemoteCallTrackRow key={row.key} row={row} onOpen={onOpen} />
+      ))}
+    </>
   );
 }
 

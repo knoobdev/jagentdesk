@@ -780,6 +780,7 @@ export interface SendMessageOptions {
   /** Sender agent of an agent-originated prompt (ADR-0029). */
   sourceAgentId?: string;
   sourceAgentServerId?: string;
+  sourceAgentTitle?: string;
   sessionMode?: string;
 }
 
@@ -5971,6 +5972,7 @@ export class DaemonClient {
         ? {
             sourceAgentId: options.sourceAgentId,
             sourceAgentServerId: options.sourceAgentServerId,
+            sourceAgentTitle: options.sourceAgentTitle,
           }
         : {}),
     });

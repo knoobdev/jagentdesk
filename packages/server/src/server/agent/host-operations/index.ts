@@ -231,6 +231,8 @@ export function createHostResolver(input: {
   callerAgentId?: string;
   /** The destination can't see the caller, so its background and mode defaults resolve before routing. */
   caller: () => (BackgroundCaller & { provider: string; currentModeId: string | null }) | null;
+  /** The destination can't look the caller up either, so a prompt carries its title. */
+  callerTitle: () => Promise<string | undefined>;
   callerPolicy: Pick<AgentCallerPolicy, "assertMutableLabels">;
   lockedCwd?: string;
 }) {
@@ -310,6 +312,7 @@ export function createHostResolver(input: {
               .catch((error) => {
                 throw new HostOperationRejectedError(error);
               });
+            const sourceAgentTitle = input.callerAgentId ? await input.callerTitle() : undefined;
             const receipt = await client
               .sendMessage(agentId, args.prompt as string, {
                 sessionMode: input.callerAgentId
@@ -317,6 +320,7 @@ export function createHostResolver(input: {
                   : undefined,
                 sourceAgentId: input.callerAgentId,
                 sourceAgentServerId: input.callerAgentId ? input.serverId : undefined,
+                sourceAgentTitle,
                 activeTurnBehavior:
                   (args.activeTurnBehavior as AgentActiveTurnBehavior | undefined) ??
                   (input.callerAgentId ? "queue" : "interrupt"),

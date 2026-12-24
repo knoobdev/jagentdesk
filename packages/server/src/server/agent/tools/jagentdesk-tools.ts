@@ -13,6 +13,7 @@ import type { BuiltinCoreServices } from "../../plugins/builtin/services.js";
 import {
   sendPromptToAgent,
   enqueueAgentMessage,
+  resolveAgentTitle,
   setupFinishNotification,
   waitForAgentRunStartWithTimeout,
 } from "../agent-prompt.js";
@@ -1185,6 +1186,8 @@ function createToolCatalog(
           }
         : null;
     },
+    callerTitle: async () =>
+      callerAgentId ? resolveAgentTitle(callerAgentId, agentManager, agentStorage) : undefined,
   });
   async function settleRemoteDispatch(
     rejected: boolean,

@@ -186,6 +186,25 @@ test("A39.9: an agent on A lists and prompts an old agent on B and gets a finish
   });
   expect(sent.failed).toBe(false);
 
+  // B can't look up an agent of A, so the message brings the caller's title and host with it.
+  await expect
+    .poll(
+      () =>
+        b.daemon.agentManager
+          .getTimeline(oldAgentId)
+          .flatMap((item) =>
+            item.type === "tool_call" && item.agentMessage ? [item.agentMessage.sender] : [],
+          ),
+      { timeout: 30000 },
+    )
+    .toEqual([
+      {
+        id: callerId,
+        serverId: ca.getLastServerInfoMessage()!.serverId,
+        title: "Caller on A",
+      },
+    ]);
+
   // The old agent received the prompt and answered.
   let seenOnB = "";
   await expect

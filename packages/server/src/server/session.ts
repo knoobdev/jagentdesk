@@ -11130,7 +11130,10 @@ export class Session {
               source: {
                 kind: "agent-message" as const,
                 agentId: msg.sourceAgentId,
-                ...(msg.sourceAgentServerId ? { serverId: msg.sourceAgentServerId } : {}),
+                // This daemon knows the titles of its own agents; another host's sender brings one.
+                ...(msg.sourceAgentServerId
+                  ? { serverId: msg.sourceAgentServerId, title: msg.sourceAgentTitle }
+                  : {}),
               },
             }
           : {}),

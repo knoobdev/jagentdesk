@@ -96,17 +96,25 @@ export type RemoteCallOpenDecision =
   | { kind: "unavailable" };
 
 /**
- * Whether pressing a row opens the target. A row whose link died (`host_unavailable`), a host this
- * app has no connection to at all (`null`: neither its own nor a route through A), and a host that
- * is down right now all show the host-unavailable notice instead: opening would only show a cached
- * copy, and that holds for a call that already finished too (spec 39.4).
+ * Whether this app can show a host's agents now. For a host it has no connection to at all
+ * (`null`: neither its own nor a route through another host) or one that is down, opening would
+ * only show a cached copy.
+ */
+export function canShowAgentsOf(status: HostRuntimeConnectionStatus | null): boolean {
+  return status !== null && status !== "offline" && status !== "error";
+}
+
+/**
+ * Whether pressing a row opens the target. A row whose link died (`host_unavailable`) and a host
+ * this app can't show right now give the host-unavailable notice instead, and that holds for a
+ * call that already finished too (spec 39.4).
  */
 export function decideRemoteCallOpen(
   row: RemoteCallRow,
   hostStatus: (serverId: string) => HostRuntimeConnectionStatus | null,
 ): RemoteCallOpenDecision {
   const status = row.status === "host_unavailable" ? null : hostStatus(row.address.serverId);
-  if (status === null || status === "offline" || status === "error") return { kind: "unavailable" };
+  if (!canShowAgentsOf(status)) return { kind: "unavailable" };
   return { kind: "open", address: row.address };
 }
 

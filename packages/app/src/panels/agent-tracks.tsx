@@ -8,7 +8,6 @@ import { AgentBrowserTabsPill } from "@/desktop/browser/live-tabs/composer-pill"
 import { AgentRemoteBrowserTabsPill } from "@/browser-tabs-view/composer-pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
-import { getHostRuntimeStore, type HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { usePaneContext } from "@/panels/pane-context";
 import { PluginComposerPills } from "@/plugins";
 import { BuiltinAgentTracks } from "@/plugins/builtin/surfaces";
@@ -22,6 +21,7 @@ import {
   useHideFinishedProviderSubagents,
   useSubagentsForParent,
 } from "@/subagents";
+import { hostConnectionStatus } from "@/subagents/host-connection";
 import { ParentAgentPill } from "@/subagents/parent";
 import {
   decideRemoteCallOpen,
@@ -33,13 +33,6 @@ import { useSubagentSheetTab } from "@/subagents/sheet-tab";
 import { SubagentsTrack } from "@/subagents/track";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
-
-/** The live connection this app has to a host, or null when the host is not in its list. */
-function hostConnectionStatus(serverId: string): HostRuntimeConnectionStatus | null {
-  const store = getHostRuntimeStore();
-  if (!store.getHosts().some((host) => host.serverId === serverId)) return null;
-  return store.getSnapshot(serverId)?.connectionStatus ?? "connecting";
-}
 
 /**
  * The pane's ambient context — background work, the parent agent, subagents, the browser tabs the

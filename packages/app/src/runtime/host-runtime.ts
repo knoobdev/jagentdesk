@@ -3274,6 +3274,17 @@ export function useHostRuntimeIsConnected(serverId: string): boolean {
   );
 }
 
+/** Whether this app reaches the host through another one (ADR-0095); such a session goes no further. */
+export function useHostRuntimeIsRouted(serverId: string): boolean {
+  const store = getHostRuntimeStore();
+  const read = () => store.getSnapshot(serverId)?.activeConnection?.type === "routed";
+  return useSyncExternalStore(
+    (onStoreChange) => store.subscribe(serverId, onStoreChange),
+    read,
+    read,
+  );
+}
+
 export function useHostRuntimeConnectionStatus(serverId: string): HostRuntimeConnectionStatus {
   const store = getHostRuntimeStore();
   return useSyncExternalStore(

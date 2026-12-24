@@ -124,6 +124,7 @@ function resolverFor(client: DaemonClient, caller: Caller | null) {
     serverId: "origin",
     callerAgentId: caller ? "caller" : undefined,
     caller: () => caller,
+    callerTitle: async () => (caller ? "Planner" : undefined),
     callerPolicy: { assertMutableLabels() {} },
     local: {} as HostOperations,
     hosts: () => ({

@@ -2096,7 +2096,7 @@ function areExpandableBadgePropsEqual(previous: ExpandableBadgeProps, next: Expa
 interface ToolCallProps {
   onOpenSubagent?: () => void;
   agentMessage?: AgentMessage;
-  onOpenAgent?: (agentId: string) => void;
+  onOpenAgent?: (sender: AgentMessage["sender"]) => void;
   serverId?: string;
   toolName: string;
   args?: unknown;
@@ -2187,7 +2187,7 @@ export const ToolCall = memo(function ToolCall({
   );
   const handleOpenSender = useMemo(() => {
     if (!agentMessage || !onOpenAgent) return undefined;
-    return () => onOpenAgent(agentMessage.sender.id);
+    return () => onOpenAgent(agentMessage.sender);
   }, [agentMessage, onOpenAgent]);
   const labelPress = useMemo(
     () => onOpenSubagent ?? handleOpenSender,

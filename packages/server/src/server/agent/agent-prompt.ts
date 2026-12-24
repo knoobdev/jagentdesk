@@ -448,11 +448,20 @@ async function resolvePromptSource(
   if (!source || source.kind === "change-request-update" || source.kind === "external-message")
     return source;
   if (source.title) return source;
-  const title = (
-    manager.getAgent(source.agentId)?.config?.title ??
-    (storage ? (await storage.get(source.agentId))?.title : undefined)
-  )?.trim();
+  const title = await resolveAgentTitle(source.agentId, manager, storage);
   return title ? { ...source, title } : source;
+}
+
+/** The title an agent is called by, live or stored. */
+export async function resolveAgentTitle(
+  agentId: string,
+  manager: Pick<AgentManager, "getAgent">,
+  storage: Pick<AgentStorage, "get"> | undefined,
+): Promise<string | undefined> {
+  const title =
+    manager.getAgent(agentId)?.config?.title ??
+    (storage ? (await storage.get(agentId))?.title : undefined);
+  return title?.trim() || undefined;
 }
 
 interface AgentMessageDeliveryContext {

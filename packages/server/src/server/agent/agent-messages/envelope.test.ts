@@ -378,6 +378,25 @@ describe("projection", () => {
     expect(buildToolCallDisplayModel(item).displayName).toBe("Message from Lead & <co>");
   });
 
+  test.each(["agent-message", "agent-notification"] as const)(
+    "a sender on another host keeps its server, so the row can open it (%s)",
+    (kind) => {
+      const sender = { agentId: "planner", serverId: "srv_laptop", title: "Planner" };
+      const [item] = project(
+        formatAgentMessage({
+          id: "remote",
+          source:
+            kind === "agent-message" ? { kind, ...sender } : { kind, ...sender, event: "finished" },
+          text: "Run the tests",
+        }),
+      );
+      expect(item).toMatchObject({
+        agentMessage: { sender: { id: "planner", serverId: "srv_laptop", title: "Planner" } },
+      });
+      expect(AgentTimelineItemPayloadSchema.parse(item)).toEqual(item);
+    },
+  );
+
   test("an external message names its sender", () => {
     expect(project(formatAgentMessage(EVERY_KIND[6]!))).toEqual([
       {

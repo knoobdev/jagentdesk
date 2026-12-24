@@ -369,6 +369,7 @@ function remoteResolverFor(
     serverId: "srv_local",
     callerAgentId: callerId,
     caller: () => h.agentManager.getAgent(callerId),
+    callerTitle: async () => "Planner",
     callerPolicy: createAgentCallerPolicy({
       callerAgentId: callerId,
       serverId: "srv_local",
@@ -495,7 +496,11 @@ describe("agent MCP caller authorization policy", () => {
     expect(remote.sendMessage).toHaveBeenCalledWith(
       "remote-unrelated",
       "go",
-      expect.objectContaining({ sessionMode: "bypassPermissions" }),
+      expect.objectContaining({
+        sessionMode: "bypassPermissions",
+        sourceAgentServerId: "srv_local",
+        sourceAgentTitle: "Planner",
+      }),
     );
   });
 

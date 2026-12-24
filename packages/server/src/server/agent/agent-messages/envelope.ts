@@ -433,7 +433,11 @@ function projectMessage(
       detail: { type: "plain_text", label: source.title, text: message.text },
     };
   }
-  const sender = { id: source.agentId, ...(source.title ? { title: source.title } : {}) };
+  const sender = {
+    id: source.agentId,
+    ...(source.serverId ? { serverId: source.serverId } : {}),
+    ...(source.title ? { title: source.title } : {}),
+  };
   if (source.kind === "agent-notification") {
     return {
       type: "tool_call",
