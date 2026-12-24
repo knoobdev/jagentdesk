@@ -552,6 +552,31 @@ function reconcileReplacementHeadAgainstTail(
   };
 }
 
+/**
+ * A reply interrupted by another row continues under the same provider message id. When the snapshot
+ * already holds its earlier part, the live part is a later segment and needs a row id of its own.
+ */
+function separateLiveAssistantSegments(tail: StreamItem[], head: StreamItem[]): StreamItem[] {
+  const tailIds = new Set(tail.map((item) => item.id));
+  if (!head.some((item) => tailIds.has(item.id))) {
+    return head;
+  }
+  return head.map((item) =>
+    item.kind === "assistant_message" && tailIds.has(item.id)
+      ? {
+          ...item,
+          id: createAssistantItemId(
+            head,
+            item.messageId ?? item.id,
+            item.text,
+            item.timestamp,
+            tailIds,
+          ),
+        }
+      : item,
+  );
+}
+
 function preserveReplacementHead(
   tail: StreamItem[],
   currentHead: StreamItem[],
@@ -707,7 +732,8 @@ export function replaceWithCanonicalStream(
     input.canonicalCoverage,
   );
   return {
-    ...replacement,
+    tail: replacement.tail,
+    head: separateLiveAssistantSegments(replacement.tail, replacement.head),
     acknowledgedClientMessageIds: [...acknowledgedClientMessageIds],
   };
 }

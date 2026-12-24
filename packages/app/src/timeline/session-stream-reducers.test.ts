@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentStreamEventPayload } from "@jagentdesk/protocol/messages";
 import {
+  applyStreamEvent,
   createUserMessage,
   hydrateStreamState,
   type AgentToolCallItem,
@@ -894,6 +895,66 @@ describe("processTimelineResponse", () => {
     expect(getAssistantTexts([...result.tail, ...result.head])).toEqual([
       "before tool",
       "after tool",
+    ]);
+  });
+
+  it("gives a live continuation its own row when the snapshot ends after the reply began", () => {
+    const messageId = "assistant-with-steer";
+    const loaded = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: [],
+      currentHead: [
+        {
+          kind: "assistant_message",
+          id: messageId,
+          messageId,
+          text: "after the message",
+          timestamp: new Date(2102),
+          timelineCursor: { epoch: "epoch-1", seq: 102 },
+        },
+      ],
+      isInitializing: true,
+      hasActiveInitDeferred: true,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        startCursor: { seq: 99 },
+        endCursor: { seq: 101 },
+        entries: [
+          {
+            ...makeTimelineEntry(100, "before the message"),
+            item: { type: "assistant_message", text: "before the message", messageId },
+          },
+          makeToolCallTimelineEntry(101, "message-between-segments", "completed", {
+            type: "read",
+            filePath: "/tmp/example.ts",
+          }),
+        ],
+      },
+    });
+
+    const rows = [...loaded.tail, ...loaded.head];
+    expect(getAssistantTexts(rows)).toEqual(["before the message", "after the message"]);
+    expect(new Set(rows.map((item) => item.id)).size).toBe(rows.length);
+
+    const continued = applyStreamEvent({
+      tail: loaded.tail,
+      head: loaded.head,
+      event: makeAssistantTimelineEvent(" keeps going", messageId),
+      timestamp: new Date(2103),
+      timelineCursor: { epoch: "epoch-1", seq: 103 },
+    });
+    const finished = applyStreamEvent({
+      tail: continued.tail,
+      head: continued.head,
+      event: { type: "turn_completed", provider: "claude" },
+      timestamp: new Date(2104),
+    });
+
+    expect(finished.head).toEqual([]);
+    expect(getAssistantTexts(finished.tail)).toEqual([
+      "before the message",
+      "after the message keeps going",
     ]);
   });
 
