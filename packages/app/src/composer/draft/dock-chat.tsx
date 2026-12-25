@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import { Fragment, useCallback, useMemo, type ReactNode } from "react";
 import { Keyboard, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
@@ -13,6 +13,11 @@ import { createDockWorkspace } from "@/components/dock-workspace";
 import { COMPACT_CONTENT_WIDTH } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
+import {
+  createPaneFocusContextValue,
+  PaneFocusProvider,
+  useEnclosingPaneFocus,
+} from "@/panels/pane-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
 import { encodeImages } from "@/utils/encode-images";
@@ -172,9 +177,15 @@ export function DockDraftChat({
       composerState ? { ...composerState.agentControls, disabled: flow.isSubmitting } : undefined,
     [composerState, flow.isSubmitting],
   );
-  const conversation = (
+  // Feature pages are not panes, but the pending view's stream (chat find on web) reads the
+  // pane's focus. Outside a pane the dock chat stands in as its own pane.
+  const enclosingFocus = useEnclosingPaneFocus();
+  const ownFocus = useMemo(
+    () => createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused }),
+    [isPaneFocused],
+  );
+  const pendingConversation = (
     <DraftPendingConversation
-      key="conversation"
       serverId={serverId}
       tabId={tabId}
       draftAgent={flow.draftAgent}
@@ -182,6 +193,13 @@ export function DockDraftChat({
       pendingMessageSubmissions={flow.pendingMessageSubmissions}
       empty={empty}
     />
+  );
+  const conversation = enclosingFocus ? (
+    <Fragment key="conversation">{pendingConversation}</Fragment>
+  ) : (
+    <PaneFocusProvider key="conversation" value={ownFocus}>
+      {pendingConversation}
+    </PaneFocusProvider>
   );
   const composer = composerState ? (
     <View key="composer" style={styles.inputArea} onLayout={onLayout} testID={testID}>
