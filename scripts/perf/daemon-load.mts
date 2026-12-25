@@ -353,6 +353,7 @@ async function main(): Promise<void> {
   const workspaces = path.join(root, "workspaces");
   mkdirSync(workspaces);
 
+  const loadAtStart = os.loadavg();
   const heapAtStart = heapAfterGc();
   const daemon = await createTestJAgentDeskDaemon({
     jagentdeskHomeRoot: homeRoot,
@@ -400,15 +401,15 @@ async function main(): Promise<void> {
 
     for (const [index, agent] of agents.entries()) {
       const label = `agent${index}`;
-      results.push(
-        await measure(`${label} fetch_agent_timeline tail`, probe, () =>
+      // What an app sends to open an agent: the tail of its timeline and its ledger (B11's
+      // daemon share). The first open folds the ledger; a reopen finds it folded.
+      const open = () =>
+        Promise.all([
           client.fetchAgentTimeline(agent.id, { direction: "tail", limit: 200, wholeTurns: true }),
-        ),
-      );
-      results.push(
-        await measure(`${label} agent.ledger.get (1st)`, probe, () =>
           client.getAgentLedger(agent.id),
-        ),
+        ]);
+      results.push(
+        await measure(`${label} open: timeline tail + agent.ledger.get (1st)`, probe, open),
       );
       results.push(
         await measure(`${label} agent.ledger.get (2nd, unchanged)`, probe, () =>
@@ -424,6 +425,7 @@ async function main(): Promise<void> {
           client.getAgentLedger(agent.id),
         ),
       );
+      results.push(await measure(`${label} reopen: timeline tail + agent.ledger.get`, probe, open));
       results.push(
         await measure(`${label} agent.provider_subagents.list`, probe, () =>
           client.listProviderSubagents(agent.id),
@@ -431,6 +433,15 @@ async function main(): Promise<void> {
       );
       results.push(
         await measure(`${label} list_commands_request`, probe, () => client.listCommands(agent.id)),
+      );
+      // B12's second case: the long agent finishes a turn (turn-end work: rollover check,
+      // durable context, progress) on the fake provider.
+      results.push(
+        await measure(`${label} turn: send until finished`, probe, async () => {
+          await client.sendAgentMessage(agent.id, "Continue with the next step.");
+          const finished = await client.waitForFinish(agent.id, 60_000);
+          if (finished.status !== "idle") throw new Error(`turn ended ${finished.status}`);
+        }),
       );
     }
     const cwd = agents[0].cwd;
@@ -482,7 +493,9 @@ async function main(): Promise<void> {
     poll.totalMs = performance.now() - pollStarted;
     clearInterval(sampler);
 
+    const loadAtEnd = os.loadavg();
     const report = {
+      loadAverage: { start: loadAtStart, end: loadAtEnd },
       agents: AGENTS,
       rowsPerAgent: ROWS,
       timings,
@@ -491,6 +504,10 @@ async function main(): Promise<void> {
       results,
     };
     if (args.json) writeFileSync(args.json, JSON.stringify(report, null, 2));
+    console.log(
+      `load average (1/5/15 min): start ${loadAtStart.map((value) => value.toFixed(1)).join("/")}, ` +
+        `end ${loadAtEnd.map((value) => value.toFixed(1)).join("/")}`,
+    );
     console.log(
       `seed ${(timings.seedMs / 1000).toFixed(1)} s; heap after GC: start ${heapAtStart.toFixed(0)} MB, seeded ${heapSeeded.toFixed(0)} MB, after requests ${heapOpened.toFixed(0)} MB`,
     );
