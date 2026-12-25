@@ -2,37 +2,10 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { useFetchQuery } from "@/data/query";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
-
-/**
- * Spec 49 A49.11: the daemon says the warm-cache ledger nudge went out and the ledger is
- * still stale while the agent sits idle on a large context — it will NOT roll over on its
- * own, so the composer offers the manual rollover instead.
- */
-export function useAutoRolloverChip(input: {
-  serverId: string;
-  agentId: string | null;
-  enabled: boolean;
-}): boolean {
-  const client = useHostRuntimeClient(input.serverId);
-  const enabled = input.enabled && Boolean(client) && Boolean(input.agentId);
-  const query = useFetchQuery<boolean>({
-    queryKey: ["autoRolloverChip", input.serverId, input.agentId],
-    dataShape: "value",
-    staleTimeMs: 0,
-    enabled,
-    refetchInterval: 30_000,
-    queryFn: async () => {
-      if (!client || !input.agentId) return false;
-      const payload = await client.getAgentLedger(input.agentId);
-      return payload.autoRolloverChip ?? false;
-    },
-  });
-  return query.data ?? false;
-}
+import { useAutoRolloverChip } from "./use-auto-rollover-chip";
 
 /** The composer chip; hidden unless the daemon reports the manual-rollover state. */
 export function AutoRolloverComposerChip({
