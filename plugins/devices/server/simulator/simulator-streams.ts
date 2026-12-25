@@ -32,6 +32,8 @@ export async function fleetSnapshot(
 export class SimulatorStreams {
   private readonly fleet = new Map<string, FleetSub>();
   private readonly logs = new Map<string, ChildProcess>();
+  /** The last sweep failure reported, so a lasting one (Xcode removed) is reported once. */
+  private lastSweepError: string | null = null;
 
   constructor(
     private readonly service: SimulatorService,
@@ -42,7 +44,8 @@ export class SimulatorStreams {
   /**
    * Pushes the fleet now, so the UI is never empty, then every FLEET_POLL_MS. Resolves after the
    * first push and never rejects: the caller does not await it, and a failed sweep (the device
-   * hub's store unreadable, simctl gone) is reported and retried on the next one.
+   * hub's store unreadable, simctl gone) is retried on the next one. A failure is reported when it
+   * first happens or changes, not on every sweep.
    */
   async subscribeFleet(
     subscriptionId: string,
@@ -67,9 +70,12 @@ export class SimulatorStreams {
     sub.inFlight = true;
     try {
       const snapshot = await fleetSnapshot(this.service, this.hub);
+      this.lastSweepError = null;
       if (this.fleet.get(subscriptionId) === sub) emit(snapshot);
     } catch (error) {
-      this.onSweepError(error);
+      const message = String(error);
+      if (message !== this.lastSweepError) this.onSweepError(error);
+      this.lastSweepError = message;
     } finally {
       sub.inFlight = false;
     }

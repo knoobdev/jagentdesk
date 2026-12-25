@@ -66,6 +66,52 @@ describe("SimulatorStreams.subscribeFleet", () => {
     streams.disposeAll();
   });
 
+  it("reports a lasting failure once, again after a success or when it changes", async () => {
+    const results: Array<Error | null> = [
+      new Error("xcrun: error: unable to find simctl"),
+      new Error("xcrun: error: unable to find simctl"),
+      new Error("xcrun: error: unable to find simctl"),
+      null,
+      new Error("xcrun: error: unable to find simctl"),
+      new Error("simctl list timed out"),
+    ];
+    const errors: string[] = [];
+    const streams = new SimulatorStreams(
+      service(async () => {
+        const next = results.shift();
+        if (next) throw next;
+        return EMPTY;
+      }),
+      null,
+      (error) => errors.push(String(error)),
+    );
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    // Two subscribers hit the same broken simctl: one warning.
+    void streams.subscribeFleet("sub-a", () => {});
+    await settle();
+    void streams.subscribeFleet("sub-b", () => {});
+    await settle();
+    streams.unsubscribeFleet("sub-b");
+    vi.advanceTimersByTime(2_500); // still failing
+    await settle();
+    expect(errors).toEqual(["Error: xcrun: error: unable to find simctl"]);
+
+    vi.advanceTimersByTime(2_500); // works
+    await settle();
+    vi.advanceTimersByTime(2_500); // fails again after a success
+    await settle();
+    vi.advanceTimersByTime(2_500); // fails differently
+    await settle();
+    expect(errors).toEqual([
+      "Error: xcrun: error: unable to find simctl",
+      "Error: xcrun: error: unable to find simctl",
+      "Error: simctl list timed out",
+    ]);
+    expect(unhandled).toEqual([]);
+    streams.disposeAll();
+  });
+
   it("stops pushing once the subscriber left, even for a sweep already running", async () => {
     let release: (snapshot: SimSnapshot) => void = () => {};
     const streams = new SimulatorStreams(
