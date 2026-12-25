@@ -1732,7 +1732,7 @@ function PermissionActionButton({
         <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
       ) : (
         <View style={permissionStyles.optionContent}>
-          <Icon size={14} uniProps={colorMapping} />
+          <Icon size={14} uniProps={colorMapping} style={permissionStyles.optionIcon} />
           <Text style={optionTextStyle}>{action.label}</Text>
         </View>
       )}
@@ -2023,7 +2023,9 @@ export function ChatCardButton({
         <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
       ) : (
         <View style={permissionStyles.optionContent}>
-          {Icon ? <Icon size={14} uniProps={colorMapping} /> : null}
+          {Icon ? (
+            <Icon size={14} uniProps={colorMapping} style={permissionStyles.optionIcon} />
+          ) : null}
           <Text style={textStyle}>{label}</Text>
         </View>
       )}
@@ -2178,7 +2180,12 @@ const permissionStyles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
+  // A long label (a remote machine's name) wraps; the icon keeps its size next to it.
+  optionIcon: {
+    flexShrink: 0,
+  },
   optionText: {
+    flexShrink: 1,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.normal,
     color: theme.colors.foregroundMuted,
