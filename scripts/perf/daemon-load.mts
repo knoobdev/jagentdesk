@@ -1,6 +1,7 @@
 // Daemon load bench for spec 47 B12/B14: an isolated in-process daemon holding long agents.
 //
-//   npx tsx --tsconfig packages/server/tsconfig.server.json --expose-gc scripts/perf/daemon-load.mts
+//   TSX_TSCONFIG_PATH=packages/server/tsconfig.server.json \
+//     node --expose-gc --import tsx scripts/perf/daemon-load.mts
 //     [--agents 3] [--rows 20000] [--poll-rounds 5] [--json /abs/out.json]
 //
 // Seeds N agents of R projected timeline rows each (user prompts, streamed reasoning and replies,

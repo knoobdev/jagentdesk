@@ -12,6 +12,7 @@ The scripts are in `scripts/perf/`:
 | `sampler.mjs`      | Per-process memory and CPU from `ps` and `top`                                                                                |
 | `profile.mjs`      | Heap snapshot with retained sizes, allocation sampling, idle trace, running animations                                        |
 | `report.mjs`       | Markdown for one run, or `--compare` against a Paseo run with the 47.2 budget verdicts                                        |
+| `daemon-load.mts`  | Daemon-only load: long agents, slow RPCs, event-loop blocks, heap (see [Daemon load bench](#daemon-load-bench))               |
 
 ## Run it
 
@@ -79,3 +80,14 @@ The guard:
 `--stream-profile` writes `<product>-<label>-stream.cpuprofile` and adds `streamProfile` to the JSON: self time per function and per module and inclusive time per function (`cpu`), and the trace summary with every renderer main-thread event (`trace.rendererMain`). It perturbs B6, so take B6 from plain runs. Forced layout shows up as self time of the JavaScript that read the geometry (a `scrollHeight` read, for example), not as a separate entry.
 
 Bundle positions map to source files when the renderer was exported with `--source-maps` (`build-desktop.sh` does this for JAgentDesk). `node scripts/perf/profile.mjs <file.heapsnapshot>` re-runs the snapshot analysis.
+
+## Daemon load bench
+
+`scripts/perf/daemon-load.mts` measures B12 and B14 on the daemon alone, without the desktop app. It starts an in-process daemon with the fake providers in temp dirs on a free port, seeds 3 agents of 20,000 projected rows each through the daemon's timeline store, and prints one line per RPC an app sends when it opens a long agent: wall time, the longest event-loop block, the longest GC pause, and how long a ping sent alongside waited. Then the poll phase: each round every agent writes a row and the ledger is read, as an old app does every 5 s; it reports total time, the longest block and the peak heap without forced GC. Heap after forced GC is printed at start, after seeding and after the requests.
+
+```bash
+TSX_TSCONFIG_PATH=packages/server/tsconfig.server.json \
+  node --expose-gc --import tsx scripts/perf/daemon-load.mts --agents 3 --rows 20000 --poll-rounds 5 --json /abs/out.json
+```
+
+Unset `CLAUDE*`, `PASEO*` and `JAGENTDESK*` and set `JAGENTDESK_TAILSCALE_ENABLED=0 JAGENTDESK_RELAY_ENABLED=0` first. To get the "before" numbers of a change, check out the old `packages/server/src` and run the same script. Do not use `monitorEventLoopDelay` for blocks here: its histogram reported 0–31 ms during 1.4 s blocks. The script uses a 2 ms timer's gap instead.
