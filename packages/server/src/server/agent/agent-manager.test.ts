@@ -8993,6 +8993,40 @@ test("onAgentAttention is called for a child whose parent runs on another host (
   expect(attentionCalls).toEqual([childAgentId]);
 });
 
+test("an agent another host created is visible here even when asked hidden (spec 39.4)", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const ids = ["00000000-0000-4000-8000-000000000114", "00000000-0000-4000-8000-000000000115"];
+  const manager = new AgentManager({
+    serverId: "srv_b",
+    clients: { codex: new TestAgentClient() },
+    registry: new AgentStorage(join(workdir, "agents"), logger, { serverId: "srv_b" }),
+    logger,
+    idFactory: () => ids.shift()!,
+  });
+
+  const fromA = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "From the laptop" },
+    undefined,
+    {
+      labels: parentAddressLabels({ serverId: "srv_a", agentId: "parent-agent" }),
+      background: true,
+      workspaceId: undefined,
+    },
+  );
+  const hiddenHere = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Hidden on purpose" },
+    undefined,
+    {
+      labels: { [PARENT_AGENT_ID_LABEL]: "parent-agent" },
+      background: true,
+      workspaceId: undefined,
+    },
+  );
+
+  expect(manager.getAgent(fromA.id)?.background).toBe(false);
+  expect(manager.getAgent(hiddenHere.id)?.background).toBe(true);
+});
+
 test("clearAgentAttention on errored agent stays cleared until a new error transition", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-attention-error-"));
   const storagePath = join(workdir, "agents");

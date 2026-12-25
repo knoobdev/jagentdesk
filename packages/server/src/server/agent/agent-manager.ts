@@ -148,6 +148,7 @@ import { AutoRolloverCoordinator, type AutoRolloverSnapshot } from "./auto-rollo
 
 import { sanitizeAgentMetrics, withModelMetric } from "./agent-metrics.js";
 import type { StoredAgentRecord, AgentStorage } from "./agent-storage.js";
+import { effectiveBackground } from "./effective-background.js";
 import type { AgentOwner } from "./agent-owner.js";
 import {
   buildUnattendedHubPermissionDenyResponse,
@@ -7245,7 +7246,7 @@ export class AgentManager {
         }),
         now,
         historyHeld,
-        background: options?.background === true,
+        background: effectiveBackground(options.background, options.labels, this.serverId),
         options,
       });
 

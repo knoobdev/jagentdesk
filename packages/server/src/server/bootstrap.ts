@@ -1200,7 +1200,7 @@ export async function createJAgentDeskDaemon(
     serviceProxyListenTarget = parseListenString(config.serviceProxy.standaloneListen);
   }
 
-  const agentStorage = new AgentStorage(config.agentStoragePath, logger);
+  const agentStorage = new AgentStorage(config.agentStoragePath, logger, { serverId });
   const projectRegistry = new FileBackedProjectRegistry(
     path.join(config.jagentdeskHome, "projects", "projects.json"),
     logger,
