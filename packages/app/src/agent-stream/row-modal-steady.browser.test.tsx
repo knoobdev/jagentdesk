@@ -21,6 +21,7 @@ import { RegroundingRow } from "@/continuity/regrounding-row";
 import { applyStreamEvent, type StreamItem } from "@/types/stream";
 import { WindowChromeProvider } from "@/utils/desktop-window";
 import { WindowLayoutProvider } from "@/window-layout";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 
 const SERVER_ID = "row-modal-server";
 const AGENT_ID = "row-modal-agent";
@@ -172,15 +173,17 @@ const noop = () => {};
 function AppRoot({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <WindowLayoutProvider>
-        <WindowChromeProvider>
-          <KeyboardProvider>
-            <KeyboardShiftProvider>
-              <AppRuntime>{children}</AppRuntime>
-            </KeyboardShiftProvider>
-          </KeyboardProvider>
-        </WindowChromeProvider>
-      </WindowLayoutProvider>
+      <TestActionRegistries>
+        <WindowLayoutProvider>
+          <WindowChromeProvider>
+            <KeyboardProvider>
+              <KeyboardShiftProvider>
+                <AppRuntime>{children}</AppRuntime>
+              </KeyboardShiftProvider>
+            </KeyboardProvider>
+          </WindowChromeProvider>
+        </WindowLayoutProvider>
+      </TestActionRegistries>
     </QueryClientProvider>
   );
 }

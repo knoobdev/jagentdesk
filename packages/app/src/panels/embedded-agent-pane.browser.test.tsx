@@ -13,6 +13,7 @@ import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { WindowChromeProvider } from "@/utils/desktop-window";
 import { WindowLayoutProvider } from "@/window-layout";
+import { TestActionRegistries } from "@/core-actions/test-utils/test-action-registries";
 import { agentPanelRegistration } from "@/panels/agent-panel";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 
@@ -86,15 +87,17 @@ class Boundary extends Component<{ children: ReactNode }, { error: Error | null 
 function AppRoot({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <WindowLayoutProvider>
-        <WindowChromeProvider>
-          <KeyboardProvider>
-            <KeyboardShiftProvider>
-              <AppRuntime>{children}</AppRuntime>
-            </KeyboardShiftProvider>
-          </KeyboardProvider>
-        </WindowChromeProvider>
-      </WindowLayoutProvider>
+      <TestActionRegistries>
+        <WindowLayoutProvider>
+          <WindowChromeProvider>
+            <KeyboardProvider>
+              <KeyboardShiftProvider>
+                <AppRuntime>{children}</AppRuntime>
+              </KeyboardShiftProvider>
+            </KeyboardProvider>
+          </WindowChromeProvider>
+        </WindowLayoutProvider>
+      </TestActionRegistries>
     </QueryClientProvider>
   );
 }
