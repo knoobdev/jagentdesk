@@ -348,6 +348,36 @@ describe.each(TIMELINE_CONTRACT_BACKENDS)("LedgerFactsCache on the $name backend
     ]);
   });
 
+  it("lets go of an agent's fold once nobody has read it for a while", async () => {
+    const { store } = setup();
+    for (let index = 0; index < 20; index += 1) {
+      store.append(AGENT, { type: "user_message", text: `Message ${index}` });
+    }
+    const reads: number[] = [];
+    const source = sourceOf(store);
+    const cache = new LedgerFactsCache(
+      {
+        ...source,
+        readRows: (agentId, from, limit) => {
+          reads.push(from);
+          return source.readRows(agentId, from, limit);
+        },
+      },
+      { pageRows: 128, idleMs: 30 },
+    );
+    const first = await cache.read(AGENT, CWD);
+    // Read again within the idle time: the fold is kept and nothing is read.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await cache.read(AGENT, CWD);
+    expect(reads).toEqual([1]);
+    // Idle longer than that: the fold is gone, and the next read folds the history again.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const again = await cache.read(AGENT, CWD);
+    expect(reads).toEqual([1, 1]);
+    expect(again.facts).toEqual(first.facts);
+    expect(again.version).not.toBe(first.version);
+  });
+
   it("lets writes land between the pages of a full fold and still returns every row", async () => {
     const { store } = setup();
     for (let index = 0; index < 40; index += 1) {

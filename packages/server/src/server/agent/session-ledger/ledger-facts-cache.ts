@@ -37,12 +37,22 @@ export interface LedgerTimelineRowWithStart extends LedgerTimelineRow {
  * older row (a provider re-emitting a tool call from long ago) rebuilds the whole fold instead.
  */
 const UNDOABLE_ROWS = 2048;
-/** Rows read and folded between two yields to the event loop: a few milliseconds of work. */
-const PAGE_ROWS = 400;
+/** Rows read and folded at a time while a fold may yield. */
+const PAGE_ROWS = 100;
+/**
+ * Work between two yields to the event loop. Pages are counted in time, not rows: on a loaded
+ * machine 400 rows took over 100 ms, past the 100 ms a request may hold the daemon (spec 47 B12).
+ */
+const SLICE_MS = 8;
 /** Catch-up rounds that yield between pages; the last round then runs without yielding. */
 const YIELDING_ROUNDS = 3;
-/** Agents whose fold is kept. The fold holds the facts, not the rows. */
+/** Agents whose fold is kept. The fold holds the facts, not the rows: about 3 MB per 20,000 rows. */
 const MAX_AGENTS = 8;
+/**
+ * A fold nobody read for this long is let go, so the daemon holds the facts only while a Ledger
+ * tab follows the agent (every 5 s) and not for every agent that was ever opened.
+ */
+const IDLE_MS = 60_000;
 
 interface Fold {
   epoch: string;
@@ -93,16 +103,19 @@ function yieldToEventLoop(): Promise<void> {
 export class LedgerFactsCache {
   private readonly folds = new Map<string, Fold>();
   private readonly reads = new Map<string, Promise<unknown>>();
+  private readonly idleTimers = new Map<string, NodeJS.Timeout>();
   private nextVersion = 1;
   private readonly undoableRows: number;
   private readonly pageRows: number;
+  private readonly idleMs: number;
 
   constructor(
     private readonly source: LedgerFactsSource,
-    options: { undoableRows?: number; pageRows?: number } = {},
+    options: { undoableRows?: number; pageRows?: number; idleMs?: number } = {},
   ) {
     this.undoableRows = options.undoableRows ?? UNDOABLE_ROWS;
     this.pageRows = options.pageRows ?? PAGE_ROWS;
+    this.idleMs = options.idleMs ?? IDLE_MS;
   }
 
   /**
@@ -129,6 +142,19 @@ export class LedgerFactsCache {
 
   forget(agentId: string): void {
     this.folds.delete(agentId);
+    clearTimeout(this.idleTimers.get(agentId));
+    this.idleTimers.delete(agentId);
+  }
+
+  /** (Re)starts the agent's idle timer; a read in flight when it fires keeps the fold. */
+  private keepWhileRead(agentId: string): void {
+    clearTimeout(this.idleTimers.get(agentId));
+    const timer = setTimeout(() => {
+      this.idleTimers.delete(agentId);
+      if (!this.reads.has(agentId)) this.folds.delete(agentId);
+    }, this.idleMs);
+    timer.unref();
+    this.idleTimers.set(agentId, timer);
   }
 
   private async readNow(agentId: string, cwd: string): Promise<LedgerFactsResult> {
@@ -153,7 +179,8 @@ export class LedgerFactsCache {
     }
     this.folds.delete(agentId);
     this.folds.set(agentId, fold);
-    while (this.folds.size > MAX_AGENTS) this.folds.delete(this.folds.keys().next().value!);
+    this.keepWhileRead(agentId);
+    while (this.folds.size > MAX_AGENTS) this.forget(this.folds.keys().next().value!);
     return { facts: fold.facts, version: `${fold.epoch}:${fold.version}` };
   }
 
@@ -189,6 +216,7 @@ export class LedgerFactsCache {
     fold.collector.rewind(fold.undoableStarts.length - keep);
     fold.undoableStarts.length = keep;
     let from = touched;
+    let sliceStarted = performance.now();
     for (;;) {
       const rows = this.source.readRows(agentId, from, input.yielding ? this.pageRows : null);
       for (const row of rows) {
@@ -199,7 +227,10 @@ export class LedgerFactsCache {
       const last = rows.at(-1);
       if (!input.yielding || !last || rows.length < this.pageRows) break;
       from = last.seqStart + 1;
-      await yieldToEventLoop();
+      if (performance.now() - sliceStarted >= SLICE_MS) {
+        await yieldToEventLoop();
+        sliceStarted = performance.now();
+      }
     }
     fold.seq = head.seq;
     fold.facts = fold.collector.facts();
