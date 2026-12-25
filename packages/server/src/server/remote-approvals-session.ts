@@ -8,7 +8,7 @@ type Request<T extends SessionInboundMessage["type"]> = Extract<SessionInboundMe
 export interface RemoteApprovalsSessionDeps {
   store: () => RemoteApprovalStore | null;
   chatTitle: (agentId: string) => Promise<string | null>;
-  delivery: SessionDelivery;
+  delivery: Pick<SessionDelivery, "begin">;
   emit: (message: SessionOutboundMessage) => void;
 }
 
@@ -102,17 +102,38 @@ export class RemoteApprovalsSession {
     }
     let stop = () => {};
     const owner = this.deps.delivery.begin("remote-approvals", undefined, () => stop());
+    // Describing a state is async (chat titles), so changes go out one at a time and a state
+    // that a newer one overtook while it was described is dropped: the last state wins. The
+    // queue is held until the list response is out, so no change arrives before it.
+    let latest: RemoteApprovalsState | null = null;
+    let sending = true;
+    // Read through a function: TypeScript keeps `latest` narrowed to null across the await.
+    const overtaken = (): boolean => latest !== null;
+    const send = async (): Promise<void> => {
+      if (sending) return;
+      sending = true;
+      try {
+        while (latest) {
+          const state: RemoteApprovalsState = latest;
+          latest = null;
+          const rules = await this.describe(state);
+          if (overtaken()) continue;
+          owner.emit({
+            type: "remote.approvals.changed",
+            payload: { subscriptionId: owner.id, bypass: state.bypass, rules },
+          });
+        }
+      } finally {
+        sending = false;
+      }
+    };
+    const sendLatest = () => {
+      void send().catch(() => owner.release());
+    };
     try {
       stop = store.observe((state) => {
-        void this.describe(state)
-          .then((rules) => {
-            owner.emit({
-              type: "remote.approvals.changed",
-              payload: { subscriptionId: owner.id, bypass: state.bypass, rules },
-            });
-            return undefined;
-          })
-          .catch(() => owner.release());
+        latest = state;
+        sendLatest();
       });
       const state = await store.snapshot();
       this.deps.emit({
@@ -128,5 +149,7 @@ export class RemoteApprovalsSession {
       await owner.release();
       throw error;
     }
+    sending = false;
+    sendLatest();
   }
 }
