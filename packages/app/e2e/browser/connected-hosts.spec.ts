@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
@@ -46,6 +46,8 @@ let phone: { context: BrowserContext; page: Page } | null = null;
 let pcOnly: { context: BrowserContext; page: Page } | null = null;
 let coordinatorId: string;
 let remoteDir: string | null = null;
+/** Directories of the agents created on the PC without a workspaceId (A39.19). */
+let noWorkspaceDir: string | null = null;
 let remoteWorkspaceId: string;
 /** The four agents the coordinator created on the PC: one in a new workspace, three in the old one. */
 let pcChildIds: string[] = [];
@@ -105,6 +107,7 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => {
   await pcOnly?.context.close();
   if (remoteDir) await rm(remoteDir, { recursive: true, force: true });
+  if (noWorkspaceDir) await rm(noWorkspaceDir, { recursive: true, force: true });
   await phone?.context.close();
   await desktop?.context.close();
   await laptopWorkspace?.cleanup();
@@ -232,36 +235,48 @@ test("A39.19: what the laptop creates on the PC is a root agent there at once", 
     byTitle("PC helper 3"),
   ];
 
-  // A child a laptop agent asked to hide, the way an older laptop daemon still sends it, and an
-  // agent the PC's own user hid on purpose.
-  const pcAgent = (title: string, labels?: Record<string, string>) =>
-    onPc.createAgent({
+  // What a laptop on v0.15.0 still sends: `background: true` and no workspaceId, so the PC makes the
+  // workspace too. Next to it, an agent and a workspace the PC's own user hid on purpose.
+  noWorkspaceDir = await mkdtemp(path.join(tmpdir(), "linked-no-workspace-"));
+  const pcAgent = async (title: string, labels?: Record<string, string>) => {
+    const cwd = path.join(noWorkspaceDir!, title.replaceAll(" ", "-"));
+    await mkdir(cwd);
+    return onPc.createAgent({
       provider: "mock",
-      cwd: remoteDir!,
-      workspaceId: remoteWorkspaceId,
+      cwd,
       title,
       modeId: "load-test",
       model: "ten-second-stream",
       background: true,
       labels,
     });
+  };
   // Its parent is a laptop agent no test opens, so the coordinator keeps exactly four on the PC.
-  const storedHidden = await pcAgent("Stored hidden child", {
+  const olderLaptopChild = await pcAgent("Older laptop child", {
     [PARENT_LABEL]: "agent_gone_from_laptop",
     "jagentdesk.parent-server-id": LAPTOP,
   });
   const hiddenHere = await pcAgent("Hidden on the PC");
+  await showProjects(page);
+  await expect
+    .soft(page.getByTestId(`sidebar-workspace-row-${PC}:${olderLaptopChild.workspaceId}`))
+    .toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByTestId(`sidebar-workspace-row-${PC}:${hiddenHere.workspaceId}`),
+  ).toHaveCount(0);
+  await page.goto(buildHostWorkspaceRoute(PC, olderLaptopChild.workspaceId!));
+  await expect
+    .soft(page.getByTestId(`workspace-tab-agent_${olderLaptopChild.id}`).first())
+    .toBeVisible({ timeout: 15_000 });
+  await shot(page, "11b-pc-only-older-laptop-child");
 
   // A tab in its workspace, no one having opened it from the laptop's track.
   await page.goto(buildHostWorkspaceRoute(PC, remoteWorkspaceId));
-  for (const id of [remoteFixId, storedHidden.id]) {
-    await expect
-      .soft(page.getByTestId(`workspace-tab-agent_${id}`).first())
-      .toBeVisible({ timeout: 15_000 });
-  }
+  await expect
+    .soft(page.getByTestId(`workspace-tab-agent_${remoteFixId}`).first())
+    .toBeVisible({ timeout: 15_000 });
   // This app does not know the laptop, so the agent says only that another host made it.
   await expect.soft(visibleText(page, "From another host")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId(`workspace-tab-agent_${hiddenHere.id}`)).toHaveCount(0);
   await shot(page, "11-pc-only-remote-created-agent");
   // The old workspace gets the three new agents as tabs too.
   await page.goto(buildHostWorkspaceRoute(PC, pcWorkspace.workspaceId));
@@ -577,18 +592,13 @@ const trackPanel = (page: Page) =>
   page.getByTestId(/^subagents-track-header-panel(-content)?$/).first();
 
 async function openTrackPanel(page: Page): Promise<void> {
-  if (
-    !(await trackPanel(page)
-      .isVisible()
-      .catch(() => false))
-  ) {
-    await page
-      .getByTestId("subagents-track-header")
-      .filter({ visible: true })
-      .first()
-      .click({ timeout: 30_000 });
-  }
-  await expect(trackPanel(page)).toBeVisible({ timeout: 30_000 });
+  const pill = page.getByTestId("subagents-track-header").filter({ visible: true }).first();
+  await expect(pill).toBeVisible({ timeout: 30_000 });
+  // Right after a navigation the pill can render before its press is wired up; press again then.
+  await expect(async () => {
+    if (!(await trackPanel(page).isVisible())) await pill.click();
+    await expect(trackPanel(page)).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 /** The Planner's only agents are on the PC, so its panel is named after that host (04 §15). */
