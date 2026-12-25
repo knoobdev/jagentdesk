@@ -442,14 +442,16 @@ export function createRemoteExecService(deps: RemoteExecDeps): RemoteExecService
    * procedure kills the launched process group before the record settles as stopped.
    */
   async function runJob(job: RemoteJob, plan: RunPlan, handle: FollowHandle): Promise<void> {
-    const server = await deps.getServer(job.serverId);
-    const workRoot = server ? workRootOf(server) : REMOTE_DEFAULT_WORK_ROOT;
+    let workRoot = REMOTE_DEFAULT_WORK_ROOT;
     // service.stop() (daemon shutdown) also cancels handles, but that is not a user stop: the
     // sync/launch should finish and the record stays as-is for the next start() to resume.
     const cancelled = (): boolean => handle.cancelled && !handle.suspended && !shuttingDown;
     let phase: "sync" | "start" = "sync";
     let launched = false;
     try {
+      // Inside the try: a server config that cannot be read fails the job like a sync error.
+      const server = await deps.getServer(job.serverId);
+      if (server) workRoot = workRootOf(server);
       if (cancelled()) throw new SyncCancelled();
       const lease = await deps.acquireClient(job.serverId);
       let sync: RemoteSyncSummary | null = null;
@@ -785,7 +787,11 @@ export function createRemoteExecService(deps: RemoteExecDeps): RemoteExecService
         notifyJob(job, "status");
         const handle = newFollowHandle();
         handles.set(job.id, handle);
-        void runJob(job, plan, handle);
+        // The runner settles every sync/launch failure on the record itself; what still rejects
+        // is a failed record write, which leaves the job as last stored and is only logged here.
+        void runJob(job, plan, handle).catch((error: unknown) => {
+          logger.error({ err: error, jobId: job.id }, "remote-exec: job runner crashed");
+        });
         return { ...job };
       } finally {
         startLocks.delete(lockKey);
