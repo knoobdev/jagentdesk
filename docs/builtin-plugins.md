@@ -225,6 +225,12 @@ renderers, tool call cards, attachment sources and pills, per-host mounts, messa
 assistant turn), agent inspector tabs, agent tracker pills, a Settings → host section page and permission card bodies.
 Read the interface for each signature.
 
+- A feature page whose chat creates its agent on the first send (Devices, Sims, Databases, Clusters,
+  Jira, Forge, Proxy, Remote devices) renders `DockDraftChat` from the host API and only builds the
+  create options. It shows the sent message in the draft-create pending view while `agent.create` runs,
+  hands it to the created agent without a second row, and puts the text and attachments back in the
+  composer if the create fails. Do not wire `useDraftAgentCreateFlow` or a composer of your own: each copy
+  showed an empty dock for the whole create, which takes seconds while the provider starts.
 - `appleAccountSetup` is the client counterpart of a port: Sideload fills it, and Devices' touch
   setup renders `BuiltinAppleAccountSetup` from the host API. While Sideload is off it shows
   "Signing the control app needs the Sideload plugin." with "Turn on Sideload".

@@ -205,7 +205,8 @@ The H.264 viewer, its keyframe gate and stats, the corner badge and the typing f
   column on the right of the device page while the Screen tab is open (open by default, "Chat" reopens it), on phones
   a sheet. Its header row is the workspace inspector's (64 px in the Gumloop shell, `HEADER_INNER_HEIGHT` otherwise);
   below it is `EmbeddedAgentPaneProvider` + `AgentConversationPanel` with the pane's own composer, and before the
-  first send the app's `ComposerDock` with the draft composer. Do not build a composer card of its own here: the user
+  agent exists the host API's `DockDraftChat` (see [builtin-plugins.md](builtin-plugins.md#client-host)), which keeps
+  the first message on screen while the agent is created. Do not build a composer card of its own here: the user
   checks that its bottom edge lines up with the normal agent chat (850 px at 1440×900, 830 px at 390×844). There is
   no agent picker: the page talks to the device's own agent, created on the first send as `"<device> agent"` with the
   label `jagentdesk.remote-device.key = <device key>`, in its own workspace of the first project (else `~`), with the
