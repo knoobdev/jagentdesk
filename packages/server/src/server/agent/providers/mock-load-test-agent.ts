@@ -245,6 +245,8 @@ interface AgentStreamStressRequest {
   tools: boolean;
   count: number;
   coalesced: boolean;
+  /** Rows shaped like a real long chat: markdown, code, shell output, file reads, subagents. */
+  mixed: boolean;
 }
 
 type SteeringReplayShape = "claude" | "codex";
@@ -627,7 +629,7 @@ function isSplitClosingFencePrompt(prompt: AgentPromptInput): boolean {
 
 function parseAgentStreamStressPrompt(prompt: AgentPromptInput): AgentStreamStressRequest | null {
   const text = promptToText(prompt);
-  const match = /emit\s+(\d+)\s+(coalesced\s+|tool\s+)?agent stream updates/i.exec(text);
+  const match = /emit\s+(\d+)\s+(coalesced\s+|tool\s+|mixed\s+)?agent stream updates/i.exec(text);
   if (!match) {
     return null;
   }
@@ -639,7 +641,125 @@ function parseAgentStreamStressPrompt(prompt: AgentPromptInput): AgentStreamStre
     count: Math.min(count, 5_000),
     coalesced: match[2]?.trim() === "coalesced",
     tools: match[2]?.trim() === "tool",
+    mixed: match[2]?.trim() === "mixed",
   };
+}
+
+const MIXED_CODE_LINES = Array.from(
+  { length: 28 },
+  (_unused, line) =>
+    `  const value${line} = items.filter((item) => item.weight > ${line}).map((item) => item.id);`,
+).join("\n");
+
+const MIXED_SHELL_OUTPUT = Array.from(
+  { length: 40 },
+  (_unused, line) =>
+    `src/module-${line}.ts:${line + 12}:4 - checked ${line * 7} symbols, 0 problems`,
+).join("\n");
+
+/** One row of a mixed stress turn; the shape cycles so every row kind appears throughout. */
+function buildMixedStressItem(turnId: string, index: number): AgentTimelineItem {
+  const callId = `${turnId}:mixed:${index}`;
+  switch (index % 5) {
+    case 0:
+      return {
+        type: "assistant_message",
+        messageId: callId,
+        text: [
+          `## Step ${index}: review the module`,
+          "",
+          `The loader reads **${index % 97} entries** and keeps a cache keyed by path. Each entry is`,
+          "checked against the schema before it is used, and a failed entry is reported once.",
+          "",
+          "- Parse the file and collect the exported names",
+          "- Compare them with the previous run",
+          `- Report the ${index % 13} changed names in a table`,
+          "",
+          "| Name | Before | After |",
+          "| --- | --- | --- |",
+          `| entry-${index} | ${index % 7} | ${index % 11} |`,
+          "",
+          "```ts",
+          `export function step${index}(items: Array<{ id: string; weight: number }>) {`,
+          MIXED_CODE_LINES,
+          "  return items.length;",
+          "}",
+          "```",
+        ].join("\n"),
+      };
+    case 1:
+      return {
+        type: "tool_call",
+        callId,
+        name: "Bash",
+        status: "completed",
+        error: null,
+        detail: {
+          type: "shell",
+          command: `npm run check -- --step ${index}`,
+          output: MIXED_SHELL_OUTPUT,
+          exitCode: 0,
+        },
+      };
+    case 2:
+      return {
+        type: "reasoning",
+        text: `Thinking about step ${index}: the cache key must include the path.`,
+      };
+    case 3:
+      return {
+        type: "tool_call",
+        callId,
+        name: "Read",
+        status: "completed",
+        error: null,
+        detail: {
+          type: "read",
+          filePath: `src/module-${index % 50}.ts`,
+          content: MIXED_CODE_LINES,
+        },
+      };
+    default:
+      if (index % 50 !== 4) {
+        return {
+          type: "tool_call",
+          callId,
+          name: "Edit",
+          status: "completed",
+          error: null,
+          detail: {
+            type: "edit",
+            filePath: `src/module-${index % 50}.ts`,
+            unifiedDiff: [
+              `--- a/src/module-${index % 50}.ts`,
+              `+++ b/src/module-${index % 50}.ts`,
+              "@@ -10,3 +10,3 @@",
+              "   const cache = new Map();",
+              `-  const limit = ${index};`,
+              `+  const limit = ${index + 1};`,
+              "   return cache;",
+            ].join("\n"),
+          },
+        };
+      }
+      return {
+        type: "tool_call",
+        callId,
+        name: "Task",
+        status: "completed",
+        error: null,
+        detail: {
+          type: "sub_agent",
+          subAgentType: "explore",
+          description: `Explore usages for step ${index}`,
+          log: "",
+          actions: [
+            { index: 1, toolName: "Grep", summary: `step${index}` },
+            { index: 2, toolName: "Read", summary: `src/module-${index % 50}.ts` },
+          ],
+        },
+      };
+  }
 }
 
 function parseStructuredBranchNamePrompt(
@@ -2053,7 +2173,9 @@ export class MockLoadTestAgentSession implements AgentSession {
 
     for (let index = 0; index < stress.count; index += 1) {
       let item: AgentTimelineItem;
-      if (stress.tools) {
+      if (stress.mixed) {
+        item = buildMixedStressItem(turn.turnId, index);
+      } else if (stress.tools) {
         item = {
           type: "tool_call",
           callId: `${turn.turnId}:stress:${index}`,
