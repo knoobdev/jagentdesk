@@ -226,7 +226,7 @@ export class LedgerFactCollector {
   keepUndoableRows(rows: number): void {
     const drop = this.rowUndoStarts.length - rows;
     if (drop <= 0) return;
-    const firstKept = this.rowUndoStarts[drop]!;
+    const firstKept = this.rowUndoStarts[drop] ?? this.undoSteps.length;
     this.undoSteps.splice(0, firstKept);
     this.rowUndoStarts.splice(0, drop);
     for (let index = 0; index < this.rowUndoStarts.length; index += 1) {
@@ -379,11 +379,14 @@ export class LedgerFactCollector {
       });
       return;
     }
-    this.commandIndexByCallId.set(item.callId, this.commands.length);
+    // The undo step keeps the call id, not the item: a closure over `item` held every shell
+    // output in the undo window, about 2 MB per agent.
+    const callId = item.callId;
+    this.commandIndexByCallId.set(callId, this.commands.length);
     this.commands.push(command);
     this.record(() => {
       this.commands.pop();
-      this.commandIndexByCallId.delete(item.callId);
+      this.commandIndexByCallId.delete(callId);
     });
   }
 
