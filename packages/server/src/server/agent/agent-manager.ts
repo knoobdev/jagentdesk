@@ -4267,6 +4267,9 @@ export class AgentManager {
   private async autoRolloverSnapshot(agentId: string): Promise<AutoRolloverSnapshot | null> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
+    // Read the history before the first await: the agent may be deleted while this waits.
+    const lastToolCall = this.timelineStore.getLastRowOfType(agentId, "tool_call");
+    const promptRows = this.timelineStore.getPromptRows(agentId);
     const state = await this.registry?.get(agentId);
     const usage = agent.lastUsage;
     const usageTokens =
@@ -4289,10 +4292,10 @@ export class AgentManager {
       lastTurnEndedAtMs: this.autoRolloverTurnEndedAt.get(agentId) ?? null,
       contextUsedTokens: usageTokens,
       contextWindowTokens,
-      ledgerFresh: await this.isLedgerFresh(agentId),
+      ledgerFresh: await this.isLedgerFresh(agentId, lastToolCall),
       autoRolloverState,
       turnsSinceAutoRollover: autoRolloverState
-        ? this.countUserTurnsAfter(agentId, autoRolloverState.seq)
+        ? countUserTurns(promptRows, autoRolloverState.seq)
         : null,
     };
   }
@@ -4302,10 +4305,12 @@ export class AgentManager {
    * seq) sits at or after the last turn that used a tool. Turns without tool calls cannot
    * make file/command state stale, so with no tool call at all the ledger counts as fresh.
    */
-  private async isLedgerFresh(agentId: string): Promise<boolean> {
-    // The newest tool call row, read alone: the chip's poll must not read the whole history.
-    const lastToolCallSeq = this.timelineStore.getLastRowOfType(agentId, "tool_call")?.seq ?? null;
-    if (lastToolCallSeq == null) return true;
+  private async isLedgerFresh(
+    agentId: string,
+    lastToolCall: { seq: number } | null,
+  ): Promise<boolean> {
+    if (!lastToolCall) return true;
+    const lastToolCallSeq = lastToolCall.seq;
     const ledger = await this.continuity.read(agentId);
     const noteSeqs: number[] = [];
     if (ledger.goal) noteSeqs.push(ledger.goal.seq);
@@ -4317,11 +4322,6 @@ export class AgentManager {
     }
     const lastLedgerSeq = noteSeqs.length > 0 ? Math.max(...noteSeqs) : 0;
     return lastLedgerSeq >= lastToolCallSeq;
-  }
-
-  /** User prompt rows after `afterSeq`, read without the rest of the history. */
-  private countUserTurnsAfter(agentId: string, afterSeq: number): number {
-    return countUserTurns(this.timelineStore.getPromptRows(agentId), afterSeq);
   }
 
   /** The agent's failover, auto-rollover and child-provider settings: its own override, else the host's. */
@@ -4646,6 +4646,8 @@ export class AgentManager {
    */
   async getSessionLedger(agentId: string): Promise<SessionLedgerView> {
     const agent = this.requireAgent(agentId);
+    // Read before the first await: the agent may be deleted while this waits.
+    const promptRows = this.timelineStore.getPromptRows(agentId);
     const facts = await this.ledgerFacts.read(agentId, agent.cwd);
     const [ledger, markdown, record] = await Promise.all([
       this.continuity.read(agentId),
@@ -4673,7 +4675,7 @@ export class AgentManager {
       provider: agent.provider,
       model: agent.config.model ?? agent.runtimeInfo?.model ?? null,
       sessionId: agent.persistence?.sessionId ?? null,
-      turns: (previousCurrent?.turns ?? 0) + this.countUserTurnsAfter(agentId, enteredAtSeq),
+      turns: (previousCurrent?.turns ?? 0) + countUserTurns(promptRows, enteredAtSeq),
       lastUsedAt: (agent.lastUserMessageAt ?? agent.updatedAt).toISOString(),
       current: true,
     });
