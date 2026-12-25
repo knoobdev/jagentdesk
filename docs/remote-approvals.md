@@ -39,7 +39,10 @@ standing answer, and the card keeps waiting. `allow_always` also needs `daemon.m
 answers a refusal with `rpc_error` `access_denied`.
 
 A standing answer also releases the other waiting cards the new rule covers, so parallel lanes do not
-leave a card behind.
+leave a card behind. It releases only cards the chat still shows. A card whose turn ends or is
+interrupted, or whose chat is closed, archived or removed, is settled as denied right then, so no later
+answer or rule can run a command the user already cancelled. Refreshing the provider's own pending list
+keeps the daemon's host cards.
 
 ## Scope
 
@@ -52,12 +55,20 @@ does not touch the parent's rule.
 
 `$JAGENTDESK_HOME/remote-approvals.json`, `0600`, written atomically. It holds `bypass` and the rules:
 machine key and label, scope, times. Never a command, output or secret. A file that fails to parse is
-read as no rules and no bypass. Each auto-approval logs `agent`, `tool`, `targetKey` and `ruleId` at
-`info`, without the command.
+read as no rules and no bypass. A change takes effect only after its write succeeds: a failed grant or
+bypass is not on, and a failed remove leaves the rule listed and in force.
+
+The last use sits on the path of every approved call, so it never waits and never fails the call. The
+exact time is kept in memory for the list, saved at most once a minute per rule, and saved when the
+daemon stops. Each auto-approval logs `agent`, `tool`, `targetKey` and `ruleId` at `info`, without the
+command.
 
 ## Verifying
 
-- `packages/server/src/server/agent/remote-approvals.test.ts` — store: corrupt file, restart, mode.
+- `packages/server/src/server/agent/remote-approvals.test.ts` — store: corrupt file, restart, mode,
+  failed writes, last-use throttling.
+- `packages/server/src/server/remote-approvals-session.test.ts` — `remote.approvals.changed` order.
 - `packages/server/src/server/agent/remote-approvals.agent-manager.test.ts` — the gate's security rules.
 - `packages/server/src/server/daemon-e2e/remote-approvals.e2e.test.ts` — isolated daemon, fake provider,
-  in-process SSH server: card → Allow in this chat → no card for the chat and its child → Remove → card.
+  in-process SSH server: card → Allow in this chat → no card for the chat and its child → Remove → card,
+  then the last use saved on shutdown.
