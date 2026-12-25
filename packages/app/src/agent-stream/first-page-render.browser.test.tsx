@@ -106,3 +106,23 @@ it("drops the overlay when a chat unmounts before its first page renders", async
   root = createRoot(container);
   expect(pendingChanges).toEqual([true, false]);
 });
+
+it("renders the first page in the next task while a stream keeps changing the rows", async () => {
+  pendingChanges.length = 0;
+  chatKey = "streaming";
+  deliver([], false);
+  deliver(["a"], true);
+  // Stream flushes in the same task do not restart the held render or end it early.
+  deliver(["a", "b"], true);
+  deliver(["a", "b", "c"], true);
+  expect(view().dataset.pending).toBe("true");
+  expect(pendingChanges).toEqual([true]);
+
+  await nextTasks();
+  expect(view().textContent).toBe("a,b,c");
+  expect(view().dataset.pending).toBe("false");
+  expect(pendingChanges).toEqual([true, false]);
+
+  deliver(["a", "b", "c", "d"], true);
+  expect(view().textContent).toBe("a,b,c,d");
+});
