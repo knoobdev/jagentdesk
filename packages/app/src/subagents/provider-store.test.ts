@@ -1,8 +1,9 @@
 import { DaemonConnectionError } from "@jagentdesk/client/internal/daemon-client";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { ProviderSubagentDescriptorPayload } from "@jagentdesk/protocol/messages";
 import {
   observeProviderSubagentTimeline,
+  type ProviderSubagentTimelineUpdate,
   providerSubagentKey,
   refreshProviderSubagents,
   resyncProviderSubagents,
@@ -22,7 +23,24 @@ afterEach(() => {
   });
 });
 
+/** Shows the child in a pane whose history read never returns, so only streamed rows arrive. */
+function openPane() {
+  return observeProviderSubagentTimeline({
+    client: { fetchProviderSubagentTimeline: () => new Promise(() => undefined) },
+    serverId: SERVER_ID,
+    parentAgentId: PARENT_ID,
+    subagentId: SUBAGENT_ID,
+    limit: 100,
+    reportError: () => undefined,
+  });
+}
+
 describe("provider subagent client store", () => {
+  let closePane: () => void;
+  beforeEach(() => {
+    closePane = openPane();
+  });
+  afterEach(() => closePane());
   test("builds a shared stream model from ordered provider updates", () => {
     const subagents = useProviderSubagentStore.getState();
     subagents.applyUpdate(SERVER_ID, {
@@ -505,8 +523,22 @@ describe("projected child history", () => {
     [...current().tail, ...current().head]
       .map((item) => (item.kind === "assistant_message" ? item.text : ""))
       .join("");
-  function stream(seq: number, value: string) {
-    useProviderSubagentStore.getState().applyUpdate(SERVER_ID, {
+  const thoughts = () =>
+    [...current().tail, ...current().head].flatMap((item) =>
+      item.kind === "thought" ? [{ status: item.status, text: item.text }] : [],
+    );
+  const words = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, index) => `word${from + index} `).join("");
+  function row(
+    seq: number,
+    value: string,
+    item: ProviderSubagentTimelineUpdate["item"] = {
+      type: "assistant_message",
+      messageId: "m",
+      text: value,
+    },
+  ): ProviderSubagentTimelineUpdate {
+    return {
       kind: "timeline",
       parentAgentId: PARENT_ID,
       subagentId: SUBAGENT_ID,
@@ -514,8 +546,48 @@ describe("projected child history", () => {
       epoch: "e",
       seq,
       timestamp,
-      item: { type: "assistant_message", messageId: "m", text: value },
+      item,
+    };
+  }
+  function stream(seq: number, value: string) {
+    useProviderSubagentStore.getState().applyUpdate(SERVER_ID, row(seq, value));
+  }
+  function reason(seq: number, value: string) {
+    useProviderSubagentStore
+      .getState()
+      .applyUpdate(SERVER_ID, row(seq, value, { type: "reasoning", text: value }));
+  }
+  function toolOutput(seq: number) {
+    useProviderSubagentStore.getState().applyUpdate(
+      SERVER_ID,
+      row(seq, "", {
+        type: "tool_call",
+        callId: "tool",
+        name: "task",
+        status: "running",
+        error: null,
+        detail: { type: "sub_agent", description: "Child", log: "x".repeat(seq * 128) },
+      }),
+    );
+  }
+  function observe(fetch: () => Promise<Payload>, errors: unknown[] = []) {
+    return observeProviderSubagentTimeline({
+      client: { fetchProviderSubagentTimeline: fetch },
+      serverId: SERVER_ID,
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+      limit: 100,
+      reportError: (error) => {
+        errors.push(error);
+      },
     });
+  }
+  function reasoningResponse(value: string, seqStart: number, seqEnd: number): Payload {
+    const payload = response(value, seqStart, seqEnd);
+    return {
+      ...payload,
+      rows: payload.rows.map((entry) => ({ ...entry, item: { type: "reasoning", text: value } })),
+    };
   }
   type Payload = Parameters<
     ReturnType<typeof useProviderSubagentStore.getState>["replaceTimeline"]
@@ -566,21 +638,26 @@ describe("projected child history", () => {
       .replaceTimeline(SERVER_ID, response(value, seqStart, seqEnd, direction));
   }
   test("replaces overlapping fetched text and continues live streaming", () => {
+    const closePane = openPane();
     page("AB", 1, 2);
     stream(3, "C");
     page("ABCD", 1, 4, "after");
     expect(text()).toBe("ABCD");
     stream(5, "E");
     expect(text()).toBe("ABCDE");
+    closePane();
   });
   test("reconciles a tail snapshot racing newer live text", () => {
+    const closePane = openPane();
     stream(1, "A");
     stream(2, "B");
     stream(3, "C");
     page("AB", 1, 2);
+    expect(text()).toBe("ABC");
     page("ABC", 1, 3);
     expect(text()).toBe("ABC");
     expect(current().needsRefresh).toBe(false);
+    closePane();
   });
   test("recovers a live sequence gap while observed and stops fetching when closed", async () => {
     let calls = 0;
@@ -647,6 +724,94 @@ describe("projected child history", () => {
       stop();
     }
   });
+  test("retries a first history read that failed while the child keeps streaming", async () => {
+    let calls = 0;
+    const errors: unknown[] = [];
+    const stop = observe(async () => {
+      calls++;
+      if (calls === 1) throw new DaemonConnectionError("Connection lost");
+      return response("ABC", 1, 3);
+    }, errors);
+    try {
+      await expect.poll(() => calls).toBe(1);
+      stream(3, "C");
+      await expect.poll(text).toBe("ABC");
+      expect(calls).toBe(2);
+      expect(errors).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+  test("streams reasoning into one row before the history arrives", async () => {
+    const stop = observe(() => new Promise(() => undefined));
+    try {
+      for (let seq = 1; seq <= 300; seq++) reason(seq, `word${seq} `);
+      expect(thoughts()).toEqual([{ status: "loading", text: words(1, 300) }]);
+      expect(current().head[0]?.timelineCursor).toEqual({ epoch: "e", seq: 300 });
+      stream(301, "Done");
+      reason(302, "next");
+      expect(thoughts()).toEqual([
+        { status: "ready", text: words(1, 300) },
+        { status: "loading", text: "next" },
+      ]);
+    } finally {
+      stop();
+    }
+  });
+  test("continues past rows that streamed while the history page was on its way", async () => {
+    let calls = 0;
+    let resolvePage: (payload: Payload) => void = () => undefined;
+    const stop = observe(() => {
+      calls++;
+      return new Promise((resolve) => {
+        resolvePage = resolve;
+      });
+    });
+    try {
+      for (let seq = 41; seq <= 300; seq++) reason(seq, `word${seq} `);
+      resolvePage(reasoningResponse(words(1, 280), 1, 280));
+      await expect.poll(() => current().cursor?.endSeq).toBe(300);
+      reason(301, "word301 ");
+      expect(thoughts()).toEqual([{ status: "loading", text: words(1, 301) }]);
+      expect(current().needsRefresh).toBe(false);
+      expect(calls).toBe(1);
+    } finally {
+      stop();
+    }
+  });
+  test("keeps no rows for a child no pane shows", () => {
+    reason(1, "hidden");
+    expect(current()).toBeUndefined();
+  });
+  test("stops growing a child's rows once its last pane closes", async () => {
+    const stopFirst = observe(async () => response("A", 1, 1));
+    const stopSecond = observe(async () => response("A", 1, 1));
+    await expect.poll(() => current()?.cursor?.endSeq).toBe(1);
+    stopFirst();
+    stream(2, "B");
+    expect(text()).toBe("AB");
+    stopSecond();
+    stream(3, "C");
+    expect(text()).toBe("AB");
+  });
+  test("applies a burst of rows as one store change", async () => {
+    const stop = observe(async () => response("A", 1, 1));
+    try {
+      await expect.poll(() => current()?.cursor?.endSeq).toBe(1);
+      let changes = 0;
+      const unsubscribe = useProviderSubagentStore.subscribe(() => {
+        changes++;
+      });
+      useProviderSubagentStore
+        .getState()
+        .applyTimelineUpdates(SERVER_ID, [row(2, "B"), row(3, "C"), row(4, "D")]);
+      unsubscribe();
+      expect(text()).toBe("ABCD");
+      expect(changes).toBe(1);
+    } finally {
+      stop();
+    }
+  });
   test("reports unexpected child history failures", async () => {
     const failure = new TypeError("Invalid child timeline response");
     const errors: unknown[] = [];
@@ -706,29 +871,44 @@ describe("projected child history", () => {
       "assistant_message",
     ]);
   });
-  test("retains projected display state rather than cumulative tool snapshots", () => {
-    for (let seq = 1; seq <= 2000; seq++) {
-      useProviderSubagentStore.getState().applyUpdate(SERVER_ID, {
-        kind: "timeline",
-        parentAgentId: PARENT_ID,
-        subagentId: SUBAGENT_ID,
-        provider: "codex",
-        epoch: "e",
-        seq,
-        timestamp,
-        item: {
-          type: "tool_call",
-          callId: "tool",
-          name: "task",
-          status: "running",
-          error: null,
-          detail: { type: "sub_agent", description: "Child", log: "x".repeat(seq * 128) },
-        },
-      });
+  test("retains projected display state rather than cumulative tool snapshots", async () => {
+    const stop = observe(async () => response("A", 1, 1));
+    await expect.poll(() => current()?.cursor?.endSeq).toBe(1);
+    try {
+      for (let seq = 2; seq <= 2001; seq++) toolOutput(seq);
+      expect([...current().tail, ...current().head]).toHaveLength(2);
+      expect(JSON.stringify(current()).length).toBeLessThan(1_000_000);
+      expect(current().lastSeq).toBe(2001);
+    } finally {
+      stop();
     }
+  });
+  test("holds one copy of a tool's output while the history is on its way", () => {
+    const closePane = openPane();
+    for (let seq = 1; seq <= 2000; seq++) toolOutput(seq);
     expect([...current().tail, ...current().head]).toHaveLength(1);
-    expect(JSON.stringify(current()).length).toBeLessThan(1_000_000);
-    expect(current().lastSeq).toBe(2000);
+    expect(current().ahead).toHaveLength(200);
+    expect(new Set(current().ahead.map((entry) => entry.item)).size).toBe(1);
+    closePane();
+  });
+  test("forgets the rows of children closed long ago", () => {
+    for (let index = 0; index < 20; index++) {
+      const subagentId = `child-${index}`;
+      const close = observeProviderSubagentTimeline({
+        client: { fetchProviderSubagentTimeline: () => new Promise(() => undefined) },
+        serverId: SERVER_ID,
+        parentAgentId: PARENT_ID,
+        subagentId,
+        limit: 100,
+        reportError: () => undefined,
+      });
+      useProviderSubagentStore.getState().applyUpdate(SERVER_ID, { ...row(1, "A"), subagentId });
+      close();
+    }
+    const kept = [...useProviderSubagentStore.getState().timelines.keys()];
+    expect(kept).toHaveLength(16);
+    expect(kept).not.toContain(providerSubagentKey(SERVER_ID, PARENT_ID, "child-3"));
+    expect(kept).toContain(providerSubagentKey(SERVER_ID, PARENT_ID, "child-19"));
   });
 });
 

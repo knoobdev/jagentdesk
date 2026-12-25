@@ -1106,6 +1106,103 @@ describe("processTimelineResponse", () => {
     );
   });
 
+  describe("a thought streaming while the history is read", () => {
+    const thoughts = (stream: { tail: StreamItem[]; head: StreamItem[] }) =>
+      [...stream.tail, ...stream.head].flatMap((item) =>
+        item.kind === "thought" ? [{ status: item.status, text: item.text }] : [],
+      );
+    const words = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, index) => `w${from + index} `).join("");
+    const think = (from: number, to: number, currentTail: StreamItem[] = []) =>
+      processAgentStreamEvents({
+        events: Array.from({ length: to - from + 1 }, (_, index) =>
+          makeStreamReducerEvent(makeTimelineEvent(`w${from + index} `, "reasoning"), from + index),
+        ),
+        currentTail,
+        currentHead: [],
+        currentCursor: undefined,
+        hasAuthoritativeBaseline: false,
+      });
+    const readPage = (live: { tail: StreamItem[]; head: StreamItem[] }, endSeq: number) =>
+      processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: live.tail,
+        currentHead: live.head,
+        isInitializing: true,
+        hasActiveInitDeferred: true,
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "tail",
+          startCursor: { seq: 1 },
+          endCursor: { seq: endSeq },
+          entries: [{ ...makeTimelineEntry(endSeq, words(1, endSeq), "reasoning"), seqStart: 1 }],
+        },
+      });
+
+    it("is one row, whatever number of chunks it arrives in", () => {
+      const live = think(1, 300);
+      expect(thoughts(live)).toEqual([{ status: "loading", text: words(1, 300) }]);
+      const finished = processAgentStreamEvent({
+        ...baseStreamInput,
+        event: makeTimelineEvent("Done."),
+        seq: 301,
+        epoch: "epoch-1",
+        currentTail: live.tail,
+        currentHead: live.head,
+        hasAuthoritativeBaseline: false,
+      });
+      expect(thoughts(finished)).toEqual([{ status: "ready", text: words(1, 300) }]);
+      expect(getAssistantTexts(finished.head)).toEqual(["Done."]);
+    });
+
+    it("joins a history page older than its newest chunks", () => {
+      const result = readPage(think(41, 300), 280);
+      expect(thoughts(result)).toEqual([{ status: "loading", text: words(1, 300) }]);
+      expect(thoughts(readPage(think(281, 300), 280))).toEqual([
+        { status: "loading", text: words(1, 300) },
+      ]);
+    });
+
+    it("does not hide rows missing between the page and its first chunk", () => {
+      expect(thoughts(readPage(think(290, 300), 280))).toEqual([
+        { status: "ready", text: words(1, 280) },
+        { status: "loading", text: words(290, 300) },
+      ]);
+    });
+
+    it("is replaced whole by the page that fills such a gap", () => {
+      const page = readPage(think(290, 300), 280);
+      const filled = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: page.tail,
+        currentHead: page.head,
+        currentCursor: page.cursor ?? undefined,
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "after",
+          startCursor: { seq: 1 },
+          endCursor: { seq: 305 },
+          entries: [{ ...makeTimelineEntry(305, words(1, 305), "reasoning"), seqStart: 1 }],
+        },
+      });
+      expect(thoughts(filled)).toEqual([{ status: "loading", text: words(1, 305) }]);
+    });
+
+    it("keeps the row the history page ended in", () => {
+      const page = readPage(think(1, 280), 280);
+      const next = processAgentStreamEvent({
+        ...baseStreamInput,
+        event: makeTimelineEvent("w281 ", "reasoning"),
+        seq: 281,
+        epoch: "epoch-1",
+        currentTail: page.tail,
+        currentHead: page.head,
+        currentCursor: page.cursor ?? undefined,
+      });
+      expect(thoughts(next)).toEqual([{ status: "loading", text: words(1, 281) }]);
+    });
+  });
+
   it("uses the timeline entry timestamp as canonical", () => {
     const result = processTimelineResponse({
       ...baseTimelineInput,
