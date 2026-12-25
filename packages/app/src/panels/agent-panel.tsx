@@ -41,6 +41,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import invariant from "tiny-invariant";
 import { shallow, useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
+import { useFirstPageInItsOwnTask } from "@/agent-stream/first-page-render";
 import { AgentStreamView, type AgentStreamViewHandle } from "@/agent-stream/view";
 import { ArchivedAgentCallout } from "@/components/archived-agent-callout";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
@@ -1225,6 +1226,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   // The track rail floats over the transcript while the agent can still take a message.
   const hasActiveComposer = !agentState.archivedAt && !isArchivingCurrentAgent;
   const trackParentAgentId = useParentAgentId(serverId, agentId);
+  // The loading overlay stays up while the transcript renders its first page in its own pass.
+  const [isFirstPagePending, setIsFirstPagePending] = useState(false);
   const streamSection = (
     <RenderProfile id={`AgentStreamSection:${agentId}`}>
       <AgentStreamSection
@@ -1237,6 +1240,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         hasActiveComposer={hasActiveComposer}
         toast={toastApi}
         onOpenWorkspaceFile={onOpenWorkspaceFile}
+        onFirstPagePendingChange={setIsFirstPagePending}
       />
     </RenderProfile>
   );
@@ -1299,7 +1303,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       </View>
       {composerSection}
       <>
-        {showHistorySyncOverlay ? (
+        {showHistorySyncOverlay || isFirstPagePending ? (
           <View style={styles.historySyncOverlay} testID="agent-history-overlay">
             <ThemedLoadingSpinner size="large" uniProps={foregroundMutedColorMapping} />
           </View>
@@ -1405,6 +1409,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   hasActiveComposer,
   toast,
   onOpenWorkspaceFile,
+  onFirstPagePendingChange,
 }: {
   streamViewRef: React.RefObject<AgentStreamViewHandle | null>;
   serverId: string;
@@ -1415,6 +1420,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   hasActiveComposer: boolean;
   toast: ReturnType<typeof useToastHost>["api"];
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
+  onFirstPagePendingChange: (pending: boolean) => void;
 }) {
   const isCompactFormFactor = useIsCompactFormFactor();
   // The track bar's space is reserved whenever the bar is mounted, pills or not: pills come and go
@@ -1440,7 +1446,13 @@ const AgentStreamSection = memo(function AgentStreamSection({
         : { isActive: false, isCancelling: false, startedAt: null, turnId: null },
     ),
   );
-  const streamItems = streamItemsRaw ?? EMPTY_STREAM_ITEMS;
+  const firstPage = useFirstPageInItsOwnTask({
+    chatKey: `${serverId}:${agentId ?? ""}`,
+    items: streamItemsRaw ?? EMPTY_STREAM_ITEMS,
+    ready: hasAppliedAuthoritativeHistory,
+    onPendingChange: onFirstPagePendingChange,
+  });
+  const streamItems = firstPage.items;
   const pendingPermissionList = useStoreWithEqualityFn(
     useSessionStore,
     (state) => {
@@ -1477,7 +1489,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
       streamItems={streamItems}
       pendingPermissions={pendingPermissions}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
-      isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory}
+      isAuthoritativeHistoryReady={firstPage.ready}
       bottomOverlayTailClearance={bottomOverlayTailClearance}
       bottomOverlayControlClearance={bottomOverlayControlClearance}
       toast={toast}
