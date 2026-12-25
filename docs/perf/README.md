@@ -12,6 +12,7 @@ The scripts are in `scripts/perf/`:
 | `sampler.mjs`      | Per-process memory and CPU from `ps` and `top`                                                                                |
 | `profile.mjs`      | Heap snapshot with retained sizes, allocation sampling, idle trace, running animations                                        |
 | `report.mjs`       | Markdown for one run, or `--compare` against a Paseo run with the 47.2 budget verdicts                                        |
+| `open-cycle.mjs`   | B11/B13 open cycle: ten 20,000-row agents opened in turn, in headless Chromium against the production web export (below)      |
 
 ## Run it
 
@@ -79,3 +80,19 @@ The guard:
 `--stream-profile` writes `<product>-<label>-stream.cpuprofile` and adds `streamProfile` to the JSON: self time per function and per module and inclusive time per function (`cpu`), and the trace summary with every renderer main-thread event (`trace.rendererMain`). It perturbs B6, so take B6 from plain runs. Forced layout shows up as self time of the JavaScript that read the geometry (a `scrollHeight` read, for example), not as a separate entry.
 
 Bundle positions map to source files when the renderer was exported with `--source-maps` (`build-desktop.sh` does this for JAgentDesk). `node scripts/perf/profile.mjs <file.heapsnapshot>` re-runs the snapshot analysis.
+
+## Open cycle (B11, B13)
+
+`open-cycle.mjs` measures opening long agents in the renderer. It serves a production web export (`npx expo export --platform web --output-dir <dir> --source-maps` in `packages/app`) to headless Chromium and starts an isolated daemon from this checkout's `packages/server/dist`, with the same isolation config as the bench. No window is created, so nothing reaches the user's screen. The desktop renderer runs the same bundle; only the `.electron.*` modules differ, and none of them sit on the chat path.
+
+```bash
+node scripts/perf/open-cycle.mjs --web /abs/web-export --data /abs/dataset --out /abs/result.json \
+  --cycles 2 --profile --live-rows 2000 [--snapshot /abs/end.heapsnapshot] [--label name]
+```
+
+- The first run seeds `--data`: ten agents of 20,000 rows (`--agents`, `--rows`) and 40 short ones, through the CLI and the mock provider's `emit N mixed agent stream updates` (markdown with code and tables, shell output, file reads, edits, subagents). A turn holds at most 5,000 rows, so each long agent has four of them, then a marker turn. Seeding takes about 3 minutes and 500 MB on disk. Later runs restart a daemon on the same home; the live phase adds rows, so measure on an APFS clone (`cp -cR`) of a pristine seed.
+- Scenario: open each long agent until its last user message is visible, go back, repeat `--cycles` times, open the first one again (B13), then, with `--live-rows N`, stream N more rows into each agent while it is open and run one more open cycle.
+- Per open: time to content, long tasks (> 50 ms) from a `PerformanceObserver`, React commits from a devtools-hook stub, the last message's movement over the next 1.5 s and frames where it vanished. `--profile` adds a CPU profile of each open in the first cycle with every busy stretch over 50 ms broken down into app frames and self time through the export's source maps; `--profile-all` profiles every open. After each cycle: JS heap after forced GC and the footprint and RSS of the page's renderer process.
+- The tail page of a chat carries its whole last turn (`wholeTurns`), so in this dataset every first open fetches and hydrates about 5,000 rows (13 MB of JSON). Real turns vary; the user's agents on 2026-12-25 had 10,000–21,000 rows.
+- `--nav click` (default) opens an agent by clicking its sidebar row and goes back by clicking a short agent. `--nav route` pushes the agent route and fires `popstate` instead; Expo Router answers `popstate` by remounting the root layout, so every open also re-runs app startup work (the notification router asks for permission again, for one). Browser back and forward pay that; the desktop app has no history UI.
+- `--ws-log` adds every WebSocket frame over 2 KB to each open, `--seed-only` stops after seeding.

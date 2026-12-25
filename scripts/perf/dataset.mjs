@@ -208,7 +208,7 @@ export function longAgentMarker(index) {
 /**
  * The open-cycle dataset (spec 47.2 B11/B13): `count` agents of `rows` rows each, every row shaped
  * like a real long chat (markdown with code and tables, shell output, file reads, edits,
- * subagents), spread over the workspaces, plus `smallCount` short agents for a realistic sidebar.
+ * subagents), in the first workspace, plus `smallCount` short agents spread over all of them.
  * A mock turn emits at most 5,000 rows, so each long agent gets `rows / 5000` turns and a marker
  * turn last.
  */
@@ -236,8 +236,10 @@ export async function seedLongAgents({
     const listed = parseJson(await run(["workspace", "ls", "--json"]));
     for (const workspace of listed) workspaceByDir.set(workspace.cwd, workspace.workspaceId);
   };
+  // All long agents share the first workspace, so the open cycle reaches each one with a click in
+  // the sidebar, which lists the current workspace's agents.
   const seedOne = async (index) => {
-    const dir = workspaceDirs[index % workspaceDirs.length];
+    const dir = workspaceDirs[0];
     const created = parseJson(
       await run([
         "run",
@@ -284,7 +286,7 @@ export async function seedLongAgents({
     cwd: workspaceDirs[index % workspaceDirs.length],
     title: `${TOPICS[index % TOPICS.length]} #${String(index + 1).padStart(3, "0")}`,
   }));
-  await mapLimit(small, 4, async (agent) => {
+  const createSmall = async (agent) => {
     await run([
       "run",
       "--json",
@@ -298,7 +300,12 @@ export async function seedLongAgents({
       "--background",
       `${agent.title}: emit 12 tool agent stream updates`,
     ]);
-  });
+    await remember(agent.cwd);
+  };
+  // `--cwd` opens a new workspace every time: one agent per directory first, then the rest.
+  const firstPerDir = small.filter((agent, index) => index < workspaceDirs.length);
+  for (const agent of firstPerDir) await createSmall(agent);
+  await mapLimit(small.slice(firstPerDir.length), 4, createSmall);
   const listed = parseJson(await run(["workspace", "ls", "--json"]));
   const workspaces = workspaceDirs.map((dir) => {
     const match = listed.find((w) => w.cwd === dir);

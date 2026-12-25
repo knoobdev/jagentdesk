@@ -55,10 +55,15 @@ const { values: args } = parseArgs({
     "live-rows": { type: "string", default: "0" },
     "ws-log": { type: "boolean", default: false },
     "seed-only": { type: "boolean", default: false },
+    // Profile every open, not only the first cycle (reopen stacks; slows every cycle alike).
+    "profile-all": { type: "boolean", default: false },
+    nav: { type: "string", default: "click" },
   },
 });
 
 const SERVER_ID = "srv_rxbench";
+// The first short agent of the dataset; `--nav click` goes "back" by opening it.
+const NEUTRAL_AGENT_TITLE = "Refactor the config loader #001";
 const product = getProduct("jagentdesk");
 const log = (message) =>
   console.log(`[open-cycle ${new Date().toISOString().slice(11, 19)}] ${message}`);
@@ -286,7 +291,25 @@ async function navigate(page, route) {
 }
 
 async function goBack(page) {
+  if (args.nav === "click") {
+    await page.getByText(NEUTRAL_AGENT_TITLE, { exact: true }).first().click();
+    return;
+  }
   await page.evaluate(() => window.history.back());
+}
+
+/**
+ * `--nav click` opens an agent the way a user does, by clicking its row in the sidebar (a
+ * synthetic click in the headless page). `--nav route` pushes the route and fires `popstate`,
+ * which Expo Router follows by remounting the root layout, so every open also pays for the
+ * whole app tree.
+ */
+async function showAgent(page, agent) {
+  if (args.nav === "click") {
+    await page.getByText(agent.title, { exact: true }).first().click();
+    return;
+  }
+  await navigate(page, `/h/${SERVER_ID}/agent/${agent.agentId}`);
 }
 
 /**
@@ -374,7 +397,7 @@ async function openAgent({ page, cdp, agent, mapper, profile }) {
   });
   if (profile) await startCpuProfile(cdp, { intervalUs: 1000 });
   const startedAt = Date.now();
-  await navigate(page, `/h/${SERVER_ID}/agent/${agent.agentId}`);
+  await showAgent(page, agent);
   const marker = page.getByText(agent.marker, { exact: false }).first();
   await marker.waitFor({ state: "visible", timeout: 60_000 });
   const timeToContentMs = Date.now() - startedAt;
@@ -476,7 +499,7 @@ async function runCycles({ page, cdp, mapper, chrome, dataset, result }) {
   for (let cycle = 1; cycle <= Number(args.cycles); cycle += 1) {
     const opens = [];
     for (const agent of dataset.longAgents) {
-      const profile = args.profile && cycle === 1;
+      const profile = args["profile-all"] || (args.profile && cycle === 1);
       const open = await openAgent({ page, cdp, agent, mapper, profile });
       opens.push(open);
       log(
@@ -513,7 +536,7 @@ async function runCycles({ page, cdp, mapper, chrome, dataset, result }) {
 }
 
 async function streamWhileOpen({ page, agent, liveMarker, liveRows, cliEnvironment }) {
-  await navigate(page, `/h/${SERVER_ID}/agent/${agent.agentId}`);
+  await showAgent(page, agent);
   await page.getByText(agent.marker, { exact: false }).first().waitFor({ timeout: 60_000 });
   await page.evaluate(() => {
     window.__rxbench.commits = 0;
@@ -652,6 +675,9 @@ async function main() {
     log(`daemon ${listen}, web ${webOrigin}, data ${args.data}`);
     await startDaemon(env, port);
     const dataset = await prepareDataset({ env, listen });
+    for (const [index, agent] of dataset.longAgents.entries()) {
+      agent.title = `${LONG_AGENT_SET_TITLE} ${String(index).padStart(2, "0")}`;
+    }
     if (args["seed-only"]) return;
     chrome = await launchChromium(profileDir);
     await measure({ chrome, env, listen, webOrigin, dataset });
