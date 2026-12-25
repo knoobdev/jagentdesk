@@ -23,6 +23,8 @@ export interface ShellRecord {
   firstOffset: number;
   chunks: Buffer[];
   retainedBytes: number;
+  /** Output is missing here that the device may still hold; read it under a session with `shell`. */
+  behind: boolean;
 }
 
 export interface ShellOutputSlice {
@@ -60,6 +62,7 @@ export class ShellTable {
       firstOffset: 0,
       chunks: [],
       retainedBytes: 0,
+      behind: false,
     };
     this.shells.set(record.shellId, record);
     return record;
@@ -89,6 +92,7 @@ export class ShellTable {
       firstOffset: 0,
       chunks: [],
       retainedBytes: 0,
+      behind: false,
     };
     this.shells.set(record.shellId, record);
     return record;
@@ -106,7 +110,10 @@ export class ShellTable {
   append(shellId: string, offset: number, data: Uint8Array): boolean {
     const shell = this.shells.get(shellId);
     if (!shell) return true;
-    if (offset > shell.totalBytes) return false;
+    if (offset > shell.totalBytes) {
+      shell.behind = true;
+      return false;
+    }
     const skip = shell.totalBytes - offset;
     if (skip >= data.length) return true;
     const fresh = Buffer.from(data.subarray(skip));

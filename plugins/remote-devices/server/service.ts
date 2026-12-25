@@ -423,6 +423,8 @@ export class RemoteDevicesService {
   private readonly userInputAtMs = new Map<string, number>();
   /** Target key → timer that clears "In use by you" 5 s after the person's last input. */
   private readonly userIdleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Shell id → the read of its missed output under way (one at a time per shell). */
+  private readonly shellCatchUps = new Map<string, Promise<void>>();
   private removeHandler: (() => void) | null = null;
   private readonly log: Logger;
 
@@ -563,6 +565,7 @@ export class RemoteDevicesService {
       this.log.warn({ connectionId: link.connectionId, reason }, "remote_device_rejected");
       void link
         .sendJson({ type: "device.rejected", reason, message })
+        .catch(() => {})
         .finally(() => link.close(reason === "removed" ? DEVICE_CLOSE_REMOVED : 4001, reason));
     };
     if (hello.protocolVersion !== DEVICE_PROTOCOL_VERSION)
@@ -636,7 +639,8 @@ export class RemoteDevicesService {
       features: hello.features,
       displays: hello.displays,
     });
-    void link.sendJson({
+    // The link logs a failed send and closes itself; the device dials again.
+    const welcome = link.sendJson({
       type: "device.welcome",
       deviceId: record.deviceId,
       serverId,
@@ -648,6 +652,7 @@ export class RemoteDevicesService {
         fileWindowBytes: DEVICE_FILE_WINDOW_BYTES,
       },
     });
+    void welcome.catch(() => {});
     link.onInbound((inbound) => this.dispatch(record.deviceId, link, inbound));
     const onlineAtMs = Date.now();
     link.onClose((code, reason) => {
@@ -765,7 +770,7 @@ export class RemoteDevicesService {
         this.transfers.pullChunk(header.transferId, header.offset, inbound.payload);
       else if (header.type === "device.shell.output") {
         if (!this.shells.append(header.shellId, header.offset, inbound.payload))
-          this.catchUpShell(header.shellId);
+          void this.catchUpShell(header.shellId);
       } else this.dispatchLive(link, header, inbound.payload);
       return;
     }
@@ -809,6 +814,8 @@ export class RemoteDevicesService {
           message.exitCode,
           message.signal,
           message.outputBytes,
+        ).catch((error: unknown) =>
+          this.log.warn({ err: error, deviceId }, "remote_device_shell_exit_failed"),
         );
         return;
       default:
@@ -853,6 +860,9 @@ export class RemoteDevicesService {
       });
     }
     this.liveSessionChanged(event);
+    if (event.kind === "granted" && event.session.scopes.includes("shell"))
+      for (const shell of this.shells.list(event.session.target.key))
+        if (shell.behind) void this.catchUpShell(shell.shellId);
     const deviceId =
       event.kind === "granted" || event.kind === "ended"
         ? event.session.target.deviceId
@@ -966,6 +976,7 @@ export class RemoteDevicesService {
           reason: "removed",
           message: "This device was removed on the host",
         })
+        .catch(() => {})
         .finally(() => link.close(DEVICE_CLOSE_REMOVED, "Removed"));
     }
     this.audit.append({ device_id: deviceId, actor: "user", action: "removed", ok: true });
@@ -991,6 +1002,7 @@ export class RemoteDevicesService {
           reason: "host_disconnected",
           message: `Disconnected by ${this.deps.host.offerContext().hostName}`,
         })
+        .catch(() => {})
         .finally(() => link.close(4001, "host_disconnected"));
     }
     this.audit.append({ device_id: deviceId, actor: "user", action: "disconnected", ok: true });
@@ -1751,7 +1763,11 @@ export class RemoteDevicesService {
   ) {
     const shell = this.shells.get(shellId);
     if (!shell) return;
-    if (shell.totalBytes < outputBytes) await this.catchUpShell(shellId).catch(() => {});
+    // A read already under way may have started before the last bytes: ask once more after it.
+    for (let turn = 0; turn < 2 && shell.totalBytes < outputBytes; turn++) {
+      shell.behind = true;
+      await this.catchUpShell(shellId);
+    }
     this.shells.exited(shellId, exitCode, signal);
     this.audit.append({
       device_id: shell.deviceKey,
@@ -1775,16 +1791,42 @@ export class RemoteDevicesService {
     );
   }
 
-  /** Reads output the daemon missed (reconnect or dropped frames) with the owning lease. */
-  private async catchUpShell(shellId: string): Promise<void> {
+  /** Reads output `actor` is about to look at when the mirror missed some; keeps what it has on failure. */
+  async refreshShell(actor: DeviceActor, shellId: string): Promise<void> {
+    if (!this.shells.get(shellId)?.behind) return;
+    await this.syncShell(actor, shellId).catch((error: unknown) =>
+      this.log.info({ err: error, shellId }, "remote_device_shell_refresh_failed"),
+    );
+  }
+
+  /**
+   * Reads output the daemon missed (reconnect or dropped frames). Runs from socket events, where
+   * nobody awaits it, so it never rejects. Missed output is not worth a consent dialog: without a
+   * session that has `shell` the shell stays `behind` until one is granted or an actor reads it.
+   */
+  private catchUpShell(shellId: string): Promise<void> {
+    const running = this.shellCatchUps.get(shellId);
+    if (running) return running;
     const shell = this.shells.get(shellId);
-    if (!shell) return;
-    const link = this.links.get(shell.deviceId);
-    const session = this.sessions
-      .sessionsOf(shell.deviceId)
-      .find((entry) => entry.state === "granted");
-    if (!link?.isOpen || !session) return;
-    await this.readMissingOutput(shellId, link, session);
+    const link = shell && this.links.get(shell.deviceId);
+    const session =
+      shell &&
+      this.sessions
+        .sessionsOf(shell.deviceId)
+        .find(
+          (entry) =>
+            entry.state === "granted" &&
+            entry.target.key === shell.deviceKey &&
+            entry.scopes.includes("shell"),
+        );
+    if (!link?.isOpen || !session) return Promise.resolve();
+    const read = this.readMissingOutput(shellId, link, session)
+      .catch((error: unknown) =>
+        this.log.info({ err: error, shellId }, "remote_device_shell_catch_up_failed"),
+      )
+      .finally(() => this.shellCatchUps.delete(shellId));
+    this.shellCatchUps.set(shellId, read);
+    return read;
   }
 
   private async readMissingOutput(
@@ -1819,14 +1861,17 @@ export class RemoteDevicesService {
       }
       this.shells.append(shellId, header.offset, bytes);
       if (!header.running && shell.running) this.shells.exited(shellId, header.exitCode, null);
-      if (bytes.length === 0 || shell.totalBytes >= header.totalBytes) return;
+      if (bytes.length === 0 || shell.totalBytes >= header.totalBytes) {
+        shell.behind = false;
+        return;
+      }
     }
   }
 
   private catchUpShells(deviceId: string): void {
     for (const shell of this.shells.list()) {
-      if (shell.deviceId !== deviceId || !shell.running) continue;
-      void this.catchUpShell(shell.shellId).catch(() => {});
+      if (shell.deviceId !== deviceId || (!shell.running && !shell.behind)) continue;
+      void this.catchUpShell(shell.shellId);
     }
   }
 
