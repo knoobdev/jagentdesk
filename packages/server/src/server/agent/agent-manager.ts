@@ -1621,7 +1621,7 @@ export class AgentManager {
    */
   private readonly hostToolPermissions = new Map<
     string,
-    (response: AgentPermissionResponse) => void
+    { agentId: string; resolve: (response: AgentPermissionResponse) => void }
   >();
 
   /** Waiting remote-machine cards (ADR-0096), keyed by requestId. */
@@ -6277,8 +6277,14 @@ export class AgentManager {
   ): Promise<AgentPermissionResult | void> {
     const agent = this.requireAgent(agentId);
 
-    // Intercept host tool permissions before forwarding to agent session.
-    if (this.hostToolPermissions.has(requestId)) {
+    // Intercept host tool permissions before forwarding to agent session. A card of another chat
+    // is not this chat's to answer; it falls through and the provider reports it unknown.
+    if (this.hostToolPermissions.get(requestId)?.agentId === agentId) {
+      if (!agent.pendingPermissions.has(requestId)) {
+        // The card is gone from the chat (turn ended, refreshed away): never let it run late.
+        this.denyHostToolPermission(requestId, "The request is no longer waiting");
+        return;
+      }
       const remote = this.remoteApprovalCards.get(requestId);
       const standing =
         remote && response.behavior === "allow" ? standingScopeOf(response.selectedActionId) : null;
@@ -6438,7 +6444,7 @@ export class AgentManager {
     };
 
     const promise = new Promise<AgentPermissionResponse>((resolvePermission) => {
-      this.hostToolPermissions.set(id, resolvePermission);
+      this.hostToolPermissions.set(id, { agentId, resolve: resolvePermission });
     });
     if (remoteTarget) this.remoteApprovalCards.set(id, { agentId, target: remoteTarget });
 
@@ -6461,8 +6467,8 @@ export class AgentManager {
     requestId: string,
     response: AgentPermissionResponse,
   ): void {
-    const hostResolve = this.hostToolPermissions.get(requestId);
-    if (!hostResolve) return;
+    const host = this.hostToolPermissions.get(requestId);
+    if (!host) return;
     this.hostToolPermissions.delete(requestId);
     this.remoteApprovalCards.delete(requestId);
     agent.pendingPermissions.delete(requestId);
@@ -6473,7 +6479,25 @@ export class AgentManager {
       resolution: response,
     });
     this.emitState(agent);
-    hostResolve(response);
+    host.resolve(response);
+  }
+
+  /**
+   * Settles a host tool card whose chat no longer shows it (turn ended, chat closed, archived or
+   * removed) as denied and forgets it, so no later answer or standing rule can run it.
+   */
+  private denyHostToolPermission(requestId: string, message: string): void {
+    const host = this.hostToolPermissions.get(requestId);
+    if (!host) return;
+    this.hostToolPermissions.delete(requestId);
+    this.remoteApprovalCards.delete(requestId);
+    host.resolve({ behavior: "deny", message });
+  }
+
+  private denyHostToolPermissionsOfAgent(agentId: string, message: string): void {
+    for (const [requestId, host] of this.hostToolPermissions) {
+      if (host.agentId === agentId) this.denyHostToolPermission(requestId, message);
+    }
   }
 
   /**
@@ -6487,7 +6511,8 @@ export class AgentManager {
       if (!RemoteApprovalStore.covers(rule, card.target.key, await this.chatLineage(card.agentId)))
         continue;
       const waiting = this.agents.get(card.agentId);
-      if (!waiting) continue;
+      // Only a card the chat still shows; a cancelled one must never run.
+      if (!waiting?.pendingPermissions.has(requestId)) continue;
       this.logger.info(
         { agentId: card.agentId, targetKey: card.target.key, ruleId: rule.id },
         "Released a waiting remote machine card by a new standing approval",
@@ -7083,6 +7108,7 @@ export class AgentManager {
 
   notifyAgentRemoved(agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal">): void {
     this.runs.discardAgentHistory(agent.id);
+    this.denyHostToolPermissionsOfAgent(agent.id, "agent removed");
     void this.endChatRemoteApprovals(agent.id);
     this.dispatch({
       type: "agent_removed",
@@ -7686,6 +7712,7 @@ export class AgentManager {
   ): ManagedAgentClosed {
     this.agentStreamCoalescer.flushAndDiscard(agent.id);
     this.agents.delete(agent.id);
+    this.denyHostToolPermissionsOfAgent(agent.id, cancelReason);
     this.previousStatuses.delete(agent.id);
     if (agent.unsubscribeSession) {
       agent.unsubscribeSession();
@@ -8007,12 +8034,17 @@ export class AgentManager {
       agent.currentModeId = null;
     }
 
+    // Host tool cards are the daemon's, not the session's: they stay while their call waits.
+    const hostCards = [...agent.pendingPermissions].filter(
+      ([requestId]) => this.hostToolPermissions.get(requestId)?.agentId === agent.id,
+    );
     try {
       const pending = agent.session.getPendingPermissions();
       agent.pendingPermissions = new Map(pending.map((request) => [request.id, request]));
     } catch {
       agent.pendingPermissions.clear();
     }
+    for (const [requestId, request] of hostCards) agent.pendingPermissions.set(requestId, request);
 
     this.syncControls(agent);
     await this.refreshRuntimeInfo(agent, options);
@@ -8960,6 +8992,7 @@ export class AgentManager {
   ): void {
     for (const [requestId] of agent.pendingPermissions) {
       agent.pendingPermissions.delete(requestId);
+      this.denyHostToolPermission(requestId, message);
       if (!options?.fromHistory) {
         this.dispatchStream(agent.id, {
           type: "permission_resolved",

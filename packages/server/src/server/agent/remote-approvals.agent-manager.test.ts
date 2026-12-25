@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { AgentManager, type HostToolPermissionRequest } from "./agent-manager.js";
+import { startAgentRun } from "./agent-prompt.js";
 import type { AgentPermissionResponse } from "./agent-sdk-types.js";
 import { AgentStorage } from "./agent-storage.js";
 import { RemoteApprovalAccessDenied, RemoteApprovalStore } from "./remote-approvals.js";
@@ -76,6 +77,39 @@ async function ask(
   }
   const card = pendingIds(agentId).find((id) => !before.has(id)) ?? null;
   return { card, decision };
+}
+
+/** The decision if it settled within a short wait, else "waiting". */
+async function settledWithin(
+  decision: Promise<AgentPermissionResponse>,
+): Promise<AgentPermissionResponse | "waiting"> {
+  return Promise.race([
+    decision,
+    new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 100)),
+  ]);
+}
+
+/** Starts a turn whose provider tool call waits on a provider permission card. */
+async function startWaitingTurn(agentId: string): Promise<string> {
+  await startAgentRun(manager, agentId, "sleep", logger);
+  for (let i = 0; i < 200 && pendingIds(agentId).length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const providerCard = pendingIds(agentId)[0];
+  if (!providerCard) throw new Error("the provider never asked");
+  return providerCard;
+}
+
+/** Grants Always allow from another chat's card for the same machine. */
+async function alwaysAllowFromAnotherChat(target: { key: string; label: string }): Promise<void> {
+  const other = await createChat();
+  const card = await ask(other, runOn(target));
+  await manager.respondToPermission(
+    other,
+    card.card!,
+    { behavior: "allow", selectedActionId: "allow_always" },
+    PERSON,
+  );
 }
 
 beforeEach(() => {
@@ -295,5 +329,66 @@ describe("requestHostToolPermission with a remote target", () => {
     expect(await readFile(join(workdir, "remote-approvals.json"), "utf8")).not.toContain(
       "make test",
     );
+  });
+});
+
+describe("a remote card that is no longer waiting never runs later", () => {
+  test("a cancelled turn denies its card, and a later rule does not release it", async () => {
+    const chat = await createChat();
+    await startWaitingTurn(chat);
+    const card = await ask(chat, runOn(PC));
+    expect(card.card).not.toBeNull();
+
+    await manager.cancelAgentRun(chat);
+    expect(pendingIds(chat)).toEqual([]);
+    expect(await settledWithin(card.decision)).toMatchObject({ behavior: "deny" });
+
+    await alwaysAllowFromAnotherChat(PC);
+    expect(await card.decision).toMatchObject({ behavior: "deny" });
+  });
+
+  test("closing the chat denies its waiting cards", async () => {
+    const chat = await createChat();
+    const card = await ask(chat, runOn(PC));
+    await manager.closeAgent(chat);
+    expect(await settledWithin(card.decision)).toMatchObject({ behavior: "deny" });
+    await alwaysAllowFromAnotherChat(PC);
+    expect(await card.decision).toMatchObject({ behavior: "deny" });
+  });
+
+  test("archiving the chat denies its waiting cards", async () => {
+    const chat = await createChat();
+    const card = await ask(chat, runOn(PC));
+    await manager.archiveAgent(chat);
+    expect(await settledWithin(card.decision)).toMatchObject({ behavior: "deny" });
+  });
+
+  test("an answer through another chat does not settle the card", async () => {
+    const chat = await createChat();
+    const other = await createChat();
+    const card = await ask(chat, runOn(PC));
+    await manager
+      .respondToPermission(
+        other,
+        card.card!,
+        { behavior: "allow", selectedActionId: "allow_once" },
+        PERSON,
+      )
+      .catch(() => undefined);
+    expect(await settledWithin(card.decision)).toBe("waiting");
+    expect(pendingIds(chat)).toContain(card.card);
+  });
+
+  test("a card stays listed and answerable when the provider's own cards are refreshed", async () => {
+    const chat = await createChat();
+    const providerCard = await startWaitingTurn(chat);
+    const card = await ask(chat, runOn(PC));
+    // Answering the provider's card re-reads the session's pending list.
+    await manager.respondToPermission(chat, providerCard, { behavior: "allow" }, PERSON);
+    expect(pendingIds(chat)).toContain(card.card);
+
+    await alwaysAllowFromAnotherChat(PC);
+    expect(await settledWithin(card.decision)).toEqual({ behavior: "allow" });
+    await manager.cancelAgentRun(chat);
   });
 });
