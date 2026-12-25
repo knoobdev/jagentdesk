@@ -800,6 +800,25 @@ describe("projected child history", () => {
     stream(3, "C");
     expect(text()).toBe("AB");
   });
+  test("catches up on what streamed while its pane was behind another tab", async () => {
+    let latest = response("A", 1, 1);
+    const fetch = async () => latest;
+    const hide = observe(fetch);
+    await expect.poll(() => current()?.cursor?.endSeq).toBe(1);
+    hide();
+    stream(2, "B");
+    stream(3, "C");
+    latest = response("ABC", 1, 3);
+    const hideAgain = observe(fetch);
+    try {
+      expect(text()).toBe("A");
+      stream(4, "D");
+      await expect.poll(text).toBe("ABCD");
+      expect(current().needsRefresh).toBe(false);
+    } finally {
+      hideAgain();
+    }
+  });
   test("applies a burst of rows as one store change", async () => {
     const stop = observe(async () => response("A", 1, 1));
     try {

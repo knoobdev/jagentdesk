@@ -165,7 +165,7 @@ Child transcripts use the same projected-page reconciliation as the main convers
 retains rendered items and sequence cursors. Pagination uses the projected display anchor; live
 updates advance the source cursor without moving tools.
 
-A child keeps streamed rows only while a pane shows it, plus the 16 most recently closed ones so
+A child keeps streamed rows only while a pane shows it (a pane behind another tab does not), plus the 16 most recently closed ones so
 reopening paints at once. Rows that stream past the history read so far, because its page is still
 on its way, are held (at most 200, one copy of each tool call's output) and applied on top of the
 page when it lands. Without that, a page overtaken by a fast child leaves a gap, and every gap reads
