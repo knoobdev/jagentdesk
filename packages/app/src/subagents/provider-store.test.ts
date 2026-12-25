@@ -26,7 +26,10 @@ afterEach(() => {
 /** Shows the child in a pane whose history read never returns, so only streamed rows arrive. */
 function openPane() {
   return observeProviderSubagentTimeline({
-    client: { fetchProviderSubagentTimeline: () => new Promise(() => undefined) },
+    client: {
+      fetchProviderSubagentTimeline: () => new Promise(() => undefined),
+      setProviderSubagentTimelineSubscription: async () => true,
+    },
     serverId: SERVER_ID,
     parentAgentId: PARENT_ID,
     subagentId: SUBAGENT_ID,
@@ -572,7 +575,10 @@ describe("projected child history", () => {
   }
   function observe(fetch: () => Promise<Payload>, errors: unknown[] = []) {
     return observeProviderSubagentTimeline({
-      client: { fetchProviderSubagentTimeline: fetch },
+      client: {
+        fetchProviderSubagentTimeline: fetch,
+        setProviderSubagentTimelineSubscription: async () => true,
+      },
       serverId: SERVER_ID,
       parentAgentId: PARENT_ID,
       subagentId: SUBAGENT_ID,
@@ -584,10 +590,8 @@ describe("projected child history", () => {
   }
   function reasoningResponse(value: string, seqStart: number, seqEnd: number): Payload {
     const payload = response(value, seqStart, seqEnd);
-    return {
-      ...payload,
-      rows: payload.rows.map((entry) => ({ ...entry, item: { type: "reasoning", text: value } })),
-    };
+    payload.rows[0].item = { type: "reasoning", text: value };
+    return payload;
   }
   type Payload = Parameters<
     ReturnType<typeof useProviderSubagentStore.getState>["replaceTimeline"]
@@ -662,6 +666,7 @@ describe("projected child history", () => {
   test("recovers a live sequence gap while observed and stops fetching when closed", async () => {
     let calls = 0;
     const client = {
+      setProviderSubagentTimelineSubscription: async () => true,
       async fetchProviderSubagentTimeline() {
         calls++;
         return calls === 1 ? response("A", 1, 1) : response("ABC", 1, 3);
@@ -697,6 +702,7 @@ describe("projected child history", () => {
     const errors: unknown[] = [];
     const stop = observeProviderSubagentTimeline({
       client: {
+        setProviderSubagentTimelineSubscription: async () => true,
         async fetchProviderSubagentTimeline() {
           calls++;
           if (calls === 2) throw new DaemonConnectionError("Connection lost");
@@ -817,6 +823,7 @@ describe("projected child history", () => {
     const errors: unknown[] = [];
     const stop = observeProviderSubagentTimeline({
       client: {
+        setProviderSubagentTimelineSubscription: async () => true,
         async fetchProviderSubagentTimeline() {
           throw failure;
         },
@@ -895,7 +902,10 @@ describe("projected child history", () => {
     for (let index = 0; index < 20; index++) {
       const subagentId = `child-${index}`;
       const close = observeProviderSubagentTimeline({
-        client: { fetchProviderSubagentTimeline: () => new Promise(() => undefined) },
+        client: {
+          fetchProviderSubagentTimeline: () => new Promise(() => undefined),
+          setProviderSubagentTimelineSubscription: async () => true,
+        },
         serverId: SERVER_ID,
         parentAgentId: PARENT_ID,
         subagentId,

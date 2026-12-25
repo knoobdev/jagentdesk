@@ -162,8 +162,19 @@ history start; a response requested from a pre-replacement range is stale and is
 ## Provider child history
 
 Child transcripts use the same projected-page reconciliation as the main conversation. The client
-retains rendered items and sequence cursors, never a second cache of source events. Pagination
-uses the projected display anchor; live updates advance the source cursor without moving tools.
+retains rendered items and sequence cursors. Pagination uses the projected display anchor; live
+updates advance the source cursor without moving tools.
+
+A child keeps streamed rows only while a pane shows it, plus the 16 most recently closed ones so
+reopening paints at once. Rows that stream past the history read so far, because its page is still
+on its way, are held (at most 200, one copy of each tool call's output) and applied on top of the
+page when it lands. Without that, a page overtaken by a fast child leaves a gap, and every gap reads
+the page again.
+
+Clients advertising `selective_subagent_timeline` receive live rows only of the children named in
+`agent.provider_subagents.timeline.set_subscription.request`, which replaces the whole set. Names,
+statuses and removals reach every client. There is no grace period, and a reconnect starts empty. An
+app on a host without `features.selectiveSubagentTimeline` drops the rows of children no pane shows.
 
 Clients advertising `projected_subagent_timeline` receive child streams and projected fetches.
 Updated clients require `features.projectedSubagentTimeline` for child history; older hosts show

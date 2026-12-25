@@ -17,7 +17,10 @@ let closePane: () => void;
 beforeEach(() => {
   vi.useFakeTimers();
   closePane = observeProviderSubagentTimeline({
-    client: { fetchProviderSubagentTimeline: () => new Promise(() => undefined) },
+    client: {
+      fetchProviderSubagentTimeline: () => new Promise(() => undefined),
+      setProviderSubagentTimelineSubscription: async () => true,
+    },
     serverId: SERVER_ID,
     parentAgentId: PARENT_ID,
     subagentId: SUBAGENT_ID,

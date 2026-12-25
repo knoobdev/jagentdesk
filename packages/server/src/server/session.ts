@@ -263,6 +263,7 @@ import { SshService } from "./ssh/ssh-service.js";
 import { DatabaseRegistry } from "./database/database-registry.js";
 import { ProviderCatalogSession } from "./session/provider/provider-catalog-session.js";
 import { WorkspaceFilesSession } from "./session/files/workspace-files-session.js";
+import { subagentOfTranscriptRow, ViewedSubagents } from "./session/viewed-subagents.js";
 import { AgentConfigSession } from "./session/agent-config/agent-config-session.js";
 import { ProjectConfigSession } from "./session/project-config/project-config-session.js";
 import { DaemonSession, type DaemonRuntimeConfig } from "./session/daemon/daemon-session.js";
@@ -1340,6 +1341,8 @@ export class Session {
 
   private readonly defaultTimelineSubscriptionSource = {};
 
+  private readonly viewedSubagents = new ViewedSubagents();
+
   private unsubscribeTerminalWorkspaceContributionEvents: (() => void) | null = null;
 
   private readonly agentUpdates: AgentUpdatesService;
@@ -2092,9 +2095,41 @@ export class Session {
     this.terminalStreamControllers.get(source)?.dispose();
     this.terminalStreamControllers.delete(source);
     this.clientCapabilitiesBySource.delete(source);
+    this.viewedSubagents.release(source);
     if (this.viewedTimelineAgentIdsBySource.delete(source)) {
       this.rebuildViewedTimelineAgentIds();
     }
+  }
+
+  private async handleSubagentTimelineSubscription(
+    msg: Extract<
+      SessionInboundMessage,
+      { type: "agent.provider_subagents.timeline.set_subscription.request" }
+    >,
+    source?: object,
+  ): Promise<void> {
+    this.viewedSubagents.replace(source ?? this.defaultTimelineSubscriptionSource, msg.subagents);
+    void this.emitForSource(
+      {
+        type: "agent.provider_subagents.timeline.set_subscription.response",
+        payload: { subagents: msg.subagents, requestId: msg.requestId },
+      },
+      source,
+    );
+  }
+
+  /** A client that names the subagents it shows receives the transcript rows of only those. */
+  private receivesEvent(msg: SessionOutboundMessage, event: string, source?: object): boolean {
+    if (!this.wantsEvent(event, source)) return false;
+    const child = subagentOfTranscriptRow(msg);
+    if (!child) return true;
+    const isSelective = source
+      ? this.supportsForSource(CLIENT_CAPS.selectiveSubagentTimeline, source)
+      : this.supports(CLIENT_CAPS.selectiveSubagentTimeline);
+    return (
+      !isSelective ||
+      this.viewedSubagents.has(source ?? this.defaultTimelineSubscriptionSource, child)
+    );
   }
 
   private async handleAgentTimelineSubscription(
@@ -3326,6 +3361,7 @@ export class Session {
       () => this.dispatchAgentRewindMessage(msg, source),
       () => this.dispatchAgentRelationshipMessage(msg),
       () => this.dispatchAgentTimelineMessage(msg, source),
+      () => this.dispatchProviderSubagentMessage(msg, source),
       () => this.dispatchAgentQueueMessage(msg, source),
       () => this.dispatchAgentDetachedMessage(msg),
       () => this.dispatchHubExecutionMessage(msg),
@@ -3835,6 +3871,22 @@ export class Session {
     }
   }
 
+  private dispatchProviderSubagentMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.provider_subagents.list.request":
+        return this.handleProviderSubagentListRequest(msg);
+      case "agent.provider_subagents.timeline.get.request":
+        return this.handleProviderSubagentTimelineRequest(msg, source);
+      case "agent.provider_subagents.timeline.set_subscription.request":
+        return this.handleSubagentTimelineSubscription(msg, source);
+      default:
+        return undefined;
+    }
+  }
+
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -3848,8 +3900,6 @@ export class Session {
         return this.handleAgentTimelineListPromptsRequest(msg, source);
       case "agent.timeline.search.request":
         return this.handleAgentTimelineSearchRequest(msg, source);
-      case "agent.provider_subagents.list.request":
-        return this.handleProviderSubagentListRequest(msg);
       case "agent.background_work.list.request":
         return this.handleAgentBackgroundWorkListRequest(msg);
       case "agent.background_work.stop.request":
@@ -3870,8 +3920,6 @@ export class Session {
         return this.handleAgentProgressSubscribeRequest(msg);
       case "agent.progress.unsubscribe.request":
         return this.handleAgentProgressUnsubscribeRequest(msg);
-      case "agent.provider_subagents.timeline.get.request":
-        return this.handleProviderSubagentTimelineRequest(msg, source);
       case "agent.timeline.set_subscription.request":
         return this.handleAgentTimelineSubscription(msg, source);
       case "agent.fork.request":
@@ -11593,7 +11641,7 @@ export class Session {
       if (this.clientCapabilitiesBySource.size > 0 && this.onMessageToSource) {
         for (const [source] of this.clientCapabilitiesBySource) {
           if (
-            this.wantsEvent(event, source) &&
+            this.receivesEvent(msg, event, source) &&
             isSessionRpcAllowed(this.scopes, msg.type) &&
             !(this.guestAgentId !== null && this.guestMessageTouchesOtherAgent(msg))
           )
@@ -11601,7 +11649,7 @@ export class Session {
         }
         return;
       }
-      if (!this.wantsEvent(event)) return;
+      if (!this.receivesEvent(msg, event)) return;
     }
     if (msg.type !== "rpc_error" && !this.allowsOutbound(msg)) {
       return;

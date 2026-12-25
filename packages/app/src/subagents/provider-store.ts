@@ -193,10 +193,12 @@ function appendRowAhead(
   const { item } = update;
   if (item.type !== "tool_call") return [...kept, update];
   // Each update of a tool call repeats its whole output, so its earlier rows share the newest.
-  const shared = kept.map((row) =>
-    row.item.type === "tool_call" && row.item.callId === item.callId ? { ...row, item } : row,
-  );
-  return [...shared, update];
+  for (const [index, row] of kept.entries()) {
+    if (row.item.type === "tool_call" && row.item.callId === item.callId) {
+      kept[index] = { ...row, item };
+    }
+  }
+  return [...kept, update];
 }
 
 function applyTimelineUpdate(
@@ -231,6 +233,13 @@ function applyTimelineUpdate(
 
 /** How many panes show each child. A child no pane shows keeps no streamed rows (spec 47.1). */
 const watchers = new Map<string, number>();
+function watchedSubagents(serverId: string): Array<{ parentAgentId: string; subagentId: string }> {
+  return [...watchers.keys()].flatMap((key) => {
+    const [watchedServerId, parentAgentId, subagentId] = key.split("\0");
+    return watchedServerId === serverId ? [{ parentAgentId, subagentId }] : [];
+  });
+}
+
 /** Children whose last pane closed, oldest first; they paint from their rows when reopened. */
 const closedChildren = new Set<string>();
 const CLOSED_CHILD_CAP = 16;
@@ -439,7 +448,10 @@ export function observeProviderSubagentTimeline({
   limit,
   reportError,
 }: {
-  client: Pick<DaemonClient, "fetchProviderSubagentTimeline">;
+  client: Pick<
+    DaemonClient,
+    "fetchProviderSubagentTimeline" | "setProviderSubagentTimelineSubscription"
+  >;
   serverId: string;
   parentAgentId: string;
   subagentId: string;
@@ -447,7 +459,17 @@ export function observeProviderSubagentTimeline({
   reportError: (error: unknown) => void;
 }): () => void {
   const key = providerSubagentKey(serverId, parentAgentId, subagentId);
+  const announceWatched = () => {
+    client
+      .setProviderSubagentTimelineSubscription(watchedSubagents(serverId))
+      .catch((error: unknown) => {
+        // The pane observes the child again after a reconnect, which announces it again.
+        if (!(error instanceof DaemonConnectionError)) reportError(error);
+      });
+  };
   const stopWatching = watchProviderSubagentTimeline(key);
+  // Before the history read, so no row falls between the page and the live rows.
+  announceWatched();
   let active = true;
   let fetching = false;
   let disconnected = false;
@@ -490,5 +512,6 @@ export function observeProviderSubagentTimeline({
     active = false;
     unsubscribe();
     stopWatching();
+    announceWatched();
   };
 }

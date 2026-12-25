@@ -5917,6 +5917,33 @@ export class DaemonClient {
     });
   }
 
+  /**
+   * Names the subagents whose transcript this client shows; the daemon sends live rows of only
+   * those. Resolves false on a daemon that sends the rows of every subagent.
+   */
+  async setProviderSubagentTimelineSubscription(
+    subagents: ReadonlyArray<{ parentAgentId: string; subagentId: string }>,
+  ): Promise<boolean> {
+    // COMPAT(selectiveSubagentTimeline): added in v0.16.0, remove gate after 2027-06-25.
+    if (this.lastServerInfoMessage?.features?.selectiveSubagentTimeline !== true) return false;
+    const requestId = this.createRequestId();
+    await this.sendRequest({
+      requestId,
+      message: SessionInboundMessageSchema.parse({
+        type: "agent.provider_subagents.timeline.set_subscription.request",
+        subagents,
+        requestId,
+      }),
+      options: { skipQueue: true },
+      select: (response) =>
+        response.type === "agent.provider_subagents.timeline.set_subscription.response" &&
+        response.payload.requestId === requestId
+          ? response.payload
+          : null,
+    });
+    return true;
+  }
+
   async buildAgentForkContext(
     agentId: string,
     options: AgentForkContextOptions = {},
