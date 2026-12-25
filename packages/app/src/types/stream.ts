@@ -1831,6 +1831,37 @@ class HydrationRows {
     this.index(index, item);
   }
 
+  /**
+   * Takes the rows a reducer returned for the current ones. The reducers copy the array and keep
+   * every row they did not touch, so only rows that changed or were appended are re-indexed. A
+   * shorter array or a row inserted in the middle moves the indexes of everything after it, so
+   * those rebuild.
+   */
+  replaceByDifference(next: StreamItem[]): void {
+    const previous = this.rows;
+    if (next.length < previous.length) {
+      this.replaceAll(next);
+      return;
+    }
+    const changed: number[] = [];
+    for (let index = 0; index < previous.length; index += 1) {
+      if (next[index] === previous[index]) continue;
+      if (next[index + 1] === previous[index]) {
+        this.replaceAll(next);
+        return;
+      }
+      changed.push(index);
+    }
+    this.rows = next;
+    for (const index of changed) {
+      this.unindex(index, previous[index]!);
+      this.index(index, next[index]!);
+    }
+    for (let index = previous.length; index < next.length; index += 1) {
+      this.index(index, next[index]!);
+    }
+  }
+
   replaceAll(rows: StreamItem[]): void {
     this.rows = rows;
     this.idCounts.clear();
@@ -2180,7 +2211,7 @@ export function hydrateStreamState(events: HydrateEvent[], options?: HydrateOpti
       timelineCursor: entry.timelineCursor,
     });
     // The reducers never mutate their input, so the rows they return are ours to keep writing.
-    if (next !== rows.rows) rows.replaceAll(next);
+    if (next !== rows.rows) rows.replaceByDifference(next);
   }
   rows.finalizeThoughts();
   return rows.rows;

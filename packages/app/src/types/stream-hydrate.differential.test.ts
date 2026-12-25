@@ -155,6 +155,34 @@ function linearPageItem(index: number): Record<string, unknown> {
   };
 }
 
+/** Every fourth event is one the indexes cannot take, so it goes through the reducer. */
+function reducerHeavyPageItem(index: number): Record<string, unknown> {
+  if (index % 4 !== 3) return linearPageItem(index);
+  const kind = (index >> 2) % 3;
+  if (kind === 0) return { type: "todo", items: [{ text: `task ${index}`, completed: false }] };
+  if (kind === 1) {
+    return {
+      type: "plugin",
+      pluginId: "memory",
+      id: `p${index}`,
+      kind: "card",
+      version: 1,
+      data: {},
+    };
+  }
+  return { type: "user_message", text: `question ${index}`, messageId: `u${index}` };
+}
+
+function bestOfThree(run: () => void): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const startedAt = performance.now();
+    run();
+    best = Math.min(best, performance.now() - startedAt);
+  }
+  return best;
+}
+
 function timeline(item: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   return { type: "timeline", provider: "claude", item, ...extra } as AgentStreamEventPayload;
 }
@@ -248,6 +276,32 @@ describe("hydrateStreamState matches the event-by-event reducer", () => {
     expect(hydrateStreamState(events)).toEqual(hydrateStreamStateByEvents(events));
   });
 
+  it("on rows the reducer appended whose ids later rows must not reuse", () => {
+    // User, task-list and plugin rows go through the reducer; the assistant rows after them take
+    // the indexed path and must still see those ids when they pick their own.
+    for (const first of [
+      { type: "user_message", text: "hi", messageId: "m1" },
+      { type: "plugin", pluginId: "memory", id: "m1", kind: "card", version: 1, data: {} },
+    ]) {
+      const events: HydrateEvents = [
+        {
+          event: timeline({ type: "user_message", text: "start", messageId: "u0" }),
+          timestamp: new Date(1),
+        },
+        { event: timeline(first), timestamp: new Date(2) },
+        {
+          event: timeline({ type: "assistant_message", text: "reply", messageId: "m1" }),
+          timestamp: new Date(3),
+        },
+        {
+          event: timeline({ type: "assistant_message", text: "more", messageId: "m1" }),
+          timestamp: new Date(3),
+        },
+      ];
+      expect(hydrateStreamState(events), first.type).toEqual(hydrateStreamStateByEvents(events));
+    }
+  });
+
   it("hydrates a 40,000-row page in linear time", () => {
     const events: HydrateEvents = [];
     for (let index = 0; index < 40_000; index += 1) {
@@ -265,4 +319,26 @@ describe("hydrateStreamState matches the event-by-event reducer", () => {
     // The event-by-event reducer needs tens of seconds here; linear hydration well under one.
     expect(elapsed).toBeLessThan(3_000);
   });
+
+  it("hydrates a page where every fourth event takes the reducer no slower than the reducer", () => {
+    const events: HydrateEvents = [];
+    for (let index = 0; index < 5_000; index += 1) {
+      events.push({
+        event: timeline(reducerHeavyPageItem(index), { turnId: "turn-1" }),
+        timestamp: new Date(index),
+        timelineCursor: { epoch: "e", seq: index + 1 },
+      });
+    }
+    // Both in one run, best of three, so machine load does not decide.
+    let indexedRows: unknown;
+    let byEventsRows: unknown;
+    const indexed = bestOfThree(() => {
+      indexedRows = hydrateStreamState(events);
+    });
+    const byEvents = bestOfThree(() => {
+      byEventsRows = hydrateStreamStateByEvents(events);
+    });
+    expect(indexedRows).toEqual(byEventsRows);
+    expect(indexed).toBeLessThanOrEqual(byEvents);
+  }, 30_000);
 });
