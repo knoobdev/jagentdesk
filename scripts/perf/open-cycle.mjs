@@ -59,6 +59,8 @@ const { values: args } = parseArgs({
     "profile-all": { type: "boolean", default: false },
     // Only the scroll-return check, no open cycles.
     "scroll-only": { type: "boolean", default: false },
+    // First-open N long agents while each streams, then N more with the CPU throttled 4x.
+    "stream-open": { type: "string", default: "0" },
     // Count the WebSocket requests the page sends during each open, by message type.
     requests: { type: "boolean", default: false },
     // After the run: scroll position and composer state of a chat whose tab was unmounted.
@@ -805,6 +807,60 @@ async function checkComposerAfterUnmount({ page, dataset, cliEnvironment }) {
   return { unmounted, before, after };
 }
 
+/**
+ * Review point 10: the first open of a long agent while it streams. Every stream flush is a store
+ * update while the chat renders its first page. Content is the first streamed step on screen: the
+ * short agent the run goes back to has none, and hidden panes do not count as visible.
+ */
+async function runStreamingOpens({ page, cdp, dataset, result, cliEnvironment }) {
+  const perSetting = Number(args["stream-open"]);
+  const agents = dataset.longAgents.slice(1, 1 + perSetting * 2);
+  const opens = [];
+  for (const [index, agent] of agents.entries()) {
+    const throttle = index < perSetting ? 1 : 4;
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
+    execFileSync(
+      path.join(repoRoot, "packages/cli/bin/jagentdesk"),
+      [
+        "send",
+        agent.agentId,
+        `STREAM-OPEN-${index}: emit 3000 mixed agent stream updates`,
+        "--no-wait",
+      ],
+      { env: cliEnvironment, timeout: 120_000 },
+    );
+    await delay(1_000);
+    await page.evaluate(() => {
+      window.__rxbench.commits = 0;
+      window.__rxbench.longTasks = [];
+    });
+    const startedAt = Date.now();
+    await showAgent(page, agent);
+    await page
+      .getByText(/Step \d+: review the module/)
+      .filter({ visible: true })
+      .first()
+      .waitFor({ timeout: 120_000 });
+    const timeToContentMs = Date.now() - startedAt;
+    await delay(1_500);
+    const longTasks = await page.evaluate(() => window.__rxbench.longTasks);
+    opens.push({
+      marker: agent.marker,
+      cpuThrottle: throttle,
+      timeToContentMs,
+      longTaskCount: longTasks.length,
+      longTaskMaxMs: Math.round(Math.max(0, ...longTasks.map((task) => task.duration))),
+    });
+    log(
+      `streaming open x${throttle} ${agent.marker}: ${timeToContentMs} ms, max long task ${opens.at(-1).longTaskMaxMs} ms`,
+    );
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await goBack(page);
+    await delay(8_000);
+  }
+  result.streamingOpens = opens;
+}
+
 async function measure({ chrome, env, listen, webOrigin, dataset }) {
   const errors = [];
   const { page, cdp, usableMs } = await openApp({ chrome, listen, webOrigin, dataset, errors });
@@ -822,8 +878,14 @@ async function measure({ chrome, env, listen, webOrigin, dataset }) {
     cycles: [],
   };
   log(`usable after ${usableMs} ms, heap ${result.baseline.heapMb.toFixed(1)} MB`);
-  if (!args["scroll-only"]) await runCycles({ page, cdp, mapper, chrome, dataset, result });
-  if (Number(args["live-rows"]) > 0 && !args["scroll-only"]) {
+  const streamingOpens = Number(args["stream-open"]) > 0;
+  if (streamingOpens) {
+    const cliEnvironment = { ...env, JAGENTDESK_HOST: listen };
+    await runStreamingOpens({ page, cdp, dataset, result, cliEnvironment });
+  } else if (!args["scroll-only"]) {
+    await runCycles({ page, cdp, mapper, chrome, dataset, result });
+  }
+  if (Number(args["live-rows"]) > 0 && !args["scroll-only"] && !streamingOpens) {
     const cliEnvironment = { ...env, JAGENTDESK_HOST: listen };
     await runLivePhase({ page, cdp, mapper, chrome, dataset, result, cliEnvironment });
   }
