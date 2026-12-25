@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 const DOCK_SCREENS = [
   "../../panels/agent-panel.tsx",
   "../draft/workspace-tab.tsx",
+  "../draft/dock-chat.tsx",
   "../../screens/new-workspace-screen.tsx",
 ];
 

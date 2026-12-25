@@ -1,35 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { Keyboard, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react-native";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { create } from "zustand";
-import type { AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import type { CreateAgentRequestOptions } from "@jagentdesk/client/internal/daemon-client";
 import {
   AgentConversationPanel,
-  COMPACT_CONTENT_WIDTH,
-  Composer,
   ComposerDock,
+  DockDraftChat,
   EmbeddedAgentPaneProvider,
   Gesture,
   SidebarResizeHandle,
-  buildDraftStoreKey,
-  createDockWorkspace,
-  encodeImages,
-  generateDraftId,
   HEADER_INNER_HEIGHT,
-  isWeb,
   navigateToAgent,
-  useAgentInputDraft,
-  useContainerWidthBelow,
-  useDraftAgentCreateFlow,
-  useHostRuntimeClient,
   useIsCompactFormFactor,
   useProvidersSnapshot,
   useSessionStore,
   type Agent,
+  type DockDraftChatAgentInput,
   type Theme,
   type WorkspaceDescriptor,
 } from "../../../packages/app/src/plugins/builtin/host-api";
@@ -62,14 +52,20 @@ interface DeviceChatState {
   open: Record<string, boolean>;
   /** Panel width on desktop, shared by every device page. */
   width: number;
+  /** Device key → its first send is creating the agent; the draft stays until it is done. */
+  creating: Record<string, boolean>;
   setOpen(key: string, open: boolean): void;
   setWidth(width: number): void;
+  setCreating(key: string, creating: boolean): void;
 }
 
 const useDeviceChatStore = create<DeviceChatState>((set) => ({
   open: {},
   width: DEVICE_CHAT_DEFAULT_WIDTH,
+  creating: {},
   setOpen: (key, open) => set((state) => ({ open: { ...state.open, [key]: open } })),
+  setCreating: (key, creating) =>
+    set((state) => ({ creating: { ...state.creating, [key]: creating } })),
   setWidth: (width) =>
     set({ width: Math.max(DEVICE_CHAT_MIN_WIDTH, Math.min(DEVICE_CHAT_MAX_WIDTH, width)) }),
 }));
@@ -92,7 +88,11 @@ function useDefaultProjectDir(serverId: string): { dir: string; inProject: boole
 }
 
 export interface DeviceChat {
-  /** The device's own agent, or null before the first send creates it. */
+  /**
+   * The device's own agent, or null before the first send creates it. While that send is still
+   * creating it, the agent stays null even once the host lists it, so the pending message keeps
+   * showing until the agent's pane has it (A45.19).
+   */
   agent: Agent | null;
   open: boolean;
   setOpen(open: boolean): void;
@@ -106,40 +106,21 @@ export function useDeviceChat(serverId: string, device: RemoteDeviceView): Devic
     () => findDeviceAgent(agentMap?.values(), device.key),
     [agentMap, device.key],
   );
+  const creating = useDeviceChatStore((state) => state.creating[device.key] === true);
   const stored = useDeviceChatStore((state) => state.open[device.key]);
   const storeSetOpen = useDeviceChatStore((state) => state.setOpen);
   const setOpen = useCallback(
     (value: boolean) => storeSetOpen(device.key, value),
     [device.key, storeSetOpen],
   );
-  return { agent, open: stored ?? !compact, setOpen };
-}
-
-function resolveModeId(modeIds: readonly string[], selected: string): string | undefined {
-  if (modeIds.length === 0) return undefined;
-  return modeIds.includes(selected) ? selected : modeIds[0];
-}
-
-interface ComposerChoices {
-  modeOptions?: readonly { id: string }[];
-  selectedMode?: string;
-  effectiveModelId?: string | null;
-  effectiveThinkingOptionId?: string | null;
-  providerOptions?: CreateAgentRequestOptions["featureValues"];
+  return { agent: creating ? null : agent, open: stored ?? !compact, setOpen };
 }
 
 /** `createAgent` options of the device's own agent from the composer's choices. */
-function deviceAgentOptions(input: {
-  device: RemoteDeviceView;
-  provider: string;
-  cwd: string;
-  text: string;
-  clientMessageId: string;
-  composer: ComposerChoices | null | undefined;
-  images: CreateAgentRequestOptions["images"];
-  attachments: CreateAgentRequestOptions["attachments"];
-}): CreateAgentRequestOptions {
-  const { device, composer } = input;
+function deviceAgentOptions(
+  device: RemoteDeviceView,
+  input: DockDraftChatAgentInput,
+): CreateAgentRequestOptions {
   const options: CreateAgentRequestOptions = {
     provider: input.provider,
     cwd: input.cwd,
@@ -150,121 +131,11 @@ function deviceAgentOptions(input: {
     initialPrompt: input.text,
     attachments: [...(input.attachments ?? []), deviceContextAttachment(device)],
   };
-  const modeId = resolveModeId(
-    (composer?.modeOptions ?? []).map((mode) => mode.id),
-    composer?.selectedMode ?? "",
-  );
-  if (modeId) options.modeId = modeId;
-  if (composer?.effectiveModelId) options.model = composer.effectiveModelId;
-  if (composer?.effectiveThinkingOptionId)
-    options.thinkingOptionId = composer.effectiveThinkingOptionId;
-  if (composer?.providerOptions) options.featureValues = composer.providerOptions;
-  if (input.images && input.images.length > 0) options.images = input.images;
+  if (input.modeId) options.modeId = input.modeId;
+  if (input.model) options.model = input.model;
+  if (input.thinkingOptionId) options.thinkingOptionId = input.thinkingOptionId;
+  if (input.featureValues) options.featureValues = input.featureValues;
   return options;
-}
-
-/** Before the device has an agent: the real composer with provider/model; sending creates it. */
-function NewDeviceAgentComposer({
-  serverId,
-  device,
-  focused,
-  isCompactLayout,
-}: {
-  serverId: string;
-  device: RemoteDeviceView;
-  focused: boolean;
-  isCompactLayout: boolean;
-}) {
-  const client = useHostRuntimeClient(serverId);
-  const project = useDefaultProjectDir(serverId);
-  const draftId = useMemo(() => generateDraftId(), []);
-  const tabId = `remote-device-draft-${device.key}`;
-  const draftKey = useMemo(
-    () => buildDraftStoreKey({ serverId, agentId: tabId, draftId }),
-    [serverId, tabId, draftId],
-  );
-  const draftInput = useAgentInputDraft({
-    draftKey,
-    composer: {
-      initialServerId: serverId,
-      initialValues: { workingDir: project.dir },
-      isVisible: true,
-      lockedWorkingDir: project.dir,
-    },
-  });
-  const composerState = draftInput.composerState;
-  const { isSubmitting, handleCreateFromInput } = useDraftAgentCreateFlow<
-    null,
-    AgentSnapshotPayload
-  >({
-    draftId,
-    getPendingServerId: () => serverId,
-    onBeforeSubmit: async () => {
-      await composerState?.persistFormPreferences?.();
-      if (isWeb) (document.activeElement as HTMLElement | null)?.blur?.();
-      Keyboard.dismiss();
-    },
-    buildDraftAgent: () => null,
-    createRequest: async ({ attempt, text, images, attachments, cwd }) => {
-      if (!client) throw new Error("Host disconnected");
-      const provider = composerState?.selectedProvider;
-      if (!provider) throw new Error("Select a model first");
-      const options = deviceAgentOptions({
-        device,
-        provider,
-        cwd,
-        text,
-        clientMessageId: attempt.clientMessageId,
-        composer: composerState,
-        images: await encodeImages(images),
-        attachments: Array.isArray(attachments) ? attachments : undefined,
-      });
-      // In a project the agent gets its own workspace there, so it is listed under the project.
-      if (project.inProject) {
-        const home = await createDockWorkspace({
-          client,
-          serverId,
-          cwd,
-          title: options.title ?? undefined,
-        });
-        options.workspaceId = home.workspaceId;
-        options.cwd = home.cwd;
-      }
-      const result = await client.createAgent(options);
-      return { agentId: result.id, result };
-    },
-    // The new agent carries the device label, so useDeviceChat finds it and the panel switches.
-    onCreateSuccess: () => {
-      draftInput.clear("sent");
-    },
-  });
-  const agentControls = useMemo(
-    () => (composerState ? { ...composerState.agentControls, disabled: isSubmitting } : undefined),
-    [composerState, isSubmitting],
-  );
-  if (!composerState) return null;
-  return (
-    <Composer
-      agentId={tabId}
-      serverId={serverId}
-      isPaneFocused={focused}
-      onSubmitMessage={handleCreateFromInput}
-      isSubmitLoading={isSubmitting}
-      blurOnSubmit
-      textSource={draftInput.textSource}
-      textReplacement={draftInput.textReplacement}
-      onChangeText={draftInput.editText}
-      attachments={draftInput.attachments}
-      onChangeAttachments={draftInput.setAttachments}
-      cwd={composerState.workingDir}
-      clearDraft={draftInput.clear}
-      autoFocus={false}
-      autoFocusKey={String(draftInput.attachmentFocusRequestId)}
-      commandDraft={composerState.commandDraft}
-      agentControls={agentControls}
-      isCompactLayout={isCompactLayout}
-    />
-  );
 }
 
 /** Keeps the shown agent's timeline synced while the panel is open (it is not a workspace tab). */
@@ -309,7 +180,11 @@ function usePanelResize() {
   return { gesture, style };
 }
 
-/** Before the first send: the app's composer dock with an empty conversation above it. */
+/**
+ * Before the device has an agent: the shared dock draft chat with the device's empty state above
+ * the composer. Sending creates the agent as "{{device}} agent"; in a project it gets its own
+ * workspace there, so it is listed under the project.
+ */
 function DraftDeviceChat({
   serverId,
   device,
@@ -322,31 +197,43 @@ function DraftDeviceChat({
   const { t } = useTranslation();
   const { entries } = useProvidersSnapshot(serverId);
   const hasProvider = Boolean(entries?.some((entry) => entry.enabled));
-  // The agent pane's rule: a narrow column gets the compact composer (agent-panel.tsx).
-  const { onLayout, isBelow: isCompactLayout } = useContainerWidthBelow(COMPACT_CONTENT_WIDTH, {
-    initialIsBelow: true,
-  });
-  const empty = (
-    <View style={styles.empty}>
-      <Text style={styles.emptyText}>
-        {hasProvider
-          ? t("remoteDevices.chat.empty", { agent: deviceAgentTitle(device) })
-          : t("remoteDevices.chat.needProvider")}
-      </Text>
-    </View>
+  const project = useDefaultProjectDir(serverId);
+  const setCreating = useDeviceChatStore((state) => state.setCreating);
+  const buildOptions = useCallback(
+    (input: DockDraftChatAgentInput) => deviceAgentOptions(device, input),
+    [device],
   );
-  const composer = hasProvider ? (
-    <View style={styles.inputArea} onLayout={onLayout}>
-      <NewDeviceAgentComposer
-        key={device.key}
-        serverId={serverId}
-        device={device}
-        focused={focused}
-        isCompactLayout={isCompactLayout}
-      />
-    </View>
-  ) : null;
-  return <ComposerDock>{[empty, composer]}</ComposerDock>;
+  const startCreating = useCallback(() => setCreating(device.key, true), [device.key, setCreating]);
+  const stopCreating = useCallback(() => setCreating(device.key, false), [device.key, setCreating]);
+  const empty = useMemo(
+    () => (
+      <View style={styles.empty}>
+        <Text style={styles.emptyText}>
+          {hasProvider
+            ? t("remoteDevices.chat.empty", { agent: deviceAgentTitle(device) })
+            : t("remoteDevices.chat.needProvider")}
+        </Text>
+      </View>
+    ),
+    [device, hasProvider, t],
+  );
+  if (!hasProvider) return <ComposerDock>{[empty, null]}</ComposerDock>;
+  return (
+    <DockDraftChat
+      key={device.key}
+      serverId={serverId}
+      tabId={`remote-device-draft-${device.key}`}
+      cwd={project.dir}
+      isPaneFocused={focused}
+      autoFocus={false}
+      empty={empty}
+      dockWorkspace={project.inProject}
+      buildOptions={buildOptions}
+      onCreateStart={startCreating}
+      onCreateFailed={stopCreating}
+      onCreated={stopCreating}
+    />
+  );
 }
 
 /**
@@ -448,8 +335,6 @@ export function DeviceChatPanel({
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
-  // The app's agent panel wraps its composer the same way (agent-panel.tsx inputAreaWrapper).
-  inputArea: { width: "100%", flexShrink: 1, flexGrow: 1 },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: theme.spacing[6] },
   emptyText: {
     maxWidth: 320,
