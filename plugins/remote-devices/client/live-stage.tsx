@@ -382,7 +382,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   picture: { position: "relative", flexShrink: 0 },
   spinner: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     pointerEvents: "none",

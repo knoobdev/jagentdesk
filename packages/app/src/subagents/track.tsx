@@ -160,7 +160,12 @@ export function SubagentsTrack({
   }
 
   const pill = buildSubagentPillPresentation(t, launchOrderRows, remoteCalls);
-  const showArchiveFinished = countFinishedSubagents(launchOrderRows) > 0 && onArchiveFinished;
+  const actions =
+    countFinishedSubagents(launchOrderRows) > 0 && onArchiveFinished ? (
+      <ComposerTrackActions>
+        <ArchiveFinishedRow onPress={onArchiveFinished} />
+      </ComposerTrackActions>
+    ) : null;
   // One host: no tab row. When that host is another one, its label names the panel (04 §15); a
   // popover has no title, so the list names itself there.
   const otherHostTitle = onlyTab && !onlyTab.isLocal ? onlyTab.label : null;
@@ -175,13 +180,9 @@ export function SubagentsTrack({
       panelScrollable={onlyTab !== undefined}
       panelWidth={onlyTab || isCompact ? undefined : TRACK_TABS_PANEL_WIDTH}
     >
-      {showArchiveFinished ? (
-        <ComposerTrackActions>
-          <ArchiveFinishedRow onPress={onArchiveFinished} />
-        </ComposerTrackActions>
-      ) : null}
       {onlyTab ? (
         <>
+          {actions}
           {otherHostTitle && !isCompact ? (
             <MenuLabel testID="subagents-track-host-title">{otherHostTitle}</MenuLabel>
           ) : null}
@@ -190,7 +191,9 @@ export function SubagentsTrack({
           ))}
         </>
       ) : (
-        <TrackTabsPanel tabs={tabs} chatKey={`${serverId}:${agentId}`} renderItem={renderItem} />
+        <TrackTabsPanel tabs={tabs} chatKey={`${serverId}:${agentId}`} renderItem={renderItem}>
+          {actions}
+        </TrackTabsPanel>
       )}
     </ComposerTrackPill>
   );

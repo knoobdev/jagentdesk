@@ -1,5 +1,5 @@
 import { useBuiltinToolCallCard } from "@/plugins/builtin/tool-call-cards";
-import React, { useMemo, type ReactNode } from "react";
+import React, { useMemo, type ComponentType, type ReactNode } from "react";
 import {
   View,
   Text,
@@ -20,6 +20,14 @@ import { hasMeaningfulToolCallDetail } from "@/utils/tool-call-detail-state";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { highlightToKeyedLines } from "@/utils/highlight-cache";
+import {
+  fetchText,
+  longToolCallParts,
+  serializeUnknownValue,
+  shellText,
+  type ToolCallTextPart,
+} from "./long-text/tool-call-parts";
+import { ToolCallLongText } from "./long-text/tool-call-long-text";
 import { HighlightedLines } from "./highlighted-content";
 import { DiffViewer } from "./diff-viewer";
 import { getCodeInsets } from "./code-insets";
@@ -65,6 +73,11 @@ interface ToolCallDetailsContentProps {
   maxHeight?: number;
   fillAvailableHeight?: boolean;
   showLoadingSkeleton?: boolean;
+  /**
+   * The scroller a full-height host puts its details in. A text too long for one scrolls itself,
+   * so it takes the scroller's place instead of nesting in it.
+   */
+  Scroller?: ComponentType<{ children: ReactNode }>;
 }
 
 interface DetailStyles {
@@ -167,9 +180,6 @@ interface ShellDetailProps {
 }
 
 function ShellDetailSection({ command, output, ds }: ShellDetailProps) {
-  const normalizedCommand = command.replace(/\n+$/, "");
-  const commandOutput = (output ?? "").replace(/^\n+/, "");
-  const hasOutput = commandOutput.length > 0;
   return (
     <View style={ds.sectionFillStyle}>
       <View style={ds.codeBlockFillStyle}>
@@ -189,8 +199,7 @@ function ShellDetailSection({ command, output, ds }: ShellDetailProps) {
             <View style={styles.codeLine} dataSet={CODE_SURFACE_DATASET}>
               <Text selectable style={styles.scrollText}>
                 <Text style={styles.shellPrompt}>$ </Text>
-                {normalizedCommand}
-                {hasOutput ? `\n\n${commandOutput}` : ""}
+                {shellText(command, output)}
               </Text>
             </View>
           </ScrollView>
@@ -320,7 +329,7 @@ function FetchDetailSection({ url, result, ds }: FetchDetailProps) {
       >
         <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
           <Text selectable style={styles.scrollText} dataSet={CODE_SURFACE_DATASET}>
-            {result ? `${url}\n\n${result}` : url}
+            {fetchText(url, result)}
           </Text>
         </ScrollView>
       </DetailSectionBody>
@@ -406,14 +415,6 @@ function buildSearchSections(detail: SearchDetail, ds: DetailStyles): ReactNode[
     return [<ScrollablePlainTextSection key="search-query" text={detail.query} ds={ds} />];
   }
   return out;
-}
-
-function serializeUnknownValue(value: unknown): string {
-  try {
-    return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
 }
 
 interface UnknownDetail {
@@ -573,6 +574,32 @@ function LoadingSkeleton({ containerStyle }: { containerStyle: StyleProp<ViewSty
   );
 }
 
+/** The detail as blocks of text when it is too long for a phone to draw as one (native only). */
+function useLongText(
+  detail: ToolCallDetail | undefined,
+  errorText: string | undefined,
+): ToolCallTextPart[] | null {
+  const { t } = useTranslation();
+  return useMemo(() => {
+    // A browser draws text of any size, and keeps its selection across the whole output.
+    if (isWeb) return null;
+    return longToolCallParts({
+      detail,
+      errorText,
+      titles: {
+        input: t("toolCallDetails.input"),
+        output: t("toolCallDetails.output"),
+        error: t("toolCallDetails.error"),
+      },
+      drawnByLine: (content, filePath) => highlightToKeyedLines(content, filePath) !== null,
+    });
+  }, [detail, errorText, t]);
+}
+
+function NoScroller({ children }: { children: ReactNode }) {
+  return children;
+}
+
 export function ToolCallDetailsContent({ ...props }: ToolCallDetailsContentProps) {
   return (
     <AppearanceStyleBoundary>
@@ -589,12 +616,14 @@ function ToolCallDetailsContentInner({
   maxHeight,
   fillAvailableHeight = false,
   showLoadingSkeleton = false,
+  Scroller = NoScroller,
 }: ToolCallDetailsContentProps) {
   const { t } = useTranslation();
   const resolvedMaxHeight = fillAvailableHeight ? undefined : (maxHeight ?? 300);
   // The allowance belongs to the whole disclosure, rather than each section.
   const ds = useDetailStyles(detail, fillAvailableHeight);
   const diffLines = useDiffLines(detail);
+  const longText = useLongText(detail, errorText);
 
   // Feature cards (remote jobs, spec 33.9) replace the generic result sections.
   const builtinCard = useBuiltinToolCallCard({
@@ -603,7 +632,8 @@ function ToolCallDetailsContentInner({
     detail,
     placement: "details",
   });
-  if (builtinCard) return builtinCard;
+  if (builtinCard) return <Scroller>{builtinCard}</Scroller>;
+  if (longText) return <ToolCallLongText parts={longText} maxHeight={resolvedMaxHeight} />;
 
   const sections: ReactNode[] = buildDetailSections(detail, diffLines, ds, t);
 
@@ -613,9 +643,17 @@ function ToolCallDetailsContentInner({
 
   if (sections.length === 0) {
     if (showLoadingSkeleton) {
-      return <LoadingSkeleton containerStyle={ds.loadingContainerStyle} />;
+      return (
+        <Scroller>
+          <LoadingSkeleton containerStyle={ds.loadingContainerStyle} />
+        </Scroller>
+      );
     }
-    return <Text style={styles.emptyStateText}>{t("toolCallDetails.empty")}</Text>;
+    return (
+      <Scroller>
+        <Text style={styles.emptyStateText}>{t("toolCallDetails.empty")}</Text>
+      </Scroller>
+    );
   }
 
   if (resolvedMaxHeight !== undefined) {
@@ -629,7 +667,11 @@ function ToolCallDetailsContentInner({
       </SectionScrollView>
     );
   }
-  return <View style={ds.fullBleedContainerStyle}>{sections}</View>;
+  return (
+    <Scroller>
+      <View style={ds.fullBleedContainerStyle}>{sections}</View>
+    </Scroller>
+  );
 }
 
 // ---- Styles ----

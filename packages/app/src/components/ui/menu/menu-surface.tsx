@@ -21,7 +21,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { BottomSheetScrollView } from "@gorhom/bottom-sheet";
+import { BottomSheetScrollView, BottomSheetView } from "@gorhom/bottom-sheet";
 import { ChevronLeft } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -32,6 +32,7 @@ import {
 import {
   FULL_SHEET_SNAP_POINTS,
   SheetBackground,
+  SheetDragArea,
   SheetHandle,
 } from "@/components/adaptive-modal-sheet";
 import { SPACING, type Theme } from "@/styles/theme";
@@ -129,6 +130,11 @@ export interface MenuSurfaceProps {
   maxHeight?: number;
   fullWidth?: boolean;
   horizontalPadding?: number;
+  /**
+   * Whether the surface scrolls its content. A popover only does when this is true. A sheet does
+   * unless this is `false`, for content that scrolls its own body under a fixed header: the sheet
+   * then holds still under a finger on the content, and is dragged by its handle and title.
+   */
   scrollable?: boolean;
   /** Popover only: keep the surface inside this view instead of the window. */
   boundary?: AnchoredSurfaceBoundary;
@@ -387,6 +393,7 @@ function MenuSheetSurface({
   pages = [],
   sheetTitle,
   sheetTrailing,
+  scrollable,
   testID,
   keyboardFocusScope,
 }: MenuSurfaceProps): ReactElement | null {
@@ -412,6 +419,8 @@ function MenuSheetSurface({
   const depth = menu.path.length;
   const fillPage = openPage?.fill === true ? openPage : null;
   const listPage = openPage?.fill === true ? null : openPage;
+  // Pushed pages are plain lists: only the root page can bring its own scroller.
+  const scrollsItself = !openPage && scrollable === false;
 
   // The sheet's content is teleported out of this subtree, so both menu contexts have to be
   // rebuilt on the other side. Providing them around the modal instead would put them on the
@@ -439,7 +448,7 @@ function MenuSheetSurface({
       // content scrolls, so dragging it would fight that scroll.
       enableDynamicSizing={!fillPage}
       snapPoints={fillPage ? FULL_SHEET_SNAP_POINTS : undefined}
-      enableContentPanningGesture={!fillPage}
+      enableContentPanningGesture={!fillPage && !scrollsItself}
       maxDynamicContentSize={windowHeight * 0.8}
       onChange={handleSheetChange}
       onDismiss={handleSheetDismiss}
@@ -457,7 +466,18 @@ function MenuSheetSurface({
         <View style={styles.fillPage} testID={testID ? `${testID}-${fillPage.id}` : undefined}>
           {fillPage.content}
         </View>
-      ) : (
+      ) : null}
+      {scrollsItself ? (
+        <MenuSheetFixedView dataSet={sheetDataSet} testID={testID}>
+          {sheetTitle ? (
+            <SheetDragArea>
+              <MenuSheetHeader title={sheetTitle} onBack={null} trailing={sheetTrailing} />
+            </SheetDragArea>
+          ) : null}
+          <MenuPage depth={0}>{children}</MenuPage>
+        </MenuSheetFixedView>
+      ) : null}
+      {!fillPage && !scrollsItself ? (
         <MenuSheetScrollView dataSet={sheetDataSet} testID={testID}>
           {listPage ? (
             <>
@@ -473,26 +493,24 @@ function MenuSheetSurface({
             </>
           )}
         </MenuSheetScrollView>
-      )}
+      ) : null}
     </IsolatedBottomSheetModal>
   );
+}
+
+interface MenuSheetContentProps {
+  dataSet: { keyboardScope: KeyboardFocusScope } | undefined;
+  testID?: string;
+  children: ReactNode;
 }
 
 /**
  * Rendered on the far side of the sheet's portal so it clears the screen's bottom inset, not the
  * one left where the menu was opened: inside a sheet tab, none is.
  */
-function MenuSheetScrollView({
-  dataSet,
-  testID,
-  children,
-}: {
-  dataSet: { keyboardScope: KeyboardFocusScope } | undefined;
-  testID?: string;
-  children: ReactNode;
-}) {
+function useMenuSheetContentStyle(): { paddingBottom: number } {
   const safeAreaInsets = useSafeAreaInsets();
-  const contentStyle = useMemo(
+  return useMemo(
     () => ({
       paddingBottom: getMenuSheetBottomPadding({
         safeAreaBottom: safeAreaInsets.bottom,
@@ -501,6 +519,24 @@ function MenuSheetScrollView({
     }),
     [safeAreaInsets.bottom],
   );
+}
+
+/** Content that scrolls its own body. The sheet still sizes itself to it. */
+function MenuSheetFixedView({ dataSet, testID, children }: MenuSheetContentProps) {
+  const contentStyle = useMenuSheetContentStyle();
+  return (
+    <BottomSheetView
+      dataSet={dataSet}
+      style={contentStyle}
+      testID={testID ? `${testID}-content` : undefined}
+    >
+      {children}
+    </BottomSheetView>
+  );
+}
+
+function MenuSheetScrollView({ dataSet, testID, children }: MenuSheetContentProps) {
+  const contentStyle = useMenuSheetContentStyle();
   return (
     <BottomSheetScrollView
       dataSet={dataSet}

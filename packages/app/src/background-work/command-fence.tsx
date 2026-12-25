@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import * as Clipboard from "expo-clipboard";
 import { StyleSheet } from "react-native-unistyles";
 import { BlockCopyButton } from "@/components/markdown/block-copy-button";
+import { needsBlocks, splitIntoBlocks } from "@/components/long-text/split";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import {
   COMMAND_COLLAPSED_HEIGHT,
@@ -40,14 +41,17 @@ export function CommandFence({ command }: { command: string }): ReactElement {
   return (
     <View style={styles.fence} testID="background-work-detail-command-fence">
       <View style={collapsed ? styles.commandClip : null}>
-        <Text
-          style={styles.command}
-          selectable
-          dataSet={CODE_SURFACE_DATASET}
-          testID="background-work-detail-command"
-        >
-          {command}
-        </Text>
+        {commandBlocks(command).map((block) => (
+          <Text
+            key={block.key}
+            style={styles.command}
+            selectable
+            dataSet={CODE_SURFACE_DATASET}
+            testID="background-work-detail-command"
+          >
+            {block.text}
+          </Text>
+        ))}
       </View>
       <View
         style={styles.measure}
@@ -89,6 +93,12 @@ export function CommandFence({ command }: { command: string }): ReactElement {
       />
     </View>
   );
+}
+
+/** One text, or several where a phone would draw no text at all for its height. */
+function commandBlocks(command: string): { key: string; text: string }[] {
+  const texts = needsBlocks(command) ? splitIntoBlocks(command) : [command];
+  return texts.map((text, index) => ({ key: String(index), text }));
 }
 
 const styles = StyleSheet.create((theme) => {

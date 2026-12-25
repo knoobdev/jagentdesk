@@ -1,3 +1,24 @@
+import type { TFunction } from "i18next";
+import { formatAgo } from "@/usage/format";
+
+const DAY_MS = 86_400_000;
+
+/**
+ * "just now", "5m ago" in the app's language; the date and time after a day. Not worded with
+ * `Intl.RelativeTimeFormat`: the phones' JavaScript engine does not have it.
+ */
+export function formatReadTime(iso: string, t: TFunction, now = Date.now()): string {
+  const at = new Date(iso);
+  if (now - at.getTime() < DAY_MS) return formatAgo(iso, now, t) ?? "";
+  if (Number.isNaN(at.getTime())) return "";
+  return at.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /** "45s", "2m", "1h 5m" — the sidebar line has room for one unit, two at most. */
 export function formatBackgroundElapsed(elapsedMs: number): string {
   const seconds = Math.max(0, Math.floor(elapsedMs / 1000));

@@ -8,8 +8,11 @@ import { BlockCopyButton } from "@/components/markdown/block-copy-button";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { syntaxTokenStyleFor } from "@/styles/syntax-token-styles";
+import { LongTextList, type LongTextRow } from "@/components/long-text/list";
+import { isLongText, needsBlocks, splitIntoBlocks } from "@/components/long-text/split";
 import { ICON_SIZE } from "@/styles/theme";
-import { highlightToKeyedLines } from "@/utils/highlight-cache";
+import { highlightToKeyedLines, type KeyedLine } from "@/utils/highlight-cache";
+import { formatReadTime } from "./format";
 import { PROVIDER_TAB_ID, scriptLanguage, type LastRead, type OutputTab } from "./sources";
 import type { ScriptSource } from "./sources";
 
@@ -105,8 +108,8 @@ export function ReadByAgentStrip({
   open: boolean;
   onToggle: () => void;
 }): ReactElement {
-  const { t, i18n } = useTranslation();
-  const time = formatReadTime(new Date(lastRead.at), i18n.language);
+  const { t } = useTranslation();
+  const time = formatReadTime(lastRead.at, t);
   const state = useMemo(() => ({ expanded: open }), [open]);
   return (
     <View style={styles.readStrip} testID="background-work-read-by-agent">
@@ -135,16 +138,27 @@ export function ReadByAgentStrip({
 export function LastReadLayer({ lastRead }: { lastRead: LastRead }): ReactElement {
   const { t } = useTranslation();
   const copy = useCallback(() => Clipboard.setStringAsync(lastRead.content), [lastRead.content]);
+  const longRows = useMemo(
+    () => withNote(longTextRows(lastRead.content), lastRead.truncated),
+    [lastRead.content, lastRead.truncated],
+  );
   return (
     <View style={styles.readLayer} testID="background-work-read-by-agent-content">
-      <ScrollView style={styles.fill} contentContainerStyle={styles.readLayerContent}>
-        <Text style={styles.mono} selectable dataSet={CODE_SURFACE_DATASET}>
-          {lastRead.content || " "}
-        </Text>
-        {lastRead.truncated ? (
-          <Text style={styles.note}>{t("message.backgroundWork.detail.showingFirst64Kb")}</Text>
-        ) : null}
-      </ScrollView>
+      {longRows ? (
+        <LongTextList
+          nested
+          rows={longRows}
+          style={styles.fill}
+          contentContainerStyle={styles.readLayerContent}
+        />
+      ) : (
+        <ScrollView style={styles.fill} contentContainerStyle={styles.readLayerContent}>
+          <Text style={styles.mono} selectable dataSet={CODE_SURFACE_DATASET}>
+            {lastRead.content || " "}
+          </Text>
+          {lastRead.truncated ? <TruncatedNote /> : null}
+        </ScrollView>
+      )}
       <BlockCopyButton
         onCopy={copy}
         visible
@@ -184,12 +198,11 @@ export function ScriptSection({ script }: { script: ScriptSource }): ReactElemen
       </Pressable>
       {open ? (
         <View style={styles.fence} testID="background-work-script-content">
-          <ScrollView style={styles.scriptScroll} nestedScrollEnabled>
-            <HighlightedScript content={script.content} label={script.label} />
-            {script.truncated ? (
-              <Text style={styles.note}>{t("message.backgroundWork.detail.showingFirst64Kb")}</Text>
-            ) : null}
-          </ScrollView>
+          <HighlightedScript
+            content={script.content}
+            label={script.label}
+            truncated={script.truncated}
+          />
           <BlockCopyButton
             onCopy={copy}
             visible
@@ -201,25 +214,80 @@ export function ScriptSection({ script }: { script: ScriptSource }): ReactElemen
   );
 }
 
+function TruncatedNote(): ReactElement {
+  const { t } = useTranslation();
+  return <Text style={styles.note}>{t("message.backgroundWork.detail.showingFirst64Kb")}</Text>;
+}
+
+/** Rows for a text a phone cannot draw as one; null when it can, and always in a browser. */
+function longTextRows(text: string): LongTextRow[] | null {
+  if (!needsBlocks(text)) return null;
+  return splitIntoBlocks(text).map((block, index) => ({
+    key: String(index),
+    element: (
+      <Text style={styles.mono} selectable dataSet={CODE_SURFACE_DATASET}>
+        {block}
+      </Text>
+    ),
+  }));
+}
+
+function withNote(rows: LongTextRow[] | null, truncated: boolean): LongTextRow[] | null {
+  return rows && truncated ? [...rows, { key: "note", element: <TruncatedNote /> }] : rows;
+}
+
+const SCRIPT_BLOCK_LINES = 40;
+
+function longScriptRows(code: string, lines: KeyedLine[] | null): LongTextRow[] | null {
+  const plain = longTextRows(code);
+  // A line that is long by itself has to be cut, which the highlighted tokens cannot be.
+  if (!plain || !lines || code.split("\n").some(isLongText)) return plain;
+  return Array.from({ length: Math.ceil(lines.length / SCRIPT_BLOCK_LINES) }, (_, block) => ({
+    key: String(block),
+    element: (
+      <ScriptLines
+        lines={lines.slice(block * SCRIPT_BLOCK_LINES, (block + 1) * SCRIPT_BLOCK_LINES)}
+      />
+    ),
+  }));
+}
+
 const HighlightedScript = memo(function HighlightedScript({
   content,
   label,
+  truncated,
 }: {
   content: string;
   label: string;
+  truncated: boolean;
 }): ReactElement {
   const code = content.endsWith("\n") ? content.slice(0, -1) : content;
   const lines = useMemo(
     () => highlightToKeyedLines(code, scriptLanguage(label, content)),
     [code, content, label],
   );
-  if (!lines) {
-    return (
-      <Text style={styles.mono} selectable dataSet={CODE_SURFACE_DATASET}>
-        {code}
-      </Text>
-    );
+  const longRows = useMemo(
+    () => withNote(longScriptRows(code, lines), truncated),
+    [code, lines, truncated],
+  );
+  if (longRows) {
+    return <LongTextList nested rows={longRows} style={styles.scriptScroll} />;
   }
+  return (
+    <ScrollView style={styles.scriptScroll} nestedScrollEnabled>
+      {lines ? (
+        <ScriptLines lines={lines} />
+      ) : (
+        <Text style={styles.mono} selectable dataSet={CODE_SURFACE_DATASET}>
+          {code}
+        </Text>
+      )}
+      {truncated ? <TruncatedNote /> : null}
+    </ScrollView>
+  );
+});
+
+function ScriptLines({ lines }: { lines: readonly KeyedLine[] }): ReactElement {
   const segments: ReactNode[] = [];
   lines.forEach((line, index) => {
     if (index > 0) segments.push(<Text key={`${line.key}-nl`}>{"\n"}</Text>);
@@ -239,7 +307,7 @@ const HighlightedScript = memo(function HighlightedScript({
       {segments}
     </Text>
   );
-});
+}
 
 interface PressState {
   hovered?: boolean;
@@ -260,23 +328,6 @@ function linkStyle({ hovered, pressed }: PressState) {
 
 function scriptRowStyle({ hovered, pressed }: PressState) {
   return [styles.scriptRow, (hovered || pressed) && styles.scriptRowHovered];
-}
-
-/** "just now", "5 minutes ago" in the app's language; the clock time after a day. */
-function formatReadTime(at: Date, language: string): string {
-  const seconds = Math.round((at.getTime() - Date.now()) / 1000);
-  if (!Number.isFinite(seconds)) return "";
-  const format = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
-  const ago = -seconds;
-  if (ago < 60) return format.format(0, "second");
-  if (ago < 3600) return format.format(-Math.floor(ago / 60), "minute");
-  if (ago < 86400) return format.format(-Math.floor(ago / 3600), "hour");
-  return at.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }
 
 const styles = StyleSheet.create((theme) => {

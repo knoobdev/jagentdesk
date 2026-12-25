@@ -696,8 +696,8 @@ const styles = StyleSheet.create((theme) => ({
   cardText: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: theme.spacing[2] },
   stage: { flex: 1, minHeight: 260, alignItems: "center", justifyContent: "center" },
-  layer: { ...StyleSheet.absoluteFillObject },
-  hiddenLayer: { ...StyleSheet.absoluteFillObject, opacity: 0 },
+  layer: { ...StyleSheet.absoluteFill },
+  hiddenLayer: { ...StyleSheet.absoluteFill, opacity: 0 },
   // The Preview label sits where the typing notice does (they never show together: typing needs
   // touch), in the same muted style.
   noticeRow: {

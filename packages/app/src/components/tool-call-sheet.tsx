@@ -169,17 +169,24 @@ function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
       </View>
 
       {/* Content */}
-      <BottomSheetScrollView style={styles.content} contentContainerStyle={styles.contentContainer}>
-        <ToolCallDetailsContent
-          detail={detail}
-          toolName={toolName}
-          client={client}
-          errorText={errorText}
-          fillAvailableHeight
-          showLoadingSkeleton={showLoadingSkeleton}
-        />
-      </BottomSheetScrollView>
+      <ToolCallDetailsContent
+        detail={detail}
+        toolName={toolName}
+        client={client}
+        errorText={errorText}
+        fillAvailableHeight
+        showLoadingSkeleton={showLoadingSkeleton}
+        Scroller={SheetScroller}
+      />
     </View>
+  );
+}
+
+function SheetScroller({ children }: { children: ReactNode }) {
+  return (
+    <BottomSheetScrollView style={styles.content} contentContainerStyle={styles.contentContainer}>
+      {children}
+    </BottomSheetScrollView>
   );
 }
 

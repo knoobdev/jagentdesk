@@ -2,6 +2,8 @@ import { Text, View, ScrollView as RNScrollView } from "react-native";
 import { ScrollView as GHScrollView } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import type { RemoteJobStatus } from "@jagentdesk/protocol/remote-exec/rpc-schemas";
+import { LongOutputTail } from "@/components/long-text/output";
+import { needsBlocks } from "@/components/long-text/split";
 import { isWeb } from "@/constants/platform";
 import { darkTheme } from "@/styles/theme";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
@@ -117,15 +119,19 @@ export function RemoteJobOutputBox({
         onContentSizeChange={handleContentSizeChange}
         scrollEventThrottle={16}
       >
-        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
-          {output.length > 0 ? (
-            <Text selectable style={styles.outputText} dataSet={CODE_SURFACE_DATASET}>
-              {output}
-            </Text>
-          ) : (
-            <Text style={styles.outputEmptyText}>{outputEmptyLabel}</Text>
-          )}
-        </ScrollView>
+        {needsBlocks(output) ? (
+          <LongOutputTail text={output} style={styles.outputText} />
+        ) : (
+          <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
+            {output.length > 0 ? (
+              <Text selectable style={styles.outputText} dataSet={CODE_SURFACE_DATASET}>
+                {output}
+              </Text>
+            ) : (
+              <Text style={styles.outputEmptyText}>{outputEmptyLabel}</Text>
+            )}
+          </ScrollView>
+        )}
       </ScrollView>
     </View>
   );

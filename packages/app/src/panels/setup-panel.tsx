@@ -8,6 +8,8 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { usePaneContext } from "@/panels/pane-context";
 import type { PanelDescriptor, PanelRegistration } from "@/panels/panel-registry";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { LongOutputTail } from "@/components/long-text/output";
+import { needsBlocks } from "@/components/long-text/split";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import type { Theme } from "@/styles/theme";
 import {
@@ -363,9 +365,7 @@ function SetupCommandRow({
               accessible
               accessibilityLabel={t("workspace.setup.accessibility.log")}
             >
-              <Text selectable dataSet={CODE_SURFACE_DATASET} style={styles.logText}>
-                {processedLog}
-              </Text>
+              <SetupLogText log={processedLog} />
             </ScrollView>
           ) : (
             <View
@@ -406,6 +406,15 @@ function SetupCommandChevron({ showDetail }: { showDetail: boolean }) {
   );
 }
 
+function SetupLogText({ log }: { log: string }) {
+  if (needsBlocks(log)) return <LongOutputTail text={log} style={styles.logText} />;
+  return (
+    <Text selectable dataSet={CODE_SURFACE_DATASET} style={styles.logText}>
+      {log}
+    </Text>
+  );
+}
+
 function StandaloneLogView({ commands, log }: { commands: SetupCommand[]; log: string }) {
   const { t } = useTranslation();
   if (commands.length !== 0 || log.trim().length === 0) return null;
@@ -418,9 +427,7 @@ function StandaloneLogView({ commands, log }: { commands: SetupCommand[]; log: s
       accessible
       accessibilityLabel={t("workspace.setup.accessibility.log")}
     >
-      <Text selectable dataSet={CODE_SURFACE_DATASET} style={styles.logText}>
-        {log}
-      </Text>
+      <SetupLogText log={log} />
     </ScrollView>
   );
 }
