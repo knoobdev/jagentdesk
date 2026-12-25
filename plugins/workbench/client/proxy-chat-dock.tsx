@@ -398,7 +398,7 @@ export function ProxyChatDock({ serverId }: { serverId: string }) {
   }
 
   return (
-    <Animated.View style={[styles.dock, animStyle]}>
+    <Animated.View style={[styles.dock, animStyle]} testID="proxy-chat-dock">
       {isCompact ? null : (
         <SidebarResizeHandle edge="left" gesture={resizeGesture} testID="proxy-chat-resize" />
       )}

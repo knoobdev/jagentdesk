@@ -72,6 +72,7 @@ export function ProxyDraftChat({
     <DockDraftChat
       serverId={serverId}
       tabId={`workbench-draft-${serverId}`}
+      testID="workbench-draft-chat"
       cwd={cwd}
       isPaneFocused={isPaneFocused}
       dockWorkspace
