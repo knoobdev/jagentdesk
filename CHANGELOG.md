@@ -1,9 +1,17 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.16.0`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.16.1`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.16.1 — 2026-12-26
+
+A repair release for the phone app. An open Thinking sheet or running Shell command keeps receiving text,
+choosing a host switches the whole app to it, and New workspace is one card above the message box. Fixed:
+the subagents panel that counted agents but showed none, host tabs touching the edge, the crash when opening
+a subagent's background task, blank Shell details on iOS, and paired machines listed as `srv_…`. The daemon
+is unchanged. Full notes: [docs/releases/v0.16.1.md](docs/releases/v0.16.1.md).
 
 ## v0.16.0 — 2026-12-25
 

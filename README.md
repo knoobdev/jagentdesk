@@ -47,9 +47,9 @@ code stays on your machine, and every device pairs with the daemon first by comp
   you follow them live from the calling chat, and your phone reaches both.
 - **Schedules and a CLI** — scheduled runs, and `jagentdesk` from the terminal.
 
-**What's new in v0.16.0:** the app stays fast however long you use it, long chats open without freezing, and the daemon no
-longer stops when a paired device refuses a request. The first message shows at once in every built-in chat, agents on a
-linked machine get their own tab, and tools that run on another machine can be approved once instead of on every call. Every
+**What's new in v0.16.1:** the phone app is repaired. An open Thinking sheet keeps receiving text while the agent thinks,
+choosing a host switches the whole app to it, and the subagents panel, background tasks and long Shell output no longer open
+empty, crash or stay blank. v0.16.0 made the app stay fast however long you use it and long chats open without freezing. Every
 release: [CHANGELOG.md](CHANGELOG.md) · [releases](https://github.com/knoobdev/jagentdesk/releases).
 
 ## Highlights
