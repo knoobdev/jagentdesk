@@ -1,8 +1,12 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import {
   buildHostAgentDetailRoute,
+  buildHostSessionsRoute,
+  buildHostWorkspaceRoute,
   buildSettingsHostSectionRoute,
 } from "../../src/utils/host-routes";
 import { metroTest as test, expect } from "../support/fixtures";
@@ -38,6 +42,15 @@ let callerId: string;
 let oldAgentId: string;
 let desktop: { context: BrowserContext; page: Page };
 let phone: { context: BrowserContext; page: Page } | null = null;
+/** An app that only knows the PC and never opens anything from the laptop (A39.19). */
+let pcOnly: { context: BrowserContext; page: Page } | null = null;
+let coordinatorId: string;
+let remoteDir: string | null = null;
+let remoteWorkspaceId: string;
+/** The four agents the coordinator created on the PC: one in a new workspace, three in the old one. */
+let pcChildIds: string[] = [];
+const PARENT_LABEL = "jagentdesk.parent-agent-id";
+const LOCAL_CHILDREN = 28;
 
 async function shot(page: Page, name: string): Promise<void> {
   const directory = process.env.E2E_SHOT_DIR;
@@ -57,12 +70,19 @@ async function createMockAgent(workspace: SeededWorkspace, title: string, model:
 
 /** Runs the caller's turn: each line is a tool call through the agent's own MCP connection. */
 async function callerRuns(...calls: Array<[tool: string, args: object]>): Promise<string> {
+  return runsAs(callerId, ...calls);
+}
+
+async function runsAs(
+  agentId: string,
+  ...calls: Array<[tool: string, args: object]>
+): Promise<string> {
   await onLaptop.sendAgentMessage(
-    callerId,
+    agentId,
     calls.map(([tool, args]) => `mcp-script: call ${tool} ${JSON.stringify(args)}`).join("\n"),
   );
-  await onLaptop.waitForFinish(callerId, 60_000);
-  const timeline = await onLaptop.fetchAgentTimeline(callerId, { limit: 200 });
+  await onLaptop.waitForFinish(agentId, 60_000);
+  const timeline = await onLaptop.fetchAgentTimeline(agentId, { limit: 200 });
   return JSON.stringify(timeline.entries.slice(-(calls.length + 2)));
 }
 
@@ -83,6 +103,8 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
+  await pcOnly?.context.close();
+  if (remoteDir) await rm(remoteDir, { recursive: true, force: true });
   await phone?.context.close();
   await desktop?.context.close();
   await laptopWorkspace?.cleanup();
@@ -149,6 +171,248 @@ test("calling the same agent again keeps one row, and a permission request shows
   await expect.poll(callStatuses, { timeout: 30_000 }).toEqual([`${oldAgentId}:needs_permission`]);
   await onPc.cancelAgent(oldAgentId);
   await expect.poll(callStatuses, { timeout: 30_000 }).toEqual([`${oldAgentId}:failed`]);
+});
+
+test("A39.19: what the laptop creates on the PC is a root agent there at once", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  pcOnly = { context, page: await context.newPage() };
+  const { page } = pcOnly;
+  await seedAppHosts(page, [pc]);
+  await page.goto(buildHostWorkspaceRoute(PC, pcWorkspace.workspaceId));
+  await showProjects(page);
+  await expect(
+    page.getByTestId(`sidebar-workspace-row-${PC}:${pcWorkspace.workspaceId}`),
+  ).toBeVisible({ timeout: 60_000 });
+
+  coordinatorId = (await createMockAgent(laptopWorkspace, "Coordinator", "ten-second-stream")).id;
+  remoteDir = await mkdtemp(path.join(tmpdir(), "linked-remote-fix-"));
+  // Models send `background: true` meaning "don't wait for it". On another host it must not hide.
+  await runsAs(coordinatorId, [
+    "create_workspace",
+    { serverId: PC, isolation: "local", path: remoteDir, title: "Remote fix", background: true },
+  ]);
+  const workspaces = (await onPc.fetchWorkspaces({ includeBackground: true })).entries;
+  const created = workspaces.find((entry) => entry.id !== pcWorkspace.workspaceId);
+  expect(created, JSON.stringify(workspaces)).toBeDefined();
+  remoteWorkspaceId = created!.id;
+  // The workspace is on screen within 2 s of the tool returning, with nothing opened.
+  await expect
+    .soft(page.getByTestId(`sidebar-workspace-row-${PC}:${remoteWorkspaceId}`))
+    .toBeVisible({ timeout: 2_000 });
+
+  const create = (workspaceId: string, title: string): [string, object] => [
+    "create_agent",
+    {
+      serverId: PC,
+      workspaceId,
+      provider: "mock/ten-second-stream",
+      title,
+      initialPrompt: "Work on it.",
+      background: true,
+    },
+  ];
+  await runsAs(
+    coordinatorId,
+    create(remoteWorkspaceId, "Remote fix agent"),
+    create(pcWorkspace.workspaceId, "PC helper 1"),
+    create(pcWorkspace.workspaceId, "PC helper 2"),
+    create(pcWorkspace.workspaceId, "PC helper 3"),
+  );
+  const onPcAgents = (await onPc.fetchAgents({ includeBackground: true })).entries.map(
+    ({ agent }) => agent,
+  );
+  const byTitle = (title: string) => onPcAgents.find((agent) => agent.title === title)!.id;
+  const remoteFixId = byTitle("Remote fix agent");
+  pcChildIds = [
+    remoteFixId,
+    byTitle("PC helper 1"),
+    byTitle("PC helper 2"),
+    byTitle("PC helper 3"),
+  ];
+
+  // A child a laptop agent asked to hide, the way an older laptop daemon still sends it, and an
+  // agent the PC's own user hid on purpose.
+  const pcAgent = (title: string, labels?: Record<string, string>) =>
+    onPc.createAgent({
+      provider: "mock",
+      cwd: remoteDir!,
+      workspaceId: remoteWorkspaceId,
+      title,
+      modeId: "load-test",
+      model: "ten-second-stream",
+      background: true,
+      labels,
+    });
+  // Its parent is a laptop agent no test opens, so the coordinator keeps exactly four on the PC.
+  const storedHidden = await pcAgent("Stored hidden child", {
+    [PARENT_LABEL]: "agent_gone_from_laptop",
+    "jagentdesk.parent-server-id": LAPTOP,
+  });
+  const hiddenHere = await pcAgent("Hidden on the PC");
+
+  // A tab in its workspace, no one having opened it from the laptop's track.
+  await page.goto(buildHostWorkspaceRoute(PC, remoteWorkspaceId));
+  for (const id of [remoteFixId, storedHidden.id]) {
+    await expect
+      .soft(page.getByTestId(`workspace-tab-agent_${id}`).first())
+      .toBeVisible({ timeout: 15_000 });
+  }
+  // This app does not know the laptop, so the agent says only that another host made it.
+  await expect.soft(visibleText(page, "From another host")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId(`workspace-tab-agent_${hiddenHere.id}`)).toHaveCount(0);
+  await shot(page, "11-pc-only-remote-created-agent");
+  // The old workspace gets the three new agents as tabs too.
+  await page.goto(buildHostWorkspaceRoute(PC, pcWorkspace.workspaceId));
+  for (const id of pcChildIds.slice(1)) {
+    await expect
+      .soft(page.getByTestId(`workspace-tab-agent_${id}`).first())
+      .toBeVisible({ timeout: 15_000 });
+  }
+  await page.goto(buildHostSessionsRoute(PC));
+  await expect.soft(visibleText(page, "Remote fix agent")).toBeVisible({ timeout: 15_000 });
+  await shot(page, "12-pc-only-sessions");
+
+  // History and notifications on the PC treat it as a root agent as well.
+  const history = await onPc.fetchAgentHistory({ filter: { excludeSubagents: true } });
+  expect
+    .soft(history.entries.map(({ agent }) => agent.id))
+    .toEqual(expect.arrayContaining(pcChildIds));
+  await expect
+    .poll(async () => JSON.stringify(await onPc.listNotificationFeed()), { timeout: 60_000 })
+    .toContain(remoteFixId);
+
+  // The app that knows both hosts lists it under the PC and names the laptop.
+  await desktop.page.goto(buildHostAgentDetailRoute(PC, remoteFixId, remoteWorkspaceId));
+  await expect(visibleText(desktop.page, "From Laptop")).toBeVisible({ timeout: 30_000 });
+  await shot(desktop.page, "13-desktop-from-laptop");
+  await showProjects(desktop.page);
+  await expect(
+    desktop.page.getByTestId(`sidebar-workspace-row-${PC}:${remoteWorkspaceId}`),
+  ).toBeVisible({ timeout: 30_000 });
+});
+
+test("04 §15: 28 children here and 4 on the PC open as host tabs, the PC one press away", async () => {
+  for (let index = 1; index <= LOCAL_CHILDREN; index += 1) {
+    await onLaptop.createAgent({
+      provider: "mock",
+      cwd: laptopWorkspace.repoPath,
+      workspaceId: laptopWorkspace.workspaceId,
+      title: `Helper ${String(index).padStart(2, "0")}`,
+      modeId: "load-test",
+      model: "ten-second-stream",
+      labels: { [PARENT_LABEL]: coordinatorId },
+    });
+  }
+  const { page } = desktop;
+  await page.goto(buildHostAgentDetailRoute(LAPTOP, coordinatorId, laptopWorkspace.workspaceId));
+  await expectHostTabs(page, "desktop");
+  await shot(page, "14-desktop-track-tabs");
+});
+
+test("04 §15: the same tabs at 390 px on a phone that only knows the laptop", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  try {
+    await seedAppHosts(page, [laptop]);
+    await page.goto(buildHostAgentDetailRoute(LAPTOP, coordinatorId, laptopWorkspace.workspaceId));
+    await expectHostTabs(page, "phone");
+    await shot(page, "15-phone-track-tabs");
+  } finally {
+    await context.close();
+  }
+});
+
+test("A39.20: navigation never drops the PC's projects; a filter says so and Show all undoes it", async ({
+  browser,
+}) => {
+  const { page } = desktop;
+  const laptopRow = page.getByTestId(
+    `sidebar-workspace-row-${LAPTOP}:${laptopWorkspace.workspaceId}`,
+  );
+  const pcRow = page.getByTestId(`sidebar-workspace-row-${PC}:${pcWorkspace.workspaceId}`);
+  await page.goto(buildHostAgentDetailRoute(LAPTOP, callerId, laptopWorkspace.workspaceId));
+  await showProjects(page);
+  await expect(laptopRow).toBeVisible({ timeout: 60_000 });
+  await expect(pcRow).toBeVisible({ timeout: 30_000 });
+
+  // A notification of the laptop.
+  await page.getByTestId("sidebar-notifications").first().click();
+  const notification = page.getByTestId(/^notification-feed-row-/).first();
+  await expect(notification).toBeVisible({ timeout: 30_000 });
+  await notification.click();
+  await expect(page).toHaveURL(new RegExp(LAPTOP), { timeout: 30_000 });
+  await showProjects(page);
+  await expect(pcRow).toBeVisible();
+
+  // The host in the sidebar footer.
+  await page.getByTestId("gumloop-host-switcher").click();
+  await page.getByTestId(`gumloop-host-option-${LAPTOP}`).click();
+  await expect(page).toHaveURL(new RegExp(`/h/${LAPTOP}`), { timeout: 30_000 });
+  await showProjects(page);
+  await expect(pcRow).toBeVisible();
+  await expect(laptopRow).toBeVisible();
+
+  // An agent opened from the track panel.
+  await page.goto(buildHostAgentDetailRoute(LAPTOP, coordinatorId, laptopWorkspace.workspaceId));
+  await openTrackPanel(page);
+  await page.getByTestId(`subagents-track-tab-${PC}`).click();
+  await page
+    .getByTestId(`subagents-track-tab-list-${PC}`)
+    .getByTestId(`subagents-track-row-${pcChildIds[1]}`)
+    .click();
+  await expect(page).toHaveURL(new RegExp(PC), { timeout: 30_000 });
+  await showProjects(page);
+  await expect(laptopRow).toBeVisible({ timeout: 30_000 });
+  await expect(pcRow).toBeVisible();
+  await expect(page.getByTestId("sidebar-host-filter-notice")).toHaveCount(0);
+  await shot(page, "16-projects-after-navigation");
+
+  // The user's own filter: only the laptop.
+  await page.getByTestId("sidebar-display-preferences-menu").click();
+  await page.getByTestId(`sidebar-host-filter-${LAPTOP}`).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Showing 1 of 2 hosts", { exact: true })).toBeVisible();
+  await expect(pcRow).toHaveCount(0);
+  await shot(page, "17-projects-filtered");
+  await page.getByTestId("sidebar-host-filter-show-all").click();
+  await expect(pcRow).toBeVisible();
+  await expect(page.getByTestId("sidebar-host-filter-notice")).toHaveCount(0);
+
+  // An app updated from a version that stored a filter of its own shows every host once.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const updated = await context.newPage();
+    await updated.addInitScript((laptopId) => {
+      if (localStorage.getItem("@jagentdesk:e2e-sidebar-view")) return;
+      localStorage.setItem("@jagentdesk:e2e-sidebar-view", "1");
+      localStorage.setItem(
+        "sidebar-view",
+        JSON.stringify({
+          state: {
+            workspaceSort: "created",
+            groupMode: "project",
+            showBackground: false,
+            hostFilters: [laptopId],
+          },
+          version: 4,
+        }),
+      );
+    }, LAPTOP);
+    await seedAppHosts(updated, [laptop, pc]);
+    await updated.goto(buildHostAgentDetailRoute(LAPTOP, callerId, laptopWorkspace.workspaceId));
+    await showProjects(updated);
+    await expect(
+      updated.getByTestId(`sidebar-workspace-row-${PC}:${pcWorkspace.workspaceId}`),
+    ).toBeVisible({ timeout: 60_000 });
+    await expect(updated.getByTestId("sidebar-host-filter-notice")).toHaveCount(0);
+    await shot(updated, "18-updated-app-all-hosts");
+  } finally {
+    await context.close();
+  }
 });
 
 test("A39.12: a phone that only knows the laptop sees the PC and opens its agent", async ({
@@ -298,12 +562,110 @@ async function openSender(page: Page): Promise<void> {
   await expect(visibleText(page, "Planner")).toBeVisible({ timeout: 30_000 });
 }
 
-async function openRemoteCalls(page: Page): Promise<void> {
-  const group = page.getByText("Remote calls", { exact: true });
-  if (!(await group.isVisible().catch(() => false))) {
-    await page.getByTestId("subagents-track-header").first().click({ timeout: 30_000 });
+/** The sidebar's project list: a workspace or agent route drills the sidebar into its workspace. */
+async function showProjects(page: Page): Promise<void> {
+  const back = page.getByTestId("gumloop-drill-back");
+  await expect(back.or(page.getByTestId("gumloop-group-projects")).first()).toBeVisible({
+    timeout: 60_000,
+  });
+  if (await back.isVisible()) await back.click();
+  await expect(page.getByTestId("gumloop-group-projects")).toBeVisible();
+}
+
+/** The track panel: a popover on desktop, a sheet on a phone. */
+const trackPanel = (page: Page) =>
+  page.getByTestId(/^subagents-track-header-panel(-content)?$/).first();
+
+async function openTrackPanel(page: Page): Promise<void> {
+  if (
+    !(await trackPanel(page)
+      .isVisible()
+      .catch(() => false))
+  ) {
+    await page
+      .getByTestId("subagents-track-header")
+      .filter({ visible: true })
+      .first()
+      .click({ timeout: 30_000 });
   }
-  await expect(group).toBeVisible({ timeout: 30_000 });
+  await expect(trackPanel(page)).toBeVisible({ timeout: 30_000 });
+}
+
+/** The Planner's only agents are on the PC, so its panel is named after that host (04 §15). */
+async function openRemoteCalls(page: Page): Promise<void> {
+  await openTrackPanel(page);
+  await expect(trackPanel(page).getByText("PC", { exact: true }).first()).toBeVisible();
+}
+
+/**
+ * 04 §15's acceptance: the PC tab and its count are on screen without scrolling, one press shows
+ * all four, the tab row stays put while the list scrolls, arrows switch tabs, and the panel opens
+ * again on the tab chosen last.
+ */
+async function expectHostTabs(page: Page, form: "desktop" | "phone"): Promise<void> {
+  await openTrackPanel(page);
+  const localTab = page.getByTestId(`subagents-track-tab-${LAPTOP}`);
+  const pcTab = page.getByTestId(`subagents-track-tab-${PC}`);
+  await expect(localTab).toBeInViewport({ timeout: 30_000 });
+  await expect(localTab).toContainText("This host");
+  await expect(localTab).toContainText(String(LOCAL_CHILDREN));
+  await expect(pcTab).toBeInViewport();
+  await expect(pcTab).toContainText("PC");
+  await expect(pcTab).toContainText("4");
+  await expect(page.getByText("Remote calls", { exact: true })).toHaveCount(0);
+
+  await localTab.click();
+  const localList = page.getByTestId(`subagents-track-tab-list-${LAPTOP}`);
+  await expect(localList).toHaveAttribute("data-active", "true");
+  const tabRow = page.getByTestId("subagents-track-tab-row");
+  const before = await tabRow.boundingBox();
+  const panelBefore = await trackPanel(page).boundingBox();
+  const lastHelper = localList.getByText(`Helper ${String(1).padStart(2, "0")}`, { exact: true });
+  await lastHelper.scrollIntoViewIfNeeded();
+  await expect(lastHelper).toBeInViewport();
+  expect(await tabRow.boundingBox()).toEqual(before);
+  await shot(page, `${form === "desktop" ? "14a" : "15a"}-local-list-scrolled`);
+
+  await pcTab.click();
+  const pcList = page.getByTestId(`subagents-track-tab-list-${PC}`);
+  await expect(pcList).toHaveAttribute("data-active", "true");
+  for (const id of pcChildIds) {
+    const row = pcList.getByTestId(
+      new RegExp(`^subagents-track-(row|remote-call)-(${PC}-)?${id}$`),
+    );
+    await expect(row).toBeInViewport();
+  }
+  // Switching tabs does not resize the panel.
+  expect(await trackPanel(page).boundingBox()).toEqual(panelBefore);
+  await shot(page, `${form === "desktop" ? "14b" : "15b"}-pc-tab`);
+
+  if (form === "desktop") {
+    await page.keyboard.press("ArrowLeft");
+    await expect(localList).toHaveAttribute("data-active", "true");
+    await page.keyboard.press("ArrowRight");
+    await expect(pcList).toHaveAttribute("data-active", "true");
+  }
+  await closeTrackPanel(page, form);
+  await openTrackPanel(page);
+  await expect(page.getByTestId(`subagents-track-tab-list-${PC}`)).toHaveAttribute(
+    "data-active",
+    "true",
+  );
+  await closeTrackPanel(page, form);
+}
+
+/** Escape closes the popover; a phone closes the sheet from its backdrop, as a finger would. */
+async function closeTrackPanel(page: Page, form: "desktop" | "phone"): Promise<void> {
+  if (form === "desktop") {
+    await page.keyboard.press("Escape");
+  } else {
+    // The dimmed strip above the sheet is its backdrop.
+    await expect(async () => {
+      await page.mouse.click(PHONE.width / 2, 60);
+      await expect(trackPanel(page)).toBeHidden({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
+  }
+  await expect(trackPanel(page)).toBeHidden({ timeout: 10_000 });
 }
 
 async function savedConnections(page: Page, serverId: string): Promise<string[] | null> {
