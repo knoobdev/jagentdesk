@@ -11,7 +11,7 @@ Call `list_hosts` to discover this daemon and its saved destinations. Select a d
 
 `create_workspace`, `list_workspaces`, `update_workspace`, `create_agent`, `send_agent_prompt`, `get_agent_status`, `get_agent_activity`, and `list_agents` accept `serverId`. Omit it for this daemon. Other agent tools operate on this daemon.
 
-Keep `{ serverId, agentId }` together. Paths and workspace IDs belong to the destination. Remote `list_agents` has no caller-directory default; pass `cwd` to filter it. Before remote `create_agent`, list or create a destination workspace and pass its `workspaceId`, an explicit provider/model, and the same `serverId`.
+Keep `{ serverId, agentId }` together. Paths and workspace IDs belong to the destination. Remote `list_agents` has no caller-directory default; pass `cwd` to filter it. Before remote `create_agent`, list or create a destination workspace and pass its `workspaceId`, an explicit provider/model, and the same `serverId`. What you create on another host is always visible there: `background` is ignored with another host's `serverId`.
 
 Manage registrations with `jagentdesk host add '<pairing-link>' --label build` and `jagentdesk host ls --json`. Generate the link on B through Pair a device. Compare the six-digit SAS code and confirm on both B and the CLI. Use the returned `registrationId` for update, enable, disable, inspect, and removal. Removing a registration leaves its agents on B running.
 

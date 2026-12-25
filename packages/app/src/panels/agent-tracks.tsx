@@ -22,7 +22,7 @@ import {
   useSubagentsForParent,
 } from "@/subagents";
 import { hostConnectionStatus } from "@/subagents/host-connection";
-import { ParentAgentPill } from "@/subagents/parent";
+import { ParentAgentPill, RemoteParentPill, useRemoteParentServerId } from "@/subagents/parent";
 import {
   decideRemoteCallOpen,
   selectRemoteCallRows,
@@ -55,6 +55,7 @@ export const AgentTracks = memo(function AgentTracks({
   const isCompact = useIsCompactFormFactor();
   const subagentRows = useSubagentsForParent({ serverId, parentAgentId: agentId });
   const remoteAgentCalls = useRemoteAgentCalls(serverId, agentId);
+  const remoteParentServerId = useRemoteParentServerId(serverId, agentId);
   const remoteCalls = useMemo(
     () => selectRemoteCallRows(remoteAgentCalls, subagentRows),
     [remoteAgentCalls, subagentRows],
@@ -137,8 +138,10 @@ export const AgentTracks = memo(function AgentTracks({
       <ProgressTrack serverId={serverId} agentId={agentId} onOpenInspector={handleOpenProgress} />
       <DetachedTrack serverId={serverId} agentId={agentId} />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
+      {remoteParentServerId ? <RemoteParentPill parentServerId={remoteParentServerId} /> : null}
       <SubagentsTrack
         serverId={serverId}
+        agentId={agentId}
         rows={subagentRows}
         onOpenSubagent={handleOpenSubagent}
         onOpenProviderSubagent={handleOpenProviderSubagent}

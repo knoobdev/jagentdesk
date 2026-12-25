@@ -185,7 +185,9 @@ agent. Both flags are fixed at creation.
   **Show background** is on in the sidebar display preferences.
 - **Inheritance.** When `background` is omitted, an agent created by a caller agent takes the
   caller's own `background`, and a new workspace takes the caller's effective background
-  (`packages/server/src/server/agent/create-agent/intent.ts`). An explicit value always wins.
+  (`packages/server/src/server/agent/create-agent/intent.ts`). An explicit value always wins,
+  except on another host, where what a remote agent creates is always visible
+  ([connected hosts](connected-hosts.md#in-the-app)).
 
 `AgentDirectory` (`packages/server/src/server/agent/directory.ts`) owns list visibility. Default
 workspace and agent lists exclude background entries; `includeBackground` includes them. Exact-ID
@@ -448,6 +450,10 @@ parentAgentId === thisAgent.id  AND  !archivedAt
 ```
 
 - **Provider subagents** are child executions owned by Claude, Codex, OpenCode, Pi, OMP, or a plugin provider. They are not inserted into `AgentManager` as managed agents. Providers emit a separate descriptor and timeline stream through `agent.provider_subagents.*`; the client keeps that state outside the normal agent store and merges only the presentation rows into the track.
+
+Children on other hosts and agents this one called there sit in the same panel under per-host tabs;
+see [connected-hosts.md](connected-hosts.md#in-the-app). Within a tab the order is needs
+permission, running, then most recent activity.
 
 Clicking either kind opens a workspace tab. A JAgentDesk subagent tab is a normal interactive agent pane. A provider subagent tab is a read-only timeline pane with no composer, archive, detach, rewind, or fork actions. Both panes use `AgentStreamView`, so message, reasoning, tool-call, and layout rendering stay identical.
 

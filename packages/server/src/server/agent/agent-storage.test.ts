@@ -155,6 +155,39 @@ describe("AgentStorage", () => {
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  test("shows an agent another host created, even one an older version stored hidden (spec 39.4)", async () => {
+    const timestamp = "2026-12-01T00:00:00.000Z";
+    const base = { provider: "codex", cwd: tmpDir, createdAt: timestamp, updatedAt: timestamp };
+    const fromLaptop = {
+      ...base,
+      id: "from-laptop",
+      background: true,
+      labels: {
+        "jagentdesk.parent-agent-id": "planner",
+        "jagentdesk.parent-server-id": "srv_laptop",
+      },
+    };
+    const hiddenHere = {
+      ...base,
+      id: "hidden-here",
+      background: true,
+      labels: { "jagentdesk.parent-agent-id": "planner" },
+    };
+    // Written by a version that did not know the rule.
+    await new AgentStorage(storagePath, logger).upsert(fromLaptop);
+    await new AgentStorage(storagePath, logger).upsert(hiddenHere);
+
+    const onPc = new AgentStorage(storagePath, logger, { serverId: "srv_pc" });
+    expect((await onPc.get("from-laptop"))?.background).toBeUndefined();
+    expect((await onPc.get("hidden-here"))?.background).toBe(true);
+
+    await onPc.upsert(fromLaptop);
+    const onDisk = JSON.parse(
+      await fs.readFile(findRecordFile(storagePath, "from-laptop"), "utf8"),
+    );
+    expect(onDisk.background).toBeUndefined();
+  });
+
   test("preserves records after saving and reloading a directory with different capitalization", async () => {
     const cwd = path.join(tmpDir, "Work");
     const alternateCwd = path.join(tmpDir, "work");

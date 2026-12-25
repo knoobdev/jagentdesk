@@ -51,11 +51,14 @@ function resolveChildTrackClearance(childCount: number, isCompact: boolean) {
 
 function ProviderSubagentChildTrack({
   serverId,
+  chatId,
   rows,
   onOpenProviderSubagent,
   sheetTabFor,
 }: {
   serverId: string;
+  /** The provider subagent this chat shows, which its track's remembered tab belongs to. */
+  chatId: string;
   rows: ReturnType<typeof useSubagentsForParent>;
   onOpenProviderSubagent: (parentAgentId: string, subagentId: string) => void;
   sheetTabFor: (row: SubagentRow) => SheetTab | null;
@@ -65,6 +68,7 @@ function ProviderSubagentChildTrack({
     <ComposerTrackBar>
       <SubagentsTrack
         serverId={serverId}
+        agentId={chatId}
         rows={rows}
         onOpenSubagent={NOOP_SUBAGENT}
         onOpenProviderSubagent={onOpenProviderSubagent}
@@ -277,6 +281,7 @@ function ProviderSubagentPanel() {
         />
         <ProviderSubagentChildTrack
           serverId={serverId}
+          chatId={streamId}
           rows={childRows}
           onOpenProviderSubagent={openProviderChild}
           sheetTabFor={sheetTabFor}

@@ -17,6 +17,8 @@ export interface RemoteCallRow {
   title: string;
   status: RemoteCallStatus;
   calledAtMs: number;
+  /** When A last saw the call change; the track's recency order. */
+  updatedAtMs: number;
 }
 
 const AGENT_ID_PREFIX_LENGTH = 8;
@@ -81,6 +83,7 @@ export function selectRemoteCallRows(
       title: trimmed(call.title) ?? call.agentId.slice(0, AGENT_ID_PREFIX_LENGTH),
       status: call.status,
       calledAtMs: call.calledAt_ms,
+      updatedAtMs: call.updatedAt_ms,
     });
   }
   rows.sort(

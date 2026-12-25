@@ -20,6 +20,8 @@ export interface SegmentedControlOption<T extends string> {
   testID?: string;
   /** Desktop hover hint, such as the segment's keyboard shortcut. */
   tooltip?: string;
+  /** A muted figure after the label, such as how many items the segment holds. */
+  badge?: string;
 }
 
 interface SegmentedControlProps<T extends string> {
@@ -75,12 +77,7 @@ export function SegmentedControl<T extends string>({
 
   // These choices show as underlined text tabs (To Do / Done / Delegated).
   const containerStyle = useMemo(
-    () => [
-      styles.container,
-      containerSizeStyle,
-      styles.containerUnderline,
-      style,
-    ],
+    () => [styles.container, containerSizeStyle, styles.containerUnderline, style],
     [containerSizeStyle, style],
   );
 
@@ -176,6 +173,11 @@ function SegmentItem<T extends string>({
           {option.label}
         </Text>
       )}
+      {option.badge ? (
+        <Text style={[labelSizeStyle, styles.badge]} numberOfLines={1}>
+          {option.badge}
+        </Text>
+      ) : null}
     </Pressable>
   );
   if (!option.tooltip) return segment;
@@ -273,6 +275,10 @@ const styles = StyleSheet.create((theme) => {
     },
     segmentUnderlineHover: {
       borderBottomColor: theme.colors.border,
+    },
+    badge: {
+      color: theme.colors.foregroundMuted,
+      fontVariant: ["tabular-nums"],
     },
     labelUnderlineSelected: {
       color: theme.colors.foreground,
