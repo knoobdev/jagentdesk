@@ -57,6 +57,8 @@ const { values: args } = parseArgs({
     "seed-only": { type: "boolean", default: false },
     // Profile every open, not only the first cycle (reopen stacks; slows every cycle alike).
     "profile-all": { type: "boolean", default: false },
+    // Only the scroll-return check, no open cycles.
+    "scroll-only": { type: "boolean", default: false },
     nav: { type: "string", default: "click" },
   },
 });
@@ -611,6 +613,55 @@ async function runLivePhase({ page, cdp, mapper, chrome, dataset, result, cliEnv
   );
 }
 
+/**
+ * Brief item 4: scroll a long chat up with the mouse wheel (the chat stops following output only on
+ * user input such as a wheel, so setting scrollTop would not count), open another chat, come back,
+ * and compare the distance from the bottom of the chat's scroller before and after.
+ */
+async function checkScrollReturn({ page, dataset }) {
+  const agent = dataset.longAgents.at(-1);
+  const scroller = () =>
+    page
+      .getByText(agent.marker, { exact: false })
+      .first()
+      .evaluate((marker) => {
+        let node = marker.parentElement;
+        while (node) {
+          const style = getComputedStyle(node);
+          if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 10)
+            break;
+          node = node.parentElement;
+        }
+        if (!node) return null;
+        const rect = node.getBoundingClientRect();
+        return {
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+          fromBottom: Math.round(node.scrollHeight - node.scrollTop - node.clientHeight),
+        };
+      });
+  await showAgent(page, agent);
+  await page.getByText(agent.marker, { exact: false }).first().waitFor({ timeout: 60_000 });
+  await delay(1_000);
+  const box = await scroller();
+  if (!box) return { agent: agent.marker, error: "no scroller" };
+  // Synthetic input inside the headless page; nothing reaches the host's pointer.
+  await page.mouse.move(box.x, box.y);
+  for (let step = 0; step < 5; step += 1) {
+    await page.mouse.wheel(0, -300);
+    await delay(100);
+  }
+  await delay(1_000);
+  const before = (await scroller())?.fromBottom ?? null;
+  await goBack(page);
+  await delay(1_000);
+  await showAgent(page, agent);
+  await delay(1_500);
+  const after = (await scroller())?.fromBottom ?? null;
+  log(`scroll return: ${before} px from the bottom before, ${after} px after`);
+  return { agent: agent.marker, distanceFromBottomBefore: before, distanceFromBottomAfter: after };
+}
+
 async function measure({ chrome, env, listen, webOrigin, dataset }) {
   const errors = [];
   const { page, cdp, usableMs } = await openApp({ chrome, listen, webOrigin, dataset, errors });
@@ -628,10 +679,15 @@ async function measure({ chrome, env, listen, webOrigin, dataset }) {
     cycles: [],
   };
   log(`usable after ${usableMs} ms, heap ${result.baseline.heapMb.toFixed(1)} MB`);
-  await runCycles({ page, cdp, mapper, chrome, dataset, result });
-  if (Number(args["live-rows"]) > 0) {
+  if (!args["scroll-only"]) await runCycles({ page, cdp, mapper, chrome, dataset, result });
+  if (Number(args["live-rows"]) > 0 && !args["scroll-only"]) {
     const cliEnvironment = { ...env, JAGENTDESK_HOST: listen };
     await runLivePhase({ page, cdp, mapper, chrome, dataset, result, cliEnvironment });
+  }
+  try {
+    result.scrollReturn = await checkScrollReturn({ page, dataset });
+  } catch (error) {
+    result.scrollReturn = { error: String(error) };
   }
   result.loadAverageEnd = os.loadavg();
   result.pageErrors = errors.slice(0, 20);
