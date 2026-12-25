@@ -322,6 +322,44 @@ describe("McpManagerService", () => {
     await expect(service.completeConnect(forwarded)).rejects.toThrow(/expired or was not started/u);
   });
 
+  it("reports a sign-in whose tokens cannot be saved as failed, not as a stray rejection", async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", record);
+    try {
+      const files = new FileSecretStore(path.join(home, "builtin-plugins"));
+      const service = create({
+        secretStore: {
+          get: (id) => files.get(id),
+          delete: (id) => files.delete(id),
+          set: async (id, secret) => {
+            if (id.includes("oauth.tokens")) throw new Error("keychain locked");
+            await files.set(id, secret);
+          },
+        },
+      });
+      await service.initialize();
+      const finishes: Array<{ ok: boolean; error: string | null }> = [];
+      service.onConnectFinished((event) => finishes.push({ ok: event.ok, error: event.error }));
+      const installed = await service.install(await service.resolve(oauth.mcpUrl));
+      const flow = await service.startConnect(installed.id, "deep_link", null);
+      const provider = await fetch(flow.authorizeUrl, { redirect: "manual" });
+      const deepLink = new URL(provider.headers.get("location")!);
+
+      await expect(
+        service.completeConnect({
+          state: deepLink.searchParams.get("state")!,
+          code: deepLink.searchParams.get("code")!,
+        }),
+      ).rejects.toThrow(/keychain locked/u);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).toEqual([]);
+      expect(finishes).toEqual([{ ok: false, error: "keychain locked" }]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
+  });
+
   it("falls back to the relay hand-off page when the server refuses a custom scheme", async () => {
     const strict = await startOAuthMcpServer({ allowCustomScheme: false });
     try {

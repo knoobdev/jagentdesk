@@ -663,13 +663,26 @@ export class McpManagerService {
     }
     this.flows.set(flow.flowId, flow);
     this.connection(id).log("event", `Sign-in started (${flow.redirectKind})`);
-    const finished = flow.result.then((outcome) => this.finishFlow(flow, outcome));
+    // Saving the tokens or checking the server can fail after the browser came back; that is a
+    // failed sign-in for whoever waits, not a rejection nobody handles.
+    const finished = flow.result
+      .then((outcome) => this.finishFlow(flow, outcome))
+      .catch((error: unknown) => this.failFlow(flow, error));
     this.finished.set(flow.flowId, finished);
     this.track(finished);
     void finished.finally(() => {
       setTimeout(() => this.finished.delete(flow.flowId), 60_000).unref?.();
     });
     return flow;
+  }
+
+  private failFlow(flow: OAuthFlow, error: unknown): FinishResult {
+    const id = flow.serverId;
+    const message = this.secrets.redact(errorText(error));
+    this.logger.warn({ mcpServer: id, err: message }, "MCP sign-in could not finish");
+    const result: FinishResult = { ok: false, reason: "error", error: message, toolCount: null };
+    for (const listener of this.finishListeners) listener({ flowId: flow.flowId, id, ...result });
+    return result;
   }
 
   private async finishFlow(
