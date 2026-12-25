@@ -1,30 +1,15 @@
 import {
-  createDockWorkspace,
+  DockDraftChat,
   SIM_AGENT_LABEL,
-  Composer,
-  useAgentInputDraft,
-  useDraftAgentCreateFlow,
-  buildDraftStoreKey,
-  generateDraftId,
-  useHostRuntimeClient,
-  encodeImages,
-  isWeb,
+  type DockDraftChatAgentInput,
 } from "../../../packages/app/src/plugins/builtin/host-api";
-import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { buildSimSystemPrompt, simChatTitle } from "./sim-ask-agent";
-import { useMemo } from "react";
-import { Keyboard, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { useCallback } from "react";
 import { type AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import { type SimDevice } from "@jagentdesk/protocol/simulator/rpc-schemas";
 import { type CreateAgentRequestOptions } from "@jagentdesk/client/internal/daemon-client";
 
 export { SIM_AGENT_LABEL } from "../../../packages/app/src/plugins/builtin/host-api";
-
-function resolveModeId(modeOptionIds: readonly string[], selectedMode: string): string | undefined {
-  if (modeOptionIds.length === 0) return undefined;
-  return modeOptionIds.includes(selectedMode) ? selectedMode : modeOptionIds[0];
-}
 
 /** Assemble the flat createAgent options for a fleet chat. */
 function buildSimCreateOptions(input: {
@@ -81,120 +66,25 @@ export function SimDraftChat({
   isPaneFocused: boolean;
   onCreated: (input: { serverId: string; agentId: string; workspaceId: string | null }) => void;
 }) {
-  const client = useHostRuntimeClient(serverId);
-  const draftId = useMemo(() => generateDraftId(), []);
-  const tabId = `simfleet-draft-${serverId}`;
-  const draftStoreKey = useMemo(
-    () => buildDraftStoreKey({ serverId, agentId: tabId, draftId }),
-    [serverId, tabId, draftId],
+  const buildOptions = useCallback(
+    (input: DockDraftChatAgentInput) =>
+      buildSimCreateOptions({ ...input, serverId, devices, selected }),
+    [devices, selected, serverId],
   );
-  const draftInput = useAgentInputDraft({
-    draftKey: draftStoreKey,
-    composer: {
-      initialServerId: serverId,
-      initialValues: { workingDir: cwd },
-      isVisible: true,
-      lockedWorkingDir: cwd,
-    },
-  });
-  const composerState = draftInput.composerState;
-
-  const { isSubmitting, handleCreateFromInput } = useDraftAgentCreateFlow<
-    null,
-    AgentSnapshotPayload
-  >({
-    draftId,
-    getPendingServerId: () => serverId,
-    onBeforeSubmit: async () => {
-      await composerState?.persistFormPreferences?.();
-      if (isWeb) {
-        (document.activeElement as HTMLElement | null)?.blur?.();
-      }
-      Keyboard.dismiss();
-    },
-    buildDraftAgent: () => null,
-    createRequest: async ({ attempt, text, images, attachments, cwd: submitCwd }) => {
-      if (!client) throw new Error("Host disconnected");
-      const provider = composerState?.selectedProvider;
-      if (!provider) throw new Error("Select a model first");
-      const imagesData = await encodeImages(images);
-      const options = buildSimCreateOptions({
-        provider,
-        cwd: submitCwd,
-        serverId,
-        devices,
-        selected,
-        text,
-        clientMessageId: attempt.clientMessageId,
-        modeId: resolveModeId(
-          (composerState?.modeOptions ?? []).map((m) => m.id),
-          composerState?.selectedMode ?? "",
-        ),
-        model: composerState?.effectiveModelId || undefined,
-        thinkingOptionId: composerState?.effectiveThinkingOptionId || undefined,
-        featureValues: composerState?.providerOptions,
-        images: imagesData,
-        attachments: Array.isArray(attachments) ? attachments : undefined,
-      });
-      // Its own workspace in the project, so the chat is listed under the project.
-      const home = await createDockWorkspace({
-        client,
-        serverId,
-        cwd: options.cwd ?? submitCwd,
-        title: options.title ?? undefined,
-      });
-      options.workspaceId = home.workspaceId;
-      options.cwd = home.cwd;
-      const result = await client.createAgent(options);
-      return { agentId: result.id, result };
-    },
-    onCreateSuccess: ({ result }) => {
-      draftInput.clear("sent");
-      const workspaceId =
-        typeof (result as { workspaceId?: unknown }).workspaceId === "string"
-          ? (result as { workspaceId: string }).workspaceId
-          : null;
-      onCreated({ serverId, agentId: result.id, workspaceId });
-    },
-  });
-
-  const agentControls = useMemo(
-    () => (composerState ? { ...composerState.agentControls, disabled: isSubmitting } : undefined),
-    [composerState, isSubmitting],
+  const handleCreated = useCallback(
+    (result: AgentSnapshotPayload) =>
+      onCreated({ serverId, agentId: result.id, workspaceId: result.workspaceId ?? null }),
+    [onCreated, serverId],
   );
-
-  if (!composerState) {
-    return <View style={styles.container} />;
-  }
-
   return (
-    <View style={styles.container}>
-      <Composer
-        agentId={tabId}
-        serverId={serverId}
-        isPaneFocused={isPaneFocused}
-        onSubmitMessage={handleCreateFromInput}
-        isSubmitLoading={isSubmitting}
-        blurOnSubmit
-        textSource={draftInput.textSource}
-        textReplacement={draftInput.textReplacement}
-        onChangeText={draftInput.editText}
-        attachments={draftInput.attachments}
-        onChangeAttachments={draftInput.setAttachments}
-        cwd={composerState.workingDir}
-        clearDraft={draftInput.clear}
-        autoFocus={isPaneFocused}
-        autoFocusKey={String(draftInput.attachmentFocusRequestId)}
-        commandDraft={composerState.commandDraft}
-        agentControls={agentControls}
-      />
-    </View>
+    <DockDraftChat
+      serverId={serverId}
+      tabId={`simfleet-draft-${serverId}`}
+      cwd={cwd}
+      isPaneFocused={isPaneFocused}
+      dockWorkspace
+      buildOptions={buildOptions}
+      onCreated={handleCreated}
+    />
   );
 }
-
-const styles = StyleSheet.create((_theme: Theme) => ({
-  container: {
-    flex: 1,
-    justifyContent: "flex-end",
-  },
-}));

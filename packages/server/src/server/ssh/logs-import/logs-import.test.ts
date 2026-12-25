@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -264,6 +264,59 @@ describe("session logs (spec 25.8)", () => {
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1024);
     expect(text.endsWith("line 200\n")).toBe(true);
     expect(text.includes("line 1\n")).toBe(false);
+  });
+
+  it("reports a log write that fails while the terminal prints, without a stray rejection", async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", record);
+    try {
+      const errors: Array<{ serverId: string; message: string }> = [];
+      const logs = new SessionLogService({
+        sshHome,
+        now: () => clock,
+        onError: (error, serverId) => errors.push({ serverId, message: String(error) }),
+      });
+      await logs.setEnabled("srv_a1b2c3", true);
+      const recorder = await logs.startRecording("srv_a1b2c3");
+      if (!recorder) throw new Error("recording did not start");
+      // The log file turns read-only under the recorder (disk trouble, a user's chmod).
+      await chmod(path.join(sshHome, "logs", "srv_a1b2c3.log"), 0o400);
+      recorder.write("first line\r\n");
+      recorder.write("second line\r\n");
+      await recorder.close();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors[0]?.serverId).toBe("srv_a1b2c3");
+      expect(errors[0]?.message).toContain("EACCES");
+    } finally {
+      process.off("unhandledRejection", record);
+    }
+  });
+
+  it("reports a recording that cannot start instead of rejecting the terminal hook", async () => {
+    const errors: string[] = [];
+    const logs = new SessionLogService({
+      sshHome,
+      now: () => clock,
+      onError: (error) => errors.push(String(error)),
+    });
+    await logs.setEnabled("srv_a1b2c3", true);
+    // The recent log path is taken by a directory, so starting the recording fails.
+    await mkdir(path.join(sshHome, "logs", "srv_a1b2c3.log"), { recursive: true });
+    const outputs: Array<(data: string) => void> = [];
+    await expect(
+      logs.record("srv_a1b2c3", {
+        tapOutput: (listener) => {
+          outputs.push(listener);
+          return () => undefined;
+        },
+        onExit: () => undefined,
+      }),
+    ).resolves.toBeUndefined();
+    expect(errors).toHaveLength(1);
+    expect(outputs).toEqual([]);
   });
 });
 

@@ -1,15 +1,7 @@
-import { useMemo } from "react";
-import { Keyboard, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { useCallback } from "react";
 import {
-  Composer,
-  useAgentInputDraft,
-  useDraftAgentCreateFlow,
-  buildDraftStoreKey,
-  generateDraftId,
-  useHostRuntimeClient,
-  encodeImages,
-  isWeb,
+  DockDraftChat,
+  type DockDraftChatAgentInput,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
 import { type AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import { type CreateAgentRequestOptions } from "@jagentdesk/client/internal/daemon-client";
@@ -22,23 +14,31 @@ import {
   type JiraAssistantContext,
 } from "./context";
 
-// The Jira assistant before its agent exists: the real agent composer; the agent is created on
+// The Jira assistant before its agent exists: the shared dock draft chat; the agent is created on
 // the first message with the Jira system prompt and labels (same flow as the Forge assistant).
 
-type ComposerState = ReturnType<typeof useAgentInputDraft>["composerState"];
-
-/** Model, mode, thinking and feature choices from the composer, as createAgent options. */
-function composerOverrides(state: ComposerState): Partial<CreateAgentRequestOptions> {
-  if (!state) return {};
-  const modeIds = state.modeOptions.map((mode) => mode.id);
-  const overrides: Partial<CreateAgentRequestOptions> = {};
-  if (modeIds.length > 0) {
-    overrides.modeId = modeIds.includes(state.selectedMode) ? state.selectedMode : modeIds[0];
-  }
-  if (state.effectiveModelId) overrides.model = state.effectiveModelId;
-  if (state.effectiveThinkingOptionId) overrides.thinkingOptionId = state.effectiveThinkingOptionId;
-  if (state.providerOptions) overrides.featureValues = state.providerOptions;
-  return overrides;
+function buildJiraCreateOptions(
+  context: JiraAssistantContext,
+  input: DockDraftChatAgentInput,
+): CreateAgentRequestOptions {
+  const options: CreateAgentRequestOptions = {
+    provider: input.provider,
+    cwd: input.cwd,
+    systemPrompt: buildJiraAssistantSystemPrompt(context),
+    labels: {
+      [JIRA_ASSISTANT_LABEL]: "true",
+      [JIRA_ASSISTANT_SCOPE_LABEL]: jiraAssistantScope(context),
+    },
+    clientMessageId: input.clientMessageId,
+    title: jiraAssistantTitle(context, input.text),
+    ...(input.text ? { initialPrompt: input.text } : {}),
+  };
+  if (input.modeId) options.modeId = input.modeId;
+  if (input.model) options.model = input.model;
+  if (input.thinkingOptionId) options.thinkingOptionId = input.thinkingOptionId;
+  if (input.featureValues) options.featureValues = input.featureValues;
+  if (input.attachments && input.attachments.length > 0) options.attachments = input.attachments;
+  return options;
 }
 
 export function JiraAssistantDraft({
@@ -52,99 +52,26 @@ export function JiraAssistantDraft({
   cwd: string;
   onCreated: (input: { agentId: string; workspaceId: string | null }) => void;
 }) {
-  const client = useHostRuntimeClient(serverId);
-  const draftId = useMemo(() => generateDraftId(), []);
-  const tabId = "jira-assistant-draft";
-  const draftStoreKey = useMemo(
-    () => buildDraftStoreKey({ serverId, agentId: tabId, draftId }),
-    [serverId, draftId],
+  const buildOptions = useCallback(
+    (input: DockDraftChatAgentInput) => buildJiraCreateOptions(context, input),
+    [context],
   );
-  const draftInput = useAgentInputDraft({
-    draftKey: draftStoreKey,
-    composer: {
-      initialServerId: serverId,
-      initialValues: { workingDir: cwd },
-      isVisible: true,
-      lockedWorkingDir: cwd,
-    },
-  });
-  const composerState = draftInput.composerState;
-
-  const { isSubmitting, handleCreateFromInput } = useDraftAgentCreateFlow<
-    null,
-    AgentSnapshotPayload
-  >({
-    draftId,
-    getPendingServerId: () => serverId,
-    onBeforeSubmit: async () => {
-      await composerState?.persistFormPreferences?.();
-      if (isWeb) (document.activeElement as HTMLElement | null)?.blur?.();
-      Keyboard.dismiss();
-    },
-    buildDraftAgent: () => null,
-    createRequest: async ({ attempt, text, images, attachments, cwd: submitCwd }) => {
-      if (!client) throw new Error("Host disconnected");
-      const provider = composerState?.selectedProvider;
-      if (!provider) throw new Error("Select a model first");
-      const options: CreateAgentRequestOptions = {
-        provider,
-        cwd: submitCwd,
-        systemPrompt: buildJiraAssistantSystemPrompt(context),
-        labels: {
-          [JIRA_ASSISTANT_LABEL]: "true",
-          [JIRA_ASSISTANT_SCOPE_LABEL]: jiraAssistantScope(context),
-        },
-        clientMessageId: attempt.clientMessageId,
-        title: jiraAssistantTitle(context, text),
-        ...(text ? { initialPrompt: text } : {}),
-        ...composerOverrides(composerState),
-      };
-      const imagesData = await encodeImages(images);
-      if (imagesData && imagesData.length > 0) options.images = imagesData;
-      if (Array.isArray(attachments) && attachments.length > 0) options.attachments = attachments;
-      const result = await client.createAgent(options);
-      return { agentId: result.id, result };
-    },
-    onCreateSuccess: ({ result }) => {
-      draftInput.clear("sent");
-      const workspaceId =
-        typeof (result as { workspaceId?: unknown }).workspaceId === "string"
-          ? (result as { workspaceId: string }).workspaceId
-          : null;
-      onCreated({ agentId: result.id, workspaceId });
-    },
-  });
-
-  const agentControls = useMemo(
-    () => (composerState ? { ...composerState.agentControls, disabled: isSubmitting } : undefined),
-    [composerState, isSubmitting],
+  const handleCreated = useCallback(
+    (result: AgentSnapshotPayload) =>
+      onCreated({ agentId: result.id, workspaceId: result.workspaceId ?? null }),
+    [onCreated],
   );
-  if (!composerState) return <View style={styles.container} />;
   return (
-    <View style={styles.container} testID="jira-assistant-draft">
-      <Composer
-        agentId={tabId}
-        serverId={serverId}
-        isPaneFocused
-        onSubmitMessage={handleCreateFromInput}
-        isSubmitLoading={isSubmitting}
-        blurOnSubmit
-        textSource={draftInput.textSource}
-        textReplacement={draftInput.textReplacement}
-        onChangeText={draftInput.editText}
-        attachments={draftInput.attachments}
-        onChangeAttachments={draftInput.setAttachments}
-        cwd={composerState.workingDir}
-        clearDraft={draftInput.clear}
-        autoFocus
-        autoFocusKey={String(draftInput.attachmentFocusRequestId)}
-        commandDraft={composerState.commandDraft}
-        agentControls={agentControls}
-      />
-    </View>
+    <DockDraftChat
+      serverId={serverId}
+      tabId="jira-assistant-draft"
+      cwd={cwd}
+      isPaneFocused
+      autoFocus
+      testID="jira-assistant-draft"
+      dockWorkspace={false}
+      buildOptions={buildOptions}
+      onCreated={handleCreated}
+    />
   );
 }
-
-const styles = StyleSheet.create(() => ({
-  container: { flex: 1, justifyContent: "flex-end" },
-}));

@@ -9,12 +9,12 @@ import invariant from "tiny-invariant";
 import { Composer } from "@/composer";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { ComposerImportPill } from "@/composer/draft/import-pill";
-import { AgentStreamView } from "@/agent-stream/view";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
 import { useAgentInputDraft } from "@/composer/draft/input-draft";
 import type { CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "@/composer/draft/create-flow";
-import { resolveTurnPresentation, TURN_LIVENESS_IDLE } from "@/timeline/turn-liveness";
+import { buildPendingDraftAgent } from "@/composer/draft/pending-agent";
+import { DraftPendingConversation } from "@/composer/draft/pending-conversation";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-draft-agent-config";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
@@ -33,7 +33,6 @@ import {
   shouldAllowEmptyDraftText,
   validateDraftSubmission,
 } from "@/composer/draft/workspace-tab-core";
-import type { AgentCapabilityFlags } from "@jagentdesk/protocol/agent-types";
 import type { AgentSnapshotPayload } from "@jagentdesk/protocol/messages";
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import type { AttachmentMetadata, WorkspaceComposerAttachment } from "@/attachments/types";
@@ -45,16 +44,6 @@ import {
 import { COMPACT_CONTENT_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import type { WorkspaceDraftTabSetup } from "@/workspace-tabs/model";
-
-const EMPTY_PENDING_PERMISSIONS = new Map();
-const DRAFT_CAPABILITIES: AgentCapabilityFlags = {
-  supportsStreaming: true,
-  supportsSessionPersistence: false,
-  supportsDynamicModes: false,
-  supportsMcpServers: false,
-  supportsReasoningStream: false,
-  supportsToolInvocations: false,
-};
 
 interface AutoSubmitConfig {
   provider: string;
@@ -274,31 +263,17 @@ function buildDraftAgentSnapshot(input: {
   if (!provider) {
     throw new Error(input.selectModelMessage);
   }
-  return {
+  return buildPendingDraftAgent({
     serverId,
-    id: tabId,
-    provider,
-    status: "running",
-    activeTurn: null,
-    createdAt: now,
-    updatedAt: now,
-    lastUserMessageAt: now,
-    lastActivityAt: now,
-    capabilities: DRAFT_CAPABILITIES,
-    currentModeId: modeId,
-    availableModes: [],
-    pendingPermissions: [],
-    persistence: null,
-    runtimeInfo: { provider, sessionId: null, model, modeId },
-    title: "Agent",
+    tabId,
     cwd: workspaceDirectory,
+    timestamp: now,
+    provider,
     model,
-    controls: composerState.agentControls.optionControls?.controls,
-    options: composerState.agentControls.options,
     thinkingOptionId,
-    parentAgentId: null,
-    labels: {},
-  };
+    modeId,
+    agentControls: composerState.agentControls,
+  });
 }
 
 function buildDraftInitialValues(input: {
@@ -577,10 +552,6 @@ export function WorkspaceDraftAgentTab({
       onCreated(result);
     },
   });
-  const turnPresentation = useMemo(
-    () => resolveTurnPresentation(TURN_LIVENESS_IDLE, pendingMessageSubmissions.length > 0),
-    [pendingMessageSubmissions],
-  );
 
   const isReadyForPendingAutoSubmit = Boolean(
     pendingAutoSubmit &&
@@ -647,6 +618,14 @@ export function WorkspaceDraftAgentTab({
     focusInputRef.current?.();
   }, []);
   const importPillPress = resolveImportPillPress(onOpenImportSheet, isSubmitting);
+  const draftEmptyView = useMemo(
+    () => (
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.configScrollContent}>
+        <View style={styles.configSection}></View>
+      </ScrollView>
+    ),
+    [],
+  );
   const composerAgentControls = useMemo(
     () => ({
       ...composerState.agentControls,
@@ -659,28 +638,15 @@ export function WorkspaceDraftAgentTab({
     <FileDropZone style={styles.container}>
       <ComposerDock fullscreen={fullscreen}>
         <View style={styles.contentContainer}>
-          {isSubmitting && draftAgent ? (
-            <View style={styles.streamContainer}>
-              <AgentStreamView
-                agentId={tabId}
-                serverId={serverId}
-                context={draftAgent}
-                isAuthoritativeHistoryReady={false}
-                streamItems={submittedStreamItems}
-                pendingMessageSubmissions={pendingMessageSubmissions}
-                turnPresentation={turnPresentation}
-                pendingPermissions={EMPTY_PENDING_PERMISSIONS}
-                onOpenWorkspaceFile={onOpenWorkspaceFile}
-              />
-            </View>
-          ) : (
-            <ScrollView
-              style={styles.scrollView}
-              contentContainerStyle={styles.configScrollContent}
-            >
-              <View style={styles.configSection}></View>
-            </ScrollView>
-          )}
+          <DraftPendingConversation
+            serverId={serverId}
+            tabId={tabId}
+            draftAgent={isSubmitting ? draftAgent : null}
+            streamItems={submittedStreamItems}
+            pendingMessageSubmissions={pendingMessageSubmissions}
+            onOpenWorkspaceFile={onOpenWorkspaceFile}
+            empty={draftEmptyView}
+          />
         </View>
 
         <View style={animatedStaticStyles.inputAreaWrapper} onLayout={onInputAreaLayout}>
@@ -740,9 +706,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface0,
   },
   contentContainer: {
-    flex: 1,
-  },
-  streamContainer: {
     flex: 1,
   },
   scrollView: {

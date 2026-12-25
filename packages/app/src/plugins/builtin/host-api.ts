@@ -56,6 +56,7 @@ export { CLUSTER_AGENT_LABEL } from "@/utils/dock-agents";
 export { Composer } from "@/composer";
 export { useAgentInputDraft } from "@/composer/draft/input-draft";
 export { useDraftAgentCreateFlow } from "@/composer/draft/create-flow";
+export { DockDraftChat, type DockDraftChatAgentInput } from "@/composer/draft/dock-chat";
 export { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
 export { encodeImages } from "@/utils/encode-images";
 export { navigateToAgent } from "@/utils/navigate-to-agent";

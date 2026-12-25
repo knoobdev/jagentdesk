@@ -218,6 +218,12 @@ function requireResolvedWorkspaceId(workspaceId: string | undefined): string {
   return workspaceId;
 }
 
+/** Mirrors the agent manager: blank and "default" mean the provider's default model. */
+function hasChosenModel(model: string | null | undefined): boolean {
+  const trimmed = model?.trim();
+  return Boolean(trimmed) && trimmed !== "default";
+}
+
 export function formatProviderModel(provider: string, model: string | null | undefined): string {
   if (!model || provider.includes("/")) {
     return provider;
@@ -358,6 +364,11 @@ async function resolveSessionCreateAgent(
     modeId: resolvedCreateConfig.modeId,
     providerOptions: resolvedCreateConfig.providerOptions,
   };
+  // Without a model the agent manager would ask the provider for the folder's catalogue a second
+  // time to find its default; the lookup above has just loaded it (B15).
+  if (!hasChosenModel(sessionConfig.model) && resolvedCreateConfig.defaultModelId) {
+    sessionConfig.model = resolvedCreateConfig.defaultModelId;
+  }
   const prompt = await resolveAgentPrompt({
     jagentdeskHome: dependencies.jagentdeskHome,
     text: trimmedPrompt ?? "",
