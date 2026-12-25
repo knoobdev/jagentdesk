@@ -13,3 +13,16 @@ export function effectiveBackground(
   if (background !== true) return false;
   return !serverId || getRemoteParentServerId(labels, serverId) === null;
 }
+
+/**
+ * The `background` a create request may ask for here, for the agent and for the workspace made
+ * for it: `true` from another host's agent (an older daemon still sends it) becomes `false`.
+ * `undefined` still means "inherit".
+ */
+export function requestedBackground(
+  requested: boolean | undefined,
+  labels: Record<string, string> | undefined,
+  serverId: string | undefined,
+): boolean | undefined {
+  return requested === true ? effectiveBackground(true, labels, serverId) : requested;
+}

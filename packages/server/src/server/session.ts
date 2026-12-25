@@ -158,6 +158,7 @@ import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-regist
 import { getErrorMessage, getErrorMessageOr } from "@jagentdesk/protocol/error-utils";
 import { getAgentStatusPriority } from "@jagentdesk/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels, isSubagentOnHost } from "@jagentdesk/protocol/agent-labels";
+import { requestedBackground } from "./agent/effective-background.js";
 import {
   type WorkspaceGitRuntimeSnapshot,
   type WorkspaceGitService,
@@ -5852,6 +5853,8 @@ export class Session {
         throw new Error("Session is not authorized to create an agent");
       }
       const agentInput = request.agent;
+      // A workspace created together with another host's agent is visible too (spec 39.4).
+      const background = requestedBackground(request.background, agentInput?.labels, this.serverId);
       const creation = await this.creationService.create(
         {
           kind: "workspace",
@@ -5866,6 +5869,7 @@ export class Session {
             const descriptor = await this.createRequestedWorkspace(
               {
                 ...request,
+                background,
                 firstAgentContext: agentInput
                   ? { prompt: agentInput.initialPrompt, attachments: agentInput.attachments }
                   : request.firstAgentContext,
@@ -6003,10 +6007,15 @@ export class Session {
   }
 
   private async createSessionAgent(
-    msg: CreateAgentRequestMessage,
+    request: CreateAgentRequestMessage,
     agentId?: string,
     onAgentReady?: (agent: AgentSnapshotPayload) => Promise<void>,
   ): Promise<CreatedAgent> {
+    // Decided once for the agent and every workspace this request creates (spec 39.4).
+    const msg = {
+      ...request,
+      background: requestedBackground(request.background, request.labels, this.serverId),
+    };
     const {
       config,
       worktreeName,
