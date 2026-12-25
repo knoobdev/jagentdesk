@@ -449,6 +449,10 @@ parentAgentId === thisAgent.id  AND  !archivedAt
 
 - **Provider subagents** are child executions owned by Claude, Codex, OpenCode, Pi, OMP, or a plugin provider. They are not inserted into `AgentManager` as managed agents. Providers emit a separate descriptor and timeline stream through `agent.provider_subagents.*`; the client keeps that state outside the normal agent store and merges only the presentation rows into the track.
 
+Children on other hosts and agents this one called there sit in the same panel under per-host tabs;
+see [connected-hosts.md](connected-hosts.md#in-the-app). Within a tab the order is needs
+permission, running, then most recent activity.
+
 Clicking either kind opens a workspace tab. A JAgentDesk subagent tab is a normal interactive agent pane. A provider subagent tab is a read-only timeline pane with no composer, archive, detach, rewind, or fork actions. Both panes use `AgentStreamView`, so message, reasoning, tool-call, and layout rendering stay identical.
 
 Provider timelines use the same structural timeline item format but deliberately have a separate lifecycle and transport. A provider thread/session identifier is not a JAgentDesk agent identifier, and closing its tab is always layout-only.

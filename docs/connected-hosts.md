@@ -108,10 +108,26 @@ the host list. The host layout then redirects whoever was looking at it, as for 
 Direct connections and routes through other origins are untouched. Only a directory A delivered
 counts: an offline A or a failed request removes nothing.
 
-Children on another host show in the parent's Subagents track with their host label. Every other
-agent the caller reached with `create_agent` or `send_agent_prompt` shows in the same track as a
-"Remote calls" row, from A's `hosts.calls.*` list and never from the timeline. Those calls count in the
-pill's states like children; a `host_unavailable` call has no known outcome and earns no mark. Opening
+The track panel has one tab per host (`packages/app/src/subagents/track-tabs.ts`): "This host" first,
+then every other host with an agent in the chat, by label. A host's tab holds its children and every
+other agent the caller reached there with `create_agent` or `send_agent_prompt`, the latter from A's
+`hosts.calls.*` list and never from the timeline. A target that is also a child gets one row. Calls
+count in the pill's states like children; a `host_unavailable` call has no known outcome and earns no
+mark. One host draws no tab row. Every tab's list stays mounted so each keeps its scroll, and the list
+area is as tall as the tallest tab so switching never resizes the popover. Opening
 either kind uses the destination's ordinary session and navigation, choosing a direct connection when
 available or the discovered route through A. A `host_unavailable` row, or a host the app has no
 live connection to, shows a notice instead of a cached copy, also for a call that already finished.
+
+A child is a subagent only on the host its parent runs on: `isSubagentOnHost` in
+`packages/protocol/src/agent-labels.ts` is the one rule, for the daemon (attention, notifications,
+History's `excludeSubagents`) and the app (`normalizeAgentSnapshot` keeps `parentAgentId` only for a
+local parent). An agent A created on B is a root agent on B everywhere, at once, and shows "From A".
+Do not test `isDelegatedAgent` to hide an agent: it is true for those children too. Archive cascade
+only ever walks local records, so it does not change.
+
+The project list never narrows itself. `focusHost` (notifications, the sidebar footer's host picker,
+plugins) sets the footer's own `currentHost` and adds the target to a filter that is on; only the
+display menu removes a host. While the filter hides a host, "Showing N of M hosts" sits under
+Projects with "Show all". `sidebar-view` v5 cleared stored filters once, because older versions wrote
+them on navigation.
