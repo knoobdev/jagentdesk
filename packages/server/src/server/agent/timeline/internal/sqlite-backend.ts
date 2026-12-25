@@ -558,6 +558,19 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
   }
 
+  rowSeqsOfType(scope: TimelineScope, itemType: AgentTimelineItem["type"]): number[] {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      return sql
+        .all<{ seq_end: number }>(
+          `SELECT seq_end FROM timeline_rows WHERE ${ACTIVE} AND item_type = ? ORDER BY seq_start`,
+          id,
+          itemType,
+        )
+        .map((record) => record.seq_end);
+    });
+  }
+
   lastItem(scope: TimelineScope): AgentTimelineItem | null {
     return this.database.read((sql) => {
       const record = requireScope(sql, scope);

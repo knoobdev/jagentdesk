@@ -102,6 +102,11 @@ export class AgentTimelineStore {
     return this.timeline.lastRowOfType(root(agentId), itemType);
   }
 
+  /** The `seq` of every row of a type, oldest first, read without the rows. */
+  getRowSeqsOfType(agentId: string, itemType: AgentTimelineItem["type"]): number[] {
+    return this.timeline.rowSeqsOfType(root(agentId), itemType);
+  }
+
   /** The user prompt rows, read without the rest of the history. */
   getPromptRows(agentId: string): ProjectedTimelineRow[] {
     return this.timeline.readPromptRows(root(agentId));

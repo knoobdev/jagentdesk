@@ -305,6 +305,14 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
     return row ? cloneRow(row) : null;
   }
 
+  rowSeqsOfType(scope: TimelineScope, itemType: AgentTimelineItem["type"]): number[] {
+    const seqs: number[] = [];
+    for (const row of this.requireState(scope).projection.getRows()) {
+      if (row.item.type === itemType) seqs.push(row.seq);
+    }
+    return seqs;
+  }
+
   lastItem(scope: TimelineScope): AgentTimelineItem | null {
     const state = this.requireState(scope);
     return state.projection.getLastItem(state.nextSeq - 1);

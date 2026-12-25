@@ -198,6 +198,10 @@ export class AgentTimeline {
     return this.backendFor(scope).lastRowOfType(scope, itemType);
   }
 
+  rowSeqsOfType(scope: TimelineScope, itemType: AgentTimelineItem["type"]): number[] {
+    return this.backendFor(scope).rowSeqsOfType(scope, itemType);
+  }
+
   /** The active user prompt rows, read without replies or tool output (the chat outline). */
   readPromptRows(scope: TimelineScope): ProjectedTimelineRow[] {
     return this.backendFor(scope).promptRows(scope);

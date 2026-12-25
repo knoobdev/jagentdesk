@@ -826,6 +826,13 @@ function countUserTurns(rows: readonly LedgerTimelineRow[], afterSeq: number): n
   return rows.filter((row) => row.seq > afterSeq && row.item.type === "user_message").length;
 }
 
+/** How many of the seqs are after `afterSeq`. */
+function countAfter(seqs: readonly number[], afterSeq: number): number {
+  let count = 0;
+  for (const seq of seqs) if (seq > afterSeq) count += 1;
+  return count;
+}
+
 /** Demand paging (spec 49 §3): hard caps on one `jagentdesk_read_rolled_over_transcript` call. */
 const ROLLED_OVER_TRANSCRIPT_MAX_CHARS = 50_000;
 const ROLLED_OVER_TRANSCRIPT_MAX_ROWS = 500;
@@ -4269,7 +4276,7 @@ export class AgentManager {
     if (!agent) return null;
     // Read the history before the first await: the agent may be deleted while this waits.
     const lastToolCall = this.timelineStore.getLastRowOfType(agentId, "tool_call");
-    const promptRows = this.timelineStore.getPromptRows(agentId);
+    const promptSeqs = this.timelineStore.getRowSeqsOfType(agentId, "user_message");
     const state = await this.registry?.get(agentId);
     const usage = agent.lastUsage;
     const usageTokens =
@@ -4295,7 +4302,7 @@ export class AgentManager {
       ledgerFresh: await this.isLedgerFresh(agentId, lastToolCall),
       autoRolloverState,
       turnsSinceAutoRollover: autoRolloverState
-        ? countUserTurns(promptRows, autoRolloverState.seq)
+        ? countAfter(promptSeqs, autoRolloverState.seq)
         : null,
     };
   }
@@ -4647,7 +4654,7 @@ export class AgentManager {
   async getSessionLedger(agentId: string): Promise<SessionLedgerView> {
     const agent = this.requireAgent(agentId);
     // Read before the first await: the agent may be deleted while this waits.
-    const promptRows = this.timelineStore.getPromptRows(agentId);
+    const promptSeqs = this.timelineStore.getRowSeqsOfType(agentId, "user_message");
     const facts = await this.ledgerFacts.read(agentId, agent.cwd);
     const [ledger, markdown, record] = await Promise.all([
       this.continuity.read(agentId),
@@ -4675,7 +4682,7 @@ export class AgentManager {
       provider: agent.provider,
       model: agent.config.model ?? agent.runtimeInfo?.model ?? null,
       sessionId: agent.persistence?.sessionId ?? null,
-      turns: (previousCurrent?.turns ?? 0) + countUserTurns(promptRows, enteredAtSeq),
+      turns: (previousCurrent?.turns ?? 0) + countAfter(promptSeqs, enteredAtSeq),
       lastUsedAt: (agent.lastUserMessageAt ?? agent.updatedAt).toISOString(),
       current: true,
     });

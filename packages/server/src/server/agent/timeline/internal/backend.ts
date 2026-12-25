@@ -215,6 +215,8 @@ export interface AgentTimelineBackend {
     scope: TimelineScope,
     itemType: AgentTimelineItem["type"],
   ): ProjectedTimelineRow | null;
+  /** The `seq` of every active row of the type, oldest first, read without the rows. */
+  rowSeqsOfType(scope: TimelineScope, itemType: AgentTimelineItem["type"]): number[];
   lastItem(scope: TimelineScope): AgentTimelineItem | null;
   /** The trailing run of assistant messages joined, skipping later non-assistant rows. */
   lastAssistantMessage(scope: TimelineScope): string | null;
