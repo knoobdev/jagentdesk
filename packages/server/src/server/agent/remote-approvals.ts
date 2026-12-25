@@ -208,8 +208,8 @@ export class RemoteApprovalStore {
   grant(scope: RemoteApprovalScope, target: RemoteApprovalTarget): Promise<RemoteApprovalRule> {
     if (!isRemoteApprovalTargetKey(target.key))
       return Promise.reject(new Error("Invalid remote approval target"));
-    return this.mutate(() => {
-      const existing = this.state.rules.find(
+    return this.mutate((draft) => {
+      const existing = draft.rules.find(
         (rule) => rule.target.key === target.key && sameScope(rule.scope, scope),
       );
       if (existing) {
@@ -223,15 +223,15 @@ export class RemoteApprovalStore {
         createdAt_ms: this.now(),
         lastUsedAt_ms: null,
       };
-      this.state.rules.push(rule);
+      draft.rules.push(rule);
       return { ...rule };
     });
   }
 
   /** Removing a rule that no longer exists succeeds (spec 07.5.12). */
   remove(ruleId: string): Promise<void> {
-    return this.mutate(() => {
-      this.state.rules = this.state.rules.filter((rule) => rule.id !== ruleId);
+    return this.mutate((draft) => {
+      draft.rules = draft.rules.filter((rule) => rule.id !== ruleId);
     });
   }
 
@@ -242,34 +242,39 @@ export class RemoteApprovalStore {
       !this.state.rules.some((rule) => rule.scope.kind === "chat" && rule.scope.agentId === agentId)
     )
       return;
-    await this.mutate(() => {
-      this.state.rules = this.state.rules.filter(
+    await this.mutate((draft) => {
+      draft.rules = draft.rules.filter(
         (rule) => !(rule.scope.kind === "chat" && rule.scope.agentId === agentId),
       );
     });
   }
 
   setBypass(bypass: boolean): Promise<void> {
-    return this.mutate(() => {
-      this.state.bypass = bypass;
+    return this.mutate((draft) => {
+      draft.bypass = bypass;
     });
   }
 
   markUsed(ruleId: string): Promise<void> {
-    return this.mutate(() => {
-      const rule = this.state.rules.find((candidate) => candidate.id === ruleId);
+    return this.mutate((draft) => {
+      const rule = draft.rules.find((candidate) => candidate.id === ruleId);
       if (rule) rule.lastUsedAt_ms = this.now();
     });
   }
 
-  private mutate<T>(change: () => T): Promise<T> {
+  /**
+   * Applies `change` to a copy, saves the copy, and only then makes it the state: a change whose
+   * write failed never takes effect (a rule or bypass not on, a removed rule still listed).
+   */
+  private mutate<T>(change: (draft: RemoteApprovalsState) => T): Promise<T> {
     const result = this.queue.then(async () => {
       await this.load();
-      const before = JSON.stringify(this.state);
-      const value = change();
-      if (JSON.stringify(this.state) !== before) {
-        await this.persist();
-        const snapshot = cloneState(this.state);
+      const draft = cloneState(this.state);
+      const value = change(draft);
+      if (JSON.stringify(draft) !== JSON.stringify(this.state)) {
+        await this.persist(draft);
+        this.state = draft;
+        const snapshot = cloneState(draft);
         for (const listener of this.listeners) listener(snapshot);
       }
       return value;
@@ -281,12 +286,12 @@ export class RemoteApprovalStore {
     return result;
   }
 
-  private async persist(): Promise<void> {
+  private async persist(state: RemoteApprovalsState): Promise<void> {
     const temp = join(this.options.home, `.${REMOTE_APPROVALS_FILE}.${randomUUID()}.tmp`);
     try {
       const handle = await open(temp, "wx", 0o600);
       try {
-        await handle.writeFile(JSON.stringify(this.state, null, 2));
+        await handle.writeFile(JSON.stringify(state, null, 2));
         await handle.sync();
       } finally {
         await handle.close();

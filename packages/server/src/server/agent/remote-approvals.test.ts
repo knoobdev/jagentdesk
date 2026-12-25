@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -136,6 +136,62 @@ describe("RemoteApprovalStore", () => {
     await store.setBypass(true);
     await store.setBypass(false);
     expect(seen).toEqual([true, false]);
+  });
+});
+
+describe("RemoteApprovalStore when the file cannot be written", () => {
+  let home: string;
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "remote-approvals-ro-"));
+  });
+  afterEach(async () => {
+    await chmod(home, 0o700);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  /** Every later write fails: the temp file cannot be created in a read-only home. */
+  async function breakWrites(): Promise<void> {
+    await chmod(home, 0o500);
+  }
+
+  it("a grant that failed to save is not active", async () => {
+    const store = new RemoteApprovalStore({ home });
+    await store.load();
+    await breakWrites();
+    await expect(store.grant({ kind: "host" }, PC)).rejects.toThrow();
+    expect(await store.decide(PC.key, ["agent-a"])).toBeNull();
+    expect((await store.snapshot()).rules).toEqual([]);
+  });
+
+  it("a bypass that failed to save is not on", async () => {
+    const store = new RemoteApprovalStore({ home });
+    await store.load();
+    await breakWrites();
+    await expect(store.setBypass(true)).rejects.toThrow();
+    expect(await store.decide(PC.key, ["agent-a"])).toBeNull();
+    expect((await store.snapshot()).bypass).toBe(false);
+  });
+
+  it("a remove that failed to save leaves the rule listed and in force", async () => {
+    const store = new RemoteApprovalStore({ home });
+    const rule = await store.grant({ kind: "chat", agentId: "chat-a" }, PC);
+    const seen: number[] = [];
+    store.observe((state) => seen.push(state.rules.length));
+    await breakWrites();
+    await expect(store.remove(rule.id)).rejects.toThrow();
+    await expect(store.removeChat("chat-a")).rejects.toThrow();
+    expect((await store.snapshot()).rules.map((kept) => kept.id)).toEqual([rule.id]);
+    expect(await store.decide(PC.key, ["chat-a"])).toMatchObject({ kind: "rule" });
+    expect(seen).toEqual([]);
+  });
+
+  it("a label refresh that failed to save keeps the old label", async () => {
+    const store = new RemoteApprovalStore({ home });
+    await store.grant({ kind: "host" }, PC);
+    await breakWrites();
+    await expect(store.grant({ kind: "host" }, { ...PC, label: "Renamed" })).rejects.toThrow();
+    expect((await store.snapshot()).rules[0]!.target.label).toBe(PC.label);
   });
 });
 
