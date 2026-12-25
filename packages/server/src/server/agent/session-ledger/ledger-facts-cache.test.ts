@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import pino from "pino";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentTimelineItem, ToolCallDetail } from "../agent-sdk-types.js";
 import { AgentTimelineStore } from "../agent-timeline-store.js";
 import { AgentTimeline } from "../timeline/index.js";
@@ -375,6 +375,57 @@ describe.each(TIMELINE_CONTRACT_BACKENDS)("LedgerFactsCache on the $name backend
     const result = await cache.read(AGENT, CWD);
     expect(result.facts).toEqual(factsFromAllRows(store));
     expect(result.facts.commands[0]).toMatchObject({ exitCode: 1, failed: true });
+  });
+
+  describe("a read that fails", () => {
+    const unhandled: unknown[] = [];
+    function recordUnhandled(reason: unknown): void {
+      unhandled.push(reason);
+    }
+    beforeEach(() => {
+      unhandled.length = 0;
+      process.on("unhandledRejection", recordUnhandled);
+    });
+    afterEach(() => {
+      process.off("unhandledRejection", recordUnhandled);
+    });
+    /** Lets Node report rejections nobody handled. */
+    async function settle(): Promise<void> {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    it("rejects to the caller only when the agent is unknown", async () => {
+      const { cache } = setup();
+      await expect(cache.read("agent-gone", CWD)).rejects.toThrow(/Unknown agent/);
+      await settle();
+      expect(unhandled).toEqual([]);
+      // The next read of that agent is not stuck behind the failed one.
+      await expect(cache.read("agent-gone", CWD)).rejects.toThrow(/Unknown agent/);
+      await settle();
+      expect(unhandled).toEqual([]);
+    });
+
+    it("rejects to the caller only when the agent is deleted while the fold yields", async () => {
+      const { store } = setup();
+      for (let index = 0; index < 20; index += 1) {
+        store.append(AGENT, { type: "user_message", text: `Message ${index}` });
+      }
+      const source = sourceOf(store);
+      const cache = new LedgerFactsCache(
+        {
+          ...source,
+          readRows: (agentId, from, limit) => {
+            const rows = source.readRows(agentId, from, limit);
+            store.delete(AGENT);
+            return rows;
+          },
+        },
+        { pageRows: 5 },
+      );
+      await expect(cache.read(AGENT, CWD)).rejects.toThrow(/Unknown agent/);
+      await settle();
+      expect(unhandled).toEqual([]);
+    });
   });
 });
 

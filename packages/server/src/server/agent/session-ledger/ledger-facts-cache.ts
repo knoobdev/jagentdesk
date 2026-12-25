@@ -105,15 +105,26 @@ export class LedgerFactsCache {
     this.pageRows = options.pageRows ?? PAGE_ROWS;
   }
 
-  /** Reads of one agent run one at a time: they share its fold. */
+  /**
+   * Reads of one agent run one at a time: they share its fold. The caller gets the very promise
+   * that is chained on: returning `next` while keeping `next.finally(...)` would leave a second
+   * promise that rejects with nobody handling it, and an unhandled rejection stops the daemon.
+   */
   read(agentId: string, cwd: string): Promise<LedgerFactsResult> {
     const previous = this.reads.get(agentId) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(() => this.readNow(agentId, cwd));
-    const tracked = next.finally(() => {
-      if (this.reads.get(agentId) === tracked) this.reads.delete(agentId);
-    });
+    const tracked: Promise<LedgerFactsResult> = previous
+      .catch(() => undefined)
+      .then(() => this.readNow(agentId, cwd))
+      .catch((error: unknown) => {
+        // Most often the agent was deleted; nothing is left to keep a fold for.
+        this.folds.delete(agentId);
+        throw error;
+      })
+      .finally(() => {
+        if (this.reads.get(agentId) === tracked) this.reads.delete(agentId);
+      });
     this.reads.set(agentId, tracked);
-    return next;
+    return tracked;
   }
 
   forget(agentId: string): void {
