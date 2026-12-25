@@ -9,7 +9,8 @@ import {
   startsNewBranch,
   type PickerOptionData,
 } from "./new-workspace-picker-item";
-import { router } from "expo-router";
+import { router, usePathname } from "expo-router";
+import { Import } from "lucide-react-native";
 import { buildSettingsAddHostRoute } from "@/utils/host-routes";
 import {
   useCallback,
@@ -34,6 +35,7 @@ import {
   splitComposerAttachmentsForSubmit,
 } from "@/composer/attachments/submit";
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
+import { usePublishCompactPageAction } from "@/components/gumloop-shell/compact-page-action";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -1857,12 +1859,23 @@ function NewWorkspaceLayout({
   onImportSession: () => void;
   children: ReactNode;
 }) {
-  // In the header on compact layouts, under the composer otherwise.
-  const importSessionButton = (
-    <ImportSessionButton placement="bottom" compact={isCompact} onPress={onImportSession} />
+  const { t } = useTranslation();
+  // In the shell's header on compact layouts, under the composer otherwise.
+  const importAction = useMemo(
+    () =>
+      isCompact
+        ? {
+            icon: Import,
+            label: t("importSession.title"),
+            onPress: onImportSession,
+            testID: "new-workspace-import-session",
+          }
+        : null,
+    [isCompact, onImportSession, t],
   );
-  // Compact has no title: the fields name themselves. The free space above pushes them down onto
-  // the composer, where the thumb is.
+  usePublishCompactPageAction(usePathname(), importAction);
+  // Compact has its title in the header. The free space above pushes the fields down onto the
+  // composer, where the thumb is.
   const setupFields = isCompact ? (
     <>
       <View style={styles.compactSetupSpace} pointerEvents="none" />
@@ -1878,16 +1891,14 @@ function NewWorkspaceLayout({
   );
   return (
     <>
-      {fullscreen ? null : (
-        <MenuHeader borderless rightContent={isCompact ? importSessionButton : undefined} />
-      )}
+      {fullscreen ? null : <MenuHeader borderless />}
       <View style={styles.content}>
         <TitlebarDragRegion />
         <ComposerDock centered={!isCompact} fullscreen={fullscreen}>
           {setupFields}
           <>
             {children}
-            {isCompact || fullscreen ? null : importSessionButton}
+            {isCompact || fullscreen ? null : <ImportSessionButton onPress={onImportSession} />}
           </>
         </ComposerDock>
       </View>

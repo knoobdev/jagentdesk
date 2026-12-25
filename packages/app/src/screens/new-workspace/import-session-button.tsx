@@ -5,30 +5,20 @@ import { StyleSheet } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 
 /**
- * The new workspace screen's way into Import session: a ghost button at the top on compact
- * layouts, an outlined pill under the composer otherwise. Both are muted until hovered.
+ * The new workspace screen's way into Import session under the composer: an outlined pill, muted
+ * until hovered. On phones the header carries it instead.
  */
-export function ImportSessionButton({
-  compact,
-  placement,
-  onPress,
-}: {
-  compact: boolean;
-  placement: "top" | "bottom";
-  onPress: () => void;
-}) {
+export function ImportSessionButton({ onPress }: { onPress: () => void }) {
   const { t } = useTranslation();
-  const visible = compact ? placement === "top" : placement === "bottom";
-  if (!visible) return null;
   return (
-    <View style={compact ? styles.compact : styles.wide}>
+    <View style={styles.wide}>
       <Button
         // Ghost for its muted text that turns foreground on hover; the pill adds the outline.
         variant="ghost"
         size="sm"
         leftIcon={Import}
         onPress={onPress}
-        style={compact ? null : styles.pill}
+        style={styles.pill}
         testID="new-workspace-import-session"
       >
         {t("importSession.title")}
@@ -38,9 +28,6 @@ export function ImportSessionButton({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  compact: {
-    alignItems: "flex-start",
-  },
   // The composer sits spacing[4] in from the dock and leaves spacing[4] below itself; the pill's
   // border lines up with the composer's border.
   wide: {

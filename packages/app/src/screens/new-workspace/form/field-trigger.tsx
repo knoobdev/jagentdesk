@@ -9,10 +9,10 @@ import { ICON_SIZE, type Theme } from "@/styles/theme";
 
 /**
  * `badge` is the desktop meta row: a borderless pill that names its field in a tooltip.
- * `field` is the compact form: a full-width filled box with the field's label inside, above the
- * value, so the whole field is one tap target.
+ * `field` stands alone on a compact form: a full-width box with the label above the value.
+ * `row` is one line of a card of settings: icon and label lead, the value and chevron trail.
  */
-export type FieldTriggerVariant = "badge" | "field";
+export type FieldTriggerVariant = "badge" | "field" | "row";
 
 const ThemedChevronDown = withUnistyles(ChevronDown);
 const extraMutedColor = (theme: Theme) => ({ color: theme.colors.foregroundExtraMuted });
@@ -30,7 +30,7 @@ const chevron = <Chevron />;
 
 export interface FieldTriggerContentProps {
   variant: FieldTriggerVariant;
-  /** The field's name, shown inside a `field`. */
+  /** The field's name, shown inside a `field` and a `row`. */
   label: string;
   icon: ReactNode;
   value: string;
@@ -48,6 +48,21 @@ export function FieldTriggerContent({
   qualifier,
   detail,
 }: FieldTriggerContentProps): ReactElement {
+  if (variant === "row") {
+    return (
+      <>
+        <View style={styles.iconBox}>{icon}</View>
+        <Text style={styles.rowLabel} numberOfLines={1}>
+          {label}
+        </Text>
+        <Text style={styles.rowValue} numberOfLines={1}>
+          {value}
+          {detail ? <Text style={styles.detail}> {detail}</Text> : null}
+        </Text>
+        {chevron}
+      </>
+    );
+  }
   const valueLine = (
     <>
       <View style={styles.iconBox}>{icon}</View>
@@ -83,11 +98,11 @@ export function FieldTriggerContent({
 export function useFieldTriggerStyle(variant: FieldTriggerVariant, disabled: boolean) {
   return useCallback(
     (state: PressableStateCallbackType & { hovered?: boolean }) => [
-      variant === "field" ? styles.field : styles.badge,
+      styles[variant],
       !disabled && Boolean(state.hovered) && styles.highlighted,
       !disabled &&
         state.pressed &&
-        (variant === "field" ? styles.highlighted : styles.badgePressed),
+        (variant === "badge" ? styles.badgePressed : styles.highlighted),
       disabled && styles.disabled,
     ],
     [disabled, variant],
@@ -99,7 +114,7 @@ export interface FieldTriggerProps extends FieldTriggerContentProps {
   accessibilityLabel?: string;
   onPress: () => void;
   disabled?: boolean;
-  /** Desktop hover hint; badges only, since a field shows its label. */
+  /** Desktop hover hint; badges only, since the others show their label. */
   tooltip?: string;
   testID?: string;
 }
@@ -114,7 +129,7 @@ export const FieldTrigger = forwardRef<View, FieldTriggerProps>(function FieldTr
     <ComboboxTrigger
       ref={ref}
       chevron={null}
-      block={content.variant === "field"}
+      block={content.variant !== "badge"}
       testID={testID}
       onPress={onPress}
       disabled={disabled}
@@ -125,7 +140,7 @@ export const FieldTrigger = forwardRef<View, FieldTriggerProps>(function FieldTr
       <FieldTriggerContent {...content} />
     </ComboboxTrigger>
   );
-  if (content.variant === "field" || !tooltip) return trigger;
+  if (content.variant !== "badge" || !tooltip) return trigger;
   return (
     <Tooltip>
       <TooltipTrigger asChild triggerRefProp="ref">
@@ -140,8 +155,10 @@ export const FieldTrigger = forwardRef<View, FieldTriggerProps>(function FieldTr
 
 // Height of a badge. The desktop row sizes from it.
 export const FIELD_BADGE_HEIGHT = CONTROL_HEIGHTS.sm;
-// Height of a compact field: label line plus value line. The compact stack reserves rows from it.
-export const FIELD_HEIGHT = 56;
+// Height of a compact field: label line plus value line.
+const FIELD_HEIGHT = 56;
+// A row of the compact card: one line and a full touch target.
+const FIELD_ROW_HEIGHT = 48;
 
 const styles = StyleSheet.create((theme) => ({
   badge: {
@@ -161,8 +178,30 @@ const styles = StyleSheet.create((theme) => ({
     paddingLeft: theme.spacing[3],
     paddingRight: theme.spacing[3],
     borderRadius: theme.borderRadius.xl,
+    // The page behind it is nearly the same colour in both themes.
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface1,
     gap: theme.spacing[2],
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: FIELD_ROW_HEIGHT,
+    paddingHorizontal: theme.spacing[4],
+    gap: theme.spacing[2],
+  },
+  rowLabel: {
+    flexShrink: 0,
+    fontSize: theme.fontSize.base,
+    color: theme.colors.foregroundMuted,
+  },
+  rowValue: {
+    flex: 1,
+    minWidth: 0,
+    textAlign: "right",
+    fontSize: theme.fontSize.base,
+    color: theme.colors.foreground,
   },
   highlighted: {
     backgroundColor: theme.colors.surface2,

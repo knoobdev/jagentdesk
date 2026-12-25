@@ -26,12 +26,7 @@ import {
 } from "../../new-workspace-picker-item";
 import type { ExistingWorktree } from "../existing-worktrees";
 import { worktreeHoldingBranch } from "../setup-model";
-import {
-  FIELD_BADGE_HEIGHT,
-  FIELD_HEIGHT,
-  FieldTrigger,
-  type FieldTriggerVariant,
-} from "./field-trigger";
+import { FIELD_BADGE_HEIGHT, FieldTrigger, type FieldTriggerVariant } from "./field-trigger";
 import {
   branchIcon,
   existingWorktreeIcon,
@@ -381,8 +376,8 @@ function useRefPicker(base: NewWorkspaceFormProps["base"], isPending: boolean) {
 }
 
 /**
- * The New workspace setup fields, one trigger per field, each opening its picker. Compact: a stack
- * of full-width fields with the label inside. Desktop: one meta row of badges. Either way, a field
+ * The New workspace setup fields, one trigger per field, each opening its picker. Compact: one
+ * card on the composer, a row per field. Desktop: one meta row of badges. Either way, a field
  * that does not apply to the selected project is left out. Host always shows, even with one host, so
  * its Add host action keeps multi-host discoverable.
  */
@@ -399,7 +394,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
     base,
     launch,
   } = props;
-  const variant: FieldTriggerVariant = isCompact ? "field" : "badge";
+  const variant: FieldTriggerVariant = isCompact ? "row" : "badge";
   const projectPicker = useProjectPicker(project, isPending);
   const isolationPicker = useIsolationPicker({
     isolation,
@@ -619,7 +614,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
   });
 }
 
-/** Lays the fields out as a stack on compact screens and as one row of badges on desktop. */
+/** Lays the fields out as a card of rows on compact screens and as one row of badges on desktop. */
 function renderFormLayout(props: {
   isCompact: boolean;
   projectField: ReactNode;
@@ -634,17 +629,16 @@ function renderFormLayout(props: {
   if (props.isCompact) {
     return (
       <View testID="new-workspace-ref-picker-row" style={styles.compactStack}>
-        <View style={styles.compactCell}>{projectField}</View>
-        <View style={styles.compactCell}>{hostField}</View>
-        {isolationField ? <View style={styles.compactCell}>{isolationField}</View> : null}
-        {baseField ? <View style={styles.compactCell}>{baseField}</View> : null}
         {pluginItems}
-        <View style={styles.compactCell}>{launchField}</View>
-        {/* Isolation and Base come and go with the project; their rows stay reserved so the
-            stack keeps one height and nothing above the composer jumps. */}
-
-        {isolationField ? null : <View style={styles.reservedField} pointerEvents="none" />}
-        {baseField ? null : <View style={styles.reservedField} pointerEvents="none" />}
+        {/* Isolation and Base come and go with the project. The card stands on the composer, so
+            it grows upwards and the composer stays where it is. */}
+        <View style={styles.compactCard} testID="new-workspace-card">
+          <View>{projectField}</View>
+          <View style={styles.compactDivided}>{hostField}</View>
+          {isolationField ? <View style={styles.compactDivided}>{isolationField}</View> : null}
+          {baseField ? <View style={styles.compactDivided}>{baseField}</View> : null}
+          <View style={styles.compactDivided}>{launchField}</View>
+        </View>
         {props.pickers}
       </View>
     );
@@ -665,15 +659,22 @@ function renderFormLayout(props: {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  compactCell: { width: "100%" },
+  // The composer's own inset and the gap above it, so the two boxes line up.
   compactStack: {
-    flexDirection: "column",
-    marginBottom: theme.spacing[4],
-    paddingHorizontal: theme.spacing[4],
+    marginBottom: theme.spacing[3],
+    paddingHorizontal: theme.spacing[3],
     gap: theme.spacing[2],
   },
-  reservedField: {
-    height: FIELD_HEIGHT,
+  compactCard: {
+    overflow: "hidden",
+    borderRadius: 14,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+  },
+  compactDivided: {
+    borderTopWidth: theme.borderWidth[1],
+    borderTopColor: theme.colors.border,
   },
   desktopRow: {
     flexDirection: "row",

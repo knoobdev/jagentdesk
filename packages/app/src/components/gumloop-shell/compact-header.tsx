@@ -57,6 +57,7 @@ function resolveHeaderTitle(
   if (workspace) return name ?? t("workspace.tabs.fallback.workspace");
   if (pathname.includes("/settings")) return t("sidebar.actions.settings");
   if (isHostNotificationsPathname(pathname)) return t("notificationFeed.title");
+  if (pathname === "/new") return t("newWorkspace.title");
   return active ?? t("sidebar.actions.home");
 }
 

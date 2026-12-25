@@ -96,6 +96,54 @@ test.describe("New workspace entry points", () => {
     }
   });
 
+  // Spec 10.14: one card on the composer, however many fields apply, and Import in the header.
+  test("on a phone the setup is one card on the composer", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      localStorage.setItem("@jagentdesk:app-settings", JSON.stringify({ theme: "dark" }));
+    });
+    const seeded = await seedWorkspace({ repoPrefix: "entry-phone-" });
+    const visible = (testID: string) => page.getByTestId(testID).filter({ visible: true }).first();
+    const box = async (testID: string) => {
+      const found = await visible(testID).boundingBox();
+      if (!found) throw new Error(`${testID} is not on the page`);
+      return found;
+    };
+    try {
+      await gotoAppShell(page);
+      await page.goto("/new");
+      await expect(visible("compact-header-title")).toHaveText("New workspace");
+      await expect(visible("workspace-create-isolation-trigger")).toBeVisible({ timeout: 60_000 });
+
+      const composer = await box("message-input-root");
+      const card = await box("new-workspace-card");
+      expect(composer.y - (card.y + card.height)).toBeLessThanOrEqual(24);
+      expect(Math.abs(card.x - composer.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(card.width - composer.width)).toBeLessThanOrEqual(2);
+
+      // Base joins the card for a worktree: the card grows upwards, the composer stays.
+      await visible("workspace-create-isolation-trigger").click();
+      await page
+        .getByText("New worktree", { exact: true })
+        .filter({ visible: true })
+        .last()
+        .click();
+      await expect(visible("new-workspace-ref-picker-trigger")).toBeVisible();
+      await expect(page.getByText("Project directory", { exact: true })).toHaveCount(0);
+      const grown = await box("new-workspace-card");
+      expect(grown.height).toBeGreaterThan(card.height);
+      expect(Math.round(grown.y + grown.height)).toBe(Math.round(card.y + card.height));
+      if (process.env.E2E_SHOT_DIR) {
+        await page.screenshot({ path: `${process.env.E2E_SHOT_DIR}/new-phone-dark.png` });
+      }
+
+      await visible("new-workspace-import-session").click();
+      await expect(page.getByTestId("import-session-sheet")).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await seeded.cleanup();
+    }
+  });
+
   test("the New Workspace screen shows the host selector with Add host when there is only one host", async ({
     page,
   }) => {
@@ -126,7 +174,7 @@ test.describe("New workspace entry points", () => {
       await hostTrigger.click();
       await expect(page.getByTestId("new-workspace-host-picker-add-host")).toBeVisible();
       await page.getByTestId("new-workspace-host-picker-add-host").click();
-      await expect(page).toHaveURL(/\/settings\/general\?addHost=/);
+      await expect(page).toHaveURL(/\/settings\/hosts\?addHost=/);
     } finally {
       await seeded.cleanup();
     }
@@ -174,7 +222,7 @@ test.describe("New workspace entry points", () => {
       await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
       await expect(composer).toBeFocused();
 
-      await page.keyboard.press("Control+N");
+      await page.keyboard.press("ControlOrMeta+N");
       await chooseProjectWithKeyboard(page, projectA.projectDisplayName);
       await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);
       await expect(composer).toBeFocused();
