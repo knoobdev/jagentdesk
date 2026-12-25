@@ -46,6 +46,7 @@ import { ArchivedAgentCallout } from "@/components/archived-agent-callout";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { RetainedChatContent } from "./retained-chat-content";
+import { ResidentChatGate } from "./resident-chat-gate";
 import { Button } from "@/components/ui/button";
 import { Composer } from "@/composer";
 import { BuiltinAgentItems, BuiltinComposerDocks } from "@/plugins/builtin/surfaces";
@@ -365,18 +366,20 @@ function AgentPanel() {
   invariant(target.kind === "agent", "AgentPanel requires agent target");
 
   return (
-    <RetainedChatContent>
-      <View style={animatedStaticStyles.panelContainer}>
-        <AgentPanelContent
-          serverId={serverId}
-          workspaceId={workspaceId}
-          agentId={target.agentId}
-          isPaneFocused={isInteractive}
-          onOpenWorkspaceFile={openFileInWorkspace}
-        />
-        <BuiltinAgentItems serverId={serverId} agentId={target.agentId} kind="agentPanel" />
-      </View>
-    </RetainedChatContent>
+    <ResidentChatGate serverId={serverId} agentId={target.agentId}>
+      <RetainedChatContent>
+        <View style={animatedStaticStyles.panelContainer}>
+          <AgentPanelContent
+            serverId={serverId}
+            workspaceId={workspaceId}
+            agentId={target.agentId}
+            isPaneFocused={isInteractive}
+            onOpenWorkspaceFile={openFileInWorkspace}
+          />
+          <BuiltinAgentItems serverId={serverId} agentId={target.agentId} kind="agentPanel" />
+        </View>
+      </RetainedChatContent>
+    </ResidentChatGate>
   );
 }
 
