@@ -67,7 +67,8 @@ owner stopped control`; the call after that asks for consent again.
   also stays offline and comes back within 30 s of Reconnect. The pairing stays; Remove forgets the device.
 - Presses on controls labelled Send, Pay, Buy, Delete, Transfer, Confirm payment… or the Vietnamese equivalents
   (`plugins/remote-devices/server/sensitive.ts`) raise the JAgentDesk permission card first. Detection needs the UI tree;
-  a device without `a11y_tree` cannot be checked by label. `device_shell` and `device_file_push` always ask.
+  a device without `a11y_tree` cannot be checked by label; no standing approval answers these. `device_shell` and
+  `device_file_push` ask unless a [standing approval](remote-approvals.md) covers the device.
 
 ## Agent tools
 

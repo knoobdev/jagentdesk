@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { router, usePathname, useRootNavigationState, type Href } from "expo-router";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { openPluginNotification } from "@/plugins/notification-open";
 import { pluginRegistry } from "@/plugins/registry";
 import { getHostRuntimeStore, useHostRegistryStatus } from "@/runtime/host-runtime";
@@ -54,7 +55,7 @@ const notificationRouter = createNotificationOpenRouter({
       target: { kind: "terminal", terminalId },
     }),
   openPlugin: openPluginNotificationTarget,
-  openRoute: (route) => router.navigate(route as Href),
+  openRoute: (route) => openHostRoute(route as Href, "navigate"),
   whenReadyToNavigate: () =>
     ready
       ? Promise.resolve()

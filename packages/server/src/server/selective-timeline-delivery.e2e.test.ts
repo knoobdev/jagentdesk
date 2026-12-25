@@ -134,6 +134,7 @@ afterEach(async () => {
 async function connect(input: {
   clientId: string;
   selective: boolean;
+  selectiveSubagents?: boolean;
   timelineReplacementInvalidation?: boolean;
 }): Promise<ConnectedClient> {
   const client = new DaemonClient({
@@ -141,6 +142,7 @@ async function connect(input: {
     clientId: input.clientId,
     capabilities: {
       [CLIENT_CAPS.selectiveAgentTimeline]: input.selective,
+      [CLIENT_CAPS.selectiveSubagentTimeline]: input.selectiveSubagents === true,
       // Raw capture does not acquire event demand; exercise pre-demand delivery here.
       [CLIENT_CAPS.explicitEventSubscriptions]: false,
       ...(input.timelineReplacementInvalidation
@@ -389,6 +391,87 @@ async function startDaemonWithMockAgents(
     ...home,
   });
 }
+
+function subagentRows(connected: ConnectedClient): string[] {
+  return connected.messages.flatMap((message) =>
+    message.type === "agent.provider_subagents.update" && message.payload.kind === "timeline"
+      ? [message.payload.subagentId]
+      : [],
+  );
+}
+
+function subagentsSeen(connected: ConnectedClient): string[] {
+  const ids = connected.messages.flatMap((message) =>
+    message.type === "agent.provider_subagents.update" && message.payload.kind === "upsert"
+      ? [message.payload.subagent.id]
+      : [],
+  );
+  return [...new Set(ids)];
+}
+
+test("a client receives the rows of only the subagents it shows", async () => {
+  await startDaemonWithMockAgents();
+  const everything = await connect({ clientId: "subagents-everything", selective: true });
+  let viewer = await connect({
+    clientId: "subagents-viewer",
+    selective: true,
+    selectiveSubagents: true,
+  });
+  const parent = await everything.client.createAgent({
+    provider: "mock",
+    cwd: "/tmp",
+    title: "Subagent rows",
+    model: "ten-second-stream",
+  });
+  const launch = async () => {
+    everything.clear();
+    viewer.clear();
+    await everything.client.sendMessage(parent.id, "emit synthetic subagents finish after 700 ms");
+    await expect.poll(() => subagentsSeen(viewer), { timeout: 5_000 }).toHaveLength(3);
+    return subagentsSeen(viewer);
+  };
+  const settled = (connected: ConnectedClient, ids: string[]) =>
+    expect
+      .poll(
+        () =>
+          connected.messages.filter(
+            (message) =>
+              message.type === "agent.provider_subagents.update" &&
+              message.payload.kind === "upsert" &&
+              ids.includes(message.payload.subagent.id) &&
+              message.payload.subagent.status !== "running",
+          ).length,
+        { timeout: 5_000 },
+      )
+      .toBe(3);
+
+  // Each child has a prompt row at its start and an answer row at its end.
+  const children = await launch();
+  const [shown] = children;
+  const answered = await viewer.client.setProviderSubagentTimelineSubscription([
+    { parentAgentId: parent.id, subagentId: shown },
+  ]);
+  expect(answered).toBe(true);
+  await Promise.all([settled(viewer, children), settled(everything, children)]);
+  expect(subagentRows(viewer)).toEqual([shown]);
+  expect(subagentRows(everything)).toHaveLength(6);
+
+  // A reconnect starts with no viewed subagent, like the agent timelines.
+  viewer.close();
+  await viewer.client.close();
+  clients.splice(clients.indexOf(viewer), 1);
+  viewer = await connect({
+    clientId: "subagents-viewer",
+    selective: true,
+    selectiveSubagents: true,
+  });
+  await expect
+    .poll(() => daemon.daemon.agentManager.getAgent(parent.id)?.lifecycle, { timeout: 5_000 })
+    .toBe("idle");
+  const nextChildren = await launch();
+  await settled(viewer, nextChildren);
+  expect(subagentRows(viewer)).toEqual([]);
+}, 30_000);
 
 async function connectForFreshness(clientId: string): Promise<ConnectedClient> {
   return connect({ clientId, selective: true });

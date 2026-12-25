@@ -9,6 +9,7 @@ import {
   Server as ServerIcon,
 } from "lucide-react-native";
 import {
+  leaveSection,
   router,
   useGlobalSearchParams,
 } from "../../../../packages/app/src/plugins/builtin/host-api";
@@ -194,14 +195,13 @@ export function SidebarServersNav({ serverId }: { serverId: string }) {
     [],
   );
   // The section owns the column, so leaving it is explicit (like the cluster/database navs).
-  const leave = useCallback(() => router.push("/"), []);
 
   return (
     <View style={styles.root} testID="sidebar-servers-nav-panel">
       <View style={styles.header}>
         <Pressable
           style={styles.back}
-          onPress={leave}
+          onPress={leaveSection}
           accessibilityRole="button"
           accessibilityLabel="Leave Servers"
           testID="sidebar-servers-leave"

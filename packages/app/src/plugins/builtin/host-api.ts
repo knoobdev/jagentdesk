@@ -60,6 +60,8 @@ export { DockDraftChat, type DockDraftChatAgentInput } from "@/composer/draft/do
 export { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
 export { encodeImages } from "@/utils/encode-images";
 export { navigateToAgent } from "@/utils/navigate-to-agent";
+export { openHostRoute } from "@/navigation/workspace-route-navigation";
+export { leaveSection, navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 export { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 export { useSessionStore } from "@/stores/session-store";
 export type { Agent, WorkspaceDescriptor } from "@/stores/session-store";

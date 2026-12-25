@@ -20,11 +20,7 @@ import type { ConnectedHosts } from "../../connected-hosts/index.js";
 import { resolveRequiredProviderModel } from "../mcp-shared.js";
 import { selectAgentListItems } from "../agent-projections.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
-import {
-  inheritAgentBackground,
-  inheritWorkspaceBackground,
-  type BackgroundCaller,
-} from "../create-agent/intent.js";
+import { type BackgroundCaller } from "../create-agent/intent.js";
 import { expandUserPath } from "../../path-utils.js";
 import { applyRecordPatch } from "../../record-patch.js";
 import {
@@ -229,7 +225,7 @@ export function createHostResolver(input: {
   local: HostOperations;
   hosts: () => ToolHosts;
   callerAgentId?: string;
-  /** The destination can't see the caller, so its background and mode defaults resolve before routing. */
+  /** The destination can't see the caller, so its mode default resolves before routing. */
   caller: () => (BackgroundCaller & { provider: string; currentModeId: string | null }) | null;
   /** The destination can't look the caller up either, so a prompt carries its title. */
   callerTitle: () => Promise<string | undefined>;
@@ -276,8 +272,9 @@ export function createHostResolver(input: {
                 featureValues: parsed.settings?.features,
               },
               workspaceId: parsed.workspaceId,
-              // Older hosts reject any background with a workspaceId, so a visible create omits it.
-              ...(inheritAgentBackground(parsed.background, caller) ? { background: true } : {}),
+              // Never hidden on another host, whatever the caller sent or runs as (spec 39.4): the
+              // owner of that machine sees what runs on it. Omitting it is how older hosts read
+              // "visible" too.
               labels,
               initialPrompt: parsed.initialPrompt,
             });
@@ -387,6 +384,7 @@ export function createHostResolver(input: {
             });
             return result({ workspaces: entries.map(workspaceSummary) });
           },
+          // No `background`: visible on the other host for the same reason as createAgent (39.4).
           async createWorkspace(args) {
             const isolation = z.enum(["local", "worktree"]).parse(args.isolation);
             const path = z.string().min(1).parse(args.path);
@@ -417,10 +415,6 @@ export function createHostResolver(input: {
                     ),
                   }
                 : {}),
-              background: inheritWorkspaceBackground(
-                args.background as boolean | undefined,
-                input.caller(),
-              ),
             });
             if (response.error || !response.workspace)
               throw new Error(response.error ?? "Workspace creation failed");

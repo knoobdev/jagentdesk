@@ -17,6 +17,12 @@ import {
 import type { StreamItem } from "@/types/stream";
 import type { AgentLifecycleStatus } from "@jagentdesk/protocol/agent-lifecycle";
 
+type ProviderSubagentUpdate = Extract<
+  SessionOutboundMessage,
+  { type: "agent.provider_subagents.update" }
+>["payload"];
+export type ProviderSubagentTimelineUpdate = Extract<ProviderSubagentUpdate, { kind: "timeline" }>;
+
 export interface ProviderSubagentTimelineState {
   tail: StreamItem[];
   head: StreamItem[];
@@ -24,8 +30,18 @@ export interface ProviderSubagentTimelineState {
   lastSeq: number;
   hasOlder: boolean;
   cursor: TimelineCursor | undefined;
+  /** False until the first history page, which may hold no rows, is in. */
+  historyRead: boolean;
+  /**
+   * Rows that streamed past the history read so far. The next page is older than them when it was
+   * on its way while they arrived, so they are applied again on top of it.
+   */
+  ahead: ProviderSubagentTimelineUpdate[];
   needsRefresh: boolean;
 }
+
+/** Past this many rows the oldest go; a page too old to join what is left is read again. */
+const MAX_ROWS_AHEAD = 200;
 
 interface ProviderSubagentState {
   descriptors: Map<string, ProviderSubagentDescriptorPayload>;
@@ -40,13 +56,9 @@ interface ProviderSubagentState {
     parentAgentId: string,
     subagents: ProviderSubagentDescriptorPayload[],
   ): void;
-  applyUpdate(
-    serverId: string,
-    payload: Extract<
-      SessionOutboundMessage,
-      { type: "agent.provider_subagents.update" }
-    >["payload"],
-  ): void;
+  applyUpdate(serverId: string, payload: ProviderSubagentUpdate): void;
+  /** Applies streamed rows, in order, as one store change. */
+  applyTimelineUpdates(serverId: string, updates: ProviderSubagentTimelineUpdate[]): void;
   replaceTimeline(
     serverId: string,
     payload: Extract<
@@ -136,6 +148,8 @@ const EMPTY_TIMELINE: ProviderSubagentTimelineState = {
   lastSeq: 0,
   hasOlder: false,
   cursor: undefined,
+  historyRead: false,
+  ahead: [],
   needsRefresh: false,
 };
 
@@ -171,7 +185,91 @@ function settleTimeline(
   };
 }
 
-export const useProviderSubagentStore = create<ProviderSubagentState>((set) => ({
+function appendRowAhead(
+  ahead: ProviderSubagentTimelineUpdate[],
+  update: ProviderSubagentTimelineUpdate,
+): ProviderSubagentTimelineUpdate[] {
+  const kept = ahead.slice(1 - MAX_ROWS_AHEAD);
+  const { item } = update;
+  if (item.type !== "tool_call") return [...kept, update];
+  // Each update of a tool call repeats its whole output, so its earlier rows share the newest.
+  for (const [index, row] of kept.entries()) {
+    if (row.item.type === "tool_call" && row.item.callId === item.callId) {
+      kept[index] = { ...row, item };
+    }
+  }
+  return [...kept, update];
+}
+
+function applyTimelineUpdate(
+  current: ProviderSubagentTimelineState,
+  update: ProviderSubagentTimelineUpdate,
+): ProviderSubagentTimelineState {
+  if ((current.epoch && current.epoch !== update.epoch) || update.seq <= current.lastSeq) {
+    return current;
+  }
+  const next = processAgentStreamEvent({
+    currentTail: current.tail,
+    currentHead: current.head,
+    currentCursor: current.cursor,
+    hasAuthoritativeBaseline: current.historyRead,
+    event: { type: "timeline", provider: update.provider, item: update.item },
+    timestamp: new Date(update.timestamp),
+    seq: update.seq,
+    epoch: update.epoch,
+  });
+  const isGap = next.sideEffects.some((effect) => effect.type === "catch_up");
+  return {
+    ...current,
+    tail: next.tail,
+    head: next.head,
+    epoch: update.epoch,
+    lastSeq: update.seq,
+    cursor: next.cursor ?? current.cursor,
+    ahead: isGap || !current.historyRead ? appendRowAhead(current.ahead, update) : current.ahead,
+    needsRefresh: current.needsRefresh || isGap,
+  };
+}
+
+/** How many panes show each child. A child no pane shows keeps no streamed rows (spec 47.1). */
+const watchers = new Map<string, number>();
+function watchedSubagents(serverId: string): Array<{ parentAgentId: string; subagentId: string }> {
+  return [...watchers.keys()].flatMap((key) => {
+    const [watchedServerId, parentAgentId, subagentId] = key.split("\0");
+    return watchedServerId === serverId ? [{ parentAgentId, subagentId }] : [];
+  });
+}
+
+/** Children whose last pane closed, oldest first; they paint from their rows when reopened. */
+const closedChildren = new Set<string>();
+const CLOSED_CHILD_CAP = 16;
+
+function watchProviderSubagentTimeline(key: string): () => void {
+  watchers.set(key, (watchers.get(key) ?? 0) + 1);
+  closedChildren.delete(key);
+  let watching = true;
+  return () => {
+    if (!watching) return;
+    watching = false;
+    const remaining = (watchers.get(key) ?? 1) - 1;
+    if (remaining > 0) {
+      watchers.set(key, remaining);
+      return;
+    }
+    watchers.delete(key);
+    closedChildren.add(key);
+    const evicted = [...closedChildren].slice(0, -CLOSED_CHILD_CAP);
+    if (evicted.length === 0) return;
+    for (const evictedKey of evicted) closedChildren.delete(evictedKey);
+    useProviderSubagentStore.setState((state) => {
+      const timelines = new Map(state.timelines);
+      for (const evictedKey of evicted) timelines.delete(evictedKey);
+      return { timelines };
+    });
+  };
+}
+
+export const useProviderSubagentStore = create<ProviderSubagentState>((set, get) => ({
   descriptors: new Map(),
   timelines: new Map(),
   hiddenFromTrack: new Set(),
@@ -225,6 +323,10 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
     });
   },
   applyUpdate(serverId, payload) {
+    if (payload.kind === "timeline") {
+      get().applyTimelineUpdates(serverId, [payload]);
+      return;
+    }
     set((state) => {
       if (payload.kind === "upsert") {
         const key = providerSubagentKey(
@@ -247,50 +349,29 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
         }
         return { descriptors, timelines, hiddenFromTrack };
       }
-      if (payload.kind === "remove") {
-        const key = providerSubagentKey(serverId, payload.parentAgentId, payload.subagentId);
-        const descriptors = new Map(state.descriptors);
-        descriptors.delete(key);
-        const timelines = new Map(state.timelines);
-        timelines.delete(key);
-        return { descriptors, timelines };
-      }
       const key = providerSubagentKey(serverId, payload.parentAgentId, payload.subagentId);
-      const existing = state.timelines.get(key);
-      if (existing?.epoch && existing.epoch !== payload.epoch) {
-        return state;
-      }
-      const current = existing ?? EMPTY_TIMELINE;
-      if (payload.seq <= current.lastSeq) {
-        return state;
-      }
-      const next = processAgentStreamEvent({
-        currentTail: current.tail,
-        currentHead: current.head,
-        currentCursor: current.cursor,
-        hasAuthoritativeBaseline: current.cursor !== undefined,
-        event: { type: "timeline", provider: payload.provider, item: payload.item },
-        timestamp: new Date(payload.timestamp),
-        seq: payload.seq,
-        epoch: payload.epoch,
-      });
+      const descriptors = new Map(state.descriptors);
+      descriptors.delete(key);
       const timelines = new Map(state.timelines);
-      timelines.set(
-        key,
-        settleTimeline(
-          {
-            tail: next.tail,
-            head: next.head,
-            epoch: payload.epoch,
-            lastSeq: payload.seq,
-            cursor: next.cursor ?? current.cursor,
-            hasOlder: current.hasOlder,
-            needsRefresh:
-              current.needsRefresh || next.sideEffects.some((effect) => effect.type === "catch_up"),
-          },
-          state.descriptors.get(key),
-        ),
-      );
+      timelines.delete(key);
+      return { descriptors, timelines };
+    });
+  },
+  applyTimelineUpdates(serverId, updates) {
+    set((state) => {
+      const changed = new Map<string, ProviderSubagentTimelineState>();
+      for (const update of updates) {
+        const key = providerSubagentKey(serverId, update.parentAgentId, update.subagentId);
+        if (!watchers.has(key)) continue;
+        const current = changed.get(key) ?? state.timelines.get(key) ?? EMPTY_TIMELINE;
+        const next = applyTimelineUpdate(current, update);
+        if (next !== current) changed.set(key, next);
+      }
+      if (changed.size === 0) return state;
+      const timelines = new Map(state.timelines);
+      for (const [key, timeline] of changed) {
+        timelines.set(key, settleTimeline(timeline, state.descriptors.get(key)));
+      }
       return { timelines };
     });
   },
@@ -301,8 +382,8 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
     }
     set((state) => {
       const key = providerSubagentKey(serverId, payload.parentAgentId, payload.subagentId);
-      const existing = state.timelines.get(key);
-      const current = existing ?? EMPTY_TIMELINE;
+      const current = state.timelines.get(key) ?? EMPTY_TIMELINE;
+      const isOlderPage = payload.direction === "before";
       // Normalize optional wire metadata at the child timeline boundary. Legacy
       // notices are complete singleton items; history always comes from a projected host.
       const entries = payload.rows.map((row) => ({
@@ -324,36 +405,35 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
             (entries.length ? { seq: Math.max(...entries.map((entry) => entry.seqEnd)) } : null),
           entries,
         },
-        currentTail: current.tail,
-        currentHead: current.head,
+        // Rows shown before the first page are all in `ahead`, so they are not merged into it.
+        currentTail: current.historyRead ? current.tail : [],
+        currentHead: current.historyRead ? current.head : [],
         currentCursor: current.cursor,
         isInitializing: current.cursor === undefined,
         hasActiveInitDeferred: current.cursor === undefined,
         initRequestDirection: "tail",
         sendingClientMessageIds: [],
       });
+      const cursor = result.cursor ?? undefined;
+      const endSeq = cursor?.endSeq ?? 0;
+      let next: ProviderSubagentTimelineState = {
+        tail: result.tail,
+        head: result.head,
+        epoch: payload.epoch,
+        lastSeq: isOlderPage ? current.lastSeq : endSeq,
+        cursor,
+        historyRead: true,
+        ahead: isOlderPage ? current.ahead : [],
+        hasOlder: result.older === "unchanged" ? current.hasOlder : result.older === "available",
+        needsRefresh: isOlderPage
+          ? current.needsRefresh
+          : payload.hasNewer && result.sideEffects.some((effect) => effect.type === "catch_up"),
+      };
+      if (!isOlderPage) {
+        for (const update of current.ahead) next = applyTimelineUpdate(next, update);
+      }
       const timelines = new Map(state.timelines);
-      timelines.set(
-        key,
-        settleTimeline(
-          {
-            tail: result.tail,
-            head: result.head,
-            epoch: payload.epoch,
-            lastSeq:
-              payload.reset || current.epoch !== payload.epoch
-                ? (result.cursor?.endSeq ?? 0)
-                : Math.max(current.lastSeq, result.cursor?.endSeq ?? 0),
-            cursor: result.cursor ?? undefined,
-            hasOlder:
-              result.older === "unchanged" ? current.hasOlder : result.older === "available",
-            needsRefresh:
-              result.sideEffects.some((effect) => effect.type === "catch_up") &&
-              (payload.hasNewer || current.lastSeq > (result.cursor?.endSeq ?? 0)),
-          },
-          state.descriptors.get(key),
-        ),
-      );
+      timelines.set(key, settleTimeline(next, state.descriptors.get(key)));
       return { timelines };
     });
   },
@@ -368,7 +448,10 @@ export function observeProviderSubagentTimeline({
   limit,
   reportError,
 }: {
-  client: Pick<DaemonClient, "fetchProviderSubagentTimeline">;
+  client: Pick<
+    DaemonClient,
+    "fetchProviderSubagentTimeline" | "setProviderSubagentTimelineSubscription"
+  >;
   serverId: string;
   parentAgentId: string;
   subagentId: string;
@@ -376,11 +459,24 @@ export function observeProviderSubagentTimeline({
   reportError: (error: unknown) => void;
 }): () => void {
   const key = providerSubagentKey(serverId, parentAgentId, subagentId);
+  const announceWatched = () => {
+    client
+      .setProviderSubagentTimelineSubscription(watchedSubagents(serverId))
+      .catch((error: unknown) => {
+        // The pane observes the child again after a reconnect, which announces it again.
+        if (!(error instanceof DaemonConnectionError)) reportError(error);
+      });
+  };
+  const stopWatching = watchProviderSubagentTimeline(key);
+  // Before the history read, so no row falls between the page and the live rows.
+  announceWatched();
   let active = true;
   let fetching = false;
+  let disconnected = false;
   const refresh = async () => {
     if (!active || fetching) return;
     fetching = true;
+    disconnected = false;
     let succeeded = false;
     try {
       const payload = await client.fetchProviderSubagentTimeline(parentAgentId, subagentId, {
@@ -392,6 +488,7 @@ export function observeProviderSubagentTimeline({
     } catch (error) {
       // A later stream update or reopening the pane retries a disconnected read.
       if (!(error instanceof DaemonConnectionError)) throw error;
+      disconnected = true;
     } finally {
       fetching = false;
       if (
@@ -405,12 +502,16 @@ export function observeProviderSubagentTimeline({
   const requestRefresh = () => {
     void refresh().catch(reportError);
   };
-  const unsubscribe = useProviderSubagentStore.subscribe((state) => {
-    if (state.timelines.get(key)?.needsRefresh) requestRefresh();
+  const unsubscribe = useProviderSubagentStore.subscribe((state, previous) => {
+    const timeline = state.timelines.get(key);
+    const streamed = timeline !== previous.timelines.get(key);
+    if (timeline?.needsRefresh || (disconnected && streamed)) requestRefresh();
   });
   requestRefresh();
   return () => {
     active = false;
     unsubscribe();
+    stopWatching();
+    announceWatched();
   };
 }

@@ -1,10 +1,11 @@
-import { router, type Href } from "expo-router";
+import type { Href } from "expo-router";
 import type { NotificationFeedItem } from "@jagentdesk/protocol/notification-feed";
 import type { PluginNotificationOpenTarget } from "@jagentdesk/protocol/messages";
 import { buildBotsRoute } from "@/bots/model";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { openPluginNotificationTarget } from "@/notification-open/react";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { buildHostRootRoute } from "@/utils/host-routes";
+import { openHost } from "@/stores/navigation-active-workspace-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { feedOpenTarget, type FeedOpenTarget } from "./model";
 import { markNotificationFeedRead } from "./store";
@@ -42,11 +43,12 @@ export function openNotificationFeedItem(serverId: string, item: NotificationFee
     return;
   }
   if (target.kind === "bot") {
-    router.navigate(
+    openHostRoute(
       buildBotsRoute(serverId, {
         botId: target.botId,
         ...(target.itemId ? { itemId: target.itemId } : {}),
       }) as Href,
+      "navigate",
     );
     return;
   }
@@ -60,5 +62,5 @@ export function openNotificationFeedItem(serverId: string, item: NotificationFee
     }).catch((error) => console.warn("[NotificationFeed] Failed to open a plugin row", error));
     return;
   }
-  router.navigate(buildHostRootRoute(serverId) as Href);
+  openHost(serverId);
 }

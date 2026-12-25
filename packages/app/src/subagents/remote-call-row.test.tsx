@@ -41,6 +41,7 @@ function row(status: RemoteCallStatus): RemoteCallRow {
     title: "Review the branch",
     status,
     calledAtMs: 1,
+    updatedAtMs: 1,
   };
 }
 

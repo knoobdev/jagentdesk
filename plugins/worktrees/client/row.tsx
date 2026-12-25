@@ -19,15 +19,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   LoadingSpinner,
-  buildHostWorkspaceRoute,
   formatTimeAgo,
   getIsElectron,
   navigateToAgent,
+  navigateToWorkspace,
   openDesktopTarget,
-  router,
   useDesktopOpenTargets,
   useToast,
-  type Href,
   type Theme,
 } from "../../../packages/app/src/plugins/builtin/host-api";
 import {
@@ -157,7 +155,7 @@ function RowMenu({
   const { targets } = useDesktopOpenTargets({ isLocalExecution: electron && !missing });
   const fileManager = targets.find((target) => target.kind === "file-manager");
   const openWorkspace = useCallback(() => {
-    if (workspaceId) router.push(buildHostWorkspaceRoute(serverId, workspaceId) as Href);
+    if (workspaceId) navigateToWorkspace({ serverId, workspaceId });
   }, [serverId, workspaceId]);
   const reveal = useCallback(() => {
     if (!fileManager) return;

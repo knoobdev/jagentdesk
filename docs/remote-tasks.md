@@ -28,7 +28,8 @@ servers through the SSH service in `packages/server/src/server/ssh/`.
   copy of the code. `ssh_run` runs a quick command on the server itself (uptime, disk, services) in the
   home folder without sending code. Both show their result as a card in the chat.
 - Jobs run detached from the SSH session and keep running if the connection drops. Each run and each
-  Stop asks for your permission in the chat.
+  Stop asks for your permission in the chat, unless you allowed the machine in this chat or always
+  ([remote-approvals.md](remote-approvals.md)).
 - **Agent tools.** `remote_targets` lists servers with remote tasks on, `remote_run` starts a job,
   `remote_job_wait` and `remote_job_output` follow it, `remote_jobs` lists recent jobs and
   `remote_job_stop` stops one.

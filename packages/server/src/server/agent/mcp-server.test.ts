@@ -7752,13 +7752,13 @@ describe("background visibility parameter", () => {
   it.each([
     [
       "create_agent",
-      "Hide the agent from the UI. Inherits your visibility when omitted. Omit unless the user asks for a specific value.",
+      "Hide the agent from the app: no tab, no list entry, no notification. It has nothing to do with waiting: create_agent always returns at once. Ignored with the serverId of another host, where agents are always visible. Inherits your visibility when omitted. Set it only when the user asks for a hidden agent.",
     ],
     [
       "create_workspace",
-      "Hide the workspace from the UI. Inherits your visibility when omitted. Omit unless the user asks for a specific value.",
+      "Hide the workspace from the app. It has nothing to do with waiting. Ignored with the serverId of another host, where workspaces are always visible. Inherits your visibility when omitted. Set it only when the user asks for a hidden workspace.",
     ],
-  ])("describes %s background without suggesting when to set it", async (name, description) => {
+  ])("describes %s background as hiding, not waiting (spec 39.4)", async (name, description) => {
     const server = await createAgentMcpServer({
       agentManager: new BoundaryAgentManagerFake() as AgentManager,
       agentStorage: new BoundaryAgentStorageFake() as AgentStorage,

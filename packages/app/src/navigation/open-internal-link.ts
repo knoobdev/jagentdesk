@@ -1,6 +1,7 @@
-import { router, type Href } from "expo-router";
+import type { Href } from "expo-router";
 import type { JAgentDeskInternalLinkTarget } from "@jagentdesk/protocol/internal-link";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { decodeWorkspaceIdFromPathSegment } from "@/utils/host-routes";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 
@@ -18,13 +19,13 @@ const DEFAULT_DEPS: InternalLinkNavigatorDeps = {
     navigateToWorkspace(input);
   },
   navigateRoute: (route) => {
-    router.navigate(route as Href);
+    openHostRoute(route as Href, "navigate");
   },
 };
 
 /**
  * Navigates to a validated `jagentdesk://` internal link target through JAgentDesk's
- * route owners (`navigateToAgent`, `navigateToWorkspace`, `router.navigate`),
+ * route owners (`navigateToAgent`, `navigateToWorkspace`, `openHostRoute`),
  * preserving Expo Router stack invariants across Desktop, Web, and Mobile.
  */
 export function openInternalLink(

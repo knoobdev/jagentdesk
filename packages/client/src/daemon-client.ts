@@ -221,6 +221,7 @@ import type {
   HostDirectory,
   RemoteAgentCall,
 } from "@jagentdesk/protocol/hosts";
+import type { RemoteApprovalsState } from "@jagentdesk/protocol/remote-approvals";
 import type { NotificationPreferences } from "@jagentdesk/protocol/notification-preferences";
 import type {
   BrowserScreencastEndedMessage,
@@ -3448,6 +3449,48 @@ export class DaemonClient {
       return snapshot;
     });
   }
+  /**
+   * The host's standing approvals for remote machines (spec 07.5.12, ADR-0096). Needs
+   * `features.remoteApprovals` and `daemon.manage`.
+   */
+  observeRemoteApprovals(): OwnedSubscription<RemoteApprovalsState> {
+    this.requireRemoteApprovals();
+    return this.owned.observe(async (accept) => {
+      const result = await this.sendCorrelatedSessionRequest({
+        message: { type: "remote.approvals.list.request", observe: true },
+        responseType: "remote.approvals.list.response",
+      });
+      if (!result.subscriptionId) throw new Error("Host omitted subscription identity");
+      const snapshot = {
+        bypass: result.bypass,
+        rules: result.rules,
+        subscriptionId: result.subscriptionId,
+      };
+      accept(snapshot);
+      return snapshot;
+    });
+  }
+  async setRemoteApprovalsBypass(bypass: boolean): Promise<boolean> {
+    this.requireRemoteApprovals();
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "remote.approvals.set_bypass.request", bypass },
+      responseType: "remote.approvals.set_bypass.response",
+    });
+    return result.bypass;
+  }
+  async removeRemoteApproval(ruleId: string): Promise<void> {
+    this.requireRemoteApprovals();
+    await this.sendCorrelatedSessionRequest({
+      message: { type: "remote.approvals.remove.request", ruleId },
+      responseType: "remote.approvals.remove.response",
+    });
+  }
+  private requireRemoteApprovals(): void {
+    if (this.lastServerInfoMessage?.features?.remoteApprovals !== true)
+      throw Object.assign(new Error("Update the host to manage remote machine approvals"), {
+        code: "unsupported_capability",
+      });
+  }
   async listRemoteAgentCalls(callerAgentId: string): Promise<RemoteAgentCall[]> {
     this.requireRemoteAgentCalls();
     const result = await this.sendCorrelatedSessionRequest({
@@ -5872,6 +5915,33 @@ export class DaemonClient {
         return response.payload.requestId === requestId ? response.payload : null;
       },
     });
+  }
+
+  /**
+   * Names the subagents whose transcript this client shows; the daemon sends live rows of only
+   * those. Resolves false on a daemon that sends the rows of every subagent.
+   */
+  async setProviderSubagentTimelineSubscription(
+    subagents: ReadonlyArray<{ parentAgentId: string; subagentId: string }>,
+  ): Promise<boolean> {
+    // COMPAT(selectiveSubagentTimeline): added in v0.16.0, remove gate after 2027-06-25.
+    if (this.lastServerInfoMessage?.features?.selectiveSubagentTimeline !== true) return false;
+    const requestId = this.createRequestId();
+    await this.sendRequest({
+      requestId,
+      message: SessionInboundMessageSchema.parse({
+        type: "agent.provider_subagents.timeline.set_subscription.request",
+        subagents,
+        requestId,
+      }),
+      options: { skipQueue: true },
+      select: (response) =>
+        response.type === "agent.provider_subagents.timeline.set_subscription.response" &&
+        response.payload.requestId === requestId
+          ? response.payload
+          : null,
+    });
+    return true;
   }
 
   async buildAgentForkContext(

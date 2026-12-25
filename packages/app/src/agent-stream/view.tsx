@@ -68,6 +68,7 @@ import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
 } from "@jagentdesk/protocol/agent-types";
+import { visiblePermissionActions } from "./remote-approval-actions";
 import { type AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -1731,7 +1732,7 @@ function PermissionActionButton({
         <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
       ) : (
         <View style={permissionStyles.optionContent}>
-          <Icon size={14} uniProps={colorMapping} />
+          <Icon size={14} uniProps={colorMapping} style={permissionStyles.optionIcon} />
           <Text style={optionTextStyle}>{action.label}</Text>
         </View>
       )}
@@ -1778,7 +1779,7 @@ export function PermissionRequestCard({
       return [];
     }
     if (Array.isArray(request.actions) && request.actions.length > 0) {
-      return request.actions;
+      return visiblePermissionActions(request, client);
     }
     return [
       {
@@ -1797,7 +1798,7 @@ export function PermissionRequestCard({
         variant: "primary",
       },
     ];
-  }, [isPlanRequest, request, t]);
+  }, [client, isPlanRequest, request, t]);
 
   const planMarkdown = useMemo(() => {
     if (!request) {
@@ -2022,7 +2023,9 @@ export function ChatCardButton({
         <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
       ) : (
         <View style={permissionStyles.optionContent}>
-          {Icon ? <Icon size={14} uniProps={colorMapping} /> : null}
+          {Icon ? (
+            <Icon size={14} uniProps={colorMapping} style={permissionStyles.optionIcon} />
+          ) : null}
           <Text style={textStyle}>{label}</Text>
         </View>
       )}
@@ -2177,7 +2180,12 @@ const permissionStyles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
+  // A long label (a remote machine's name) wraps; the icon keeps its size next to it.
+  optionIcon: {
+    flexShrink: 0,
+  },
   optionText: {
+    flexShrink: 1,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.normal,
     color: theme.colors.foregroundMuted,

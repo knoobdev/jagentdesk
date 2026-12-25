@@ -2,7 +2,11 @@ import { useCallback } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { router, type Href, type Theme } from "../../../packages/app/src/plugins/builtin/host-api";
+import {
+  openHostRoute,
+  type Href,
+  type Theme,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { DeleteWorktreeSheet, useWorktreeActions } from "./delete-sheet";
 import { WorktreeRow } from "./row";
 import { useWorktrees, useWorktreesView } from "./use-worktrees";
@@ -23,7 +27,7 @@ export function WorktreesInspectorTab({
   const openPage = useCallback(() => {
     filterByAgent(serverId, agentId);
     selectProject(serverId, null);
-    router.push(`/h/${encodeURIComponent(serverId)}/worktrees` as Href);
+    openHostRoute(`/h/${encodeURIComponent(serverId)}/worktrees` as Href);
   }, [agentId, filterByAgent, selectProject, serverId]);
   const worktrees = list.status === "ready" ? list.worktrees : [];
   return (

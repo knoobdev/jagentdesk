@@ -19,7 +19,7 @@ import { createTestAgentClient, createTestAgentClients } from "../test-utils/fak
 import {
   LaunchWrapUnsupportedError,
   ProviderOptionsValidationError,
-<arg_value>ToolPolicyUnsupportedError,
+  ToolPolicyUnsupportedError,
 } from "../agent/provider-options.js";
 import { createTestJAgentDeskDaemon } from "../test-utils/jagentdesk-daemon.js";
 

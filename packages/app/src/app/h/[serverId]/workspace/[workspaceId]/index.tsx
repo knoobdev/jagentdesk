@@ -11,6 +11,7 @@ import {
 import { useHasHydratedWorkspaces, useWorkspaceExists } from "@/stores/session-store-hooks";
 import { useDirectoryDemand } from "@/hooks/use-directory-demand";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
+import { useIsNewestWorkspaceScreen } from "@/screens/workspace/newest-workspace-screen";
 import { WorkspaceScreen } from "@/screens/workspace/workspace-screen";
 import {
   useWorkspaceLayoutStore,
@@ -220,6 +221,7 @@ function WorkspaceDeck({
   // The compiler caches render-time Date.now() without this directive.
   "use no memo";
 
+  const isNewestScreen = useIsNewestWorkspaceScreen();
   const activeSelection = useActiveWorkspaceSelection();
   const [retainedSelections, setRetainedSelections] = useState<RetainedWorkspaceSelection[]>(() =>
     activeSelection ? [{ selection: activeSelection, inactiveSince: null }] : [],
@@ -280,6 +282,8 @@ function WorkspaceDeck({
     }, expirationDelay + 1);
     return () => clearTimeout(timeout);
   }, [activeSelection, nextRetainedSelections, reconciliationNow]);
+
+  if (!isNewestScreen) return null;
 
   return (
     <View style={styles.deck}>

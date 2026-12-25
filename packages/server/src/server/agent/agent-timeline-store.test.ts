@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { selectReferenceProjectedTimelinePage } from "./test-utils/timeline-page-reference.js";
 import type { AgentTimelineItem } from "./agent-sdk-types.js";
 import { AgentTimelineStore, InMemoryAgentTimelineStore } from "./agent-timeline-store.js";
-import { createStoredAgentTimeline } from "./timeline/index.js";
-import { openTestTimelineDatabase } from "./timeline/testing.js";
+import { AgentTimeline, createStoredAgentTimeline } from "./timeline/index.js";
+import { openTestTimelineDatabase, TIMELINE_CONTRACT_BACKENDS } from "./timeline/testing.js";
 
 describe("InMemoryAgentTimelineStore", () => {
   it("keeps a streaming assistant message whole when a steering prompt is recorded mid-stream", () => {
@@ -647,12 +647,10 @@ it("reads the chat outline's prompts alone, from memory and from the daemon data
     store.append("agent", { type: "assistant_message", text: "reply" });
   }
   const [memory, stored] = stores.map((store) =>
-    store
-      .getPromptRows("agent")
-      .map((row) => ({
-        seq: row.seq,
-        text: row.item.type === "user_message" ? row.item.text : null,
-      })),
+    store.getPromptRows("agent").map((row) => ({
+      seq: row.seq,
+      text: row.item.type === "user_message" ? row.item.text : null,
+    })),
   );
   expect(memory).toEqual([
     { seq: 1, text: "first" },
@@ -676,5 +674,24 @@ describe("memory retention stats", () => {
 
     store.delete("internal-agent");
     expect(store.getMemoryRetentionStats()).toEqual({ agents: 0, rows: 0 });
+  });
+});
+
+describe.each(TIMELINE_CONTRACT_BACKENDS)("counting rows on the $name backend", ({ create }) => {
+  it("lists the seqs of the active rows of a type without reading them", () => {
+    const backend = create();
+    const store = new AgentTimelineStore(new AgentTimeline(backend));
+    store.initialize("agent", {});
+    const first = store.append("agent", { type: "user_message", text: "One" });
+    const reply = store.append("agent", { type: "assistant_message", text: "Reply" });
+    const second = store.append("agent", { type: "user_message", text: "Two" });
+    const third = store.append("agent", { type: "user_message", text: "Three" });
+    const prompts = store.getPromptRows("agent").map((row) => row.seq);
+    expect(store.getRowSeqsOfType("agent", "user_message")).toEqual(prompts);
+    expect(prompts).toEqual([first.seq, second.seq, third.seq]);
+    expect(store.getRowSeqsOfType("agent", "assistant_message")).toEqual([reply.seq]);
+    // Rewound rows are left out.
+    backend.retire({ agentId: "agent" }, { retireFromSeq: second.seq, selectChildren: () => [] });
+    expect(store.getRowSeqsOfType("agent", "user_message")).toEqual([first.seq]);
   });
 });

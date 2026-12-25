@@ -31,6 +31,9 @@ export const CLIENT_CAPS = {
   providerSubagents: "provider_subagents",
   // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain wire capability.
   projectedSubagentTimeline: "projected_subagent_timeline",
+  // COMPAT(selectiveSubagentTimeline): added in v0.16.0, remove after 2027-06-25 once the client
+  // floor is >= v0.16.0. Capable clients receive transcript rows only of the subagents they show.
+  selectiveSubagentTimeline: "selective_subagent_timeline",
   // COMPAT(projectUpdates): added in v0.1.109, remove gate after 2027-01-15.
   projectUpdates: "project_updates",
   // COMPAT(compactProviderSnapshots): added in v0.2.X. Capable clients receive

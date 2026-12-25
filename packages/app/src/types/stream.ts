@@ -577,6 +577,38 @@ function separateLiveAssistantSegments(tail: StreamItem[], head: StreamItem[]): 
   );
 }
 
+/** How many characters at the end of `text` also start `continuation`. */
+function overlapLength(text: string, continuation: string): number {
+  const joined = `${continuation}\u0000${text.slice(-continuation.length)}`;
+  const borders = new Int32Array(joined.length);
+  for (let index = 1; index < joined.length; index += 1) {
+    let border = borders[index - 1];
+    while (border > 0 && joined[index] !== joined[border]) border = borders[border - 1];
+    borders[index] = joined[index] === joined[border] ? border + 1 : border;
+  }
+  return borders[joined.length - 1];
+}
+
+/**
+ * The history page ends inside a thought that kept streaming while the page was on its way. Both
+ * rows are one thought, and the live one repeats the text from its first row up to the page's end.
+ */
+function continueCanonicalThought(
+  canonical: StreamItem | undefined,
+  live: StreamItem | undefined,
+  canonicalEndSeq: number | null,
+): ThoughtItem | null {
+  if (canonical?.kind !== "thought" || live?.kind !== "thought") return null;
+  if (canonical.turnId !== live.turnId) return null;
+  const { streamedFromSeq, ...thought } = live;
+  // A row missing between the two is fetched by the catch-up; joining would hide the hole.
+  if (streamedFromSeq === undefined || canonicalEndSeq === null) return null;
+  if (streamedFromSeq > canonicalEndSeq + 1) return null;
+  const repeated =
+    streamedFromSeq <= canonicalEndSeq ? overlapLength(canonical.text, live.text) : 0;
+  return { ...thought, id: canonical.id, text: `${canonical.text}${live.text.slice(repeated)}` };
+}
+
 function preserveReplacementHead(
   tail: StreamItem[],
   currentHead: StreamItem[],
@@ -604,6 +636,18 @@ function preserveReplacementHead(
     tail,
     retainedHead,
   );
+  const continuedThought = continueCanonicalThought(
+    reconciledTail.at(-1),
+    unreconciledHead[0],
+    canonicalCoverage.endSeq,
+  );
+  if (continuedThought) {
+    return {
+      tail: reconciledTail.slice(0, -1),
+      head: [continuedThought, ...unreconciledHead.slice(1)],
+      acknowledgedClientMessageIds: [],
+    };
+  }
   const liveAssistantIndex = unreconciledHead[0]?.kind === "assistant_message" ? 0 : -1;
   if (liveAssistantIndex < 0) {
     return { tail: reconciledTail, head: unreconciledHead, acknowledgedClientMessageIds: [] };
@@ -764,6 +808,8 @@ export interface ThoughtItem {
   id: string;
   turnId?: string;
   timelineCursor?: TimelinePosition;
+  /** The first row of a thought that streamed before the history page was read. */
+  streamedFromSeq?: number;
   text: string;
   timestamp: Date;
   status: ThoughtStatus;
@@ -1853,6 +1899,29 @@ function getTailAssistantResumeIndex(params: {
 }
 
 /**
+ * A history page can end inside a thought that is still streaming. The next chunk continues that
+ * row when nothing sits between the two, which is how the daemon projects them as well.
+ */
+function getTailThoughtResumeIndex(params: {
+  event: AgentStreamEventPayload;
+  nextHead: StreamItem[];
+  tail: StreamItem[];
+  source: StreamUpdateSource;
+  timelineCursor: TimelinePosition | undefined;
+}): number {
+  const { event, nextHead, tail, source, timelineCursor } = params;
+  if (source !== "live" || nextHead.length !== 0 || !timelineCursor) return -1;
+  if (event.type !== "timeline" || event.item.type !== "reasoning") return -1;
+  const last = tail.at(-1);
+  const continues =
+    last?.kind === "thought" &&
+    last.turnId === event.turnId &&
+    last.timelineCursor?.epoch === timelineCursor.epoch &&
+    last.timelineCursor.seq + 1 === timelineCursor.seq;
+  return continues ? tail.length - 1 : -1;
+}
+
+/**
  * Flush head items to tail, avoiding duplicates.
  */
 export function flushHeadToTail(tail: StreamItem[], head: StreamItem[]): StreamItem[] {
@@ -2113,13 +2182,16 @@ export function applyStreamEvent(params: {
     flushHead();
   }
 
-  const resumeIndex = getTailAssistantResumeIndex({
-    incomingKind,
-    event,
-    nextHead,
-    tail: nextTail,
-    source,
-  });
+  const resumeIndex = Math.max(
+    getTailAssistantResumeIndex({ incomingKind, event, nextHead, tail: nextTail, source }),
+    getTailThoughtResumeIndex({
+      event,
+      nextHead,
+      tail: nextTail,
+      source,
+      timelineCursor: params.timelineCursor,
+    }),
+  );
   if (resumeIndex >= 0) {
     // Move any steers with the reply so the reply stays above them as it streams.
     nextHead = nextTail.slice(resumeIndex);
@@ -2157,6 +2229,38 @@ export function applyStreamEvent(params: {
   }
 
   return { tail: nextTail, head: nextHead, changedTail, changedHead };
+}
+
+/**
+ * Applies a row that streamed before the history page was read. Such rows stay in the head until
+ * the page replaces them, so the head's last thought is the one still streaming: a reasoning chunk
+ * continues it, and any other row finishes it.
+ */
+export function applyStreamEventBeforeHistory(params: {
+  head: StreamItem[];
+  event: AgentStreamEventPayload;
+  timestamp: Date;
+  timelineCursor?: TimelinePosition;
+}): { head: StreamItem[]; changedHead: boolean } {
+  const { head, event, timestamp, timelineCursor } = params;
+  const last = head.at(-1);
+  const isThinking = last?.kind === "thought" && last.status === "loading";
+  const applied = applyStreamEvent({
+    tail: isThinking ? head.slice(0, -1) : finalizeActiveThoughts(head),
+    head: isThinking ? [last] : [],
+    event,
+    timestamp,
+    source: "live",
+    timelineCursor,
+  });
+  const active = applied.head[0];
+  if (!isThinking && active?.kind === "thought" && timelineCursor) {
+    applied.head = [{ ...active, streamedFromSeq: timelineCursor.seq }];
+  }
+  return {
+    head: [...applied.tail, ...applied.head],
+    changedHead: applied.changedTail || applied.changedHead,
+  };
 }
 
 export interface PluginTimelineStreamItem {

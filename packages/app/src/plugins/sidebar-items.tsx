@@ -1,6 +1,7 @@
-import { router, usePathname } from "expo-router";
+import { usePathname } from "expo-router";
 import { useCallback, useMemo } from "react";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { resolvePluginIcon } from "./icons";
 import { buildPluginSurfaceRoute, hostIdFromPathname } from "./routes";
 import {
@@ -49,7 +50,7 @@ export function usePluginSidebarNavigation(
     rememberPluginContributionHost(group.key, target.plugin.serverId);
     rememberPluginContributionHost(pluginScreensHostKey(group.pluginId), target.plugin.serverId);
     onBeforeNavigate?.();
-    router.push(route);
+    openHostRoute(route);
   }, [group.key, group.pluginId, onBeforeNavigate, route, target.plugin.serverId]);
   return { navigate, isActive };
 }

@@ -8,6 +8,7 @@ import { UnistylesRuntime } from "react-native-unistyles";
 import { buildPluginSettingsRoute } from "./settings/routes";
 import { router } from "expo-router";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { buildPluginScreenRoute, buildPluginSurfaceRoute } from "./routes";
 import type { PluginNavigation } from "./actions";
 
@@ -42,13 +43,15 @@ export function createPluginNavigation(owner: {
   }
   return {
     openScreen(pluginId, input) {
-      router.push(buildPluginScreenRoute(serverId, pluginId, input.screenId, input.params));
+      openHostRoute(buildPluginScreenRoute(serverId, pluginId, input.screenId, input.params));
     },
     openSettings(pluginId, screenId) {
       router.push(buildPluginSettingsRoute(serverId, pluginId, screenId));
     },
     openSurface(pluginId, surfaceId) {
-      router.push(buildPluginSurfaceRoute(serverId, pluginId, { kind: "surface", id: surfaceId }));
+      openHostRoute(
+        buildPluginSurfaceRoute(serverId, pluginId, { kind: "surface", id: surfaceId }),
+      );
     },
     openWorkspacePanel(pluginId, panelId, location) {
       openPanel({ kind: "plugin", pluginId, panelId, context: "workspace" }, location);

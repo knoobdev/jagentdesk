@@ -12,6 +12,7 @@ import {
   resolveComposerTrackControlClearance,
   resolveComposerTrackTailClearance,
 } from "@/composer/pill-styles";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import type { PanelDescriptor, PanelRegistration } from "@/panels/panel-registry";
@@ -50,11 +51,14 @@ function resolveChildTrackClearance(childCount: number, isCompact: boolean) {
 
 function ProviderSubagentChildTrack({
   serverId,
+  chatId,
   rows,
   onOpenProviderSubagent,
   sheetTabFor,
 }: {
   serverId: string;
+  /** The provider subagent this chat shows, which its track's remembered tab belongs to. */
+  chatId: string;
   rows: ReturnType<typeof useSubagentsForParent>;
   onOpenProviderSubagent: (parentAgentId: string, subagentId: string) => void;
   sheetTabFor: (row: SubagentRow) => SheetTab | null;
@@ -64,6 +68,7 @@ function ProviderSubagentChildTrack({
     <ComposerTrackBar>
       <SubagentsTrack
         serverId={serverId}
+        agentId={chatId}
         rows={rows}
         onOpenSubagent={NOOP_SUBAGENT}
         onOpenProviderSubagent={onOpenProviderSubagent}
@@ -163,8 +168,10 @@ function ProviderSubagentPanel() {
     void refreshProviderSubagents(client, serverId, target.parentAgentId).catch(() => undefined);
   }, [client, isConnected, serverId, supported, target.parentAgentId]);
 
+  // A pane behind another tab streams nothing; showing it paints its rows and reads what it missed.
+  const isShown = useRetainedPanelActive();
   useEffect(() => {
-    if (!client || !isConnected || !supported) return;
+    if (!client || !isConnected || !supported || !isShown) return;
     return observeProviderSubagentTimeline({
       client,
       serverId,
@@ -180,7 +187,7 @@ function ProviderSubagentPanel() {
         });
       },
     });
-  }, [client, isConnected, supported, serverId, target.parentAgentId, target.subagentId]);
+  }, [client, isConnected, isShown, supported, serverId, target.parentAgentId, target.subagentId]);
 
   const loadOlder = useCallback((): boolean => {
     if (!client || !supported || isLoadingOlder || !timeline?.hasOlder || !timeline.epoch) {
@@ -274,6 +281,7 @@ function ProviderSubagentPanel() {
         />
         <ProviderSubagentChildTrack
           serverId={serverId}
+          chatId={streamId}
           rows={childRows}
           onOpenProviderSubagent={openProviderChild}
           sheetTabFor={sheetTabFor}

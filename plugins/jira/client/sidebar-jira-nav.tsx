@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ComponentType } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { router } from "../../../packages/app/src/plugins/builtin/host-api";
+import { leaveSection } from "../../../packages/app/src/plugins/builtin/host-api";
 import type { Theme } from "../../../packages/app/src/plugins/builtin/host-api";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
@@ -287,7 +287,6 @@ export function SidebarJiraNav({ serverId }: { serverId: string }) {
   const connections = useJiraConnections(serverId);
   const list = useMemo(() => connections.data ?? [], [connections.data]);
   const selected = list.find((c) => c.id === location.connectionId) ?? list[0] ?? null;
-  const leave = useCallback(() => router.push("/"), []);
   const showProjects = useCallback(
     () => go({ view: "projects", boardId: null, issueKey: null, jql: null }),
     [go],
@@ -298,7 +297,7 @@ export function SidebarJiraNav({ serverId }: { serverId: string }) {
       <View style={styles.header}>
         <Pressable
           style={styles.back}
-          onPress={leave}
+          onPress={leaveSection}
           accessibilityRole="button"
           accessibilityLabel="Leave Jira"
           testID="sidebar-jira-leave"

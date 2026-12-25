@@ -159,15 +159,35 @@ test("a visible caller still creates agents on a host without background agents"
   expect(request).not.toHaveProperty("background");
 });
 
-test("a background caller's remote child asks the host to update instead of turning visible", async () => {
-  const { client, socket } = await olderHost();
+test("a remote child is visible on the other host even when asked hidden (spec 39.4)", async () => {
+  for (const [caller, args] of [
+    [{ ...visibleCodexCaller, background: true }, createArgs],
+    [visibleCodexCaller, { ...createArgs, background: true }],
+  ] as const) {
+    const { client, socket } = await olderHost();
+    const creating = resolverFor(client, caller).use("srv_older", (host) =>
+      host.createAgent(args, {} as never),
+    );
+    creating.catch(() => {});
+    const request = await socket.createRequest();
+    expect(request).toMatchObject({ workspaceId: workspace.id });
+    expect(request).not.toHaveProperty("background");
+  }
+});
 
-  await expect(
-    resolverFor(client, { ...visibleCodexCaller, background: true }).use("srv_older", (host) =>
-      host.createAgent(createArgs, {} as never),
-    ),
-  ).rejects.toThrow("Update the host to use background agents.");
-  expect(socket.requests.map((request) => request.type)).not.toContain("create_agent_request");
+test("a remote workspace is visible on the other host even when asked hidden (spec 39.4)", async () => {
+  const { client, socket } = await olderHost();
+  const creating = resolverFor(client, { ...visibleCodexCaller, background: true }).use(
+    "srv_older",
+    (host) =>
+      host.createWorkspace(
+        { isolation: "local", path: "/repo/older", background: true },
+        {} as never,
+      ),
+  );
+  creating.catch(() => {});
+  const request = await socket.workspaceCreateRequest();
+  expect(request.background ?? false).toBe(false);
 });
 
 async function forwardedMode(caller: Caller | null, args: Record<string, unknown> = createArgs) {

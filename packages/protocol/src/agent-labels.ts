@@ -74,6 +74,33 @@ export function getParentAddressFromLabels(
     agentId,
   };
 }
+/**
+ * The one rule for "is this a subagent here" (spec 04 §15, 39.4). A child whose parent runs on
+ * this host belongs to that parent: its track, its notifications, its archive cascade. A child
+ * whose parent runs on another host has no track on this host, so this host treats it as a root
+ * agent everywhere — tabs, lists, History, notifications.
+ */
+export function getLocalParentAgentId(
+  labels: Record<string, unknown> | null | undefined,
+  serverId: string,
+): string | null {
+  const parent = getParentAddressFromLabels(labels, serverId);
+  return parent && parent.serverId === serverId ? parent.agentId : null;
+}
+
+export function isSubagentOnHost(agent: AgentLabelSource, serverId: string): boolean {
+  return getLocalParentAgentId(agent.labels, serverId) !== null;
+}
+
+/** The host an agent's parent runs on when that is not this host; null otherwise. */
+export function getRemoteParentServerId(
+  labels: Record<string, unknown> | null | undefined,
+  serverId: string,
+): string | null {
+  const parent = getParentAddressFromLabels(labels, serverId);
+  return parent && parent.serverId !== serverId ? parent.serverId : null;
+}
+
 export function parentAddressLabels(parent: AgentAddress): Record<string, string> {
   return { [PARENT_AGENT_ID_LABEL]: parent.agentId, [PARENT_SERVER_ID_LABEL]: parent.serverId };
 }

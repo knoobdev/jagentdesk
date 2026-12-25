@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -466,7 +474,8 @@ function AddHostFlow({
   // The open transaction on A; leaving the page cancels it.
   const transactionRef = useRef<string | null>(null);
   const comparingTransactionId = comparing?.transactionId ?? null;
-  useEffect(() => {
+  // Before paint: Cancel can be pressed as soon as the code shows.
+  useLayoutEffect(() => {
     transactionRef.current = comparingTransactionId;
   }, [comparingTransactionId]);
   useEffect(

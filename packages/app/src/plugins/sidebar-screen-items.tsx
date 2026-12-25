@@ -5,11 +5,12 @@ import type {
   PluginPopoverProps,
   PluginSidebarItemContribution,
 } from "@jagentdesk/plugin/client";
-import { router, useGlobalSearchParams, usePathname } from "expo-router";
+import { useGlobalSearchParams, usePathname } from "expo-router";
 import { useCallback, useMemo, useState, type ComponentType } from "react";
 import { Platform, ScrollView, Text } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
@@ -55,7 +56,7 @@ export function usePluginScreenSidebarItems(section: "header" | "footer") {
 }
 
 export function openPluginSidebarItem(plugin: InstalledPlugin, itemId: string) {
-  router.push(
+  openHostRoute(
     buildPluginSurfaceRoute(plugin.serverId, plugin.id, {
       kind: "surface",
       id: plugin.surfaces[0]?.id ?? itemId,
@@ -83,7 +84,7 @@ function SidebarEntry({
       if (!plugin.surfaces.some((screen) => screen.id === input.screenId))
         throw new Error(`Plugin screen is unavailable: ${input.screenId}`);
       setOpen(false);
-      router.push(pluginScreenRoute(plugin.serverId, plugin.id, input));
+      openHostRoute(pluginScreenRoute(plugin.serverId, plugin.id, input));
     },
     [plugin],
   );
@@ -204,7 +205,7 @@ function LegacyPanelRow({
 }) {
   const onPress = useCallback(
     () =>
-      router.push(
+      openHostRoute(
         buildPluginSurfaceRoute(plugin.serverId, plugin.id, { kind: "sidebar", id: item.id }),
       ),
     [plugin, item.id],

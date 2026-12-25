@@ -7,6 +7,7 @@ import type {
   JAgentDeskToolDefinition,
   JAgentDeskToolResult,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { remoteTargetKeyForServer } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { toImagePoint } from "./coords.js";
 import { displaysForTools, type DisplayChoice } from "./displays.js";
 import type { RemoteDevicesService } from "./service.js";
@@ -25,7 +26,14 @@ export interface DeviceToolDeps {
     title: string;
     description: string;
     input: Record<string, unknown>;
+    /** The device, for the standing approvals of ADR-0096 (shell and file copy only). */
+    remoteTarget?: { key: string; label: string };
   }): Promise<boolean>;
+}
+
+/** The same key `remote_run` uses for this device (`device:<key>`, ADR-0096 §1). */
+function deviceTarget(key: string, name: string | undefined): { key: string; label: string } {
+  return { key: remoteTargetKeyForServer(`device:${key}`), label: name ?? key };
 }
 
 type Content = JAgentDeskToolResult["content"];
@@ -550,6 +558,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
             title: `Run on ${view?.name ?? key}`,
             description: args.command,
             input: { device: key, command: args.command, ...(args.cwd ? { cwd: args.cwd } : {}) },
+            remoteTarget: deviceTarget(key, view?.name),
           }))
         )
           throw new DeviceToolError("declined", "The user declined");
@@ -624,6 +633,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
             title: `Send a file to ${view?.name ?? key}`,
             description: `${from} → ${args.to}`,
             input: { device: key, from, to: args.to },
+            remoteTarget: deviceTarget(key, view?.name),
           }))
         )
           throw new DeviceToolError("declined", "The user declined");

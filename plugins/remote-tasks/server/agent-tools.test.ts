@@ -201,6 +201,8 @@ describe("remote_run", () => {
           bytes: 4_096,
           excludedSecrets: 1,
         },
+        // ADR-0096: the same machine key ssh_* tools use for this server.
+        remoteTarget: { key: "ssh:srv_a", label: "build box" },
       },
     ]);
     expect(service.startJob).toHaveBeenCalledWith({
@@ -423,6 +425,8 @@ describe("remote_job_stop", () => {
         title: `Stop remote job ${job.id}`,
         description: job.id,
         input: { jobId: job.id },
+        // The job's machine, so a standing approval for it covers the stop (ADR-0096 §1).
+        remoteTarget: { key: "ssh:srv_a", label: "build box" },
       },
     ]);
     expect(service.stopJob).toHaveBeenCalledWith(job.id);

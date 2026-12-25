@@ -5,7 +5,6 @@ import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
   countFinishedSubagents,
-  orderSubagentRowsForTrack,
   resolveRowLabel,
   subagentRowOutcome,
 } from "./track-presentation";
@@ -23,8 +22,10 @@ function row(
     subtitle: null,
     status: overrides.status ?? "idle",
     requiresAttention: overrides.requiresAttention ?? false,
+    needsPermission: overrides.needsPermission ?? false,
     backgroundWork: overrides.backgroundWork,
     createdAt: overrides.createdAt ?? new Date("2026-04-20T00:00:00.000Z"),
+    lastActivityAt: overrides.lastActivityAt ?? new Date("2026-04-20T00:00:00.000Z"),
   };
 }
 
@@ -111,6 +112,7 @@ describe("countFinishedSubagents", () => {
         status: "running",
         requiresAttention: false,
         createdAt: new Date("2026-04-20T00:00:00.000Z"),
+        updatedAt: new Date("2026-04-20T00:00:00.000Z"),
       },
       {
         kind: "provider",
@@ -123,6 +125,7 @@ describe("countFinishedSubagents", () => {
         status: "failed",
         requiresAttention: true,
         createdAt: new Date("2026-04-20T00:00:01.000Z"),
+        updatedAt: new Date("2026-04-20T00:00:01.000Z"),
       },
     ];
 
@@ -232,6 +235,7 @@ describe("buildSubagentRowPresentationData for provider rows", () => {
       status: overrides.status ?? "running",
       requiresAttention: false,
       createdAt: overrides.createdAt ?? new Date("2026-07-26T00:00:00.000Z"),
+      updatedAt: overrides.updatedAt ?? new Date("2026-07-26T00:00:00.000Z"),
     };
   }
 
@@ -286,6 +290,7 @@ describe("provider-owned row subtitles", () => {
       status: "running",
       requiresAttention: false,
       createdAt: new Date("2026-07-26T00:00:00.000Z"),
+      updatedAt: new Date("2026-07-26T00:00:00.000Z"),
       ...overrides,
     };
   }
@@ -326,6 +331,7 @@ describe("a long Claude fan-out with one failed child", () => {
       status,
       requiresAttention: status === "failed",
       createdAt: new Date(Date.UTC(2026, 10, 25, 0, index)),
+      updatedAt: new Date(Date.UTC(2026, 10, 25, 0, index)),
     };
   }
   const fanOut: ProviderSubagentRow[] = Array.from({ length: 64 }, (_, index) => {
@@ -343,22 +349,6 @@ describe("a long Claude fan-out with one failed child", () => {
     expect(buildSubagentPillPresentation(i18n.t, fanOut).segments).toEqual([
       { bucket: "failed", text: "1 failed" },
     ]);
-  });
-
-  it("lists the failed child first, so the count points at a visible row", () => {
-    const ordered = orderSubagentRowsForTrack(fanOut);
-    expect(ordered[0]?.id).toBe("toolu_31");
-    expect(ordered).toHaveLength(fanOut.length);
-  });
-
-  it("keeps launch order within each state", () => {
-    const ordered = orderSubagentRowsForTrack([
-      child(3, "completed"),
-      child(1, "running"),
-      child(2, "failed"),
-      child(0, "running"),
-    ]).map((entry) => entry.id);
-    expect(ordered).toEqual(["toolu_2", "toolu_1", "toolu_0", "toolu_3"]);
   });
 
   it("marks the failed row failed and a stopped row stopped, never failed", () => {

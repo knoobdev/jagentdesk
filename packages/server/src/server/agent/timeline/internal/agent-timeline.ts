@@ -180,6 +180,28 @@ export class AgentTimeline {
     return this.backendFor(scope).readRows(scope);
   }
 
+  /** JAgentDesk: the first `limit` (all when absent) active rows anchored at or after `fromSeq`. */
+  readRowsFrom(scope: TimelineScope, fromSeq: number, limit?: number): ProjectedTimelineRow[] {
+    return this.backendFor(scope).readRowsFrom(scope, fromSeq, limit);
+  }
+
+  /** JAgentDesk: see `AgentTimelineBackend.firstRowTouchedAfter`. */
+  firstRowTouchedAfter(scope: TimelineScope, seq: number): number | null {
+    return this.backendFor(scope).firstRowTouchedAfter(scope, seq);
+  }
+
+  /** JAgentDesk: the newest active row of an item type, read without the other rows. */
+  lastRowOfType(
+    scope: TimelineScope,
+    itemType: AgentTimelineItem["type"],
+  ): ProjectedTimelineRow | null {
+    return this.backendFor(scope).lastRowOfType(scope, itemType);
+  }
+
+  rowSeqsOfType(scope: TimelineScope, itemType: AgentTimelineItem["type"]): number[] {
+    return this.backendFor(scope).rowSeqsOfType(scope, itemType);
+  }
+
   /** The active user prompt rows, read without replies or tool output (the chat outline). */
   readPromptRows(scope: TimelineScope): ProjectedTimelineRow[] {
     return this.backendFor(scope).promptRows(scope);

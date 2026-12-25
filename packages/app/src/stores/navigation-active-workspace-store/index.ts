@@ -1,7 +1,7 @@
 import { usePanelStore } from "@/stores/panel-store";
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useLocalSearchParams, usePathname } from "expo-router";
+import { router, useLocalSearchParams, usePathname } from "expo-router";
 import { useEffect, useSyncExternalStore } from "react";
 import {
   createLastWorkspaceSelectionStore,
@@ -19,6 +19,8 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/utils/host-route-browser";
+import { buildHostRootRoute, buildOpenProjectRoute } from "@/utils/host-routes";
+import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navigation";
 import { recordWorkspaceVisit } from "@/workspace-switcher/mru";
 
@@ -85,6 +87,27 @@ export function navigateToLastWorkspace(): boolean {
     ...navigateDeps(),
     getLastWorkspaceSelection: () => lastWorkspaceSelectionStore.getSelection(),
   });
+}
+
+/** The way out of a section of the sidebar: the last workspace, or Home when there is none. */
+export function leaveSection(): void {
+  if (!navigateToLastWorkspace()) router.push(buildOpenProjectRoute());
+}
+
+/**
+ * Switches to a host: its workspace when that is where the user last was, otherwise its start page.
+ * Going straight to the workspace reuses the screen that still holds it.
+ */
+export function openHost(serverId: string): void {
+  const last = lastWorkspaceSelectionStore.getSelection();
+  if (last?.serverId === serverId) {
+    const workspaces = useSessionStore.getState().sessions[serverId]?.workspaces;
+    if (resolveWorkspaceMapKeyByIdentity({ workspaces, workspaceId: last.workspaceId })) {
+      navigateToWorkspace(last);
+      return;
+    }
+  }
+  router.push(buildHostRootRoute(serverId));
 }
 
 export function useActiveWorkspaceSelection(): ActiveWorkspaceSelection | null {

@@ -120,7 +120,11 @@ export interface RemoteDevicesDeps {
   host: RemoteDevicesHost;
   /** Push to every trusted app session. */
   broadcast(message: { type: string; payload: unknown }): void;
-  /** The JAgentDesk permission card for `agentId` (spec 04.21); resolves true when allowed. */
+  /**
+   * The JAgentDesk permission card for `agentId` (spec 04.21); resolves true when allowed. Only
+   * sensitive on-screen actions ask here, so `PermissionAsk` has no remote target: standing
+   * approvals (ADR-0096 §5, spec 45.3) never answer them.
+   */
   requestPermission(agentId: string, ask: PermissionAsk): Promise<boolean>;
   /** Overrides for tests. */
   consentTimeoutMs?: number;
