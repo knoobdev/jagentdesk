@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useCallback, useMemo } from "react";
+import React, { createContext, useContext, useCallback, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import { View, Text, Pressable } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -9,31 +9,37 @@ import {
   BottomSheetBackgroundProps,
 } from "@gorhom/bottom-sheet";
 import { X } from "lucide-react-native";
-import type { ToolCallDetail } from "@jagentdesk/protocol/agent-types";
 import {
   IsolatedBottomSheetModal,
   useIsolatedBottomSheetVisibility,
 } from "@/components/ui/isolated-bottom-sheet-modal";
-import type { ToolCallIconComponent } from "@/utils/tool-call-icon";
-import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
+import {
+  isToolCallRunning,
+  toolCallDetailOf,
+  useToolCallPresentation,
+  type ToolCallSource,
+} from "@/tool-calls/call";
+import { isGrowingText } from "./long-text/tool-call-parts";
 import { ToolCallDetailsContent } from "./tool-call-details";
 
 // ----- Types -----
 
-export interface ToolCallSheetData {
-  displayName: string;
-  summary?: string;
-  detail?: ToolCallDetail;
-  /** Tool call name and daemon client for the remote job card (spec 33.9). */
-  toolName?: string;
-  client?: DaemonClient | null;
-  errorText?: string;
-  icon: ToolCallIconComponent;
-  showLoadingSkeleton?: boolean;
+/**
+ * The chat's own copy of a call, looked up again whenever the chat changes, so an open sheet keeps
+ * up with a call that is still running. `shown` is what the sheet shows so far; null keeps that.
+ */
+export type FindToolCall = (itemId: string, shown: ToolCallSource) => ToolCallSource | null;
+
+interface OpenedToolCall {
+  itemId: string;
+  /** The call as its row had it when it was pressed. */
+  call: ToolCallSource;
+  /** The call was still writing its text, so the sheet opens tall and stays on the newest line. */
+  isWriting: boolean;
 }
 
 interface ToolCallSheetContextValue {
-  openToolCall: (data: ToolCallSheetData) => void;
+  openToolCall: (itemId: string, call: ToolCallSource) => void;
   closeToolCall: () => void;
 }
 
@@ -63,18 +69,22 @@ function CustomSheetBackground({ style }: BottomSheetBackgroundProps) {
 // ----- Provider Component -----
 
 interface ToolCallSheetProviderProps {
+  findToolCall: FindToolCall;
   children: ReactNode;
 }
 
-export function ToolCallSheetProvider({ children }: ToolCallSheetProviderProps) {
+const SNAP_POINTS = ["60%", "95%"];
+const TALL = 1;
+
+export function ToolCallSheetProvider({ findToolCall, children }: ToolCallSheetProviderProps) {
   const { theme } = useUnistyles();
-  const [sheetData, setSheetData] = React.useState<ToolCallSheetData | null>(null);
+  const [opened, setOpened] = React.useState<OpenedToolCall | null>(null);
   const [isSheetOpen, setIsSheetOpen] = React.useState(false);
+  const [detent, setDetent] = React.useState(-1);
 
-  const snapPoints = useMemo(() => ["60%", "95%"], []);
-
-  const openToolCall = useCallback((data: ToolCallSheetData) => {
-    setSheetData(data);
+  const openToolCall = useCallback((itemId: string, call: ToolCallSource) => {
+    const isWriting = isToolCallRunning(call.status) && isGrowingText(toolCallDetailOf(call));
+    setOpened({ itemId, call, isWriting });
     setIsSheetOpen(true);
   }, []);
 
@@ -91,9 +101,18 @@ export function ToolCallSheetProvider({ children }: ToolCallSheetProviderProps) 
     onClose: closeToolCall,
   });
 
+  const handleDetentChange = useCallback(
+    (index: number) => {
+      setDetent(index);
+      handleSheetChange(index);
+    },
+    [handleSheetChange],
+  );
+
   const handleToolCallSheetDismiss = useCallback(() => {
     handleSheetDismiss();
-    setSheetData(null);
+    setOpened(null);
+    setDetent(-1);
   }, [handleSheetDismiss]);
 
   const renderBackdrop = useCallback(
@@ -118,17 +137,26 @@ export function ToolCallSheetProvider({ children }: ToolCallSheetProviderProps) 
       {children}
       <IsolatedBottomSheetModal
         ref={bottomSheetRef}
-        snapPoints={snapPoints}
-        index={0}
+        snapPoints={SNAP_POINTS}
+        index={opened?.isWriting ? TALL : 0}
         enableDynamicSizing={false}
-        onChange={handleSheetChange}
+        onChange={handleDetentChange}
         onDismiss={handleToolCallSheetDismiss}
         backdropComponent={renderBackdrop}
         enablePanDownToClose
         backgroundComponent={CustomSheetBackground}
         handleIndicatorStyle={handleIndicatorStyle}
       >
-        {sheetData && <ToolCallSheetContent data={sheetData} onClose={closeToolCall} />}
+        {opened ? (
+          <ToolCallSheetContent
+            key={opened.itemId}
+            opened={opened}
+            findToolCall={findToolCall}
+            // Below its tall detent, and until it gets there, a sheet holds its scroller still.
+            canScroll={detent === TALL}
+            onClose={closeToolCall}
+          />
+        ) : null}
       </IsolatedBottomSheetModal>
     </ToolCallSheetContext.Provider>
   );
@@ -137,24 +165,32 @@ export function ToolCallSheetProvider({ children }: ToolCallSheetProviderProps) 
 // ----- Sheet Content Component -----
 
 interface ToolCallSheetContentProps {
-  data: ToolCallSheetData;
+  opened: OpenedToolCall;
+  findToolCall: FindToolCall;
+  canScroll: boolean;
   onClose: () => void;
 }
 
-function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
+/** The opened call as the chat has it now; as it last was once the chat no longer has it. */
+function useCurrentCall({ itemId, call }: OpenedToolCall, findToolCall: FindToolCall) {
+  const shown = useRef(call);
+  shown.current = findToolCall(itemId, shown.current) ?? shown.current;
+  return shown.current;
+}
+
+function ToolCallSheetContent({
+  opened,
+  findToolCall,
+  canScroll,
+  onClose,
+}: ToolCallSheetContentProps) {
   const { theme } = useUnistyles();
-  const {
-    displayName,
-    detail,
-    toolName,
-    client,
-    errorText,
-    icon: IconComponent,
-    showLoadingSkeleton,
-  } = data;
+  const call = useCurrentCall(opened, findToolCall);
+  const { presentation } = useToolCallPresentation(call);
+  const { displayName, detail, errorText, icon: IconComponent, isLoadingDetails } = presentation;
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} testID="tool-call-sheet">
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
@@ -171,12 +207,14 @@ function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
       {/* Content */}
       <ToolCallDetailsContent
         detail={detail}
-        toolName={toolName}
-        client={client}
+        toolName={call.toolName}
+        client={call.client}
         errorText={errorText}
         fillAvailableHeight
-        showLoadingSkeleton={showLoadingSkeleton}
+        showLoadingSkeleton={isLoadingDetails}
         Scroller={SheetScroller}
+        isWriting={opened.isWriting}
+        followEnd={opened.isWriting ? canScroll : undefined}
       />
     </View>
   );

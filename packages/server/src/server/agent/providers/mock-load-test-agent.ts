@@ -377,8 +377,14 @@ interface SyntheticSubagentsRequest {
   finishAfterMs: number;
   /** Also start one background task beside the children. */
   background: boolean;
-  /** Each child streams this many reasoning tokens, evenly over `durationMs`, before it reports. */
-  thinking: { tokens: number; durationMs: number } | null;
+  /** Each child streams this reasoning before it reports. */
+  thinking: SyntheticThinking | null;
+}
+
+/** This many reasoning tokens, evenly over `durationMs`. */
+interface SyntheticThinking {
+  tokens: number;
+  durationMs: number;
 }
 
 const MAX_SYNTHETIC_SUBAGENTS = 50;
@@ -396,7 +402,6 @@ function parseSyntheticSubagents(prompt: AgentPromptInput): SyntheticSubagentsRe
   if (!match) return null;
   const finishAfter = /finish\s+after\s+(\d+)\s*ms/i.exec(text)?.[1];
   const count = /\bcount\s+(\d+)/i.exec(text)?.[1];
-  const thinking = /thinking\s+(\d+)\s+tokens\s+over\s+(\d+)\s*ms/i.exec(text);
   return {
     shape: match[1]?.toLowerCase() === "opencode" ? "opencode" : "claude",
     count: Math.max(
@@ -405,13 +410,23 @@ function parseSyntheticSubagents(prompt: AgentPromptInput): SyntheticSubagentsRe
     ),
     finishAfterMs: Math.min(Number(finishAfter ?? 3_000), MAX_SYNTHETIC_RUN_MS),
     background: /with\s+background\s+work/i.test(text),
-    thinking: thinking
-      ? {
-          tokens: Math.max(1, Math.min(Number(thinking[1]), MAX_SYNTHETIC_REASONING_TOKENS)),
-          durationMs: Math.min(Number(thinking[2]), MAX_SYNTHETIC_RUN_MS),
-        }
-      : null,
+    thinking: syntheticThinking(/thinking\s+(\d+)\s+tokens\s+over\s+(\d+)\s*ms/i.exec(text)),
   };
+}
+
+function syntheticThinking(match: RegExpExecArray | null): SyntheticThinking | null {
+  if (!match) return null;
+  return {
+    tokens: Math.max(1, Math.min(Number(match[1]), MAX_SYNTHETIC_REASONING_TOKENS)),
+    durationMs: Math.min(Number(match[2]), MAX_SYNTHETIC_RUN_MS),
+  };
+}
+
+/** `think N tokens over N ms`: the agent itself streams one thought, then answers. */
+function parseThinkingTurn(prompt: AgentPromptInput): SyntheticThinking | null {
+  return syntheticThinking(
+    /^think\s+(\d+)\s+tokens\s+over\s+(\d+)\s*ms/i.exec(promptToText(prompt)),
+  );
 }
 
 const SYNTHETIC_SUBAGENTS = [
@@ -434,7 +449,7 @@ function syntheticReasoningToken(index: number): string {
   return index === 0 ? "w0" : ` w${index}`;
 }
 
-/** The whole thought a synthetic child streams as `tokens` reasoning chunks. */
+/** The whole thought streamed as `tokens` reasoning chunks. */
 export function syntheticReasoningText(tokens: number): string {
   return Array.from({ length: tokens }, (_, index) => syntheticReasoningToken(index)).join("");
 }
@@ -1339,7 +1354,7 @@ export class MockLoadTestAgentSession implements AgentSession {
       } else if (splitClosingFence) {
         this.scheduleSplitClosingFenceTurn(turn);
       } else {
-        this.schedule(turn, 0);
+        this.scheduleStreamTurn(turn, parseThinkingTurn(prompt));
       }
     };
     const emitUserMessage = () => {
@@ -1858,16 +1873,48 @@ export class MockLoadTestAgentSession implements AgentSession {
         timer.unref?.();
       };
       // The answer closes the thought, so it waits for the last reasoning token.
-      if (request.thinking) this.streamSyntheticReasoning(request.thinking, children, finish);
-      else finish();
+      if (!request.thinking) {
+        finish();
+        return;
+      }
+      // Every child streams its tokens in step.
+      const emitToChildren = (token: string) => {
+        const item: AgentTimelineItem = { type: "reasoning", text: token };
+        for (const { id } of children) this.emitProviderSubagent({ type: "timeline", id, item });
+      };
+      this.streamSyntheticReasoning(request.thinking, emitToChildren, finish);
     }, 0);
     turn.timer.unref?.();
   }
 
-  /** Every child streams its reasoning tokens in step, evenly over the duration. */
+  private scheduleStreamTurn(turn: ActiveTurn, thinking: SyntheticThinking | null): void {
+    if (thinking) this.scheduleThinkingTurn(turn, thinking);
+    else this.schedule(turn, 0);
+  }
+
+  private scheduleThinkingTurn(turn: ActiveTurn, thinking: SyntheticThinking): void {
+    turn.timer = setTimeout(() => {
+      if (this.activeTurn !== turn) return;
+      this.clearTurnTimer(turn);
+      this.emitTurnStarted(turn);
+      const isActive = () => this.activeTurn === turn;
+      this.streamSyntheticReasoning(
+        thinking,
+        (text) => {
+          if (isActive()) this.emitTimeline(turn.turnId, { type: "reasoning", text });
+        },
+        () => {
+          if (isActive()) this.emitSettledAssistantTurn(turn, "Done thinking.");
+        },
+      );
+    }, 0);
+    turn.timer.unref?.();
+  }
+
+  /** Reasoning tokens evenly over the duration. */
   private streamSyntheticReasoning(
-    thinking: { tokens: number; durationMs: number },
-    children: ReadonlyArray<{ id: string }>,
+    thinking: SyntheticThinking,
+    emitToken: (text: string) => void,
     onDone: () => void,
   ): void {
     const startedAt = Date.now();
@@ -1881,16 +1928,7 @@ export class MockLoadTestAgentSession implements AgentSession {
               thinking.tokens,
               Math.floor((elapsed / thinking.durationMs) * thinking.tokens),
             );
-      for (; sent < due; sent += 1) {
-        const text = syntheticReasoningToken(sent);
-        for (const child of children) {
-          this.emitProviderSubagent({
-            type: "timeline",
-            id: child.id,
-            item: { type: "reasoning", text },
-          });
-        }
-      }
+      for (; sent < due; sent += 1) emitToken(syntheticReasoningToken(sent));
       if (sent >= thinking.tokens) {
         onDone();
         return;

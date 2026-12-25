@@ -98,7 +98,8 @@ import {
   useExpandedToolCallGroups,
 } from "@/tool-calls/expansion-context";
 import { TimelineRowSheetProvider } from "@/components/timeline-row-sheet";
-import { ToolCallSheetProvider } from "@/components/tool-call-sheet";
+import { ToolCallSheetProvider, type FindToolCall } from "@/components/tool-call-sheet";
+import { findOpenToolCall, toolCallSourceOf, type ToolCallContext } from "./open-tool-call";
 import { OverviewToolCallGroupView } from "@/tool-calls/detail-level/overview/view";
 import { IndentRail } from "@/components/indent-rail";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
@@ -172,9 +173,15 @@ function renderLiveAuxiliaryNode(input: {
 }
 
 /** Sheets opened from rows live above the list, so a row that unmounts does not close them. */
-function StreamSheetProviders({ children }: { children: ReactNode }) {
+function StreamSheetProviders({
+  findToolCall,
+  children,
+}: {
+  findToolCall: FindToolCall;
+  children: ReactNode;
+}) {
   return (
-    <ToolCallSheetProvider>
+    <ToolCallSheetProvider findToolCall={findToolCall}>
       <TimelineRowSheetProvider>{children}</TimelineRowSheetProvider>
     </ToolCallSheetProvider>
   );
@@ -924,22 +931,24 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
+    const toolCallContext = useMemo<ToolCallContext>(
+      () => ({ serverId: resolvedServerId, cwd: context.cwd, client }),
+      [resolvedServerId, context.cwd, client],
+    );
     const renderThoughtItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "thought" }>) => {
         return (
           <ToolCallSlot
             itemId={item.id}
             onInlineDetailsExpandedChangeByItemId={setInlineDetailsExpanded}
-            toolName="thinking"
-            args={item.text}
-            status={item.status === "ready" ? "completed" : "executing"}
+            {...toolCallSourceOf(item, toolCallContext)}
             isLastInSequence={layoutItem.isLastInToolSequence}
             defaultExpanded={autoExpandReasoning}
             forceInline={autoExpandReasoning}
           />
         );
       },
-      [autoExpandReasoning, setInlineDetailsExpanded],
+      [autoExpandReasoning, setInlineDetailsExpanded, toolCallContext],
     );
 
     const { canPressSender, openSender } = useMessageSenderNavigation(resolvedServerId, toast);
@@ -952,6 +961,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const openBackgroundWork = useStableEvent(() => {
       if (resolvedServerId) requestBackgroundWorkTrackOpen(resolvedServerId, agentId);
     });
+    const findToolCall = useCallback<FindToolCall>(
+      (itemId, shown) =>
+        findOpenToolCall({
+          itemId,
+          shown,
+          tail: effectiveStreamItems,
+          head: effectiveStreamHead ?? EMPTY_STREAM_HEAD,
+          context: toolCallContext,
+        }),
+      [effectiveStreamItems, effectiveStreamHead, toolCallContext],
+    );
     const renderSingleToolCallItem = useCallback(
       (
         item: Extract<StreamItem, { kind: "tool_call" }>,
@@ -1003,15 +1023,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             <ToolCallSlot
               itemId={item.id}
               onInlineDetailsExpandedChangeByItemId={setInlineDetailsExpanded}
-              serverId={resolvedServerId}
-              toolName={data.name}
-              error={data.error}
-              status={data.status}
-              detail={data.detail}
-              cwd={context.cwd}
-              metadata={data.metadata}
-              client={client}
-              agentMessage={data.agentMessage}
+              {...toolCallSourceOf(item, toolCallContext)}
               onOpenAgent={canPressSender(data.agentMessage?.sender) ? openSender : undefined}
               isLastInSequence={isLastInSequence}
               onOpenFilePath={handleToolCallOpenFile}
@@ -1021,15 +1033,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           );
         }
 
-        const data = payload.data;
         return (
           <ToolCallSlot
             itemId={item.id}
             onInlineDetailsExpandedChangeByItemId={setInlineDetailsExpanded}
-            toolName={data.toolName}
-            args={data.arguments}
-            result={data.result}
-            status={data.status}
+            {...toolCallSourceOf(item, toolCallContext)}
             isLastInSequence={isLastInSequence}
             onOpenFilePath={handleToolCallOpenFile}
             standalone={options.standalone}
@@ -1038,10 +1046,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         );
       },
       [
-        context.cwd,
+        toolCallContext,
         resolvedServerId,
         agentId,
-        client,
         setInlineDetailsExpanded,
         handleToolCallOpenFile,
         canPressSender,
@@ -1433,7 +1440,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
     return (
       <MessageActionsAgentContext.Provider value={messageActionsAgent}>
-        <StreamSheetProviders>
+        <StreamSheetProviders findToolCall={findToolCall}>
           <AssistantSelectionCopySurface style={stylesheet.container}>
             <MessageOuterSpacingProvider disableOuterSpacing>
               <ChatFind

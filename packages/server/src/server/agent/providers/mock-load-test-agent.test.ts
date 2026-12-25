@@ -491,6 +491,32 @@ describe("MockLoadTestAgentClient", () => {
     expect(rows.findIndex((item) => item.type === "reasoning")).toBe(1);
   });
 
+  test("streams one thought of its own over a set time, then answers", async () => {
+    vi.useFakeTimers();
+    const client = new MockLoadTestAgentClient();
+    const session = await client.createSession({
+      provider: "mock",
+      cwd: process.cwd(),
+      model: "ten-second-stream",
+    });
+    const items: AgentTimelineItem[] = [];
+    const unsubscribe = session.subscribe((event) => {
+      if (event.type === "timeline") items.push(event.item);
+    });
+    const thought = () => items.flatMap((item) => (item.type === "reasoning" ? [item.text] : []));
+
+    await session.startTurn("Think 40 tokens over 2000 ms");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(thought().length).toBeGreaterThanOrEqual(15);
+    expect(thought().length).toBeLessThanOrEqual(25);
+    expect(items.some((item) => item.type === "assistant_message")).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1100);
+    unsubscribe();
+    expect(thought().join("")).toBe(syntheticReasoningText(40));
+    expect(items.at(-1)).toMatchObject({ type: "assistant_message", text: "Done thinking." });
+  });
+
   test("a background wake chain answers each task in its own turn and ends with no work", async () => {
     vi.useFakeTimers();
     const client = new MockLoadTestAgentClient();

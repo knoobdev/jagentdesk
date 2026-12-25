@@ -3,7 +3,6 @@ import { useBuiltinToolCallCard } from "@/plugins/builtin/tool-call-cards";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
 import { useRevealedText } from "@/hooks/use-revealed-text";
 
-import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
 import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import type { AgentMessage } from "@jagentdesk/protocol/agent-message";
@@ -73,9 +72,7 @@ import type {
 import type { AttachmentMetadata } from "@/attachments/types";
 import { useDaemonUploadedImage } from "@/attachments/use-daemon-uploaded-image";
 import type { AgentAttachment } from "@jagentdesk/protocol/messages";
-import type { ToolCallDetail } from "@jagentdesk/protocol/agent-types";
-import { buildToolCallPresentation } from "@/tool-calls/presentation";
-import { resolveToolCallIcon } from "@/utils/tool-call-icon";
+import { useToolCallPresentation, type ToolCallSource } from "@/tool-calls/call";
 
 import { useStableEvent } from "@/hooks/use-stable-event";
 
@@ -2091,21 +2088,9 @@ function areExpandableBadgePropsEqual(previous: ExpandableBadgeProps, next: Expa
   return true;
 }
 
-interface ToolCallProps {
+interface ToolCallProps extends ToolCallSource {
   onOpenSubagent?: () => void;
-  agentMessage?: AgentMessage;
   onOpenAgent?: (sender: AgentMessage["sender"]) => void;
-  serverId?: string;
-  toolName: string;
-  args?: unknown;
-  result?: unknown;
-  error?: unknown;
-  status: "executing" | "running" | "completed" | "failed" | "canceled";
-  detail?: ToolCallDetail;
-  cwd?: string;
-  metadata?: Record<string, unknown>;
-  /** Session daemon client; the remote job card (spec 33.9) reads live job state through it. */
-  client?: DaemonClient | null;
   isLastInSequence?: boolean;
   disableOuterSpacing?: boolean;
   onInlineDetailsExpandedChange?: (expanded: boolean) => void;
@@ -2153,36 +2138,23 @@ export const ToolCall = memo(function ToolCall({
   const shouldRenderInline = !isMobile || forceInline;
   const hold = useDisclosureHold();
 
-  const effectiveDetail = useMemo<ToolCallDetail | undefined>(() => {
-    if (detail) {
-      return detail;
-    }
-    if (args !== undefined || result !== undefined) {
-      return {
-        type: "unknown",
-        input: args ?? null,
-        output: result ?? null,
-      };
-    }
-    return undefined;
-  }, [detail, args, result]);
-
-  const targetAgentTitle = useTargetAgentTitle({ serverId, toolName, detail: effectiveDetail });
-  const presentation = useMemo(
-    () =>
-      buildToolCallPresentation({
-        agentMessage,
-        toolName,
-        status,
-        error: error ?? null,
-        detail: effectiveDetail,
-        targetAgentTitle,
-        metadata,
-        cwd,
-        resolveIcon: resolveToolCallIcon,
-      }),
-    [toolName, status, error, effectiveDetail, metadata, cwd, agentMessage, targetAgentTitle],
+  const source = useMemo<ToolCallSource>(
+    () => ({
+      serverId,
+      toolName,
+      args,
+      result,
+      error,
+      status,
+      detail,
+      cwd,
+      metadata,
+      agentMessage,
+      client,
+    }),
+    [serverId, toolName, args, result, error, status, detail, cwd, metadata, agentMessage, client],
   );
+  const { detail: effectiveDetail, presentation } = useToolCallPresentation(source);
   const handleOpenSender = useMemo(() => {
     if (!agentMessage || !onOpenAgent) return undefined;
     return () => onOpenAgent(agentMessage.sender);
@@ -2201,33 +2173,11 @@ export const ToolCall = memo(function ToolCall({
 
   const handleToggle = useCallback(() => {
     if (!shouldRenderInline) {
-      openToolCall({
-        displayName: presentation.displayName,
-        summary: presentation.summary,
-        detail: presentation.detail,
-        errorText: presentation.errorText,
-        icon: presentation.icon,
-        showLoadingSkeleton: presentation.isLoadingDetails,
-        toolName,
-        client,
-      });
+      openToolCall(itemId, source);
     } else {
       hold(toggleExpanded);
     }
-  }, [
-    hold,
-    toggleExpanded,
-    shouldRenderInline,
-    openToolCall,
-    presentation.detail,
-    presentation.displayName,
-    presentation.summary,
-    presentation.errorText,
-    presentation.icon,
-    presentation.isLoadingDetails,
-    toolName,
-    client,
-  ]);
+  }, [hold, toggleExpanded, shouldRenderInline, openToolCall, itemId, source]);
 
   useEffect(() => {
     if (!onInlineDetailsExpandedChange) {

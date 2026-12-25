@@ -22,6 +22,7 @@ import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { highlightToKeyedLines } from "@/utils/highlight-cache";
 import {
   fetchText,
+  isGrowingText,
   longToolCallParts,
   serializeUnknownValue,
   shellText,
@@ -78,6 +79,10 @@ interface ToolCallDetailsContentProps {
    * so it takes the scroller's place instead of nesting in it.
    */
   Scroller?: ComponentType<{ children: ReactNode }>;
+  /** The call was writing its text when its sheet opened: drawn in blocks, however short so far. */
+  isWriting?: boolean;
+  /** With `isWriting`: keep the newest line in view until the reader scrolls up. */
+  followEnd?: boolean;
 }
 
 interface DetailStyles {
@@ -574,15 +579,20 @@ function LoadingSkeleton({ containerStyle }: { containerStyle: StyleProp<ViewSty
   );
 }
 
-/** The detail as blocks of text when it is too long for a phone to draw as one (native only). */
+/**
+ * The detail as blocks of text when it is too long for a phone to draw as one (native only), or
+ * when it is still being written: only the last block is laid out again for each new piece.
+ */
 function useLongText(
   detail: ToolCallDetail | undefined,
   errorText: string | undefined,
+  isWriting: boolean,
 ): ToolCallTextPart[] | null {
   const { t } = useTranslation();
   return useMemo(() => {
+    const isGrowing = isWriting && isGrowingText(detail);
     // A browser draws text of any size, and keeps its selection across the whole output.
-    if (isWeb) return null;
+    if (isWeb && !isGrowing) return null;
     return longToolCallParts({
       detail,
       errorText,
@@ -592,8 +602,9 @@ function useLongText(
         error: t("toolCallDetails.error"),
       },
       drawnByLine: (content, filePath) => highlightToKeyedLines(content, filePath) !== null,
+      isGrowing,
     });
-  }, [detail, errorText, t]);
+  }, [detail, errorText, isWriting, t]);
 }
 
 function NoScroller({ children }: { children: ReactNode }) {
@@ -617,13 +628,15 @@ function ToolCallDetailsContentInner({
   fillAvailableHeight = false,
   showLoadingSkeleton = false,
   Scroller = NoScroller,
+  isWriting = false,
+  followEnd,
 }: ToolCallDetailsContentProps) {
   const { t } = useTranslation();
   const resolvedMaxHeight = fillAvailableHeight ? undefined : (maxHeight ?? 300);
   // The allowance belongs to the whole disclosure, rather than each section.
   const ds = useDetailStyles(detail, fillAvailableHeight);
   const diffLines = useDiffLines(detail);
-  const longText = useLongText(detail, errorText);
+  const longText = useLongText(detail, errorText, isWriting);
 
   // Feature cards (remote jobs, spec 33.9) replace the generic result sections.
   const builtinCard = useBuiltinToolCallCard({
@@ -633,7 +646,11 @@ function ToolCallDetailsContentInner({
     placement: "details",
   });
   if (builtinCard) return <Scroller>{builtinCard}</Scroller>;
-  if (longText) return <ToolCallLongText parts={longText} maxHeight={resolvedMaxHeight} />;
+  if (longText) {
+    return (
+      <ToolCallLongText parts={longText} maxHeight={resolvedMaxHeight} followEnd={followEnd} />
+    );
+  }
 
   const sections: ReactNode[] = buildDetailSections(detail, diffLines, ds, t);
 

@@ -1,6 +1,7 @@
-import { useCallback, type ReactElement } from "react";
+import { useCallback, type ReactElement, type Ref } from "react";
 import {
   FlatList as PlainFlatList,
+  type FlatListProps,
   type ListRenderItemInfo,
   type StyleProp,
   type ViewStyle,
@@ -21,23 +22,34 @@ export function LongTextList({
   style,
   contentContainerStyle,
   nested = false,
+  initialRows = 3,
+  scrollRef,
+  ...events
 }: {
   rows: readonly LongTextRow[];
   style?: StyleProp<ViewStyle>;
   contentContainerStyle?: StyleProp<ViewStyle>;
   /** Inside a page or sheet that scrolls itself; otherwise the list is the sheet's scroller. */
   nested?: boolean;
-}): ReactElement {
+  /** Rows mounted at once, before the reader has scrolled. */
+  initialRows?: number;
+  scrollRef?: Ref<PlainFlatList<LongTextRow>>;
+} & Pick<
+  FlatListProps<LongTextRow>,
+  "onScroll" | "onLayout" | "onContentSizeChange"
+>): ReactElement {
   const renderItem = useCallback(({ item }: ListRenderItemInfo<LongTextRow>) => item.element, []);
   const List = nested ? PlainFlatList : PresentationFlatList;
   return (
     <List
+      {...events}
+      ref={scrollRef}
       data={rows}
       keyExtractor={rowKey}
       renderItem={renderItem}
       style={style}
       contentContainerStyle={contentContainerStyle}
-      initialNumToRender={3}
+      initialNumToRender={initialRows}
       maxToRenderPerBatch={3}
       windowSize={5}
       nestedScrollEnabled

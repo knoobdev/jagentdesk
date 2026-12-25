@@ -264,6 +264,8 @@ it("opens a subagent from the rail as the centre's tab beside Home Chat, failed 
   });
 });
 
+const keepOpenedCall = () => null;
+
 it('opens the matching subagent from a failed "Subagent" row in the Home Chat timeline', async () => {
   await act(async () => {
     root.render(
@@ -271,7 +273,7 @@ it('opens the matching subagent from a failed "Subagent" row in the Home Chat ti
         <Boundary>
           <BotHomePane serverId={SERVER_ID} bot={BOT} agentId={HOME_AGENT_ID}>
             {/* Rows sit inside the stream view, which provides the tool call sheet. */}
-            <ToolCallSheetProvider>
+            <ToolCallSheetProvider findToolCall={keepOpenedCall}>
               <SubagentLaunchMarker
                 serverId={SERVER_ID}
                 parentAgentId={HOME_AGENT_ID}

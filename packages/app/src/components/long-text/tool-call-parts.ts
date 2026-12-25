@@ -101,21 +101,38 @@ function detailParts(
   }
 }
 
+/** Details made of one text that gets longer while the call runs: output, a log, a thought. */
+export function isGrowingText(detail: ToolCallDetail | undefined): boolean {
+  switch (detail?.type) {
+    case "shell":
+    case "worktree_setup":
+    case "plain_text":
+      return true;
+    case "unknown":
+      return typeof detail.input === "string" && detail.output === null;
+    default:
+      return false;
+  }
+}
+
 /**
  * The detail as texts to draw in blocks, or null when every text in it is short enough to draw
  * whole. `drawnByLine` says a file's content is highlighted, so each line is a text of its own and
- * only its widest line matters.
+ * only its widest line matters. A growing text is always drawn in blocks: it would otherwise
+ * change its scroller, and lose the reader's place, on the piece that makes it long.
  */
 export function longToolCallParts({
   detail,
   errorText,
   titles,
   drawnByLine,
+  isGrowing = false,
 }: {
   detail: ToolCallDetail | undefined;
   errorText: string | undefined;
   titles: ToolCallPartTitles;
   drawnByLine: (content: string, filePath: string) => boolean;
+  isGrowing?: boolean;
 }): ToolCallTextPart[] | null {
   const described = detailParts(detail, titles);
   if (!described) return null;
@@ -123,6 +140,7 @@ export function longToolCallParts({
     ? [{ key: "error", title: titles.error, text: errorText, tone: "error" }]
     : [];
   const parts = [...described, ...error].filter((part) => part.text.length > 0);
+  if (isGrowing) return parts.length > 0 ? parts : null;
   const isLong = (part: ToolCallTextPart) => {
     if (!isLongText(part.text)) return false;
     const file = detail?.type === "read" || detail?.type === "write" ? detail : null;

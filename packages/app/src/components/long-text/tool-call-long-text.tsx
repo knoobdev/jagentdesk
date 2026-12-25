@@ -1,12 +1,5 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
-import {
-  Text,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-  type StyleProp,
-  type TextStyle,
-} from "react-native";
+import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
+import { Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { ScrollView as GestureScrollView } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -15,6 +8,7 @@ import { getCodeInsets } from "@/components/code-insets";
 import { BlockCopyButton } from "@/components/markdown/block-copy-button";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
+import { useFollowEnd } from "./follow-end";
 import { LongTextList, type LongTextRow } from "./list";
 import { splitIntoBlocks } from "./split";
 import { toolCallPartsText, type ToolCallTextPart } from "./tool-call-parts";
@@ -22,13 +16,17 @@ import { toolCallPartsText, type ToolCallTextPart } from "./tool-call-parts";
 /**
  * A tool call whose text is too long to draw as one: wrapped blocks in one scroller. It fills a
  * sheet; inline it is `maxHeight` tall at most.
+ *
+ * With `followEnd` given the text is still being written, and a sheet keeps its end in view.
  */
 export function ToolCallLongText({
   parts,
   maxHeight,
+  followEnd,
 }: {
   parts: readonly ToolCallTextPart[];
   maxHeight: number | undefined;
+  followEnd?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const rows = useMemo(() => parts.flatMap(partRows), [parts]);
@@ -36,12 +34,40 @@ export function ToolCallLongText({
   return (
     <View style={maxHeight === undefined ? styles.fill : null} testID="tool-call-long-text">
       {maxHeight === undefined ? (
-        <LongTextList rows={rows} style={styles.fill} contentContainerStyle={styles.content} />
+        <SheetRows rows={rows} followEnd={followEnd} />
       ) : (
         <InlineRows rows={rows} maxHeight={maxHeight} />
       )}
       <BlockCopyButton onCopy={copy} visible label={t("common.actions.copy")} />
     </View>
+  );
+}
+
+/** Enough to hold most thoughts, so the sheet knows where the end is as soon as it opens. */
+const WRITING_ROWS = 6;
+
+function SheetRows({
+  rows,
+  followEnd,
+}: {
+  rows: readonly LongTextRow[];
+  followEnd: boolean | undefined;
+}): ReactElement {
+  const follow = useFollowEnd<LongTextRow>(followEnd === true);
+  if (followEnd === undefined) {
+    return <LongTextList rows={rows} style={styles.fill} contentContainerStyle={styles.content} />;
+  }
+  return (
+    <LongTextList
+      rows={rows}
+      style={styles.fill}
+      contentContainerStyle={styles.content}
+      initialRows={WRITING_ROWS}
+      scrollRef={follow.listRef}
+      onScroll={follow.onScroll}
+      onLayout={follow.onLayout}
+      onContentSizeChange={follow.onContentSizeChange}
+    />
   );
 }
 
@@ -92,11 +118,9 @@ function partRows(part: ToolCallTextPart): LongTextRow[] {
     element: (
       <TextBlock
         text={block}
-        style={[
-          part.font === "ui" ? styles.plain : styles.mono,
-          part.tone === "error" && styles.error,
-          index === all.length - 1 && styles.partEnd,
-        ]}
+        font={part.font}
+        tone={part.tone}
+        isPartEnd={index === all.length - 1}
         prompt={part.prompt === true && index === 0}
       />
     ),
@@ -109,22 +133,32 @@ function partRows(part: ToolCallTextPart): LongTextRow[] {
   return [title, ...blocks];
 }
 
-function TextBlock({
+/** Memoized: while text is being written only its last block changes. */
+const TextBlock = memo(function TextBlock({
   text,
-  style,
+  font,
+  tone,
+  isPartEnd,
   prompt,
-}: {
-  text: string;
-  style: StyleProp<TextStyle>;
+}: Pick<ToolCallTextPart, "text" | "font" | "tone"> & {
+  isPartEnd: boolean;
   prompt: boolean;
 }): ReactElement {
+  const style = useMemo(
+    () => [
+      font === "ui" ? styles.plain : styles.mono,
+      tone === "error" && styles.error,
+      isPartEnd && styles.partEnd,
+    ],
+    [font, tone, isPartEnd],
+  );
   return (
     <Text selectable style={style} dataSet={CODE_SURFACE_DATASET}>
       {prompt ? <Text style={styles.prompt}>$ </Text> : null}
       {text}
     </Text>
   );
-}
+});
 
 const styles = StyleSheet.create((theme) => {
   const insets = getCodeInsets(theme);
