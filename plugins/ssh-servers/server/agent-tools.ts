@@ -14,6 +14,7 @@ import {
   writeRemoteFile,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { runRemoteCommand } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { remoteTargetKeyForServer } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 
 // Limits from spec 25.11.
 export const SSH_RUN_MAX_TIMEOUT_MS = 600_000;
@@ -31,6 +32,8 @@ export interface HostToolPermissionRequest {
   title: string;
   description: string;
   input: Record<string, unknown>;
+  /** The server the call acts on (`ssh:<serverId>`), for the standing approvals of ADR-0096. */
+  remoteTarget?: { key: string; label: string };
 }
 
 export type RequestToolPermission = (
@@ -74,6 +77,8 @@ export interface SshForwardStarted {
 export interface SshForwardAccess {
   start(input: SshForwardStartInput): Promise<SshForwardStarted>;
   stop(forwardId: string): Promise<void>;
+  /** The server a forward runs on, or null when it is unknown. */
+  serverOf?(forwardId: string): string | null;
 }
 
 export interface SshServerSummary {
@@ -98,6 +103,8 @@ export interface SshAgentToolDependencies {
   /** The server a server-chat agent is bound to (its `SSH_SERVER_AGENT_LABEL`), else null. */
   defaultServerId: string | null;
   requestPermission: RequestToolPermission;
+  /** The saved server's label for the permission card; the id when unknown. */
+  serverLabel?: (serverId: string) => string;
   /**
    * Servers with remote tasks enabled (spec 33.7), resolved per call since the saved
    * server list changes. When a caller other than the server's own chat targets one,
@@ -169,13 +176,28 @@ interface PermissionAsk {
   title: string;
   description: string;
   input: Record<string, unknown>;
+  /** The server the call acts on (ADR-0096); set through {@link sshTarget}. */
+  serverId?: string;
+}
+
+/** The same key `remote_run` uses for this server (`ssh:<serverId>`, ADR-0096 §1). */
+export function sshTarget(
+  serverId: string,
+  label: ((serverId: string) => string) | undefined,
+): { key: string; label: string } {
+  return { key: remoteTargetKeyForServer(serverId), label: label?.(serverId) ?? serverId };
 }
 
 async function requireApproval(deps: SshAgentToolDependencies, ask: PermissionAsk): Promise<void> {
   if (!deps.callerAgentId) {
     throw new ToolFailure(`${ask.name} is only available to agent-scoped tool sessions.`);
   }
-  const decision = await deps.requestPermission(deps.callerAgentId, { kind: "tool", ...ask });
+  const { serverId, ...card } = ask;
+  const decision = await deps.requestPermission(deps.callerAgentId, {
+    kind: "tool",
+    ...card,
+    ...(serverId ? { remoteTarget: sshTarget(serverId, deps.serverLabel) } : {}),
+  });
   if (decision.behavior !== "allow") throw new ToolFailure("Denied by user.");
 }
 
@@ -236,6 +258,7 @@ function execTools(deps: SshAgentToolDependencies): SshAgentTool[] {
         title: `Run on ${serverId}`,
         description: input.command,
         input: { serverId, command: input.command },
+        serverId,
       });
       const result = await withClient(deps, serverId, (client) =>
         runRemoteCommand(client, {
@@ -279,6 +302,7 @@ function fileTools(deps: SshAgentToolDependencies): SshAgentTool[] {
         title: `Write ${input.path} on ${serverId}`,
         description: input.content,
         input: { serverId, path: input.path, bytes: Buffer.byteLength(input.content) },
+        serverId,
       });
       await withClient(deps, serverId, (client) =>
         writeRemoteFile(client, { path: input.path, content: input.content }),
@@ -348,6 +372,7 @@ function terminalTools(deps: SshAgentToolDependencies, terminals: SshTerminalAcc
         title: `Type into ${tab.title}`,
         description: input.text,
         input: { serverId, terminalId: tab.terminalId, text: input.text },
+        serverId,
       });
       const data = input.pressEnter ? `${input.text}\r` : input.text;
       await terminals.send(tab.terminalId, data);
@@ -411,6 +436,7 @@ function forwardTools(deps: SshAgentToolDependencies, forwards: SshForwardAccess
         title: `Start ${input.kind} forward on ${serverId}`,
         description: JSON.stringify(request),
         input: { ...request },
+        serverId,
       });
       return jsonResult(await forwards.start(request));
     },
@@ -423,11 +449,13 @@ function forwardTools(deps: SshAgentToolDependencies, forwards: SshForwardAccess
     inputSchema: { forwardId: z.string().min(1) },
     requiresPermission: true,
     async run(input) {
+      const serverId = forwards.serverOf?.(input.forwardId) ?? null;
       await requireApproval(deps, {
         name: "ssh_forward_stop",
         title: `Stop forward ${input.forwardId}`,
         description: input.forwardId,
         input: { forwardId: input.forwardId },
+        ...(serverId ? { serverId } : {}),
       });
       await forwards.stop(input.forwardId);
       return jsonResult({ forwardId: input.forwardId, stopped: true });
