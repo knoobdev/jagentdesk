@@ -377,6 +377,38 @@ describe.each(TIMELINE_CONTRACT_BACKENDS)("LedgerFactsCache on the $name backend
     expect(result.facts.commands[0]).toMatchObject({ exitCode: 1, failed: true });
   });
 
+  it("keeps a returned result as it was while a later read rewinds past an older turn", async () => {
+    const { store } = setup();
+    store.append(AGENT, { type: "user_message", text: "First" });
+    store.append(AGENT, shell("call-1", "running", null));
+    store.append(AGENT, { type: "assistant_message", text: "First answer" });
+    store.append(AGENT, { type: "user_message", text: "Second" });
+    store.append(AGENT, { type: "assistant_message", text: "Second answer" });
+    const source = sourceOf(store);
+    const seenWhileFolding: unknown[] = [];
+    let kept: Awaited<ReturnType<LedgerFactsCache["read"]>> | undefined;
+    const cache = new LedgerFactsCache(
+      {
+        ...source,
+        readRows: (agentId, from, limit) => {
+          if (kept) seenWhileFolding.push(structuredClone(kept.facts));
+          return source.readRows(agentId, from, limit);
+        },
+      },
+      { pageRows: 1 },
+    );
+    kept = await cache.read(AGENT, CWD);
+    const snapshot = structuredClone(kept.facts);
+    expect(snapshot.turns[0]!.answer).toBe("First answer");
+    // The first turn's call completes: the fold takes its rows back out, past the first answer,
+    // and folds them again a page at a time.
+    store.append(AGENT, shell("call-1", "completed", 0));
+    await cache.read(AGENT, CWD);
+    expect(seenWhileFolding.length).toBeGreaterThan(1);
+    for (const seen of seenWhileFolding) expect(seen).toEqual(snapshot);
+    expect(kept.facts).toEqual(snapshot);
+  });
+
   describe("a read that fails", () => {
     const unhandled: unknown[] = [];
     function recordUnhandled(reason: unknown): void {

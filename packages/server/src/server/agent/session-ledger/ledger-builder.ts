@@ -188,11 +188,6 @@ export class LedgerFactCollector {
 
   constructor(private readonly cwd: string | undefined) {}
 
-  /** The turn rows are added to: always the newest one. */
-  private get currentTurn(): LedgerTurn | null {
-    return this.turns.at(-1) ?? null;
-  }
-
   /** Rows that `rewind` can still take back, newest last. */
   get undoableRows(): number {
     return this.rowUndoStarts.length;
@@ -239,11 +234,12 @@ export class LedgerFactCollector {
     }
   }
 
-  /** The facts as they stand, copied so that folding more rows leaves them unchanged. */
+  /**
+   * The facts as they stand, copied so that folding (or rewinding) more rows leaves them
+   * unchanged. Turns and commands are replaced, never changed in place, so copying the lists is
+   * enough; file entries are changed in place and are copied one by one.
+   */
   facts(): TimelineLedgerFacts {
-    const turns = this.turns.slice();
-    const last = turns.at(-1);
-    if (last) turns[turns.length - 1] = { ...last };
     return {
       userMessages: this.userMessages.slice(),
       files: Array.from(this.files.values(), (file) => ({
@@ -252,7 +248,7 @@ export class LedgerFactCollector {
       })),
       commands: this.commands.slice(),
       errors: this.errors.slice(),
-      turns,
+      turns: this.turns.slice(),
       latestSeq: this.latestSeq,
     };
   }
@@ -297,17 +293,21 @@ export class LedgerFactCollector {
     this.pushTo(this.turns, { seq, endSeq: seq, userText: text, answer: null });
   }
 
-  /** Changes the current turn's end (and answer), logging the old values. */
-  private updateCurrentTurn(turn: LedgerTurn, endSeq: number, answer?: string): void {
-    if (this.trackUndo) {
-      const previous = { endSeq: turn.endSeq, answer: turn.answer };
-      this.undoSteps.push(() => {
-        turn.endSeq = previous.endSeq;
-        turn.answer = previous.answer;
-      });
-    }
-    turn.endSeq = endSeq;
-    if (answer !== undefined) turn.answer = answer;
+  /**
+   * Moves the current turn's end (and answer). The turn is replaced, not changed in place: a
+   * `facts()` result handed out earlier shares the turn objects and must not change when a later
+   * read rewinds and refolds this turn.
+   */
+  private updateCurrentTurn(endSeq: number, answer?: string): void {
+    const index = this.turns.length - 1;
+    const turn = this.turns[index];
+    if (!turn) return;
+    const next: LedgerTurn = { ...turn, endSeq };
+    if (answer !== undefined) next.answer = answer;
+    this.turns[index] = next;
+    this.record(() => {
+      this.turns[index] = turn;
+    });
   }
 
   private addAssistantMessage(seq: number, text: string): void {
@@ -315,9 +315,8 @@ export class LedgerFactCollector {
       this.pushTo(this.errors, { seq, message: text.slice(SYSTEM_ERROR_PREFIX.length).trim() });
       return;
     }
-    const turn = this.currentTurn;
-    if (!text || !turn) return;
-    this.updateCurrentTurn(turn, seq, text);
+    if (!text) return;
+    this.updateCurrentTurn(seq, text);
   }
 
   private addDeliveredMessage(seq: number, delivered: DeliveredMessage): void {
@@ -336,8 +335,7 @@ export class LedgerFactCollector {
       this.addDeliveredMessage(seq, delivered);
       return;
     }
-    const turn = this.currentTurn;
-    if (turn) this.updateCurrentTurn(turn, seq);
+    this.updateCurrentTurn(seq);
     const detail = item.detail;
     switch (detail.type) {
       case "read":
