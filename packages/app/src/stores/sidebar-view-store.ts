@@ -7,20 +7,35 @@ export type SidebarGroupMode = "project" | "status";
 
 const SIDEBAR_VIEW_STORAGE_KEY = "sidebar-view";
 const LEGACY_SIDEBAR_GROUP_MODE_STORAGE_KEY = "sidebar-group-mode";
-const SIDEBAR_VIEW_STORE_VERSION = 4;
+/**
+ * v5 (spec 39.3.1): navigation stopped narrowing the host filter, and older versions narrowed it
+ * on their own, so a stored filter says nothing about what the user chose. v5 clears it once.
+ */
+const SIDEBAR_VIEW_STORE_VERSION = 5;
+const FIRST_VERSION_WITH_USER_ONLY_HOST_FILTER = 5;
 
 interface SidebarViewStoreState {
   workspaceSort: WorkspaceSort;
   setWorkspaceSort: (workspaceSort: WorkspaceSort) => void;
   groupMode: SidebarGroupMode;
   showBackground: boolean;
-  // Empty means "all hosts". A non-empty list pins the sidebar to those hosts.
+  // Empty means "all hosts". A non-empty list pins the sidebar to those hosts. Only the user
+  // changes it, from the display menu (spec 39.3.1).
   hostFilters: string[];
+  /** The host the sidebar footer shows, kept apart from the filter. Null until one is chosen. */
+  currentHost: string | null;
   toggleBackground: () => void;
   setGroupMode: (mode: SidebarGroupMode) => void;
   toggleHostFilter: (serverId: string) => void;
   clearHostFilters: () => void;
+  /**
+   * Navigation arrived on a host (a notification, the footer's host picker, a plugin, a link).
+   * Makes it the footer's host and, when a filter is on that leaves it out, adds it to the filter.
+   * Never narrows the filter.
+   */
   focusHost: (serverId: string) => void;
+  /** A filter that is on and leaves this host out gets it added; otherwise nothing changes. */
+  includeHostInFilter: (serverId: string) => void;
   reconcileHostFilters: (serverIds: readonly string[]) => void;
 }
 
@@ -29,6 +44,7 @@ interface SidebarViewPersistedState {
   groupMode: SidebarGroupMode;
   showBackground: boolean;
   hostFilters: string[];
+  currentHost?: string | null;
 }
 
 function isSidebarGroupMode(value: unknown): value is SidebarGroupMode {
@@ -50,20 +66,17 @@ function readLegacyGroupMode(persistedState: Record<string, unknown>): SidebarGr
   return modes.includes("status") ? "status" : "project";
 }
 
-// Reads the host filter from any persisted shape: the current `hostFilters` array, or the
-// pre-v2 single `hostFilter` string (null/absent meant "all hosts").
 function readHostFilters(persistedState: Record<string, unknown>): string[] {
   const hostFilters = persistedState.hostFilters;
-  if (Array.isArray(hostFilters)) {
-    return hostFilters.filter((value): value is string => typeof value === "string");
-  }
-  // COMPAT(sidebarHostFilters): added in v0.1.102, remove after 2026-12-30 once pre-v2 persisted
-  // sidebar state (a single `hostFilter` string) has aged out.
-  const legacyHostFilter = persistedState.hostFilter;
-  return typeof legacyHostFilter === "string" ? [legacyHostFilter] : [];
+  if (!Array.isArray(hostFilters)) return [];
+  return hostFilters.filter((value): value is string => typeof value === "string");
 }
 
-export function migrateSidebarViewState(persistedState: unknown): SidebarViewPersistedState {
+/** `version` is the stored state's; omitted means it is already current. */
+export function migrateSidebarViewState(
+  persistedState: unknown,
+  version: number = SIDEBAR_VIEW_STORE_VERSION,
+): SidebarViewPersistedState {
   if (!isRecord(persistedState)) {
     return { groupMode: "project", hostFilters: [], showBackground: false };
   }
@@ -85,8 +98,26 @@ export function migrateSidebarViewState(persistedState: unknown): SidebarViewPer
         : "created",
     showBackground: persistedState.showBackground === true,
     groupMode: isSidebarGroupMode(persistedState.groupMode) ? persistedState.groupMode : "project",
-    hostFilters: readHostFilters(persistedState),
+    hostFilters:
+      version < FIRST_VERSION_WITH_USER_ONLY_HOST_FILTER ? [] : readHostFilters(persistedState),
+    currentHost: typeof persistedState.currentHost === "string" ? persistedState.currentHost : null,
   };
+}
+
+function withHost(hostFilters: string[], serverId: string): string[] {
+  if (hostFilters.length === 0 || hostFilters.includes(serverId)) return hostFilters;
+  return [...hostFilters, serverId];
+}
+
+/** What the "Showing … of … hosts" line reports, or null when the filter hides no known host. */
+export function summarizeHostFilter(
+  hostFilters: readonly string[],
+  knownHostIds: readonly string[],
+): { shown: number; total: number } | null {
+  if (hostFilters.length === 0) return null;
+  const shown = knownHostIds.filter((id) => hostFilters.includes(id)).length;
+  if (shown >= knownHostIds.length) return null;
+  return { shown, total: knownHostIds.length };
 }
 
 export function createSidebarViewStorage(
@@ -114,6 +145,7 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
       showBackground: false,
       toggleBackground: () => set((state) => ({ showBackground: !state.showBackground })),
       hostFilters: [],
+      currentHost: null,
       setGroupMode: (mode) => set({ groupMode: mode }),
       toggleHostFilter: (serverId) =>
         set((state) => ({
@@ -122,7 +154,16 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
             : [...state.hostFilters, serverId],
         })),
       clearHostFilters: () => set({ hostFilters: [] }),
-      focusHost: (serverId) => set({ hostFilters: [serverId] }),
+      focusHost: (serverId) =>
+        set((state) => ({
+          currentHost: serverId,
+          hostFilters: withHost(state.hostFilters, serverId),
+        })),
+      includeHostInFilter: (serverId) =>
+        set((state) => {
+          const hostFilters = withHost(state.hostFilters, serverId);
+          return hostFilters === state.hostFilters ? state : { hostFilters };
+        }),
       reconcileHostFilters: (serverIds) =>
         set((state) => {
           if (state.hostFilters.length === 0) {
@@ -145,6 +186,7 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
         groupMode: state.groupMode,
         showBackground: state.showBackground,
         hostFilters: state.hostFilters,
+        currentHost: state.currentHost,
       }),
       migrate: migrateSidebarViewState,
     },

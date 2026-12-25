@@ -34,7 +34,7 @@ describe("plugin host navigation", () => {
     return { navigation, destinations, browsers, workspaces, focusedHosts };
   }
 
-  it("focuses the destination host and preserves grouping", () => {
+  it("focuses the destination host, widens the filter to it and preserves grouping", () => {
     useSidebarViewStore.setState({
       groupMode: "status",
       hostFilters: ["selected", "other"],
@@ -43,9 +43,11 @@ describe("plugin host navigation", () => {
     navigation.openAgent({ serverId: "remote", agentId: "agent-2", focusHost: true });
     expect(focusedHosts).toEqual(["remote"]);
     expect(destinations).toEqual([{ serverId: "remote", agentId: "agent-2" }]);
+    // Navigation never narrows the filter (spec 39.3.1); a host it left out is added.
     expect(useSidebarViewStore.getState()).toMatchObject({
       groupMode: "status",
-      hostFilters: ["remote"],
+      hostFilters: ["selected", "other", "remote"],
+      currentHost: "remote",
     });
   });
 
@@ -83,7 +85,8 @@ describe("plugin host navigation", () => {
       { serverId: "selected", workspaceId: "one" },
       { serverId: "selected", workspaceId: "one" },
     ]);
-    expect(useSidebarViewStore.getState().hostFilters).toEqual(["selected"]);
+    expect(useSidebarViewStore.getState().currentHost).toBe("selected");
+    expect(useSidebarViewStore.getState().hostFilters).toEqual(["selected", "other", "remote"]);
   });
 
   it("focuses the host in the returned route for padded host IDs", () => {
@@ -96,7 +99,7 @@ describe("plugin host navigation", () => {
       { serverId: " selected ", workspaceId: "one" },
     ]);
     expect(focusedHosts).toEqual(["remote", "selected"]);
-    expect(useSidebarViewStore.getState().hostFilters).toEqual(["selected"]);
+    expect(useSidebarViewStore.getState().currentHost).toBe("selected");
   });
 
   it("leaves existing sidebar filters alone unless explicitly requested", () => {

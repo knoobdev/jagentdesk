@@ -3,6 +3,7 @@ import type { StateStorage } from "zustand/middleware";
 import {
   createSidebarViewStorage,
   migrateSidebarViewState,
+  summarizeHostFilter,
   useSidebarViewStore,
 } from "./sidebar-view-store";
 
@@ -40,6 +41,7 @@ describe("sidebar view store", () => {
     useSidebarViewStore.setState({
       groupMode: "project",
       hostFilters: [],
+      currentHost: null,
       showBackground: false,
     });
   });
@@ -96,18 +98,17 @@ describe("sidebar view store", () => {
     });
   });
 
-  it("migrates a pre-v2 single host filter to the multi-host list", () => {
-    expect(
-      migrateSidebarViewState({
-        groupMode: "status",
-        hostFilter: "host-a",
-      }),
-    ).toEqual({
+  it("clears a host filter stored before v5 once, since old versions set it on their own", () => {
+    expect(migrateSidebarViewState({ groupMode: "status", hostFilters: ["host-a"] }, 4)).toEqual({
       workspaceSort: "created",
       showBackground: false,
       groupMode: "status",
-      hostFilters: ["host-a"],
+      hostFilters: [],
+      currentHost: null,
     });
+    expect(migrateSidebarViewState({ groupMode: "status", hostFilter: "host-a" }, 1)).toEqual(
+      expect.objectContaining({ hostFilters: [] }),
+    );
   });
 
   it("keeps current persisted sidebar view state during version migration", () => {
@@ -115,13 +116,50 @@ describe("sidebar view store", () => {
       migrateSidebarViewState({
         groupMode: "status",
         hostFilters: ["host-a", "host-b"],
+        currentHost: "host-b",
       }),
     ).toEqual({
       workspaceSort: "created",
       showBackground: false,
       groupMode: "status",
       hostFilters: ["host-a", "host-b"],
+      currentHost: "host-b",
     });
+  });
+
+  it("focusing a host never narrows the filter (A39.20)", () => {
+    const store = useSidebarViewStore.getState();
+    store.focusHost("host-a");
+    expect(useSidebarViewStore.getState()).toMatchObject({
+      hostFilters: [],
+      currentHost: "host-a",
+    });
+
+    store.toggleHostFilter("host-a");
+    store.focusHost("host-b");
+    expect(useSidebarViewStore.getState()).toMatchObject({
+      hostFilters: ["host-a", "host-b"],
+      currentHost: "host-b",
+    });
+
+    store.focusHost("host-a");
+    expect(useSidebarViewStore.getState().hostFilters).toEqual(["host-a", "host-b"]);
+  });
+
+  it("adds a navigation target to an active filter and leaves an empty one empty", () => {
+    const store = useSidebarViewStore.getState();
+    store.includeHostInFilter("host-b");
+    expect(useSidebarViewStore.getState().hostFilters).toEqual([]);
+    store.toggleHostFilter("host-a");
+    store.includeHostInFilter("host-b");
+    expect(useSidebarViewStore.getState().hostFilters).toEqual(["host-a", "host-b"]);
+  });
+
+  it("reports how many known hosts the filter shows, only while it hides one", () => {
+    expect(summarizeHostFilter([], ["a", "b"])).toBeNull();
+    expect(summarizeHostFilter(["a"], ["a", "b"])).toEqual({ shown: 1, total: 2 });
+    expect(summarizeHostFilter(["a", "b"], ["a", "b"])).toBeNull();
+    expect(summarizeHostFilter(["a", "gone"], ["a", "b", "c"])).toEqual({ shown: 1, total: 3 });
   });
 
   it("falls back to the legacy storage key when the new key is empty", async () => {

@@ -18,7 +18,7 @@ import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
 import { SidebarViewSlot } from "@/plugins/sidebar-view/slot";
 import { PortalHost } from "@gorhom/portal";
 import { router, usePathname } from "expo-router";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   ArrowLeft,
@@ -53,6 +53,7 @@ import {
   type AppNavItem,
 } from "@/components/sidebar/use-app-nav";
 import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/sidebar-display-preferences-menu";
+import { SidebarHostFilterNotice } from "@/components/sidebar/sidebar-host-filter-notice";
 import { SidebarHelpMenu } from "@/components/sidebar/sidebar-help-menu";
 import { usePluginSidebarGroups, usePluginSidebarNavigation } from "@/plugins/sidebar-items";
 import { resolvePluginIcon } from "@/plugins/icons";
@@ -168,6 +169,8 @@ function BrandRow() {
   );
 }
 
+const hostOptionTestID = (id: string) => `gumloop-host-option-${id}`;
+
 function HostRow({ serverId }: { serverId: string }) {
   const hosts = useHosts();
   const host = hosts.find((entry) => entry.serverId === serverId);
@@ -206,6 +209,7 @@ function HostRow({ serverId }: { serverId: string }) {
       onManageHosts={manageHosts}
       showActiveConnection
       searchable
+      hostOptionTestID={hostOptionTestID}
       desktopPlacement="bottom-start"
       desktopMinWidth={328}
     >
@@ -443,6 +447,7 @@ function RootNavigation({ serverId, onNavigate }: { serverId: string; onNavigate
             <ThemedPlus size={18} uniProps={foreground} />
           </Pressable>
         </GroupHeading>
+        {projectsCollapsed ? null : <SidebarHostFilterNotice />}
       </View>
     </View>
   );
@@ -505,11 +510,21 @@ function useSidebarPathname(): string {
 export function GumloopSidebar({ active }: { active: boolean }) {
   const pathname = useSidebarPathname();
   const hosts = useHosts();
-  const hostFilters = useSidebarViewStore((state) => state.hostFilters);
+  // The footer's host is its own state; the project filter never decides it (spec 39.3.1).
+  const currentHost = useSidebarViewStore((state) => state.currentHost);
+  const includeHostInFilter = useSidebarViewStore((state) => state.includeHostInFilter);
   const match = /^\/h\/([^/]+)/.exec(pathname);
-  const serverId = match
-    ? decodeURIComponent(match[1])
-    : (hostFilters[0] ?? hosts[0]?.serverId ?? "");
+  const routeServerId = match ? decodeURIComponent(match[1]) : null;
+  const serverId =
+    routeServerId ??
+    (currentHost && hosts.some((host) => host.serverId === currentHost)
+      ? currentHost
+      : (hosts[0]?.serverId ?? ""));
+  // Arriving on a host the user's filter leaves out (a notification, a panel row, a link) adds it,
+  // so the project you are looking at is never missing from the list.
+  useEffect(() => {
+    if (routeServerId) includeHostInFilter(routeServerId);
+  }, [includeHostInFilter, routeServerId]);
   const [dismissedPath, setDismissedPath] = useState<string | null>(null);
   const drill = pathname === dismissedPath ? null : resolveSidebarDrillIn(pathname);
   const model = useSidebarModel();
