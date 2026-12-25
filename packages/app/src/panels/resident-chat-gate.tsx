@@ -2,16 +2,6 @@ import { type ReactNode, useCallback, useEffect, useSyncExternalStore } from "re
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useSessionStore } from "@/stores/session-store";
 
-/**
- * Unmounts a hidden chat once its timeline has left memory.
- *
- * A hidden chat keeps drawing the transcript it last showed (AgentStreamView freezes it, and on
- * web the whole subtree is suspended), so its rows stay reachable from the mounted tab even after
- * the viewed-timeline owner released them. Desktop panes keep up to eight tabs mounted in each of
- * three workspaces, which kept every long chat ever opened in memory (spec 47.2 B13). The
- * released transcript is never shown again: showing the chat repaints it from the replica cache,
- * as a tab past the mounted-tab cap does, so unmounting it changes nothing on screen.
- */
 // Work that lives only in a mounted composer: a file still uploading, a dictation recording or
 // waiting for its transcript, a send the host has not answered yet. Unmounting would drop it, so
 // a chat holding any of it stays mounted until the work ends (spec 06.5.3).
@@ -50,6 +40,17 @@ function useIsChatMountHeld(serverId: string, agentId: string): boolean {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/**
+ * Unmounts a hidden chat once its timeline has left memory.
+ *
+ * A hidden chat keeps drawing the transcript it last showed (AgentStreamView freezes it, and on
+ * web the whole subtree is suspended), so its rows stay reachable from the mounted tab even after
+ * the viewed-timeline owner released them. Desktop panes keep up to eight tabs mounted in each of
+ * three workspaces, which kept every long chat ever opened in memory (spec 47.2 B13). The
+ * released transcript is never shown again: showing the chat repaints it from the replica cache,
+ * as a tab past the mounted-tab cap does, and `useReleasedReadingPosition` brings the reader back
+ * to the row they were on.
+ */
 export function ResidentChatGate({
   serverId,
   agentId,
