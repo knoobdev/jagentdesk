@@ -9,6 +9,7 @@ import type { AgentStreamEvent, AgentTimelineItem } from "../agent-sdk-types.js"
 import {
   MOCK_LOAD_TEST_DEFAULT_MODEL_ID,
   MockLoadTestAgentClient,
+  syntheticReasoningText,
 } from "./mock-load-test-agent.js";
 
 type PermissionRequestedEvent = Extract<AgentStreamEvent, { type: "permission_requested" }>;
@@ -434,6 +435,61 @@ describe("MockLoadTestAgentClient", () => {
       );
     },
   );
+
+  test("synthetic subagents can each stream reasoning tokens over a set time before they finish", async () => {
+    vi.useFakeTimers();
+    const client = new MockLoadTestAgentClient();
+    const session = await client.createSession({
+      provider: "mock",
+      cwd: process.cwd(),
+      model: "ten-second-stream",
+    });
+    const events: AgentStreamEvent[] = [];
+    const unsubscribe = session.subscribe((event) => events.push(event));
+    const childRows = (id: string) =>
+      events.flatMap((event) =>
+        event.type === "provider_subagent" &&
+        event.event.type === "timeline" &&
+        event.event.id === id
+          ? [event.event.item]
+          : [],
+      );
+    const reasoning = (id: string) =>
+      childRows(id).flatMap((item) => (item.type === "reasoning" ? [item.text] : []));
+
+    await session.startTurn(
+      "Emit synthetic subagents count 5 thinking 40 tokens over 2000 ms finish after 500 ms",
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const ids = [
+      ...new Set(
+        events.flatMap((event) =>
+          event.type === "provider_subagent" && event.event.type === "upsert"
+            ? [event.event.id]
+            : [],
+        ),
+      ),
+    ];
+    expect(ids).toHaveLength(5);
+
+    // Halfway, each child has streamed about half its tokens and none has finished.
+    await vi.advanceTimersByTimeAsync(1000);
+    for (const id of ids) {
+      expect(reasoning(id).length).toBeGreaterThanOrEqual(15);
+      expect(reasoning(id).length).toBeLessThanOrEqual(25);
+    }
+    expect(childRows(ids[0]).some((item) => item.type === "assistant_message")).toBe(false);
+
+    // The finish waits for the thinking to end, then the answer closes the thought.
+    await vi.advanceTimersByTimeAsync(1100);
+    unsubscribe();
+    for (const id of ids) {
+      expect(reasoning(id).join("")).toBe(syntheticReasoningText(40));
+    }
+    const rows = childRows(ids[0]);
+    expect(rows.at(-1)).toMatchObject({ type: "assistant_message" });
+    expect(rows.findIndex((item) => item.type === "reasoning")).toBe(1);
+  });
 
   test("a background wake chain answers each task in its own turn and ends with no work", async () => {
     vi.useFakeTimers();

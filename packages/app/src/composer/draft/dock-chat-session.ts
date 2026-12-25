@@ -36,7 +36,7 @@ export interface DockChatSession {
   /** Stable for the dock until its agent is created, so the draft text survives a remount. */
   readonly draftId: string;
   run: DockChatRun | null;
-  /** The workspace a failed attempt made; the next send in the same folder uses it again. */
+  /** The workspace a failed attempt made; the next send in the same folder may use it again. */
   workspace: { cwd: string; workspace: DockWorkspace } | null;
 }
 
@@ -109,15 +109,18 @@ export function settleDockChatSession(session: DockChatSession, outcome: DockCha
 }
 
 /**
- * The dock's workspace for a send in `cwd`: the one a failed attempt made in the same folder, else
- * a new one. Only a workspace whose agent was never created is reused.
+ * The dock's workspace for a send in `cwd`: the one a failed attempt made in the same folder while
+ * the host still lists it, else a new one. The user may archive or delete that workspace between
+ * sends; reusing it then would fail every retry until a reload.
  */
 export async function dockChatWorkspace(
   session: DockChatSession,
   cwd: string,
   create: () => Promise<DockWorkspace>,
+  isListed: (workspaceId: string) => boolean,
 ): Promise<DockWorkspace> {
-  if (session.workspace?.cwd === cwd) return session.workspace.workspace;
+  const kept = session.workspace;
+  if (kept?.cwd === cwd && isListed(kept.workspace.workspaceId)) return kept.workspace;
   const workspace = await create();
   session.workspace = { cwd, workspace };
   return workspace;

@@ -11,7 +11,7 @@ import { useAgentInputDraft } from "@/composer/draft/input-draft";
 import type { MessagePayload } from "@/composer/types";
 import { buildPendingDraftAgent } from "@/composer/draft/pending-agent";
 import { DraftPendingConversation } from "@/composer/draft/pending-conversation";
-import { createDockWorkspace } from "@/components/dock-workspace";
+import { createDockWorkspace, isDockWorkspaceListed } from "@/components/dock-workspace";
 import { COMPACT_CONTENT_WIDTH } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
@@ -208,8 +208,11 @@ export function DockDraftChat({
             encodeImages: () => encodeImages(images),
             createWorkspace: dockWorkspace
               ? (input) =>
-                  dockChatWorkspace(session, input.cwd, () =>
-                    createDockWorkspace({ client, serverId, ...input }),
+                  dockChatWorkspace(
+                    session,
+                    input.cwd,
+                    () => createDockWorkspace({ client, serverId, ...input }),
+                    (workspaceId) => isDockWorkspaceListed(serverId, workspaceId),
                   )
               : null,
             createAgent: (createOptions) => client.createAgent(createOptions),

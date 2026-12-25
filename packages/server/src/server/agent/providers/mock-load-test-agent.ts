@@ -369,25 +369,46 @@ type SyntheticSubagentShape = "claude" | "opencode";
 
 interface SyntheticSubagentsRequest {
   shape: SyntheticSubagentShape;
-  /** How long the children run before they report; the last one fails. */
+  /** How many children run in parallel; the last one fails. */
+  count: number;
+  /** How long the children run before they report; they report no sooner than their thinking ends. */
   finishAfterMs: number;
   /** Also start one background task beside the children. */
   background: boolean;
+  /** Each child streams this many reasoning tokens, evenly over `durationMs`, before it reports. */
+  thinking: { tokens: number; durationMs: number } | null;
 }
 
+const MAX_SYNTHETIC_SUBAGENTS = 50;
+const MAX_SYNTHETIC_REASONING_TOKENS = 20_000;
+const MAX_SYNTHETIC_RUN_MS = 10 * 60 * 1000;
+
 /**
- * `emit synthetic subagents [opencode|claude] [finish after N ms] [with background work]`: the turn
- * launches three subagents in parallel and ends; after the delay two finish and one fails.
+ * `emit synthetic subagents [opencode|claude] [count N] [thinking N tokens over N ms]
+ * [finish after N ms] [with background work]`: the turn launches the children (three by default)
+ * in parallel and ends; each may stream reasoning, and after the delay all but the last finish.
  */
 function parseSyntheticSubagents(prompt: AgentPromptInput): SyntheticSubagentsRequest | null {
   const text = promptToText(prompt);
   const match = /emit\s+synthetic\s+subagents(?:\s+(opencode|claude))?/i.exec(text);
   if (!match) return null;
   const finishAfter = /finish\s+after\s+(\d+)\s*ms/i.exec(text)?.[1];
+  const count = /\bcount\s+(\d+)/i.exec(text)?.[1];
+  const thinking = /thinking\s+(\d+)\s+tokens\s+over\s+(\d+)\s*ms/i.exec(text);
   return {
     shape: match[1]?.toLowerCase() === "opencode" ? "opencode" : "claude",
-    finishAfterMs: Math.min(Number(finishAfter ?? 3_000), 10 * 60 * 1000),
+    count: Math.max(
+      1,
+      Math.min(Number(count ?? SYNTHETIC_SUBAGENTS.length), MAX_SYNTHETIC_SUBAGENTS),
+    ),
+    finishAfterMs: Math.min(Number(finishAfter ?? 3_000), MAX_SYNTHETIC_RUN_MS),
     background: /with\s+background\s+work/i.test(text),
+    thinking: thinking
+      ? {
+          tokens: Math.max(1, Math.min(Number(thinking[1]), MAX_SYNTHETIC_REASONING_TOKENS)),
+          durationMs: Math.min(Number(thinking[2]), MAX_SYNTHETIC_RUN_MS),
+        }
+      : null,
   };
 }
 
@@ -396,6 +417,28 @@ const SYNTHETIC_SUBAGENTS = [
   { key: "design", description: "Design the UI", prompt: "Design the catalog and player" },
   { key: "builder", description: "Build the video platform", prompt: "Build the MVP" },
 ] as const;
+
+function syntheticSubagent(index: number): { key: string; description: string; prompt: string } {
+  return (
+    SYNTHETIC_SUBAGENTS[index] ?? {
+      key: `child-${index + 1}`,
+      description: `Synthetic child ${index + 1}`,
+      prompt: `Work on part ${index + 1}`,
+    }
+  );
+}
+
+function syntheticReasoningToken(index: number): string {
+  return index === 0 ? "w0" : ` w${index}`;
+}
+
+/** The whole thought a synthetic child streams as `tokens` reasoning chunks. */
+export function syntheticReasoningText(tokens: number): string {
+  return Array.from({ length: tokens }, (_, index) => syntheticReasoningToken(index)).join("");
+}
+
+/** The reasoning tick: often enough to look like a stream, never faster than every 10 ms. */
+const SYNTHETIC_REASONING_TICK_MS = 10;
 
 const SYNTHETIC_SUBAGENT_FAILURE = "401 Invalid credential: the model provider rejected the key";
 
@@ -1640,12 +1683,15 @@ export class MockLoadTestAgentSession implements AgentSession {
       if (this.activeTurn !== turn) return;
       this.clearTurnTimer(turn);
       this.emitTurnStarted(turn);
-      const children = SYNTHETIC_SUBAGENTS.map((child) => ({
-        description: child.description,
-        prompt: child.prompt,
-        id: `${turn.turnId}:${child.key}`,
-        callId: `${turn.turnId}:call-${child.key}`,
-      }));
+      const children = Array.from({ length: request.count }, (_, index) => {
+        const child = syntheticSubagent(index);
+        return {
+          description: child.description,
+          prompt: child.prompt,
+          id: `${turn.turnId}:${child.key}`,
+          callId: `${turn.turnId}:call-${child.key}`,
+        };
+      });
       for (const child of children) {
         // Claude's Agent call runs until its child ends; OpenCode v2's subagent call returns at once.
         this.emitTimeline(turn.turnId, {
@@ -1676,20 +1722,63 @@ export class MockLoadTestAgentSession implements AgentSession {
           provider: this.provider,
           items: [this.backgroundWakeTask(`${turn.turnId}:background-task`)],
         });
-      const text = "Started 3 subagents in parallel. I will report back when they finish.";
+      const text = `Started ${children.length} subagents in parallel. I will report back when they finish.`;
       this.emitTimeline(turn.turnId, {
         type: "assistant_message",
         text,
         messageId: turn.assistantMessageId,
       });
       this.finishTurnWithText(turn, text);
-      const finish = setTimeout(
-        () => this.finishSyntheticSubagents(request, children),
-        request.finishAfterMs,
-      );
-      finish.unref?.();
+      const startedAt = Date.now();
+      const finish = () => {
+        const timer = setTimeout(
+          () => this.finishSyntheticSubagents(request, children),
+          Math.max(0, request.finishAfterMs - (Date.now() - startedAt)),
+        );
+        timer.unref?.();
+      };
+      // The answer closes the thought, so it waits for the last reasoning token.
+      if (request.thinking) this.streamSyntheticReasoning(request.thinking, children, finish);
+      else finish();
     }, 0);
     turn.timer.unref?.();
+  }
+
+  /** Every child streams its reasoning tokens in step, evenly over the duration. */
+  private streamSyntheticReasoning(
+    thinking: { tokens: number; durationMs: number },
+    children: ReadonlyArray<{ id: string }>,
+    onDone: () => void,
+  ): void {
+    const startedAt = Date.now();
+    let sent = 0;
+    const tick = () => {
+      const elapsed = Date.now() - startedAt;
+      const due =
+        thinking.durationMs <= 0
+          ? thinking.tokens
+          : Math.min(
+              thinking.tokens,
+              Math.floor((elapsed / thinking.durationMs) * thinking.tokens),
+            );
+      for (; sent < due; sent += 1) {
+        const text = syntheticReasoningToken(sent);
+        for (const child of children) {
+          this.emitProviderSubagent({
+            type: "timeline",
+            id: child.id,
+            item: { type: "reasoning", text },
+          });
+        }
+      }
+      if (sent >= thinking.tokens) {
+        onDone();
+        return;
+      }
+      const timer = setTimeout(tick, SYNTHETIC_REASONING_TICK_MS);
+      timer.unref?.();
+    };
+    tick();
   }
 
   private finishSyntheticSubagents(

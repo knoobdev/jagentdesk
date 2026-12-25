@@ -1,5 +1,6 @@
 import type { DaemonClient } from "@jagentdesk/client/internal/daemon-client";
 import { normalizeWorkspaceDescriptor, useSessionStore } from "@/stores/session-store";
+import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 
 function normalizePath(path: string | null | undefined): string {
   return (path ?? "").replace(/\/+$/, "");
@@ -55,4 +56,12 @@ export async function createDockWorkspace(input: {
   const workspace = normalizeWorkspaceDescriptor(payload.workspace);
   useSessionStore.getState().seedWorkspaces(input.serverId, [workspace]);
   return { workspaceId: workspace.id, cwd: workspace.workspaceDirectory || input.cwd };
+}
+
+/** Whether the host still lists the workspace and is not archiving it. */
+export function isDockWorkspaceListed(serverId: string, workspaceId: string): boolean {
+  const workspaces = useSessionStore.getState().sessions[serverId]?.workspaces;
+  const key = resolveWorkspaceMapKeyByIdentity({ workspaces, workspaceId });
+  const workspace = key ? workspaces?.get(key) : undefined;
+  return workspace !== undefined && !workspace.archivingAt;
 }
