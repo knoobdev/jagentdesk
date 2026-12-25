@@ -69,6 +69,7 @@ describe.runIf(process.env.JAD_SSH_DOCKER_E2E === "1")(
             serverId: "srv_e2e",
             command: `mkdir -p ${scratch} && echo out && echo err >&2 && exit 3`,
           },
+          remoteTarget: { key: "ssh:srv_e2e", label: "srv_e2e" },
         },
       ]);
       expect(parse(result)).toEqual({

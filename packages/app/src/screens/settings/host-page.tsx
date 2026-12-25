@@ -75,6 +75,7 @@ import { HostToolsPage } from "@/screens/settings/host-tools-page";
 import type { HostAppearance } from "@/hosts/appearance";
 import { SettingsSection } from "@/screens/settings/settings-section";
 import { PairedDevicesSection } from "@/screens/settings/paired-devices-section";
+import { RemoteMachinesSection } from "@/screens/settings/remote-machines-section";
 import { migrateHostData } from "@/runtime/migration/host-migration-service";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
@@ -272,9 +273,12 @@ export function HostAgentsPage({ serverId }: { serverId: string }) {
   return (
     <View>
       {isConnected ? (
-        <SettingsSection title={t("settings.hostSections.agents")}>
-          <ContinuitySettingsCards serverId={serverId} />
-        </SettingsSection>
+        <>
+          <SettingsSection title={t("settings.hostSections.agents")}>
+            <ContinuitySettingsCards serverId={serverId} />
+          </SettingsSection>
+          <RemoteMachinesSection serverId={serverId} />
+        </>
       ) : (
         <View style={[settingsStyles.card, styles.emptyCard]}>
           <Text style={styles.emptyText}>{t("settings.host.agents.unavailable")}</Text>

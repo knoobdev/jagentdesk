@@ -74,6 +74,15 @@ import {
   HostsRouteFrameSchema,
   HostsRouteClosedSchema,
 } from "./hosts.js";
+import {
+  RemoteApprovalsListRequestSchema,
+  RemoteApprovalsListResponseSchema,
+  RemoteApprovalsChangedSchema,
+  RemoteApprovalsSetBypassRequestSchema,
+  RemoteApprovalsSetBypassResponseSchema,
+  RemoteApprovalsRemoveRequestSchema,
+  RemoteApprovalsRemoveResponseSchema,
+} from "./remote-approvals.js";
 import { PluginIdSchema, PluginRequirementsSchema, PluginSourceSchema } from "./plugin-config.js";
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
 import { TerminalProfileSchema } from "./terminal-profile.js";
@@ -5131,6 +5140,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   TunnelExposureOpenRequestSchema,
   TunnelExposureCloseRequestSchema,
   HostsCallsListRequestSchema,
+  RemoteApprovalsListRequestSchema,
+  RemoteApprovalsSetBypassRequestSchema,
+  RemoteApprovalsRemoveRequestSchema,
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -5733,6 +5745,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(remoteAgentCalls): added in v0.15.0, remove gate after 2027-06-24. Spec 39.4:
         // `hosts.calls.*`. Without it the app shows no "Remote calls" group.
         remoteAgentCalls: z.boolean().optional(),
+        // COMPAT(remoteApprovals): added in v0.16.0, remove gate after 2027-06-25. ADR-0096:
+        // `remote.approvals.*` and the four remote-machine card actions. Without it the app shows
+        // no "Remote machines" group; the cards still show the daemon's own actions.
+        remoteApprovals: z.boolean().optional(),
         usageSources: z.boolean().optional(),
         usageSetting: z.boolean().optional(),
         // COMPAT(providersSnapshotCwd): added in v0.3.2, remove gate after 2027-02-10.
@@ -10354,6 +10370,10 @@ export type DaemonUpdateProgressMessage = z.infer<typeof DaemonUpdateProgressMes
 // namespaces to SessionOutboundPluginOptions.
 const SessionOutboundCoreOptions = [
   ...HostPairingResponseSchemas,
+  RemoteApprovalsListResponseSchema,
+  RemoteApprovalsChangedSchema,
+  RemoteApprovalsSetBypassResponseSchema,
+  RemoteApprovalsRemoveResponseSchema,
   HostsCallsListResponseSchema,
   HostsCallsChangedSchema,
   HostsListResponseSchema,

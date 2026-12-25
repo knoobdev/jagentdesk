@@ -101,6 +101,9 @@ function forwardAccess(forwarding: ForwardingService): SshForwardAccess {
     async stop(forwardId) {
       await forwarding.delete(forwardId);
     },
+    serverOf(forwardId) {
+      return forwarding.list().rules.find((rule) => rule.id === forwardId)?.serverId ?? null;
+    },
   };
 }
 
@@ -118,12 +121,15 @@ export interface SshToolOwner {
 export function createSshServerTools(owner: SshToolOwner): SshAgentTool[] {
   const { service, callerAgentId, requestPermission } = owner;
   const defaultServerId = owner.labels?.[SSH_SERVER_AGENT_LABEL] ?? null;
+  // One label per server on every card (ADR-0096), the same one remote_list_targets shows.
+  const serverLabel = (serverId: string) => service.storage.getServer(serverId)?.label ?? serverId;
   return [
     ...createSshAgentTools({
       acquire: service.acquireClient,
       callerAgentId,
       defaultServerId,
       requestPermission,
+      serverLabel,
       remoteExecEnabledServers: () => {
         const enabled = new Set<string>();
         for (const server of service.storage.listServers()) {
@@ -140,6 +146,7 @@ export function createSshServerTools(owner: SshToolOwner): SshAgentTool[] {
       callerAgentId,
       defaultServerId,
       requestPermission,
+      serverLabel,
     }),
   ];
 }

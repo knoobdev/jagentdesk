@@ -7,6 +7,7 @@ import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { connectedHostsStrings } from "./connected-hosts";
+import { remoteApprovalsStrings } from "./remote-approvals";
 import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
@@ -23,6 +24,7 @@ export const en = {
   worktrees: worktreesStrings.en,
   progress: progressStrings.en,
   connectedHosts: connectedHostsStrings.en,
+  remoteApprovals: remoteApprovalsStrings.en,
   detached: detachedStrings.en,
   signoz: signozStrings.en,
   sentry: sentryStrings.en,

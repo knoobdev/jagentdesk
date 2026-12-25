@@ -46,3 +46,33 @@ describe("iOS host children (spec 45.4)", () => {
     expect(isChildUsable({ state: "unavailable" })).toBe(false);
   });
 });
+
+// ADR-0096 §1/§5: shell and file copy carry the device as a remote target, with the same key
+// remote_run uses (`device:<key>`); a decline still throws before anything runs.
+describe("remote-machine target on device cards", () => {
+  it("tags device_shell and device_file_push with device:<key>", async () => {
+    const asked: Array<{ name: string; remoteTarget?: { key: string; label: string } }> = [];
+    const service = {
+      get: (key: string) => (key === "dev_1" ? { key, name: "Office PC" } : null),
+      list: () => [],
+    } as unknown as RemoteDevicesService;
+    const tools = createDeviceAgentTools({
+      service,
+      callerAgentId: "agent-1",
+      callerAgentTitle: () => null,
+      callerCwd: () => "/repo",
+      requestPermission: async (ask) => {
+        asked.push(ask);
+        return false;
+      },
+    });
+    const shell = tools.find((entry) => entry.name === "device_shell")!;
+    const push = tools.find((entry) => entry.name === "device_file_push")!;
+    await shell.handler({ device: "dev_1", command: "uname -a" }, {});
+    await push.handler({ device: "dev_1", from: "a.txt", to: "/tmp/a.txt" }, {});
+    expect(asked.map((ask) => [ask.name, ask.remoteTarget])).toEqual([
+      ["device_shell", { key: "device:dev_1", label: "Office PC" }],
+      ["device_file_push", { key: "device:dev_1", label: "Office PC" }],
+    ]);
+  });
+});
