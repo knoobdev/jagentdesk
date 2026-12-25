@@ -230,7 +230,7 @@ describe("DurableContext", () => {
       store,
       settings: () => settings,
       memory: () => memory,
-      rows: () => rows,
+      facts: async (_agentId, cwd) => collectTimelineLedgerFacts({ rows, cwd }),
       appendTimelineItem: async (_agentId, item) => {
         appended.push(item);
         rows.push({ seq: rows.length + 1, item });

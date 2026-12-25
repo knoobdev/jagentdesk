@@ -106,6 +106,7 @@ import {
   SessionContinuity,
 } from "./session-ledger/session-continuity.js";
 import { handoffBudgetTokens } from "./session-ledger/ledger-render.js";
+import { LedgerFactsCache } from "./session-ledger/ledger-facts-cache.js";
 import { DurableContext } from "./durable-context/durable-context.js";
 import { agentIdentityInstruction, LESSON_INSTRUCTION } from "./durable-context/instructions.js";
 import { agentShimEnv } from "../agent-browser-shim/install.js";
@@ -874,6 +875,13 @@ function countUserTurns(rows: readonly LedgerTimelineRow[], afterSeq: number): n
   return rows.filter((row) => row.seq > afterSeq && row.item.type === "user_message").length;
 }
 
+/** How many of the seqs are after `afterSeq`. */
+function countAfter(seqs: readonly number[], afterSeq: number): number {
+  let count = 0;
+  for (const seq of seqs) if (seq > afterSeq) count += 1;
+  return count;
+}
+
 /** Demand paging (spec 49 §3): hard caps on one `jagentdesk_read_rolled_over_transcript` call. */
 const ROLLED_OVER_TRANSCRIPT_MAX_CHARS = 50_000;
 const ROLLED_OVER_TRANSCRIPT_MAX_ROWS = 500;
@@ -1595,6 +1603,7 @@ export class AgentManager {
   private readonly onUsageBilled?: AgentManagerOptions["onUsageBilled"];
 
   private readonly continuity: SessionContinuity;
+  private readonly ledgerFacts: LedgerFactsCache;
   /** ADR-0073: the board the agent reports and what the daemon infers. */
   readonly progress: AgentProgressService;
   /** ADR-0073 §6–7: processes the agent left running detached, found by its id. */
@@ -1660,6 +1669,12 @@ export class AgentManager {
     this.setOperatorContext(options.operatorContext);
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
     this.continuity = createSessionContinuity(options);
+    this.ledgerFacts = new LedgerFactsCache({
+      head: (agentId) => this.timelineStore.getVersionedHead(agentId),
+      firstRowTouchedAfter: (agentId, seq) => this.timelineStore.firstRowTouchedAfter(agentId, seq),
+      readRows: (agentId, fromSeqStart, limit) =>
+        this.timelineStore.getRowsFrom(agentId, fromSeqStart, limit ?? undefined),
+    });
     this.detached = this.createDetachedService(options);
     this.progress = this.createProgressService(options);
     this.durable = new DurableContext({
@@ -1667,7 +1682,7 @@ export class AgentManager {
       settings: () =>
         this.durablePorts?.settings() ?? (this.durablePorts ? undefined : DURABLE_CONTEXT_OFF),
       memory: () => this.durablePorts?.memory(),
-      rows: (agentId) => this.timelineStore.fetch(agentId, { direction: "tail", limit: 0 }).rows,
+      facts: async (agentId, cwd) => (await this.ledgerFacts.read(agentId, cwd)).facts,
       appendTimelineItem: (agentId, item) => this.appendTimelineItem(agentId, item),
       labelFor: (provider) => this.labelFor(provider),
       logger: this.logger,
@@ -4277,8 +4292,7 @@ export class AgentManager {
         await this.failoverResend(agentId, prompt);
       },
       readLastUserMessage: async (agentId) => {
-        const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
-        const last = rows.findLast((row) => row.item.type === "user_message");
+        const last = this.timelineStore.getLastRowOfType(agentId, "user_message");
         return last?.item.type === "user_message" ? last.item.text : null;
       },
       appendUsageLimitNotice: async (agentId, notice) => {
@@ -4321,7 +4335,9 @@ export class AgentManager {
   private async autoRolloverSnapshot(agentId: string): Promise<AutoRolloverSnapshot | null> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
-    const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
+    // Read the history before the first await: the agent may be deleted while this waits.
+    const lastToolCall = this.timelineStore.getLastRowOfType(agentId, "tool_call");
+    const promptSeqs = this.timelineStore.getRowSeqsOfType(agentId, "user_message");
     const state = await this.registry?.get(agentId);
     const usage = agent.lastUsage;
     const usageTokens =
@@ -4344,10 +4360,10 @@ export class AgentManager {
       lastTurnEndedAtMs: this.autoRolloverTurnEndedAt.get(agentId) ?? null,
       contextUsedTokens: usageTokens,
       contextWindowTokens,
-      ledgerFresh: await this.isLedgerFresh(agentId, rows),
+      ledgerFresh: await this.isLedgerFresh(agentId, lastToolCall),
       autoRolloverState,
       turnsSinceAutoRollover: autoRolloverState
-        ? countUserTurns(rows, autoRolloverState.seq)
+        ? countAfter(promptSeqs, autoRolloverState.seq)
         : null,
     };
   }
@@ -4359,16 +4375,10 @@ export class AgentManager {
    */
   private async isLedgerFresh(
     agentId: string,
-    rows: readonly LedgerTimelineRow[],
+    lastToolCall: { seq: number } | null,
   ): Promise<boolean> {
-    let lastToolCallSeq: number | null = null;
-    for (let index = rows.length - 1; index >= 0; index -= 1) {
-      if (rows[index].item.type === "tool_call") {
-        lastToolCallSeq = rows[index].seq;
-        break;
-      }
-    }
-    if (lastToolCallSeq == null) return true;
+    if (!lastToolCall) return true;
+    const lastToolCallSeq = lastToolCall.seq;
     const ledger = await this.continuity.read(agentId);
     const noteSeqs: number[] = [];
     if (ledger.goal) noteSeqs.push(ledger.goal.seq);
@@ -4697,15 +4707,22 @@ export class AgentManager {
     return result;
   }
 
+  /**
+   * The Ledger tab's view. Old apps poll it every 30 s per open chat, so it reads only what the
+   * timeline gained since the last read (spec 47 B12): a 20,000-row agent rebuilt from every row
+   * blocked the daemon for 2 s each time.
+   */
   async getSessionLedger(agentId: string): Promise<SessionLedgerView> {
     const agent = this.requireAgent(agentId);
-    const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
+    // Read before the first await: the agent may be deleted while this waits.
+    const promptSeqs = this.timelineStore.getRowSeqsOfType(agentId, "user_message");
+    const facts = await this.ledgerFacts.read(agentId, agent.cwd);
     const [ledger, markdown, record] = await Promise.all([
       this.continuity.read(agentId),
       this.continuity.renderMarkdown({
         agentId,
         cwd: agent.cwd,
-        rows,
+        facts,
         title: agent.config.title ?? null,
       }),
       this.registry?.get(agentId),
@@ -4726,7 +4743,7 @@ export class AgentManager {
       provider: agent.provider,
       model: agent.config.model ?? agent.runtimeInfo?.model ?? null,
       sessionId: agent.persistence?.sessionId ?? null,
-      turns: (previousCurrent?.turns ?? 0) + countUserTurns(rows, enteredAtSeq),
+      turns: (previousCurrent?.turns ?? 0) + countAfter(promptSeqs, enteredAtSeq),
       lastUsedAt: (agent.lastUserMessageAt ?? agent.updatedAt).toISOString(),
       current: true,
     });
@@ -7004,7 +7021,7 @@ export class AgentManager {
   }
 
   private timelineTail(agentId: string): { epoch: string; seq: number } | null {
-    const last = this.timelineStore.getRows(agentId).at(-1);
+    const last = this.timelineStore.fetch(agentId, { direction: "tail", limit: 1 }).rows.at(-1);
     return last ? { epoch: this.timelineStore.getEpoch(agentId), seq: last.seqEnd } : null;
   }
 
@@ -7033,7 +7050,7 @@ export class AgentManager {
       throw new Error("Selected timeline position is no longer available.");
     }
     const next = this.timelineStore
-      .getRows(agentId)
+      .getPromptRows(agentId)
       .find((row) => row.seq > boundary.seq && row.item.type === "user_message");
     if (!next || next.item.type !== "user_message") return null;
     if (next.providerMessageId) return next.providerMessageId;
@@ -7051,7 +7068,7 @@ export class AgentManager {
     // An interactive session must acquire its rewind lock without yielding.
 
     const submittedRow = this.timelineStore
-      .getRows(agentId)
+      .getPromptRows(agentId)
       .find(
         (row) =>
           row.item.type === "user_message" &&
@@ -7127,6 +7144,8 @@ export class AgentManager {
   /** Removes the agent's history and its provider children's for good. */
   async deleteCommittedTimeline(agentId: string): Promise<void> {
     this.timelineStore.delete(agentId);
+    this.ledgerFacts.forget(agentId);
+    this.continuity.forgetView(agentId);
   }
 
   /**

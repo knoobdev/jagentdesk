@@ -46,6 +46,17 @@ export function hostCapabilitiesUnavailableReason(
   return reasons.length ? reasons.map(asSentence).join(" ") : "This host's OS cannot run it.";
 }
 
+/** Whether a listed built-in is on: enabled, available, and every built-in it requires is on. */
+function enabledIn(entries: readonly BuiltinPluginListItem[], id: BuiltinPluginId): boolean {
+  const entry = entries.find((plugin) => plugin.id === id);
+  return (
+    entry !== undefined &&
+    entry.enabled &&
+    entry.available &&
+    entry.requires.every((required) => enabledIn(entries, required))
+  );
+}
+
 export interface BuiltinPluginLifecycle {
   start(): void | Promise<void>;
   stop(): void | Promise<void>;
@@ -87,17 +98,22 @@ export class BuiltinPluginState {
         ...(unavailableReason ? { unavailableReason } : {}),
       };
     });
-    // A missing dependency's host capability also makes its dependents unavailable.
+    // A missing dependency's host capability also makes its dependents unavailable. A pass that
+    // changes nothing leaves every later pass unchanged too.
     for (let pass = 0; pass < entries.length; pass++) {
+      let changed = false;
       for (const entry of entries) {
         const missing = entries.find(
           (required) => entry.requires.includes(required.id) && !required.available,
         );
         if (missing) {
+          const reason = `Requires ${missing.name}: ${missing.unavailableReason}`;
+          changed ||= entry.available || entry.unavailableReason !== reason;
           entry.available = false;
-          entry.unavailableReason = `Requires ${missing.name}: ${missing.unavailableReason}`;
+          entry.unavailableReason = reason;
         }
       }
+      if (!changed) break;
     }
     return entries;
   }
@@ -118,13 +134,7 @@ export class BuiltinPluginState {
   }
 
   isEnabled(id: BuiltinPluginId): boolean {
-    const entry = this.list().find((plugin) => plugin.id === id);
-    return (
-      entry !== undefined &&
-      entry.enabled &&
-      entry.available &&
-      entry.requires.every((required) => this.isEnabled(required))
-    );
+    return enabledIn(this.list(), id);
   }
 
   /**
@@ -144,8 +154,9 @@ export class BuiltinPluginState {
 
   /** Built-ins on for this host right now. */
   current(): ReadonlySet<BuiltinPluginId> {
+    const entries = this.list();
     return new Set(
-      this.manifests.filter((entry) => this.isEnabled(entry.id)).map((entry) => entry.id),
+      this.manifests.filter((entry) => enabledIn(entries, entry.id)).map((entry) => entry.id),
     );
   }
 
@@ -159,10 +170,12 @@ export class BuiltinPluginState {
     this.agentSnapshots.delete(agentId);
   }
 
+  /** Built every `server_info`: one listing for all flags, not one per flag and dependency. */
   featureFlags(): Record<string, boolean> {
+    const entries = this.list();
     return Object.fromEntries(
       this.manifests.flatMap(({ id }) =>
-        BUILTIN_PLUGIN_FEATURES[id].map((flag) => [flag, this.isEnabled(id)]),
+        BUILTIN_PLUGIN_FEATURES[id].map((flag) => [flag, enabledIn(entries, id)]),
       ),
     );
   }
@@ -184,21 +197,25 @@ export class BuiltinPluginState {
     await change;
   }
 
+  /** Lists again after each start or stop, which can change what the listing reads. */
   private async reconcile(): Promise<void> {
+    let entries = this.list();
     for (const manifest of this.manifests.toReversed()) {
-      if (this.running.has(manifest.id) && !this.isEnabled(manifest.id)) {
+      if (this.running.has(manifest.id) && !enabledIn(entries, manifest.id)) {
         this.running.delete(manifest.id);
         await this.lifecycles.get(manifest.id)?.stop();
+        entries = this.list();
       }
     }
     for (const manifest of this.manifests) {
       if (
         !this.running.has(manifest.id) &&
-        this.isEnabled(manifest.id) &&
+        enabledIn(entries, manifest.id) &&
         this.lifecycles.has(manifest.id)
       ) {
         await this.lifecycles.get(manifest.id)?.start();
         this.running.add(manifest.id);
+        entries = this.list();
       }
     }
   }

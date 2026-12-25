@@ -16278,3 +16278,47 @@ test("reopenRolledOverSession resumes the old session; demand paging reads its w
     rmSync(workdir, { recursive: true, force: true });
   }
 }, 15_000);
+
+test("ledger and rollover chip reads finish when the agent's history is deleted while they wait", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-ledger-deleted-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const timeline = new InMemoryAgentTimelineStore();
+  let deleteWhileWaiting: string | null = null;
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    timelineStore: timeline,
+    logger,
+    // Awaited by the rollover snapshot only, after it started reading the agent.
+    resolveModelContextWindow: async () => {
+      if (deleteWhileWaiting) timeline.delete(deleteWhileWaiting);
+      return 200_000;
+    },
+  });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  timeline.append(agent.id, { type: "user_message", text: "Fix the build" });
+  timeline.append(agent.id, {
+    type: "tool_call",
+    callId: "call-1",
+    name: "shell",
+    status: "completed",
+    error: null,
+    detail: { type: "shell", command: "npm test", output: "ok", exitCode: 0 },
+  });
+
+  deleteWhileWaiting = agent.id;
+  await expect(manager.shouldShowManualRolloverChip(agent.id)).resolves.toBe(false);
+
+  timeline.initialize(agent.id, {});
+  timeline.append(agent.id, { type: "user_message", text: "Fix the build" });
+  const get = storage.get.bind(storage);
+  vi.spyOn(storage, "get").mockImplementation(async (agentId) => {
+    timeline.delete(agentId);
+    return get(agentId);
+  });
+  const view = await manager.getSessionLedger(agent.id);
+  expect(view.providerSessions[0]).toMatchObject({ current: true, turns: 1 });
+});

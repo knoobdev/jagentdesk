@@ -202,6 +202,21 @@ export interface AgentTimelineBackend {
   findSubmittedPrompt(scope: TimelineScope, clientMessageId: string): AgentTimelineRow | null;
   fetch(scope: TimelineScope, options: AgentTimelineFetchOptions): AgentTimelineFetchResult;
   readRows(scope: TimelineScope): ProjectedTimelineRow[];
+  /** JAgentDesk: the first `limit` (all when absent) active rows anchored at or after `fromSeq`. */
+  readRowsFrom(scope: TimelineScope, fromSeq: number, limit?: number): ProjectedTimelineRow[];
+  /**
+   * JAgentDesk: the smallest `seqStart` of an active row a source seq after `seq` added or folded
+   * into; null when none. Edits outside the fold (provider message ids, turn metrics) take no
+   * source seq and are not reported. Lets a reader refold only what changed (the session ledger).
+   */
+  firstRowTouchedAfter(scope: TimelineScope, seq: number): number | null;
+  /** JAgentDesk: the newest active row of an item type, read without the other rows. */
+  lastRowOfType(
+    scope: TimelineScope,
+    itemType: AgentTimelineItem["type"],
+  ): ProjectedTimelineRow | null;
+  /** The `seq` of every active row of the type, oldest first, read without the rows. */
+  rowSeqsOfType(scope: TimelineScope, itemType: AgentTimelineItem["type"]): number[];
   lastItem(scope: TimelineScope): AgentTimelineItem | null;
   /** The trailing run of assistant messages joined, skipping later non-assistant rows. */
   lastAssistantMessage(scope: TimelineScope): string | null;

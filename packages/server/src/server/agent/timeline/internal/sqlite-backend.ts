@@ -512,6 +512,65 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     return this.database.read((sql) => readActiveRows(sql, requireScope(sql, scope).id, {}));
   }
 
+  readRowsFrom(scope: TimelineScope, fromSeq: number, limit?: number): ProjectedTimelineRow[] {
+    return this.database.read((sql) =>
+      readActiveRows(sql, requireScope(sql, scope).id, { fromSeq }, limit),
+    );
+  }
+
+  firstRowTouchedAfter(scope: TimelineScope, seq: number): number | null {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      // Source ranges are disjoint and ordered: the ones reaching past `seq` start after it, but
+      // for the one range `seq` sits in, which a later contiguous write may have extended.
+      const later = sql.get<{ start: number | null }>(
+        "SELECT MIN(row_seq_start) AS start FROM timeline_source_ranges " +
+          "WHERE scope_id = ? AND start_seq > ? AND row_seq_start IS NOT NULL",
+        id,
+        seq,
+      );
+      const around = sql.get<SourceRangeRecord>(
+        "SELECT start_seq, end_seq, row_seq_start FROM timeline_source_ranges " +
+          "WHERE scope_id = ? AND start_seq <= ? ORDER BY start_seq DESC LIMIT 1",
+        id,
+        seq,
+      );
+      const starts = [later?.start ?? null];
+      if (around && around.end_seq > seq) starts.push(around.row_seq_start);
+      const found = starts.filter((start): start is number => start !== null);
+      return found.length > 0 ? Math.min(...found) : null;
+    });
+  }
+
+  lastRowOfType(
+    scope: TimelineScope,
+    itemType: AgentTimelineItem["type"],
+  ): ProjectedTimelineRow | null {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      const record = sql.get<RowRecord>(
+        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type = ? ORDER BY seq_start DESC LIMIT 1",
+        id,
+        itemType,
+      );
+      return record ? withText(sql, id, parseRow(record)) : null;
+    });
+  }
+
+  rowSeqsOfType(scope: TimelineScope, itemType: AgentTimelineItem["type"]): number[] {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      return sql
+        .all<{ seq_end: number }>(
+          `SELECT seq_end FROM timeline_rows WHERE ${ACTIVE} AND item_type = ? ORDER BY seq_start`,
+          id,
+          itemType,
+        )
+        .map((record) => record.seq_end);
+    });
+  }
+
   lastItem(scope: TimelineScope): AgentTimelineItem | null {
     return this.database.read((sql) => {
       const record = requireScope(sql, scope);
@@ -961,19 +1020,21 @@ function readRow(sql: ReadSql, scopeId: number, seqStart: number): ProjectedTime
   return withText(sql, scopeId, parseRow(record));
 }
 
-/** Active rows anchored in `[fromSeq, beforeSeq)`, in display order. */
+/** Active rows anchored in `[fromSeq, beforeSeq)`, in display order; the first `limit` of them. */
 function readActiveRows(
   sql: ReadSql,
   scopeId: number,
   range: { fromSeq?: number; beforeSeq?: number },
+  limit = -1,
 ): ProjectedTimelineRow[] {
   return sql
     .all<RowRecord>(
       `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
-        "AND seq_start >= ? AND seq_start < ? ORDER BY seq_start",
+        "AND seq_start >= ? AND seq_start < ? ORDER BY seq_start LIMIT ?",
       scopeId,
       range.fromSeq ?? Number.MIN_SAFE_INTEGER,
       range.beforeSeq ?? Number.MAX_SAFE_INTEGER,
+      limit,
     )
     .map((record) => withText(sql, scopeId, parseRow(record)));
 }
