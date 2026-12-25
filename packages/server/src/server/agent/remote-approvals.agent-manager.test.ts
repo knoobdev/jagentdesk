@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
@@ -287,6 +287,20 @@ describe("requestHostToolPermission with a remote target", () => {
     manager = newManager();
     const next = await createChat();
     expect((await ask(next, runOn(PC))).card).toBeNull();
+  });
+
+  test("an approved call still runs when saving its use fails", async () => {
+    const chat = await createChat();
+    await store.grant({ kind: "chat", agentId: chat }, PC);
+    chmodSync(workdir, 0o500);
+    try {
+      const again = await ask(chat, runOn(PC));
+      expect(again.card).toBeNull();
+      await expect(again.decision).resolves.toEqual({ behavior: "allow" });
+      await store.idle();
+    } finally {
+      chmodSync(workdir, 0o700);
+    }
   });
 
   test("Deny records nothing", async () => {

@@ -6419,7 +6419,8 @@ export class AgentManager {
           },
           "Auto-approved remote machine tool by a standing approval",
         );
-        if (decision.kind === "rule") await this.remoteApprovals!.markUsed(decision.rule.id);
+        // Never awaited and never throws: saving the last use must not slow or fail the call.
+        if (decision.kind === "rule") this.remoteApprovals!.markUsed(decision.rule.id);
         return { behavior: "allow" };
       }
     }

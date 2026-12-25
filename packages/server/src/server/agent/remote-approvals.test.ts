@@ -66,7 +66,7 @@ describe("RemoteApprovalStore", () => {
   it("keeps rules and bypass across a restart, in a 0600 file without commands", async () => {
     const first = new RemoteApprovalStore({ home, now: () => 1000 });
     const rule = await first.grant({ kind: "chat", agentId: "chat-a" }, PC);
-    await first.markUsed(rule.id);
+    first.markUsed(rule.id);
     await first.setBypass(true);
 
     const second = new RemoteApprovalStore({ home });
@@ -192,6 +192,79 @@ describe("RemoteApprovalStore when the file cannot be written", () => {
     await breakWrites();
     await expect(store.grant({ kind: "host" }, { ...PC, label: "Renamed" })).rejects.toThrow();
     expect((await store.snapshot()).rules[0]!.target.label).toBe(PC.label);
+  });
+});
+
+describe("RemoteApprovalStore last use", () => {
+  let home: string;
+  let clock: number;
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "remote-approvals-used-"));
+    clock = 0;
+  });
+  afterEach(async () => {
+    await chmod(home, 0o700);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function savedLastUse(): Promise<number | null> {
+    const raw = JSON.parse(await readFile(join(home, REMOTE_APPROVALS_FILE), "utf8")) as {
+      rules: { lastUsedAt_ms: number | null }[];
+    };
+    return raw.rules[0]!.lastUsedAt_ms;
+  }
+
+  it("saves a rule's use at most once a minute; the list shows the exact time", async () => {
+    const store = new RemoteApprovalStore({ home, now: () => clock });
+    const rule = await store.grant({ kind: "host" }, PC);
+    let broadcasts = 0;
+    store.observe(() => broadcasts++);
+
+    clock = 1_000;
+    store.markUsed(rule.id);
+    await store.idle();
+    expect(await savedLastUse()).toBe(1_000);
+
+    for (const at of [11_000, 31_000, 60_999]) {
+      clock = at;
+      store.markUsed(rule.id);
+    }
+    await store.idle();
+    expect(await savedLastUse()).toBe(1_000);
+    expect((await store.snapshot()).rules[0]!.lastUsedAt_ms).toBe(60_999);
+    expect(broadcasts).toBe(1);
+
+    clock = 61_000;
+    store.markUsed(rule.id);
+    await store.idle();
+    expect(await savedLastUse()).toBe(61_000);
+    expect(broadcasts).toBe(2);
+  });
+
+  it("flush saves the last use kept in memory", async () => {
+    const store = new RemoteApprovalStore({ home, now: () => clock });
+    const rule = await store.grant({ kind: "host" }, PC);
+    clock = 1_000;
+    store.markUsed(rule.id);
+    await store.idle();
+    clock = 20_000;
+    store.markUsed(rule.id);
+    await store.idle();
+    expect(await savedLastUse()).toBe(1_000);
+    await store.flush();
+    expect(await savedLastUse()).toBe(20_000);
+  });
+
+  it("a failed save of a use never throws and keeps the time in memory", async () => {
+    const store = new RemoteApprovalStore({ home, now: () => clock });
+    const rule = await store.grant({ kind: "host" }, PC);
+    await chmod(home, 0o500);
+    clock = 5_000;
+    expect(store.markUsed(rule.id)).toBeUndefined();
+    await store.idle();
+    expect((await store.snapshot()).rules[0]!.lastUsedAt_ms).toBe(5_000);
+    expect(await savedLastUse()).toBeNull();
   });
 });
 

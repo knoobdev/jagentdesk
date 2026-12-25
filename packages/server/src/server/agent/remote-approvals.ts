@@ -120,8 +120,15 @@ export type RemoteApprovalDecision =
   | { kind: "rule"; rule: RemoteApprovalRule }
   | null;
 
+/** A rule's last use is saved at most this often; the exact time is kept in memory. */
+export const REMOTE_APPROVAL_USE_SAVE_INTERVAL_MS = 60_000;
+
 export class RemoteApprovalStore {
   private state: RemoteApprovalsState = { bypass: false, rules: [] };
+  /** The exact last use of each rule, newer than the saved one between saves. */
+  private readonly usedAt = new Map<string, number>();
+  /** When the use of each rule was last sent to disk. */
+  private readonly useSavedAt = new Map<string, number>();
   private readonly listeners = new Set<(state: RemoteApprovalsState) => void>();
   private loading: Promise<void> | null = null;
   private queue: Promise<void> = Promise.resolve();
@@ -170,7 +177,18 @@ export class RemoteApprovalStore {
 
   async snapshot(): Promise<RemoteApprovalsState> {
     await this.load();
-    return cloneState(this.state);
+    return this.view(this.state);
+  }
+
+  /** The state with each rule's exact last use from memory. */
+  private view(state: RemoteApprovalsState): RemoteApprovalsState {
+    const view = cloneState(state);
+    for (const rule of view.rules) {
+      const used = this.usedAt.get(rule.id);
+      if (used !== undefined && used > (rule.lastUsedAt_ms ?? Number.NEGATIVE_INFINITY))
+        rule.lastUsedAt_ms = used;
+    }
+    return view;
   }
 
   observe(listener: (state: RemoteApprovalsState) => void): () => void {
@@ -255,10 +273,44 @@ export class RemoteApprovalStore {
     });
   }
 
-  markUsed(ruleId: string): Promise<void> {
+  /**
+   * Records that a rule approved a call. It sits on the path of every approved call, so it never
+   * waits and never fails: the time is kept in memory and saved at most once a minute per rule
+   * (and by {@link flush}); a failed save is logged.
+   */
+  markUsed(ruleId: string): void {
+    const rule = this.state.rules.find((candidate) => candidate.id === ruleId);
+    if (!rule) return;
+    const now = this.now();
+    this.usedAt.set(ruleId, now);
+    const savedAt = this.useSavedAt.get(ruleId) ?? rule.lastUsedAt_ms;
+    if (savedAt !== null && now - savedAt < REMOTE_APPROVAL_USE_SAVE_INTERVAL_MS) return;
+    this.useSavedAt.set(ruleId, now);
+    this.saveUses().catch((error: unknown) => {
+      this.options.logger?.warn(
+        { file: REMOTE_APPROVALS_FILE, code: (error as NodeJS.ErrnoException).code },
+        "Could not save the last use of a remote approval",
+      );
+    });
+  }
+
+  /** Saves the last uses kept in memory (daemon shutdown). */
+  flush(): Promise<void> {
+    return this.saveUses();
+  }
+
+  /** Resolves once every queued write has finished. */
+  idle(): Promise<void> {
+    return this.queue;
+  }
+
+  private saveUses(): Promise<void> {
     return this.mutate((draft) => {
-      const rule = draft.rules.find((candidate) => candidate.id === ruleId);
-      if (rule) rule.lastUsedAt_ms = this.now();
+      for (const rule of draft.rules) {
+        const used = this.usedAt.get(rule.id);
+        if (used !== undefined && used > (rule.lastUsedAt_ms ?? Number.NEGATIVE_INFINITY))
+          rule.lastUsedAt_ms = used;
+      }
     });
   }
 
@@ -274,7 +326,12 @@ export class RemoteApprovalStore {
       if (JSON.stringify(draft) !== JSON.stringify(this.state)) {
         await this.persist(draft);
         this.state = draft;
-        const snapshot = cloneState(draft);
+        for (const ruleId of this.usedAt.keys()) {
+          if (draft.rules.some((rule) => rule.id === ruleId)) continue;
+          this.usedAt.delete(ruleId);
+          this.useSavedAt.delete(ruleId);
+        }
+        const snapshot = this.view(draft);
         for (const listener of this.listeners) listener(snapshot);
       }
       return value;

@@ -248,4 +248,36 @@ test("Allow in this chat skips the card for the chat and its child until the rul
   const file = await readFile(path.join(daemon!.jagentdeskHome, "remote-approvals.json"), "utf8");
   expect(file).not.toContain(COMMAND);
   expect(JSON.parse(file)).toEqual({ bypass: false, rules: [] });
+
+  // 5. A rule's last use is saved once a minute; the newer time is listed from memory and saved
+  // when the daemon stops.
+  await client!.sendMessage(chat.id, call);
+  const last = await waitFor("card for a new rule", () => pendingOf(chat.id)[0] ?? null);
+  await client!.respondToPermission(chat.id, last.id, {
+    behavior: "allow",
+    selectedActionId: "allow_chat",
+  });
+  await waitFor("fourth run", () => (commandRuns() === 4 ? true : null));
+  await waitFor("chat idle", () => (manager.getAgent(chat.id)?.lifecycle === "idle" ? true : null));
+  for (const runs of [5, 6]) {
+    await client!.sendMessage(chat.id, call);
+    await waitFor(`run ${runs}`, () => (commandRuns() === runs ? true : null));
+    await waitFor("chat idle", () =>
+      manager.getAgent(chat.id)?.lifecycle === "idle" ? true : null,
+    );
+  }
+  const store = manager.getRemoteApprovals()!;
+  await store.idle();
+  const lastUse = (await store.snapshot()).rules[0]!.lastUsedAt_ms!;
+  const savedLastUse = async () =>
+    (
+      JSON.parse(
+        await readFile(path.join(daemon!.jagentdeskHome, "remote-approvals.json"), "utf8"),
+      ) as { rules: { lastUsedAt_ms: number | null }[] }
+    ).rules[0]!.lastUsedAt_ms;
+  expect(await savedLastUse()).toBeLessThan(lastUse);
+  await client!.close();
+  client = null;
+  await daemon!.daemon.stop();
+  expect(await savedLastUse()).toBe(lastUse);
 }, 120_000);

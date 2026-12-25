@@ -3252,6 +3252,10 @@ export async function createJAgentDeskDaemon(
     await sshModules.dispose().catch(() => undefined);
     await sshServerModules.dispose().catch(() => undefined);
     sshService.dispose();
+    // ADR-0096: a rule's last use is saved once a minute; the newer time lives in memory.
+    await remoteApprovals
+      .flush()
+      .catch((error) => logger.warn({ err: error }, "Could not save remote approval last uses"));
     await botsSlack.dispose();
     await botsHooks.dispose();
     await botsService.dispose();
