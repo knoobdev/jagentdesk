@@ -68,6 +68,7 @@ import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
 } from "@jagentdesk/protocol/agent-types";
+import { visiblePermissionActions } from "./remote-approval-actions";
 import { type AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -1778,7 +1779,7 @@ export function PermissionRequestCard({
       return [];
     }
     if (Array.isArray(request.actions) && request.actions.length > 0) {
-      return request.actions;
+      return visiblePermissionActions(request, client);
     }
     return [
       {
@@ -1797,7 +1798,7 @@ export function PermissionRequestCard({
         variant: "primary",
       },
     ];
-  }, [isPlanRequest, request, t]);
+  }, [client, isPlanRequest, request, t]);
 
   const planMarkdown = useMemo(() => {
     if (!request) {
