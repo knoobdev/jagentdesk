@@ -697,6 +697,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       serverId: resolvedServerId,
       agentId,
       isNearBottom,
+      isSending: pendingMessageSubmissions.length > 0,
       isHistoryReady: isAuthoritativeHistoryReady,
       items: scrollableItems,
       viewportRef,

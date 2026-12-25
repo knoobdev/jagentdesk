@@ -30,6 +30,7 @@ interface ChatProps {
   items: StreamItem[];
   ready?: boolean;
   nearBottom?: boolean;
+  sending?: boolean;
   readingRowId?: string | null;
   jumps: string[];
   reveals?: Set<string>;
@@ -40,6 +41,7 @@ function Chat({
   items,
   ready = true,
   nearBottom = false,
+  sending = false,
   readingRowId,
   jumps,
   reveals,
@@ -53,6 +55,7 @@ function Chat({
     serverId: "released-reading-position",
     agentId,
     isNearBottom: nearBottom,
+    isSending: sending,
     isHistoryReady: ready,
     items,
     viewportRef,
@@ -80,12 +83,12 @@ it("returns a hidden chat that was unmounted to the row the reader was on", () =
   show(false, null);
 
   // Remounted from the replica cache: the row is not loaded yet.
-  show(true, { agentId: "a", items: [row("r3")], jumps });
+  show(true, { agentId: "a", items: [row("r3")], ready: false, nearBottom: true, jumps });
   expect(jumps).toEqual([]);
   // The tail page arrives but authoritative history is not applied yet.
-  show(true, { agentId: "a", items: rows, ready: false, jumps });
+  show(true, { agentId: "a", items: rows, ready: false, nearBottom: true, jumps });
   expect(jumps).toEqual([]);
-  show(true, { agentId: "a", items: rows, jumps });
+  show(true, { agentId: "a", items: rows, nearBottom: true, jumps });
   expect(jumps).toEqual(["r2"]);
   // Once.
   show(true, { agentId: "a", items: [...rows, row("r4")], jumps });
@@ -118,4 +121,47 @@ it("does not remember a chat that followed its output or was closed while shown"
   show(true, null);
   show(true, { agentId: "d", items: rows, jumps });
   expect(jumps).toEqual([]);
+});
+
+/** Reads a chat whose reader was on r2, hides it and unmounts it. */
+function leaveAtRow(agentId: string, jumps: string[]) {
+  const rows = [row("r1"), row("r2"), row("r3")];
+  show(true, { agentId, items: rows, readingRowId: "r2", jumps });
+  show(false, { agentId, items: rows, jumps });
+  show(false, null);
+  return rows;
+}
+
+it("forgets the row when the history the chat comes back with does not hold it", () => {
+  const jumps: string[] = [];
+  const rows = leaveAtRow("e", jumps);
+  show(true, { agentId: "e", items: [row("r3")], nearBottom: true, jumps });
+  // The reader scrolls up and loads older history, which holds the row: no jump on its own.
+  show(true, { agentId: "e", items: rows, jumps });
+  expect(jumps).toEqual([]);
+});
+
+it("forgets the row when the reader scrolls or sends before it was loaded", () => {
+  const jumps: string[] = [];
+  const rows = leaveAtRow("f", jumps);
+  show(true, { agentId: "f", items: [], ready: false, nearBottom: true, jumps });
+  show(true, { agentId: "f", items: [], ready: false, nearBottom: false, jumps });
+  show(true, { agentId: "f", items: rows, jumps });
+  expect(jumps).toEqual([]);
+
+  leaveAtRow("g", jumps);
+  show(true, { agentId: "g", items: [], ready: false, nearBottom: true, jumps });
+  show(true, { agentId: "g", items: [], ready: false, nearBottom: true, sending: true, jumps });
+  show(true, { agentId: "g", items: rows, nearBottom: true, jumps });
+  expect(jumps).toEqual([]);
+});
+
+it("keeps the row for the next show when the chat unmounts again before the jump", () => {
+  const jumps: string[] = [];
+  const rows = leaveAtRow("h", jumps);
+  show(true, { agentId: "h", items: [], ready: false, nearBottom: true, jumps });
+  show(false, { agentId: "h", items: [], ready: false, nearBottom: true, jumps });
+  show(false, null);
+  show(true, { agentId: "h", items: rows, jumps });
+  expect(jumps).toEqual(["r2"]);
 });
