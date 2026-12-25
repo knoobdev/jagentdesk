@@ -99,12 +99,19 @@ export class SftpChannelPool {
   private forget(serverId: string, entry: PoolEntry): void {
     if (entry.idleTimer) clearTimeout(entry.idleTimer);
     if (this.entries.get(serverId) === entry) this.entries.delete(serverId);
-    void entry.channel.then((open) => open.lease.release());
+    // A channel still opening may fail; open() reports that failure to its caller.
+    void entry.channel.then(
+      (open) => open.lease.release(),
+      () => undefined,
+    );
   }
 
   private close(serverId: string, entry: PoolEntry): void {
     this.forget(serverId, entry);
-    void entry.channel.then((open) => open.sftp.end());
+    void entry.channel.then(
+      (open) => open.sftp.end(),
+      () => undefined,
+    );
   }
 
   dispose(): void {

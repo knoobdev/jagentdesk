@@ -16,7 +16,7 @@ import { ForwardingService } from "./forwarding/service.js";
 import { RemoteDbTunnels } from "./remote-db/service.js";
 import { RemoteK8sClusters } from "./remote-k8s/service.js";
 import { FileSecretStore } from "../database/secret-store.js";
-import type { SshService, SshTerminalCreatedEvent } from "./ssh-service.js";
+import type { SshService } from "./ssh-service.js";
 import type { SshStorage } from "./ssh-storage.js";
 
 // Wires milestones S6 (logs, import, install key), S7 (environment, server-chat tools) and S8
@@ -149,7 +149,12 @@ export class SshModules {
   constructor(options: SshModulesOptions) {
     const { sshService: service, jagentdeskHome } = options;
     const sshHome = path.join(jagentdeskHome, "ssh");
-    this.logs = new SessionLogService({ sshHome, now: Date.now });
+    this.logs = new SessionLogService({
+      sshHome,
+      now: Date.now,
+      onError: (error, serverId) =>
+        options.logger.warn({ err: error, serverId }, "ssh session log could not be written"),
+    });
     this.importer = new SshImporter({ sink: importSink(service), userHome: os.homedir() });
     this.keys = new KeyInstallService({
       acquire: service.acquireClient,
@@ -190,23 +195,9 @@ export class SshModules {
         });
       }),
       service.subscribeTerminalCreated((event) => {
-        void this.recordTerminal(event.serverId, event.session);
+        void this.logs.record(event.serverId, event.session);
       }),
     );
-  }
-
-  /** spec 25.8: when logging is on for the server, every output chunk of the tab is recorded. */
-  private async recordTerminal(
-    serverId: string,
-    session: SshTerminalCreatedEvent["session"],
-  ): Promise<void> {
-    const recorder = await this.logs.startRecording(serverId);
-    if (!recorder) return;
-    const untap = session.tapOutput((data) => recorder.write(data));
-    session.onExit(() => {
-      untap();
-      void recorder.close();
-    });
   }
 
   /** Loads persisted state (forwarding rules); call once before serving. */

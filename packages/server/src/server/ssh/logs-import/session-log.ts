@@ -74,6 +74,12 @@ export interface LogWindow {
   totalBytes: number;
 }
 
+/** The part of an SSH terminal session that `record` taps. */
+export interface RecordableTerminal {
+  tapOutput(listener: (data: string) => void): () => void;
+  onExit(listener: () => void): void;
+}
+
 /** Receives one session's terminal output; the owner calls write() for every chunk. */
 export interface SessionLogRecorder {
   write(chunk: string): void;
@@ -96,7 +102,15 @@ export class SessionLogService {
   private readonly maxBytes: number;
   private generation = 0;
 
-  constructor(private readonly options: { sshHome: string; now: () => number; maxBytes?: number }) {
+  constructor(
+    private readonly options: {
+      sshHome: string;
+      now: () => number;
+      maxBytes?: number;
+      /** A log that cannot be started or written; the terminal itself keeps running. */
+      onError?: (error: unknown, serverId: string) => void;
+    },
+  ) {
     this.dir = path.join(options.sshHome, "logs");
     this.bookmarksDir = path.join(this.dir, "bookmarks");
     this.indexPath = path.join(this.dir, "index.json");
@@ -138,6 +152,27 @@ export class SessionLogService {
   }
 
   /**
+   * Records a terminal session's output until it exits. Never rejects: it runs from the terminal
+   * created event, so a log that cannot be written goes to `onError` instead.
+   */
+  async record(serverId: string, session: RecordableTerminal): Promise<void> {
+    let recorder: SessionLogRecorder | null;
+    try {
+      recorder = await this.startRecording(serverId);
+    } catch (error) {
+      this.options.onError?.(error, serverId);
+      return;
+    }
+    if (!recorder) return;
+    const active = recorder;
+    const untap = session.tapOutput((data) => active.write(data));
+    session.onExit(() => {
+      untap();
+      active.close().catch((error: unknown) => this.options.onError?.(error, serverId));
+    });
+  }
+
+  /**
    * Hook for the owner: call when an SSH terminal session starts and feed it the
    * session's output. Returns null when logging is off for the server. A new session
    * replaces the server's recent log; an older session still open stops writing.
@@ -157,7 +192,10 @@ export class SessionLogService {
     let pending: Promise<void> = Promise.resolve();
     const append = (text: string) => {
       if (text === "" || this.active.get(serverId) !== recording) return;
-      pending = this.append(serverId, recording, text);
+      // Each chunk's write settles here: nothing else awaits all of them.
+      pending = this.append(serverId, recording, text).catch((error: unknown) =>
+        this.options.onError?.(error, serverId),
+      );
     };
     return {
       write: (chunk) => append(cleaner.push(chunk)),

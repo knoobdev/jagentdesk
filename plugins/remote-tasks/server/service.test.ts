@@ -726,4 +726,38 @@ describe("createRemoteExecService", () => {
     expect(service.listJobs({ limit: 1 }).map((job) => job.id)).toEqual(["rjb_3"]);
     await service.stop();
   });
+
+  it("fails a job whose server config cannot be read instead of leaving a stray rejection", async () => {
+    execFileSync("git", ["init", "-q"], { cwd: workspace, stdio: "ignore" });
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", record);
+    try {
+      const deps = makeDeps();
+      const readServer = deps.getServer;
+      let reads = 0;
+      deps.getServer = async (serverId) => {
+        reads += 1;
+        // startJob reads the server to check it; the runner's own read is the one that fails.
+        if (reads > 1) throw new Error("hosts file unreadable");
+        return readServer(serverId);
+      };
+      const service = createRemoteExecService(deps);
+      const job = await service.startJob({
+        serverId: "srv1",
+        workspacePath: workspace,
+        command: "true",
+        timeoutMs: 60_000,
+        agentId: null,
+      });
+      const result = await service.waitForJob(job.id, 2_000);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+      expect(result.job.status).toBe("failed");
+      expect(result.job.error?.message).toBe("hosts file unreadable");
+      await service.stop();
+    } finally {
+      process.off("unhandledRejection", record);
+    }
+  });
 });

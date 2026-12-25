@@ -32,34 +32,53 @@ export async function fleetSnapshot(
 export class SimulatorStreams {
   private readonly fleet = new Map<string, FleetSub>();
   private readonly logs = new Map<string, ChildProcess>();
+  /** The last sweep failure reported, so a lasting one (Xcode removed) is reported once. */
+  private lastSweepError: string | null = null;
 
   constructor(
     private readonly service: SimulatorService,
     private readonly hub: PhysicalDeviceHub | null,
+    private readonly onSweepError: (error: unknown) => void = () => {},
   ) {}
 
+  /**
+   * Pushes the fleet now, so the UI is never empty, then every FLEET_POLL_MS. Resolves after the
+   * first push and never rejects: the caller does not await it, and a failed sweep (the device
+   * hub's store unreadable, simctl gone) is retried on the next one. A failure is reported when it
+   * first happens or changes, not on every sweep.
+   */
   async subscribeFleet(
     subscriptionId: string,
     emit: (snapshot: SimSnapshot) => void,
   ): Promise<void> {
     this.unsubscribeFleet(subscriptionId);
-    // Push the current state immediately so the UI is never empty.
-    emit(await fleetSnapshot(this.service, this.hub));
     const sub: FleetSub = {
       inFlight: false,
       releaseWatch: this.hub?.watchFleet() ?? (() => {}),
-      timer: setInterval(() => {
-        if (sub.inFlight) return;
-        sub.inFlight = true;
-        void fleetSnapshot(this.service, this.hub)
-          .then(emit)
-          .catch(() => {})
-          .finally(() => {
-            sub.inFlight = false;
-          });
-      }, FLEET_POLL_MS),
+      timer: setInterval(() => void this.sweep(subscriptionId, sub, emit), FLEET_POLL_MS),
     };
     this.fleet.set(subscriptionId, sub);
+    await this.sweep(subscriptionId, sub, emit);
+  }
+
+  private async sweep(
+    subscriptionId: string,
+    sub: FleetSub,
+    emit: (snapshot: SimSnapshot) => void,
+  ): Promise<void> {
+    if (sub.inFlight) return;
+    sub.inFlight = true;
+    try {
+      const snapshot = await fleetSnapshot(this.service, this.hub);
+      this.lastSweepError = null;
+      if (this.fleet.get(subscriptionId) === sub) emit(snapshot);
+    } catch (error) {
+      const message = String(error);
+      if (message !== this.lastSweepError) this.onSweepError(error);
+      this.lastSweepError = message;
+    } finally {
+      sub.inFlight = false;
+    }
   }
 
   unsubscribeFleet(subscriptionId: string): void {

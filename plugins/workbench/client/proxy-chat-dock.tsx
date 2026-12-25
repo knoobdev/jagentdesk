@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BackHandler, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import {
+  BackHandler,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Animated, {
   runOnJS,
@@ -323,7 +331,9 @@ export function ProxyChatDock({ serverId }: { serverId: string }) {
   // otherwise leave the Workbench screen; while the chat is open, consume back to
   // just close the overlay, leaving the user on the Workbench they came from.
   useEffect(() => {
-    if (!open || !isCompact) return;
+    // Only Android has a hardware Back press; react-native-web's BackHandler shows an error as soon
+    // as anything subscribes.
+    if (!open || !isCompact || Platform.OS !== "android") return;
     const handler = BackHandler.addEventListener("hardwareBackPress", () => {
       hideChat();
       return true;
@@ -388,7 +398,7 @@ export function ProxyChatDock({ serverId }: { serverId: string }) {
   }
 
   return (
-    <Animated.View style={[styles.dock, animStyle]}>
+    <Animated.View style={[styles.dock, animStyle]} testID="proxy-chat-dock">
       {isCompact ? null : (
         <SidebarResizeHandle edge="left" gesture={resizeGesture} testID="proxy-chat-resize" />
       )}
