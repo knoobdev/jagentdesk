@@ -12,7 +12,7 @@ import {
   ComposerTrackPill,
   ComposerTrackRow,
 } from "@/composer/tracks";
-import { MenuLabel, MenuSeparator } from "@/components/ui/menu";
+import { MenuLabel } from "@/components/ui/menu";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { iconButtonChromeStyle } from "@/components/ui/icon-button-chrome";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -32,10 +32,11 @@ import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
   countFinishedSubagents,
-  orderSubagentRowsForTrack,
   subagentRowOutcome,
   type SubagentRowOutcome,
 } from "./track-presentation";
+import { buildTrackTabs, type TrackItem } from "./track-tabs";
+import { TRACK_TABS_PANEL_WIDTH, TrackTabsPanel } from "./track-tabs-panel";
 
 const ThemedArchive = withUnistyles(Archive);
 const ThemedUnlink = withUnistyles(Unlink);
@@ -48,6 +49,8 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 
 export interface SubagentsTrackProps {
   serverId: string;
+  /** The open chat's agent; the panel remembers its last host tab per chat. */
+  agentId: string;
   rows: SubagentRow[];
   onOpenSubagent: (address: AgentAddress) => void;
   onOpenProviderSubagent: (parentAgentId: string, subagentId: string) => void;
@@ -84,6 +87,7 @@ function buildRowPresentation(row: SubagentRow): WorkspaceTabPresentation {
  */
 export function SubagentsTrack({
   serverId,
+  agentId,
   rows: launchOrderRows,
   onOpenSubagent,
   onOpenProviderSubagent,
@@ -95,30 +99,71 @@ export function SubagentsTrack({
   onOpenRemoteCall,
 }: SubagentsTrackProps): ReactElement | null {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  const hosts = useHosts();
   const sheetPanePage = useSheetPanePage();
-  const rows = useMemo(() => orderSubagentRowsForTrack(launchOrderRows), [launchOrderRows]);
+  const tabs = useMemo(
+    () =>
+      buildTrackTabs({
+        serverId,
+        rows: launchOrderRows,
+        remoteCalls,
+        hostLabel: (hostId) => hosts.find((host) => host.serverId === hostId)?.label ?? null,
+      }),
+    [hosts, launchOrderRows, remoteCalls, serverId],
+  );
   // A child on another host has no tab in this workspace, so it never opens as a sheet here; a
   // pane outside any workspace (a plugin chat dock) has no sheets at all.
-  const sheets = useMemo(
-    () =>
-      rows.map((row) =>
-        !sheetPanePage || (row.kind === "jagentdesk" && row.address.serverId !== serverId)
-          ? null
-          : sheetTabFor(row),
-      ),
-    [rows, serverId, sheetTabFor, sheetPanePage],
-  );
+  const sheets = useMemo(() => {
+    const byKey = new Map<string, SheetTab>();
+    if (!sheetPanePage) return byKey;
+    for (const row of launchOrderRows) {
+      if (row.kind === "jagentdesk" && row.address.serverId !== serverId) continue;
+      const sheet = sheetTabFor(row);
+      if (sheet) byKey.set(subagentItemKey(row), sheet);
+    }
+    return byKey;
+  }, [launchOrderRows, serverId, sheetTabFor, sheetPanePage]);
   const pages = useMemo(
-    () => (sheetPanePage ? sheets.flatMap((sheet) => (sheet ? [sheetPanePage(sheet)] : [])) : []),
+    () => (sheetPanePage ? [...sheets.values()].map((sheet) => sheetPanePage(sheet)) : []),
     [sheetPanePage, sheets],
   );
+  const renderItem = useCallback(
+    (item: TrackItem) =>
+      item.kind === "remote_call" ? (
+        <RemoteCallTrackRow row={item.row} onOpen={onOpenRemoteCall} />
+      ) : (
+        <SubagentsTrackRow
+          serverId={serverId}
+          row={item.row}
+          sheetTabId={sheets.get(item.key)?.tab.tabId ?? null}
+          onOpenSubagent={onOpenSubagent}
+          onOpenProviderSubagent={onOpenProviderSubagent}
+          onArchiveSubagent={onArchiveSubagent}
+          onDetachSubagent={onDetachSubagent}
+        />
+      ),
+    [
+      onArchiveSubagent,
+      onDetachSubagent,
+      onOpenProviderSubagent,
+      onOpenRemoteCall,
+      onOpenSubagent,
+      serverId,
+      sheets,
+    ],
+  );
 
-  if (rows.length === 0 && remoteCalls.length === 0) {
+  const onlyTab = tabs.length === 1 ? tabs[0] : undefined;
+  if (tabs.length === 0) {
     return null;
   }
 
-  const pill = buildSubagentPillPresentation(t, rows, remoteCalls);
-  const showArchiveFinished = countFinishedSubagents(rows) > 0 && onArchiveFinished;
+  const pill = buildSubagentPillPresentation(t, launchOrderRows, remoteCalls);
+  const showArchiveFinished = countFinishedSubagents(launchOrderRows) > 0 && onArchiveFinished;
+  // One host: no tab row. When that host is another one, its label names the panel (04 §15); a
+  // popover has no title, so the list names itself there.
+  const otherHostTitle = onlyTab && !onlyTab.isLocal ? onlyTab.label : null;
 
   return (
     <ComposerTrackPill
@@ -126,63 +171,33 @@ export function SubagentsTrack({
       testID="subagents-track-header"
       segments={pill.segments}
       accessibilityLabel={pill.accessibilityLabel}
-      panelTitle={rows.length > 0 ? t("subagents.title") : t("subagents.remoteCalls.title")}
+      panelTitle={otherHostTitle ?? t("subagents.title")}
+      panelScrollable={onlyTab !== undefined}
+      panelWidth={onlyTab || isCompact ? undefined : TRACK_TABS_PANEL_WIDTH}
     >
       {showArchiveFinished ? (
         <ComposerTrackActions>
           <ArchiveFinishedRow onPress={onArchiveFinished} />
         </ComposerTrackActions>
       ) : null}
-      {rows.map((row, index) => (
-        <SubagentsTrackRow
-          key={row.kind === "jagentdesk" ? `${row.address.serverId}:${row.id}` : row.id}
-          serverId={serverId}
-          row={row}
-          sheetTabId={sheets[index]?.tab.tabId ?? null}
-          onOpenSubagent={onOpenSubagent}
-          onOpenProviderSubagent={onOpenProviderSubagent}
-          onArchiveSubagent={onArchiveSubagent}
-          onDetachSubagent={onDetachSubagent}
-        />
-      ))}
-      <RemoteCallGroup
-        rows={remoteCalls}
-        afterSubagents={rows.length > 0}
-        onOpen={onOpenRemoteCall}
-      />
+      {onlyTab ? (
+        <>
+          {otherHostTitle && !isCompact ? (
+            <MenuLabel testID="subagents-track-host-title">{otherHostTitle}</MenuLabel>
+          ) : null}
+          {onlyTab.items.map((item) => (
+            <View key={item.key}>{renderItem(item)}</View>
+          ))}
+        </>
+      ) : (
+        <TrackTabsPanel tabs={tabs} chatKey={`${serverId}:${agentId}`} renderItem={renderItem} />
+      )}
     </ComposerTrackPill>
   );
 }
 
-/**
- * The "Remote calls" group (04 §15). A sheet that holds nothing else already carries the name as
- * its title; a popover has no title, so the group names itself there.
- */
-function RemoteCallGroup({
-  rows,
-  afterSubagents,
-  onOpen,
-}: {
-  rows: readonly RemoteCallRow[];
-  afterSubagents: boolean;
-  onOpen?: (row: RemoteCallRow) => void;
-}): ReactElement | null {
-  const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
-  if (rows.length === 0) return null;
-  return (
-    <>
-      {afterSubagents ? <MenuSeparator /> : null}
-      {afterSubagents || !isCompact ? (
-        <MenuLabel testID="subagents-track-remote-calls-label">
-          {t("subagents.remoteCalls.title")}
-        </MenuLabel>
-      ) : null}
-      {rows.map((row) => (
-        <RemoteCallTrackRow key={row.key} row={row} onOpen={onOpen} />
-      ))}
-    </>
-  );
+function subagentItemKey(row: SubagentRow): string {
+  return row.kind === "jagentdesk" ? `${row.address.serverId}:${row.id}` : row.id;
 }
 
 /**

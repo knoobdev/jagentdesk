@@ -65,6 +65,14 @@ const en = {
       forbidden: "This device cannot pair devices on {{hostB}}",
     },
   },
+  // Agents and projects across hosts (spec 04 §15, 39.3.1, 39.4).
+  views: {
+    thisHost: "This host",
+    showingHosts: "Showing {{shown}} of {{total}} hosts",
+    showAll: "Show all",
+    fromHost: "From {{host}}",
+    fromAnotherHost: "From another host",
+  },
 };
 
 type ConnectedHostsStrings = typeof en;
@@ -135,6 +143,13 @@ const es: ConnectedHostsStrings = {
       forbidden: "Este dispositivo no puede emparejar dispositivos en {{hostB}}",
     },
   },
+  views: {
+    thisHost: "Este host",
+    showingHosts: "Mostrando {{shown}} de {{total}} hosts",
+    showAll: "Mostrar todos",
+    fromHost: "Desde {{host}}",
+    fromAnotherHost: "Desde otro host",
+  },
 };
 
 const fr: ConnectedHostsStrings = {
@@ -200,6 +215,13 @@ const fr: ConnectedHostsStrings = {
       unreachable: "{{hostA}} ne peut pas joindre {{hostB}}.",
       forbidden: "Cet appareil ne peut pas appairer d'appareils sur {{hostB}}",
     },
+  },
+  views: {
+    thisHost: "Cet hôte",
+    showingHosts: "{{shown}} hôtes affichés sur {{total}}",
+    showAll: "Tout afficher",
+    fromHost: "Depuis {{host}}",
+    fromAnotherHost: "Depuis un autre hôte",
   },
 };
 
@@ -267,6 +289,13 @@ const ja: ConnectedHostsStrings = {
       forbidden: "このデバイスは {{hostB}} でデバイスをペアリングできません",
     },
   },
+  views: {
+    thisHost: "このホスト",
+    showingHosts: "{{total}} 台中 {{shown}} 台のホストを表示",
+    showAll: "すべて表示",
+    fromHost: "{{host}} から",
+    fromAnotherHost: "別のホストから",
+  },
 };
 
 const ptBR: ConnectedHostsStrings = {
@@ -332,6 +361,13 @@ const ptBR: ConnectedHostsStrings = {
       unreachable: "{{hostA}} não consegue alcançar {{hostB}}.",
       forbidden: "Este dispositivo não pode parear dispositivos em {{hostB}}",
     },
+  },
+  views: {
+    thisHost: "Este host",
+    showingHosts: "Mostrando {{shown}} de {{total}} hosts",
+    showAll: "Mostrar todos",
+    fromHost: "De {{host}}",
+    fromAnotherHost: "De outro host",
   },
 };
 
@@ -399,6 +435,13 @@ const ru: ConnectedHostsStrings = {
       forbidden: "Это устройство не может сопрягать устройства на {{hostB}}",
     },
   },
+  views: {
+    thisHost: "Этот хост",
+    showingHosts: "Показано хостов: {{shown}} из {{total}}",
+    showAll: "Показать все",
+    fromHost: "С {{host}}",
+    fromAnotherHost: "С другого хоста",
+  },
 };
 
 const zhCN: ConnectedHostsStrings = {
@@ -462,6 +505,13 @@ const zhCN: ConnectedHostsStrings = {
       unreachable: "{{hostA}} 无法连接到 {{hostB}}。",
       forbidden: "此设备无法在 {{hostB}} 上配对设备",
     },
+  },
+  views: {
+    thisHost: "此主机",
+    showingHosts: "显示 {{shown}}/{{total}} 个主机",
+    showAll: "全部显示",
+    fromHost: "来自 {{host}}",
+    fromAnotherHost: "来自其他主机",
   },
 };
 
@@ -529,6 +579,13 @@ const vi: ConnectedHostsStrings = {
       forbidden: "Thiết bị này không pairing được thiết bị trên {{hostB}}",
     },
   },
+  views: {
+    thisHost: "Host này",
+    showingHosts: "Đang hiện {{shown}} trên {{total}} host",
+    showAll: "Hiện tất cả",
+    fromHost: "Từ {{host}}",
+    fromAnotherHost: "Từ host khác",
+  },
 };
 
 const ar: ConnectedHostsStrings = {
@@ -594,6 +651,13 @@ const ar: ConnectedHostsStrings = {
       unreachable: "لا يستطيع {{hostA}} الوصول إلى {{hostB}}.",
       forbidden: "لا يستطيع هذا الجهاز إقران أجهزة على {{hostB}}",
     },
+  },
+  views: {
+    thisHost: "هذا المضيف",
+    showingHosts: "عرض {{shown}} من {{total}} مضيفين",
+    showAll: "عرض الكل",
+    fromHost: "من {{host}}",
+    fromAnotherHost: "من مضيف آخر",
   },
 };
 

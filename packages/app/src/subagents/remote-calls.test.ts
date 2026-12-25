@@ -37,7 +37,9 @@ function child(serverId: string, agentId: string): JAgentDeskSubagentRow {
     subtitle: null,
     status: "idle",
     requiresAttention: false,
+    needsPermission: false,
     createdAt: new Date(0),
+    lastActivityAt: new Date(0),
   };
 }
 
@@ -104,6 +106,7 @@ const ROW: RemoteCallRow = {
   title: "Agent a",
   status: "running",
   calledAtMs: 1,
+  updatedAtMs: 1,
 };
 
 describe("remote call status", () => {
