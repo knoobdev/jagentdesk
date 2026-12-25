@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 
 import type { AgentPermissionResponse, AgentPermissionResult } from "./agent-sdk-types.js";
+import type { RespondToPermissionOptions } from "./agent-manager.js";
 import { startAgentRun, type AgentRunController } from "./agent-prompt.js";
 
 export interface PermissionResponseAgentManager extends AgentRunController {
@@ -8,6 +9,7 @@ export interface PermissionResponseAgentManager extends AgentRunController {
     agentId: string,
     requestId: string,
     response: AgentPermissionResponse,
+    options?: RespondToPermissionOptions,
   ): Promise<AgentPermissionResult | void>;
 }
 
@@ -17,18 +19,20 @@ export interface RespondToAgentPermissionParams {
   requestId: string;
   response: AgentPermissionResponse;
   logger: Logger;
+  /** Only a person's session passes this (ADR-0096 §4). */
+  options?: RespondToPermissionOptions;
 }
 
 export async function respondToAgentPermission(
   params: RespondToAgentPermissionParams,
 ): Promise<void> {
-  const { agentManager, agentId, requestId, response, logger } = params;
+  const { agentManager, agentId, requestId, response, logger, options } = params;
   logger.debug(
     { agentId, requestId },
     `Handling permission response for agent ${agentId}, request ${requestId}`,
   );
 
-  const result = await agentManager.respondToPermission(agentId, requestId, response);
+  const result = await agentManager.respondToPermission(agentId, requestId, response, options);
   logger.debug({ agentId }, `Permission response forwarded to agent ${agentId}`);
 
   if (result?.followUpPrompt) {

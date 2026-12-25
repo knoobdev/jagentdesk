@@ -62,7 +62,8 @@ import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
 import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
 import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache";
-import { resyncProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
+import { resyncProviderSubagents } from "@/subagents/provider-store";
+import { createProviderSubagentUpdateQueue } from "@/subagents/provider-update-queue";
 import { useNotificationFeedSync } from "@/notification-feed/store";
 import { revalidateSessionAfterResume } from "@/contexts/session-resume-revalidation";
 
@@ -542,9 +543,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       applyTimelineResponse(message.payload);
     });
 
+    const providerSubagentUpdates = createProviderSubagentUpdateQueue(serverId);
     const unsubProviderSubagentUpdate = client.on("agent.provider_subagents.update", (message) => {
       if (message.type !== "agent.provider_subagents.update") return;
-      useProviderSubagentStore.getState().applyUpdate(serverId, message.payload);
+      providerSubagentUpdates.enqueue(message.payload);
     });
 
     const unsubCheckoutStatusUpdate = client.on("checkout_status_update", (message) => {
@@ -813,6 +815,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubAgentStream();
       unsubAgentTimeline();
       unsubProviderSubagentUpdate();
+      providerSubagentUpdates.dispose();
       unsubAgentAttention();
       unsubCheckoutStatusUpdate();
       unsubWorkspaceSetupProgress();

@@ -44,7 +44,8 @@ A chat started from a server gets SSH tools bound to that server: `ssh_list_serv
 `ssh_read_file`, `ssh_write_file`, `ssh_list_dir`, `ssh_open_terminal`, `ssh_terminal_send`,
 `ssh_terminal_capture`, `ssh_forward_start`, `ssh_forward_stop`, and the Docker tools with
 `serverId`. Tools that change the
-server ask for permission; reads (file reads up to 1 MB, output cut at 64 KB per stream) do not. The
+server ask for permission, unless a [standing approval](remote-approvals.md) covers the server; reads
+(file reads up to 1 MB, output cut at 64 KB per stream) do not. The
 agent's system prompt includes the detected environment.
 
 ## Docker, databases and Kubernetes on the server

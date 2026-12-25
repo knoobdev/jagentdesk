@@ -8,7 +8,9 @@ import type {
   AgentPermissionResponse,
   DeviceExecFile,
   DeviceExecPort,
+  RemoteApprovalTarget,
 } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
+import { remoteTargetKeyForServer } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type { RunPlan } from "./run-plan.js";
 import type {
   JAgentDeskToolConfig,
@@ -33,6 +35,8 @@ export interface RemoteExecPermissionRequest {
   title: string;
   description: string;
   input: Record<string, unknown>;
+  /** The machine the call acts on, for the standing approvals of ADR-0096. */
+  remoteTarget?: RemoteApprovalTarget;
 }
 
 export type RequestToolPermission = (
@@ -118,6 +122,12 @@ interface PermissionAsk {
   title: string;
   description: string;
   input: Record<string, unknown>;
+  remoteTarget?: RemoteApprovalTarget;
+}
+
+/** `remote_*` targets are SSH servers (`srv_…`) or paired devices (`device:<key>`). */
+function remoteTarget(serverId: string, label: string): RemoteApprovalTarget {
+  return { key: remoteTargetKeyForServer(serverId), label };
 }
 
 async function requireApproval(deps: RemoteExecAgentToolDependencies, ask: PermissionAsk) {
@@ -294,6 +304,7 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
         title: `Run on ${label}`,
         description: input.command,
         input: cardInput,
+        remoteTarget: remoteTarget(serverId, label),
       });
       const timeoutMs = clampMs(
         input.timeoutMs,
@@ -402,13 +413,16 @@ const jobTools = (deps: RemoteExecAgentToolDependencies): RemoteExecAgentTool[] 
     requiresPermission: true,
     async run(input) {
       requireEnabledTarget(deps);
+      const devices = deviceJobs(deps, input.jobId);
+      // The job's machine, so a standing approval for it covers the stop too (ADR-0096 §1).
+      const job = devices ? devices.get(input.jobId) : deps.service.getJob(input.jobId);
       await requireApproval(deps, {
         name: "remote_job_stop",
         title: `Stop remote job ${input.jobId}`,
         description: input.jobId,
         input: { jobId: input.jobId },
+        ...(job ? { remoteTarget: remoteTarget(job.serverId, job.serverLabel) } : {}),
       });
-      const devices = deviceJobs(deps, input.jobId);
       if (devices) return jsonResult(await devices.stop(input.jobId));
       return jsonResult(await deps.service.stopJob(input.jobId));
     },

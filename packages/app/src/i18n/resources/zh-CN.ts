@@ -7,6 +7,7 @@ import { mcpManagerStrings } from "./mcp-manager";
 import { worktreesStrings } from "./worktrees";
 import { progressStrings } from "./progress";
 import { connectedHostsStrings } from "./connected-hosts";
+import { remoteApprovalsStrings } from "./remote-approvals";
 import { detachedStrings } from "./detached";
 import { signozStrings } from "./signoz";
 import { sentryStrings } from "./sentry";
@@ -24,6 +25,7 @@ export const zhCN: TranslationResources = {
   worktrees: worktreesStrings.zhCN,
   progress: progressStrings.zhCN,
   connectedHosts: connectedHostsStrings.zhCN,
+  remoteApprovals: remoteApprovalsStrings.zhCN,
   detached: detachedStrings.zhCN,
   signoz: signozStrings.zhCN,
   sentry: sentryStrings.zhCN,

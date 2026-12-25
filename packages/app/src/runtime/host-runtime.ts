@@ -612,6 +612,7 @@ function createDefaultDeps(
       : undefined;
   const appCapabilities = {
     [CLIENT_CAPS.selectiveAgentTimeline]: true,
+    [CLIENT_CAPS.selectiveSubagentTimeline]: true,
     // The app renders the Spec mode Phase review bar (spec 28.6).
     [CLIENT_CAPS.specMode]: true,
     ...browserAutomationCapabilities,

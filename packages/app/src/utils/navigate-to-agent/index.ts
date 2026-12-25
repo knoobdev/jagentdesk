@@ -1,4 +1,5 @@
-import { router, type Href } from "expo-router";
+import type { Href } from "expo-router";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useClusterChatStore } from "@/stores/cluster-chat-store";
@@ -47,11 +48,11 @@ export function navigateToAgent(input: NavigateToAgentInput): string {
           .openChat({ clusterId: owner.clusterId, agentId, workspaceId });
         route = buildClusterWorkloadsRoute(serverId, owner.clusterId);
       }
-      router.navigate(route as Href);
+      openHostRoute(route as Href, "navigate");
       return route;
     },
     navigateToHostAgent: (route) => {
-      router.navigate(route as Href);
+      openHostRoute(route as Href, "navigate");
     },
     navigateToWorkspace,
   });

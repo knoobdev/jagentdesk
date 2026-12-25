@@ -182,6 +182,7 @@ export class DevicePairing {
     const fail = (reason: string) => {
       void link
         .sendJson({ type: "device.pair.result", ok: false, reason })
+        .catch(() => {})
         .finally(() => link.close(1008, "Pairing failed"));
     };
     if (!offer || offer.view.state === "cancelled" || offer.view.state === "completed")
@@ -210,7 +211,9 @@ export class DevicePairing {
       if (this.offers.get(hello.pk) === offer && offer.view.state === "comparing")
         this.end(hello.pk, "connection_lost");
     });
-    void link.sendJson({ type: "device.pair.challenge", pk: offer.view.offerId, nonceHost });
+    void link
+      .sendJson({ type: "device.pair.challenge", pk: offer.view.offerId, nonceHost })
+      .catch(() => {});
     this.deps.logger.info({ platform: hello.info.platform }, "remote_device_pairing_comparing");
     this.deps.changed({ ...offer.view });
   }
@@ -257,7 +260,7 @@ export class DevicePairing {
       policy: offer.policy!,
       finish: (deviceId) => {
         offer.view = { ...offer.view, state: "completed", deviceId };
-        void link.sendJson({ type: "device.pair.result", ok: true, deviceId });
+        void link.sendJson({ type: "device.pair.result", ok: true, deviceId }).catch(() => {});
         this.deps.logger.info({ deviceId }, "remote_device_paired");
         this.deps.changed({ ...offer.view });
         setTimeout(() => this.offers.delete(offer.view.offerId), 60_000).unref?.();
@@ -277,6 +280,7 @@ export class DevicePairing {
     if (link?.isOpen) {
       void link
         .sendJson({ type: "device.pair.result", ok: false, reason })
+        .catch(() => {})
         .finally(() => link.close(1008, "Pairing ended"));
     }
     this.deps.logger.info({ reason }, "remote_device_pairing_ended");

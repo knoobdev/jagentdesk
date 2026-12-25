@@ -74,6 +74,15 @@ import {
   HostsRouteFrameSchema,
   HostsRouteClosedSchema,
 } from "./hosts.js";
+import {
+  RemoteApprovalsListRequestSchema,
+  RemoteApprovalsListResponseSchema,
+  RemoteApprovalsChangedSchema,
+  RemoteApprovalsSetBypassRequestSchema,
+  RemoteApprovalsSetBypassResponseSchema,
+  RemoteApprovalsRemoveRequestSchema,
+  RemoteApprovalsRemoveResponseSchema,
+} from "./remote-approvals.js";
 import { PluginIdSchema, PluginRequirementsSchema, PluginSourceSchema } from "./plugin-config.js";
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
 import { TerminalProfileSchema } from "./terminal-profile.js";
@@ -2765,6 +2774,15 @@ export const SetAgentTimelineSubscriptionRequestMessageSchema = z.object({
   cursors: z.record(z.string(), AgentTimelineCursorSchema).optional(),
 });
 
+const ViewedSubagentSchema = z.object({ parentAgentId: z.string(), subagentId: z.string() });
+
+/** Replaces the set of subagents whose transcript this client shows (spec 07.9, ADR-0097). */
+export const SetProviderSubagentTimelineSubscriptionRequestMessageSchema = z.object({
+  type: z.literal("agent.provider_subagents.timeline.set_subscription.request"),
+  subagents: z.array(ViewedSubagentSchema),
+  requestId: z.string(),
+});
+
 export const AgentForkContextRequestMessageSchema = z.object({
   type: z.literal("agent.fork_context.request"),
   agentId: z.string(),
@@ -5131,6 +5149,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   TunnelExposureOpenRequestSchema,
   TunnelExposureCloseRequestSchema,
   HostsCallsListRequestSchema,
+  RemoteApprovalsListRequestSchema,
+  RemoteApprovalsSetBypassRequestSchema,
+  RemoteApprovalsRemoveRequestSchema,
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -5297,6 +5318,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentBackgroundWorkActivityUnsubscribeRequestMessageSchema,
   ProviderSubagentTimelineRequestMessageSchema,
   SetAgentTimelineSubscriptionRequestMessageSchema,
+  SetProviderSubagentTimelineSubscriptionRequestMessageSchema,
   AgentForkContextRequestMessageSchema,
   AgentForkRequestMessageSchema,
   SetAgentModeRequestMessageSchema,
@@ -5733,6 +5755,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(remoteAgentCalls): added in v0.15.0, remove gate after 2027-06-24. Spec 39.4:
         // `hosts.calls.*`. Without it the app shows no "Remote calls" group.
         remoteAgentCalls: z.boolean().optional(),
+        // COMPAT(remoteApprovals): added in v0.16.0, remove gate after 2027-06-25. ADR-0096:
+        // `remote.approvals.*` and the four remote-machine card actions. Without it the app shows
+        // no "Remote machines" group; the cards still show the daemon's own actions.
+        remoteApprovals: z.boolean().optional(),
         usageSources: z.boolean().optional(),
         usageSetting: z.boolean().optional(),
         // COMPAT(providersSnapshotCwd): added in v0.3.2, remove gate after 2027-02-10.
@@ -5861,6 +5887,8 @@ export const ServerInfoStatusPayloadSchema = z
         backgroundWorkActivity: z.boolean().optional(),
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain wire field.
         projectedSubagentTimeline: z.boolean().optional(),
+        // COMPAT(selectiveSubagentTimeline): added in v0.16.0, remove after 2027-06-25.
+        selectiveSubagentTimeline: z.boolean().optional(),
         wholeTurnTimeline: z.boolean().optional(),
         // COMPAT(providerSubagentNesting): added in v0.7, remove gate after 2027-03-04.
         providerSubagentNesting: z.boolean().optional(),
@@ -7308,6 +7336,11 @@ export const SetAgentTimelineSubscriptionResponseMessageSchema = z.object({
     // COMPAT(timelineFreshnessCheck): added in v0.9.59, remove after 2027-05-25.
     agents: z.record(z.string(), AgentSnapshotPayloadSchema).optional(),
   }),
+});
+
+export const SetProviderSubagentTimelineSubscriptionResponseMessageSchema = z.object({
+  type: z.literal("agent.provider_subagents.timeline.set_subscription.response"),
+  payload: z.object({ subagents: z.array(ViewedSubagentSchema), requestId: z.string() }),
 });
 
 export const AgentAttentionRequiredMessageSchema = z.object({
@@ -10354,6 +10387,10 @@ export type DaemonUpdateProgressMessage = z.infer<typeof DaemonUpdateProgressMes
 // namespaces to SessionOutboundPluginOptions.
 const SessionOutboundCoreOptions = [
   ...HostPairingResponseSchemas,
+  RemoteApprovalsListResponseSchema,
+  RemoteApprovalsChangedSchema,
+  RemoteApprovalsSetBypassResponseSchema,
+  RemoteApprovalsRemoveResponseSchema,
   HostsCallsListResponseSchema,
   HostsCallsChangedSchema,
   HostsListResponseSchema,
@@ -10458,6 +10495,7 @@ const SessionOutboundCoreOptions = [
   AgentQueuePromoteResponseMessageSchema,
   AgentQueueUpdateMessageSchema,
   SetAgentTimelineSubscriptionResponseMessageSchema,
+  SetProviderSubagentTimelineSubscriptionResponseMessageSchema,
   AgentAttentionRequiredMessageSchema,
   AgentForkContextResponseMessageSchema,
   AgentForkResponseMessageSchema,
@@ -12021,6 +12059,7 @@ export const WSHelloMessageSchema = z.object({
       [CLIENT_CAPS.terminalReflowableSnapshot]: z.boolean().optional(),
       [CLIENT_CAPS.providerSubagents]: z.boolean().optional(),
       [CLIENT_CAPS.projectedSubagentTimeline]: z.boolean().optional(),
+      [CLIENT_CAPS.selectiveSubagentTimeline]: z.boolean().optional(),
       [CLIENT_CAPS.projectUpdates]: z.boolean().optional(),
       [CLIENT_CAPS.specMode]: z.boolean().optional(),
       [CLIENT_CAPS.binaryScreenFrames]: z.boolean().optional(),

@@ -6,6 +6,8 @@ import {
   type SshForwardStartInput,
   type SshTerminalTab,
 } from "./agent-tools.js";
+import { createRemoteDockerTools } from "./remote-docker-tools.js";
+import type { RemoteDockerHosts } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 
 interface Recorder {
   asked: HostToolPermissionRequest[];
@@ -117,6 +119,7 @@ describe("createSshAgentTools", () => {
         title: "Type into jad@srv_a",
         description: "uptime",
         input: { serverId: "srv_a", terminalId: "term_1", text: "uptime" },
+        remoteTarget: { key: "ssh:srv_a", label: "srv_a" },
       },
     ]);
     expect(recorder.sent).toEqual([["term_1", "uptime\r"]]);
@@ -263,5 +266,69 @@ describe("createSshAgentTools", () => {
       content: [{ type: "text", text: "no network in this test (srv_a)" }],
       isError: true,
     });
+  });
+});
+
+// ADR-0096 §1: every SSH tool that asks names the same machine key as remote_run, so one standing
+// approval covers ssh_run, files, terminals and forwards on that server.
+describe("remote-machine target on SSH cards", () => {
+  it("tags ssh_run, ssh_write_file, forwards and terminal input with ssh:<serverId>", async () => {
+    const recorder = newRecorder();
+    const deps = dependencies(recorder, {
+      serverLabel: (serverId) => (serverId === "srv_b" ? "Build box" : serverId),
+      forwards: {
+        async start() {
+          return { forwardId: "fwd_1", description: "x" };
+        },
+        async stop() {},
+        serverOf: (forwardId) => (forwardId === "fwd_1" ? "srv_b" : null),
+      },
+    });
+
+    await tool(deps, "ssh_run").handler({ serverId: "srv_b", command: "uptime" }, {});
+    await tool(deps, "ssh_write_file").handler(
+      { serverId: "srv_b", path: "/tmp/x", content: "" },
+      {},
+    );
+    await tool(deps, "ssh_forward_start").handler(
+      { serverId: "srv_b", kind: "local", bindPort: 15432, destHost: "db", destPort: 5432 },
+      {},
+    );
+    await tool(deps, "ssh_forward_stop").handler({ forwardId: "fwd_1" }, {});
+    await tool(deps, "ssh_forward_stop").handler({ forwardId: "fwd_unknown" }, {});
+
+    expect(recorder.asked.map((ask) => [ask.name, ask.remoteTarget])).toEqual([
+      ["ssh_run", { key: "ssh:srv_b", label: "Build box" }],
+      ["ssh_write_file", { key: "ssh:srv_b", label: "Build box" }],
+      ["ssh_forward_start", { key: "ssh:srv_b", label: "Build box" }],
+      ["ssh_forward_stop", { key: "ssh:srv_b", label: "Build box" }],
+      // An unknown forward has no machine: the card shows and no rule can answer it.
+      ["ssh_forward_stop", undefined],
+    ]);
+  });
+});
+
+describe("remote-machine target on docker cards over SSH", () => {
+  it("tags docker_stop on a server with ssh:<serverId>", async () => {
+    const asked: HostToolPermissionRequest[] = [];
+    const tools = createRemoteDockerTools({
+      hosts: {
+        use: async () => {
+          throw new Error("no docker in this test");
+        },
+      } as unknown as RemoteDockerHosts,
+      callerAgentId: "agt_1",
+      defaultServerId: null,
+      serverLabel: () => "Build box",
+      requestPermission: async (_agentId, request) => {
+        asked.push(request);
+        return { behavior: "allow" };
+      },
+    });
+    const stop = tools.find((entry) => entry.name === "docker_stop")!;
+    await stop.handler({ serverId: "srv_b", container: "web" }, {});
+    expect(asked.map((ask) => ask.remoteTarget)).toEqual([
+      { key: "ssh:srv_b", label: "Build box" },
+    ]);
   });
 });

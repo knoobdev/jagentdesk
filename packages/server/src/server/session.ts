@@ -144,6 +144,8 @@ import {
   resolveFirstAgentPromptTitle,
 } from "./agent/create-agent-title.js";
 import { respondToAgentPermission } from "./agent/permission-response.js";
+import { RemoteApprovalAccessDenied } from "./agent/remote-approvals.js";
+import { RemoteApprovalsSession } from "./remote-approvals-session.js";
 import { type VoiceCallerContext, type VoiceSpeakHandler } from "./voice-types.js";
 import { type ScriptHealthState } from "./script-health-monitor.js";
 import { spawnWorkspaceScript } from "./worktree-bootstrap.js";
@@ -157,7 +159,8 @@ import { loadPersistedConfig } from "./persisted-config.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@jagentdesk/protocol/error-utils";
 import { getAgentStatusPriority } from "@jagentdesk/protocol/agent-state-bucket";
-import { getParentAgentIdFromLabels, isDelegatedAgent } from "@jagentdesk/protocol/agent-labels";
+import { getParentAgentIdFromLabels, isSubagentOnHost } from "@jagentdesk/protocol/agent-labels";
+import { requestedBackground } from "./agent/effective-background.js";
 import {
   type WorkspaceGitRuntimeSnapshot,
   type WorkspaceGitService,
@@ -261,6 +264,7 @@ import { SshService } from "./ssh/ssh-service.js";
 import { DatabaseRegistry } from "./database/database-registry.js";
 import { ProviderCatalogSession } from "./session/provider/provider-catalog-session.js";
 import { WorkspaceFilesSession } from "./session/files/workspace-files-session.js";
+import { subagentOfTranscriptRow, ViewedSubagents } from "./session/viewed-subagents.js";
 import { AgentConfigSession } from "./session/agent-config/agent-config-session.js";
 import { ProjectConfigSession } from "./session/project-config/project-config-session.js";
 import { DaemonSession, type DaemonRuntimeConfig } from "./session/daemon/daemon-session.js";
@@ -1141,6 +1145,7 @@ const SESSION_EVENT_SUBSCRIPTIONS: ReadonlySet<string> = new Set(
 export class Session {
   private readonly authorization: SessionAuthorization;
   private readonly connectedHostSession: ConnectedHostSession | null;
+  private readonly remoteApprovalsSession: RemoteApprovalsSession;
   private readonly tunnelSession: TunnelSession | null;
   private routed = false;
   private hostSourceId: string;
@@ -1337,6 +1342,8 @@ export class Session {
 
   private readonly defaultTimelineSubscriptionSource = {};
 
+  private readonly viewedSubagents = new ViewedSubagents();
+
   private unsubscribeTerminalWorkspaceContributionEvents: (() => void) | null = null;
 
   private readonly agentUpdates: AgentUpdatesService;
@@ -1504,6 +1511,12 @@ export class Session {
     this.authorization = new SessionAuthorization(resolveSessionPermissions(options, scopes));
     this.hostSourceId = resolveHostSource(options);
     this.connectedHostSession = createHostSession(options, this);
+    this.remoteApprovalsSession = new RemoteApprovalsSession({
+      store: () => this.agentManager.getRemoteApprovals(),
+      chatTitle: (agentId) => this.agentManager.remoteApprovalChatTitle(agentId),
+      delivery: this.delivery,
+      emit: (message) => this.delivery.reply(message),
+    });
     this.tunnelSession = createTunnelSession(options, this);
     this.onMessage = onMessage;
     this.onMessageToSource = onMessageToSource
@@ -2083,9 +2096,41 @@ export class Session {
     this.terminalStreamControllers.get(source)?.dispose();
     this.terminalStreamControllers.delete(source);
     this.clientCapabilitiesBySource.delete(source);
+    this.viewedSubagents.release(source);
     if (this.viewedTimelineAgentIdsBySource.delete(source)) {
       this.rebuildViewedTimelineAgentIds();
     }
+  }
+
+  private async handleSubagentTimelineSubscription(
+    msg: Extract<
+      SessionInboundMessage,
+      { type: "agent.provider_subagents.timeline.set_subscription.request" }
+    >,
+    source?: object,
+  ): Promise<void> {
+    this.viewedSubagents.replace(source ?? this.defaultTimelineSubscriptionSource, msg.subagents);
+    void this.emitForSource(
+      {
+        type: "agent.provider_subagents.timeline.set_subscription.response",
+        payload: { subagents: msg.subagents, requestId: msg.requestId },
+      },
+      source,
+    );
+  }
+
+  /** A client that names the subagents it shows receives the transcript rows of only those. */
+  private receivesEvent(msg: SessionOutboundMessage, event: string, source?: object): boolean {
+    if (!this.wantsEvent(event, source)) return false;
+    const child = subagentOfTranscriptRow(msg);
+    if (!child) return true;
+    const isSelective = source
+      ? this.supportsForSource(CLIENT_CAPS.selectiveSubagentTimeline, source)
+      : this.supports(CLIENT_CAPS.selectiveSubagentTimeline);
+    return (
+      !isSelective ||
+      this.viewedSubagents.has(source ?? this.defaultTimelineSubscriptionSource, child)
+    );
   }
 
   private async handleAgentTimelineSubscription(
@@ -3302,6 +3347,7 @@ export class Session {
     // left-to-right `??` short-circuit chain exactly.
     const dispatchers: Array<() => Promise<void> | undefined> = [
       () => this.connectedHostSession?.dispatch(msg),
+      () => this.remoteApprovalsSession.dispatch(msg),
       () => this.tunnelSession?.dispatch(msg),
       () =>
         msg.type === "workspace.setup.subscribe.request"
@@ -3316,6 +3362,7 @@ export class Session {
       () => this.dispatchAgentRewindMessage(msg, source),
       () => this.dispatchAgentRelationshipMessage(msg),
       () => this.dispatchAgentTimelineMessage(msg, source),
+      () => this.dispatchProviderSubagentMessage(msg, source),
       () => this.dispatchAgentQueueMessage(msg, source),
       () => this.dispatchAgentDetachedMessage(msg),
       () => this.dispatchHubExecutionMessage(msg),
@@ -3825,6 +3872,22 @@ export class Session {
     }
   }
 
+  private dispatchProviderSubagentMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.provider_subagents.list.request":
+        return this.handleProviderSubagentListRequest(msg);
+      case "agent.provider_subagents.timeline.get.request":
+        return this.handleProviderSubagentTimelineRequest(msg, source);
+      case "agent.provider_subagents.timeline.set_subscription.request":
+        return this.handleSubagentTimelineSubscription(msg, source);
+      default:
+        return undefined;
+    }
+  }
+
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -3838,8 +3901,6 @@ export class Session {
         return this.handleAgentTimelineListPromptsRequest(msg, source);
       case "agent.timeline.search.request":
         return this.handleAgentTimelineSearchRequest(msg, source);
-      case "agent.provider_subagents.list.request":
-        return this.handleProviderSubagentListRequest(msg);
       case "agent.background_work.list.request":
         return this.handleAgentBackgroundWorkListRequest(msg);
       case "agent.background_work.stop.request":
@@ -3860,8 +3921,6 @@ export class Session {
         return this.handleAgentProgressSubscribeRequest(msg);
       case "agent.progress.unsubscribe.request":
         return this.handleAgentProgressUnsubscribeRequest(msg);
-      case "agent.provider_subagents.timeline.get.request":
-        return this.handleProviderSubagentTimelineRequest(msg, source);
       case "agent.timeline.set_subscription.request":
         return this.handleAgentTimelineSubscription(msg, source);
       case "agent.fork.request":
@@ -5852,6 +5911,8 @@ export class Session {
         throw new Error("Session is not authorized to create an agent");
       }
       const agentInput = request.agent;
+      // A workspace created together with another host's agent is visible too (spec 39.4).
+      const background = requestedBackground(request.background, agentInput?.labels, this.serverId);
       const creation = await this.creationService.create(
         {
           kind: "workspace",
@@ -5866,6 +5927,7 @@ export class Session {
             const descriptor = await this.createRequestedWorkspace(
               {
                 ...request,
+                background,
                 firstAgentContext: agentInput
                   ? { prompt: agentInput.initialPrompt, attachments: agentInput.attachments }
                   : request.firstAgentContext,
@@ -6003,10 +6065,15 @@ export class Session {
   }
 
   private async createSessionAgent(
-    msg: CreateAgentRequestMessage,
+    request: CreateAgentRequestMessage,
     agentId?: string,
     onAgentReady?: (agent: AgentSnapshotPayload) => Promise<void>,
   ): Promise<CreatedAgent> {
+    // Decided once for the agent and every workspace this request creates (spec 39.4).
+    const msg = {
+      ...request,
+      background: requestedBackground(request.background, request.labels, this.serverId),
+    };
     const {
       config,
       worktreeName,
@@ -6859,8 +6926,25 @@ export class Session {
         requestId,
         response,
         logger: this.sessionLogger,
+        // ADR-0096 §4: a person answers here; `allow_always` also needs daemon.manage.
+        options: {
+          grantor: { canManageHost: this.authorization.allowsPermission("daemon.manage") },
+        },
       });
     } catch (error) {
+      if (error instanceof RemoteApprovalAccessDenied) {
+        // The card stays waiting; tell the answering client why nothing happened.
+        this.emit({
+          type: "rpc_error",
+          payload: {
+            requestId,
+            requestType: "agent_permission_response",
+            code: error.code,
+            error: error.message,
+          },
+        });
+        return;
+      }
       this.sessionLogger.error(
         { err: error, agentId, requestId },
         "Failed to respond to permission",
@@ -7263,7 +7347,8 @@ export class Session {
       );
     }
     if (filter?.excludeSubagents) {
-      agents = agents.filter((agent) => !isDelegatedAgent(agent));
+      // A child created from another host is a root agent here and stays in History (39.4).
+      agents = agents.filter((agent) => !isSubagentOnHost(agent, this.serverId));
     }
     const activePlacementsByWorkspaceId =
       scope === "active" ? await this.buildActiveProjectPlacementsByWorkspaceId() : null;
@@ -11566,7 +11651,7 @@ export class Session {
       if (this.clientCapabilitiesBySource.size > 0 && this.onMessageToSource) {
         for (const [source] of this.clientCapabilitiesBySource) {
           if (
-            this.wantsEvent(event, source) &&
+            this.receivesEvent(msg, event, source) &&
             isSessionRpcAllowed(this.scopes, msg.type) &&
             !(this.guestAgentId !== null && this.guestMessageTouchesOtherAgent(msg))
           )
@@ -11574,7 +11659,7 @@ export class Session {
         }
         return;
       }
-      if (!this.wantsEvent(event)) return;
+      if (!this.receivesEvent(msg, event)) return;
     }
     if (msg.type !== "rpc_error" && !this.allowsOutbound(msg)) {
       return;

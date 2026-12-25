@@ -225,6 +225,7 @@ import type { RequestedSpeechProviders } from "./speech/speech-types.js";
 import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
 import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
 import { AgentManager } from "./agent/agent-manager.js";
+import { RemoteApprovalStore } from "./agent/remote-approvals.js";
 import { importAgentTimelineSnapshots } from "./agent/agent-timeline-snapshot-import.js";
 import {
   createStoredAgentTimeline,
@@ -299,6 +300,7 @@ import { createSshTerminalManager } from "../terminal/ssh-terminal-manager.js";
 import { SshService } from "./ssh/ssh-service.js";
 import { removeRetiredFigmaData } from "./retired-figma-data.js";
 import { removeRetiredFigcraftData } from "./retired-figcraft-data.js";
+import { showRemoteCreatedWorkspaces } from "./agent/show-remote-created-workspaces.js";
 import { SshModules } from "./ssh/ssh-modules.js";
 import { SshModules as SshServerModules } from "./ssh/modules.js";
 import { applyTerminalAgentHookSetting } from "../terminal/agent-hooks/terminal-agent-hook-setting.js";
@@ -1200,7 +1202,7 @@ export async function createJAgentDeskDaemon(
     serviceProxyListenTarget = parseListenString(config.serviceProxy.standaloneListen);
   }
 
-  const agentStorage = new AgentStorage(config.agentStoragePath, logger);
+  const agentStorage = new AgentStorage(config.agentStoragePath, logger, { serverId });
   const projectRegistry = new FileBackedProjectRegistry(
     path.join(config.jagentdeskHome, "projects", "projects.json"),
     logger,
@@ -1311,7 +1313,15 @@ export async function createJAgentDeskDaemon(
   const providerQuota = new ProviderQuotaTracker(new ProviderUsageService({ logger }));
   const hasActiveVoiceTools = (agentId: string): boolean =>
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
+  // ADR-0096: standing approvals for remote machines; read once now so a restart keeps them.
+  const remoteApprovals = new RemoteApprovalStore({
+    home: config.jagentdeskHome,
+    logger: logger.child({ module: "remote-approvals" }),
+  });
+  await remoteApprovals.load();
   const agentManager: AgentManager = new AgentManager({
+    remoteApprovals,
+    serverId,
     hasActiveVoiceTools,
     pluginLifecycle: pluginRuntime,
     timeline: agentTimeline,
@@ -1402,6 +1412,13 @@ export async function createJAgentDeskDaemon(
     agentStorage,
   );
   await agentStorage.initialize();
+  await showRemoteCreatedWorkspaces({
+    serverId,
+    agents: await agentStorage.list(),
+    workspaceRegistry,
+    statePath: path.join(config.jagentdeskHome, "projects", "shown-remote-created-workspaces.json"),
+    logger,
+  });
   // The host capability probe is created with the WebSocket server below and assigned there.
   let daemonHostCapabilities: HostCapabilityService | null = null;
 
@@ -3244,6 +3261,10 @@ export async function createJAgentDeskDaemon(
     await sshModules.dispose().catch(() => undefined);
     await sshServerModules.dispose().catch(() => undefined);
     sshService.dispose();
+    // ADR-0096: a rule's last use is saved once a minute; the newer time lives in memory.
+    await remoteApprovals
+      .flush()
+      .catch((error) => logger.warn({ err: error }, "Could not save remote approval last uses"));
     await botsSlack.dispose();
     await botsHooks.dispose();
     await botsService.dispose();

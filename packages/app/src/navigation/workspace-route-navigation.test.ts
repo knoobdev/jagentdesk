@@ -3,6 +3,7 @@ import type { NavigationContainerRefWithCurrent } from "expo-router/react-naviga
 import {
   getFocusedWorkspaceSelection,
   navigateToHostWorkspaceRoute,
+  openHostRoute,
   registerWorkspaceRouteNavigationRef,
 } from "./workspace-route-navigation";
 
@@ -133,5 +134,49 @@ describe("getFocusedWorkspaceSelection", () => {
     focus({ name: "settings/[section]", params: { section: "general" } });
 
     expect(getFocusedWorkspaceSelection()).toBeNull();
+  });
+});
+
+describe("openHostRoute", () => {
+  const HOST_A = { key: "host-a", name: "h/[serverId]", params: { serverId: "server-a" } };
+  const SCHEDULES = { key: "schedules", name: "schedules" };
+
+  function open(routes: object[], route: string, onThisHost?: "push" | "navigate") {
+    const stack = { key: "root-stack", index: routes.length - 1, routes };
+    const rootState = { key: "expo-root", index: 0, routes: [{ name: "__root", state: stack }] };
+    registerWorkspaceRouteNavigationRef(createNavigationRef(rootState).navigationRef);
+    const calls: string[] = [];
+    openHostRoute(route, onThisHost, {
+      push: (href) => calls.push(`push ${String(href)}`),
+      navigate: (href) => calls.push(`navigate ${String(href)}`),
+      dismissTo: (href) => calls.push(`dismissTo ${String(href)}`),
+    });
+    return calls;
+  }
+
+  it("goes back to the host screen under Settings or Schedules instead of adding one", () => {
+    expect(open([HOST_A, SCHEDULES], "/h/server-a/docker")).toEqual([
+      "dismissTo /h/server-a/docker",
+    ]);
+  });
+
+  it("reuses the host screen when the page belongs to another host", () => {
+    expect(open([HOST_A], "/h/server-b/docker", "navigate")).toEqual([
+      "dismissTo /h/server-b/docker",
+    ]);
+  });
+
+  it("stacks or updates the page inside the host already shown", () => {
+    expect(open([SCHEDULES, HOST_A], "/h/server-a/bots?botId=b1")).toEqual([
+      "push /h/server-a/bots?botId=b1",
+    ]);
+    expect(open([HOST_A], "/h/server-a/docker", "navigate")).toEqual([
+      "navigate /h/server-a/docker",
+    ]);
+  });
+
+  it("pushes the first host screen, and any page outside a host", () => {
+    expect(open([SCHEDULES], "/h/server-a/docker")).toEqual(["push /h/server-a/docker"]);
+    expect(open([HOST_A], "/schedules")).toEqual(["push /schedules"]);
   });
 });

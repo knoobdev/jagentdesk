@@ -1,6 +1,7 @@
-import { router, usePathname } from "expo-router";
+import { usePathname } from "expo-router";
 import { useCallback, type ComponentType } from "react";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { usePanelStore } from "@/stores/panel-store";
 import { useMemo, useSyncExternalStore } from "react";
 import { useSessionStore } from "@/stores/session-store";
@@ -257,7 +258,7 @@ function BuiltinSidebarDestination({ item }: { item: AppNavItem }) {
   const onPress = useCallback(() => {
     usePanelStore.getState().showMobileAgent();
     if (item.onPress) item.onPress();
-    else router.push(item.route);
+    else openHostRoute(item.route, "navigate");
   }, [item]);
   return (
     <SidebarHeaderRow

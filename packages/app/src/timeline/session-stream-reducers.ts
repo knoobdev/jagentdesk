@@ -8,6 +8,7 @@ import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { stampTimelineTurnMetrics } from "@/timeline/turn-metrics";
 import {
   applyStreamEvent,
+  applyStreamEventBeforeHistory,
   flushHeadToTail,
   hydrateStreamState,
   isAgentToolCallItem,
@@ -17,7 +18,7 @@ import {
   upsertUserMessageAcrossStream,
 } from "@/types/stream";
 
-const AGENT_STREAM_REDUCER_FLUSH_DELAY_MS = 16 * 3;
+export const AGENT_STREAM_REDUCER_FLUSH_DELAY_MS = 16 * 3;
 
 // ---------------------------------------------------------------------------
 // Shared cursor type
@@ -894,9 +895,10 @@ function reconcileOverlappingProjectedReasoning(params: {
   tail: StreamItem[];
   head: StreamItem[];
   unit: TimelineUnit;
+  epoch: string;
   currentEndSeq: number;
 }): { tail: StreamItem[]; head: StreamItem[]; reconciled: boolean } {
-  const { unit } = params;
+  const { unit, epoch } = params;
   if (
     unit.event.type !== "timeline" ||
     unit.event.item.type !== "reasoning" ||
@@ -927,9 +929,18 @@ function reconcileOverlappingProjectedReasoning(params: {
   const nextHead = replaceIn(params.head);
   if (nextHead) return { tail: params.tail, head: nextHead, reconciled: true };
   const nextTail = replaceIn(params.tail);
-  return nextTail
-    ? { tail: nextTail, head: params.head, reconciled: true }
-    : { tail: params.tail, head: params.head, reconciled: false };
+  if (!nextTail) return { tail: params.tail, head: params.head, reconciled: false };
+  // A live part of this thought that starts past its beginning is already in the projected text.
+  const isCovered = (item: StreamItem) =>
+    item.kind === "thought" &&
+    item.timelineCursor?.epoch === epoch &&
+    unit.seq <= item.timelineCursor.seq &&
+    item.timelineCursor.seq <= unit.seqEnd;
+  return {
+    tail: nextTail,
+    head: params.head.filter((item) => !isCovered(item)),
+    reconciled: true,
+  };
 }
 
 function reconcileOverlappingProjectedStreamItems(params: {
@@ -957,6 +968,7 @@ function reconcileOverlappingProjectedStreamItems(params: {
         tail,
         head,
         unit,
+        epoch: params.epoch,
         currentEndSeq: params.currentEndSeq,
       });
     }
@@ -1649,19 +1661,10 @@ export function processAgentStreamEvent(
         unmatchedUserMessageInsert: "head",
       });
     } else {
-      const overlay = applyStreamEvent({
-        tail: currentHead,
-        head: [],
-        event,
-        timestamp,
-        source: "live",
-        timelineCursor,
-      });
       streamResult = {
         tail: currentTail,
-        head: [...overlay.tail, ...overlay.head],
         changedTail: false,
-        changedHead: overlay.changedTail || overlay.changedHead,
+        ...applyStreamEventBeforeHistory({ head: currentHead, event, timestamp, timelineCursor }),
       };
     }
   } else {

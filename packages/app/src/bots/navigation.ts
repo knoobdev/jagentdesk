@@ -1,6 +1,7 @@
 // Opening a bot page (spec 37.4.2): the route is `/h/<serverId>/bots?botId=<id>`; what the right
 // panel shows is client state (`panel-store.ts`), set before the route changes so the page opens on it.
-import { router, type Href } from "expo-router";
+import type { Href } from "expo-router";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { buildBotsRoute } from "./model";
 import { useBotPanelStore, type BotPanelTab, type BotSettingsPage } from "./panel-store";
 
@@ -23,11 +24,11 @@ export function applyBotPanelTarget(botId: string, target: OpenBotTarget | undef
 
 export function openBot(serverId: string, botId: string, target?: OpenBotTarget): void {
   applyBotPanelTarget(botId, target);
-  router.push(buildBotsRoute(serverId, { botId }) as Href);
+  openHostRoute(buildBotsRoute(serverId, { botId }) as Href);
 }
 
 export function openBotRoom(serverId: string, roomId: string): void {
-  router.push(buildBotsRoute(serverId, { roomId }) as Href);
+  openHostRoute(buildBotsRoute(serverId, { roomId }) as Href);
 }
 
 /** Round-1 `tab` values, and `itemId`, as the panel they now live in. */

@@ -341,7 +341,9 @@ describe("selectSubagentsForParent", () => {
         subtitle: null,
         status: "running",
         requiresAttention: true,
+        needsPermission: false,
         createdAt,
+        lastActivityAt: AGENT_TIMESTAMP,
       },
     ]);
     expect(Object.keys(rows[0] ?? {}).sort()).toEqual([
@@ -351,6 +353,8 @@ describe("selectSubagentsForParent", () => {
       "description",
       "id",
       "kind",
+      "lastActivityAt",
+      "needsPermission",
       "provider",
       "requiresAttention",
       "status",

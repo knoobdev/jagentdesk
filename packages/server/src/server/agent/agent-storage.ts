@@ -19,6 +19,7 @@ import { type ManagedAgent } from "./agent-manager.js";
 import { type AgentSessionConfig } from "./agent-sdk-types.js";
 import { AgentOwnerSchema, daemonExecutionKey, type DaemonAgentOwner } from "./agent-owner.js";
 import { type JsonValue } from "@jagentdesk/protocol/agent-types";
+import { effectiveBackground } from "./effective-background.js";
 import { controlsFromFeatures } from "@jagentdesk/protocol/option-controls";
 import { foldFeatureValues } from "./option-controls.js";
 
@@ -171,6 +172,19 @@ export function parseStoredAgentRecord(value: unknown): StoredAgentRecord {
   return STORED_AGENT_SCHEMA.parse(value);
 }
 
+/**
+ * Applies `effectiveBackground` on read and on write, so a record an older version stored hidden
+ * shows after an update. Every reader (projections, directory, attention, workspace status) then
+ * sees the effective value.
+ */
+export function showAgentFromOtherHost(
+  record: StoredAgentRecord,
+  serverId: string | undefined,
+): StoredAgentRecord {
+  if (!record.background || effectiveBackground(true, record.labels, serverId)) return record;
+  return { ...record, background: undefined };
+}
+
 export class AgentStorage {
   private cache: Map<string, StoredAgentRecord> = new Map();
   private pathById: Map<string, string> = new Map();
@@ -184,9 +198,12 @@ export class AgentStorage {
   private loadPromise: Promise<StoredAgentRecord[]> | null = null;
   private logger: Logger;
 
-  constructor(baseDir: string, logger: Logger) {
+  private readonly serverId: string | undefined;
+
+  constructor(baseDir: string, logger: Logger, options?: { serverId?: string }) {
     this.baseDir = baseDir;
     this.logger = logger.child({ module: "agent", component: "agent-storage" });
+    this.serverId = options?.serverId;
   }
 
   async initialize(): Promise<void> {
@@ -251,7 +268,7 @@ export class AgentStorage {
         return undefined;
       }
 
-      const record = mutate(this.cache.get(agentId) ?? null);
+      const record = showAgentFromOtherHost(mutate(this.cache.get(agentId) ?? null), this.serverId);
       await this.writeRecord(record);
       return undefined;
     });
@@ -506,7 +523,7 @@ export class AgentStorage {
     try {
       const content = await fs.readFile(filePath, "utf8");
       const parsed = JSON.parse(content);
-      return parseStoredAgentRecord(parsed);
+      return showAgentFromOtherHost(parseStoredAgentRecord(parsed), this.serverId);
     } catch (error) {
       this.logger.error({ err: error, filePath }, "Skipping invalid agent record");
       return null;

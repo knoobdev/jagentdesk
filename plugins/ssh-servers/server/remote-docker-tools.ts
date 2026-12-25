@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { JAgentDeskToolResult } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import { execCommand } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
-import type { RequestToolPermission, SshAgentTool } from "./agent-tools.js";
+import { sshTarget, type RequestToolPermission, type SshAgentTool } from "./agent-tools.js";
 import { remoteDockerArgs } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 import type { RemoteDockerHosts } from "../../../packages/server/src/server/plugins/builtin/host-api.js";
 
@@ -16,6 +16,8 @@ export interface RemoteDockerToolDependencies {
   /** The server a server-chat agent is bound to; its docker_* calls default to it. */
   defaultServerId: string | null;
   requestPermission: RequestToolPermission;
+  /** The saved server's label for the permission card; the id when unknown. */
+  serverLabel?: (serverId: string) => string;
 }
 
 const serverIdInput = z
@@ -75,6 +77,7 @@ function defineDockerTool<Shape extends z.ZodRawShape>(
       title: `${spec.title} on ${serverId}`,
       description: `docker ${args.join(" ")}`,
       input: { serverId, args },
+      remoteTarget: sshTarget(serverId, deps.serverLabel),
     });
     if (decision.behavior !== "allow") throw new Denied("Denied by user.");
   }

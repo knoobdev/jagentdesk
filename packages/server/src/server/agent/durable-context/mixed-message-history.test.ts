@@ -178,7 +178,7 @@ describe.each([
       store,
       settings: () => DEFAULT_DURABLE_CONTEXT_SETTINGS,
       memory: () => undefined,
-      rows: () => rows,
+      facts: async (_agentId, cwd) => collectTimelineLedgerFacts({ rows, cwd }),
       appendTimelineItem: async (_agentId, item: AgentTimelineItem) => {
         rows.push({ seq: rows.length + 1, item });
       },

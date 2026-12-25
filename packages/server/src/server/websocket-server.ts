@@ -3206,6 +3206,8 @@ export class VoiceAssistantWebSocketServer {
         hostMultiplexing: true,
         // COMPAT(remoteAgentCalls): added in v0.15.0, remove gate after 2027-06-24.
         remoteAgentCalls: true,
+        // COMPAT(remoteApprovals): added in v0.16.0, remove gate after 2027-06-25 (ADR-0096).
+        remoteApprovals: true,
         providerOptionControls: true,
         entityMetadata: true,
         agentProfiles: true,
@@ -3342,6 +3344,8 @@ export class VoiceAssistantWebSocketServer {
         agentDetached: true,
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain advertisement.
         projectedSubagentTimeline: true,
+        // COMPAT(selectiveSubagentTimeline): added in v0.16.0, remove after 2027-06-25.
+        selectiveSubagentTimeline: true,
         wholeTurnTimeline: true,
         // COMPAT(providerSubagentNesting): added in v0.7, remove gate after 2027-03-04.
         providerSubagentNesting: true,

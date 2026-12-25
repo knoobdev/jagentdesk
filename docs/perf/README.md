@@ -13,6 +13,7 @@ The scripts are in `scripts/perf/`:
 | `profile.mjs`      | Heap snapshot with retained sizes, allocation sampling, idle trace, running animations                                        |
 | `report.mjs`       | Markdown for one run, or `--compare` against a Paseo run with the 47.2 budget verdicts                                        |
 | `open-cycle.mjs`   | B11/B13 open cycle: ten 20,000-row agents opened in turn, in headless Chromium against the production web export (below)      |
+| `daemon-load.mts`  | Daemon-only load: long agents, slow RPCs, event-loop blocks, heap (see [Daemon load bench](#daemon-load-bench))               |
 
 ## Run it
 
@@ -97,3 +98,14 @@ node scripts/perf/open-cycle.mjs --web /abs/web-export --data /abs/dataset --out
 - `--nav click` (default) opens an agent by clicking its sidebar row and goes back by clicking a short agent. `--nav route` pushes the agent route and fires `popstate` instead; Expo Router answers `popstate` by remounting the root layout, so every open also re-runs app startup work (the notification router asks for permission again, for one). Browser back and forward pay that; the desktop app has no history UI.
 - Last, the run wheel-scrolls the last long chat up, opens another chat, comes back and records the distance from the bottom before and after (`scrollReturn`); `--scroll-only` runs only that. Scroll with the wheel: the chat keeps following output after a programmatic `scrollTop` change.
 - `--ws-log` adds every WebSocket frame over 2 KB to each open, `--seed-only` stops after seeding.
+
+## Daemon load bench
+
+`scripts/perf/daemon-load.mts` measures B12 and B14 on the daemon alone, without the desktop app. It starts an in-process daemon with the fake providers in temp dirs on a free port, seeds 3 agents of 20,000 projected rows each through the daemon's timeline store, and prints one line per RPC an app sends when it opens a long agent: wall time, the longest event-loop block, the longest GC pause, and how long a ping sent alongside waited. Then the poll phase: each round every agent writes a row and the ledger is read, as an old app does every 5 s; it reports total time, the longest block and the peak heap without forced GC. Heap after forced GC is printed at start, after seeding and after the requests.
+
+```bash
+TSX_TSCONFIG_PATH=packages/server/tsconfig.server.json \
+  node --expose-gc --import tsx scripts/perf/daemon-load.mts --agents 3 --rows 20000 --poll-rounds 5 --json /abs/out.json
+```
+
+Unset `CLAUDE*`, `PASEO*` and `JAGENTDESK*` and set `JAGENTDESK_TAILSCALE_ENABLED=0 JAGENTDESK_RELAY_ENABLED=0` first. To get the "before" numbers of a change, check out the old `packages/server/src` and run the same script. Do not use `monitorEventLoopDelay` for blocks here: its histogram reported 0–31 ms during 1.4 s blocks. The script uses a 2 ms timer's gap instead.

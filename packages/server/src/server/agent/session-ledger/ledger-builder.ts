@@ -165,19 +165,43 @@ function deliveredMessage(item: ToolCallItem): DeliveredMessage | null {
   }
 }
 
-class LedgerFactCollector {
+/**
+ * Folds timeline rows, oldest first, into the ledger facts. With `trackUndo`, every change a row
+ * makes is logged so `rewind` can take the last rows back out: the incremental ledger
+ * (`ledger-facts-cache.ts`) refolds only the rows a later write touched, not the whole history.
+ */
+export class LedgerFactCollector {
   readonly userMessages: LedgerUserMessage[] = [];
   readonly files = new Map<string, LedgerFile>();
   readonly commands: LedgerCommand[] = [];
   readonly errors: LedgerError[] = [];
   readonly turns: LedgerTurn[] = [];
+  latestSeq = 0;
   private readonly commandIndexByCallId = new Map<string, number>();
-  private currentTurn: LedgerTurn | null = null;
   private at: string | undefined;
+  /** Undo steps, newest last; `rowUndoStarts[i]` is where the i-th undoable row's steps begin. */
+  private readonly undoSteps: Array<() => void> = [];
+  private readonly rowUndoStarts: number[] = [];
+
+  /** Log undo steps for the rows added from now on. */
+  trackUndo = false;
 
   constructor(private readonly cwd: string | undefined) {}
 
+  /** Rows that `rewind` can still take back, newest last. */
+  get undoableRows(): number {
+    return this.rowUndoStarts.length;
+  }
+
   add(seq: number, item: AgentTimelineItem, at?: string): void {
+    if (this.trackUndo) {
+      this.rowUndoStarts.push(this.undoSteps.length);
+      const latestSeq = this.latestSeq;
+      this.undoSteps.push(() => {
+        this.latestSeq = latestSeq;
+      });
+    }
+    this.latestSeq = Math.max(this.latestSeq, seq);
     this.at = at;
     // Rows stored before projection keep a raw trailing marker or v1 envelope (ADR-0081 §4).
     if (item.type === "user_message") {
@@ -185,6 +209,59 @@ class LedgerFactCollector {
       return;
     }
     this.addItem(seq, item);
+  }
+
+  /** Takes the newest `rows` undoable rows back out, newest first. */
+  rewind(rows: number): void {
+    if (rows > this.rowUndoStarts.length) {
+      throw new Error(`Cannot rewind ${rows} rows; ${this.rowUndoStarts.length} are undoable`);
+    }
+    if (rows === 0) return;
+    const stop = this.rowUndoStarts[this.rowUndoStarts.length - rows]!;
+    while (this.undoSteps.length > stop) this.undoSteps.pop()!();
+    this.rowUndoStarts.length -= rows;
+  }
+
+  /** Forgets the undo steps of the oldest rows, keeping the newest `rows` undoable. */
+  keepUndoableRows(rows: number): void {
+    const drop = this.rowUndoStarts.length - rows;
+    if (drop <= 0) return;
+    const firstKept = this.rowUndoStarts[drop] ?? this.undoSteps.length;
+    this.undoSteps.splice(0, firstKept);
+    this.rowUndoStarts.splice(0, drop);
+    for (let index = 0; index < this.rowUndoStarts.length; index += 1) {
+      this.rowUndoStarts[index]! -= firstKept;
+    }
+  }
+
+  /**
+   * The facts as they stand, copied so that folding (or rewinding) more rows leaves them
+   * unchanged. Turns and commands are replaced, never changed in place, so copying the lists is
+   * enough; file entries are changed in place and are copied one by one.
+   */
+  facts(): TimelineLedgerFacts {
+    return {
+      userMessages: this.userMessages.slice(),
+      files: Array.from(this.files.values(), (file) => ({
+        ...file,
+        operations: file.operations.slice(),
+      })),
+      commands: this.commands.slice(),
+      errors: this.errors.slice(),
+      turns: this.turns.slice(),
+      latestSeq: this.latestSeq,
+    };
+  }
+
+  private record(step: () => void): void {
+    if (this.trackUndo) this.undoSteps.push(step);
+  }
+
+  private pushTo<T>(list: T[], entry: T): void {
+    list.push(entry);
+    this.record(() => {
+      list.pop();
+    });
   }
 
   private addItem(seq: number, item: AgentTimelineItem): void {
@@ -196,7 +273,11 @@ class LedgerFactCollector {
         this.addAssistantMessage(seq, item.text.trim());
         break;
       case "error":
-        this.errors.push({ seq, message: item.message, ...(this.at ? { at: this.at } : {}) });
+        this.pushTo(this.errors, {
+          seq,
+          message: item.message,
+          ...(this.at ? { at: this.at } : {}),
+        });
         break;
       case "tool_call":
         this.addToolCall(seq, item);
@@ -208,30 +289,44 @@ class LedgerFactCollector {
 
   private addUserMessage(seq: number, text: string): void {
     if (!text) return;
-    this.userMessages.push(truncateUserMessage(text, seq, this.at));
-    this.currentTurn = { seq, endSeq: seq, userText: text, answer: null };
-    this.turns.push(this.currentTurn);
+    this.pushTo(this.userMessages, truncateUserMessage(text, seq, this.at));
+    this.pushTo(this.turns, { seq, endSeq: seq, userText: text, answer: null });
+  }
+
+  /**
+   * Moves the current turn's end (and answer). The turn is replaced, not changed in place: a
+   * `facts()` result handed out earlier shares the turn objects and must not change when a later
+   * read rewinds and refolds this turn.
+   */
+  private updateCurrentTurn(endSeq: number, answer?: string): void {
+    const index = this.turns.length - 1;
+    const turn = this.turns[index];
+    if (!turn) return;
+    const next: LedgerTurn = { ...turn, endSeq };
+    if (answer !== undefined) next.answer = answer;
+    this.turns[index] = next;
+    this.record(() => {
+      this.turns[index] = turn;
+    });
   }
 
   private addAssistantMessage(seq: number, text: string): void {
     if (text.startsWith(SYSTEM_ERROR_PREFIX)) {
-      this.errors.push({ seq, message: text.slice(SYSTEM_ERROR_PREFIX.length).trim() });
+      this.pushTo(this.errors, { seq, message: text.slice(SYSTEM_ERROR_PREFIX.length).trim() });
       return;
     }
-    if (!text || !this.currentTurn) return;
-    this.currentTurn.answer = text;
-    this.currentTurn.endSeq = seq;
+    if (!text) return;
+    this.updateCurrentTurn(seq, text);
   }
 
   private addDeliveredMessage(seq: number, delivered: DeliveredMessage): void {
-    this.currentTurn = {
+    this.pushTo(this.turns, {
       seq,
       endSeq: seq,
       userText: delivered.text,
       from: delivered.from,
       answer: null,
-    };
-    this.turns.push(this.currentTurn);
+    });
   }
 
   private addToolCall(seq: number, item: ToolCallItem): void {
@@ -240,7 +335,7 @@ class LedgerFactCollector {
       this.addDeliveredMessage(seq, delivered);
       return;
     }
-    if (this.currentTurn) this.currentTurn.endSeq = seq;
+    this.updateCurrentTurn(seq);
     const detail = item.detail;
     switch (detail.type) {
       case "read":
@@ -257,7 +352,7 @@ class LedgerFactCollector {
         return;
       default:
         if (item.status === "failed") {
-          this.errors.push({ seq, message: `${item.name}: ${errorText(item.error)}` });
+          this.pushTo(this.errors, { seq, message: `${item.name}: ${errorText(item.error)}` });
         }
     }
   }
@@ -277,17 +372,35 @@ class LedgerFactCollector {
     // A tool call is re-emitted as it progresses; the last row for a call id wins.
     const previousIndex = this.commandIndexByCallId.get(item.callId);
     if (previousIndex !== undefined) {
+      const previous = this.commands[previousIndex]!;
       this.commands[previousIndex] = command;
+      this.record(() => {
+        this.commands[previousIndex] = previous;
+      });
       return;
     }
-    this.commandIndexByCallId.set(item.callId, this.commands.length);
+    // The undo step keeps the call id, not the item: a closure over `item` held every shell
+    // output in the undo window, about 2 MB per agent.
+    const callId = item.callId;
+    this.commandIndexByCallId.set(callId, this.commands.length);
     this.commands.push(command);
+    this.record(() => {
+      this.commands.pop();
+      this.commandIndexByCallId.delete(callId);
+    });
   }
 
   private touchFile(filePath: string, operation: LedgerFileOperation, seq: number): void {
     const display = toDisplayPath(filePath, this.cwd);
     const existing = this.files.get(display);
     if (existing) {
+      if (this.trackUndo) {
+        const previous = { ...existing, operations: existing.operations.slice() };
+        this.undoSteps.push(() => {
+          Object.assign(existing, previous);
+          if (previous.lastAt === undefined) delete existing.lastAt;
+        });
+      }
       if (!existing.operations.includes(operation)) existing.operations.push(operation);
       existing.lastSeq = seq;
       existing.lastOperation = operation;
@@ -301,6 +414,9 @@ class LedgerFactCollector {
       lastSeq: seq,
       lastOperation: operation,
       ...(this.at ? { lastAt: this.at } : {}),
+    });
+    this.record(() => {
+      this.files.delete(display);
     });
   }
 }

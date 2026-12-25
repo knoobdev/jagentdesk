@@ -185,6 +185,11 @@ export interface ComposerTrackPillProps {
   tooltip?: string;
   /** A fixed panel width, for a panel that reuses a list designed elsewhere at its own width. */
   panelWidth?: number;
+  /**
+   * False for a panel that scrolls its own body under a fixed header (the subagents host tabs).
+   * The panel then sizes itself within `useComposerTrackPanelRoom()`.
+   */
+  panelScrollable?: boolean;
 }
 
 /**
@@ -195,7 +200,8 @@ export interface ComposerTrackPillProps {
  */
 const PANEL_MIN_WIDTH = 280;
 const PANEL_MAX_WIDTH = 620;
-const PANEL_MAX_HEIGHT = 440;
+export const COMPOSER_TRACK_PANEL_MAX_HEIGHT = 440;
+const PANEL_MAX_HEIGHT = COMPOSER_TRACK_PANEL_MAX_HEIGHT;
 /**
  * Gap between the pill and its panel. Wider than a dropdown's, because the panel is not a menu
  * hanging off a control — it is a surface parked over the composer, and it needs to read as
@@ -219,6 +225,7 @@ export function ComposerTrackPill({
   leading,
   tooltip,
   panelWidth,
+  panelScrollable = true,
 }: ComposerTrackPillProps): ReactElement {
   const chatArea = useContext(ComposerTrackChatAreaContext);
   const chatAreaRef = chatArea?.ref;
@@ -262,7 +269,7 @@ export function ComposerTrackPill({
         maxHeight={maxHeight}
         boundary={boundary}
         surfaceStyle={panelSurfaceStyle}
-        scrollable
+        scrollable={panelScrollable}
         testID={`${testID}-panel`}
       >
         {children}
@@ -374,6 +381,12 @@ export interface ComposerTrackRowProps {
 }
 
 /**
+ * True inside a panel body that is mounted but not shown (an inactive host tab): its rows stay out
+ * of arrow-key navigation, focus and the accessibility tree.
+ */
+export const ComposerTrackRowsHidden = createContext(false);
+
+/**
  * One line in a track panel. Every track uses it, so a subagent and a task sit on the same rail
  * and the same rhythm however different their contents are — the panels are one surface family,
  * not one design per tracker.
@@ -396,6 +409,7 @@ export function ComposerTrackRow({
 }: ComposerTrackRowProps): ReactElement {
   const { selectItem, openSub } = useMenuContext("ComposerTrackRow");
   const depth = useMenuDepth();
+  const hidden = useContext(ComposerTrackRowsHidden);
   const [hovered, setHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
@@ -408,8 +422,8 @@ export function ComposerTrackRow({
   }, [closeOnSelect, depth, onPress, openSub, opensPage, selectItem]);
 
   const itemDataSet = useMemo(
-    () => ({ menuItem: "true", menuDisabled: disabled ? "true" : "false" }),
-    [disabled],
+    () => ({ menuItem: hidden ? "false" : "true", menuDisabled: disabled ? "true" : "false" }),
+    [disabled, hidden],
   );
 
   const renderRow = useCallback(
@@ -437,6 +451,9 @@ export function ComposerTrackRow({
         accessibilityRole="menuitem"
         dataSet={itemDataSet}
         accessibilityLabel={accessibilityLabel}
+        accessibilityElementsHidden={hidden}
+        importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+        focusable={!hidden}
         testID={testID}
         disabled={disabled}
         onPress={handleSelect}

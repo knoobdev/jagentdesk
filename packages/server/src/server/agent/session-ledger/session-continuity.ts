@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { collectTimelineLedgerFacts, type LedgerTimelineRow } from "./ledger-builder.js";
+import {
+  collectTimelineLedgerFacts,
+  type LedgerTimelineRow,
+  type TimelineLedgerFacts,
+} from "./ledger-builder.js";
+import type { LedgerFactsResult } from "./ledger-facts-cache.js";
 import { readLedgerFileDiffs, readLedgerGitBase } from "./ledger-git.js";
 import { mergeSessionLedgerUpdate, type LedgerMergeResult } from "./ledger-merge.js";
 import {
@@ -53,12 +58,64 @@ function trimLedgerViewLists(document: LedgerDocument): void {
   document.turnAnswers = document.turnAnswers.slice(-turnAnswers);
 }
 
+/** Renders the view's document, cut to {@link LEDGER_VIEW_BUDGET_TOKENS} when over it. */
+function renderLedgerView(input: {
+  document: LedgerDocument;
+  agentId: string;
+  title: string | null;
+}): string {
+  const { document } = input;
+  const render = (current: LedgerDocument) =>
+    renderLedgerMarkdown({ document: current, agentTitle: input.title, agentId: input.agentId });
+  const full = render(document);
+  if (estimateTokens(full) <= LEDGER_VIEW_BUDGET_TOKENS) return full;
+  trimLedgerViewLists(document);
+  const fitted = fitHandoff({
+    document,
+    budgetTokens: LEDGER_VIEW_BUDGET_TOKENS - estimateTokens(LEDGER_VIEW_CUT_NOTE),
+    render,
+  });
+  return `${fitted.text}\n\n${LEDGER_VIEW_CUT_NOTE}`;
+}
+
 export interface LedgerDocumentInput {
   agentId: string;
   cwd: string;
   rows: readonly LedgerTimelineRow[];
   sinceSeq?: number;
   recentTurns?: number;
+}
+
+/**
+ * The ledger view of one agent: its timeline as rows, or as facts the caller keeps up to date
+ * (`LedgerFactsCache`). Facts come with a version, which lets an unchanged view be reused.
+ */
+export type LedgerViewInput = {
+  agentId: string;
+  cwd: string;
+  title: string | null;
+} & ({ rows: readonly LedgerTimelineRow[] } | { facts: LedgerFactsResult });
+
+/** Agents whose last rendered view is kept. */
+const MAX_CACHED_VIEWS = 8;
+
+interface CachedView {
+  factsVersion: string;
+  cwd: string;
+  title: string | null;
+  notes: StoredSessionLedger;
+  diffs: ReadonlyMap<string, string> | undefined;
+  markdown: string;
+}
+
+function sameDiffs(
+  left: ReadonlyMap<string, string> | undefined,
+  right: ReadonlyMap<string, string> | undefined,
+): boolean {
+  if (!left || !right) return left === right;
+  if (left.size !== right.size) return false;
+  for (const [file, diff] of left) if (right.get(file) !== diff) return false;
+  return true;
 }
 
 export interface StageHandoffInput extends LedgerDocumentInput {
@@ -72,6 +129,8 @@ export interface StageHandoffInput extends LedgerDocumentInput {
 
 /** Ledger reads, anchored note merges and handoff staging for one daemon. No model is ever called. */
 export class SessionContinuity {
+  private readonly views = new Map<string, CachedView>();
+
   constructor(readonly store: SessionLedgerStore) {}
 
   read(agentId: string): Promise<StoredSessionLedger> {
@@ -114,41 +173,76 @@ export class SessionContinuity {
       cwd: input.cwd,
       sinceSeq: input.sinceSeq,
     });
-    const changed = facts.files
-      .filter((file) => file.operations.some((operation) => operation !== "read"))
-      .map((file) => file.path);
-    const diffs =
-      ledger.git && changed.length > 0
-        ? await readLedgerFileDiffs({ cwd: input.cwd, base: ledger.git, paths: changed })
-        : undefined;
     return buildLedgerDocument({
       facts,
       notes: ledger,
-      diffs,
+      diffs: await this.readDiffs({ ledger, facts, cwd: input.cwd }),
       sinceSeq: input.sinceSeq,
       recentTurns: input.recentTurns,
     });
+  }
+
+  /** Current diffs of the files the facts show edited, when the ledger knows its git base. */
+  private async readDiffs(input: {
+    ledger: StoredSessionLedger;
+    facts: TimelineLedgerFacts;
+    cwd: string;
+  }): Promise<Map<string, string> | undefined> {
+    const changed = input.facts.files
+      .filter((file) => file.operations.some((operation) => operation !== "read"))
+      .map((file) => file.path);
+    return input.ledger.git && changed.length > 0
+      ? await readLedgerFileDiffs({ cwd: input.cwd, base: input.ledger.git, paths: changed })
+      : undefined;
   }
 
   /**
    * The ledger view the app's Ledger tab shows. Over {@link LEDGER_VIEW_BUDGET_TOKENS}, it keeps the
    * newest entries of each list and is then cut like a handoff.
    * Uncut, a long autonomous agent (15k timeline rows) rendered 4–5 MB of Markdown: phones on the
-   * relay sat on "Loading…" and froze rendering it, once per agent update.
+   * relay sat on "Loading…" and froze rendering it, once per agent update. With versioned facts, a
+   * view whose facts, notes, title and diffs are all unchanged is returned as rendered last time.
    */
-  async renderMarkdown(input: LedgerDocumentInput & { title: string | null }): Promise<string> {
-    const document = await this.buildDocument({ ...input, recentTurns: 0 });
-    const render = (current: LedgerDocument) =>
-      renderLedgerMarkdown({ document: current, agentTitle: input.title, agentId: input.agentId });
-    const full = render(document);
-    if (estimateTokens(full) <= LEDGER_VIEW_BUDGET_TOKENS) return full;
-    trimLedgerViewLists(document);
-    const fitted = fitHandoff({
-      document,
-      budgetTokens: LEDGER_VIEW_BUDGET_TOKENS - estimateTokens(LEDGER_VIEW_CUT_NOTE),
-      render,
-    });
-    return `${fitted.text}\n\n${LEDGER_VIEW_CUT_NOTE}`;
+  async renderMarkdown(input: LedgerViewInput): Promise<string> {
+    const notes = await this.store.read(input.agentId);
+    const facts =
+      "rows" in input
+        ? collectTimelineLedgerFacts({ rows: input.rows, cwd: input.cwd })
+        : input.facts.facts;
+    const diffs = await this.readDiffs({ ledger: notes, facts, cwd: input.cwd });
+    const factsVersion = "facts" in input ? input.facts.version : null;
+    const cached = factsVersion === null ? undefined : this.views.get(input.agentId);
+    if (
+      cached &&
+      cached.factsVersion === factsVersion &&
+      cached.cwd === input.cwd &&
+      cached.title === input.title &&
+      cached.notes === notes &&
+      sameDiffs(cached.diffs, diffs)
+    ) {
+      return cached.markdown;
+    }
+    const document = buildLedgerDocument({ facts, notes, diffs, recentTurns: 0 });
+    const markdown = renderLedgerView({ document, agentId: input.agentId, title: input.title });
+    if (factsVersion !== null) {
+      this.views.delete(input.agentId);
+      this.views.set(input.agentId, {
+        factsVersion,
+        cwd: input.cwd,
+        title: input.title,
+        notes,
+        diffs,
+        markdown,
+      });
+      while (this.views.size > MAX_CACHED_VIEWS) {
+        this.views.delete(this.views.keys().next().value!);
+      }
+    }
+    return markdown;
+  }
+
+  forgetView(agentId: string): void {
+    this.views.delete(agentId);
   }
 
   /**

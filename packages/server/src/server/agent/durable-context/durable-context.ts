@@ -14,10 +14,7 @@ import {
   type MemoryPort,
   type MemoryTurnInjection,
 } from "../memory-port.js";
-import {
-  collectTimelineLedgerFacts,
-  type LedgerTimelineRow,
-} from "../session-ledger/ledger-builder.js";
+import type { TimelineLedgerFacts } from "../session-ledger/ledger-builder.js";
 import {
   emptyDurableState,
   MAX_STORED_COMPACTIONS,
@@ -59,7 +56,11 @@ export interface DurableContextDeps {
   settings(): DurableContextSettings | undefined;
   /** The enabled Memory port, for the lessons and memories inside the block. */
   memory(): MemoryPort | undefined;
-  rows(agentId: string): readonly LedgerTimelineRow[];
+  /**
+   * The timeline facts of the agent's whole history (`collectTimelineLedgerFacts` over every
+   * row). The agent manager serves them from its incremental ledger fold.
+   */
+  facts(agentId: string, cwd: string): Promise<TimelineLedgerFacts>;
   appendTimelineItem(agentId: string, item: AgentTimelineItem): Promise<unknown>;
   labelFor(provider: string): string;
   logger: Logger;
@@ -370,7 +371,7 @@ export class DurableContext {
             prompt,
             text,
             ledger,
-            rows: this.deps.rows(agent.id),
+            facts: await this.deps.facts(agent.id, agent.cwd),
             compactionId: durable.pendingRegrounding.compactionId,
           })
         : null;
@@ -404,7 +405,7 @@ export class DurableContext {
     prompt: AgentPromptInput;
     text: string;
     ledger: StoredSessionLedger;
-    rows: readonly LedgerTimelineRow[];
+    facts: TimelineLedgerFacts;
     compactionId: string;
   }): Promise<{ regrounding: LedgerRegrounding; injection: MemoryTurnInjection | null }> {
     const attached = hasMemoryBlock(input.prompt);
@@ -414,9 +415,8 @@ export class DurableContext {
           .memory()
           ?.prepareUserTurn({ agentId: input.agent.id, text: input.text })
           .catch(() => null)) ?? null);
-    const facts = collectTimelineLedgerFacts({ rows: input.rows, cwd: input.agent.cwd });
     const document = buildRegroundingDocument({
-      facts,
+      facts: input.facts,
       notes: input.ledger,
       memories: memoryLines(injection),
       memoriesAttached: attached,

@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import { router, type Href } from "../../../packages/app/src/plugins/builtin/host-api";
+import {
+  openHostRoute,
+  router,
+  type Href,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import type { DeviceTab } from "./model";
 
 // The selected device and tab live in the route (`?device=<key>&tab=<tab>`), so a device page is
@@ -24,7 +28,7 @@ export function closeDevice(): void {
 }
 
 export function navigateToDevice(serverId: string, key: string): void {
-  router.navigate(`${devicesRoute(serverId)}?device=${encodeURIComponent(key)}` as Href);
+  openHostRoute(`${devicesRoute(serverId)}?device=${encodeURIComponent(key)}` as Href, "navigate");
 }
 
 interface AddDeviceState {

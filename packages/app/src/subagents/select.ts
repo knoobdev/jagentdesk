@@ -20,7 +20,10 @@ export interface JAgentDeskSubagentRow {
   status: Agent["status"];
   backgroundWork?: Agent["backgroundWork"];
   requiresAttention: Agent["requiresAttention"];
+  /** A permission request is waiting on this child; the track lists it first (04 §15). */
+  needsPermission: boolean;
   createdAt: Agent["createdAt"];
+  lastActivityAt: Agent["lastActivityAt"];
 }
 
 export interface ProviderSubagentRow {
@@ -38,6 +41,8 @@ export interface ProviderSubagentRow {
   status: ProviderSubagentDescriptorPayload["status"];
   requiresAttention: boolean;
   createdAt: Date;
+  /** The descriptor's last change: when it started, finished or failed. */
+  updatedAt: Date;
 }
 
 export type SubagentRow = JAgentDeskSubagentRow | ProviderSubagentRow;
@@ -67,7 +72,9 @@ function toSubagentRow(agent: Agent): SubagentRow {
     status: agent.status,
     backgroundWork: agent.backgroundWork,
     requiresAttention: agent.requiresAttention,
+    needsPermission: agent.pendingPermissions.length > 0,
     createdAt: agent.createdAt,
+    lastActivityAt: agent.lastActivityAt,
   };
 }
 
@@ -163,6 +170,7 @@ export function selectProviderSubagentsForParent(
       status: subagent.status,
       requiresAttention: subagent.status === "failed",
       createdAt: new Date(subagent.createdAt),
+      updatedAt: new Date(subagent.updatedAt),
     });
   }
   rows.sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());

@@ -35,7 +35,11 @@ import { createStoredAgentTimeline } from "./timeline/index.js";
 import { openTestTimelineDatabase } from "./timeline/testing.js";
 import { toAgentPayload } from "./agent-projections.js";
 import { projectTimelineRows } from "./timeline-projection.js";
-import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
+import {
+  getOpenAgentTabLabel,
+  PARENT_AGENT_ID_LABEL,
+  parentAddressLabels,
+} from "@jagentdesk/protocol/agent-labels";
 import {
   AgentTurnBusyError,
   formatSystemNotificationPrompt,
@@ -8959,6 +8963,70 @@ test("onAgentAttention is not called for delegated child agents", async () => {
   expect(attentionCalls).toEqual([]);
 });
 
+test("onAgentAttention is called for a child whose parent runs on another host (spec 39.4)", async () => {
+  const childAgentId = "00000000-0000-4000-8000-000000000113";
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const attentionCalls: string[] = [];
+  const manager = new AgentManager({
+    serverId: "srv_b",
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    logger,
+    idFactory: () => childAgentId,
+    onAgentAttention: ({ agentId }) => {
+      attentionCalls.push(agentId);
+    },
+  });
+
+  const agent = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Created from the laptop" },
+    undefined,
+    {
+      labels: parentAddressLabels({ serverId: "srv_a", agentId: "parent-agent" }),
+      workspaceId: undefined,
+    },
+  );
+
+  await manager.runAgent(agent.id, "hello");
+
+  expect(attentionCalls).toEqual([childAgentId]);
+});
+
+test("an agent another host created is visible here even when asked hidden (spec 39.4)", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const ids = ["00000000-0000-4000-8000-000000000114", "00000000-0000-4000-8000-000000000115"];
+  const manager = new AgentManager({
+    serverId: "srv_b",
+    clients: { codex: new TestAgentClient() },
+    registry: new AgentStorage(join(workdir, "agents"), logger, { serverId: "srv_b" }),
+    logger,
+    idFactory: () => ids.shift()!,
+  });
+
+  const fromA = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "From the laptop" },
+    undefined,
+    {
+      labels: parentAddressLabels({ serverId: "srv_a", agentId: "parent-agent" }),
+      background: true,
+      workspaceId: undefined,
+    },
+  );
+  const hiddenHere = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Hidden on purpose" },
+    undefined,
+    {
+      labels: { [PARENT_AGENT_ID_LABEL]: "parent-agent" },
+      background: true,
+      workspaceId: undefined,
+    },
+  );
+
+  expect(manager.getAgent(fromA.id)?.background).toBe(false);
+  expect(manager.getAgent(hiddenHere.id)?.background).toBe(true);
+});
+
 test("clearAgentAttention on errored agent stays cleared until a new error transition", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-attention-error-"));
   const storagePath = join(workdir, "agents");
@@ -16210,3 +16278,47 @@ test("reopenRolledOverSession resumes the old session; demand paging reads its w
     rmSync(workdir, { recursive: true, force: true });
   }
 }, 15_000);
+
+test("ledger and rollover chip reads finish when the agent's history is deleted while they wait", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-ledger-deleted-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const timeline = new InMemoryAgentTimelineStore();
+  let deleteWhileWaiting: string | null = null;
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    timelineStore: timeline,
+    logger,
+    // Awaited by the rollover snapshot only, after it started reading the agent.
+    resolveModelContextWindow: async () => {
+      if (deleteWhileWaiting) timeline.delete(deleteWhileWaiting);
+      return 200_000;
+    },
+  });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  timeline.append(agent.id, { type: "user_message", text: "Fix the build" });
+  timeline.append(agent.id, {
+    type: "tool_call",
+    callId: "call-1",
+    name: "shell",
+    status: "completed",
+    error: null,
+    detail: { type: "shell", command: "npm test", output: "ok", exitCode: 0 },
+  });
+
+  deleteWhileWaiting = agent.id;
+  await expect(manager.shouldShowManualRolloverChip(agent.id)).resolves.toBe(false);
+
+  timeline.initialize(agent.id, {});
+  timeline.append(agent.id, { type: "user_message", text: "Fix the build" });
+  const get = storage.get.bind(storage);
+  vi.spyOn(storage, "get").mockImplementation(async (agentId) => {
+    timeline.delete(agentId);
+    return get(agentId);
+  });
+  const view = await manager.getSessionLedger(agent.id);
+  expect(view.providerSessions[0]).toMatchObject({ current: true, turns: 1 });
+});

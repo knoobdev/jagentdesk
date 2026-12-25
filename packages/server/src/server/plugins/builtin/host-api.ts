@@ -18,6 +18,11 @@ export { createDaemonSlot } from "./host.js";
 export { FileSecretStore, type SecretStore } from "../../database/secret-store.js";
 export { ensurePrivateDirectory, writePrivateFileAtomicSync } from "../../private-files.js";
 export type { AgentPermissionResponse } from "../../agent/agent-sdk-types.js";
+// ADR-0096: the machine a remote tool acts on, keyed the same in every remote tool.
+export {
+  remoteTargetKeyForServer,
+  type RemoteApprovalTarget,
+} from "../../agent/remote-approvals.js";
 // Worktrees: the `git worktree add` an agent ran, read with the ADR-0064 shell reader.
 export {
   parseShellCommands,
