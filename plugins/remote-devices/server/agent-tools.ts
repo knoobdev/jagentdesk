@@ -599,6 +599,7 @@ export function createDeviceAgentTools(deps: DeviceToolDeps): JAgentDeskToolDefi
       async (args) => {
         if (args.kill)
           await service.shellControl(actor(), args.shell_id, { kind: "kill", signal: "SIGTERM" });
+        await service.refreshShell(actor(), args.shell_id);
         const out = await service.shellOutput(args.shell_id, args.offset, 256 * 1024);
         return {
           content: [

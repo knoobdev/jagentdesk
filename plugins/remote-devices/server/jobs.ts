@@ -141,14 +141,16 @@ export class DeviceJobs implements DeviceExecPort {
     const startedAtMs = state.job.startedAtMs ?? Date.now();
     const remaining = Math.max(0, startedAtMs + state.job.timeoutMs - Date.now());
     state.timer = setTimeout(() => {
-      void this.kill(state, "timed_out");
+      // Only the write to disk can fail here; the job already reads as timed out in memory.
+      void this.kill(state, "timed_out").catch(() => {});
     }, remaining);
     state.timer.unref?.();
   }
 
-  /** Reads the device's retained output of a restored job once a session can be opened. */
+  /** Reads the device's retained output of a job whose mirror is behind (restored, or it missed some). */
   private async syncRestored(state: JobState): Promise<void> {
-    if (!state.needsSync || !state.shellId) return;
+    if (!state.shellId) return;
+    if (!state.needsSync && !this.service.shells.get(state.shellId)?.behind) return;
     try {
       await this.service.syncShell(state.actor, state.shellId);
       state.needsSync = false;
