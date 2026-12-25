@@ -146,6 +146,7 @@ import { isWeb } from "@/constants/platform";
 import { type Theme } from "@/styles/theme";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useReleasedReadingPosition } from "./released-reading-position";
 
 function renderLiveAuxiliaryNode(input: {
   pendingPermissions: ReactNode;
@@ -685,6 +686,22 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const revealOutlineMessage = useStableEvent((messageId: string) =>
       revealLoadedMessage(messageId),
     );
+    const scrollableItems = useMemo(
+      () =>
+        projectedToolCalls.head.length > 0
+          ? [...projectedToolCalls.tail, ...projectedToolCalls.head]
+          : projectedToolCalls.tail,
+      [projectedToolCalls.tail, projectedToolCalls.head],
+    );
+    const rememberReadingPosition = useReleasedReadingPosition({
+      serverId: resolvedServerId,
+      agentId,
+      isNearBottom,
+      isHistoryReady: isAuthoritativeHistoryReady,
+      items: scrollableItems,
+      viewportRef,
+      revealLoadedMessage: revealOutlineMessage,
+    });
     const chatOutline = useChatOutline({
       agentId,
       serverId: resolvedServerId,
@@ -696,6 +713,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       onJumpError: handleTimelineHistoryLoadError,
       mountedHistoryMessageIds,
       revealLoadedMessage: revealOutlineMessage,
+    });
+    const handleReadingPositionChange = useStableEvent((rowId: string | null) => {
+      rememberReadingPosition(rowId);
+      chatOutline.reportReadingPosition(rowId);
     });
 
     // Chat find addresses a message by id; a message is one loaded row here. Loaded rows above
@@ -1437,7 +1458,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                     routeBottomAnchorRequest,
                     isAuthoritativeHistoryReady,
                     onNearBottomChange: setIsNearBottom,
-                    onReadingPositionChange: chatOutline.reportReadingPosition,
+                    onReadingPositionChange: handleReadingPositionChange,
                     onNearHistoryStart: loadOlder,
                     isLoadingOlderHistory: isLoadingOlder,
                     hasOlderHistory: hasOlder,
