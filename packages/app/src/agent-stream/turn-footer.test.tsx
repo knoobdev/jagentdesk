@@ -37,7 +37,6 @@ vi.mock("react-native-unistyles", () => ({
 vi.mock("@/components/message", () => ({
   AssistantTurnFooter: () => null,
   LiveElapsed: () => <span data-testid="running-turn-timestamp" />,
-  STREAM_METADATA_FONT_SIZE: 11,
 }));
 
 vi.mock("@/components/assistant-fork-menu", () => ({

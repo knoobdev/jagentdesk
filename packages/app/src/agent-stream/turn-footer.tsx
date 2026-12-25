@@ -11,13 +11,9 @@ import {
   type StreamStrategy,
 } from "./strategy";
 import { resolveAssistantTurnForkBoundary, type AssistantTurnForkBoundary } from "./turn-boundary";
-import {
-  AssistantTurnFooter,
-  LiveElapsed,
-  STREAM_METADATA_FONT_SIZE,
-  type AssistantForkTarget,
-} from "@/components/message";
+import { AssistantTurnFooter, LiveElapsed, type AssistantForkTarget } from "@/components/message";
 import type { TurnFooterHost } from "./layout";
+import { STREAM_METADATA_FONT_SIZE } from "./metadata-font-size";
 import { AssistantForkMenu } from "@/components/assistant-fork-menu";
 import { isGuestShareMode } from "@/screens/share/guest-share-mode";
 import { useRetainedPanelActive } from "@/components/retained-panel";

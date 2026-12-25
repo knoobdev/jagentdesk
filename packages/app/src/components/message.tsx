@@ -12,6 +12,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { specModeBubbleText } from "@/components/spec-mode-bubble-text";
 import { useBuiltinUserMessageBody } from "@/plugins/builtin/surfaces";
 import { MessageFeatureActions } from "@/agent-stream/message-actions-context";
+import { STREAM_METADATA_FONT_SIZE } from "@/agent-stream/metadata-font-size";
 import { parseSpecModeMessage, type SpecModeMessage } from "@jagentdesk/protocol/spec-mode";
 import { TurnMetricsButton } from "@/components/turn-metrics";
 import type { AgentMetric } from "@jagentdesk/protocol/agent-types";
@@ -176,9 +177,6 @@ const ThemedActivityChevronDown = withUnistyles(ChevronDown);
 const ThemedCompactionScissors = withUnistyles(Scissors);
 const SCROLL_EDGE_EPSILON = 0.5;
 
-// Font size for stream metadata (timestamps, durations, live elapsed timer).
-// Lives between theme.fontSize.xs (12) and theme.fontSize.sm (14); no token.
-export const STREAM_METADATA_FONT_SIZE = 13;
 // Marks the text-bearing container of a message so web chat find can walk its
 // rendered text nodes. Web-only dataSet; ignored on native.
 const MESSAGE_TEXT_DATASET = { messageText: "true" } as const;
