@@ -31,6 +31,7 @@ import {
   processTimelineResponse,
 } from "./session-stream-reducers";
 import { isTimelineResumeSnapshotAuthoritative } from "./timeline-sync-plan";
+import { estimateTimelineText } from "./resident-timeline-size";
 
 export interface TimelineReplicaStorage {
   readTimeline(serverId: string, agentId: string): Promise<CachedTimeline | undefined>;
@@ -468,20 +469,45 @@ export function createViewedTimelineOwner(input: {
   // keep every timeline it touched. A chat pushed past the cap is released like a hidden archived
   // one, and showing it again paints it from the replica cache and catches up from its cursor.
   // An archived chat is resident only while it is shown, as when it is open from History.
+  // The cap counts chats and text: a tail page holds the whole last turn, which can be thousands
+  // of rows of tool output, so sixteen hidden long chats held gigabytes (spec 47.2 B13). The
+  // most recently hidden chat always stays, so switching back and forth never refetches.
   const recentlyShown = new Set<string>();
   const pushedOut = new Set<string>();
+  const hiddenTimelineText = (agentId: string) => {
+    const session = useSessionStore.getState().sessions[input.serverId];
+    return (
+      estimateTimelineText(session?.agentStreamTail.get(agentId)) +
+      estimateTimelineText(session?.agentStreamHead.get(agentId))
+    );
+  };
   const markShown = (agentIds: readonly string[]) => {
     for (const agentId of agentIds) {
       recentlyShown.delete(agentId);
       recentlyShown.add(agentId);
       pushedOut.delete(agentId);
     }
-    for (const agentId of recentlyShown) {
-      if (recentlyShown.size <= RESIDENT_HIDDEN_TIMELINE_CAP) break;
+  };
+  // Runs after the visible set changed, so the chat that was just hidden counts as hidden.
+  const pushOutHidden = (): boolean => {
+    let pushed = false;
+    let hiddenCount = 0;
+    let hiddenText = 0;
+    const newestLast = [...recentlyShown];
+    for (let index = newestLast.length - 1; index >= 0; index -= 1) {
+      const agentId = newestLast[index]!;
       if (sync.isVisible(agentId)) continue;
+      hiddenCount += 1;
+      hiddenText += hiddenTimelineText(agentId);
+      const fits =
+        hiddenCount <= RESIDENT_HIDDEN_TIMELINE_CAP &&
+        hiddenText <= RESIDENT_HIDDEN_TIMELINE_TEXT_BUDGET;
+      if (hiddenCount === 1 || fits) continue;
       recentlyShown.delete(agentId);
       pushedOut.add(agentId);
+      pushed = true;
     }
+    return pushed;
   };
   const hasSendingMessage = (agentId: string) =>
     getSendingClientMessageIds(
@@ -552,6 +578,8 @@ export function createViewedTimelineOwner(input: {
     replaceVisibleAgentIds(sourceId, agentIds) {
       markShown(agentIds);
       sync.replaceVisibleAgentIds(sourceId, agentIds);
+      // A chat pushed out by this change leaves the opened chats, as an archived one does.
+      if (pushOutHidden()) sync.archiveChanged();
       releaseHiddenArchivedTimelines();
     },
     applyTimelineResponse(payload) {
@@ -608,6 +636,12 @@ function selectResidentTimelineAgentIds(session: SessionState): Set<string> {
 const RETRY_DELAY_MS = 1_000;
 /** Hidden active chats whose timelines stay in memory; older ones reload from the replica cache. */
 export const RESIDENT_HIDDEN_TIMELINE_CAP = 16;
+/**
+ * Text (UTF-16 units) the hidden resident timelines may hold together, beyond the latest one.
+ * Ten chats whose last turns hold 5,000 rows of tool output (about 7.7 M each) fit, so the B11
+ * reopen of the 47.3 open cycle stays resident; chats whose live turns grew past that reload.
+ */
+export const RESIDENT_HIDDEN_TIMELINE_TEXT_BUDGET = 100_000_000;
 export const VIEWED_TIMELINE_UNSUBSCRIBE_GRACE_MS = 30_000;
 
 type CatchUpStatus = "running" | "complete" | "error";

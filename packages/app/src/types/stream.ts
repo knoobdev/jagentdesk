@@ -1135,17 +1135,19 @@ function appendThought(
   return [...state, item];
 }
 
+// Runs after nearly every stream event, so it must not copy the timeline when nothing is
+// loading: a 5,000-row page hydrated event by event made opening a long agent spend most of
+// its time copying arrays here (spec 47.2 B11).
 function finalizeActiveThoughts(state: StreamItem[]): StreamItem[] {
-  let mutated = false;
-  const nextState = state.map((entry) => {
+  let nextState: StreamItem[] | null = null;
+  for (let index = 0; index < state.length; index += 1) {
+    const entry = state[index]!;
     if (entry.kind === "thought" && entry.status !== "ready") {
-      mutated = true;
-      return markThoughtReady(entry);
+      nextState ??= state.slice();
+      nextState[index] = markThoughtReady(entry);
     }
-    return entry;
-  });
-
-  return mutated ? nextState : state;
+  }
+  return nextState ?? state;
 }
 
 export function streamTimelineItemIdentity(item: StreamItem): string | null {
@@ -1737,14 +1739,19 @@ function applyTimelineTurnId(
     return reconcileCanonicalUserTurnMembership(items, clientMessageId, event.turnId);
   }
 
-  if (!event.turnId || items === previous) return items;
+  const turnId = event.turnId;
+  if (!turnId || items === previous) return items;
   // Assign membership only to rows written by this event, before finalizing
   // unrelated reasoning rows. Late lifecycle updates can replace an earlier row.
-  return items.map((item, index) =>
-    item === previous[index] || item.turnId === event.turnId
-      ? item
-      : ({ ...item, turnId: event.turnId } as StreamItem),
-  );
+  // `items` is already a new array, so it is copied only when a row needs the turn id.
+  let next: StreamItem[] | null = null;
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]!;
+    if (item === previous[index] || item.turnId === turnId) continue;
+    next ??= items.slice();
+    next[index] = { ...item, turnId } as StreamItem;
+  }
+  return next ?? items;
 }
 
 function reconcileCanonicalUserTurnMembership(
@@ -1771,23 +1778,443 @@ function reconcileCanonicalUserTurnMembership(
   return [...items.slice(0, index), next, ...items.slice(index + 1)];
 }
 
+interface HydrateEvent {
+  event: AgentStreamEventPayload;
+  timestamp: Date;
+  turnId?: string;
+  timelineCursor?: TimelinePosition;
+}
+interface HydrateOptions {
+  source?: StreamUpdateSource;
+  reservedItemIds?: ReadonlySet<string>;
+}
+
 /**
- * Hydrate stream state from a batch of AgentManager stream events
+ * Hydrate stream state from a batch of AgentManager stream events, one reducer call per event.
+ * The reference for `hydrateStreamState`: every event copies or scans the rows so far, so a page
+ * of n rows costs O(n²). The differential tests compare the two.
  */
-export function hydrateStreamState(
-  events: Array<{
-    event: AgentStreamEventPayload;
-    timestamp: Date;
-    turnId?: string;
-    timelineCursor?: TimelinePosition;
-  }>,
-  options?: { source?: StreamUpdateSource; reservedItemIds?: ReadonlySet<string> },
+export function hydrateStreamStateByEvents(
+  events: HydrateEvent[],
+  options?: HydrateOptions,
 ): StreamItem[] {
   const hydrated = events.reduce<StreamItem[]>((state, { event, timestamp, timelineCursor }) => {
     return reduceStreamUpdate(state, event, timestamp, { ...options, timelineCursor });
   }, []);
 
   return finalizeActiveThoughts(hydrated);
+}
+
+/**
+ * The rows of a hydration in one mutable array, with the indexes the reducers would otherwise
+ * rebuild by scanning: row ids, tool call and plugin identities, thoughts still loading.
+ */
+class HydrationRows {
+  rows: StreamItem[] = [];
+  private readonly idCounts = new Map<string, number>();
+  private readonly indexesByIdentity = new Map<string, number[]>();
+  private readonly unfinishedThoughts = new Set<number>();
+
+  hasId(id: string): boolean {
+    return this.idCounts.has(id);
+  }
+
+  firstIndexOfIdentity(identity: string): number {
+    return this.indexesByIdentity.get(identity)?.[0] ?? -1;
+  }
+
+  /** Writes `item` at `index`; `index === rows.length` appends. */
+  write(index: number, item: StreamItem): void {
+    const previous = this.rows[index];
+    if (previous) this.unindex(index, previous);
+    this.rows[index] = item;
+    this.index(index, item);
+  }
+
+  /**
+   * Takes the rows a reducer returned for the current ones. The reducers copy the array and keep
+   * every row they did not touch, so only rows that changed or were appended are re-indexed. A
+   * shorter array or a row inserted in the middle moves the indexes of everything after it, so
+   * those rebuild.
+   */
+  replaceByDifference(next: StreamItem[]): void {
+    const previous = this.rows;
+    if (next.length < previous.length) {
+      this.replaceAll(next);
+      return;
+    }
+    const changed: number[] = [];
+    for (let index = 0; index < previous.length; index += 1) {
+      if (next[index] === previous[index]) continue;
+      if (next[index + 1] === previous[index]) {
+        this.replaceAll(next);
+        return;
+      }
+      changed.push(index);
+    }
+    this.rows = next;
+    for (const index of changed) {
+      this.unindex(index, previous[index]!);
+      this.index(index, next[index]!);
+    }
+    for (let index = previous.length; index < next.length; index += 1) {
+      this.index(index, next[index]!);
+    }
+  }
+
+  replaceAll(rows: StreamItem[]): void {
+    this.rows = rows;
+    this.idCounts.clear();
+    this.indexesByIdentity.clear();
+    this.unfinishedThoughts.clear();
+    for (let index = 0; index < rows.length; index += 1) this.index(index, rows[index]!);
+  }
+
+  /** finalizeActiveThoughts, without scanning every row. */
+  finalizeThoughts(): void {
+    if (this.unfinishedThoughts.size === 0) return;
+    for (const index of Array.from(this.unfinishedThoughts)) {
+      const entry = this.rows[index];
+      if (entry?.kind === "thought") this.write(index, markThoughtReady(entry));
+    }
+  }
+
+  private index(index: number, item: StreamItem): void {
+    this.idCounts.set(item.id, (this.idCounts.get(item.id) ?? 0) + 1);
+    const identity = streamTimelineItemIdentity(item);
+    if (identity !== null) {
+      const indexes = this.indexesByIdentity.get(identity);
+      if (!indexes) this.indexesByIdentity.set(identity, [index]);
+      else if (indexes[indexes.length - 1]! < index) indexes.push(index);
+      else indexes.splice(lowerBound(indexes, index), 0, index);
+    }
+    if (item.kind === "thought" && item.status !== "ready") this.unfinishedThoughts.add(index);
+  }
+
+  private unindex(index: number, item: StreamItem): void {
+    const count = this.idCounts.get(item.id) ?? 0;
+    if (count <= 1) this.idCounts.delete(item.id);
+    else this.idCounts.set(item.id, count - 1);
+    const identity = streamTimelineItemIdentity(item);
+    if (identity !== null) {
+      const indexes = this.indexesByIdentity.get(identity);
+      if (indexes) {
+        const at = lowerBound(indexes, index);
+        if (indexes[at] === index) indexes.splice(at, 1);
+        if (indexes.length === 0) this.indexesByIdentity.delete(identity);
+      }
+    }
+    this.unfinishedThoughts.delete(index);
+  }
+}
+
+function lowerBound(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (sorted[middle]! < value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** applyTimelineTurnId for the one row an event wrote. */
+function stampEventTurnId(rows: HydrationRows, index: number, turnId: string | undefined): void {
+  if (!turnId) return;
+  const item = rows.rows[index]!;
+  if (item.turnId !== turnId) rows.write(index, { ...item, turnId } as StreamItem);
+}
+
+/** appendThought on the indexed rows. */
+function hydrateThought(
+  rows: HydrationRows,
+  text: string,
+  timestamp: Date,
+  timelineCursor: TimelinePosition | undefined,
+  turnId: string | undefined,
+): void {
+  const { chunk, hasContent } = normalizeChunk(text);
+  if (!chunk) return;
+  const lastIndex = rows.rows.length - 1;
+  const last = rows.rows[lastIndex];
+  if (last && last.kind === "thought" && last.turnId === turnId) {
+    rows.write(lastIndex, {
+      ...last,
+      ...(timelineCursor ? { timelineCursor } : {}),
+      text: `${last.text}${chunk}`,
+      timestamp,
+      status: "loading",
+    });
+    stampEventTurnId(rows, lastIndex, turnId);
+    return;
+  }
+  if (!hasContent) return;
+  const idSeed = chunk.trim() || chunk;
+  rows.write(rows.rows.length, {
+    kind: "thought",
+    id: createUniqueTimelineId(rows.rows, "thought", idSeed, timestamp),
+    ...(timelineCursor ? { timelineCursor } : {}),
+    text: chunk,
+    timestamp,
+    status: "loading",
+  });
+  stampEventTurnId(rows, rows.rows.length - 1, turnId);
+}
+
+/** The row appendAssistantMessage extends, or -1 for a new row. */
+function assistantRowIndex(
+  state: StreamItem[],
+  source: StreamUpdateSource,
+  messageId: string | undefined,
+  turnId: string | undefined,
+): number {
+  const lastIndex = state.length - 1;
+  const last = state[lastIndex];
+  if (
+    last?.kind === "assistant_message" &&
+    (messageId === undefined || last.messageId === messageId)
+  ) {
+    return lastIndex;
+  }
+  if (source !== "live") return -1;
+  if (messageId !== undefined) return findSteeredAssistantIndex(state, messageId, turnId);
+  return last?.kind === "user_message" && state[lastIndex - 1]?.kind === "assistant_message"
+    ? lastIndex - 1
+    : -1;
+}
+
+/** createAssistantItemId with the row ids looked up in the index. */
+function hydratedAssistantItemId(
+  rows: HydrationRows,
+  messageId: string | undefined,
+  idSeed: string,
+  timestamp: Date,
+  reservedItemIds: ReadonlySet<string> | undefined,
+): string {
+  if (!messageId) return createUniqueTimelineId(rows.rows, "assistant", idSeed, timestamp);
+  const isOccupied = (id: string) => reservedItemIds?.has(id) === true || rows.hasId(id);
+  if (!isOccupied(messageId)) return messageId;
+  const segmentId = `${messageId}:segment:${timestamp.getTime().toString(36)}`;
+  if (!isOccupied(segmentId)) return segmentId;
+  let suffix = 1;
+  while (isOccupied(`${segmentId}:${suffix.toString(36)}`)) suffix += 1;
+  return `${segmentId}:${suffix.toString(36)}`;
+}
+
+/** appendAssistantMessage on the indexed rows. */
+function hydrateAssistantMessage(
+  rows: HydrationRows,
+  text: string,
+  timestamp: Date,
+  source: StreamUpdateSource,
+  messageId: string | undefined,
+  reservedItemIds: ReadonlySet<string> | undefined,
+  timelineCursor: TimelinePosition | undefined,
+  turnId: string | undefined,
+): void {
+  const { chunk, hasContent } = normalizeChunk(text);
+  if (!chunk) return;
+  const index = assistantRowIndex(rows.rows, source, messageId, turnId);
+  const previous = rows.rows[index];
+  if (previous?.kind === "assistant_message") {
+    rows.write(index, {
+      ...previous,
+      text: `${previous.text}${chunk}`,
+      timestamp,
+      ...(timelineCursor ? { timelineCursor } : {}),
+    });
+    stampEventTurnId(rows, index, turnId);
+    return;
+  }
+  if (!hasContent) return;
+  const idSeed = chunk.trim() || chunk;
+  rows.write(rows.rows.length, {
+    kind: "assistant_message",
+    id: hydratedAssistantItemId(rows, messageId, idSeed, timestamp, reservedItemIds),
+    ...(messageId ? { messageId } : {}),
+    ...(timelineCursor ? { timelineCursor } : {}),
+    text: chunk,
+    timestamp,
+  });
+  stampEventTurnId(rows, rows.rows.length - 1, turnId);
+}
+
+/** The tool calls reduceTimelineToolCall turns into a task list. */
+function isTaskListToolCall(
+  provider: AgentProvider,
+  item: Extract<
+    Extract<AgentStreamEventPayload, { type: "timeline" }>["item"],
+    { type: "tool_call" }
+  >,
+  normalizedToolName: string,
+): boolean {
+  if (
+    provider === "claude" &&
+    (normalizedToolName === "todowrite" || normalizedToolName === "todo_write")
+  ) {
+    return true;
+  }
+  return extractTaskEntriesFromToolCall(item.name, inputFromUnknownDetail(item.detail)) !== null;
+}
+
+/** appendAgentToolCall's update of an existing row. */
+function mergeHydratedToolCall(
+  rows: HydrationRows,
+  existingIndex: number,
+  data: AgentToolCallData,
+  timestamp: Date,
+  timelineCursor: TimelinePosition | undefined,
+  turnId: string | undefined,
+): void {
+  const existing = rows.rows[existingIndex];
+  if (!existing || !isAgentToolCallItem(existing)) return;
+  const merged = mergeAgentToolCallItem(existing, data, timestamp, timelineCursor);
+  const before = existing.payload.data;
+  const after = merged.payload.data;
+  if (
+    after.provider === before.provider &&
+    after.callId === before.callId &&
+    after.name === before.name &&
+    after.status === before.status &&
+    after.error === before.error &&
+    after.detail === before.detail &&
+    after.metadata === before.metadata &&
+    merged.timelineCursor === existing.timelineCursor
+  ) {
+    return;
+  }
+  rows.write(existingIndex, merged);
+  stampEventTurnId(rows, existingIndex, turnId);
+}
+
+/**
+ * reduceTimelineToolCall on the indexed rows. Returns false for the calls it does not handle
+ * (task lists), which take the reducer.
+ */
+function hydrateToolCall(
+  rows: HydrationRows,
+  event: Extract<AgentStreamEventPayload, { type: "timeline" }>,
+  item: Extract<
+    Extract<AgentStreamEventPayload, { type: "timeline" }>["item"],
+    { type: "tool_call" }
+  >,
+  timestamp: Date,
+  timelineCursor: TimelinePosition | undefined,
+): boolean {
+  const normalizedToolName = item.name
+    .trim()
+    .replace(/[.\s-]+/g, "_")
+    .toLowerCase();
+  if (event.provider === "claude" && normalizedToolName === "exitplanmode") return true;
+  if (isTaskListToolCall(event.provider, item, normalizedToolName)) return false;
+  const turnId = event.turnId;
+  const data: AgentToolCallData = {
+    provider: event.provider,
+    callId: item.callId,
+    name: item.name,
+    status: item.status,
+    error: item.error,
+    detail: item.detail,
+    metadata: item.metadata,
+    ...(item.agentMessage ? { agentMessage: item.agentMessage } : {}),
+  };
+  const existingIndex = rows.firstIndexOfIdentity(
+    agentToolCallIdentity({ callId: data.callId, turnId }),
+  );
+  if (existingIndex >= 0) {
+    mergeHydratedToolCall(rows, existingIndex, data, timestamp, timelineCursor, turnId);
+    return true;
+  }
+  rows.write(rows.rows.length, {
+    kind: "tool_call",
+    id: `agent_tool_${agentToolCallIdentity({ callId: data.callId, turnId })}`,
+    ...(timelineCursor ? { timelineCursor } : {}),
+    ...(turnId ? { turnId } : {}),
+    timestamp,
+    payload: {
+      source: "agent",
+      data: {
+        ...data,
+        error: data.status === "failed" ? data.error : null,
+      },
+    },
+  });
+  stampEventTurnId(rows, rows.rows.length - 1, turnId);
+  return true;
+}
+
+/** One event on the indexed rows; false when it must take the reducer. */
+function hydrateEvent(
+  rows: HydrationRows,
+  { event, timestamp, timelineCursor }: HydrateEvent,
+  options: HydrateOptions | undefined,
+): boolean {
+  switch (event.type) {
+    case "timeline": {
+      const item = event.item;
+      switch (item.type) {
+        case "reasoning":
+          hydrateThought(rows, item.text, timestamp, timelineCursor, event.turnId);
+          return true;
+        case "assistant_message":
+          hydrateAssistantMessage(
+            rows,
+            item.text,
+            timestamp,
+            options?.source ?? "live",
+            item.messageId,
+            options?.reservedItemIds,
+            timelineCursor,
+            event.turnId,
+          );
+          rows.finalizeThoughts();
+          return true;
+        case "tool_call":
+          if (!hydrateToolCall(rows, event, item, timestamp, timelineCursor)) return false;
+          rows.finalizeThoughts();
+          return true;
+        default:
+          return false;
+      }
+    }
+    case "thread_started":
+    case "turn_started":
+    case "turn_failed":
+    case "turn_canceled":
+    case "permission_requested":
+    case "permission_resolved":
+    case "attention_required":
+      rows.finalizeThoughts();
+      return true;
+    case "turn_completed":
+      return false;
+    default:
+      return true;
+  }
+}
+
+/**
+ * Hydrate stream state from a batch of AgentManager stream events.
+ *
+ * Same rows as `hydrateStreamStateByEvents` in O(n): the frequent events (text, reasoning, tool
+ * calls, lifecycle) write into one array through indexes, and any other event runs the reducer on
+ * the rows so far and the indexes are rebuilt. A 5,000-row tail page took about 220 ms of one
+ * main-thread task the old way (spec 47.2 B11).
+ */
+export function hydrateStreamState(events: HydrateEvent[], options?: HydrateOptions): StreamItem[] {
+  const rows = new HydrationRows();
+  for (const entry of events) {
+    if (hydrateEvent(rows, entry, options)) continue;
+    const next = reduceStreamUpdate(rows.rows, entry.event, entry.timestamp, {
+      ...options,
+      timelineCursor: entry.timelineCursor,
+    });
+    // The reducers never mutate their input, so the rows they return are ours to keep writing.
+    if (next !== rows.rows) rows.replaceByDifference(next);
+  }
+  rows.finalizeThoughts();
+  return rows.rows;
 }
 
 /**
