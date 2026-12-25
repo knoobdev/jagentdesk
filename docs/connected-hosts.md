@@ -126,6 +126,13 @@ local parent). An agent A created on B is a root agent on B everywhere, at once,
 Do not test `isDelegatedAgent` to hide an agent: it is true for those children too. Archive cascade
 only ever walks local records, so it does not change.
 
+`background` never hides on B what A created. Models send `background: true` on `create_agent` to
+mean "don't wait", which hid every agent they made on B. A's host operations drop `background` for
+remote creates, and B applies `effectiveBackground`
+(`packages/server/src/server/agent/effective-background.ts`) at creation and in `AgentStorage` on
+read and write, so agents an older A or B stored hidden show after B updates. Same-host background
+agents stay hidden. A workspace an older A created hidden on B stays hidden.
+
 The project list never narrows itself. `focusHost` (notifications, the sidebar footer's host picker,
 plugins) sets the footer's own `currentHost` and adds the target to a filter that is on; only the
 display menu removes a host. While the filter hides a host, "Showing N of M hosts" sits under

@@ -185,7 +185,9 @@ agent. Both flags are fixed at creation.
   **Show background** is on in the sidebar display preferences.
 - **Inheritance.** When `background` is omitted, an agent created by a caller agent takes the
   caller's own `background`, and a new workspace takes the caller's effective background
-  (`packages/server/src/server/agent/create-agent/intent.ts`). An explicit value always wins.
+  (`packages/server/src/server/agent/create-agent/intent.ts`). An explicit value always wins,
+  except on another host, where what a remote agent creates is always visible
+  ([connected hosts](connected-hosts.md#in-the-app)).
 
 `AgentDirectory` (`packages/server/src/server/agent/directory.ts`) owns list visibility. Default
 workspace and agent lists exclude background entries; `includeBackground` includes them. Exact-ID
