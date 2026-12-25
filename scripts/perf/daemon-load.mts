@@ -1,7 +1,7 @@
 // Daemon load bench for spec 47 B12/B14: an isolated in-process daemon holding long agents.
 //
 //   npx tsx --tsconfig packages/server/tsconfig.server.json --expose-gc scripts/perf/daemon-load.mts
-//     [--agents 3] [--rows 20000] [--json /abs/out.json]
+//     [--agents 3] [--rows 20000] [--poll-rounds 5] [--json /abs/out.json]
 //
 // Seeds N agents of R projected timeline rows each (user prompts, streamed reasoning and replies,
 // shell/read/edit/search/write tool calls with realistic output sizes, all neutral fixture text)
@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { monitorEventLoopDelay, performance } from "node:perf_hooks";
+import { monitorEventLoopDelay, performance, PerformanceObserver } from "node:perf_hooks";
 import { parseArgs } from "node:util";
 import pino from "pino";
 import type { AgentTimelineItem } from "../../packages/server/src/server/agent/agent-sdk-types.js";
@@ -26,10 +26,12 @@ const { values: args } = parseArgs({
     agents: { type: "string", default: "3" },
     rows: { type: "string", default: "20000" },
     json: { type: "string" },
+    "poll-rounds": { type: "string", default: "5" },
   },
 });
 const AGENTS = Number(args.agents);
 const ROWS = Number(args.rows);
+const POLL_ROUNDS = Number(args["poll-rounds"]);
 
 /** Deterministic PRNG, so every run seeds the same history. */
 function prng(seed: number): () => number {
@@ -260,12 +262,20 @@ interface Measured {
   loopMaxMs: number;
   /** Longest gap between 2 ms timer ticks while the request ran. */
   blockMs: number;
+  /** Longest GC pause while the request ran. */
+  gcMaxMs: number;
   probeMs: number | null;
   error?: string;
 }
 
 const loop = monitorEventLoopDelay({ resolution: 5 });
 loop.enable();
+
+/** Longest single GC pause since the last reset. */
+const gcPauses = { max: 0 };
+new PerformanceObserver((list) => {
+  for (const entry of list.getEntries()) gcPauses.max = Math.max(gcPauses.max, entry.duration);
+}).observe({ entryTypes: ["gc"] });
 
 /** Longest gap between 2 ms timer ticks since the last reset: the longest event-loop block. */
 const gaps = { last: performance.now(), max: 0 };
@@ -288,6 +298,7 @@ async function measure(
   loop.reset();
   gaps.max = 0;
   gaps.last = performance.now();
+  gcPauses.max = 0;
   const started = performance.now();
   const work = run();
   const probeStarted = performance.now();
@@ -307,6 +318,7 @@ async function measure(
     ms,
     loopMaxMs: loop.max / 1e6,
     blockMs: gaps.max,
+    gcMaxMs: gcPauses.max,
     probeMs,
     ...(error ? { error } : {}),
   };
@@ -446,24 +458,55 @@ async function main(): Promise<void> {
     );
     const heapOpened = heapAfterGc();
 
+    // Three open chats on an old app: each polls the ledger while the agents keep writing. Heap
+    // is sampled without forcing GC, as the daemon's own metrics see it.
+    const poll = { rounds: POLL_ROUNDS, longestBlockMs: 0, peakHeapMb: 0, totalMs: 0 };
+    const sampler = setInterval(() => {
+      poll.peakHeapMb = Math.max(poll.peakHeapMb, process.memoryUsage().heapUsed / 1024 / 1024);
+    }, 20);
+    const pollStarted = performance.now();
+    for (let round = 0; round < POLL_ROUNDS; round += 1) {
+      for (const agent of agents) {
+        await manager.appendTimelineItem(agent.id, {
+          type: "assistant_message",
+          text: `Poll round ${round}.`,
+        });
+        gaps.max = 0;
+        gaps.last = performance.now();
+        await client.getAgentLedger(agent.id);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        poll.longestBlockMs = Math.max(poll.longestBlockMs, gaps.max);
+      }
+    }
+    poll.totalMs = performance.now() - pollStarted;
+    clearInterval(sampler);
+
     const report = {
       agents: AGENTS,
       rowsPerAgent: ROWS,
       timings,
       heapMb: { start: heapAtStart, seeded: heapSeeded, afterRequests: heapOpened },
+      poll,
       results,
     };
     if (args.json) writeFileSync(args.json, JSON.stringify(report, null, 2));
     console.log(
       `seed ${(timings.seedMs / 1000).toFixed(1)} s; heap after GC: start ${heapAtStart.toFixed(0)} MB, seeded ${heapSeeded.toFixed(0)} MB, after requests ${heapOpened.toFixed(0)} MB`,
     );
-    console.log("| request | ms | longest block ms | loop delay max ms | ping sent alongside ms |");
+    console.log(
+      `ledger polling, ${POLL_ROUNDS} rounds x ${agents.length} agents with a new row each: ` +
+        `${(poll.totalMs / 1000).toFixed(1)} s, longest block ${poll.longestBlockMs.toFixed(0)} ms, ` +
+        `peak heap used (no forced GC) ${poll.peakHeapMb.toFixed(0)} MB`,
+    );
+    console.log(
+      "| request | ms | longest block ms | longest GC pause ms | ping sent alongside ms |",
+    );
     console.log("|---|---:|---:|---:|---:|");
     for (const result of results) {
       const probeText = result.probeMs === null ? "—" : result.probeMs.toFixed(0);
       const note = result.error ? ` (error: ${result.error.slice(0, 60)})` : "";
       console.log(
-        `| ${result.name}${note} | ${result.ms.toFixed(0)} | ${result.blockMs.toFixed(0)} | ${result.loopMaxMs.toFixed(0)} | ${probeText} |`,
+        `| ${result.name}${note} | ${result.ms.toFixed(0)} | ${result.blockMs.toFixed(0)} | ${result.gcMaxMs.toFixed(0)} | ${probeText} |`,
       );
     }
   } finally {
