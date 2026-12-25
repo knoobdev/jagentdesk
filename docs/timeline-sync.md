@@ -56,12 +56,25 @@ tool payload.
 
 ## Resident chats
 
-Hidden chats keep their timeline in memory so switching back needs no fetch, but only the 16 most
-recently shown (`RESIDENT_HIDDEN_TIMELINE_CAP` in `packages/app/src/timeline/viewed-timeline-sync.ts`).
-A chat pushed past that is released like a hidden archived chat; showing it again paints it from
-the replica cache and catches up from its cursor. A chat with an unacknowledged message stays
-resident. A chat that was never shown in this session, such as the one restored at startup, is not
-counted.
+Hidden chats keep their timeline in memory so switching back needs no fetch, but only the most
+recently shown ones: at most 16 (`RESIDENT_HIDDEN_TIMELINE_CAP`) holding at most 100 million
+characters of text together (`RESIDENT_HIDDEN_TIMELINE_TEXT_BUDGET`, both in
+`packages/app/src/timeline/viewed-timeline-sync.ts`). The most recently hidden chat always stays,
+whatever its size. The text bound exists because a tail page carries the whole last turn: a
+finished turn of 5,000 tool calls comes back whole, each row up to 64K characters of output, so
+sixteen hidden long chats held gigabytes of renderer memory. The budget fits the ten long chats of
+the open cycle (`docs/perf/README.md`), so their reopen stays resident. Text is measured once per
+row (`resident-timeline-size.ts`).
+
+A chat pushed past either bound is released like a hidden archived chat; showing it again paints
+it from the replica cache and catches up from its cursor, which for a long chat means fetching and
+hydrating its whole last turn again. A chat with an unacknowledged message stays resident. A chat
+that was never shown in this session, such as the one restored at startup, is not counted.
+
+A hidden chat that is still mounted (a desktop pane keeps eight tabs, a workspace deck three
+workspaces) draws the transcript it last showed and so holds its rows on its own. Once its timeline
+is released, `ResidentChatGate` (`packages/app/src/panels/resident-chat-gate.tsx`) unmounts it;
+the bounds above therefore bound what mounted tabs hold too.
 
 ## Presence is not delivery
 
