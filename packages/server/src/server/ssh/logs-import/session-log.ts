@@ -74,13 +74,13 @@ export interface LogWindow {
   totalBytes: number;
 }
 
-/** Receives one session's terminal output; the owner calls write() for every chunk. */
 /** The part of an SSH terminal session that `record` taps. */
 export interface RecordableTerminal {
   tapOutput(listener: (data: string) => void): () => void;
   onExit(listener: () => void): void;
 }
 
+/** Receives one session's terminal output; the owner calls write() for every chunk. */
 export interface SessionLogRecorder {
   write(chunk: string): void;
   /** Writes the unfinished last line and stops recording. */
