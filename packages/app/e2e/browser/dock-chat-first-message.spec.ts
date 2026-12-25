@@ -114,7 +114,7 @@ interface CreateGate {
 async function gateCreate(
   page: Page,
   port: number,
-  behaviour: { delayMs: number } | { fail: string },
+  behaviour: { delayMs: number } | { fail: string; delayMs?: number },
 ): Promise<CreateGate> {
   let count = 0;
   let markRequested: () => void = () => {};
@@ -132,9 +132,11 @@ async function gateCreate(
       count += 1;
       markRequested();
       if ("fail" in behaviour) {
-        ws.send(
-          JSON.stringify({ type: "session", message: failureReply(request, behaviour.fail) }),
-        );
+        const reply = JSON.stringify({
+          type: "session",
+          message: failureReply(request, behaviour.fail),
+        });
+        setTimeout(() => ws.send(reply), behaviour.delayMs ?? 0);
         return;
       }
       setTimeout(() => server.send(message), behaviour.delayMs);
@@ -226,6 +228,9 @@ interface DockSurface {
   url(serverId: string): string;
   /** Brings the chat on screen and returns what holds it. */
   open(page: Page): Promise<Locator>;
+  /** Takes the chat off screen (it unmounts), then brings it back. */
+  leave(page: Page): Promise<void>;
+  comeBack(page: Page): Promise<Locator>;
 }
 
 // The device page's chat column (desktop). On phones an offline device has no toolbar, so its chat
@@ -236,6 +241,17 @@ const DEVICE_SURFACE: DockSurface = {
     `/h/${encodeURIComponent(serverId)}/remote-devices?device=${DEVICE_ID}&tab=screen`,
   async open(page) {
     await expect(page.getByTestId("remote-device-page")).toBeVisible({ timeout: 60_000 });
+    const panel = page.getByTestId("remote-device-chat-panel");
+    await expect(panel).toBeVisible();
+    return panel;
+  },
+  // The chat column belongs to the Screen tab.
+  async leave(page) {
+    await page.getByText("Shell", { exact: true }).click();
+    await expect(page.getByTestId("remote-device-chat-panel")).toHaveCount(0);
+  },
+  async comeBack(page) {
+    await page.getByText("Screen", { exact: true }).click();
     const panel = page.getByTestId("remote-device-chat-panel");
     await expect(panel).toBeVisible();
     return panel;
@@ -254,6 +270,18 @@ const WORKBENCH_SURFACE: DockSurface = {
     if (await fab.isVisible()) await fab.click();
     await expect(draft).toBeVisible();
     return page.getByTestId("proxy-chat-dock");
+  },
+  async leave(page) {
+    await page.getByLabel("Collapse chat").click();
+    await expect(page.getByTestId("proxy-chat-dock")).toHaveCount(0);
+  },
+  async comeBack(page) {
+    const fab = page.getByTestId("proxy-chat-fab");
+    if (await fab.isVisible()) await fab.click();
+    else await page.getByTestId("proxy-chat-toggle").click();
+    const panel = page.getByTestId("proxy-chat-dock");
+    await expect(panel).toBeVisible();
+    return panel;
   },
 };
 
@@ -390,6 +418,51 @@ for (const run of [
         await expect(page.getByTestId("remote-device-chat-title")).toBeDisabled();
       }
       await shot(page, `${label}-4-failed`);
+    });
+
+    test("leaving and coming back while creating keeps the message and creates one agent", async ({
+      page,
+    }) => {
+      if (!daemon) throw new Error("daemon not started");
+      const gate = await gateCreate(page, daemon.port, { delayMs: CREATE_DELAY_MS });
+      const { panel, input } = await openChat(page);
+      const text = "Record the screen for ten seconds";
+      await input.fill(text);
+      await send(panel, input);
+      await expect(panel.getByTestId("draft-pending-conversation").getByText(text)).toBeVisible();
+      await gate.requested;
+
+      await surface.leave(page);
+      await page.waitForTimeout(1_000);
+      const back = await surface.comeBack(page);
+      const pending = back.getByTestId("draft-pending-conversation");
+      await expect(pending.getByText(text)).toBeVisible({ timeout: 2_000 });
+      await expect(back.getByRole("textbox", { name: "Message agent..." })).toHaveValue("");
+      await shot(page, `${label}-5-back-while-creating`);
+
+      await expect(pending).toHaveCount(0, { timeout: CREATE_DELAY_MS + 30_000 });
+      await expect(back.getByTestId("user-message").filter({ hasText: text })).toHaveCount(1);
+      expect(gate.count()).toBe(1);
+    });
+
+    test("a create that fails while away gives the text back on return", async ({ page }) => {
+      if (!daemon) throw new Error("daemon not started");
+      await gateCreate(page, daemon.port, { fail: "Provider could not start", delayMs: 3_000 });
+      const { panel, input } = await openChat(page);
+      const text = "Install the debug build";
+      await input.fill(text);
+      await send(panel, input);
+      await expect(panel.getByTestId("draft-pending-conversation").getByText(text)).toBeVisible();
+
+      await surface.leave(page);
+      await page.waitForTimeout(5_000);
+      const back = await surface.comeBack(page);
+      await expect(back.getByRole("textbox", { name: "Message agent..." })).toHaveValue(text, {
+        timeout: 10_000,
+      });
+      await expect(back.getByText("Provider could not start")).toBeVisible();
+      await expect(back.getByTestId("draft-pending-conversation")).toHaveCount(0);
+      await shot(page, `${label}-6-failed-while-away`);
     });
   });
 }
