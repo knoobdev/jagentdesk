@@ -130,8 +130,14 @@ only ever walks local records, so it does not change.
 mean "don't wait", which hid every agent they made on B. A's host operations drop `background` for
 remote creates, and B applies `effectiveBackground`
 (`packages/server/src/server/agent/effective-background.ts`) at creation and in `AgentStorage` on
-read and write, so agents an older A or B stored hidden show after B updates. Same-host background
-agents stay hidden. A workspace an older A created hidden on B stays hidden.
+read and write, so agents an older A or B stored hidden show after B updates. An agent in a
+background workspace is background too, so the workspace follows: `requestedBackground` decides
+`background` once per create request on B, for the agent and the workspace made for it, and at
+start `showRemoteCreatedWorkspaces` shows each hidden workspace that holds an agent from another
+host, once per workspace (`projects/shown-remote-created-workspaces.json`), so one hidden again
+later stays hidden. Same-host background agents and workspaces stay hidden. A hidden workspace from
+an older A's `create_workspace { background: true }` with no agent in it names no creator, so it
+stays hidden.
 
 The project list never narrows itself. `focusHost` (notifications, the sidebar footer's host picker,
 plugins) sets the footer's own `currentHost` and adds the target to a filter that is on; only the
