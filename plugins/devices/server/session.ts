@@ -22,7 +22,11 @@ export class DevicesSession implements BuiltinSessionContribution {
     private readonly host: BuiltinSessionServices,
     private readonly physicalDevices: PhysicalDeviceHub | null,
   ) {
-    this.simulatorStreams = new SimulatorStreams(this.simulatorService, this.physicalDevices);
+    this.simulatorStreams = new SimulatorStreams(
+      this.simulatorService,
+      this.physicalDevices,
+      (error) => this.host.logger.warn({ err: error }, "Simulator fleet sweep failed; retrying"),
+    );
     this.physicalDeviceSession = this.createPhysicalDeviceSession();
   }
 
