@@ -157,7 +157,7 @@ import { loadPersistedConfig } from "./persisted-config.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@jagentdesk/protocol/error-utils";
 import { getAgentStatusPriority } from "@jagentdesk/protocol/agent-state-bucket";
-import { getParentAgentIdFromLabels, isDelegatedAgent } from "@jagentdesk/protocol/agent-labels";
+import { getParentAgentIdFromLabels, isSubagentOnHost } from "@jagentdesk/protocol/agent-labels";
 import {
   type WorkspaceGitRuntimeSnapshot,
   type WorkspaceGitService,
@@ -7263,7 +7263,8 @@ export class Session {
       );
     }
     if (filter?.excludeSubagents) {
-      agents = agents.filter((agent) => !isDelegatedAgent(agent));
+      // A child created from another host is a root agent here and stays in History (39.4).
+      agents = agents.filter((agent) => !isSubagentOnHost(agent, this.serverId));
     }
     const activePlacementsByWorkspaceId =
       scope === "active" ? await this.buildActiveProjectPlacementsByWorkspaceId() : null;

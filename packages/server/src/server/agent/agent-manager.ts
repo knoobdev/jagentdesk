@@ -33,7 +33,7 @@ import {
 import {
   getParentAgentIdFromLabels,
   hasOpenAgentTab,
-  isDelegatedAgent,
+  isSubagentOnHost,
   isOpenAgentTabLabel,
   PARENT_AGENT_ID_LABEL,
 } from "@jagentdesk/protocol/agent-labels";
@@ -592,6 +592,8 @@ export interface CreateAgentOptions {
 }
 
 export interface AgentManagerOptions {
+  /** This daemon's server id: a child whose parent runs on another host is a root agent here. */
+  serverId?: string;
   pluginLifecycle?: PluginLifecycle;
   clients?: ProviderClientMap;
   providerDefinitions?: ProviderEnabledMap;
@@ -1526,6 +1528,7 @@ export class AgentManager {
   private agentShimDir: string | null = null;
 
   private onAgentAttention?: AgentAttentionCallback;
+  private readonly serverId: string | undefined;
 
   private onFailoverAttention?: FailoverAttentionCallback;
 
@@ -1591,6 +1594,7 @@ export class AgentManager {
     this.idFactory = options.idFactory ?? (() => randomUUID());
     this.registry = options.registry;
     this.onAgentAttention = options?.onAgentAttention;
+    this.serverId = options.serverId;
     this.onUsageBilled = options?.onUsageBilled;
     this.onWorkspaceStateMayHaveChanged = options?.onWorkspaceStateMayHaveChanged;
     this.mcpBaseUrl = options?.mcpBaseUrl ?? null;
@@ -9130,7 +9134,8 @@ export class AgentManager {
     agent: ManagedAgent,
     reason: "finished" | "error" | "permission",
   ): void {
-    if (isDelegatedAgent(agent)) {
+    // Its parent on this host reports it; one created from another host notifies here (39.4).
+    if (isSubagentOnHost(agent, this.serverId ?? "")) {
       return;
     }
 

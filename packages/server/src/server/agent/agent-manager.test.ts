@@ -35,7 +35,11 @@ import { createStoredAgentTimeline } from "./timeline/index.js";
 import { openTestTimelineDatabase } from "./timeline/testing.js";
 import { toAgentPayload } from "./agent-projections.js";
 import { projectTimelineRows } from "./timeline-projection.js";
-import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@jagentdesk/protocol/agent-labels";
+import {
+  getOpenAgentTabLabel,
+  PARENT_AGENT_ID_LABEL,
+  parentAddressLabels,
+} from "@jagentdesk/protocol/agent-labels";
 import {
   AgentTurnBusyError,
   formatSystemNotificationPrompt,
@@ -8957,6 +8961,36 @@ test("onAgentAttention is not called for delegated child agents", async () => {
   await manager.runAgent(agent.id, "hello");
 
   expect(attentionCalls).toEqual([]);
+});
+
+test("onAgentAttention is called for a child whose parent runs on another host (spec 39.4)", async () => {
+  const childAgentId = "00000000-0000-4000-8000-000000000113";
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const attentionCalls: string[] = [];
+  const manager = new AgentManager({
+    serverId: "srv_b",
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    logger,
+    idFactory: () => childAgentId,
+    onAgentAttention: ({ agentId }) => {
+      attentionCalls.push(agentId);
+    },
+  });
+
+  const agent = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Created from the laptop" },
+    undefined,
+    {
+      labels: parentAddressLabels({ serverId: "srv_a", agentId: "parent-agent" }),
+      workspaceId: undefined,
+    },
+  );
+
+  await manager.runAgent(agent.id, "hello");
+
+  expect(attentionCalls).toEqual([childAgentId]);
 });
 
 test("clearAgentAttention on errored agent stays cleared until a new error transition", async () => {

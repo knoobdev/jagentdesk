@@ -1312,6 +1312,7 @@ export async function createJAgentDeskDaemon(
   const hasActiveVoiceTools = (agentId: string): boolean =>
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
   const agentManager: AgentManager = new AgentManager({
+    serverId,
     hasActiveVoiceTools,
     pluginLifecycle: pluginRuntime,
     timeline: agentTimeline,
