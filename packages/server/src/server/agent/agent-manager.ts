@@ -1615,7 +1615,7 @@ export class AgentManager {
       settings: () =>
         this.durablePorts?.settings() ?? (this.durablePorts ? undefined : DURABLE_CONTEXT_OFF),
       memory: () => this.durablePorts?.memory(),
-      rows: (agentId) => this.timelineStore.fetch(agentId, { direction: "tail", limit: 0 }).rows,
+      facts: async (agentId, cwd) => (await this.ledgerFacts.read(agentId, cwd)).facts,
       appendTimelineItem: (agentId, item) => this.appendTimelineItem(agentId, item),
       labelFor: (provider) => this.labelFor(provider),
       logger: this.logger,
@@ -4224,8 +4224,7 @@ export class AgentManager {
         await this.failoverResend(agentId, prompt);
       },
       readLastUserMessage: async (agentId) => {
-        const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
-        const last = rows.findLast((row) => row.item.type === "user_message");
+        const last = this.timelineStore.getLastRowOfType(agentId, "user_message");
         return last?.item.type === "user_message" ? last.item.text : null;
       },
       appendUsageLimitNotice: async (agentId, notice) => {
@@ -6805,7 +6804,7 @@ export class AgentManager {
   }
 
   private timelineTail(agentId: string): { epoch: string; seq: number } | null {
-    const last = this.timelineStore.getRows(agentId).at(-1);
+    const last = this.timelineStore.fetch(agentId, { direction: "tail", limit: 1 }).rows.at(-1);
     return last ? { epoch: this.timelineStore.getEpoch(agentId), seq: last.seqEnd } : null;
   }
 
@@ -6834,7 +6833,7 @@ export class AgentManager {
       throw new Error("Selected timeline position is no longer available.");
     }
     const next = this.timelineStore
-      .getRows(agentId)
+      .getPromptRows(agentId)
       .find((row) => row.seq > boundary.seq && row.item.type === "user_message");
     if (!next || next.item.type !== "user_message") return null;
     if (next.providerMessageId) return next.providerMessageId;
@@ -6852,7 +6851,7 @@ export class AgentManager {
     // An interactive session must acquire its rewind lock without yielding.
 
     const submittedRow = this.timelineStore
-      .getRows(agentId)
+      .getPromptRows(agentId)
       .find(
         (row) =>
           row.item.type === "user_message" &&
