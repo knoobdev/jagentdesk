@@ -2,7 +2,7 @@
 //
 //   TSX_TSCONFIG_PATH=packages/server/tsconfig.server.json \
 //     node --expose-gc --import tsx scripts/perf/daemon-load.mts
-//     [--agents 3] [--rows 20000] [--poll-rounds 5] [--json /abs/out.json]
+//     [--agents 3] [--rows 20000] [--poll-rounds 5] [--idle-seconds 65] [--json /abs/out.json]
 //
 // Seeds N agents of R projected timeline rows each (user prompts, streamed reasoning and replies,
 // shell/read/edit/search/write tool calls with realistic output sizes, all neutral fixture text)
@@ -28,11 +28,14 @@ const { values: args } = parseArgs({
     rows: { type: "string", default: "20000" },
     json: { type: "string" },
     "poll-rounds": { type: "string", default: "5" },
+    "idle-seconds": { type: "string", default: "65" },
   },
 });
 const AGENTS = Number(args.agents);
 const ROWS = Number(args.rows);
 const POLL_ROUNDS = Number(args["poll-rounds"]);
+/** Past the ledger cache's idle time (60 s): what the daemon holds once nobody reads a ledger. */
+const IDLE_SECONDS = Number(args["idle-seconds"]);
 
 /** Deterministic PRNG, so every run seeds the same history. */
 function prng(seed: number): () => number {
@@ -492,6 +495,8 @@ async function main(): Promise<void> {
     }
     poll.totalMs = performance.now() - pollStarted;
     clearInterval(sampler);
+    await new Promise((resolve) => setTimeout(resolve, IDLE_SECONDS * 1000));
+    const heapIdle = heapAfterGc();
 
     const loadAtEnd = os.loadavg();
     const report = {
@@ -499,7 +504,7 @@ async function main(): Promise<void> {
       agents: AGENTS,
       rowsPerAgent: ROWS,
       timings,
-      heapMb: { start: heapAtStart, seeded: heapSeeded, afterRequests: heapOpened },
+      heapMb: { start: heapAtStart, seeded: heapSeeded, afterRequests: heapOpened, idle: heapIdle },
       poll,
       results,
     };
@@ -509,7 +514,7 @@ async function main(): Promise<void> {
         `end ${loadAtEnd.map((value) => value.toFixed(1)).join("/")}`,
     );
     console.log(
-      `seed ${(timings.seedMs / 1000).toFixed(1)} s; heap after GC: start ${heapAtStart.toFixed(0)} MB, seeded ${heapSeeded.toFixed(0)} MB, after requests ${heapOpened.toFixed(0)} MB`,
+      `seed ${(timings.seedMs / 1000).toFixed(1)} s; heap after GC: start ${heapAtStart.toFixed(0)} MB, seeded ${heapSeeded.toFixed(0)} MB, after requests ${heapOpened.toFixed(0)} MB, after ${IDLE_SECONDS} s without reads ${heapIdle.toFixed(0)} MB`,
     );
     console.log(
       `ledger polling, ${POLL_ROUNDS} rounds x ${agents.length} agents with a new row each: ` +
