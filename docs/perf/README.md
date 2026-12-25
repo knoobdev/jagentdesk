@@ -97,7 +97,8 @@ node scripts/perf/open-cycle.mjs --web /abs/web-export --data /abs/dataset --out
 - The tail page of a chat carries its whole last turn (`wholeTurns`), so in this dataset every first open fetches and hydrates about 5,000 rows (13 MB of JSON). Real turns vary; the user's agents on 2026-12-25 had 10,000–21,000 rows.
 - `--nav click` (default) opens an agent by clicking its sidebar row and goes back by clicking a short agent. `--nav route` pushes the agent route and fires `popstate` instead; Expo Router answers `popstate` by remounting the root layout, so every open also re-runs app startup work (the notification router asks for permission again, for one). Browser back and forward pay that; the desktop app has no history UI.
 - Last, the run wheel-scrolls the last long chat up, opens another chat, comes back and records the distance from the bottom before and after (`scrollReturn`); `--scroll-only` runs only that. Scroll with the wheel: the chat keeps following output after a programmatic `scrollTop` change.
-- `--ws-log` adds every WebSocket frame over 2 KB to each open, `--seed-only` stops after seeding.
+- `--unmount-checks` repeats that check with the chat unmounted in between: opening the nine other long agents pushes it out of the pane's eight mounted tabs (`scrollAfterUnmount`). It then types unsent text into the first long agent's composer, pastes an image and queues a message behind a held tool call, unmounts the chat the same way and reads all three back (`composerAfterUnmount`).
+- `--requests` counts the WebSocket requests the page sends during each open, by message type. `--ws-log` adds every WebSocket frame over 2 KB to each open, `--seed-only` stops after seeding.
 
 ## Daemon load bench
 
