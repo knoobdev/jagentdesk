@@ -215,6 +215,11 @@ export interface ResolveProviderCreateConfigOptions {
 export interface ResolvedProviderCreateConfig {
   modeId: string | undefined;
   providerOptions: ProviderOptions | undefined;
+  /**
+   * The provider's default model in this folder's catalogue, which the lookup has already loaded.
+   * A create without a model uses it instead of asking the provider for the catalogue again.
+   */
+  defaultModelId?: string;
 }
 
 interface ResolveDefaultModelOptions {
@@ -850,7 +855,7 @@ export class ProviderSnapshotManager {
     });
     const definition = this.requireProvider(input.provider);
     const parent = input.parent ? this.resolveParent(input.parent) : null;
-    return definition.resolveCreateConfig({
+    const resolved = definition.resolveCreateConfig({
       provider: input.provider,
       requestedMode: input.requestedMode,
       providerOptions: input.providerOptions,
@@ -858,6 +863,8 @@ export class ProviderSnapshotManager {
       unattended: input.unattended || parent?.isUnattended === true,
       availableModes: entry.modes ?? [],
     });
+    const defaultModel = entry.models?.find((model) => model.isDefault) ?? entry.models?.[0];
+    return defaultModel ? { ...resolved, defaultModelId: defaultModel.id } : resolved;
   }
 
   async getProviderDiagnostic(provider: AgentProvider): Promise<ProviderDiagnosticResult> {
