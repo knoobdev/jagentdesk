@@ -59,6 +59,10 @@ const { values: args } = parseArgs({
     "profile-all": { type: "boolean", default: false },
     // Only the scroll-return check, no open cycles.
     "scroll-only": { type: "boolean", default: false },
+    // Count the WebSocket requests the page sends during each open, by message type.
+    requests: { type: "boolean", default: false },
+    // After the run: scroll position and composer state of a chat whose tab was unmounted.
+    "unmount-checks": { type: "boolean", default: false },
     nav: { type: "string", default: "click" },
   },
 });
@@ -376,6 +380,16 @@ function longTasksFromProfile(profile, mapper, { thresholdMs = 50, top = 8 } = {
 }
 
 const wsFrames = [];
+const sentRequests = new Map();
+function countSentRequests(cdp) {
+  cdp.on("Network.webSocketFrameSent", ({ response }) => {
+    const head = (response.payloadData ?? "").slice(0, 300);
+    const type =
+      /"message":\{"type":"([^"]+)"/.exec(head)?.[1] ?? /"type":"([^"]+)"/.exec(head)?.[1] ?? "?";
+    sentRequests.set(type, (sentRequests.get(type) ?? 0) + 1);
+  });
+}
+
 function trackWebSocketFrames(cdp) {
   cdp.on("Network.webSocketFrameReceived", ({ response }) => {
     const data = response.payloadData ?? "";
@@ -393,6 +407,7 @@ function trackWebSocketFrames(cdp) {
 
 async function openAgent({ page, cdp, agent, mapper, profile }) {
   wsFrames.length = 0;
+  sentRequests.clear();
   await page.evaluate(() => {
     window.__rxbench.commits = 0;
     window.__rxbench.longTasks = [];
@@ -436,6 +451,9 @@ async function openAgent({ page, cdp, agent, mapper, profile }) {
       ? { frames: wsFrames.filter((frame) => frame.bytes > 2_000).slice(0, 40) }
       : {}),
     blankSamples,
+    ...(args.requests
+      ? { requests: Object.fromEntries([...sentRequests].sort((a, b) => b[1] - a[1])) }
+      : {}),
     ...(profiledLongTasks ? { profiledLongTasks } : {}),
   };
 }
@@ -483,10 +501,9 @@ async function openApp({ chrome, listen, webOrigin, dataset, errors }) {
   });
   page.on("pageerror", (error) => errors.push(String(error).slice(0, 300)));
   const cdp = await context.newCDPSession(page);
-  if (args["ws-log"]) {
-    await cdp.send("Network.enable");
-    trackWebSocketFrames(cdp);
-  }
+  if (args["ws-log"] || args.requests) await cdp.send("Network.enable");
+  if (args["ws-log"]) trackWebSocketFrames(cdp);
+  if (args.requests) countSentRequests(cdp);
   const homeRoute = `/h/${SERVER_ID}/workspace/${dataset.workspaces[0].workspaceId}`;
   const launchedAt = Date.now();
   await page.goto(`${webOrigin}${homeRoute}`, { waitUntil: "load" });
@@ -662,6 +679,132 @@ async function checkScrollReturn({ page, dataset }) {
   return { agent: agent.marker, distanceFromBottomBefore: before, distanceFromBottomAfter: after };
 }
 
+// 1×1 PNG pasted into the composer.
+const PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+const isInDocument = (page, text) =>
+  page.evaluate((needle) => document.body.textContent.includes(needle), text);
+
+/** Desktop panes keep eight tabs mounted: opening the nine other long agents unmounts `keep`. */
+async function unmountByOpeningOthers(page, dataset, keep) {
+  for (const agent of dataset.longAgents.filter((candidate) => candidate !== keep)) {
+    await showAgent(page, agent);
+    await page.getByText(agent.marker, { exact: false }).first().waitFor({ timeout: 60_000 });
+    await delay(300);
+  }
+}
+
+async function wheelUp(page, box) {
+  await page.mouse.move(box.x, box.y);
+  for (let step = 0; step < 5; step += 1) {
+    await page.mouse.wheel(0, -300);
+    await delay(100);
+  }
+}
+
+const scrollerOf = (page, marker) =>
+  page
+    .getByText(marker, { exact: false })
+    .first()
+    .evaluate((element) => {
+      let node = element.parentElement;
+      while (node) {
+        const style = getComputedStyle(node);
+        if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 10)
+          break;
+        node = node.parentElement;
+      }
+      if (!node) return null;
+      const rect = node.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        fromBottom: Math.round(node.scrollHeight - node.scrollTop - node.clientHeight),
+      };
+    });
+
+/** Review item 1: a chat scrolled up, unmounted while hidden, comes back to its reading row. */
+async function checkScrollAfterUnmount({ page, dataset }) {
+  const agent = dataset.longAgents[1];
+  await showAgent(page, agent);
+  await page.getByText(agent.marker, { exact: false }).first().waitFor({ timeout: 60_000 });
+  await delay(1_000);
+  const box = await scrollerOf(page, agent.marker);
+  if (!box) return { error: "no scroller" };
+  await wheelUp(page, box);
+  await delay(1_000);
+  const before = (await scrollerOf(page, agent.marker))?.fromBottom ?? null;
+  await unmountByOpeningOthers(page, dataset, agent);
+  const unmounted = !(await isInDocument(page, agent.marker));
+  await showAgent(page, agent);
+  await page.getByText(agent.marker, { exact: false }).first().waitFor({ timeout: 60_000 });
+  await delay(3_000);
+  const after = (await scrollerOf(page, agent.marker))?.fromBottom ?? null;
+  log(
+    `scroll after unmount (${unmounted ? "unmounted" : "STILL MOUNTED"}): ${before} px -> ${after} px`,
+  );
+  return { unmounted, distanceFromBottomBefore: before, distanceFromBottomAfter: after };
+}
+
+/**
+ * Review item 2: unsent text, a pasted image and a queued message survive the chat's tab being
+ * unmounted and shown again. The agent runs a held tool call so the message waits in the queue.
+ */
+async function checkComposerAfterUnmount({ page, dataset, cliEnvironment }) {
+  const agent = dataset.longAgents[0];
+  const cli = (prompt, behavior) =>
+    execFileSync(
+      path.join(repoRoot, "packages/cli/bin/jagentdesk"),
+      ["send", agent.agentId, prompt, "--behavior", behavior, "--no-wait"],
+      { env: cliEnvironment, timeout: 120_000 },
+    );
+  cli("hold a running shell tool call for 180000ms", "interrupt");
+  await delay(2_000);
+  cli("RXQUEUED waiting message", "queue");
+  await showAgent(page, agent);
+  const draft = "RXDRAFT unsent text";
+  const textarea = page.locator("textarea:visible").first();
+  await textarea.waitFor({ timeout: 60_000 });
+  await textarea.click();
+  await page.keyboard.type(draft);
+  await textarea.evaluate((element, base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], "rx.png", { type: "image/png" }));
+    element.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
+    );
+  }, PNG_BASE64);
+  await delay(2_000);
+  const state = async () => ({
+    text: await page
+      .locator("textarea:visible")
+      .first()
+      .inputValue()
+      .catch(() => null),
+    images: await page.locator('[data-testid="composer-image-attachment-pill"]:visible').count(),
+    queued: await page
+      .getByText("RXQUEUED waiting message")
+      .first()
+      .isVisible()
+      .catch(() => false),
+  });
+  const before = await state();
+  await unmountByOpeningOthers(page, dataset, agent);
+  const unmounted = !(await page.evaluate(
+    (needle) => [...document.querySelectorAll("textarea")].some((t) => t.value.includes(needle)),
+    "RXDRAFT",
+  ));
+  await showAgent(page, agent);
+  await delay(4_000);
+  const after = await state();
+  log(
+    `composer after unmount (${unmounted ? "unmounted" : "STILL MOUNTED"}): before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`,
+  );
+  return { unmounted, before, after };
+}
+
 async function measure({ chrome, env, listen, webOrigin, dataset }) {
   const errors = [];
   const { page, cdp, usableMs } = await openApp({ chrome, listen, webOrigin, dataset, errors });
@@ -688,6 +831,19 @@ async function measure({ chrome, env, listen, webOrigin, dataset }) {
     result.scrollReturn = await checkScrollReturn({ page, dataset });
   } catch (error) {
     result.scrollReturn = { error: String(error) };
+  }
+  if (args["unmount-checks"]) {
+    const cliEnvironment = { ...env, JAGENTDESK_HOST: listen };
+    for (const [key, check] of [
+      ["scrollAfterUnmount", () => checkScrollAfterUnmount({ page, dataset })],
+      ["composerAfterUnmount", () => checkComposerAfterUnmount({ page, dataset, cliEnvironment })],
+    ]) {
+      try {
+        result[key] = await check();
+      } catch (error) {
+        result[key] = { error: String(error).slice(0, 500) };
+      }
+    }
   }
   result.loadAverageEnd = os.loadavg();
   result.pageErrors = errors.slice(0, 20);
