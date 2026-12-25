@@ -74,6 +74,7 @@ release notes live in [`releases/`](releases/v0.15.0.md).
 - [databases.md](databases.md) — the Databases built-in.
 - [ssh.md](ssh.md) — the SSH servers built-in.
 - [remote-tasks.md](remote-tasks.md) — the Remote tasks built-in.
+- [remote-approvals.md](remote-approvals.md) — approve once, in this chat, or always for tools on a remote machine.
 - [remote-devices.md](remote-devices.md) — the Remote devices built-in: devices, lease, consent, `device_*` tools, RPCs.
 - [remote-devices-protocol.md](remote-devices-protocol.md) — wire protocol between a device agent and the daemon.
 - [device-agent.md](device-agent.md) — the desktop device agent in Go: layout, platform gotchas, Xvfb test, signing and updates.
