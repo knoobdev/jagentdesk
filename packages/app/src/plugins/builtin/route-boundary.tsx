@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useHostRouteServerId } from "@/navigation/host-route-context";
+import { HostRouteProvider, useHostRouteServerId } from "@/navigation/host-route-context";
 import { useIsFocused } from "expo-router/react-navigation";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { useTranslation } from "react-i18next";
@@ -171,6 +171,18 @@ export function UnmountWhenLeft({
   return left ? null : children;
 }
 
+/**
+ * The router keeps one host navigator, so a page of another host can open inside the one that is
+ * mounted. Each page therefore reads the host of its own route, not of the navigator around it.
+ */
+function PageHostProvider({ params, children }: { params: unknown; children: ReactNode }) {
+  const navigatorServerId = useHostRouteServerId();
+  const pageServerId = (params as { serverId?: unknown } | undefined)?.serverId;
+  const serverId = typeof pageServerId === "string" ? pageServerId : navigatorServerId;
+  if (!serverId) return children;
+  return <HostRouteProvider serverId={serverId}>{children}</HostRouteProvider>;
+}
+
 // Keep the host navigator mounted: removing it drops its local serverId params on native/web.
 // Gate each screen's content so hidden workspace screens retain their own route and state.
 export function builtinPluginScreenLayout({
@@ -179,11 +191,13 @@ export function builtinPluginScreenLayout({
   navigation,
 }: {
   children: ReactNode;
-  route: { name: string };
+  route: { name: string; params?: unknown };
   navigation: ScreenFocusEvents;
 }) {
   const screen = (
-    <BuiltinHostScreenLayout routeName={route.name}>{children}</BuiltinHostScreenLayout>
+    <PageHostProvider params={route.params}>
+      <BuiltinHostScreenLayout routeName={route.name}>{children}</BuiltinHostScreenLayout>
+    </PageHostProvider>
   );
   return RETAINED_HOST_ROUTES.has(route.name) ? (
     screen

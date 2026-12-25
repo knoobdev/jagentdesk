@@ -10,6 +10,7 @@ import {
   type LastWorkspaceSelectionStorage,
 } from "@/stores/last-workspace-selection";
 import {
+  findLastWorkspaceOnHost,
   navigateToLastWorkspace as navigateToLastWorkspacePure,
   navigateToWorkspace as navigateToWorkspacePure,
   parseActiveWorkspaceSelection,
@@ -19,10 +20,9 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/utils/host-route-browser";
-import { buildHostRootRoute, buildOpenProjectRoute } from "@/utils/host-routes";
-import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
+import { buildOpenProjectRoute } from "@/utils/host-routes";
 import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navigation";
-import { recordWorkspaceVisit } from "@/workspace-switcher/mru";
+import { recordWorkspaceVisit, workspaceMruStore } from "@/workspace-switcher/mru";
 
 export type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 export type { NavigateToWorkspaceInput } from "./navigation";
@@ -95,19 +95,24 @@ export function leaveSection(): void {
 }
 
 /**
- * Switches to a host: its workspace when that is where the user last was, otherwise its start page.
- * Going straight to the workspace reuses the screen that still holds it.
+ * Switches to a host: the workspace the user was last in there, or Home when there is none.
+ * Returns the workspace's route, or null for Home.
+ *
+ * It goes to the page itself, never through the host's root route: from another host's page the
+ * router would stack that route inside the host being left, which sends the user back to it.
  */
-export function openHost(serverId: string): void {
+export function openHost(serverId: string): string | null {
   const last = lastWorkspaceSelectionStore.getSelection();
-  if (last?.serverId === serverId) {
-    const workspaces = useSessionStore.getState().sessions[serverId]?.workspaces;
-    if (resolveWorkspaceMapKeyByIdentity({ workspaces, workspaceId: last.workspaceId })) {
-      navigateToWorkspace(last);
-      return;
-    }
-  }
-  router.push(buildHostRootRoute(serverId));
+  const session = useSessionStore.getState().sessions[serverId];
+  const target = findLastWorkspaceOnHost({
+    serverId,
+    visits: last ? [last, ...workspaceMruStore.getOrder()] : workspaceMruStore.getOrder(),
+    workspaces: session?.workspaces,
+    hasHydratedWorkspaces: session?.hasHydratedWorkspaces ?? false,
+  });
+  if (target) return navigateToWorkspace(target);
+  router.navigate(buildOpenProjectRoute());
+  return null;
 }
 
 export function useActiveWorkspaceSelection(): ActiveWorkspaceSelection | null {

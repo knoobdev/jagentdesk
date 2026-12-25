@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { router } from "expo-router";
 import { useActionHandler } from "@/actions";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
+import { useNewAgentHostId } from "@/hooks/use-current-host";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHosts } from "@/runtime/host-runtime";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
@@ -20,6 +21,7 @@ export function useGlobalNewWorkspaceAction() {
     (supportsWorkspaceMultiplicity || canCreateWorktreeForProjectKind(activeWorkspace.projectKind)),
   );
 
+  const newAgentHostId = useNewAgentHostId();
   const handle = useCallback(() => {
     if (hosts.length === 0) {
       return { handled: false } as const;
@@ -35,9 +37,11 @@ export function useGlobalNewWorkspaceAction() {
                 }
               : { serverId },
           )
-        : buildNewWorkspaceRoute()) as never,
+        : buildNewWorkspaceRoute(
+            newAgentHostId ? { serverId: newAgentHostId } : undefined,
+          )) as never,
     );
-  }, [activeWorkspace, canUseActiveWorkspaceContext, hosts.length, serverId]);
+  }, [activeWorkspace, canUseActiveWorkspaceContext, hosts.length, newAgentHostId, serverId]);
 
   useActionHandler("jagentdesk/workspace.new", handle, { enabled: hosts.length > 0 });
 }

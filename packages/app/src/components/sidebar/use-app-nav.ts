@@ -14,8 +14,8 @@ import {
 } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHosts } from "@/runtime/host-runtime";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
+import { useNewAgentHostId, useShownHostId } from "@/hooks/use-current-host";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 
 import { useWorkspace } from "@/stores/session-store-hooks";
@@ -34,17 +34,11 @@ export interface AppNavTargets {
 }
 
 export function useAppNavTargets(): AppNavTargets {
-  const hosts = useHosts();
-  const pathname = usePathname();
-  const selection = useActiveWorkspaceSelection();
-  const routeServerId = /^\/h\/([^/]+)/.exec(pathname)?.[1];
-  const firstServerId = routeServerId
-    ? decodeURIComponent(routeServerId)
-    : (selection?.serverId ?? hosts[0]?.serverId ?? "");
-  const supportsBots = useHostFeature(firstServerId, "bots");
+  const shownServerId = useShownHostId(usePathname());
+  const supportsBots = useHostFeature(shownServerId, "bots");
   return useMemo(() => {
     const perHost = (build: (serverId: string) => string): Href | null =>
-      firstServerId ? (build(firstServerId) as Href) : null;
+      shownServerId ? (build(shownServerId) as Href) : null;
     return {
       botsRoute: supportsBots
         ? perHost((serverId) => `/h/${encodeURIComponent(serverId)}/bots`)
@@ -52,7 +46,7 @@ export function useAppNavTargets(): AppNavTargets {
       // Gated at the route: the entry disappears with the daemon feature flag.
       marketplaceRoute: perHost(buildMarketplaceRoute),
     };
-  }, [supportsBots, firstServerId]);
+  }, [supportsBots, shownServerId]);
 }
 
 interface AppNavItemBase {
@@ -176,6 +170,7 @@ export function useNewWorkspaceNavigate(onBeforeNavigate?: () => void): () => vo
     activeWorkspace &&
     (supportsWorkspaceMultiplicity || canCreateWorktreeForProjectKind(activeWorkspace.projectKind)),
   );
+  const newAgentHostId = useNewAgentHostId();
   return useCallback(() => {
     onBeforeNavigate?.();
     router.push(
@@ -189,7 +184,13 @@ export function useNewWorkspaceNavigate(onBeforeNavigate?: () => void): () => vo
                 }
               : { serverId: activeWorkspaceServerId },
           )
-        : buildNewWorkspaceRoute(),
+        : buildNewWorkspaceRoute(newAgentHostId ? { serverId: newAgentHostId } : undefined),
     );
-  }, [activeWorkspace, activeWorkspaceServerId, canUseActiveWorkspaceContext, onBeforeNavigate]);
+  }, [
+    activeWorkspace,
+    activeWorkspaceServerId,
+    canUseActiveWorkspaceContext,
+    newAgentHostId,
+    onBeforeNavigate,
+  ]);
 }

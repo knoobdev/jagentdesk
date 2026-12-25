@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import {
+  findLastWorkspaceOnHost,
   navigateToLastWorkspace,
   navigateToWorkspace,
   parseActiveWorkspaceSelection,
@@ -64,6 +65,55 @@ function createLastSelectionDeps(
     remembered: base.remembered,
   };
 }
+
+describe("findLastWorkspaceOnHost", () => {
+  const visits = [
+    { serverId: "host-a", workspaceId: "a-1" },
+    { serverId: "host-b", workspaceId: "b-archived" },
+    { serverId: "host-b", workspaceId: "b-2" },
+  ];
+  const listed = (...ids: string[]) =>
+    new Map(ids.map((id) => [id, { id } as WorkspaceDescriptor]));
+
+  it("finds the workspace visited last on that host, not the last one anywhere", () => {
+    expect(
+      findLastWorkspaceOnHost({
+        serverId: "host-b",
+        visits,
+        workspaces: listed("b-archived", "b-2"),
+        hasHydratedWorkspaces: true,
+      }),
+    ).toEqual({ serverId: "host-b", workspaceId: "b-archived" });
+  });
+
+  it("skips a workspace the host no longer lists", () => {
+    expect(
+      findLastWorkspaceOnHost({
+        serverId: "host-b",
+        visits,
+        workspaces: listed("b-2"),
+        hasHydratedWorkspaces: true,
+      }),
+    ).toEqual({ serverId: "host-b", workspaceId: "b-2" });
+  });
+
+  it("trusts the visit while the host has not listed its workspaces yet", () => {
+    expect(
+      findLastWorkspaceOnHost({
+        serverId: "host-b",
+        visits,
+        workspaces: undefined,
+        hasHydratedWorkspaces: false,
+      }),
+    ).toEqual({ serverId: "host-b", workspaceId: "b-archived" });
+  });
+
+  it("knows nothing of a host never visited, or whose visited workspaces are gone", () => {
+    const input = { visits, workspaces: listed(), hasHydratedWorkspaces: true };
+    expect(findLastWorkspaceOnHost({ ...input, serverId: "host-c" })).toBeNull();
+    expect(findLastWorkspaceOnHost({ ...input, serverId: "host-b" })).toBeNull();
+  });
+});
 
 describe("workspace navigation", () => {
   it("reports when no last workspace is known", () => {

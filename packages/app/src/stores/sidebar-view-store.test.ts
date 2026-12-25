@@ -148,10 +148,10 @@ describe("sidebar view store", () => {
 
   it("adds a navigation target to an active filter and leaves an empty one empty", () => {
     const store = useSidebarViewStore.getState();
-    store.includeHostInFilter("host-b");
+    store.focusHost("host-b");
     expect(useSidebarViewStore.getState().hostFilters).toEqual([]);
     store.toggleHostFilter("host-a");
-    store.includeHostInFilter("host-b");
+    store.focusHost("host-b");
     expect(useSidebarViewStore.getState().hostFilters).toEqual(["host-a", "host-b"]);
   });
 

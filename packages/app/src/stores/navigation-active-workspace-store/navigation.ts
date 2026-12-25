@@ -114,6 +114,29 @@ export function navigateToWorkspace(
   return route;
 }
 
+/**
+ * Where switching to a host lands: the workspace visited last there, newest first in `visits`.
+ * Null when none is known. One the host has not listed yet still counts: only a host that did
+ * list its workspaces can say one is gone.
+ */
+export function findLastWorkspaceOnHost(input: {
+  serverId: string;
+  visits: readonly ActiveWorkspaceSelection[];
+  workspaces: Map<string, WorkspaceDescriptor> | null | undefined;
+  hasHydratedWorkspaces: boolean;
+}): ActiveWorkspaceSelection | null {
+  const { serverId, workspaces, hasHydratedWorkspaces } = input;
+  return (
+    input.visits.find(
+      (visit) =>
+        visit.serverId === serverId &&
+        (!hasHydratedWorkspaces ||
+          resolveWorkspaceMapKeyByIdentity({ workspaces, workspaceId: visit.workspaceId }) !==
+            null),
+    ) ?? null
+  );
+}
+
 export function navigateToLastWorkspace(deps: NavigateToLastWorkspaceDeps): boolean {
   const selection = deps.getLastWorkspaceSelection();
   if (!selection) {

@@ -1,5 +1,6 @@
 import { connectionStatusLabel } from "./connection-status-label";
 import { builtinClientRegistry } from "@/plugins/builtin/loaded";
+import { useShownHostId } from "@/hooks/use-current-host";
 import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { openSettingsFromSidebar } from "@/navigation/settings-navigation";
@@ -172,7 +173,14 @@ function BrandRow() {
 
 const hostOptionTestID = (id: string) => `gumloop-host-option-${id}`;
 
-function HostRow({ serverId }: { serverId: string }) {
+function HostRow({
+  serverId,
+  onOpenWorkspace,
+}: {
+  serverId: string;
+  /** Switching hosts opened a workspace there, at this route. */
+  onOpenWorkspace: (route: string) => void;
+}) {
   const hosts = useHosts();
   const host = hosts.find((entry) => entry.serverId === serverId);
   const [open, setOpen] = useState(false);
@@ -182,9 +190,10 @@ function HostRow({ serverId }: { serverId: string }) {
   const select = useCallback(
     (id: string) => {
       focusHost(id);
-      openHost(id);
+      const route = openHost(id);
+      if (route) onOpenWorkspace(route);
     },
-    [focusHost],
+    [focusHost, onOpenWorkspace],
   );
   const add = useCallback(() => router.push(buildSettingsAddHostRoute(Date.now())), []);
   const compact = useIsCompactFormFactor();
@@ -510,22 +519,16 @@ function useSidebarPathname(): string {
 
 export function GumloopSidebar({ active }: { active: boolean }) {
   const pathname = useSidebarPathname();
-  const hosts = useHosts();
-  // The footer's host is its own state; the project filter never decides it (spec 39.3.1).
-  const currentHost = useSidebarViewStore((state) => state.currentHost);
-  const includeHostInFilter = useSidebarViewStore((state) => state.includeHostInFilter);
+  const focusHost = useSidebarViewStore((state) => state.focusHost);
   const match = /^\/h\/([^/]+)/.exec(pathname);
   const routeServerId = match ? decodeURIComponent(match[1]) : null;
-  const serverId =
-    routeServerId ??
-    (currentHost && hosts.some((host) => host.serverId === currentHost)
-      ? currentHost
-      : (hosts[0]?.serverId ?? ""));
-  // Arriving on a host the user's filter leaves out (a notification, a panel row, a link) adds it,
-  // so the project you are looking at is never missing from the list.
+  const serverId = useShownHostId(pathname);
+  // Arriving on a host (a notification, a panel row, a link) makes it the current one, so Home and
+  // the other shared pages stay on it, and adds it to a filter that leaves it out, so the project
+  // you are looking at is never missing from the list.
   useEffect(() => {
-    if (routeServerId) includeHostInFilter(routeServerId);
-  }, [includeHostInFilter, routeServerId]);
+    if (routeServerId) focusHost(routeServerId);
+  }, [focusHost, routeServerId]);
   const [dismissedPath, setDismissedPath] = useState<string | null>(null);
   const drill = pathname === dismissedPath ? null : resolveSidebarDrillIn(pathname);
   const model = useSidebarModel();
@@ -626,7 +629,8 @@ export function GumloopSidebar({ active }: { active: boolean }) {
               <DrillQuickSwitch drill={drill} onSelect={resetDrill} />
             </View>
           ) : (
-            <HostRow serverId={serverId} />
+            // Switching hosts happens in the main list, so it stays open over the workspace.
+            <HostRow serverId={serverId} onOpenWorkspace={setDismissedPath} />
           )}
           <Pressable
             style={styles.newAgent}

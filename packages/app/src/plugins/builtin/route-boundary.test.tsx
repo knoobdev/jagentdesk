@@ -10,7 +10,7 @@ import {
   builtinPluginScreenLayout,
   LEFT_SCREEN_UNMOUNT_MS,
 } from "./route-boundary";
-import { HostRouteProvider } from "@/navigation/host-route-context";
+import { HostRouteProvider, useHostRouteServerId } from "@/navigation/host-route-context";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 
 void i18n;
@@ -217,4 +217,26 @@ it("keeps workspace screens mounted while they are left", () => {
   );
   act(() => vi.advanceTimersByTime(LEFT_SCREEN_UNMOUNT_MS * 2));
   expect(screen.queryByText("Workspace screen")).not.toBe(null);
+});
+it("gives a page the host of its own route inside another host's navigator", () => {
+  function Host() {
+    return <span>host {useHostRouteServerId()}</span>;
+  }
+  const page = (params: unknown) =>
+    render(
+      <HostRouteProvider serverId="laptop">
+        {builtinPluginScreenLayout({
+          route: { name: "sessions", params },
+          navigation: fakeNavigation(true),
+          children: <Host />,
+        })}
+      </HostRouteProvider>,
+      { wrapper },
+    );
+
+  page({ serverId: "pc" });
+  expect(screen.getByText("host pc")).toBeTruthy();
+  cleanup();
+  page(undefined);
+  expect(screen.getByText("host laptop")).toBeTruthy();
 });

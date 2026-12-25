@@ -5,8 +5,7 @@ import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { usePanelStore } from "@/stores/panel-store";
 import { useMemo, useSyncExternalStore } from "react";
 import { useSessionStore } from "@/stores/session-store";
-import { useHosts } from "@/runtime/host-runtime";
-import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import { useShownHostId } from "@/hooks/use-current-host";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { hostSupportsCapability } from "@/utils/server-info-capabilities";
 import { mobileNavTileTestID } from "@/components/sidebar/nav-test-ids";
@@ -36,12 +35,7 @@ function useServerFeatures(serverId: string) {
   return useSessionStore((state) => state.sessions[serverId]?.serverInfo?.features);
 }
 export function useBuiltinDestinations(pathname: string): AppNavItem[] {
-  const hosts = useHosts();
-  const selection = useActiveWorkspaceSelection();
-  const match = /^\/h\/([^/]+)/.exec(pathname)?.[1];
-  const serverId = match
-    ? decodeURIComponent(match)
-    : (selection?.serverId ?? hosts[0]?.serverId ?? "");
+  const serverId = useShownHostId(pathname);
   const entries = useBuiltinClientContributions(serverId);
   const features = useServerFeatures(serverId);
   const info = useSessionStore((state) => state.sessions[serverId]?.serverInfo);

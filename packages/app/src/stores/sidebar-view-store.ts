@@ -22,20 +22,18 @@ interface SidebarViewStoreState {
   // Empty means "all hosts". A non-empty list pins the sidebar to those hosts. Only the user
   // changes it, from the display menu (spec 39.3.1).
   hostFilters: string[];
-  /** The host the sidebar footer shows, kept apart from the filter. Null until one is chosen. */
+  /** The host the user is on, kept apart from the filter: chosen in the sidebar or visited last. */
   currentHost: string | null;
   toggleBackground: () => void;
   setGroupMode: (mode: SidebarGroupMode) => void;
   toggleHostFilter: (serverId: string) => void;
   clearHostFilters: () => void;
   /**
-   * Navigation arrived on a host (a notification, the footer's host picker, a plugin, a link).
-   * Makes it the footer's host and, when a filter is on that leaves it out, adds it to the filter.
+   * Navigation arrived on a host (a notification, the sidebar's host picker, a plugin, a link).
+   * Makes it the current host and, when a filter is on that leaves it out, adds it to the filter.
    * Never narrows the filter.
    */
   focusHost: (serverId: string) => void;
-  /** A filter that is on and leaves this host out gets it added; otherwise nothing changes. */
-  includeHostInFilter: (serverId: string) => void;
   reconcileHostFilters: (serverIds: readonly string[]) => void;
 }
 
@@ -155,14 +153,11 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
         })),
       clearHostFilters: () => set({ hostFilters: [] }),
       focusHost: (serverId) =>
-        set((state) => ({
-          currentHost: serverId,
-          hostFilters: withHost(state.hostFilters, serverId),
-        })),
-      includeHostInFilter: (serverId) =>
         set((state) => {
           const hostFilters = withHost(state.hostFilters, serverId);
-          return hostFilters === state.hostFilters ? state : { hostFilters };
+          return state.currentHost === serverId && hostFilters === state.hostFilters
+            ? state
+            : { currentHost: serverId, hostFilters };
         }),
       reconcileHostFilters: (serverIds) =>
         set((state) => {
