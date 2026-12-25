@@ -1,4 +1,8 @@
-import { router, useGlobalSearchParams } from "../../../packages/app/src/plugins/builtin/host-api";
+import {
+  leaveSection,
+  router,
+  useGlobalSearchParams,
+} from "../../../packages/app/src/plugins/builtin/host-api";
 import { memo, useCallback, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -163,14 +167,13 @@ export function SidebarArgoCdNav({
 
   const showAll = useCallback(() => router.push(buildArgoCdRoute(serverId)), [serverId]);
   // The section owns the column, so leaving it is explicit (like the Servers nav).
-  const leave = useCallback(() => router.push("/"), []);
 
   return (
     <View style={styles.root} testID="sidebar-argocd-nav-panel">
       <View style={styles.header}>
         <Pressable
           style={styles.back}
-          onPress={leave}
+          onPress={leaveSection}
           accessibilityRole="button"
           accessibilityLabel="Leave Argo CD"
           testID="sidebar-argocd-leave"

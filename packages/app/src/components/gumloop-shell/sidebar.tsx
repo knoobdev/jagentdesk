@@ -1,9 +1,10 @@
 import { connectionStatusLabel } from "./connection-status-label";
 import { builtinClientRegistry } from "@/plugins/builtin/loaded";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { openSettingsFromSidebar } from "@/navigation/settings-navigation";
 import { getSettingsSidebarReturn } from "@/navigation/settings-presentation/session";
-import { getLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import { getLastWorkspaceSelection, openHost } from "@/stores/navigation-active-workspace-store";
 import { useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import { useWindowLayout, resolveDesktopDivisionLayout } from "@/window-layout";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -116,7 +117,7 @@ function NavRow({ item, onNavigate }: { item: AppNavItem; onNavigate: () => void
   const onPress = useCallback(() => {
     onNavigate();
     if (item.onPress) item.onPress();
-    else router.push(item.route);
+    else openHostRoute(item.route, "navigate");
   }, [item, onNavigate]);
   let label = item.label;
   // "Devices" is the Remote devices section (spec 45.1); simulators keep their own title.
@@ -181,7 +182,7 @@ function HostRow({ serverId }: { serverId: string }) {
   const select = useCallback(
     (id: string) => {
       focusHost(id);
-      router.push(`/h/${encodeURIComponent(id)}`);
+      openHost(id);
     },
     [focusHost],
   );
@@ -689,7 +690,7 @@ function DrillQuickSwitch({
         action: () => {
           onSelect();
           if (item.onPress) item.onPress();
-          else router.push(item.route);
+          else openHostRoute(item.route, "navigate");
         },
       }));
   }, [destinations, drill.kind, model.workspaceEntriesByKey, onSelect]);

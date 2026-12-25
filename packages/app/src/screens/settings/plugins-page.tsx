@@ -1,4 +1,5 @@
 import { BuiltinClientItems } from "@/plugins/builtin/surfaces";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import { BuiltinPluginsSection } from "@/plugins/builtin/settings-section";
 import { BotsAppSettingsSection } from "@/bots/settings/app-pane";
 import { formatPluginInstallation } from "@jagentdesk/protocol/plugin-source-reference";
@@ -8,7 +9,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { useRouter } from "expo-router";
 import { MoreHorizontal, Store, Trash2 } from "lucide-react-native";
 import { useMutation } from "@tanstack/react-query";
 import type { PluginListItem, PluginLogEntry } from "@jagentdesk/protocol/messages";
@@ -271,10 +271,9 @@ function PluginLogsSheet({
 
 export function HostPluginsPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
-  const router = useRouter();
   const openMarketplace = useCallback(() => {
-    router.push(buildMarketplaceRoute(serverId));
-  }, [router, serverId]);
+    openHostRoute(buildMarketplaceRoute(serverId));
+  }, [serverId]);
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "pluginManagement");

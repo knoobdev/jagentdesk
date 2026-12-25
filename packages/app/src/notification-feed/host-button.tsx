@@ -5,6 +5,7 @@ import { router, type Href } from "expo-router";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { openHostRoute } from "@/navigation/workspace-route-navigation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -55,7 +56,7 @@ export function NotificationsHostButton({
   }, [onNavigate]);
   const openPage = useCallback(() => {
     onNavigate();
-    router.push(buildHostNotificationsRoute(serverId) as Href);
+    openHostRoute(buildHostNotificationsRoute(serverId) as Href);
   }, [onNavigate, serverId]);
   if (!supported) return <BellButton count={0} onPress={openSettings} />;
   if (compact) return <BellWithBadge serverId={serverId} onPress={openPage} />;
