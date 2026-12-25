@@ -114,6 +114,7 @@ describe("dock chat session", () => {
   it("uses one workspace when the first create fails and the second send succeeds", async () => {
     const session = freshSession();
     const createWorkspace = vi.fn(async () => ({ workspaceId: "ws-1", cwd: "/repo-ws-1" }));
+    const listed = (workspaceId: string) => workspaceId === "ws-1";
     const createAgent = vi
       .fn<(options: CreateAgentRequestOptions) => Promise<AgentSnapshotPayload>>()
       .mockRejectedValueOnce(new Error("Provider could not start"))
@@ -123,7 +124,8 @@ describe("dock chat session", () => {
         options: { provider: "mock", cwd: "/repo", initialPrompt: "hi" },
         persistPreferences: async () => {},
         encodeImages: async () => undefined,
-        createWorkspace: (input) => dockChatWorkspace(session, input.cwd, () => createWorkspace()),
+        createWorkspace: (input) =>
+          dockChatWorkspace(session, input.cwd, () => createWorkspace(), listed),
         createAgent,
       });
 
@@ -142,10 +144,32 @@ describe("dock chat session", () => {
       made += 1;
       return { workspaceId: `ws-${made}`, cwd: `/ws-${made}` };
     };
-    await dockChatWorkspace(session, "/repo-a", create);
-    await expect(dockChatWorkspace(session, "/repo-b", create)).resolves.toEqual({
+    await dockChatWorkspace(session, "/repo-a", create, () => true);
+    await expect(dockChatWorkspace(session, "/repo-b", create, () => true)).resolves.toEqual({
       workspaceId: "ws-2",
       cwd: "/ws-2",
     });
+  });
+
+  it("makes a new workspace when the host no longer lists the failed attempt's one", async () => {
+    const session = freshSession();
+    let made = 0;
+    const create = async () => {
+      made += 1;
+      return { workspaceId: `ws-${made}`, cwd: `/ws-${made}` };
+    };
+    const hostWorkspaces = new Set<string>();
+    const listed = (workspaceId: string) => hostWorkspaces.has(workspaceId);
+
+    const first = await dockChatWorkspace(session, "/repo", create, listed);
+    hostWorkspaces.add(first.workspaceId);
+    // The create failed; the user archived that workspace before sending again.
+    hostWorkspaces.delete(first.workspaceId);
+    const second = await dockChatWorkspace(session, "/repo", create, listed);
+    expect(second).toEqual({ workspaceId: "ws-2", cwd: "/ws-2" });
+    hostWorkspaces.add(second.workspaceId);
+    // Still listed: the next send after another failure uses it again.
+    await expect(dockChatWorkspace(session, "/repo", create, listed)).resolves.toBe(second);
+    expect(made).toBe(2);
   });
 });
