@@ -68,14 +68,14 @@ Anyone who builds software:
 3. **The daemon as infrastructure.** Server/client architecture enables deployment anywhere.
 4. **Open source outlasts funding.** Open source communities are resilient. Contributors become advocates.
 
-## Current state (v0.15.0)
+## Current state (v0.16.0)
 
 - Desktop (Electron), mobile (iOS/Android, Expo 57 / React Native 0.86), web, CLI
 - Built-in providers: Claude Code (Agent SDK), Codex (app-server), GitHub Copilot (ACP), OpenCode, Pi, OMP. More ship as bundled provider plugins, plus a one-click ACP catalog and custom ACP or API providers ([providers.md](providers.md), [custom-providers.md](custom-providers.md))
 - Gumloop look: one desktop sidebar, a drawer on phones, and Settings grouped into tiles on phones ([themes.md](themes.md)). Settings follow Paseo 0.17.6's map: **This device** (stored on the device you hold) and **Host** (the daemon's settings)
 - Features are built-in plugins that each host turns on or off under Settings → Host → Plugins: Docker, Kubernetes, Databases, Argo CD, SSH servers, Remote tasks, Custom API providers, Jira, Forge Hub, Devices & simulators, Sideload, Workbench, Skills, Spec mode, Insights, Memory and Bots. Autonomous run, Session sharing and Agentic browser start off ([builtin-plugins.md](builtin-plugins.md))
 - Remote access over the embedded Tailscale listener or the end-to-end encrypted relay ([relay.md](relay.md)). New devices pair by comparing a six-digit code on both screens ([permissions.md](permissions.md#device-pairing))
-- Connected hosts: link two daemons with one tap; their agents find, message and start each other across hosts, and paired devices reach the linked host ([connected-hosts.md](connected-hosts.md))
+- Connected hosts: link two daemons with one tap; their agents find, message and start each other across hosts, paired devices reach the linked host, and the agents panel has one tab per host ([connected-hosts.md](connected-hosts.md))
 - Agents keep their context: switch an agent to another provider mid-conversation with a structured handoff, fail over when a provider hits its usage limit, start children on other providers ([cross-provider-continuity.md](cross-provider-continuity.md)), and re-ground after compaction with cited lessons that become project rules only after approval ([durable-context.md](durable-context.md))
 - Memory: project and global memories agents save and recall through local full-text search, with no extra model calls ([memory.md](memory.md))
 - Bots laid out and run like Orca's: a Bots section in the sidebar, a bot page with its Home Chat and a Home · Connectors · Chats · Files panel, workers in their own worktrees, items with quick answers, Look around and Tidy memory, automations on the shared Schedules list, templates and Hand to bot. Bots are reachable from GitHub, GitLab, Telegram and Slack through the relay, and shareable by link once the relay Worker has its R2 bucket ([bots.md](bots.md))
@@ -87,6 +87,7 @@ Anyone who builds software:
 - Sentry built-in plugin (off by default): agents search issues, read stack traces, traces, releases and crons, and triage behind permission cards; sign in from the system browser or with an auth token; a cockpit modelled on Sentry's own pages ([sentry.md](sentry.md))
 - Remote devices (on by default): device agents for Windows, macOS, Linux and Android (iPhone through a Mac/Linux host) connect out to the relay; agents control the screen, run a shell and move files both ways with the owner's consent ([remote-devices.md](remote-devices.md))
 - Remote devices live view like remote desktop software: H.264 from the OS encoder (Linux: one-click OpenH264 from Cisco), pointer drawn in the app, two-way clipboard, typing straight into the device; each device page has its own agent chat; you and the agent control the device together
+- Tools that act on a remote machine can be approved once, for the chat, or always for that machine ([remote-approvals.md](remote-approvals.md))
 - MCP Manager (on by default): agents find, install (with your approval), connect and use any MCP server on every provider; Settings → Host → MCP servers
 - Agent progress board and detached-process view: what an agent and the coders it launched are doing, without asking
 - Worktrees built-in plugin (on by default): every worktree with who made it, size and status, remove and clean up; an agent shows its worktrees

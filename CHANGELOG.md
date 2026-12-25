@@ -1,9 +1,19 @@
 # Changelog
 
 All notable changes to JAgentDesk are documented here. JAgentDesk versions its
-own release line (now `0.15.0`); the many `v0.1.x`–`v1.0.x` tags in history are
+own release line (now `0.16.0`); the many `v0.1.x`–`v1.0.x` tags in history are
 inherited from the upstream [Paseo](https://github.com/getpaseo/paseo) fork and
 do not correspond to JAgentDesk releases.
+
+## v0.16.0 — 2026-12-25
+
+Speed and stability across linked hosts. The app keeps one workspace screen instead of stacking a hidden
+copy on every trip from Settings or Devices, long chats open without freezing the daemon or the app, and
+hidden long chats leave memory and come back where you left them. The first message shows at once in every
+built-in chat, a subagent's thought is one "Thinking" row, and only open subagents stream their text. The
+daemon no longer stops when a paired device refuses a shell request. The agents panel has one tab per host,
+the project list never filters itself, agents created on another host show there at once, and remote-machine
+tools can be approved once, in the chat, or always. Full notes: [docs/releases/v0.16.0.md](docs/releases/v0.16.0.md).
 
 ## v0.15.0 — 2026-12-24
 
