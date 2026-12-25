@@ -84,6 +84,24 @@ export class AgentTimelineStore {
     return this.timeline.readRows(root(agentId));
   }
 
+  /** The first `limit` (all when absent) active rows anchored at or after `fromSeq`. */
+  getRowsFrom(agentId: string, fromSeq: number, limit?: number): ProjectedTimelineRow[] {
+    return this.timeline.readRowsFrom(root(agentId), fromSeq, limit);
+  }
+
+  /** See `AgentTimelineBackend.firstRowTouchedAfter`. */
+  firstRowTouchedAfter(agentId: string, seq: number): number | null {
+    return this.timeline.firstRowTouchedAfter(root(agentId), seq);
+  }
+
+  /** The newest row of an item type, read without the other rows. */
+  getLastRowOfType(
+    agentId: string,
+    itemType: AgentTimelineItem["type"],
+  ): ProjectedTimelineRow | null {
+    return this.timeline.lastRowOfType(root(agentId), itemType);
+  }
+
   /** The user prompt rows, read without the rest of the history. */
   getPromptRows(agentId: string): ProjectedTimelineRow[] {
     return this.timeline.readPromptRows(root(agentId));
@@ -122,6 +140,12 @@ export class AgentTimelineStore {
   getHead(agentId: string): { epoch: string; seq: number } {
     const head = this.requireHead(agentId);
     return { epoch: head.epoch, seq: head.seq };
+  }
+
+  /** The head with the rewinds applied so far; a rewind changes rows without a new epoch. */
+  getVersionedHead(agentId: string): { epoch: string; seq: number; retirementCount: number } {
+    const head = this.requireHead(agentId);
+    return { epoch: head.epoch, seq: head.seq, retirementCount: head.retirementCount };
   }
 
   fetch(agentId: string, options?: AgentTimelineFetchOptions): AgentTimelineFetchResult {

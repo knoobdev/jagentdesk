@@ -106,6 +106,7 @@ import {
   SessionContinuity,
 } from "./session-ledger/session-continuity.js";
 import { handoffBudgetTokens } from "./session-ledger/ledger-render.js";
+import { LedgerFactsCache } from "./session-ledger/ledger-facts-cache.js";
 import { DurableContext } from "./durable-context/durable-context.js";
 import { agentIdentityInstruction, LESSON_INSTRUCTION } from "./durable-context/instructions.js";
 import { agentShimEnv } from "../agent-browser-shim/install.js";
@@ -1545,6 +1546,7 @@ export class AgentManager {
   private readonly onUsageBilled?: AgentManagerOptions["onUsageBilled"];
 
   private readonly continuity: SessionContinuity;
+  private readonly ledgerFacts: LedgerFactsCache;
   /** ADR-0073: the board the agent reports and what the daemon infers. */
   readonly progress: AgentProgressService;
   /** ADR-0073 §6–7: processes the agent left running detached, found by its id. */
@@ -1600,6 +1602,12 @@ export class AgentManager {
     this.setOperatorContext(options.operatorContext);
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
     this.continuity = createSessionContinuity(options);
+    this.ledgerFacts = new LedgerFactsCache({
+      head: (agentId) => this.timelineStore.getVersionedHead(agentId),
+      firstRowTouchedAfter: (agentId, seq) => this.timelineStore.firstRowTouchedAfter(agentId, seq),
+      readRows: (agentId, fromSeqStart, limit) =>
+        this.timelineStore.getRowsFrom(agentId, fromSeqStart, limit ?? undefined),
+    });
     this.detached = this.createDetachedService(options);
     this.progress = this.createProgressService(options);
     this.durable = new DurableContext({
@@ -4260,7 +4268,6 @@ export class AgentManager {
   private async autoRolloverSnapshot(agentId: string): Promise<AutoRolloverSnapshot | null> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
-    const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
     const state = await this.registry?.get(agentId);
     const usage = agent.lastUsage;
     const usageTokens =
@@ -4283,10 +4290,10 @@ export class AgentManager {
       lastTurnEndedAtMs: this.autoRolloverTurnEndedAt.get(agentId) ?? null,
       contextUsedTokens: usageTokens,
       contextWindowTokens,
-      ledgerFresh: await this.isLedgerFresh(agentId, rows),
+      ledgerFresh: await this.isLedgerFresh(agentId),
       autoRolloverState,
       turnsSinceAutoRollover: autoRolloverState
-        ? countUserTurns(rows, autoRolloverState.seq)
+        ? this.countUserTurnsAfter(agentId, autoRolloverState.seq)
         : null,
     };
   }
@@ -4296,17 +4303,9 @@ export class AgentManager {
    * seq) sits at or after the last turn that used a tool. Turns without tool calls cannot
    * make file/command state stale, so with no tool call at all the ledger counts as fresh.
    */
-  private async isLedgerFresh(
-    agentId: string,
-    rows: readonly LedgerTimelineRow[],
-  ): Promise<boolean> {
-    let lastToolCallSeq: number | null = null;
-    for (let index = rows.length - 1; index >= 0; index -= 1) {
-      if (rows[index].item.type === "tool_call") {
-        lastToolCallSeq = rows[index].seq;
-        break;
-      }
-    }
+  private async isLedgerFresh(agentId: string): Promise<boolean> {
+    // The newest tool call row, read alone: the chip's poll must not read the whole history.
+    const lastToolCallSeq = this.timelineStore.getLastRowOfType(agentId, "tool_call")?.seq ?? null;
     if (lastToolCallSeq == null) return true;
     const ledger = await this.continuity.read(agentId);
     const noteSeqs: number[] = [];
@@ -4319,6 +4318,11 @@ export class AgentManager {
     }
     const lastLedgerSeq = noteSeqs.length > 0 ? Math.max(...noteSeqs) : 0;
     return lastLedgerSeq >= lastToolCallSeq;
+  }
+
+  /** User prompt rows after `afterSeq`, read without the rest of the history. */
+  private countUserTurnsAfter(agentId: string, afterSeq: number): number {
+    return countUserTurns(this.timelineStore.getPromptRows(agentId), afterSeq);
   }
 
   /** The agent's failover, auto-rollover and child-provider settings: its own override, else the host's. */
@@ -4636,15 +4640,20 @@ export class AgentManager {
     return result;
   }
 
+  /**
+   * The Ledger tab's view. Old apps poll it every 30 s per open chat, so it reads only what the
+   * timeline gained since the last read (spec 47 B12): a 20,000-row agent rebuilt from every row
+   * blocked the daemon for 2 s each time.
+   */
   async getSessionLedger(agentId: string): Promise<SessionLedgerView> {
     const agent = this.requireAgent(agentId);
-    const rows = this.fetchTimeline(agentId, { direction: "tail", limit: 0 }).rows;
+    const facts = await this.ledgerFacts.read(agentId, agent.cwd);
     const [ledger, markdown, record] = await Promise.all([
       this.continuity.read(agentId),
       this.continuity.renderMarkdown({
         agentId,
         cwd: agent.cwd,
-        rows,
+        facts,
         title: agent.config.title ?? null,
       }),
       this.registry?.get(agentId),
@@ -4665,7 +4674,7 @@ export class AgentManager {
       provider: agent.provider,
       model: agent.config.model ?? agent.runtimeInfo?.model ?? null,
       sessionId: agent.persistence?.sessionId ?? null,
-      turns: (previousCurrent?.turns ?? 0) + countUserTurns(rows, enteredAtSeq),
+      turns: (previousCurrent?.turns ?? 0) + this.countUserTurnsAfter(agentId, enteredAtSeq),
       lastUsedAt: (agent.lastUserMessageAt ?? agent.updatedAt).toISOString(),
       current: true,
     });
@@ -6917,6 +6926,8 @@ export class AgentManager {
   /** Removes the agent's history and its provider children's for good. */
   async deleteCommittedTimeline(agentId: string): Promise<void> {
     this.timelineStore.delete(agentId);
+    this.ledgerFacts.forget(agentId);
+    this.continuity.forgetView(agentId);
   }
 
   /**
