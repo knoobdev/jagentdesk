@@ -1089,17 +1089,19 @@ function appendThought(
   return [...state, item];
 }
 
+// Runs after nearly every stream event, so it must not copy the timeline when nothing is
+// loading: a 5,000-row page hydrated event by event made opening a long agent spend most of
+// its time copying arrays here (spec 47.2 B11).
 function finalizeActiveThoughts(state: StreamItem[]): StreamItem[] {
-  let mutated = false;
-  const nextState = state.map((entry) => {
+  let nextState: StreamItem[] | null = null;
+  for (let index = 0; index < state.length; index += 1) {
+    const entry = state[index]!;
     if (entry.kind === "thought" && entry.status !== "ready") {
-      mutated = true;
-      return markThoughtReady(entry);
+      nextState ??= state.slice();
+      nextState[index] = markThoughtReady(entry);
     }
-    return entry;
-  });
-
-  return mutated ? nextState : state;
+  }
+  return nextState ?? state;
 }
 
 export function streamTimelineItemIdentity(item: StreamItem): string | null {
@@ -1691,14 +1693,19 @@ function applyTimelineTurnId(
     return reconcileCanonicalUserTurnMembership(items, clientMessageId, event.turnId);
   }
 
-  if (!event.turnId || items === previous) return items;
+  const turnId = event.turnId;
+  if (!turnId || items === previous) return items;
   // Assign membership only to rows written by this event, before finalizing
   // unrelated reasoning rows. Late lifecycle updates can replace an earlier row.
-  return items.map((item, index) =>
-    item === previous[index] || item.turnId === event.turnId
-      ? item
-      : ({ ...item, turnId: event.turnId } as StreamItem),
-  );
+  // `items` is already a new array, so it is copied only when a row needs the turn id.
+  let next: StreamItem[] | null = null;
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]!;
+    if (item === previous[index] || item.turnId === turnId) continue;
+    next ??= items.slice();
+    next[index] = { ...item, turnId } as StreamItem;
+  }
+  return next ?? items;
 }
 
 function reconcileCanonicalUserTurnMembership(
