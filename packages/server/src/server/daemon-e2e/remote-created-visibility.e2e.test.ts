@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
@@ -38,6 +39,12 @@ async function startDaemon(staticDir: string): Promise<DaemonTestContext> {
   return ctx;
 }
 
+async function restartDaemon(staticDir: string): Promise<DaemonTestContext> {
+  await ctx?.cleanup();
+  ctx = undefined;
+  return startDaemon(staticDir);
+}
+
 async function directory(name: string): Promise<string> {
   const dir = path.join(root, name);
   await mkdir(dir, { recursive: true });
@@ -48,6 +55,41 @@ async function listed(client: DaemonTestContext["client"]) {
   const agents = (await client.fetchAgents()).entries.map(({ agent }) => agent.id);
   const workspaces = (await client.fetchWorkspaces()).entries.map((entry) => entry.id);
   return { agents, workspaces };
+}
+
+const home = () => path.join(root, ".jagentdesk");
+
+function agentRecordFile(agentId: string): string {
+  const base = path.join(home(), "agents");
+  for (const entry of readdirSync(base, { withFileTypes: true })) {
+    const candidate = path.join(base, entry.name, `${agentId}.json`);
+    if (entry.isDirectory() && existsSync(candidate)) return candidate;
+  }
+  throw new Error(`No stored record for ${agentId}`);
+}
+
+/** Rewrites stored records while the daemon is stopped, the way an older version left them. */
+async function storeAsOlderVersion(input: {
+  agentId: string;
+  workspaceId: string;
+  labels?: Record<string, string>;
+  workspaceBackground: boolean;
+}): Promise<void> {
+  const agentFile = agentRecordFile(input.agentId);
+  const agent = JSON.parse(await readFile(agentFile, "utf8"));
+  await writeFile(
+    agentFile,
+    JSON.stringify({ ...agent, background: true, labels: { ...agent.labels, ...input.labels } }),
+  );
+  const workspacesFile = path.join(home(), "projects", "workspaces.json");
+  const workspaces = JSON.parse(await readFile(workspacesFile, "utf8")) as Array<{
+    workspaceId: string;
+    background?: boolean;
+  }>;
+  const stored = workspaces.find((workspace) => workspace.workspaceId === input.workspaceId);
+  if (!stored) throw new Error(`No stored workspace ${input.workspaceId}`);
+  stored.background = input.workspaceBackground;
+  await writeFile(workspacesFile, JSON.stringify(workspaces));
 }
 
 test("an older laptop's hidden create without workspaceId shows the agent and its workspace", async () => {
@@ -96,3 +138,42 @@ test("an older laptop's hidden create into a new worktree shows the agent and it
   expect(agents).toContain(fromLaptop.id);
   expect(workspaces).toContain(fromLaptop.workspaceId);
 }, 60_000);
+
+test("a stored hidden pair from another host shows after a restart, once; a same-host pair stays hidden", async () => {
+  const fromLaptopDir = await directory("from-laptop");
+  const hereDir = await directory("hidden-here");
+  const { client } = await startDaemon(fromLaptopDir);
+  const fromLaptop = await client.createAgent({ provider: "codex", cwd: fromLaptopDir });
+  const hiddenHere = await client.createAgent({ provider: "codex", cwd: hereDir });
+  await ctx!.cleanup();
+  ctx = undefined;
+  await storeAsOlderVersion({
+    agentId: fromLaptop.id,
+    workspaceId: fromLaptop.workspaceId!,
+    labels: FROM_LAPTOP,
+    workspaceBackground: true,
+  });
+  await storeAsOlderVersion({
+    agentId: hiddenHere.id,
+    workspaceId: hiddenHere.workspaceId!,
+    workspaceBackground: true,
+  });
+
+  const afterUpdate = await listed((await startDaemon(fromLaptopDir)).client);
+  expect(afterUpdate.agents).toContain(fromLaptop.id);
+  expect(afterUpdate.workspaces).toContain(fromLaptop.workspaceId);
+  expect(afterUpdate.agents).not.toContain(hiddenHere.id);
+  expect(afterUpdate.workspaces).not.toContain(hiddenHere.workspaceId);
+
+  // Hidden again later (by hand here): the next start leaves it alone.
+  await ctx!.cleanup();
+  ctx = undefined;
+  await storeAsOlderVersion({
+    agentId: fromLaptop.id,
+    workspaceId: fromLaptop.workspaceId!,
+    labels: FROM_LAPTOP,
+    workspaceBackground: true,
+  });
+  const later = await listed((await restartDaemon(fromLaptopDir)).client);
+  expect(later.workspaces).not.toContain(fromLaptop.workspaceId);
+}, 90_000);

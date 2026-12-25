@@ -299,6 +299,7 @@ import { createSshTerminalManager } from "../terminal/ssh-terminal-manager.js";
 import { SshService } from "./ssh/ssh-service.js";
 import { removeRetiredFigmaData } from "./retired-figma-data.js";
 import { removeRetiredFigcraftData } from "./retired-figcraft-data.js";
+import { showRemoteCreatedWorkspaces } from "./agent/show-remote-created-workspaces.js";
 import { SshModules } from "./ssh/ssh-modules.js";
 import { SshModules as SshServerModules } from "./ssh/modules.js";
 import { applyTerminalAgentHookSetting } from "../terminal/agent-hooks/terminal-agent-hook-setting.js";
@@ -1403,6 +1404,13 @@ export async function createJAgentDeskDaemon(
     agentStorage,
   );
   await agentStorage.initialize();
+  await showRemoteCreatedWorkspaces({
+    serverId,
+    agents: await agentStorage.list(),
+    workspaceRegistry,
+    statePath: path.join(config.jagentdeskHome, "projects", "shown-remote-created-workspaces.json"),
+    logger,
+  });
   // The host capability probe is created with the WebSocket server below and assigned there.
   let daemonHostCapabilities: HostCapabilityService | null = null;
 
