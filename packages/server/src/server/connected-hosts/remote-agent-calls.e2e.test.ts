@@ -170,6 +170,11 @@ afterAll(async () => {
   await rm(work, { recursive: true, force: true });
 }, 30000);
 
+/** A command that runs until the file exists. It also ends with the test's folder, so it never outlives the test. */
+function waitForFile(path: string): string {
+  return `while [ -d ${work} ] && [ ! -f ${path} ]; do sleep 0.1; done`;
+}
+
 test("A39.9: an agent on A lists and prompts an old agent on B and gets a finish notice naming B", async () => {
   const hosts = await agentCall("list_hosts", {});
   expect(hosts.failed).toBe(false);
@@ -248,7 +253,7 @@ test("two calls to the same target keep one entry that goes running to finished"
   const sent = await agentCall("send_agent_prompt", {
     serverId: serverIdB,
     agentId: oldAgentId,
-    prompt: `Run shell: while [ ! -f ${flag} ]; do sleep 0.1; done`,
+    prompt: `Run shell: ${waitForFile(flag)}`,
     notifyOnFinish: false,
   });
   expect(sent.failed).toBe(false);
@@ -271,7 +276,7 @@ test("stopping B mid-turn makes the entry host unavailable, never finished, and 
   const sent = await agentCall("send_agent_prompt", {
     serverId: serverIdB,
     agentId: sleeper.id,
-    prompt: `Run shell: while [ ! -f ${join(work, "never")} ]; do sleep 0.1; done`,
+    prompt: `Run shell: ${waitForFile(join(work, "never"))}`,
   });
   expect(sent.failed).toBe(false);
   await expect
