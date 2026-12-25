@@ -69,12 +69,15 @@ function trackItemActivityMs(item: TrackItem): number {
   return item.row.updatedAt.getTime();
 }
 
-/** Needs permission, then running, then everything else; most recent activity first in each. */
+/**
+ * Needs permission, failed, running, then everything else; most recent activity first in each.
+ * Failed goes above running because the pill counts "1 failed" out of a long fan-out, and that
+ * child has to be in sight when the panel opens.
+ */
 function orderRank(item: TrackItem): number {
   const bucket = trackItemBucket(item);
-  if (bucket === "needs_input") return 0;
-  if (bucket === "running") return 1;
-  return 2;
+  const rank = ATTENTION_ORDER.findIndex((attention) => attention === bucket);
+  return rank === -1 ? ATTENTION_ORDER.length : rank;
 }
 
 export function orderTrackItems(items: readonly TrackItem[]): TrackItem[] {

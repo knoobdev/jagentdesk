@@ -131,7 +131,7 @@ describe("buildTrackTabs", () => {
     expect(tabs.map((tab) => tab.label)).toEqual([LOCAL, "bravo", "charlie", "zulu"]);
   });
 
-  it("orders a tab: needs permission, running, then the rest by latest activity", () => {
+  it("orders a tab: needs permission, failed, running, then the rest by latest activity", () => {
     const tabs = buildTrackTabs({
       serverId: LOCAL,
       rows: [
@@ -144,13 +144,13 @@ describe("buildTrackTabs", () => {
       remoteCalls: [],
       hostLabel: NO_LABELS,
     });
-    expect(ids(tabs[0])).toEqual(["asking", "running", "new-idle", "failed", "old-idle"]);
+    expect(ids(tabs[0])).toEqual(["asking", "failed", "running", "new-idle", "old-idle"]);
   });
 
-  it("lists a fan-out's child that just failed above the ones that finished earlier", () => {
+  it("lists a fan-out's failed child first, however long ago it failed", () => {
     const fanOut = Array.from({ length: 64 }, (_, index) =>
       index === 31
-        ? providerChild("failed", "failed", 1_000)
+        ? providerChild("failed", "failed", 0)
         : providerChild(`done-${index}`, "completed", index),
     );
     const tabs = buildTrackTabs({

@@ -453,7 +453,7 @@ parentAgentId === thisAgent.id  AND  !archivedAt
 
 Children on other hosts and agents this one called there sit in the same panel under per-host tabs;
 see [connected-hosts.md](connected-hosts.md#in-the-app). Within a tab the order is needs
-permission, running, then most recent activity.
+permission, failed, running, then most recent activity.
 
 Clicking either kind opens a workspace tab. A JAgentDesk subagent tab is a normal interactive agent pane. A provider subagent tab is a read-only timeline pane with no composer, archive, detach, rewind, or fork actions. Both panes use `AgentStreamView`, so message, reasoning, tool-call, and layout rendering stay identical.
 
