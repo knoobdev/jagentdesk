@@ -1,4 +1,5 @@
 import { useAgentCommandEditingSession } from "@/agent-commands";
+import { useHoldChatMounted } from "@/panels/resident-chat-gate";
 import { pasteLinkedClipboardText } from "@/composer/pasted-text";
 import {
   useComposerEditingSession,
@@ -1685,6 +1686,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       isDictationProcessing,
       dictationStatus,
     );
+    // A recording or a transcript not yet in the text lives only here: keep a hidden chat mounted.
+    useHoldChatMounted(voiceServerId, voiceAgentId, showDictationOverlay);
     const showRealtimeOverlay = isRealtimeVoiceForCurrentAgent;
     const showOverlay = showDictationOverlay || showRealtimeOverlay;
     const surfacePresentation = resolveComposerSurfacePresentation(showOverlay);

@@ -1,4 +1,5 @@
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
+import { useHoldChatMounted } from "@/panels/resident-chat-gate";
 import { offerToStopDetached } from "@/detached/stop-with-agent";
 import { type AutocompleteOption } from "@/components/ui/autocomplete";
 import { ComposerRecall } from "@/composer/recall";
@@ -2574,6 +2575,8 @@ function ComposerContentImpl({
     isProcessing || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
   const isSubmitDisabled =
     isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
+  // An upload or a send lives only in this component: a hidden chat holding one stays mounted.
+  useHoldChatMounted(serverId, agentId, isSubmitLoadingVisible);
 
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the
