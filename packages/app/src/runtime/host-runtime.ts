@@ -2878,10 +2878,17 @@ export class HostRuntimeStore {
     }
     const host = next.find((entry) => entry.serverId === serverId);
     if (!host) return;
-    if (host.lastConnectionId === snapshot.activeConnectionId && next === this.hosts) return;
+    // Pairing only knows the host's ID. Until someone names the host, it takes the machine's name.
+    const label = (host.label === serverId && info.hostname?.trim()) || host.label;
+    if (
+      host.lastConnectionId === snapshot.activeConnectionId &&
+      host.label === label &&
+      next === this.hosts
+    )
+      return;
     next = next.map((entry) =>
       entry.serverId === serverId
-        ? { ...entry, lastConnectionId: snapshot.activeConnectionId }
+        ? { ...entry, label, lastConnectionId: snapshot.activeConnectionId }
         : entry,
     );
     this.setHostsAndSync(next);

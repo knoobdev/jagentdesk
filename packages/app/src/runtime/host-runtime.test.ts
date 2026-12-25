@@ -3649,13 +3649,13 @@ describe("HostRuntimeStore host discovery (spec 39 §6, A39.14)", () => {
     endpoint: "a.lan:6767",
   };
 
-  async function bootWithOrigin(extraHosts: HostProfile[] = []) {
+  async function bootWithOrigin(extraHosts: HostProfile[] = [], originLabel = "A") {
     const origin = new DiscoveringClient();
     const storage = createMemoryHostRuntimeStorage({
       "@jagentdesk:daemon-registry": JSON.stringify([
         makeHost({
           serverId: "srv_a",
-          label: "A",
+          label: originLabel,
           connections: [originConnection],
           preferredConnectionId: originConnection.id,
         }),
@@ -3690,6 +3690,16 @@ describe("HostRuntimeStore host discovery (spec 39 §6, A39.14)", () => {
       .getHosts()
       .find((entry) => entry.serverId === serverId)
       ?.connections.map((connection) => connection.id) ?? null;
+
+  it("names a host that only has its ID after its machine, and keeps a name someone chose", async () => {
+    const paired = await bootWithOrigin([], "srv_a");
+    expect(paired.store.getHostLabel("srv_a")).toBe("a");
+    paired.store.syncHosts([]);
+
+    const named = await bootWithOrigin([], "Work laptop");
+    expect(named.store.getHostLabel("srv_a")).toBe("Work laptop");
+    named.store.syncHosts([]);
+  });
 
   it("drops a disabled host and brings it back when it is enabled again", async () => {
     const { store, origin } = await bootWithOrigin();

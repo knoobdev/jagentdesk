@@ -222,7 +222,7 @@ test.describe("New workspace entry points", () => {
       await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
       await expect(composer).toBeFocused();
 
-      await page.keyboard.press("ControlOrMeta+N");
+      await openNewWorkspaceProjectPickerWithShortcut(page);
       await chooseProjectWithKeyboard(page, projectA.projectDisplayName);
       await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);
       await expect(composer).toBeFocused();

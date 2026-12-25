@@ -32,36 +32,7 @@ export async function addOfflineHostAndReload(
     endpoint: "127.0.0.1:59999",
     nowIso: new Date().toISOString(),
   });
-
-  await page.evaluate(
-    ({ host, keys, primaryLabel }) => {
-      const nonce = localStorage.getItem(keys.nonce);
-      if (!nonce) {
-        throw new Error("Expected the e2e seed nonce before overriding the host registry.");
-      }
-      const raw = localStorage.getItem(keys.registry);
-      const registry: Array<{ serverId: string; label?: string }> = raw ? JSON.parse(raw) : [];
-      if (primaryLabel && registry[0]) {
-        registry[0].label = primaryLabel;
-      }
-      if (!registry.some((entry) => entry.serverId === host.serverId)) {
-        registry.push(host);
-      }
-      localStorage.setItem(keys.registry, JSON.stringify(registry));
-      localStorage.setItem(keys.disableSeedOnce, nonce);
-    },
-    {
-      host: offlineHost,
-      keys: {
-        registry: REGISTRY_KEY,
-        nonce: SEED_NONCE_KEY,
-        disableSeedOnce: DISABLE_DEFAULT_SEED_ONCE_KEY,
-      },
-      primaryLabel: input.primaryLabel,
-    },
-  );
-
-  await page.reload();
+  await addSeededHostsAndReload(page, [offlineHost], input.primaryLabel);
 }
 
 export async function addConnectedHostAndReload(
@@ -84,7 +55,14 @@ export async function addConnectedHostsAndReload(
       nowIso: new Date().toISOString(),
     }),
   );
+  await addSeededHostsAndReload(page, connectedHosts, options?.primaryLabel);
+}
 
+async function addSeededHostsAndReload(
+  page: Page,
+  seededHosts: Array<ReturnType<typeof buildSeededHost>>,
+  primaryHostLabel: string | undefined,
+): Promise<void> {
   await page.evaluate(
     ({ hosts, keys, primaryLabel }) => {
       const nonce = localStorage.getItem(keys.nonce);
@@ -101,15 +79,21 @@ export async function addConnectedHostsAndReload(
       }
       localStorage.setItem(keys.registry, JSON.stringify(registry));
       localStorage.setItem(keys.disableSeedOnce, nonce);
+      // The running app saves its own host list once it connects. Until the reload replaces this
+      // page, that save must not undo the hosts written above.
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key !== keys.registry) setItem.call(this, key, value);
+      };
     },
     {
-      hosts: connectedHosts,
+      hosts: seededHosts,
       keys: {
         registry: REGISTRY_KEY,
         nonce: SEED_NONCE_KEY,
         disableSeedOnce: DISABLE_DEFAULT_SEED_ONCE_KEY,
       },
-      primaryLabel: options?.primaryLabel,
+      primaryLabel: primaryHostLabel,
     },
   );
 
