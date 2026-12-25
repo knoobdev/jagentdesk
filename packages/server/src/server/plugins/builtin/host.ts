@@ -326,6 +326,11 @@ export interface BuiltinHostToolPermissionRequest {
   actions?: AgentPermissionAction[];
   /** Host changes the user decides themselves, even in an unattended mode. */
   alwaysAsk?: boolean;
+  /**
+   * The one remote machine the call acts on (ADR-0096): enables the standing approvals. Never
+   * for the device owner's consent or a sensitive on-screen action.
+   */
+  remoteTarget?: { key: string; label: string };
 }
 /**
  * Per-agent inputs available while a feature installs its tools into one agent's catalog.

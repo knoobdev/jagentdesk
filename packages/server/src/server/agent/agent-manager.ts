@@ -208,6 +208,15 @@ import { BackgroundWorkTimeline } from "./background-work/timeline.js";
 import { extractAttention, buildSessionConfig } from "../persistence-hooks.js";
 import { LaunchWrapUnsupportedError, ProviderOptionsValidationError } from "./provider-options.js";
 import { PermissionNotPendingError } from "./permission-not-pending-error.js";
+import {
+  REMOTE_APPROVAL_METADATA_KEY,
+  RemoteApprovalAccessDenied,
+  RemoteApprovalStore,
+  remoteApprovalActions,
+  standingScopeOf,
+  type RemoteApprovalRule,
+  type RemoteApprovalTarget,
+} from "./remote-approvals.js";
 import { applyRecordPatch } from "../record-patch.js";
 import {
   applyProviderOptionsPatch,
@@ -656,7 +665,44 @@ export interface AgentManagerOptions {
     agentId: string;
     expectedTurnId: string;
   }) => Promise<void>;
+  /** Standing approvals for remote-machine tools (ADR-0096); absent = every such tool asks. */
+  remoteApprovals?: RemoteApprovalStore;
   logger: Logger;
+}
+
+/** Who answers a permission card, for standing remote-machine approvals (ADR-0096 §4). */
+export interface PermissionResponseGrantor {
+  /** The answering session holds `daemon.manage`: it may change the host's policy. */
+  canManageHost: boolean;
+}
+
+export interface RespondToPermissionOptions {
+  /**
+   * Set only by a person's session answering a card. Without it a standing answer
+   * (`allow_chat`, `allow_always`) is refused: agents and automations cannot grant rules.
+   */
+  grantor?: PermissionResponseGrantor;
+}
+
+/** The host-tool request fields a caller passes to `requestHostToolPermission`. */
+export interface HostToolPermissionRequest {
+  name: string;
+  kind: string;
+  title?: string;
+  description?: string;
+  input?: Record<string, unknown>;
+  /** What the card shows under its description, instead of the raw input. */
+  detail?: ToolCallDetail;
+  metadata?: Record<string, unknown>;
+  actions?: AgentPermissionAction[];
+  /** Host settings changes the user decides themselves, even in an unattended mode. */
+  alwaysAsk?: boolean;
+  /**
+   * The one remote machine the call acts on (ADR-0096): the card offers the four standing
+   * actions and a matching rule answers it without a card. Never set for owner consent or a
+   * sensitive on-screen action.
+   */
+  remoteTarget?: RemoteApprovalTarget;
 }
 
 export type ActiveTurnSteerDispatchResult =
@@ -1578,9 +1624,18 @@ export class AgentManager {
     (response: AgentPermissionResponse) => void
   >();
 
+  /** Waiting remote-machine cards (ADR-0096), keyed by requestId. */
+  private readonly remoteApprovalCards = new Map<
+    string,
+    { agentId: string; target: RemoteApprovalTarget }
+  >();
+
+  private readonly remoteApprovals: RemoteApprovalStore | undefined;
+
   private acceptingAgentRegistrations = true;
 
   constructor(options: AgentManagerOptions) {
+    this.remoteApprovals = options.remoteApprovals;
     this.pluginLifecycle = options.pluginLifecycle;
     this.resolveJAgentDeskToolPolicy = options.resolveJAgentDeskToolPolicy ?? (() => undefined);
     this.resolveWorkspaceProjectResourceApproval = options.resolveWorkspaceProjectResourceApproval;
@@ -3732,6 +3787,7 @@ export class AgentManager {
     });
 
     await registry.upsert(archivedRecord);
+    await this.endChatRemoteApprovals(record.id);
     if (!record.archivedAt && !record.internal)
       this.pluginLifecycle?.emit("agent.archive.after", {
         agent: describeHookAgent(archivedRecord),
@@ -6217,22 +6273,41 @@ export class AgentManager {
     agentId: string,
     requestId: string,
     response: AgentPermissionResponse,
+    options?: RespondToPermissionOptions,
   ): Promise<AgentPermissionResult | void> {
     const agent = this.requireAgent(agentId);
 
     // Intercept host tool permissions before forwarding to agent session.
-    const hostResolve = this.hostToolPermissions.get(requestId);
-    if (hostResolve) {
-      this.hostToolPermissions.delete(requestId);
-      agent.pendingPermissions.delete(requestId);
-      this.dispatchStream(agentId, {
-        type: "permission_resolved",
-        provider: agent.session.provider,
-        requestId,
-        resolution: response,
-      });
-      this.emitState(agent);
-      hostResolve(response);
+    if (this.hostToolPermissions.has(requestId)) {
+      const remote = this.remoteApprovalCards.get(requestId);
+      const standing =
+        remote && response.behavior === "allow" ? standingScopeOf(response.selectedActionId) : null;
+      if (remote && standing) {
+        // ADR-0096 §4: checked before anything changes, so a refused answer leaves the card waiting.
+        if (!options?.grantor)
+          throw new RemoteApprovalAccessDenied(
+            "Only a person can allow a remote machine for later",
+          );
+        if (standing === "host" && !options.grantor.canManageHost)
+          throw new RemoteApprovalAccessDenied("Always allow needs permission to manage this host");
+        const rule = await this.remoteApprovals!.grant(
+          standing === "host" ? { kind: "host" } : { kind: "chat", agentId: remote.agentId },
+          remote.target,
+        );
+        this.logger.info(
+          {
+            agentId: remote.agentId,
+            targetKey: remote.target.key,
+            ruleId: rule.id,
+            scope: standing,
+          },
+          "Remote approval rule granted",
+        );
+        this.resolveHostToolPermission(agent, requestId, response);
+        await this.releaseCoveredRemoteCards(rule);
+        return;
+      }
+      this.resolveHostToolPermission(agent, requestId, response);
       return;
     }
 
@@ -6304,19 +6379,7 @@ export class AgentManager {
 
   async requestHostToolPermission(
     agentId: string,
-    request: {
-      name: string;
-      kind: string;
-      title?: string;
-      description?: string;
-      input?: Record<string, unknown>;
-      /** What the card shows under its description, instead of the raw input. */
-      detail?: ToolCallDetail;
-      metadata?: Record<string, unknown>;
-      actions?: AgentPermissionAction[];
-      /** Host settings changes the user decides themselves, even in an unattended mode. */
-      alwaysAsk?: boolean;
-    },
+    request: HostToolPermissionRequest,
   ): Promise<AgentPermissionResponse> {
     const agent = this.requireAgent(agentId);
     // Spec 33.7 ("Chế độ bypass được tôn trọng"): an unattended provider mode is the
@@ -6329,7 +6392,38 @@ export class AgentManager {
       );
       return { behavior: "allow" };
     }
+    // ADR-0096: a remote-machine call consults the standing rules first; `alwaysAsk` never does.
+    const remoteTarget =
+      !request.alwaysAsk && request.remoteTarget && this.remoteApprovals
+        ? { key: request.remoteTarget.key, label: request.remoteTarget.label }
+        : null;
+    if (remoteTarget) {
+      const decision = await this.remoteApprovals!.decide(
+        remoteTarget.key,
+        await this.chatLineage(agentId),
+      );
+      if (decision) {
+        // ADR-0096 §7: agent, tool, target and rule; never the command.
+        this.logger.info(
+          {
+            agentId,
+            tool: request.name,
+            targetKey: remoteTarget.key,
+            ruleId: decision.kind === "rule" ? decision.rule.id : "bypass",
+          },
+          "Auto-approved remote machine tool by a standing approval",
+        );
+        if (decision.kind === "rule") await this.remoteApprovals!.markUsed(decision.rule.id);
+        return { behavior: "allow" };
+      }
+    }
     const id = randomUUID();
+    let actions = request.actions;
+    let metadata = request.metadata;
+    if (remoteTarget) {
+      actions = remoteApprovalActions(remoteTarget.label);
+      metadata = { ...metadata, [REMOTE_APPROVAL_METADATA_KEY]: { ...remoteTarget } };
+    }
     const permissionRequest: AgentPermissionRequest = {
       id,
       provider: agent.session.provider,
@@ -6339,13 +6433,14 @@ export class AgentManager {
       description: request.description,
       input: request.input as Record<string, unknown>,
       ...(request.detail ? { detail: request.detail } : {}),
-      ...(request.metadata ? { metadata: request.metadata } : {}),
-      ...(request.actions ? { actions: request.actions } : {}),
+      ...(metadata ? { metadata } : {}),
+      ...(actions ? { actions } : {}),
     };
 
     const promise = new Promise<AgentPermissionResponse>((resolvePermission) => {
       this.hostToolPermissions.set(id, resolvePermission);
     });
+    if (remoteTarget) this.remoteApprovalCards.set(id, { agentId, target: remoteTarget });
 
     agent.pendingPermissions.set(id, permissionRequest);
     if (!agent.internal) {
@@ -6359,6 +6454,88 @@ export class AgentManager {
     this.emitState(agent);
 
     return promise;
+  }
+
+  private resolveHostToolPermission(
+    agent: LiveManagedAgent,
+    requestId: string,
+    response: AgentPermissionResponse,
+  ): void {
+    const hostResolve = this.hostToolPermissions.get(requestId);
+    if (!hostResolve) return;
+    this.hostToolPermissions.delete(requestId);
+    this.remoteApprovalCards.delete(requestId);
+    agent.pendingPermissions.delete(requestId);
+    this.dispatchStream(agent.id, {
+      type: "permission_resolved",
+      provider: agent.session.provider,
+      requestId,
+      resolution: response,
+    });
+    this.emitState(agent);
+    hostResolve(response);
+  }
+
+  /**
+   * A new standing rule also answers the other cards waiting for the same machine that it covers
+   * (ADR-0096 §2), so two lanes asking at once do not leave one card behind.
+   */
+  private async releaseCoveredRemoteCards(rule: RemoteApprovalRule): Promise<void> {
+    // Resolving deletes entries during the walk; a Map iterator skips deleted ones.
+    for (const [requestId, card] of this.remoteApprovalCards) {
+      if (!this.remoteApprovalCards.has(requestId)) continue;
+      if (!RemoteApprovalStore.covers(rule, card.target.key, await this.chatLineage(card.agentId)))
+        continue;
+      const waiting = this.agents.get(card.agentId);
+      if (!waiting) continue;
+      this.logger.info(
+        { agentId: card.agentId, targetKey: card.target.key, ruleId: rule.id },
+        "Released a waiting remote machine card by a new standing approval",
+      );
+      this.resolveHostToolPermission(waiting, requestId, { behavior: "allow" });
+    }
+  }
+
+  /**
+   * The chat an agent belongs to for "Allow in this chat" (ADR-0096 §2): the agent, then each
+   * parent that created it on this host. A parent on another host is not found and ends the chain.
+   */
+  private async chatLineage(agentId: string): Promise<string[]> {
+    const lineage: string[] = [];
+    let current: string | null = agentId;
+    while (current && !lineage.includes(current) && lineage.length < 64) {
+      lineage.push(current);
+      const live = this.agents.get(current);
+      let labels: Record<string, string> | undefined = live?.labels;
+      if (!live) {
+        const stored: StoredAgentRecord | null | undefined = await this.registry
+          ?.get(current)
+          .catch(() => null);
+        if (!stored || stored.archivedAt) break;
+        labels = stored.labels;
+      }
+      current = getParentAgentIdFromLabels(labels) ?? null;
+    }
+    return lineage;
+  }
+
+  /** The standing approvals for remote machines (ADR-0096); null when the daemon keeps none. */
+  getRemoteApprovals(): RemoteApprovalStore | null {
+    return this.remoteApprovals ?? null;
+  }
+
+  /** The chat title a "Remote machines" row shows for an "in this chat" rule. */
+  async remoteApprovalChatTitle(agentId: string): Promise<string | null> {
+    const stored = await this.registry?.get(agentId).catch(() => null);
+    return stored?.title?.trim() || null;
+  }
+
+  private async endChatRemoteApprovals(agentId: string): Promise<void> {
+    try {
+      await this.remoteApprovals?.removeChat(agentId);
+    } catch (error) {
+      this.logger.warn({ err: error, agentId }, "Failed to end the chat's remote approvals");
+    }
   }
 
   /**
@@ -6906,6 +7083,7 @@ export class AgentManager {
 
   notifyAgentRemoved(agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal">): void {
     this.runs.discardAgentHistory(agent.id);
+    void this.endChatRemoteApprovals(agent.id);
     this.dispatch({
       type: "agent_removed",
       agentId: agent.id,

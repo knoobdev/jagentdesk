@@ -144,6 +144,8 @@ import {
   resolveFirstAgentPromptTitle,
 } from "./agent/create-agent-title.js";
 import { respondToAgentPermission } from "./agent/permission-response.js";
+import { RemoteApprovalAccessDenied } from "./agent/remote-approvals.js";
+import { RemoteApprovalsSession } from "./remote-approvals-session.js";
 import { type VoiceCallerContext, type VoiceSpeakHandler } from "./voice-types.js";
 import { type ScriptHealthState } from "./script-health-monitor.js";
 import { spawnWorkspaceScript } from "./worktree-bootstrap.js";
@@ -1141,6 +1143,7 @@ const SESSION_EVENT_SUBSCRIPTIONS: ReadonlySet<string> = new Set(
 export class Session {
   private readonly authorization: SessionAuthorization;
   private readonly connectedHostSession: ConnectedHostSession | null;
+  private readonly remoteApprovalsSession: RemoteApprovalsSession;
   private readonly tunnelSession: TunnelSession | null;
   private routed = false;
   private hostSourceId: string;
@@ -1504,6 +1507,12 @@ export class Session {
     this.authorization = new SessionAuthorization(resolveSessionPermissions(options, scopes));
     this.hostSourceId = resolveHostSource(options);
     this.connectedHostSession = createHostSession(options, this);
+    this.remoteApprovalsSession = new RemoteApprovalsSession({
+      store: () => this.agentManager.getRemoteApprovals(),
+      chatTitle: (agentId) => this.agentManager.remoteApprovalChatTitle(agentId),
+      delivery: this.delivery,
+      emit: (message) => this.delivery.reply(message),
+    });
     this.tunnelSession = createTunnelSession(options, this);
     this.onMessage = onMessage;
     this.onMessageToSource = onMessageToSource
@@ -3302,6 +3311,7 @@ export class Session {
     // left-to-right `??` short-circuit chain exactly.
     const dispatchers: Array<() => Promise<void> | undefined> = [
       () => this.connectedHostSession?.dispatch(msg),
+      () => this.remoteApprovalsSession.dispatch(msg),
       () => this.tunnelSession?.dispatch(msg),
       () =>
         msg.type === "workspace.setup.subscribe.request"
@@ -6859,8 +6869,25 @@ export class Session {
         requestId,
         response,
         logger: this.sessionLogger,
+        // ADR-0096 §4: a person answers here; `allow_always` also needs daemon.manage.
+        options: {
+          grantor: { canManageHost: this.authorization.allowsPermission("daemon.manage") },
+        },
       });
     } catch (error) {
+      if (error instanceof RemoteApprovalAccessDenied) {
+        // The card stays waiting; tell the answering client why nothing happened.
+        this.emit({
+          type: "rpc_error",
+          payload: {
+            requestId,
+            requestType: "agent_permission_response",
+            code: error.code,
+            error: error.message,
+          },
+        });
+        return;
+      }
       this.sessionLogger.error(
         { err: error, agentId, requestId },
         "Failed to respond to permission",

@@ -225,6 +225,7 @@ import type { RequestedSpeechProviders } from "./speech/speech-types.js";
 import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
 import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
 import { AgentManager } from "./agent/agent-manager.js";
+import { RemoteApprovalStore } from "./agent/remote-approvals.js";
 import { importAgentTimelineSnapshots } from "./agent/agent-timeline-snapshot-import.js";
 import {
   createStoredAgentTimeline,
@@ -1311,7 +1312,14 @@ export async function createJAgentDeskDaemon(
   const providerQuota = new ProviderQuotaTracker(new ProviderUsageService({ logger }));
   const hasActiveVoiceTools = (agentId: string): boolean =>
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
+  // ADR-0096: standing approvals for remote machines; read once now so a restart keeps them.
+  const remoteApprovals = new RemoteApprovalStore({
+    home: config.jagentdeskHome,
+    logger: logger.child({ module: "remote-approvals" }),
+  });
+  await remoteApprovals.load();
   const agentManager: AgentManager = new AgentManager({
+    remoteApprovals,
     hasActiveVoiceTools,
     pluginLifecycle: pluginRuntime,
     timeline: agentTimeline,
